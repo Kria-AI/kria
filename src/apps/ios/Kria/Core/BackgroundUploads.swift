@@ -477,11 +477,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // `URLSessionTask`. Balanced on every exit path via `defer`, including
         // thrown errors. `role == .clip` only: that's the only path with a slow
         // AVFoundation import/transcode worth protecting.
-        var backgroundTaskID: UIBackgroundTaskIdentifier?
+        var backgroundHandle: BackgroundAssertionHandle?
         defer {
-            if let backgroundTaskID {
+            if let backgroundHandle {
                 activePreparationIDs.remove(recordID)
-                backgroundActivity.end(backgroundTaskID)
+                backgroundHandle.end(using: backgroundActivity)
             }
         }
         do {
@@ -508,9 +508,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 staged = true
                 probeAndCacheFootageDuration(at: copy, recordID: recordID)
                 activePreparationIDs.insert(recordID)
-                backgroundTaskID = backgroundActivity.begin(name: Self.preparationBackgroundTaskName) { [weak self] in
-                    Task { @MainActor in self?.markPreparationExpired(recordID: recordID) }
-                }
+                backgroundHandle = beginPreparationActivity(recordID: recordID)
                 // Wait for a slot only AFTER staging: with a Photos pick that is now a rename, so a
                 // clip queued behind others is already durable and crash-resumable rather than
                 // sitting in tmp where a force-quit would lose it. Throws if cancelled while queued.
@@ -1187,12 +1185,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// user to choose the file again. Call once at launch, before
     /// `restorePendingTasks()`. Returns the spawned resume tasks so tests can
     /// await them deterministically; production callers can ignore the result.
-    /// Minimum time since `lastHeartbeatAt` before an orphaned entry is resumed
-    /// again. `recoverInterruptedPreparations()` runs on every `openWorkspace()`,
-    /// so without this a device that's offline would re-run the full
-    /// import/transcode on every workspace open. Not applied to the
-    /// active-in-this-process / same-launch-token bucket (those are never
-    /// touched at all) or to the missing-staged-file bucket (nothing to retry).
+    /// Minimum time since a transient resume failure before trying again.
+    /// Workspace opens must not repeatedly transcode the same clip while offline.
     private static let resumeBackoffInterval: TimeInterval = 60
 
     @discardableResult
@@ -1230,9 +1224,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 inFlight[entry.id] = InFlightUpload(projectID: entry.projectID, role: entry.role,
                                                    durationS: entry.durationS, replacesMediaID: entry.replacesMediaID)
             }
-            guard now.timeIntervalSince(entry.lastHeartbeatAt) >= Self.resumeBackoffInterval else {
-                // Too soon since the last attempt/heartbeat -- leave it exactly as
-                // it is; it'll be reconsidered once the backoff elapses.
+            guard entry.state != .retryLater || now.timeIntervalSince(entry.lastHeartbeatAt) >= Self.resumeBackoffInterval else {
+                // Only a failed resume backs off. A previous process that died mid-preparation is safe to resume now.
                 toKeep.append(entry)
                 continue
             }
@@ -1259,9 +1252,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let recordID = entry.id
         activePreparationIDs.insert(recordID)
         inFlight[recordID] = InFlightUpload(projectID: entry.projectID, role: entry.role, durationS: entry.durationS, replacesMediaID: entry.replacesMediaID)
-        let backgroundTaskID = backgroundActivity.begin(name: Self.preparationBackgroundTaskName) { [weak self] in
-            Task { @MainActor in self?.markPreparationExpired(recordID: recordID) }
-        }
+        let backgroundHandle = beginPreparationActivity(recordID: recordID)
         let gate = entry.purpose == .analysisProxy ? proxyGate : cloudGate
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1273,7 +1264,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     && Self.restorePreparingUploads(key: self.defaultsKey).contains { $0.id == recordID }
                 if !waitingReplacement { self.inFlight[recordID] = nil }
                 self.resumeTasks[recordID] = nil
-                self.backgroundActivity.end(backgroundTaskID)
+                backgroundHandle.end(using: self.backgroundActivity)
             }
             // A relaunch can resume many interrupted clips at once; share the live-upload limit.
             // Cancelled while queued means the user un-chose it: `deselect` clears the staged upload.
@@ -1401,6 +1392,19 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         uploads[index].lastHeartbeatAt = Date()
         uploads[index].launchToken = UUID()
         Self.persistPreparingUploads(uploads, key: defaultsKey)
+    }
+
+    private func beginPreparationActivity(recordID: UUID) -> BackgroundAssertionHandle {
+        let activity = backgroundActivity
+        let handle = BackgroundAssertionHandle()
+        handle.set(activity.begin(name: Self.preparationBackgroundTaskName) { [weak self] in
+            // UIKit invokes the expiration handler on the main thread. End before returning or iOS may terminate the app.
+            MainActor.assumeIsolated {
+                self?.markPreparationExpired(recordID: recordID)
+                handle.end(using: activity)
+            }
+        })
+        return handle
     }
 
     /// Background-task expiration handler: the app is very likely about to be

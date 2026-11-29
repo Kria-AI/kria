@@ -754,16 +754,8 @@ import UIKit
         XCTAssertEqual(held?.request.httpMethod, "POST", "the request in flight is the reservation, not an upload")
         activity.triggerExpiration()
 
-        // The production expiration handler re-hops onto `@MainActor` via an
-        // unstructured `Task` (a real `UIApplication` may invoke it off-main),
-        // so give that hop a chance to run before reading the persisted state.
-        var staged: PreparingUpload?
-        for _ in 0..<50 {
-            staged = (UserDefaults.standard.data(forKey: "\(key).preparing")
-                .flatMap { try? JSONDecoder().decode([PreparingUpload].self, from: $0) } ?? []).first
-            if staged?.state == .expired { break }
-            await Task.yield()
-        }
+        let staged = UserDefaults.standard.data(forKey: "\(key).preparing")
+            .flatMap { try? JSONDecoder().decode([PreparingUpload].self, from: $0) }?.first
         let unwrappedStaged = try XCTUnwrap(staged)
         XCTAssertEqual(unwrappedStaged.state, .expired)
         XCTAssertTrue(FileManager.default.fileExists(atPath: unwrappedStaged.localFilePath), "expiration must never delete the staged copy")
