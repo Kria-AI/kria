@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.41.0] - 2026-11-29
+
+### Changed
+- Add three editable creative montage layouts on iPhone (#2576) <!-- release-pr: 2576 -->
+
 ## [0.91.40.0] - 2026-11-29
 
 ### Changed
