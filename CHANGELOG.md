@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.24.0] - 2026-11-29
+
+### Changed
+- Allow ordered multi-select in timeline Photos picker (#2555) <!-- release-pr: 2555 -->
+
 ## [0.91.23.0] - 2026-11-29
 
 ### Changed
