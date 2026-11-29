@@ -936,8 +936,9 @@ phone opening title, not only Talking.
 
 * **One target.** `intro_look_fit.look_target(creator_id, strategy, brief, media)` names the
   route and the words, read by the question, by `intro_look_answer` (now given the title) and by
-  the dispatch stamp (with the binding's brief and media). Talking keeps its own predicate. Not
-  asked: a title the route animates (`narrated_title_entrance`, `planned_title_entrance`, a title
+  the dispatch stamp (with the binding's brief and media), her words as the route draws them
+  (spaces collapsed; a title the route would cut, past 80 or 100 characters, is not asked).
+  Talking keeps its own predicate. Not asked: a title the route animates (`narrated_title_entrance`, `planned_title_entrance`, a title
   or text entrance in her words), bends or holds; a montage whose clips vote landscape
   (`render_shape.vote_orientation`, what an unchosen montage renders).
 * **One gate.** `intro_look_applies(route=...)` takes the family; off Talking a `title_animation`
@@ -973,8 +974,10 @@ title the writer draws.
 first sentence, a montage 2.2 or 3.2 s). A montage title the planner drops at render (a
 whole-video pin, the first label already saying it) draws no title and says nothing. A render that
 refuses her look for another reason than fit (another title, an entrance after all) keeps the
-plain title with no note. The tile's font is the draft policy's deterministic pick; the render's
-font model may choose another face.
+plain title with no note. A stamped narrated job styles its captions first even when the look
+then falls back to the plain title. The montage writer fits the look with no spoken-language hint
+(a Turkish title is still found by its letters). The tile's font is the draft policy's
+deterministic pick; the render's font model may choose another face.
 
 **Rollback.** `INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL=999` (Fly secret, api and worker restart): no
 ask and no stamp on any route. Jobs already stamped keep their look; "Try intro styles" is
