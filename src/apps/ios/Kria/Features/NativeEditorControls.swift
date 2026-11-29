@@ -108,18 +108,13 @@ struct NativeLabeledSlider<Session: NativeTransactionControlling>: View {
         }
     }
 
-    // No `step:` on the slider itself: iOS draws a row of tick marks under a stepped slider. The value is
-    // rounded to `step` as it is written instead, so the control behaves the same without the line.
+    // The value is rounded to `step` as it is written, so a stepped slider draws no row of tick marks.
     private var slider: some View {
-        let quantized = Binding<Double>(
-            get: { value },
-            set: { next in value = step.map { (next / $0).rounded() * $0 } ?? next }
+        NativeTouchSlider(
+            session: session, value: $value, range: range, step: step, accessibilityName: accessibilityName,
+            accessibilityValue: accessibilityValue, identifier: identifier, onEditingChanged: onEditingChanged
         )
-        return NativeEditorSlider(session: session, value: quantized, in: range, onEditingChanged: onEditingChanged) { Text(title) }
-            .frame(minHeight: 44)
-            .accessibilityLabel(accessibilityName)
-            .accessibilityValue(accessibilityValue)
-            .accessibilityIdentifier(identifier)
+        .frame(maxWidth: .infinity, minHeight: 44)
     }
 
     private var inline: some View {
@@ -128,12 +123,12 @@ struct NativeLabeledSlider<Session: NativeTransactionControlling>: View {
         return Group {
             if usesAccessibilityLayout {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
+                    Text(title).accessibilityHidden(true)
                     HStack(spacing: 12) { slider; readout }
                 }
             } else {
                 HStack(spacing: 12) {
-                    Text(title).frame(width: 78, alignment: .leading)
+                    Text(title).frame(width: 78, alignment: .leading).accessibilityHidden(true)
                     slider
                     readout
                 }
@@ -145,12 +140,81 @@ struct NativeLabeledSlider<Session: NativeTransactionControlling>: View {
     private var stacked: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                Text(title).kriaType(.label).foregroundStyle(KriaColor.mutedInk).accessibilityHidden(true)
                 Spacer(minLength: 8)
                 Text(valueText).kriaType(.label).monospacedDigit().foregroundStyle(KriaColor.zinc)
                     .accessibilityHidden(true)
             }
             slider
+        }
+    }
+}
+
+/// A system slider laid out as a full 44 pt row. SwiftUI's own `Slider` reports a 31 pt accessibility frame whatever
+/// frame it sits in, which is the touch target VoiceOver and UI tests see. The one UIKit element carries the label,
+/// value and identifier.
+private struct NativeTouchSlider<Session: NativeTransactionControlling>: UIViewRepresentable {
+    let session: Session
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let step: Double?
+    let accessibilityName: String
+    let accessibilityValue: String
+    let identifier: String
+    let onEditingChanged: ((Bool) -> Void)?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UISlider {
+        let slider = UISlider()
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.begin), for: .touchDown)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        slider.addTarget(context.coordinator, action: #selector(Coordinator.end), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        return slider
+    }
+
+    func updateUIView(_ slider: UISlider, context: Context) {
+        context.coordinator.parent = self
+        slider.minimumValue = Float(range.lowerBound)
+        slider.maximumValue = Float(range.upperBound)
+        if !slider.isTracking { slider.value = Float(value) }
+        slider.isEnabled = context.environment.isEnabled
+        slider.accessibilityLabel = accessibilityName
+        slider.accessibilityValue = accessibilityValue
+        slider.accessibilityIdentifier = identifier
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UISlider, context: Context) -> CGSize? {
+        CGSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 150, height: 44)
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var parent: NativeTouchSlider
+        private var editing = false
+        init(_ parent: NativeTouchSlider) { self.parent = parent }
+
+        @objc func begin() {
+            editing = true
+            parent.session.beginTransaction()
+            parent.onEditingChanged?(true)
+        }
+
+        @objc func changed(_ sender: UISlider) {
+            // VoiceOver adjusts without a touch: that change is its own one-step transaction.
+            let single = !editing
+            if single { parent.session.beginTransaction() }
+            var next = Double(sender.value)
+            if let step = parent.step { next = (next / step).rounded() * step }
+            next = min(parent.range.upperBound, max(parent.range.lowerBound, next))
+            sender.value = Float(next)
+            parent.value = next
+            if single { parent.session.endTransaction() }
+        }
+
+        @objc func end() {
+            editing = false
+            parent.session.endTransaction()
+            parent.onEditingChanged?(false)
         }
     }
 }

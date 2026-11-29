@@ -216,6 +216,11 @@ final class SpeakerFrameDirectManipulationUITests: XCTestCase {
         waitForSpeaker(app)
         XCTAssertEqual(placement(app), Placement(x: 76, y: 80, size: 42), "the seeded corner")
         select(app)
+        let sizeSlider = app.sliders["native-editor-speaker-size"]
+        XCTAssertTrue(sizeSlider.waitForExistence(timeout: 5), "the panel's size slider")
+        assertTouchTarget(sizeSlider.frame.height, "the labelled slider keeps a 44pt touch target")
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Size")).count, 1,
+                       "VoiceOver reads the slider once: its visible title is hidden")
 
         drag(app, by: CGVector(dx: -120, dy: -200))
         let moved = placement(app)
