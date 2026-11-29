@@ -460,7 +460,7 @@ def _ios_fixture(monkeypatch: pytest.MonkeyPatch) -> dict:
         text = choice_question_text(candidate)
         offer = intro_look_offer(strategy, snapshot, capability)
     rows = {look.key: list(look.rows) for look in offer.looks}
-    rows[fit.PLAIN] = _plain_rows(offer)
+    rows[fit.PLAIN] = _plain_rows(offer, strategy)
     return {"question": question, "text": text, "editor_rows": rows}
 
 

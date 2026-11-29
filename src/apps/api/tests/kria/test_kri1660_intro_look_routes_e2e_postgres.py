@@ -873,3 +873,38 @@ def test_just_the_title_is_today_s_lip_sync_video(monkeypatch, song_harness):
         "guided_story",
     )
     assert video == control
+
+
+# -- R2: the "Just the title" tile is the route's own plain title ---------------------------------
+
+_LOOK_KEYS = ("font_family", "size_px", "x_frac", "y_frac", "alignment", "max_width_frac", "color")
+
+
+@pytest.mark.parametrize("route", ["narrated", "montage", "lipsync"])
+def test_the_just_the_title_tile_is_the_title_the_render_draws(
+    monkeypatch,
+    harness,  # noqa: F811
+    song_harness,
+    route,
+):
+    from app.kria import intro_look_ask
+
+    drawn: list = []
+    plain = intro_look_ask._plain_rows
+    monkeypatch.setattr(
+        intro_look_ask, "_plain_rows", lambda *a: drawn.extend(plain(*a)) or list(drawn)
+    )
+    user_id, thread_id, _item_id, item = _seed(route)
+    chat = _run(_chat(monkeypatch, route, user_id, thread_id, item, EN, pick_key=None))
+    assert chat["asked"]["version"] == 2
+    [tile] = drawn
+    plan, candidates, owner = _control(monkeypatch, route, EN)
+    job = {
+        "narrated": lambda: _narrated(monkeypatch, plan, candidates, owner),
+        "montage": lambda: _montage(monkeypatch, harness, plan, candidates, owner),
+        "lipsync": lambda: _lipsync(monkeypatch, song_harness, plan, candidates, owner),
+    }[route]()
+    variant = job.assembly_plan["variants"][0]
+    rows = variant.get("narrated_title_text_elements") or variant["text_elements"]
+    [title] = [row for row in rows if row["id"] in ("narrated-title", "guided-title")]
+    assert {key: tile.get(key) for key in _LOOK_KEYS} == {key: title.get(key) for key in _LOOK_KEYS}

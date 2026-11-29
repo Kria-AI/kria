@@ -74,15 +74,19 @@ def _speaker_frame(
     return {**frame, "at_s": round(time_s, 3)}
 
 
-def _plain_rows(offer: Any) -> list[dict[str, Any]]:
-    """Today's plain title for her words, built by the route's own title builder, styled under
-    the draft's text policy and placed on the same evidence as the looks."""
+def _plain_rows(offer: Any, strategy: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Today's plain title for her words: on Talking the editor's plain-title builder, placed on
+    the same typical speaker as the looks; elsewhere the route's own title row through the
+    route's own style pass under the draft's text policy, as the render styles it with nothing
+    measured on her footage."""
     from app.pipeline import intro_styles as styles  # noqa: PLC0415
     from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
     from app.pipeline.intro_look_fit import ask_evidence  # noqa: PLC0415
     from app.pipeline.phone_title_look import _HOLD_S  # noqa: PLC0415
     from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
 
+    if offer.family != "talking":
+        return [_route_plain_row(offer, strategy)]
     title = styles.Title(
         rows=(),
         words=offer.title,
@@ -101,6 +105,51 @@ def _plain_rows(offer: Any) -> list[dict[str, Any]]:
         canvas=PORTRAIT,
         timeline_duration_s=float(_HOLD_S),
     )
+
+
+def _route_plain_row(offer: Any, strategy: Mapping[str, Any]) -> dict[str, Any]:
+    from app.pipeline import guided_story  # noqa: PLC0415
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.intro_look_fit import _TIMELINE_S  # noqa: PLC0415
+    from app.pipeline.intro_styles import _guided_plain_title  # noqa: PLC0415
+    from app.pipeline.phone_narrated_plan import narrated_title_element  # noqa: PLC0415
+    from app.pipeline.phone_title_look import _HOLD_S  # noqa: PLC0415
+    from app.services.length_policy import route_direction  # noqa: PLC0415
+    from app.services.phone_text_styling import (  # noqa: PLC0415
+        generation_style_rows,
+        phone_text_policy_scope,
+    )
+
+    # Nothing sampled and no font model at ask time: the deterministic half of the render's pass.
+    policy = {
+        **(offer.policy or {}),
+        "selection_calls": 2,
+        "_environment_sampled": True,
+        "_face_boxes": [],
+        "_background_frames": [],
+    }
+    with phone_text_policy_scope(policy):
+        if offer.family == "narrated":
+            element = narrated_title_element(
+                offer.title, end_s=float(_HOLD_S), timeline_duration_s=_TIMELINE_S, canvas=PORTRAIT
+            )
+            if element is None:
+                raise ValueError("no plain title")
+            row = element.model_dump(mode="json", exclude_none=True)
+        else:
+            # The lip-sync planner prints no clip labels; a fast montage's title sits beside them.
+            px = (
+                guided_story.TITLE_PX_FAST
+                if offer.route == "lipsync_song"
+                else guided_story.TITLE_PX_LABELLED
+                if route_direction(strategy) == "fast_montage"
+                else guided_story.TITLE_PX_STORY
+            )
+            plain = {**_guided_plain_title(offer.title, float(_HOLD_S), PORTRAIT), "size_px": px}
+            [row] = generation_style_rows([plain], canvas=PORTRAIT)
+    if offer.language:
+        row["text_language"] = offer.language
+    return row
 
 
 def _preview(rows: Sequence[Mapping[str, Any]], media_snapshot: Any, family: str) -> dict[str, Any]:
@@ -144,7 +193,9 @@ def with_intro_previews(
         for option in upgraded.get("options") or []:
             key = str(option["key"])
             option["preview"] = _preview(
-                _plain_rows(offer) if key == PLAIN else rows[key], media_snapshot, offer.family
+                _plain_rows(offer, strategy) if key == PLAIN else rows[key],
+                media_snapshot,
+                offer.family,
             )
     except Exception:  # noqa: BLE001
         log.exception("kria_intro_look_preview_failed")

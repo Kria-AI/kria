@@ -2237,6 +2237,7 @@ class IntroLookOffer:
     policy: dict[str, Any] | None  # `asked_text_policy`: the plain title is styled under it
     looks: tuple[Any, ...]  # `intro_look_fit.IntroLook`, at least two
     family: str = "talking"  # the title family that draws it (`intro_look_fit.LookTarget`)
+    route: str = "talking_head"  # the route that draws it
 
 
 def intro_look_offer(
@@ -2295,6 +2296,7 @@ def intro_look_offer(
         policy=policy,
         looks=looks,
         family=target.family,
+        route=target.route,
     )
 
 
