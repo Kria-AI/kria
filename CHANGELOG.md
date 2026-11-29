@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.34.0] - 2026-11-29
+
+### Changed
+- docs(ci): failure-log row for #2567 and three notes (#2573) <!-- release-pr: 2573 -->
+
 ## [0.91.33.0] - 2026-11-29
 
 ### Added
