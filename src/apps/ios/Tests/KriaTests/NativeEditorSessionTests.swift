@@ -3222,6 +3222,61 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertNil(NativeEditorSession.deviceTimelineDuration(proxyDuration: nil, localDuration: nil, minimum: 0.1))
     }
 
+    /// A reopened authored row carries a null optional endpoint, unlike a newly imported still.
+    /// Shortening a mixed split must not turn either photo into a video source window on Save.
+    func testReopenedPhotoWithNullSourceEndAndFreshPhotoSaveAfterSplitShortening() async throws {
+        let (session, uploads, target, fake) = try await Self.devicePlacementSessionWithSpy()
+        defer { session.setObserversVisible(false) }
+        var video = EditorTimelineSlot(id: UUID().uuidString, clipIndex: 0, inS: 0.5, durationS: 3,
+            raw: ["media_kind": .string("video"), "source_duration_s": .number(4), "source_end_s": .number(3.5), "playback_rate": .number(1)])
+        video.setSplitMembership(sectionID: "s", panelIndex: 0, offset: 0)
+        var legacyPhoto = EditorTimelineSlot(id: UUID().uuidString, clipIndex: 4, inS: 0, durationS: 3,
+            raw: ["source_kind": .string("image"), "source_duration_s": .null, "source_end_s": .null, "playback_rate": .null])
+        legacyPhoto.setSplitMembership(sectionID: "s", panelIndex: 1, offset: 0)
+        var baseline = session.document
+        baseline.clips = [video, legacyPhoto]
+        baseline.capabilities["timeline"] = .init(editable: true)
+        baseline.capabilities["split_screen"] = .init(editable: true)
+        baseline.revision.baseGeneration = target.baseGeneration
+        baseline.splitScreenSections = [.init(id: "s", durationS: 3, panelCount: 3)]
+        var hydrated = EditorDocument(snapshot: baseline.encodeSnapshot())
+        hydrated.capabilities = baseline.capabilities
+        session.replaceDocumentForTesting(hydrated)
+        let photoTarget = EditorSourceRegistrationTarget(itemID: target.itemID, variantID: target.variantID,
+            clientImportID: UUID(), baseGeneration: target.baseGeneration, guidedRevisionNumber: 7, sourceKind: .visual)
+        let placement = PendingEditorSourcePlacement(id: UUID(), target: photoTarget, lane: .timeline, visual: nil, localDurationS: nil,
+            splitPanel: .init(sectionID: "s", panel: 2, offset: 0))
+        uploads.beginEditorPlacement(placement)
+        try await session.placeEditorSource(placement, response: .init(importID: photoTarget.clientImportID, status: "ready", sourceID: "photo",
+            sourceIndex: 4, source: nil, error: nil, reasonCode: nil, retryable: false))
+        session.select(.init(kind: .clip, id: try XCTUnwrap(legacyPhoto.id)), seekToStart: false)
+        XCTAssertTrue(session.canEditSplitScreen)
+        XCTAssertEqual(session.selectedSplitScreenSectionID, "s")
+        session.setSplitScreenDuration(2)
+        XCTAssertEqual(session.document.clips.map(\.durationS), [2, 2, 2])
+        session.undo(); XCTAssertEqual(session.document.clips.map(\.durationS), [3, 3, 3])
+        session.redo()
+        session.addText(content: "Match day")
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        let wire = try JSONEncoder().encode(request)
+        let decoded = try JSONDecoder().decode(EditorCommitRequest.self, from: wire)
+        let rows = try XCTUnwrap(decoded.timelineSlots).compactMap(\.objectValue)
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.map { $0["duration_s"]?.numberValue }, [2, 2, 2])
+        XCTAssertEqual(rows[0]["source_end_s"]?.numberValue, 2.5, "The video must still keep its exact trimmed source window")
+        for row in rows.dropFirst() {
+            XCTAssertNil(row["source_end_s"]?.numberValue, "A still's hold has no video endpoint")
+            XCTAssertEqual(row["in_s"]?.numberValue, 0)
+            XCTAssertEqual(row["playback_rate"]?.numberValue ?? 1, 1)
+        }
+        XCTAssertEqual(decoded.splitScreenSections?.first?.objectValue?["duration_s"]?.numberValue, 2)
+        XCTAssertTrue(decoded.textElements?.contains(where: { $0.objectValue?["text"] == .string("Match day") }) == true)
+        let attachment = XCTAttachment(data: wire, uniformTypeIdentifier: "public.json")
+        attachment.name = "mixed-photo-split-save-request.json"; attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo() async throws {
         let (session, uploads, footageTarget) = try await Self.devicePlacementSession()
         let target = EditorSourceRegistrationTarget(itemID: footageTarget.itemID, variantID: footageTarget.variantID,
@@ -3664,6 +3719,78 @@ final class NativeEditorSessionTests: XCTestCase {
 
         XCTAssertEqual(session.document.clips, before)
         XCTAssertNil(session.cropBlockedReason(for: selection))
+    }
+
+    func testAuthoredPhotoWithoutDownloadedOriginalDoesNotAcquireVideoClock() async throws {
+        let (session, fake) = await Self.footageSession(destination: "device", operationsEditable: true, slot: [
+            "source_kind": .string("image"), "source_duration_s": .null, "source_end_s": .null,
+        ])
+        defer { session.setObserversVisible(false) }
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        let selection = EditorSelection(kind: .clip, id: clip.id.uuidString)
+        session.select(selection, seekToStart: false)
+        XCTAssertTrue(session.beginTrim(clipID: clip.id, edge: .trailing))
+        session.updateTrim(by: -0.5)
+        session.endTrim()
+        await session.save()
+        let row = try XCTUnwrap(fake.lastRequest?.timelineSlots?.first?.objectValue)
+        XCTAssertEqual(row["duration_s"]?.numberValue, 1.5)
+        XCTAssertNil(row["source_end_s"]?.numberValue)
+    }
+
+    func testSavingRecoveredPhotoEditDoesNotResendOldVideoClock() async throws {
+        let (session, fake) = await Self.footageSession(destination: "device", operationsEditable: true, slot: [
+            "source_kind": .string("image"), "source_duration_s": .null, "source_end_s": .number(2),
+            "playback_rate": .number(2), "freeze_frame_s": .number(1.5), "freeze_hold_s": .number(0.5),
+        ])
+        defer { session.setObserversVisible(false) }
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        session.select(.init(kind: .clip, id: clip.id.uuidString), seekToStart: false)
+        session.duplicateSelectedClip()
+        XCTAssertEqual(session.document.clips.count, 2)
+        var mixed = session.document
+        mixed.clips.append(.init(id: UUID().uuidString, clipIndex: 1, inS: 1, durationS: 2,
+            raw: ["source_kind": .string("video"), "source_duration_s": .number(8), "source_end_s": .number(5), "playback_rate": .number(2)]))
+        session.replaceDocumentForTesting(mixed)
+        let opening = session.clipOrderItems.map(\.id)
+        XCTAssertEqual(opening.count, 3)
+        XCTAssertTrue(session.applyClipOrder(Array(opening.reversed()), opening: opening))
+        await session.save()
+        let rows = try XCTUnwrap(fake.lastRequest?.timelineSlots).compactMap(\.objectValue)
+        XCTAssertEqual(rows.map { $0["clip_index"]?.numberValue }, [1, 0, 0])
+        XCTAssertEqual(rows.first?["source_end_s"]?.numberValue, 5)
+        XCTAssertEqual(rows.first?["playback_rate"]?.numberValue, 2)
+        for row in rows.dropFirst() {
+            XCTAssertEqual(row["duration_s"]?.numberValue, 2, "Retain the creator's hold, not a video endpoint")
+            XCTAssertNil(row["source_end_s"]?.numberValue)
+            XCTAssertNil(row["freeze_frame_s"]?.numberValue)
+            XCTAssertNil(row["freeze_hold_s"]?.numberValue)
+            XCTAssertEqual(row["playback_rate"]?.numberValue ?? 1, 1)
+        }
+    }
+
+    func testReplacingVideoWithPhotoExplicitlyClearsInheritedSourceClockOnSave() async throws {
+        let (session, fake) = await Self.footageSession(destination: "device", operationsEditable: true, slot: [
+            "source_kind": .string("video"), "source_end_s": .number(3), "playback_rate": .number(2),
+            "freeze_frame_s": .number(3), "freeze_hold_s": .number(0.5),
+        ])
+        defer { session.setObserversVisible(false) }
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        var document = session.document
+        document.clips.append(.init(id: UUID().uuidString, clipIndex: 1, inS: 0, durationS: 2,
+            raw: ["source_kind": .string("image"), "source_duration_s": .number(2)]))
+        session.replaceDocumentForTesting(document)
+        session.select(.init(kind: .clip, id: clip.id.uuidString), seekToStart: false)
+        session.replaceSelectedClipSource(clipIndex: 1)
+        XCTAssertEqual(session.document.clips.first?.clipIndex, 1)
+        XCTAssertEqual(session.document.clips.first?.durationS, 2)
+        await session.save()
+        let row = try XCTUnwrap(fake.lastRequest?.timelineSlots?.first?.objectValue)
+        XCTAssertEqual(row["media_kind"], .string("image"))
+        XCTAssertNil(row["source_end_s"]?.numberValue)
+        for field in ["playback_rate", "freeze_frame_s", "freeze_hold_s"] {
+            XCTAssertEqual(row[field], .null, "Omission would inherit the old video clock for \(field)")
+        }
     }
 
     func testSpeedStaysClosedWhenAnUnprojectedTimedLaneIsPresent() async throws {
