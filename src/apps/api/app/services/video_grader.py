@@ -393,7 +393,10 @@ class VideoQualityGrader:
                 tokens_tool=int(getattr(invocation, "tokens_tool", 0) or 0),
                 token_details=getattr(invocation, "token_details", None),
                 provider_request_id=getattr(invocation, "provider_request_id", None),
-                resolved_model=getattr(invocation, "model_used", None) or self.model,
+                resolved_model=getattr(
+                    invocation, "resolved_model", getattr(invocation, "model_used", None)
+                ),
+                requested_model=self.model,
             ),
         )
 

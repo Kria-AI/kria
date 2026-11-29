@@ -104,7 +104,7 @@ def _gemini(name: str, price: TokenPrice, *, tools: bool = True) -> ModelSpec:
 # rate, added 2026-11-13 and still to be confirmed against the price page; reservations for
 # it carry ``openai_metering.PRICE_VERSION``, so the intent-review preregistration that pins
 # ``ai_cost_control.PRICE_VERSION`` stays valid. A change to a rate already here needs a new
-# ``ai_cost_control.PRICE_VERSION``.
+# ``ai_cost_control.price_version_for_model`` table version (Gemini has its own).
 _SPECS = (
     ModelSpec(
         SOL,
@@ -144,6 +144,8 @@ _SPECS = (
     _gemini3("gemini-3.7-flash", TokenPrice(_r("0.75", "3.75", "0.075"))),
     _gemini3("gemini-3.6-flash", TokenPrice(_r("0.75", "3.75", "0.075"))),
     _gemini3("gemini-3.5-flash", TokenPrice(_r("1.50", "9.00", "0.15"))),
+    # Google Developer API Standard, verified 2026-11-29. Audio uses the same rates.
+    _gemini3("gemini-3.5-flash-lite", TokenPrice(_r("0.30", "2.50", "0.03"))),
     _gemini3("gemini-3-flash", TokenPrice(_r("0.50", "3.00", "0.05"))),
     _gemini3("gemini-3", _GOOGLE_CEILING),
     _gemini(

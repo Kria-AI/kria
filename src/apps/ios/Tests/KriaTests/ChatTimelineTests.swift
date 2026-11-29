@@ -58,6 +58,44 @@ final class ChatTimelineTests: XCTestCase {
         }
     }
 
+    func testSameTurnReviewReplacesOnlyItsNeutralDraftPlaceholder() {
+        let neutral: [String: JSONValue] = [
+            "requirement_id": .string("hook"), "status": .string("partial"), "verification": .string("unchecked"),
+            "reason": .string("I can't verify this one automatically yet."),
+        ]
+        let entries = ChatTimeline.build(
+            events: [
+                event(id: "draft", sequence: 2, role: "assistant", type: "draft_applied",
+                      content: "Have a look at these in the video:",
+                      payload: ["turn_id": .string("turn"), "changes": .array([]), "render_requested": .bool(false),
+                                "requirement_receipts": .array([.object(neutral)])]),
+                event(id: "review", sequence: 3, role: "assistant", type: "assistant_review",
+                      content: "Have a look at these in the video:\n- Must visit night out spot in London",
+                      payload: ["turn_id": .string("turn"), "requirement_receipts": .array([.object(neutral)])]),
+            ], pending: [], stage: nil
+        )
+        XCTAssertEqual(entries.map(\.id), ["review"])
+    }
+
+    func testReviewDoesNotHideDraftWithDistinctChangeOrReceipt() {
+        let neutral: [String: JSONValue] = [
+            "requirement_id": .string("hook"), "status": .string("partial"), "verification": .string("unchecked"),
+            "reason": .string("I can't verify this one automatically yet."),
+        ]
+        let entries = ChatTimeline.build(
+            events: [
+                event(id: "draft", sequence: 2, role: "assistant", type: "draft_applied",
+                      content: "Have a look at these in the video:\nI retimed the ending.",
+                      payload: ["turn_id": .string("turn"), "changes": .array([.string("title")]),
+                                "requirement_receipts": .array([.object(neutral)])]),
+                event(id: "review", sequence: 3, role: "assistant", type: "assistant_review",
+                      content: "Have a look at these in the video:\n- Must visit night out spot in London",
+                      payload: ["turn_id": .string("turn"), "requirement_receipts": .array([.object(neutral)])]),
+            ], pending: [], stage: nil
+        )
+        XCTAssertEqual(entries.map(\.id), ["draft", "review"])
+    }
+
     func testDurableMediaEventReplacesMatchingPendingUploadByAttachClientID() {
         let uploadID = UUID(uuidString: "00000000-0000-0000-0000-000000000021")!
         let entries = ChatTimeline.build(

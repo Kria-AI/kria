@@ -70,6 +70,8 @@ FRAME_S = 1 / MOTION_FPS
 
 # Shortest an editor clip window may be. Compare with `app.schemas.editor_window` helpers.
 EDITOR_MIN_CLIP_S = 0.1
+# Authored timeline and proposal duration ceiling in output seconds.
+EDITOR_MAX_TIMELINE_S = 240
 
 # Source seconds per output second a clip may play at.
 PLAYBACK_RATE_MIN = 0.25
