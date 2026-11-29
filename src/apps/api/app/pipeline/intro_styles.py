@@ -384,6 +384,8 @@ class Evidence:
     face_source: str = "none"  # "saved" (a detected face) | "typical" | "none"
     avoid: list[Any] = field(default_factory=list)
     zones: tuple[str, ...] = tuple(scene_mod.ZONES)
+    # KRI-1660: the timed faces a render sampled (`ProtectedRegion`s in canvas space).
+    regions: tuple[Any, ...] = ()
 
     @property
     def top_band_only(self) -> bool:
@@ -510,6 +512,7 @@ def place_with(evidence: Evidence, canvas: Any) -> Callable[..., Any]:
 
     def sample(_path, anchors, **_kwargs):  # noqa: ANN001, ANN202
         regions = [ProtectedRegion(0.0, 1e6, evidence.face, kind="face")] if evidence.face else []
+        regions += evidence.regions
         return regions, {
             "attempted": len(anchors),
             "decoded": len(anchors),

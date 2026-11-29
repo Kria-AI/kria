@@ -1,13 +1,15 @@
-"""KRI-1660: the intro looks offered in chat before a Talking video is made.
+"""KRI-1660: the intro looks offered in chat before a video with a phone opening title is made.
 
 The chat asks which intro look she wants before generation (`choice_questions._intro_look`), so
 the first render already draws her pick. Nothing of her footage is read: there is no face band
 before the render, so each look is the editor's own fit ("Try intro styles",
-`intro_styles.fit_looks`) placed on the typical speaker, top-band zones only (KRI-1633 F7). The
-worker fits the picked look again on her real face (`intro_scene_pick.fit_intro_scene`) and keeps
-today's title when it fits nowhere.
+`intro_styles.fit_looks`), top-band zones only (KRI-1633 F7): on the typical speaker for Talking,
+on no face for the routes without a speaker (`FACELESS`). The worker fits the picked look again on
+her real footage and keeps today's title when it fits nowhere.
 
-Data shape: `fitted_intro_looks(title, seed, language, excluded_fonts)` gives up to `MAX_LOOKS`
+Data shape: `look_target` names the route that will draw her title and the words it draws
+(`LookTarget`), read the same way by the question, its answer and the dispatch stamp.
+`fitted_intro_looks(title, seed, language, excluded_fonts, family)` gives up to `MAX_LOOKS`
 `IntroLook`s, memoized because the collector runs several times per turn. A tapped look rides
 the server-owned answer as scalars (`IntroLook.detail`, within `ChoiceAnswer.detail`'s limits);
 dispatch turns it back into the job's `intro_scene_ask` with `creator_stamp`, so no compile runs
@@ -37,9 +39,74 @@ PLAIN = "plain"
 # Long enough that only the title's own hold bounds it, as on a take of usual length.
 _TIMELINE_S = 60.0
 
+# The phone routes (`route_capabilities.RouteId` values) whose opening title her look replaces,
+# each with the title family it draws (`intro_styles.ROUTE_FAMILIES`).
+ROUTE_FAMILIES: dict[str, str] = {
+    "talking_head": "talking",
+    "narrated": "narrated",
+}
+# No speaker is known before the render on these: the looks are fitted on no face.
+FACELESS = frozenset({"narrated", "montage"})
+
 
 def look_seed(thread_id: object, user_id: object, title: str) -> str:
     return hashlib.sha256(f"{thread_id}|{user_id}|{title}".encode()).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class LookTarget:
+    route: str  # a `ROUTE_FAMILIES` key
+    family: str  # its value
+    title: str
+
+
+def look_target(
+    *,
+    creator_id: object,
+    strategy: Mapping[str, Any],
+    brief: Any,
+    clip_paths: Collection[object],
+) -> LookTarget | None:
+    """The route that will draw this draft's opening title on the phone and the words it draws,
+    or ``None`` where no intro look is asked: a route without a phone opening title, no title,
+    or a title the route animates, bends or holds on its own (her look would replace that).
+    Talking keeps the predicate it was asked under since KRI-1660; a self-narrated Talking draft
+    (``TALKING_HEAD`` from a narrated format) is not asked."""
+    from app.kria.brief_checks import defers_caption_words_to_phone_render  # noqa: PLC0415
+
+    edit_format = strategy.get("edit_format")
+    opening = strategy.get("opening_title")
+    if edit_format == "subtitled" and defers_caption_words_to_phone_render(
+        creator_id=creator_id,
+        edit_format="subtitled",
+        audio_strategy=strategy.get("audio_strategy"),
+        clip_paths=clip_paths,
+    ):
+        return LookTarget("talking_head", "talking", opening) if isinstance(opening, str) else None
+    from app.kria.route_capabilities import resolve_route_id  # noqa: PLC0415
+
+    route_id = resolve_route_id(
+        creator_id=creator_id, edit_format=edit_format, strategy=strategy, clip_paths=clip_paths
+    )
+    route = route_id.value if route_id is not None else None
+    if route not in ROUTE_FAMILIES or route == "talking_head":
+        return None
+    title = _route_title(route, strategy, brief)
+    if not title:
+        return None
+    return LookTarget(route, ROUTE_FAMILIES[route], title)
+
+
+def _route_title(route: str, strategy: Mapping[str, Any], brief: Any) -> str | None:
+    """The opening title ``route`` draws plain (no entrance, bend or hold of its own), read from
+    the same inputs its planner reads, else ``None``."""
+    requirements = brief.live() if brief is not None and hasattr(brief, "live") else []
+    from app.pipeline.phone_narrated_plan import narrated_title_entrance  # noqa: PLC0415
+
+    title = strategy.get("opening_title")
+    if narrated_title_entrance(strategy, requirements) is not None:
+        return None
+    return title if isinstance(title, str) else None
 
 
 @dataclass(frozen=True)
@@ -68,27 +135,39 @@ def fitted_intro_looks(
     seed: str,
     language: str | None,
     excluded_fonts: Collection[str] = (),
+    family: str = "talking",
 ) -> tuple[IntroLook, ...]:
     """Up to `MAX_LOOKS` looks for ``title`` with distinct font pairs, each compiled and placed
-    clean on the typical speaker. Empty on any failure. The rows are shared by every caller:
-    copy before changing them."""
-    return _fitted(title, seed, language, frozenset(excluded_fonts))
+    clean in ``family``'s title rows (on the typical speaker for Talking, on no face for a
+    `FACELESS` route). Empty on any failure. The rows are shared by every caller: copy before
+    changing them."""
+    return _fitted(title, seed, language, frozenset(excluded_fonts), family)
+
+
+def ask_evidence(family: str) -> Any:
+    """What the placement may assume before the render: top-band zones only, the typical speaker
+    on Talking, no face where no speaker is known."""
+    from app.pipeline import intro_styles as styles  # noqa: PLC0415
+
+    if family in FACELESS:
+        return styles.Evidence(face=None, face_source="none", zones=styles._TOP_BAND_ZONES)
+    return styles.Evidence(
+        face=scene_mod.__getattr__("TYPICAL_FACE"),
+        face_source="typical",
+        zones=styles._TOP_BAND_ZONES,
+    )
 
 
 @functools.lru_cache(maxsize=64)
 def _fitted(
-    title: str, seed: str, language: str | None, excluded: frozenset[str]
+    title: str, seed: str, language: str | None, excluded: frozenset[str], family: str
 ) -> tuple[IntroLook, ...]:
     from app.pipeline import intro_styles as styles  # noqa: PLC0415
     from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
     from app.pipeline.phone_title_look import _HOLD_S  # noqa: PLC0415
 
     try:
-        evidence = styles.Evidence(
-            face=scene_mod.__getattr__("TYPICAL_FACE"),
-            face_source="typical",
-            zones=styles._TOP_BAND_ZONES,
-        )
+        evidence = ask_evidence(family)
         words = styles.Title(
             rows=(),
             words=title,
@@ -103,7 +182,7 @@ def _fitted(
         # an exclusion passed in would change every other pair's look for the same seed.
         looks = styles.fit_looks(
             words,
-            route="talking",
+            route=family,
             evidence=evidence,
             canvas=PORTRAIT,
             seed=seed,

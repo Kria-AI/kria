@@ -58,6 +58,9 @@ from app.pipeline import intro_scene as scene_mod
 log = structlog.get_logger(__name__)
 
 INTRO_SCENE_ASK_FIELD = "intro_scene_ask"
+# KRI-1660: on a route without Talking's `opening_title_placement`, the variant's record of how
+# her chat-picked look was fitted (`draw_creator_look`); the finished render's note reads it.
+INTRO_LOOK_FIT_FIELD = "intro_look_fit"
 INTRO_SCENE_VERSION = 1
 MAX_CANDIDATES = 6
 MAX_ATTEMPTS = 9  # compiles + real placements per render, across candidates and zones
@@ -230,23 +233,33 @@ def title_logo_asked(strategy: Mapping[str, Any] | None) -> bool:
 
 def intro_look_applies(
     *,
+    route: str,
     user_id: object,
     title: object,
     policy: Mapping[str, Any] | None,
     strategy: Mapping[str, Any] | None,
     client_protocol: int | None,
 ) -> bool:
-    """KRI-1660: may the creator's own intro look be drawn on this Talking edit? The one gate the
-    chat ask (with the draft's `asked_text_policy`) and the dispatch stamp (with the pinned
-    policy) both read; the worker's own checks (`_intro_scene_title_rows`) are a subset, so a look
-    she is asked for is a look the worker draws. ``title`` must be one plain line: a stack she
-    typed keeps her own lines."""
+    """KRI-1660: may the creator's own intro look be drawn on this edit's opening title?
+    ``route`` is the title family that draws it (`intro_look_fit.LookTarget.family`). The one
+    gate the chat ask (with the draft's `asked_text_policy`) and the dispatch stamp (with the
+    pinned policy) both read; each route's worker checks a subset (`_intro_scene_title_rows`,
+    `draw_creator_look`), so a look she is asked for is a look the worker draws. ``title`` must
+    be one plain line: a stack she typed keeps her own lines. Off Talking, a title entrance or a
+    typed hold in the plan is the route's own look for the title, which hers would replace."""
     from app.config import settings  # noqa: PLC0415
     from app.pipeline import informative_text  # noqa: PLC0415
+    from app.pipeline.intro_look_fit import ROUTE_FAMILIES  # noqa: PLC0415
     from app.pipeline.phone_title_look import split_title_lines  # noqa: PLC0415
 
+    plan = strategy if isinstance(strategy, Mapping) else {}
     return bool(
-        settings.intro_scene_for(user_id)
+        route in ROUTE_FAMILIES.values()
+        and (
+            route == "talking"
+            or (not plan.get("title_animation") and plan.get("opening_title_duration_s") is None)
+        )
+        and settings.intro_scene_for(user_id)
         and settings.title_look_enabled
         and client_protocol is not None
         and client_protocol >= settings.intro_look_ask_min_client_protocol
@@ -343,11 +356,19 @@ def stamp_creator_intro_look(job: Any) -> bool:
     strategy = candidates.get("creator_strategy")
     binding = current.get("creator_brief_binding")
     thread_id = binding.get("thread_id") if isinstance(binding, Mapping) else None
-    title = strategy.get("opening_title") if isinstance(strategy, Mapping) else None
-    if not thread_id or not isinstance(title, str):
+    if not thread_id or not isinstance(strategy, Mapping):
         return False
-    seed = fit.look_seed(thread_id, getattr(job, "user_id", None), title)
-    answer = intro_look_answer(strategy, seed=seed)
+    user_id = getattr(job, "user_id", None)
+    target = fit.look_target(
+        creator_id=user_id,
+        strategy=strategy,
+        brief=_bound_brief(binding),
+        clip_paths=(binding.get("media_snapshot") or {}).get("clip_paths") or (),
+    )
+    if target is None:
+        return False
+    seed = fit.look_seed(thread_id, user_id, target.title)
+    answer = intro_look_answer(strategy, title=target.title, seed=seed)
     if answer is None:
         return False
     option, detail = answer
@@ -357,24 +378,34 @@ def stamp_creator_intro_look(job: Any) -> bool:
         or TITLE_LOOK_ASK_FIELD in current
         or current.get("variants")
         or current.get("_device_render_v1")
-        or strategy.get("edit_format") != "subtitled"
         or (shape_from_all_candidates(candidates) or {}).get("output_orientation") == "landscape"
         or not intro_look_applies(
-            user_id=getattr(job, "user_id", None),
-            title=title,
+            route=target.family,
+            user_id=user_id,
+            title=target.title,
             policy=current.get(PHONE_TEXT_STYLE_FIELD),
             strategy=strategy,
             client_protocol=stamped_client_protocol(candidates.get("creator_client_protocol")),
         )
     ):
         return True
-    stamp = fit.creator_stamp(title, seed, option, detail)
+    stamp = fit.creator_stamp(target.title, seed, option, detail)
     if stamp is None:
         log.warning("intro_look.answer_unreadable", option=option)
         return True
     current[INTRO_SCENE_ASK_FIELD] = stamp
     job.assembly_plan = current
     return True
+
+
+def _bound_brief(binding: Mapping[str, Any]) -> Any:
+    """The brief approval froze (what the question read its title from), else ``None``."""
+    from app.kria.brief_binding import BriefBinding  # noqa: PLC0415
+
+    try:
+        return BriefBinding.model_validate(binding).resolve()
+    except Exception:  # noqa: BLE001 - an unreadable binding only means no brief literals
+        return None
 
 
 def stamp_seeded_intro_scene(job: Any, *, session: Any = None) -> None:
@@ -529,6 +560,102 @@ def fit_intro_scene(
         log.warning("intro_scene.fit_failed", error=str(exc)[:200])
         info["reason"] = "fit_error"
     return None, None, info
+
+
+def draw_creator_look(
+    plan: Mapping[str, Any] | None,
+    title_rows: Sequence[Mapping[str, Any]],
+    *,
+    route: str,
+    user_id: object,
+    canvas: Any,
+    timeline_duration_s: float,
+    language: str | None = None,
+    faces: Sequence[Any] = (),
+    avoid: Sequence[Any] = (),
+    frames: Sequence[Any] = (),
+    policy: Mapping[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+    """KRI-1660: the look she picked in the chat as ``route``'s title rows (`intro_styles`
+    family), in place of ``title_rows``, the route's own plain title as its style and placement
+    passes left it. Fitted like Talking's (`fit_intro_scene`), on top-band zones only, clear of
+    the render's sampled ``faces`` (canvas-space `ProtectedRegion`s) and the ``avoid`` boxes,
+    then inked and outlined on ``frames``. Returns ``(rows, receipt)``, the receipt is what
+    `INTRO_LOOK_FIT_FIELD` keeps for the finished render's note. ``(None, None)``: the job has no
+    creator stamp, or its stamp is not for this plain title (the route keeps its rows as they
+    are). ``(None, receipt)``: the look fit nowhere. Never raises."""
+    from app.config import settings  # noqa: PLC0415
+    from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
+    from app.pipeline import intro_styles as styles  # noqa: PLC0415
+
+    ask = pinned_intro_scene(plan)
+    if ask is None or ask.get("source") != "creator":
+        return None, None
+    live = [row for row in title_rows if not row.get("removed")]
+    if not settings.title_look_enabled or has_text_ask(policy) or len(live) != 1:
+        return None, None
+    row = live[0]
+    title = " ".join(str(row.get("text") or "").split())
+    binding = (plan or {}).get("creator_brief_binding")
+    thread_id = binding.get("thread_id") if isinstance(binding, Mapping) else None
+    if (
+        row.get("animation_phases")
+        or row.get("bend")
+        or not thread_id
+        or fit.look_seed(thread_id, user_id, title) != ask.get("seed")
+    ):
+        return None, None
+    try:
+        top_band = {
+            **ask,
+            "candidates": [
+                {**c, "zones": [z for z in c.get("zones") or [] if z in styles._TOP_BAND_ZONES]}
+                for c in ask.get("candidates") or []
+            ],
+        }
+        start, end = float(row["start_s"]), float(row["end_s"])
+        evidence = styles.Evidence(
+            face_source="none",
+            avoid=list(avoid),
+            zones=styles._TOP_BAND_ZONES,
+            regions=tuple(faces),
+        )
+        rows, _receipt, info = fit_intro_scene(
+            top_band,
+            title,
+            canvas=canvas,
+            timeline_duration_s=timeline_duration_s,
+            duration_s=end - start,
+            language=language_of(title, language),
+            place=styles.place_with(evidence, canvas),
+        )
+        _record_intro_scene({**info, "route": route})
+        if rows is None:
+            return None, {"intro_scene": None, "reason": info.get("reason")}
+        rows = styles.remap_to_route(rows, route)
+        if start:
+            from app.pipeline.title_family import retime_title_rows  # noqa: PLC0415
+
+            rows = retime_title_rows(rows, start, end)
+        rows = intro_ink_pass(rows, frames, canvas=canvas)
+        from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
+        from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
+
+        rows, legibility = title_legibility_pass(rows, frames, canvas=canvas)
+        register_title_legibility(legibility)
+        return rows, {"intro_scene": info.get("chosen"), "reason": "ok"}
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_scene.creator_look_failed", route=route, error=str(exc)[:200])
+        return None, None
+
+
+def _record_intro_scene(info: Mapping[str, Any]) -> None:
+    try:
+        from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+        record_pipeline_event("phone", "intro_scene", dict(info))
+    except Exception:  # noqa: BLE001 - observability only
+        pass
 
 
 def _tag_rows(rows: list[dict[str, Any]], inks: Sequence[str]) -> list[dict[str, Any]]:

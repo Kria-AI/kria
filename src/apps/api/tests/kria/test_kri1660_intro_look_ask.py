@@ -277,7 +277,7 @@ async def test_a_tapped_look_records_what_the_stamp_needs(monkeypatch, looks_on)
     events = (_said(_REQUEST), _asked(question), _tapped(question, key))
     strategy = _strategy(await _gate(monkeypatch, events=events))
     seed = fit.look_seed(THREAD, CREATOR, EN)
-    option, detail = intro_look_answer(strategy, seed=seed)
+    option, detail = intro_look_answer(strategy, title=EN, seed=seed)
     assert option == key
     look = next(look for look in fit.fitted_intro_looks(EN, seed, None) if look.key == key)
     assert detail == look.detail()
@@ -289,7 +289,7 @@ async def test_just_the_title_records_plain(monkeypatch, looks_on):
     question = _question(await _gate(monkeypatch))
     events = (_said(_REQUEST), _asked(question), _tapped(question, fit.PLAIN))
     strategy = _strategy(await _gate(monkeypatch, events=events))
-    assert intro_look_answer(strategy, seed=fit.look_seed(THREAD, CREATOR, EN)) == (
+    assert intro_look_answer(strategy, title=EN, seed=fit.look_seed(THREAD, CREATOR, EN)) == (
         fit.PLAIN,
         {},
     )
@@ -306,7 +306,10 @@ async def test_a_new_title_after_the_tap_asks_again_and_the_old_answer_is_none(
     again = _question(await _gate(monkeypatch, events=events, opening_title=renamed))
     assert again["input_digest"] != question["input_digest"]
     moved = {**answered, "opening_title": renamed}
-    assert intro_look_answer(moved, seed=fit.look_seed(THREAD, CREATOR, renamed)) is None
+    assert (
+        intro_look_answer(moved, title=renamed, seed=fit.look_seed(THREAD, CREATOR, renamed))
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -314,7 +317,7 @@ async def test_unanswered_it_is_asked_once_and_never_holds_approval(monkeypatch,
     question = _question(await _gate(monkeypatch))
     events = (_said(_REQUEST), _asked(question), _said("just make it"))
     strategy = _strategy(await _gate(monkeypatch, events=events))
-    assert intro_look_answer(strategy, seed=fit.look_seed(THREAD, CREATOR, EN)) is None
+    assert intro_look_answer(strategy, title=EN, seed=fit.look_seed(THREAD, CREATOR, EN)) is None
     capability = ChoiceCapability(
         creator_id=CREATOR, client_protocol=INTRO_STYLES_PROTOCOL, thread_id=THREAD
     )
