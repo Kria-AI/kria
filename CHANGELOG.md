@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.43.0] - 2026-11-29
+
+### Changed
+- Fix duplicate title questions and first-cut reviews on iPhone (KRI-1560) (#2575) <!-- release-pr: 2575 -->
+
 ## [0.91.42.0] - 2026-11-29
 
 ### Changed
