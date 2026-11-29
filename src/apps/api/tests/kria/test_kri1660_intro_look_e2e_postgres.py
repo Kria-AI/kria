@@ -1,0 +1,411 @@
+"""KRI-1660 end to end: her tap in the chat draws the first render's intro look.
+
+Each link is the real code. The planner's choice gate asks and records her tap
+(`planner._gate_unresolved_choices`, its DB reads stubbed as in the KRI-1582 test), approval
+freezes the answers (`BriefBinding.create`), the real dispatch (`dispatch_item_render_for` on real
+PostgreSQL, the real job factory and stamps) pins the look, and the real Talking worker
+(`_run_generative_job`, transcript and face sampler stubbed) draws it. The one seam: the worker
+runs on its harness's job carrying the dispatched job's pins (the stamp, the text policy, the
+strategy), because the worker reads footage this test does not have.
+
+Guards for the plan's failure list:
+4  her pick reaches the render: ``source: creator``, the picked pair's faces on her title
+   rows, the approval check accepts the recipe; EN and TR;
+5  "Just the title", unanswered, an answer for an older title, and the kill switch stamp
+   nothing, and the worker draws the kill-switch control's title rows byte for byte;
+6  a look she is asked for is stamped and drawn, and where the ask would not run (a logo
+   above the title, her own title-look ask, an older approving build, landscape) her
+   answer stamps nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import uuid
+from contextlib import ExitStack
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
+
+from app.agents._schemas.creator_agent import CreativeStrategy, ProposeStrategy
+from app.config import settings
+from app.database import sync_engine, sync_session
+from app.kria import planner
+from app.kria.brief import CreativeBrief
+from app.kria.brief_binding import BriefBinding, snapshot_media
+from app.kria.planner import PlannedKriaTurn
+from app.kria.reply_language import reply_language_for
+from app.models import CreationThread, Job, PlanItem
+from app.pipeline import intro_look_fit as fit
+from app.pipeline import intro_scene as scene_mod
+from app.pipeline import intro_scene_pick as pick
+from app.services.choice_questions import CONFLICT_INTRO_LOOK, CONTENT_KEY, tag_event
+from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD
+from app.tasks import generative_build as gb
+from app.tasks.content_plan_build import dispatch_item_render_for
+from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
+
+_database_name = make_url(settings.database_url).database or ""
+if not _database_name.endswith("_test"):
+    pytest.skip(f"refusing to write fixtures to {_database_name!r}", allow_module_level=True)
+try:
+    with sync_engine.connect() as _probe:
+        _probe.execute(text("SELECT 1"))
+except (OperationalError, OSError) as exc:
+    pytest.skip(f"test PostgreSQL unavailable: {exc!r}", allow_module_level=True)
+
+EN = "the biggest design trend right now"
+TR = "bu yılın en büyük tasarım trendi şu an"
+LANGUAGE = {EN: None, TR: "tr"}
+REQUEST = "Make a talking video from my take"
+MEDIA_ID = "analysis-proxy-ios-take.mp4"
+
+
+@pytest.fixture(autouse=True)
+def _flags(monkeypatch):
+    for key, value in {
+        "intro_scene_enabled": True,
+        "intro_scene_user_ids": ["*"],
+        "intro_scene_model_enabled": False,
+        "title_look_enabled": True,
+        "informative_text_designs_enabled": True,
+        "phone_text_styling_enabled": True,
+        "kria_choice_questions_enabled": True,
+        "phone_subtitled_rendering_enabled": True,
+        "subtitled_archetype_enabled": True,
+        "phone_rendering_enabled": True,
+        "phone_render_user_ids": [],
+        "speech_cleanup_mode": "opt_in",
+        "guided_edit_capability_enabled": True,
+        "kria_runtime_v2_phone_enabled": True,
+        "kria_runtime_v2_phone_user_ids": [],
+        "kria_plan_authority_enabled": True,
+        "phone_render_verified_features": [
+            *settings.phone_render_verified_features,
+            "textDesigns",
+        ],
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+
+
+# -- the chat ----------------------------------------------------------------------------------
+
+
+def _draft(title: str, **extra: object) -> dict:
+    return CreativeStrategy(
+        direction="native",
+        edit_format="subtitled",
+        audio_strategy="original_audio",
+        pacing="balanced",
+        rationale="Her take with captions.",
+        opening_title=title,
+        selected_media_ids=[MEDIA_ID],
+        **extra,
+    ).model_dump(mode="json", exclude_none=True)
+
+
+def _said(words: str) -> tuple[str, dict]:
+    return tag_event("user", {}, "user_message", words)
+
+
+async def _gate(monkeypatch, user_id, thread_id, item, title, events, **extra) -> PlannedKriaTurn:
+    monkeypatch.setattr(
+        planner, "load_latest_brief", AsyncMock(return_value=CreativeBrief(version=1))
+    )
+    monkeypatch.setattr(type(settings), "creative_brief_for", lambda _s, _i: True)
+    monkeypatch.setattr(type(settings), "brief_binding_for", lambda _s, _i: True)
+    monkeypatch.setattr(planner, "_load_thread_events", AsyncMock(return_value=list(events)))
+    written = [p.get(CONTENT_KEY) for role, p in events if role == "user" and p.get(CONTENT_KEY)]
+    monkeypatch.setattr(
+        planner, "_load_raw_creator_request", AsyncMock(return_value="\n".join(written))
+    )
+    plan = planner.adapt_creator_action(
+        ProposeStrategy(
+            kind="propose_strategy",
+            strategy=CreativeStrategy(**_draft(title, **extra)),
+            summary="A talking video.",
+        ),
+    )
+    planned = PlannedKriaTurn(
+        plan=plan,
+        manifest_hash="a" * 64,
+        context_hash="b" * 64,
+        client_protocol=INTRO_STYLES_PROTOCOL,
+    )
+    planned = replace(planned, media_snapshot=snapshot_media(item))
+    with reply_language_for(LANGUAGE.get(title)):
+        return await planner._gate_unresolved_choices(
+            SimpleNamespace(), planned, thread_id=thread_id, creator_id=user_id
+        )
+
+
+async def _chat(monkeypatch, user_id, thread_id, item, title, pick_key, **extra) -> dict:
+    """Ask, then (unless ``pick_key`` is None) tap: the strategy the draft carries after."""
+
+    first = await _gate(monkeypatch, user_id, thread_id, item, title, [_said(REQUEST)], **extra)
+    question = first.plan.choice_question
+    if pick_key is None or question is None or question.get("kind") != CONFLICT_INTRO_LOOK:
+        events = [_said(REQUEST), _said("just make it")]
+        if question is not None:
+            events.insert(1, ("assistant", {"choice_question": question, CONTENT_KEY: "?"}))
+    else:
+        key = question["options"][pick_key]["key"]
+        label = question["options"][pick_key]["label"]
+        events = [
+            _said(REQUEST),
+            ("assistant", {"choice_question": question, CONTENT_KEY: "Which look?"}),
+            tag_event(
+                "user",
+                {"choice_selection": {"question_id": question["question_id"], "option_key": key}},
+                "user_message",
+                label,
+            ),
+        ]
+    result = await _gate(monkeypatch, user_id, thread_id, item, title, events, **extra)
+    assert result.plan.mode == "act", result.plan.response
+    return {"asked": question, "strategy": result.plan.intents[0].arguments["strategy"]}
+
+
+# -- approval and dispatch ---------------------------------------------------------------------
+
+
+def _seed(title: str) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID, SimpleNamespace]:
+    user_id, thread_id, _session = _seed_runtime_project()
+    with sync_session() as db:
+        thread_item = db.get(CreationThread, thread_id).active_plan_item_id
+        item = db.get(PlanItem, thread_item)
+        path = f"users/{user_id}/raw/{MEDIA_ID}"
+        item.edit_format = "subtitled"
+        item.item_status = "ready"
+        item.clip_gcs_paths = [path]
+        item.clip_assignments = [
+            {
+                "media_id": MEDIA_ID,
+                "manifest_identity": MEDIA_ID,
+                "gcs_path": path,
+                "kind": "video",
+                "duration_s": 12.0,
+                "has_audio": True,
+                "storage_generation": "1",
+                "analysis": {"duration_s": 12.0, "width": 320, "height": 568},
+                "upload_contract": {
+                    "purpose": "analysis_proxy",
+                    "proxy": {
+                        "original": {
+                            "kind": "video",
+                            "sha256": "c" * 64,
+                            "byte_count": 9_000_000,
+                            "duration_s": 12.0,
+                            "width": 1080,
+                            "height": 1920,
+                            "has_audio": True,
+                        },
+                        "duration_s": 12.0,
+                        "width": 320,
+                        "height": 568,
+                        "frame_rate": 30.0,
+                        "timing_version": 1,
+                    },
+                },
+            }
+        ]
+        db.commit()
+        snapshot = SimpleNamespace(
+            clip_gcs_paths=list(item.clip_gcs_paths),
+            clip_assignments=copy.deepcopy(item.clip_assignments),
+            id=item.id,
+        )
+    return user_id, thread_id, thread_item, snapshot
+
+
+def _dispatch(
+    item_id,
+    thread_id,
+    strategy: dict,
+    *,
+    protocol=INTRO_STYLES_PROTOCOL,
+    shape=None,
+    request=REQUEST,
+):
+    answers = strategy.get("choice_answers") or []
+    with sync_session() as db:
+        row = db.get(PlanItem, item_id)
+        item = SimpleNamespace(
+            clip_gcs_paths=list(row.clip_gcs_paths), clip_assignments=list(row.clip_assignments)
+        )
+    binding = BriefBinding.create(
+        thread_id,
+        CreativeBrief(version=1),
+        latest_message=request,
+        full_creator_request=request,
+        media_snapshot=snapshot_media(item),
+        choice_answers=answers,
+    ).model_dump(mode="json")
+    # The job factory erases the strategy's client-writable answers; dispatch puts the
+    # binding's back (KRI-788).
+    draft = {k: v for k, v in strategy.items() if k != "choice_answers"}
+    with ExitStack() as stack:
+        stack.enter_context(
+            patch(
+                "app.services.smart_captions.resolve_smart_captions_context_sync",
+                return_value=None,
+            )
+        )
+        stack.enter_context(
+            patch(
+                "app.services.edit_proposals.validate_approved_proposal_media_sync",
+                return_value=(None, None),
+            )
+        )
+        stack.enter_context(patch("app.services.job_dispatch.enqueue_orchestrator_sync"))
+        result = dispatch_item_render_for(
+            str(item_id),
+            None,
+            bypass_guided_edit_gate=True,
+            allow_phone_unapproved_montage=True,
+            phone_speech_cleanup_unattended=True,
+            creator_strategy=draft,
+            creator_request=binding["creator_request"],
+            creator_brief_binding=binding,
+            creator_client_protocol=protocol,
+            **({"creator_render_shape": shape} if shape else {}),
+        )
+    assert result.outcome == "dispatched", result
+    with sync_session() as db:
+        job = db.get(Job, uuid.UUID(str(result.job_id)))
+        return copy.deepcopy(job.assembly_plan), copy.deepcopy(job.all_candidates)
+
+
+# -- the worker --------------------------------------------------------------------------------
+
+
+def _render(monkeypatch, plan: dict, candidates: dict) -> tuple[list[dict], dict]:
+    """The real Talking worker over the dispatched pins: her title rows and the recipe check."""
+    from tests.tasks.test_intro_scene_worker import _check, _title_rows
+    from tests.tasks.test_phone_subtitled_narrated_dispatch import _setup_subtitled
+    from tests.tasks.test_phone_subtitled_title_worker import _faces
+
+    _faces(monkeypatch)
+    job, *_ = _setup_subtitled(monkeypatch)
+    title = candidates["creator_strategy"]["opening_title"]
+    job.all_candidates["language"] = LANGUAGE.get(title) or "en"
+    job.all_candidates["creator_strategy"] = copy.deepcopy(candidates["creator_strategy"])
+    pins = {
+        key: copy.deepcopy(plan[key])
+        for key in (PHONE_TEXT_STYLE_FIELD, pick.INTRO_SCENE_ASK_FIELD)
+        if key in plan
+    }
+    job.assembly_plan = {**job.assembly_plan, **pins}
+    gb._run_generative_job(str(job.id))
+    assert job.status == "awaiting_device", job.error_detail
+    _check(job, title)  # the approval check finds her words in the recipe
+    variant = job.assembly_plan["variants"][0]
+    return _title_rows(job), variant.get("opening_title_placement") or {}
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+# -- 4. her pick reaches the render ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
+def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title):
+    user_id, thread_id, item_id, item = _seed(title)
+    chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=1))
+    picked = chat["asked"]["options"][1]["key"]
+    plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
+
+    stamp = plan[pick.INTRO_SCENE_ASK_FIELD]
+    assert stamp["source"] == "creator" and stamp["look"] == picked
+    seed = fit.look_seed(thread_id, user_id, title)
+    look = next(
+        look for look in fit.fitted_intro_looks(title, seed, LANGUAGE[title]) if look.key == picked
+    )
+    assert stamp == fit.creator_stamp(title, seed, picked, look.detail())
+
+    rows, receipt = _render(monkeypatch, plan, candidates)
+    pair = scene_mod.FONT_PAIRS[picked]
+    assert len(rows) >= 2, "the look was drawn, not today's single row"
+    assert {row["font_family"] for row in rows} <= {pair.solid.family, pair.accent.family}
+    assert " ".join(row["text"] for row in rows) == title
+    assert receipt["intro_scene"]["source"] == "creator"
+    assert receipt["intro_scene"]["font_pair"] == picked
+    if LANGUAGE[title] == "tr":
+        assert {row.get("text_language") for row in rows} == {"tr"}
+
+
+# -- 5. every other answer renders today's title -----------------------------------------------
+
+
+def _control(monkeypatch, title: str) -> tuple[dict, dict]:
+    """Today's dispatch: the kill switch closes the ask, so nothing is asked or stamped."""
+    monkeypatch.setattr(settings, "intro_look_ask_min_client_protocol", 999)
+    user_id, thread_id, item_id, item = _seed(title)
+    chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=None))
+    assert chat["asked"] is None or chat["asked"].get("kind") != CONFLICT_INTRO_LOOK
+    dispatched = _dispatch(item_id, thread_id, chat["strategy"])
+    assert pick.INTRO_SCENE_ASK_FIELD not in dispatched[0]
+    monkeypatch.setattr(settings, "intro_look_ask_min_client_protocol", INTRO_STYLES_PROTOCOL)
+    return dispatched
+
+
+@pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
+def test_every_other_answer_renders_today_s_title(monkeypatch, arm):
+    title = EN
+    user_id, thread_id, item_id, item = _seed(title)
+    if arm == "just_the_title":
+        chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=fit.MAX_LOOKS))
+        assert chat["asked"]["options"][fit.MAX_LOOKS]["key"] == fit.PLAIN
+    elif arm == "unanswered":
+        chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=None))
+        assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
+    else:
+        older = "my morning routine in five steps"
+        chat = _run(_chat(monkeypatch, user_id, thread_id, item, older, pick_key=0))
+        assert any(a["kind"] == CONFLICT_INTRO_LOOK for a in chat["strategy"]["choice_answers"])
+        chat["strategy"]["opening_title"] = title
+    plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
+    control_plan, control_candidates = _control(monkeypatch, title)
+    assert pick.INTRO_SCENE_ASK_FIELD not in plan
+    assert plan[PHONE_TEXT_STYLE_FIELD] == control_plan[PHONE_TEXT_STYLE_FIELD]
+    rows, _ = _render(monkeypatch, plan, candidates)
+    control_rows, _ = _render(monkeypatch, control_plan, control_candidates)
+    assert len(control_rows) == 1, "today's title is one row"
+    assert rows == control_rows
+
+
+# -- 6. asked, stamped, drawn agree ------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["logo_above_title", "her_title_look_ask", "older_approving_build", "landscape"],
+)
+def test_her_answer_stamps_nothing_where_the_worker_would_not_draw_it(monkeypatch, case):
+    title = EN
+    user_id, thread_id, item_id, item = _seed(title)
+    chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=0))
+    strategy = chat["strategy"]
+    assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
+    kwargs: dict = {}
+    if case == "logo_above_title":
+        strategy["reaction_beats"] = [
+            {"beat_id": "logo", "trigger": "my logo", "visual_id": "logo", "anchor": "title"}
+        ]
+    elif case == "her_title_look_ask":
+        kwargs["request"] = "Make a talking video from my take, make the title red"
+    elif case == "older_approving_build":
+        kwargs["protocol"] = INTRO_STYLES_PROTOCOL - 1
+    else:
+        kwargs["shape"] = {"output_orientation": "landscape", "landscape_fit": "fill"}
+    plan, _ = _dispatch(item_id, thread_id, strategy, **kwargs)
+    assert pick.INTRO_SCENE_ASK_FIELD not in plan
