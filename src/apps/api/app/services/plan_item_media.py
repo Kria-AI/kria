@@ -83,6 +83,8 @@ def current_detector_policy() -> str:
             # Trimming a stretched pair's tail and head changes them too (KRI-1627).
             "stretched-pairs="
             f"{'enabled' if settings.speech_cleanup_stretched_pairs_enabled else 'off'}",
+            # Cutting a stuttered repeat adds a retake-kind cut (KRI-1626).
+            f"repeats={'enabled' if settings.speech_cleanup_repeat_cut_enabled else 'off'}",
         )
     )
 

@@ -3107,6 +3107,16 @@
    "Bu fotoğraf süresi desteklenen aralığın dışında. Düzenlemeyi değiştirmedim."
   ],
   [
+   "app/kria/planner.py",
+   "The suggestions are too long for one reply. Nothing was changed. Which clips should I suggest text for first?",
+   "Öneriler tek bir yanıt için fazla uzun. Hiçbir şey değişmedi. Önce hangi klipler için yazı önereyim?"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I couldn't prepare text options this time. Your edit is unchanged. Try again.",
+   "Bu kez yazı seçenekleri hazırlayamadım. Düzenlemen değişmedi. Tekrar dene."
+  ],
+  [
    "app/agents/editor_ops_v2/background.py",
    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
    "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."

@@ -46,6 +46,7 @@ from app.agents._schemas.text_animation_phases import TextAnimationPhases
 from app.kria.portable_text import PortableTextLayer
 from app.kria.render_assets import RenderAsset
 from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
+from app.text_fold import same_word
 
 # Caption look, mirrored from the cloud burn (`app.pipeline.narrated_assembler
 # .CAPTION_FONT` and `app.pipeline.captions._ass_header_for`'s
@@ -1754,7 +1755,15 @@ def _split_cue_in_time(cue: dict) -> tuple[dict, dict] | None:
             value -= 0.2 * min(max(gap, 0.0), 0.5) / 0.5
         return value
 
-    cut = min(range(least, count - least + 1), key=cost)
+    cuts = range(least, count - least + 1)
+    # KRI-1626: never between two copies of one word ("son, | son") while another cut exists,
+    # a two-word piece included; only a cue with no other cut is halved on the pair.
+    apart = [
+        cut
+        for cut in range(_MIN_SHORT_SPLIT_WORDS, count - _MIN_SHORT_SPLIT_WORDS + 1)
+        if not same_word(tokens[cut - 1], tokens[cut])
+    ]
+    cut = min([c for c in apart if c in cuts] or apart or cuts, key=cost)
     if words is not None:
         edge = float(words[cut]["start_s"])
     else:

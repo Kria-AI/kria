@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.28.0] - 2026-11-29
+
+### Changed
+- fix(kria): Cusco T1 "Good Take": a word said twice is cut like a restart, and a doubled word never splits a caption (KRI-1626) (#2560) <!-- release-pr: 2560 -->
+
+## [0.91.27.0] - 2026-11-29
+
+### Changed
+- feat(kria): one placement decision per passage for first-draft cards (KRI-1556 A1) (#2553) <!-- release-pr: 2553 -->
+
+## [0.91.26.0] - 2026-11-29
+
+### Fixed
+- fix(kria): tools mode offers a tilt's zoom and photo backdrop only where the edit opens them (KRI-1648) (#2558) <!-- release-pr: 2558 -->
+
+## [0.91.25.0] - 2026-11-29
+
+### Changed
+- Fix editor text options preview on mixed montages (#2557) <!-- release-pr: 2557 -->
+
+## [0.91.24.0] - 2026-11-29
+
+### Changed
+- Allow ordered multi-select in timeline Photos picker (#2555) <!-- release-pr: 2555 -->
+
+## [0.91.23.0] - 2026-11-29
+
+### Changed
+- Distinguish authored montage Save refusal reasons (#2554) <!-- release-pr: 2554 -->
+
 ## [0.91.22.0] - 2026-11-28
 
 ### Changed

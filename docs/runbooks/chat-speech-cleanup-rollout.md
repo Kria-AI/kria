@@ -342,6 +342,22 @@ keep segment is widened, never absorbed). So triage a report accordingly:
   a `tail: true` entry in `diagnostics.stretched_heads` marks each pair. Kill switch:
   `fly secrets set SPEECH_CLEANUP_STRETCHED_PAIRS_ENABLED=false --app nova-video` + api and worker
   restart. Failure modes: `docs/reviews/kri-1627-stretched-pairs-failure-modes.md`.
+- "the video says a word twice" ("…artık son, son kısımlarındayız", Cusco T1, KRI-1626) → a
+  stutter restarts nothing the retake agent sees. `SPEECH_CLEANUP_REPEAT_CUT_ENABLED` (default
+  **off**; needs both retake switches and the filler check) cuts the first copy and the
+  hesitation as a one-word retake: same word exactly twice, a silent pause of 0.4-3 s between
+  the copies, mid-sentence, the kept copy carrying straight on, a voice in each copy and none
+  between, never a number, a filler or a word doubled on purpose ("çok çok", "very very").
+  The cut is re-listened and dropped unless the kept copy and both neighbours are still heard
+  (`diagnostics.filler_check.relisten.dropped`, `unverified: true` when it could not be
+  checked); `diagnostics.repeats` lists each cut (times only). Before enabling: one phone
+  Talking render of the T1 kit's second take with Clean up speech (expect one "son", the
+  cleanup card counting one restart) and one take with a deliberate doubled word (expect it
+  kept). Then `fly secrets set SPEECH_CLEANUP_REPEAT_CUT_ENABLED=true --app nova-video` + api
+  and worker restart (ready analyses are retired once and consent is asked again). "Cleanup cut
+  a word I said twice on purpose" → the same secret `=false` + restart. Either way a doubled
+  word that stays in the audio is never split across two caption lines (no switch). Failure
+  modes: `docs/reviews/kri-1626-stuttered-repeat-failure-modes.md`.
 - "cleanup cut whole words / a quiet second speaker" on a take with no real pause (two
   people talking, one far from the mic; a wrong-language or partial transcript) → the
   ambient silence floor sat above the quiet voice and the transcript had no token there.

@@ -4235,3 +4235,45 @@ restart (analyses redo through the fingerprint).
 **Reversal condition:** a red nightly traced to a merge this rule gave no Mac (add the path to `IOS_NATIVE_INPUTS`; if the cause is not one path, set the kill switch), or the nightly red again for several nights.
 **Kill switch:** repository variable `CI_MAC_SELECTION=full`, shared with the PR rule: every push starts the Mac again from the next run.
 **Guards:** `scripts/ci/test_select_tests.py` (`MainPushMacTests`, failure modes in its docstring; `test_non_pr_suites_stay_full_and_only_the_main_push_mac_narrows`), `scripts/ios/tests/test_testflight_release.py` (`ReleaseInputTests`).
+
+## [2026-11-29] A word said twice by accident is cut like a restart; a doubled word never splits a caption (`SPEECH_CLEANUP_REPEAT_CUT_ENABLED`, KRI-1626)
+
+Context. Cusco T1 (job d988bb99, take 2): "…artık son", a 0.7 s hesitation, "son kısımlarındayız".
+Clean up speech kept both copies (a stutter is no filler, no pause, and no restart the retake agent
+flags), and the caption splitter broke between them: whisper writes the stutter as "son, son", and
+a comma plus a pause is its cheapest break. Proven on the kit clip: two voiced bursts (3.825-4.045,
+4.785-4.965 s) around a voiceless gap; with both word fixes off the analysis reproduces prod's
+three cuts for the take exactly.
+
+Decision. (1) `speech_repeat.find_stuttered_repeats` + `confirm_stuttered_repeats` hand the FIRST
+copy to the planner as a one-word retake span (same snapping, voice-guard exemption, receipts and
+consent fence; no new reason string reaches the phone). Deterministic, no model, no prompt change:
+the same word exactly twice, a stamped gap of up to 3 s that one silence span covers for at least
+0.4 s and up to the kept copy, the first copy mid-sentence, the kept copy unpunctuated and carrying
+straight on, room for each copy's syllables, a voiced run in each stamp and none between, never a
+digit, a filler or a keep-list word (intensifiers, yes/no, greetings, interjections in EN/TR/DE).
+The cut is a `must_verify` target of the re-listen: it stays only when the kept copy and both
+neighbours are still heard; lost or unverifiable (no transcriber, over the cap) puts the word back
+and keeps the silence part of the cut. Switch `SPEECH_CLEANUP_REPEAT_CUT_ENABLED`, default **off**
+like the slate cut because it removes a spoken word; in the policy fingerprint; needs both retake
+switches and the filler check. `DETECTOR_VERSION` → `mixed-gap-v13-repeats`. (2) No switch:
+`captions._split_sentence_by_budget` and `phone_captions._split_cue_in_time` never break between
+two copies of one word (`text_fold.same_word`) while another split exists.
+
+Evidence (no paid call). Real-audio replay of T1_02 with local whisper.cpp as the re-listen: one
+cut 3.76-4.671 s, heard before "Artık son Son kısımlarındayız", after "artık son kısımlarındayız";
+Cusco T2 and T3 on their audio are identical with the switch on. 201 doubled-word pairs in the 222
+recorded word lists under `tests/`: none is taken even with every stamped gap counted as silence
+("Maximo. Maximo.", "Lucas. Lucas, yeah", "leche, leche condensada", "1810, 1810", "Tamam. Tamam.").
+Guards: `tests/tasks/test_kri1626_cusco_t1_stutter_replay.py`, `tests/pipeline/test_speech_repeat.py`
+(`r*`), `tests/pipeline/test_caption_repeat_break.py` (`c*`); every gate mutated, each caught.
+Failure modes: `docs/reviews/kri-1626-stuttered-repeat-failure-modes.md`.
+
+Known gaps. A list item ending on the word the next one starts with, read with a 0.4 s breath
+between them, and an emphasised content word outside the keep list ("big… big trouble") have the
+stutter's shape: the word is then said once. A repeat that opens a sentence is never cut. Row
+wrapping inside one caption and the cloud 14-word splitter are unchanged.
+
+Reversal condition. "Cleanup cut a word I repeated on purpose" traced to a `diagnostics.repeats`
+entry: `SPEECH_CLEANUP_REPEAT_CUT_ENABLED=false` + api and worker restart (analyses redo through
+the fingerprint).

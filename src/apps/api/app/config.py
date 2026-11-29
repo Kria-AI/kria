@@ -2531,6 +2531,23 @@ class Settings(BaseSettings):
         "set SPEECH_CLEANUP_STRETCHED_PAIRS_ENABLED=false --app nova-video` + api and worker "
         "restart.",
     )
+    speech_cleanup_repeat_cut_enabled: bool = Field(
+        default=False,
+        description="Speech-cleanup stuttered-repeat cut (KRI-1626, Cusco T1). A creator who "
+        'says a word, hesitates and says it again ("…artık son, … son kısımlarındayız") '
+        "restarts nothing the retake agent sees, so both copies stayed in and the captions "
+        "showed the word twice. On: the preflight analysis cuts the FIRST copy and the "
+        "hesitation as a one-word retake (app/pipeline/speech_repeat.py): same word twice, "
+        "exactly two copies, a silent pause of 0.4-3 s between them, mid-sentence, the kept "
+        "copy carrying straight on, a voice in each copy and none between, never a number, a "
+        "filler or a word people double on purpose; the cut is re-listened and dropped unless "
+        "the kept copy and both neighbours are still heard. Needs RETAKE_CUT_ENABLED, "
+        "SPEECH_CLEANUP_RETAKES_ENABLED and SPEECH_CLEANUP_FILLER_CHECK_ENABLED (the re-listen). "
+        "Default off: it removes a spoken word. Part of the source policy fingerprint, so a "
+        "flip re-analyzes and asks consent again. `fly secrets set "
+        "SPEECH_CLEANUP_REPEAT_CUT_ENABLED=true --app nova-video` + api and worker restart; "
+        "the same secret `=false` is the kill switch (renders already pinned keep their cuts).",
+    )
 
     speech_cleanup_aligner_model_dir: str = Field(
         default="/opt/models/wav2vec2-base-960h",
@@ -3670,6 +3687,13 @@ class Settings(BaseSettings):
     # the prompt is byte-identical to 1.3.0 (no origin, no generation_prompt, no extra section).
     # Apply: fly secret OVERLAY_PLACEMENT_CROSS_LANGUAGE_ENABLED=false + restart api + worker.
     overlay_placement_cross_language_enabled: bool = True
+    # KRI-1556: first-draft Visuals cards go through `passage_placement.place_passages`: the model
+    # sees the creator's request, candidates reach it in one stable order, and the receipt records
+    # a decision per passage (a passage with no fitting picture is a decision, not a gap). False:
+    # `phone_overlay_receipt`, the prompt and the cards are byte-identical to before.
+    # Apply: `fly secrets set PASSAGE_PLACEMENT_ENABLED=true --app nova-video` (api + worker) +
+    # restart. Rollback = `...=false` + restart.
+    passage_placement_enabled: bool = False
 
     # General overlay matcher/planner queue. These tasks can use transcript
     # fallback and stay on the media-safe render worker in production.
