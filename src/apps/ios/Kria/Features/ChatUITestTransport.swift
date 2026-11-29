@@ -2,18 +2,47 @@
 import AVFoundation
 import Foundation
 import KriaMediaEngine
+import Photos
 import UIKit
 
 /// Offline chat fixture: every HTTP request is intercepted, even if a caller
 /// changes its URL. The existing UI-only fallback supplies projects and drafts.
 enum ChatUITestTransport {
+    @MainActor
+    static func seedMontagePhotos() async {
+        let fixtureNames = ["audit-fail.png", "audit-good.png"]
+        var missing = Set(fixtureNames)
+        PHAsset.fetchAssets(with: .image, options: nil).enumerateObjects { asset, _, _ in
+            missing.subtract(PHAssetResource.assetResources(for: asset).map(\.originalFilename))
+        }
+        guard !missing.isEmpty else { return }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).pngData { context in
+            UIColor.systemPurple.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let inputs = fixtureNames.enumerated().filter { missing.contains($0.element) }
+        await addMontagePhotos(inputs, png: png)
+    }
+
+    private nonisolated static func addMontagePhotos(_ inputs: [(offset: Int, element: String)], png: Data) async {
+        try? await PHPhotoLibrary.shared().performChanges {
+            for (index, name) in inputs {
+                let request = PHAssetCreationRequest.forAsset()
+                request.creationDate = Date(timeIntervalSince1970: 2_000_000_000 + Double(index))
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = name
+                request.addResource(with: .photo, data: png, options: options)
+            }
+        }
+    }
+
     /// Uploads in the re-record fixture run through the same offline server, so the PUT lands and the real attach
     /// path (reserve, upload, replace) runs without a network. Nil for every other fixture: the background session stays.
     static func uploadSessionConfiguration() -> URLSessionConfiguration? {
         guard CreationChatFixture.rerecordMode != nil || CreationChatFixture.uploadsLand else { return nil }
         // Every launch starts with no leftover uploads, except a relaunch that is testing recovery.
         if ProcessInfo.processInfo.environment["KRIA_RERECORD_KEEP_UPLOADS"] != "1" {
-            for suffix in ["", ".preparing", ".photo-selection", ".editor-source-placements"] {
+            for suffix in ["", ".preparing", ".photo-selection", ".editor-source-placements", ".montage-footage-order"] {
                 UserDefaults.standard.removeObject(forKey: "kria.rerecord-ui-fixture.uploads" + suffix)
             }
         }
@@ -518,6 +547,7 @@ final class CreationChatFixture: @unchecked Sendable {
             var capabilities: [String: Any] = ["formats": formatRows.map { ["id": $0.0, "edit_format": $0.1, "max_clips": $0.2] as [String: Any] }, "runtime_versions": runtime == 2 ? [1, 2] : [1], "visuals_enabled": true]
             if offersLipsync { capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]] }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1" { capabilities["live_plan_review_enabled"] = true }
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1" { capabilities["media_library"] = true }
             // `-camera-roll-surface-fixture` (KRI-944): the Camera roll row in the drawer. The surface brings its own fixture API.
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
@@ -832,6 +862,25 @@ final class CreationChatFixture: @unchecked Sendable {
                 threads[itemID] = thread
             }
             return response(operation)
+        }
+        let montageMediaAudit = ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1"
+        if montageMediaAudit, Self.uploadsLand, parts.first == "plan-items", parts.count == 4,
+           parts[2] == "assets", parts[3] == "upload-urls", request.httpMethod == "POST" {
+            if (body["files"] as? [[String: Any]])?.first?["filename"] as? String == nil {
+                return response(["detail": "Fixture needs a filename"], status: 422)
+            }
+            let id = UUID().uuidString
+            return response(["urls": [["reservation_id": id, "gcs_path": "fixture/\(id)", "upload_url": "https://fixture.invalid/upload/\(id)", "upload_headers": [:]]]])
+        }
+        if montageMediaAudit, Self.uploadsLand, parts.first == "plan-items", parts.count == 3,
+           parts[2] == "assets", request.httpMethod == "POST" {
+            guard let id = body["reservation_id"] as? String, let name = body["source_filename"] as? String else {
+                return response(["detail": "Fixture needs a reservation and filename"], status: 422)
+            }
+            if name.hasSuffix("audit-fail.png") { return response(["detail": "Fixture rejected photo"], status: 422) }
+            let visual = ["id": id, "kind": "image", "status": "ready", "source_filename": name]
+            generatedMediaAssets[parts[1], default: []].append(visual)
+            return response(visual)
         }
         if parts.first == "plan-items", parts.count > 1, parts.last == "assets",
            ProcessInfo.processInfo.environment["KRIA_GENERATED_MEDIA"] == "1" {

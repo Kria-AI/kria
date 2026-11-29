@@ -339,7 +339,7 @@ final class SongOrderUITests: XCTestCase {
         addSong.tap()
         XCTAssertTrue(on.staticTexts["Add your song"].waitForExistence(timeout: 5))
         XCTAssertTrue(on.staticTexts["song-rights-note"].exists)
-        XCTAssertTrue(on.staticTexts["Only use songs you have the rights to."].exists)
+        XCTAssertTrue(on.staticTexts["Only use songs you have the rights to. Kria uploads the full file to analyze and render it with your video."].exists)
         XCTAssertTrue(on.buttons["song-skip"].exists, "a song is optional")
         // A song is an audio file: the Upload tile says Files, and with no saved library it goes straight to the Files
         // picker, never to a list that offers Photos.

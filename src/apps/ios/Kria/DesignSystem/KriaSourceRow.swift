@@ -23,9 +23,9 @@ struct KriaSourceOption: Identifiable {
                          isEnabled: isEnabled, action: action)
     }
 
-    static func upload(caption: String? = String(localized: "From your Photos"), identifier: String? = nil, isEnabled: Bool = true,
+    static func upload(symbol: String = uploadSymbol, caption: String? = String(localized: "From your Photos"), identifier: String? = nil, isEnabled: Bool = true,
                        isPreparing: Bool = false, action: @escaping () -> Void) -> KriaSourceOption {
-        KriaSourceOption(id: "upload", symbol: uploadSymbol, title: String(localized: "Upload", comment: "Source option: upload from Photos"), caption: caption, identifier: identifier,
+        KriaSourceOption(id: "upload", symbol: symbol, title: String(localized: "Upload", comment: "Source option: upload from Photos"), caption: caption, identifier: identifier,
                          isEnabled: isEnabled, isPreparing: isPreparing, action: action)
     }
 }

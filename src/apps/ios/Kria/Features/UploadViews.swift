@@ -5,18 +5,30 @@ import UniformTypeIdentifiers
 import CoreTransferable
 import KriaMediaEngine
 
-/// Picks footage, visuals or a voiceover and hands each file to `BackgroundUploadCoordinator`.
-///
-/// KRI-125: with Photos access, the picker reports every tap live (`.continuousAndOrdered`), so an
-/// upload starts the moment a clip is chosen instead of after the user taps Done, and clips that
-/// are already chosen show as selected when it reopens. Everything stateful lives in the
-/// coordinator, not here: `AttachmentSheet` applies `.id(role)` to this view, so switching
-/// Footage↔Visuals destroys every `@State` and any `Task` it owned.
-///
-/// Without Photos access the picker cannot identify individual assets (`itemIdentifier` is nil), so
-/// it falls back to committing on Done — but the batch now runs concurrently instead of one clip at
-/// a time. There is no live start, no preselection and no un-choosing there; the attached list
-/// below the picker is the duplicate guard.
+/// Montage stills use the visual pool; videos keep their original on device and upload an analysis copy.
+struct MontagePhotoIntake {
+    let maximum: Int
+    let attached: Int
+    let attachedIDs: Set<String>
+    let limit: CreationMediaLimit?
+}
+
+struct MontageFootageBudget {
+    var videos: Int
+    var photos: Int
+
+    mutating func accept(_ role: CreationMediaRole) -> Bool {
+        switch role {
+        case .clip where videos > 0: videos -= 1
+        case .visual where photos > 0: photos -= 1
+        default: return false
+        }
+        return true
+    }
+}
+
+/// KRI-125 starts role-specific uploads on each tap when the picker has Photos access.
+/// Mixed montage footage and the limited-access system picker commit only after confirmation.
 struct FootagePickerView: View {
     let libraryEnabled: Bool
     let projectID: UUID
@@ -29,6 +41,7 @@ struct FootagePickerView: View {
     let itemID: String?
     let limit: CreationMediaLimit?
     let destination: ProjectUploadDestination
+    let montagePhotos: MontagePhotoIntake?
     /// KRI-175: called when a pick filled the live picker and it closed itself, so the host can return
     /// to chat too (one talking-to-camera clip: pick it and you're back).
     let onPickerFilled: (() -> Void)?
@@ -51,6 +64,7 @@ struct FootagePickerView: View {
     /// Runs when a source the host launched ends with nothing chosen: its gallery, Files or Saved uploads was cancelled.
     /// Sources the creator starts from this view's own tiles never report it.
     let onLaunchedSourceCancelled: (() -> Void)?
+    let showsReadyDestinationMessage: Bool
     @State private var hostLaunched = false
     @State private var showsSources = false
     @State private var savedUploadsToPhotos = false
@@ -79,6 +93,7 @@ struct FootagePickerView: View {
         itemID: String? = nil,
         limit: CreationMediaLimit? = nil,
         destination: ProjectUploadDestination = .cloud,
+        montagePhotos: MontagePhotoIntake? = nil,
         onPickerFilled: (() -> Void)? = nil,
         onSelectionCompleted: (() -> Void)? = nil,
         onAudioFileSelected: ((URL) -> Void)? = nil,
@@ -87,11 +102,13 @@ struct FootagePickerView: View {
         libraryEnabled: Bool = false,
         controls: FootagePickerControls = .tiles(),
         launchSource: Binding<FootageSourceKind?> = .constant(nil),
-        onLaunchedSourceCancelled: (() -> Void)? = nil
+        onLaunchedSourceCancelled: (() -> Void)? = nil,
+        showsReadyDestinationMessage: Bool = true
     ) {
         self.controls = controls
         self.launchSource = launchSource
         self.onLaunchedSourceCancelled = onLaunchedSourceCancelled
+        self.showsReadyDestinationMessage = showsReadyDestinationMessage
         self.libraryEnabled = libraryEnabled
         self.titleOverride = titleOverride
         self.onPickerFilled = onPickerFilled
@@ -102,6 +119,7 @@ struct FootagePickerView: View {
         self.itemID = itemID
         self.limit = limit
         self.destination = destination
+        self.montagePhotos = montagePhotos
         self.projectID = projectID
         self.uploads = uploads
         self.maximumClipCount = max(0, maximumClipCount)
@@ -123,15 +141,18 @@ struct FootagePickerView: View {
 
     /// Non-blocking disclosure of what is uploaded, shown where the per-upload consent screen used to be.
     private var uploadDisclosure: String? {
-        if role == .song { return String(localized: "Only use songs you have the rights to. Kria uploads the full file to analyze and render it with your video.") }
+        if role == .song { return nil } // The song step presents the notice with the upload action.
+        if montagePhotos != nil { return String(localized: "Kria uploads smaller copies of your videos and full-quality photos. Your original videos stay on this iPhone.") }
         guard role != .voiceover else { return nil }
         switch destination {
-        case .phone: return libraryEnabled ? String(localized: "Uploads are saved for reuse. Kria analyzes a smaller video copy; full-quality originals stay on this iPhone.") : String(localized: "Kria uploads a smaller copy of each video to plan your edit. Full-quality originals stay on this iPhone.")
+        case .phone: return String(localized: "Kria uploads a smaller copy of each video to plan your edit. Full-quality originals stay on this iPhone.")
         case .cloud: return String(localized: "Kria uploads the full-quality originals you choose and keeps them with this project.")
         // A phone-rendered project still uploads Visuals at full quality (so the AI can plan around them)
         // and downloads them again to render. That is the disclosure the per-upload screen carried for
         // this case, so it must not be lost with the screen.
-        case .phoneVisuals: return String(localized: "Kria uploads the full-quality visuals you choose and keeps them with this project so its AI can plan your edit. When your video renders on this iPhone, it downloads them again.")
+        case .phoneVisuals: return showsReadyDestinationMessage
+            ? String(localized: "Kria uploads the full-quality visuals you choose and keeps them with this project so its AI can plan your edit. When your video renders on this iPhone, it downloads them again.")
+            : String(localized: "Kria uploads full-quality overlays to use in this project.")
         default: return nil
         }
     }
@@ -147,6 +168,16 @@ struct FootagePickerView: View {
             reserved: uploads.reservedCount(projectID: projectID, role: role),
             preselected: libraryAuthorized ? showablePreselectedCount : 0
         )
+    }
+    private var montagePhotoRemaining: Int? {
+        montagePhotos.map {
+            let pending = uploads.records.filter { $0.projectID == projectID && $0.role == .visual }.count
+            return max(0, $0.maximum - $0.attached - pending - uploads.reservedCount(projectID: projectID, role: .visual))
+        }
+    }
+    private var remaining: Int { selectionCapacity.remaining + (montagePhotoRemaining ?? 0) }
+    private func matchesRole(_ candidate: CreationMediaRole) -> Bool {
+        candidate == role || (montagePhotos != nil && candidate == .visual)
     }
 
     /// The subset of `ids` the library can still resolve. A clip attached from a photo the user has
@@ -175,30 +206,31 @@ struct FootagePickerView: View {
     }
 
     private var failures: [UploadFailure] {
-        uploads.failures.filter { $0.projectID == projectID && $0.role == role }
+        uploads.failures.filter { $0.projectID == projectID && matchesRole($0.role) }
     }
 
     /// Chosen clips that have no upload record yet (still importing or waiting for a slot), oldest first.
     private var preparingUploads: [(id: UUID, filename: String?)] {
         let recorded = Set(uploads.records.map(\.id))
         return uploads.inFlight
-            .filter { $0.value.projectID == projectID && $0.value.role == role && !recorded.contains($0.key) }
+            .filter { $0.value.projectID == projectID && matchesRole($0.value.role) && !recorded.contains($0.key) }
             .sorted { $0.value.startedAt < $1.value.startedAt }
             .map { (id: $0.key, filename: $0.value.filename) }
     }
 
-    var body: some View {
+    private var pickerContent: some View {
         VStack(alignment: .leading, spacing: 14) {
             if showsHeading { KriaSectionLabel(title: String(localized: "Add \(displayTitle.lowercased())")) }
             sourceControls
-            if let message = destination.message {
+            if let message = destination.message, showsReadyDestinationMessage || !destination.canUpload {
                 Text(message).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             }
             if let disclosure = uploadDisclosure {
                 Text(disclosure).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
             }
-            if let selectionMessage, selectionCapacity.remaining > 0 {
+            if let selectionMessage, montagePhotos != nil || selectionCapacity.remaining > 0 {
                 Text(selectionMessage).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("footage-selection-message")
             }
             // Clips still being prepared: not yet an upload record, but already chosen. Shown at once, with
             // their thumbnail, so the user sees each pick land instead of waiting for it to finish uploading.
@@ -207,40 +239,56 @@ struct FootagePickerView: View {
                     CreationRecordThumbnail(recordID: item.id, version: uploads.previewVersion)
                 }
             }
-            ForEach(uploads.records.filter { $0.projectID == projectID && $0.role == role }) { record in
-                VStack(alignment: .leading, spacing: 4) {
-                    // A clip that finished uploading but could not attach is still removable: without that it sat in
-                    // the list forever, keeping Continue disabled.
-                    KriaMediaRow(
-                        name: BackgroundUploadCoordinator.displayFilename(record.filename),
-                        status: record.uploadFailed == true ? .failed(String(localized: "Upload failed")) : .uploading(uploads.progress[record.id] ?? 0),
-                        trailing: .remove(label: record.uploadCompleted == true ? String(localized: "Remove") : String(localized: "Cancel")) { Task { await uploads.cancel(recordID: record.id) } },
-                        onRetry: record.uploadFailed == true ? { Task { await uploads.retryUpload(recordID: record.id) } } : nil,
-                        onFill: true
-                    ) { CreationRecordThumbnail(recordID: record.id, version: uploads.previewVersion) }
-                    if record.uploadCompleted == true {
-                        Button("Retry attach") { Task { await uploads.retryAttachment(recordID: record.id) } }
-                            .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
-                    }
-                    // Failed uploads explain themselves in the failure notices below.
-                    if record.uploadFailed != true {
-                        Text(UploadProgressCaption.text(progress: uploads.progress[record.id], completed: record.uploadCompleted == true, online: network.isOnline))
-                            .kriaType(.caption).foregroundStyle(KriaColor.mutedInk).monospacedDigit()
-                            .accessibilityIdentifier("upload-progress-caption")
-                    }
-                    if let deadline = record.retentionExpiresAt {
-                        Text("Temporary source removed by \(deadline.formatted(date: .abbreviated, time: .shortened)).").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                    }
-                }
-            }
+            ForEach(pendingRecords) { pendingUploadRow($0) }
             // A failed clip is reported next to the ones that worked. One shared line can't do that:
             // with uploads overlapping, a later clip's success would erase an earlier clip's failure.
             ForEach(failures) { failure in
-                KriaNoticeCard(tone: .failure, title: "\(failure.filename): \(failure.message)",
+                KriaNoticeCard(tone: .failure, title: "\(BackgroundUploadCoordinator.displayFilename(failure.filename)): \(failure.message)",
                                link: KriaNoticeAction(title: String(localized: "Dismiss")) { uploads.dismissFailure(id: failure.id) })
             }
             if let error = uploads.lastError, failures.isEmpty { Text(error).font(KriaFont.body(12)).foregroundStyle(KriaColor.zinc) }
         }
+    }
+
+    private var pendingRecords: [UploadRecoveryRecord] {
+        uploads.records.filter { $0.projectID == projectID && matchesRole($0.role) }
+    }
+
+    private func pendingUploadRow(_ record: UploadRecoveryRecord) -> some View {
+        let progress = uploads.progress[record.id] ?? 0
+        let failed = record.uploadFailed == true
+        let uploaded = record.uploadCompleted == true
+        let status: KriaMediaRow<CreationRecordThumbnail>.Status = failed
+            ? .failed(String(localized: "Upload failed")) : .uploading(progress)
+        return VStack(alignment: .leading, spacing: 4) {
+            KriaMediaRow(
+                name: BackgroundUploadCoordinator.displayFilename(record.filename), status: status,
+                trailing: .remove(label: uploaded ? String(localized: "Remove") : String(localized: "Cancel")) {
+                    Task { await uploads.cancel(recordID: record.id) }
+                },
+                onRetry: failed ? { Task { await uploads.retryUpload(recordID: record.id) } } : nil,
+                onFill: true
+            ) {
+                CreationRecordThumbnail(recordID: record.id, version: uploads.previewVersion)
+            }
+            if uploaded {
+                Button("Retry attach") { Task { await uploads.retryAttachment(recordID: record.id) } }
+                    .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
+            }
+            if !failed {
+                Text(UploadProgressCaption.text(progress: progress, completed: uploaded, online: network.isOnline))
+                    .kriaType(.caption).foregroundStyle(KriaColor.mutedInk).monospacedDigit()
+                    .accessibilityIdentifier("upload-progress-caption")
+            }
+            if let deadline = record.retentionExpiresAt {
+                Text("Temporary source removed by \(deadline.formatted(date: .abbreviated, time: .shortened)).")
+                    .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+            }
+        }
+    }
+
+    var body: some View {
+        pickerContent
         .accessibilityElement(children: .contain)
         .task {
             libraryAuthorized = PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized
@@ -249,28 +297,15 @@ struct FootagePickerView: View {
         }
         .onChange(of: launchSource.wrappedValue) { _, _ in startLaunchedSource() }
         .onChange(of: preselectedIdentifiers) { _, _ in refreshShowablePreselected() }
-        .modifier(FootagePhotosPicker(
-            isPresented: $showingPhotosPicker,
-            selection: $photoItems,
-            limit: selectionCapacity.pickerSelectionLimit,
-            filter: role == .visual ? visualPickerFilter : .videos,
-            kinds: role == .visual ? visualGalleryKinds : .videos,
-            libraryBacked: libraryAuthorized,
-            heading: role == .clip ? String(localized: "Choose clips") : String(localized: "Choose \(displayTitle.lowercased())"),
-            offersSaved: libraryEnabled,
-            onFilled: onPickerFilled,
-            didChooseNewFootage: $photosPickerHasNewFootage,
-            onSelectionCompleted: onSelectionCompleted,
-            onRecord: recordAction,
-            onSwitch: { start($0) },
-            onCancelled: launchedSourceCancelled,
-            emptyCloseCancels: role == .clip
-        ))
-        .onChange(of: photoItems) { _, items in reconcile(items) }
+        .modifier(photosPicker)
+        .onChange(of: photoItems) { _, items in
+            if montagePhotos == nil { reconcile(items) }
+            else if !libraryAuthorized, !items.isEmpty { importMontagePhotos(items) }
+        }
         .fileImporter(
             isPresented: $showingFileImporter,
-            allowedContentTypes: role.isAudio ? [.audio] : role == .visual ? visualContentTypes : [.movie],
-            allowsMultipleSelection: role.isAudio && onAudioFileSelected != nil ? false : selectionCapacity.remaining > 1,
+            allowedContentTypes: role.isAudio ? [.audio] : role == .visual || montagePhotos != nil ? visualContentTypes : [.movie],
+            allowsMultipleSelection: role.isAudio && onAudioFileSelected != nil ? false : remaining > 1,
             onCompletion: importFiles,
             onCancellation: launchedSourceCancelled
         )
@@ -283,7 +318,8 @@ struct FootagePickerView: View {
             SavedUploadsView(projectID: projectID, itemID: itemID, role: role, destination: destination,
                              capacity: selectionCapacity.remaining, uploads: uploads, onAdded: {
                 savedUploadsAdded = true
-            }, onChoosePhotos: role.isAudio ? nil : { savedUploadsToPhotos = true; showingSavedUploads = false })
+            }, onChoosePhotos: role.isAudio ? nil : { savedUploadsToPhotos = true; showingSavedUploads = false },
+                             montagePhotoCapacity: montagePhotoRemaining)
         }
         .sheet(isPresented: $showsSources) {
             UploadSourcesSheet(noun: sourcesNoun, offersPhotos: !role.isAudio, offersSaved: libraryEnabled) { kind in
@@ -299,8 +335,35 @@ struct FootagePickerView: View {
         }
     }
 
+    private var photosPicker: FootagePhotosPicker {
+        let mixed = montagePhotos != nil
+        let useVisualTypes = role == .visual || mixed
+        let onConfirmed: (([PhotosPickerItem]) -> Void)? = mixed ? { importMontagePhotos($0) } : nil
+        let heading = mixed ? String(localized: "Choose photos and videos")
+            : role == .clip ? String(localized: "Choose clips") : String(localized: "Choose \(displayTitle.lowercased())")
+        return FootagePhotosPicker(
+            isPresented: $showingPhotosPicker,
+            selection: $photoItems,
+            limit: mixed ? max(1, remaining) : selectionCapacity.pickerSelectionLimit,
+            filter: useVisualTypes ? visualPickerFilter : .videos,
+            kinds: useVisualTypes ? visualGalleryKinds : .videos,
+            libraryBacked: libraryAuthorized,
+            heading: heading,
+            offersSaved: libraryEnabled,
+            onFilled: onPickerFilled,
+            didChooseNewFootage: $photosPickerHasNewFootage,
+            onSelectionCompleted: onSelectionCompleted,
+            onRecord: selectionCapacity.remaining > 0 ? recordAction : nil,
+            onSwitch: { start($0) },
+            onCancelled: launchedSourceCancelled,
+            emptyCloseCancels: role == .clip,
+            onConfirmed: onConfirmed
+        )
+    }
+
     private var sourcesNoun: String {
-        switch role {
+        if montagePhotos != nil { return String(localized: "photos and videos") }
+        return switch role {
         case .song: String(localized: "songs")
         case .voiceover: String(localized: "audio files")
         case .visual: String(localized: "photos and videos")
@@ -312,21 +375,25 @@ struct FootagePickerView: View {
 
     @ViewBuilder private var sourceControls: some View {
         if case .tiles(let record, let third) = controls {
-            let blocked = selectionCapacity.remaining == 0 || !destination.canUpload
+            let blocked = remaining == 0 || !destination.canUpload
             // Audio has no Photos source: with no saved library it goes straight to Files.
             let uploadsDirectly = role.isAudio && !libraryEnabled
             let options: [KriaSourceOption] = [
                 record.map { action in
-                    KriaSourceOption.record(caption: role == .voiceover ? String(localized: "Use your mic") : String(localized: "Film now"), isEnabled: !blocked, action: action)
+                    KriaSourceOption.record(caption: role == .voiceover ? String(localized: "Use your mic") : String(localized: "Film now"),
+                                            isEnabled: destination.canUpload && selectionCapacity.remaining > 0, action: action)
                 },
                 KriaSourceOption.upload(
-                    caption: role == .voiceover ? String(localized: "Use an audio file") : role == .song ? String(localized: "From Files") : role == .visual ? String(localized: "Use existing media") : String(localized: "Use existing video"),
-                    isEnabled: !blocked || (selectionCapacity.preselected > 0 && !role.isAudio),
+                    symbol: role.isAudio ? "music.note" : KriaSourceOption.uploadSymbol,
+                    caption: montagePhotos != nil ? String(localized: "Photos and videos")
+                        : role == .voiceover ? String(localized: "Use an audio file") : role == .song ? String(localized: "From Files") : role == .visual ? String(localized: "Use existing media") : String(localized: "Use existing video"),
+                    identifier: montagePhotos != nil ? "montage-footage-upload" : nil,
+                    isEnabled: !blocked || (montagePhotos == nil && selectionCapacity.preselected > 0 && !role.isAudio),
                     action: { hostLaunched = false; if uploadsDirectly { beginImport(source: .files) } else { openSources() } }),
                 third
             ].compactMap { $0 }
             KriaSourceRow(options: options,
-                          disabledReason: selectionCapacity.remaining == 0 && destination.canUpload
+                          disabledReason: remaining == 0 && destination.canUpload && !role.isAudio
                             ? (role == .visual ? String(localized: "You’ve added \(max(maximumClipCount, attachedClipCount)) items, the most for this edit.") : String(localized: "You’ve added \(max(maximumClipCount, attachedClipCount)) clips, the most for this edit.")) : nil)
         }
     }
@@ -391,6 +458,7 @@ struct FootagePickerView: View {
         // A new batch starts clean: earlier failures were already shown, and one for a clip the user is
         // now adding again would otherwise sit there forever after the retry succeeds.
         uploads.clearFailures(projectID: projectID, role: role)
+        if montagePhotos != nil { uploads.clearFailures(projectID: projectID, role: .visual) }
         selectionMessage = nil
         if source == .photos { Task { await presentPhotosPicker() } }
         else { showingFileImporter = true }
@@ -401,11 +469,16 @@ struct FootagePickerView: View {
         let wasAuthorized = libraryAuthorized
         libraryAuthorized = await LibraryPhotosPickerSheet.hasFullAccess()
         if libraryAuthorized, ProcessInfo.processInfo.arguments.contains("-ui-testing-seed-photo-video") { await Self.seedUITestVideo() }
+        #if DEBUG
+        if libraryAuthorized, ProcessInfo.processInfo.arguments.contains("-ui-testing-mixed-montage-photos") {
+            await ChatUITestTransport.seedMontagePhotos()
+        }
+        #endif
         refreshShowablePreselected()
         // Seed with what is already chosen, so those clips render as selected and can't be re-picked.
         // Only assets the library can still show: seeding one it can't resolve would have the picker
         // drop it, and that must not be able to look like the user un-choosing it.
-        photoItems = libraryAuthorized ? Self.resolvable(preselectedIdentifiers).map { PhotosPickerItem(itemIdentifier: $0) } : []
+        photoItems = libraryAuthorized && montagePhotos == nil ? Self.resolvable(preselectedIdentifiers).map { PhotosPickerItem(itemIdentifier: $0) } : []
         // The first time access is granted, the picker modifier below swaps to the library-backed
         // variant. Presenting in the same pass as that swap can silently fail to present, so give the
         // new modifier a moment to install. Happens once per permission grant, not per presentation.
@@ -473,6 +546,107 @@ struct FootagePickerView: View {
         reconcile(photoItems)
     }
 
+    private func montageRole(types: [UTType]) -> CreationMediaRole? {
+        if types.contains(where: { $0.conforms(to: .movie) || $0.conforms(to: .video) }) { return .clip }
+        if types.contains(where: { $0.conforms(to: .image) }) { return .visual }
+        return nil
+    }
+
+    private func importMontagePhotos(_ items: [PhotosPickerItem]) {
+        guard let montagePhotos, !items.isEmpty else { return }
+        var knownKinds: [String: CreationMediaRole] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: items.compactMap(\.itemIdentifier), options: nil).enumerateObjects { asset, _, _ in
+            if asset.mediaType == .video { knownKinds[asset.localIdentifier] = .clip }
+            if asset.mediaType == .image { knownKinds[asset.localIdentifier] = .visual }
+        }
+        let known = Set(preselectedIdentifiers + uploads.preselectedIdentifiers(
+            projectID: projectID, role: .visual, itemID: itemID, attachedMediaIDs: montagePhotos.attachedIDs
+        ))
+        var budget = MontageFootageBudget(videos: selectionCapacity.remaining, photos: montagePhotoRemaining ?? 0)
+        var didStart = false
+        for item in items {
+            let identifier = item.itemIdentifier
+            if let identifier, known.contains(identifier) { continue }
+            guard let target = identifier.flatMap({ knownKinds[$0] }) ?? montageRole(types: item.supportedContentTypes) else {
+                selectionMessage = CreationUploadError.unsupportedType.localizedDescription
+                continue
+            }
+            guard budget.accept(target) else { showMontageCapacityMessage(); continue }
+            let purpose: UploadPurpose = target == .clip ? .analysisProxy : .cloudRenderSource
+            let targetLimit = target == .clip ? limit : montagePhotos.limit
+            if let identifier, libraryAuthorized {
+                let knownAttached = target == .clip ? attachedMediaIDs : montagePhotos.attachedIDs
+                let work = uploads.select(.init(assetIdentifier: identifier, projectID: projectID, role: target, purpose: purpose,
+                                                itemID: itemID, limit: targetLimit, attachedMediaIDs: knownAttached),
+                                          debounce: .zero, montageFootage: true) {
+                    try await PhotoItemFileLoader().load(item: item, identifier: identifier)
+                }
+                didStart = didStart || work != nil
+            } else {
+                let id = UUID()
+                uploads.rememberMontageFootage([id.uuidString], projectID: projectID)
+                uploads.markInFlight(id, projectID: projectID, role: target)
+                didStart = true
+                Task {
+                    guard let media = try? await item.loadTransferable(type: ImportedMedia.self) else {
+                        uploads.clearInFlight(id)
+                        uploads.reportFailure(id: id, projectID: projectID, role: target, filename: String(localized: "Selected item"),
+                                              message: String(localized: "This file couldn’t be read. Try Files or choose it again."))
+                        return
+                    }
+                    _ = await uploads.enqueue(fileURL: media.url, projectID: projectID, source: .photos, consentGiven: true,
+                                              purpose: purpose, role: target, itemID: itemID, limit: targetLimit, recordID: id)
+                }
+            }
+        }
+        photosPickerHasNewFootage = didStart
+        if !libraryAuthorized {
+            photoItems = []
+            if didStart {
+                Task { @MainActor in
+                    await Task.yield()
+                    guard !showingPhotosPicker, photosPickerHasNewFootage else { return }
+                    photosPickerHasNewFootage = false
+                    onSelectionCompleted?()
+                }
+            }
+        }
+    }
+
+    private func showMontageCapacityMessage() {
+        selectionMessage = String(localized: "Some picks didn’t fit. This edit has separate limits for photos and videos.")
+    }
+
+    private func importMontageFiles(_ urls: [URL], photos: MontagePhotoIntake) {
+        var budget = MontageFootageBudget(videos: selectionCapacity.remaining, photos: montagePhotoRemaining ?? 0)
+        let accepted = urls.compactMap { url -> (URL, UUID, CreationMediaRole)? in
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            let contentType = (try? url.resourceValues(forKeys: [.contentTypeKey]))?.contentType
+                ?? UTType(filenameExtension: url.pathExtension)
+            guard let contentType, let target = montageRole(types: [contentType]) else {
+                uploads.reportFailure(projectID: projectID, role: .clip, filename: url.lastPathComponent,
+                                      message: CreationUploadError.unsupportedType.localizedDescription)
+                return nil
+            }
+            guard budget.accept(target) else { showMontageCapacityMessage(); return nil }
+            return (url, UUID(), target)
+        }
+        guard !accepted.isEmpty else { return }
+        uploads.rememberMontageFootage(accepted.map { $0.1.uuidString }, projectID: projectID)
+        for (url, id, target) in accepted { uploads.markInFlight(id, projectID: projectID, role: target, filename: url.lastPathComponent) }
+        Task {
+            onSelectionCompleted?()
+            for (url, id, target) in accepted {
+                let accessed = url.startAccessingSecurityScopedResource()
+                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                _ = await uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true,
+                                          purpose: target == .clip ? .analysisProxy : .cloudRenderSource, role: target,
+                                          itemID: itemID, limit: target == .clip ? limit : photos.limit, recordID: id)
+            }
+        }
+    }
+
     /// No-Photos-access path: today's commit-on-Done behavior, minus the one-at-a-time wait.
     private func importUnidentified(_ items: [PhotosPickerItem]) {
         guard !items.isEmpty else { return }
@@ -514,7 +688,11 @@ struct FootagePickerView: View {
     /// the user editing it mid-upload can't change what is sent), and overlapping N real copies
     /// would only thrash the disk.
     private func importFiles(_ result: Result<[URL], any Error>) {
-        guard case .success(let urls) = result else { return }
+        guard case .success(let urls) = result else {
+            if montagePhotos != nil, case .failure(let error) = result { selectionMessage = error.localizedDescription }
+            return
+        }
+        if let montagePhotos { importMontageFiles(urls, photos: montagePhotos); return }
         if role.isAudio, let onAudioFileSelected {
             importVoiceoverPreview(urls, onAudioFileSelected: onAudioFileSelected)
             return
@@ -598,6 +776,7 @@ private struct FootagePhotosPicker: ViewModifier {
     /// Whether closing without a new pick (Done with nothing added, a swipe down) counts as a cancel. Only clips report
     /// what they chose, so only they can tell.
     var emptyCloseCancels = false
+    var onConfirmed: (([PhotosPickerItem]) -> Void)? = nil
     @State private var closedByFilling = false
     @State private var sawSystemSelection = false
     @State private var cancelled = false
@@ -632,12 +811,13 @@ private struct FootagePhotosPicker: ViewModifier {
                     onSwitch: onSwitch.map { switchTo in { kind in afterDismiss = { switchTo(kind) }; isPresented = false } },
                     cancel: { cancelled = true; isPresented = false }
                 ) { filled in
+                    onConfirmed?(selection)
                     closedByFilling = filled
                     isPresented = false
                 }
             }
         } else {
-            content.photosPicker(isPresented: $isPresented, selection: $selection, maxSelectionCount: limit, matching: filter)
+            content.photosPicker(isPresented: $isPresented, selection: $selection, maxSelectionCount: limit, selectionBehavior: .ordered, matching: filter)
                 .onChange(of: selection) { _, items in if !items.isEmpty { sawSystemSelection = true } }
                 .onChange(of: isPresented) { _, presented in
                     if presented { sawSystemSelection = false; return }
