@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.44.0] - 2026-11-29
+
+### Changed
+- feat(kria): voice rules for the planner's creator-facing text (KRI-1601) (#2566) <!-- release-pr: 2566 -->
+
 ## [0.91.43.0] - 2026-11-29
 
 ### Changed
