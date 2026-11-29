@@ -3203,7 +3203,7 @@ async def _plan_editor_revision(
                 turn_value="decision",
                 response=say(en="No title added.", tr="Başlık eklenmedi."),
             )
-        ops = _with_settled_title([], title_answer.state)
+        ops = _with_settled_title([], title_answer.state, target.snapshot)
         plan = adapt_editor_action(
             reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."), ops=ops
         )
@@ -3246,7 +3246,7 @@ async def _plan_editor_revision(
     )
     ops = [] if preview_only else list(response.ops or [])
     if title_answer is not None:
-        ops = _with_settled_title(ops, title_answer.state)
+        ops = _with_settled_title(ops, title_answer.state, target.snapshot)
     if (
         ops
         and editor_state is not None
@@ -6401,15 +6401,50 @@ def _settled_title_note(state: CreativeCopyState) -> str:
     return "Opening title: she chose no title; do not add one."
 
 
-def _with_settled_title(ops: Sequence[Any], state: CreativeCopyState) -> list[Any]:
-    """The editor's ops with the title she settled: her exact words, or none at all.
+def _with_settled_title(
+    ops: Sequence[Any], state: CreativeCopyState, snapshot: dict[str, Any]
+) -> list[Any]:
+    """Materialize the selected title in the native editor's timed text lane."""
+    from types import SimpleNamespace  # noqa: PLC0415
 
-    Any opening words the model wrote are dropped (they are not hers), so the edit carries the
-    title exactly once, or never after "No title".
-    """
-    kept = [op for op in ops if _opening_words(op) is None]
-    if state.approved:
-        kept.append({"op": "set_title", "title": state.approved})
+    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+    from app.services.suggestions.context import title_bar  # noqa: PLC0415
+
+    existing = title_bar(SimpleNamespace(snapshot=snapshot), editor_ids=title_bar_ids(snapshot))
+    title_id = existing[1].get("id") if existing is not None else None
+    title_index = next(
+        (
+            index
+            for index, bar in enumerate(snapshot.get("text_bars") or [])
+            if title_id and isinstance(bar, Mapping) and bar.get("id") == title_id
+        ),
+        None,
+    )
+    kept = [
+        op
+        for op in ops
+        if _opening_words(op) is None
+        and not (
+            isinstance(op, Mapping)
+            and op.get("op") == "edit_text"
+            and title_index is not None
+            and op.get("bar_index") == title_index
+        )
+    ]
+    if not state.approved:
+        return kept
+    if title_index is not None:
+        kept.append({"op": "edit_text", "bar_index": title_index, "text": state.approved})
+    else:
+        kept.append(
+            {
+                "op": "add_text",
+                "text": state.approved,
+                "start_s": 0.0,
+                "end_s": min(3.0, float(snapshot.get("total_duration_s") or 0.0)),
+                "as_title": True,
+            }
+        )
     return kept
 
 

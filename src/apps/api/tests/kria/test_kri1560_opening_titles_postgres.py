@@ -397,7 +397,10 @@ async def test_selected_title_on_a_finished_montage_stages_only_the_title_lane(m
         )
         assert len(drafts) == 1
         payload = dict(drafts[0].snapshot_json or {}).get("editor_payload") or {}
-    assert payload.get("title") == selected["label"]
+    assert payload.get("title") is None
+    assert [(row["role"], row["text"]) for row in payload["text_elements"]] == [
+        ("title", selected["label"])
+    ]
     assert payload.get("timeline_slots") is None
     assert payload.get("mix") is None
     assert not [row for row in _events(case.thread_id) if row[1] == "approval_requested"]
@@ -534,11 +537,14 @@ async def test_generated_then_custom_title_confirmation_edits_the_existing_monta
             .all()
         )
     assert list(tools) == ["draft.apply_editor_ops"]
-    assert payload.get("title") == (custom if custom_wording else suggested)
+    assert payload.get("title") is None
+    rows = payload["text_elements"]
+    assert [row["text"] for row in rows if row.get("role") == "title"] == [
+        custom if custom_wording else suggested,
+    ]
     assert payload.get("timeline_slots") is None and payload.get("mix") is None
-    assert payload.get("text_elements") in (None, [label]), (
-        "existing text is not replaced or extended"
-    )
+    assert [row for row in rows if row["id"] == label["id"]] == [label]
+    assert len(rows) == 2, "only the opening title is added beside the existing label"
     assert not [
         row for row in _events(case.thread_id) if row[1] in {"approval_requested", "render_queued"}
     ]
@@ -640,14 +646,19 @@ async def test_a_title_and_a_caption_size_asked_together_apply_once_after_her_ch
     assert len(payloads) == 1, "the caption change is drafted once"
     assert payloads[0]["caption_meta"]["size_px"] == 80
     picked = option["label"] if answer == "title_2" else None
-    assert (payloads[0].get("title") or None) == picked
+    assert payloads[0].get("title") is None
+    titles = [
+        row["text"] for row in payloads[0].get("text_elements") or [] if row.get("role") == "title"
+    ]
+    assert titles == ([picked] if picked else [])
     events = _events(case.thread_id)
     answered_at = max(i for i, row in enumerate(events) if row[0] == "user")
     applied = [i for i, row in enumerate(events) if row[1] == "draft_applied"]
     assert len(applied) == 1 and applied[0] > answered_at, "reported once, after it applies"
     report = events[applied[0]][2]
     assert "Altyazı boyutu" in report
-    assert ("Başlık" in report) == (answer == "title_2"), report
+    if picked:
+        assert picked in report, report
     assert not any(
         isinstance(payload.get("choice_question"), dict)
         for role, _type, _content, payload in events[answered_at:]

@@ -3292,7 +3292,8 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
         "text": str(op["text"]),
         "start_s": float(op["start_s"]),
         "end_s": float(op["end_s"]),
-        "role": "generative_intro",
+        # Only the server's confirmed title planner supplies this marker.
+        "role": "title" if op.get("as_title") is True else "generative_intro",
         "font_family": "Playfair Display",
         "size_px": 72,
         "color": "#FFFFFF",
