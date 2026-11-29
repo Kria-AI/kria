@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.26.0] - 2026-11-29
+
+### Fixed
+- fix(kria): tools mode offers a tilt's zoom and photo backdrop only where the edit opens them (KRI-1648) (#2558) <!-- release-pr: 2558 -->
+
 ## [0.91.25.0] - 2026-11-29
 
 ### Changed
