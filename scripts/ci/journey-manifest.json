@@ -3792,7 +3792,8 @@
         "KriaTests/NativeMontageLayoutProposalTests/testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail",
         "KriaTests/NativeMontageLayoutProposalTests/testBothCreativeBoundariesPreserveOutsideClockAndPanelChoices",
         "KriaTests/NativeMontageLayoutProposalTests/testCreativeStartRefusesToBorrowAnUnrelatedPrecedingClip",
-        "KriaTests/NativeMontagePanelEditingTests/testCreativePanelsKeepPeersAndOutsideTimelineThroughCropReplaceTrimAndUndo"
+        "KriaTests/NativeMontagePanelEditingTests/testCreativePanelsKeepPeersAndOutsideTimelineThroughCropReplaceTrimAndUndo",
+        "KriaTests/NativeMontagePanelEditingTests/testStartAndEndHaveIndependentUndoAndRedoEntries"
       ],
       "paths": [
         "src/apps/api/app/services/montage_layout_suggestions.py",

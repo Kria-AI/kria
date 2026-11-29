@@ -65,6 +65,28 @@ final class NativeMontagePanelEditingTests: XCTestCase {
         }
     }
 
+    func testStartAndEndHaveIndependentUndoAndRedoEntries() throws {
+        for layout in Layout.allCases {
+            let (session, sectionID) = try makeSession(layout: layout)
+            let original = session.document
+            session.resizeMontageBoundary(sectionID: sectionID, edge: .start, delta: 0.2)
+            let afterStart = session.document
+            XCTAssertNotEqual(afterStart, original, layout.rawValue)
+            session.resizeMontageBoundary(sectionID: sectionID, edge: .end, delta: 0.2)
+            let afterEnd = session.document
+            XCTAssertNotEqual(afterEnd, afterStart, layout.rawValue)
+
+            session.undo()
+            XCTAssertEqual(session.document, afterStart, layout.rawValue)
+            session.undo()
+            XCTAssertEqual(session.document, original, layout.rawValue)
+            session.redo()
+            XCTAssertEqual(session.document, afterStart, layout.rawValue)
+            session.redo()
+            XCTAssertEqual(session.document, afterEnd, layout.rawValue)
+        }
+    }
+
     private func makeSession(layout: Layout) throws -> (NativeEditorSession, String) {
         let ids = (0..<4).map { _ in UUID().uuidString }
         let document = EditorDocument(
