@@ -173,6 +173,7 @@ async def test_a_talking_draft_is_asked_with_plain_last_and_none_recommended(
     assert 2 <= len(keys) - 1 <= fit.MAX_LOOKS and keys[-1] == fit.PLAIN
     assert len(set(keys)) == len(keys)
     assert not any(option["recommended"] for option in question["options"])
+    assert question["allow_free_text"] is False, "the looks are the whole choice"
     plain = question["options"][-1]["label"]
     assert plain == ("Sadece başlık" if language == "tr" else "Just the title")
 
@@ -464,6 +465,8 @@ def _shape(fixture: dict) -> dict:
     question = fixture["question"]
     return {
         "text": fixture["text"],
+        "kind": question["kind"],
+        "allow_free_text": question["allow_free_text"],
         "version": question["version"],
         "question_id": question["question_id"],
         "options": [

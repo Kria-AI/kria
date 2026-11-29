@@ -1159,7 +1159,7 @@
     }
    }
   ],
-  "allow_free_text": true,
+  "allow_free_text": false,
   "kind": "intro_look",
   "input_digest": "3c8717393c84cee70f03a78b"
  },

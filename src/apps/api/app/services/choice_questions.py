@@ -378,7 +378,8 @@ def build_choice_question(
         # Replay key: which conflict this answers. Old/other clients ignore it.
         "conflict": candidate.conflict_id,
         "options": options,
-        "allow_free_text": True,
+        # The intro looks are the whole choice, so its card offers no "Type my own".
+        "allow_free_text": candidate.kind != CONFLICT_INTRO_LOOK,
     }
     # Additive fields (clients ignore unknown keys): the collector kind and the digest
     # that scopes the answer to the exact inputs this question was asked about.
