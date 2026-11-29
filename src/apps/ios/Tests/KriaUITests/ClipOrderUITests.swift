@@ -105,18 +105,36 @@ final class ClipOrderUITests: XCTestCase {
         let handle = app.buttons["Reorder " + element(app, "clip-order-thumb-\(id)").label]
         XCTAssertTrue(handle.waitForExistence(timeout: 10), "the row's reorder handle")
         let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        // EXP (throwaway): was the order already different when the drag returned, did it change later, or never?
+        // EXP (throwaway): where is the handle before the press and after the drag, and does waiting for it to be still help?
+        let sheet = element(app, "clip-order-sheet")
+        var settleWait = 0.0
+        if ProcessInfo.processInfo.environment["KRIA_EXP_SETTLE"] == "1" {
+            let start = Date()
+            var last = handle.frame
+            while Date().timeIntervalSince(start) < 8 {
+                usleep(300_000)
+                let now = handle.frame
+                if now == last { break }
+                last = now
+            }
+            settleWait = Date().timeIntervalSince(start)
+        }
         let before = order(app, "clip-order-sheet-list")
+        let handleBefore = handle.frame
+        let sheetBefore = sheet.frame
         let began = Date()
         from.press(forDuration: 0.4, thenDragTo: from.withOffset(CGVector(dx: 0, dy: CGFloat(rows) * 72)))
         let returned = Date().timeIntervalSince(began)
+        let handleAfter = handle.frame
+        let sheetAfter = sheet.frame
         var changedAfter: Double?
         while Date().timeIntervalSince(began) < returned + 6 {
             if order(app, "clip-order-sheet-list") != before { changedAfter = Date().timeIntervalSince(began) - returned; break }
             usleep(100_000)
         }
-        let verdict = changedAfter.map { String(format: "changed %.2fs after the drag returned", $0) } ?? "NEVER changed in 6s"
-        print(String(format: "EXPDRAG row=%@ by=%d dragTook=%.2fs %@ handleFrame=%@", id, rows, returned, verdict, NSCoder.string(for: handle.frame)))
+        let verdict = changedAfter.map { String(format: "changed %.2fs", $0) } ?? "NEVER"
+        print(String(format: "EXPDRAG2 row=%@ by=%d settleWait=%.2fs dragTook=%.2fs %@ handleBeforeY=%.0f handleAfterY=%.0f sheetBeforeY=%.0f sheetAfterY=%.0f",
+                     id, rows, settleWait, returned, verdict, handleBefore.minY, handleAfter.minY, sheetBefore.minY, sheetAfter.minY))
     }
 
     private func openSheet(_ app: XCUIApplication) {

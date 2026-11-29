@@ -13,8 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: a
-          - label: b
+          - label: as-shipped
+            settle: "0"
+          - label: wait-until-still
+            settle: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -42,4 +44,6 @@ jobs:
           xcrun simctl bootstatus "$SIM" -b || true
           xcrun simctl spawn "$SIM" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
       - name: 16 passes of the clip-order drag tests (${{ matrix.label }})
+        env:
+          TEST_RUNNER_KRIA_EXP_SETTLE: ${{ matrix.settle }}
         run: bash scripts/exp-clip-order.sh 16

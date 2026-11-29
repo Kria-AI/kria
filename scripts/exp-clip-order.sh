@@ -10,6 +10,6 @@ for pass in $(seq "$passes"); do
   began=$(date +%s)
   xcodebuild "${common[@]}" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 180 -maximum-test-execution-time-allowance 300 "${only[@]}" test-without-building > pass.log 2>&1
   status=$?
-  grep -E "EXPDRAG|error: -\[|Test Case '.*' (passed|failed)" pass.log | sed -E "s/^.*(EXPDRAG|error: |Test Case)/\\1/" | cut -c1-260 | sed "s/^/[pass $pass] /"
+  grep -E "EXPDRAG2|error: -\[|Test Case '.*' (passed|failed)" pass.log | sed -E "s/^.*(EXPDRAG2|error: |Test Case)/\\1/" | cut -c1-260 | sed "s/^/[pass $pass] /"
   echo "[pass $pass] exit $status in $(( $(date +%s) - began ))s"
 done
