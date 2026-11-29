@@ -4682,10 +4682,16 @@ def title_source_exists(strategy: Mapping[str, Any], brief: Any) -> bool:
     """Would ``plan_unified_montage`` burn an opening title for this strategy + brief?
 
     The clarification gate asks "what are the title's words?" only when this is False, so
-    the question and the render read the same ``_title`` and cannot disagree. Before the
-    plan exists, the labels it will print are the creator's own per-clip words: the brief's
-    clip literals, confirmed shot labels and the resolved clip intents (read as enabled, the
-    phone path's production setting).
+    the question and the render read the same ``_title`` and cannot disagree.
+    """
+    return montage_title(strategy, brief) is not None
+
+
+def montage_title(strategy: Mapping[str, Any], brief: Any) -> str | None:
+    """The opening title ``plan_unified_montage`` would burn for this strategy + brief, else
+    None. Before the plan exists, the labels it will print are the creator's own per-clip
+    words: the brief's clip literals, confirmed shot labels and the resolved clip intents (read
+    as enabled, the phone path's production setting). KRI-1660 asks her intro look for it.
     """
     view = brief_view(brief)
     strategy = _without_withdrawn_texts(strategy, view.withdrawn_texts)
@@ -4697,7 +4703,7 @@ def title_source_exists(strategy: Mapping[str, Any], brief: Any) -> bool:
         *_described_shot_labels(strategy, True).values(),
     ]
     labels = [*creator_labels, *(text for text, creator in intents if not creator)]
-    return _title(strategy, view, labels, creator_labels)[0] is not None
+    return _title(strategy, view, labels, creator_labels)[0]
 
 
 __all__ = [
@@ -4708,6 +4714,7 @@ __all__ = [
     "min_display_s",
     "plan_unified_montage",
     "selected_visual_ids",
+    "montage_title",
     "skia_font_covers",
     "title_from_facts",
     "title_source_exists",

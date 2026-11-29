@@ -120,14 +120,10 @@ struct NativeEditorTextBlockRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                if block.text.isEmpty {
-                    Text("Empty text").foregroundStyle(KriaColor.mutedInk)
-                } else {
-                    Text(block.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Text("\(block.kindLabel) · \(block.timeRange)")
-                    .font(KriaFont.body(11)).monospacedDigit().foregroundStyle(KriaColor.mutedInk)
+            if block.text.isEmpty {
+                Text("Empty text").foregroundStyle(KriaColor.mutedInk).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(block.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             }
             Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(KriaColor.mutedInk)
         }

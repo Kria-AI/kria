@@ -269,12 +269,15 @@ def _visible(plan) -> list:  # noqa: ANN001
 
 def _shown_rows(plan, requirement, frame: float) -> list[dict[str, Any]]:  # noqa: ANN001
     """The plan's texts that already carry ``requirement``'s exact words where it asks."""
+    from app.pipeline.phone_title_look import intro_stack_as_one_row  # noqa: PLC0415
     from app.pipeline.sequence_text_evidence import text_matches  # noqa: PLC0415
     from app.services.creator_render_contract import chapter_text_matches  # noqa: PLC0415
 
+    # An intro look's lines are her one title (KRI-1660), as the pin-time check reads them.
+    visible = intro_stack_as_one_row([e.model_dump(mode="json") for e in _visible(plan)])
     rows = [
-        {"element_id": e.id, "text": e.text, "start_s": e.start_s, "end_s": e.end_s}
-        for e in _visible(plan)
+        {"element_id": r["id"], "text": r["text"], "start_s": r["start_s"], "end_s": r["end_s"]}
+        for r in visible
     ]
     matches = text_matches(rows, requirement.text, role="any", tolerance_s=frame)
     total = float(plan.resolved_duration_s)

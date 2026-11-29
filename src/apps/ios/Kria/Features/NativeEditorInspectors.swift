@@ -224,13 +224,14 @@ struct NativeDocumentInspector: View {
             if let background = session.document.backgroundMusic {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(background.trackID ?? String(localized: "Background music"), systemImage: background.muted ? "speaker.slash" : "waveform")
-                    NativeEditorSlider(session: session, value: $backgroundLevel, in: -40...0, step: 0.5) { Text("Background music level") }
-                        .onChange(of: backgroundLevel) { _, value in session.setBackgroundMusicLevel(value) }
-                        .accessibilityIdentifier("native-editor-background-music-level")
-                    LabeledContent(
-                        "Level",
-                        value: String(localized: "\(backgroundLevel, format: .number.precision(.fractionLength(1))) dB")
+                    NativeLabeledSlider(
+                        session: session, title: String(localized: "Background music level"), accessibilityName: String(localized: "Background music level"),
+                        value: $backgroundLevel, in: -40...0, step: 0.5,
+                        valueText: String(localized: "\(backgroundLevel, format: .number.precision(.fractionLength(1))) dB"),
+                        accessibilityValue: String(localized: "\(backgroundLevel, format: .number.precision(.fractionLength(1))) decibels"),
+                        identifier: "native-editor-background-music-level"
                     )
+                    .onChange(of: backgroundLevel) { _, value in session.setBackgroundMusicLevel(value) }
                 }
                 .padding(12)
                 .background(KriaColor.softZinc)
@@ -240,22 +241,12 @@ struct NativeDocumentInspector: View {
                 Text("No background music lane")
                         .foregroundStyle(KriaColor.zinc)
             }
-            LabeledContent("Title", value: session.document.title ?? String(localized: "Untitled"))
-            // KRI-306: the video shape is a real control now, gated by the server's
-            // `orientation` / `landscape_fit` capabilities. A server that advertises
-            // neither keeps the old read-only line.
+            // KRI-306: the video shape is a real control, gated by the server's `orientation` / `landscape_fit` capabilities.
             if session.hasVideoShapeCapability {
                 NativeVideoShapeSection(session: session)
-            } else {
-                LabeledContent("Orientation", value: NativeVideoShape.orientationLabel(session.document.orientation))
             }
-            LabeledContent("Lyrics", value: session.document.lyrics == nil ? String(localized: "None", comment: "No lyrics") : String(localized: "Available", comment: "Lyrics are available"))
             if !canEditBackground {
                 nativeLockedNote(session: session, keys: ["background_music"], fallback: String(localized: "Background music is locked for this render."))
-            }
-            nativeLockedNoteIfNeeded(session: session, keys: ["title", "lyrics"], fallback: String(localized: "Title and lyrics are read-only in this native pass."))
-            if !session.hasVideoShapeCapability {
-                nativeLockedNoteIfNeeded(session: session, keys: ["orientation"], fallback: String(localized: "Orientation is read-only in this native pass."))
             }
         }
         .onAppear { backgroundLevel = session.document.backgroundMusic?.gainDB ?? 0 }

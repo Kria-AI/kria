@@ -5056,6 +5056,10 @@ def _run_phone_guided_job(
         if placed != raw_plan["text_elements"]:
             raw_plan["text_elements"] = placed
             plan = GuidedStoryExecutionPlan.model_validate(raw_plan)
+    # KRI-1660: after both passes above, which restyle and move the plain title row by row.
+    looked, intro_look_receipt = _guided_creator_look(job_id, snapshot, raw_plan)
+    if looked is not raw_plan:
+        raw_plan, plan = looked, GuidedStoryExecutionPlan.model_validate(looked)
     if plan.narration is not None:
         # "Clean up speech": a required_v1 Job plays exactly the cleaned
         # derivative its immutable preflight snapshot consented to, never the
@@ -5434,6 +5438,10 @@ def _run_phone_guided_job(
                 "ok": False,
             }
         ]
+        if intro_look_receipt:
+            from app.pipeline.intro_scene_pick import INTRO_LOOK_FIT_FIELD  # noqa: PLC0415
+
+            current["variants"][0][INTRO_LOOK_FIT_FIELD] = dict(intro_look_receipt)
         if guided_protected_receipt is not None:
             from app.kria.protected_targets import (  # noqa: PLC0415
                 PROTECTED_TEXT_FIELD,
@@ -20199,6 +20207,15 @@ def _run_phone_narrated_job(
                             )
                         }
                     )
+            # KRI-1660: the intro look she picked in the chat, drawn in the plain title's place.
+            intro_look, intro_look_receipt = _creator_look_hook(
+                job_id,
+                snapshot,
+                route="narrated",
+                timeline_s=float(voiceover_duration_s),
+                language=spoken_lang,
+                shown_rows=spoken_rows,
+            )
             while True:
                 try:
                     recipe = compile_phone_narrated_plan(
@@ -20213,6 +20230,7 @@ def _run_phone_narrated_job(
                         duck_footage_bed="audioDucking" in settings.phone_render_verified_features,
                         opening_title=opening_title,
                         opening_title_end_s=opening_title_end_s,
+                        intro_look=intro_look,
                         lanes=lanes,
                         visuals=visuals,
                         source_audio_media_ids=source_audio_ids,
@@ -20354,6 +20372,16 @@ def _run_phone_narrated_job(
     request = make_device_request(
         job_id=uuid.UUID(job_id), variant_id=variant_id, revision=1, recipe=recipe
     )
+    # KRI-455: the editor preview draws text from the variant, not the pinned recipe, so keep
+    # the title element the recipe was compiled from. Built before the job's row lock: her
+    # intro look (KRI-1660) may fit and trace it here.
+    title_elements = narrated_title_text_elements(
+        recipe,
+        opening_title,
+        end_s=opening_title_end_s,
+        entrance=title_entrance,
+        intro_look=intro_look,
+    )
 
     with _sync_session() as db:
         entry = _lock_owned_entry_job(db, job_id)
@@ -20406,13 +20434,12 @@ def _run_phone_narrated_job(
         }
         if caption_translation_receipt is not None:
             new_entry["caption_translation"] = caption_translation_receipt  # KRI-1501
-        # KRI-455: the editor preview draws text from the variant, not the
-        # pinned recipe, so keep the title element the recipe was compiled from.
-        title_elements = narrated_title_text_elements(
-            recipe, opening_title, end_s=opening_title_end_s, entrance=title_entrance
-        )
         if title_elements or spoken_rows:
             new_entry["narrated_title_text_elements"] = title_elements + spoken_rows
+        if intro_look_receipt:
+            from app.pipeline.intro_scene_pick import INTRO_LOOK_FIT_FIELD  # noqa: PLC0415
+
+            new_entry[INTRO_LOOK_FIT_FIELD] = dict(intro_look_receipt)
         if spoken_receipt is not None:
             new_entry["spoken_text_placement"] = spoken_receipt
         if source_audio_ids is not None:
@@ -20518,6 +20545,174 @@ def _run_phone_narrated_job(
         recipe,
         lambda: _narrated_block_facts(recipe, opening_title, opening_title_end_s, cues),
     )
+
+
+def _text_boxes(rows: Sequence[Mapping[str, Any]], start_s: float, end_s: float) -> list[Any]:
+    """The boxes (`NormalizedBox`) of ``rows`` on screen during ``[start_s, end_s)``: styled
+    rows are measured, a registered box (``{"box": (l, t, r, b), ...}``) is read as it is."""
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.phone_text_style import animation_box, measure_box  # noqa: PLC0415
+    from app.pipeline.render_geometry import NormalizedBox  # noqa: PLC0415
+
+    boxes = []
+    for row in rows:
+        if row.get("removed") or not (
+            float(row.get("start_s") or 0.0) < end_s and start_s < float(row.get("end_s") or 0.0)
+        ):
+            continue
+        box = (
+            row["box"] if "box" in row else animation_box(row, measure_box(row, PORTRAIT), PORTRAIT)
+        )
+        boxes.append(NormalizedBox(*(float(edge) for edge in box)))
+    return boxes
+
+
+def _sampled_faces(faces: Sequence[Any]) -> list[Any]:
+    """This generation's sampled faces (canvas space) as the regions a title placement avoids."""
+    from app.pipeline.render_geometry import NormalizedBox, ProtectedRegion  # noqa: PLC0415
+
+    regions = []
+    for face in faces:
+        box, start, end = (
+            (face["box"], face.get("start_s", 0.0), face.get("end_s", 1e6))
+            if isinstance(face, Mapping)
+            else (face, 0.0, 1e6)
+        )
+        regions.append(
+            ProtectedRegion(float(start), float(end), NormalizedBox(*map(float, box)), kind="face")
+        )
+    return regions
+
+
+def _guided_creator_look(
+    job_id: str, snapshot: Mapping[str, Any], raw_plan: dict
+) -> tuple[dict, dict[str, Any]]:
+    """KRI-1660: ``raw_plan`` with the intro look she picked in the chat in place of its one
+    plain ``guided-title`` row, and the fit receipt. Unchanged without a creator stamp, on a
+    landscape plan, or when the plan draws no plain title (her words as a pin or a label, a
+    stack she already has)."""
+    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
+
+    try:
+        rows = list(raw_plan.get("text_elements") or [])
+        family = [
+            i for i, row in enumerate(rows) if title_family_of(row.get("id")) == "guided-title"
+        ]
+        if raw_plan.get("output_orientation") == "landscape" or len(family) != 1:
+            return raw_plan, {}
+        [index] = family
+        lanes = ("text_elements", "context_label_text_elements", "narration_label_text_elements")
+        others = [
+            row for lane in lanes for row in raw_plan.get(lane) or [] if row is not rows[index]
+        ]
+        hook, receipt = _creator_look_hook(
+            job_id,
+            snapshot,
+            route="montage",
+            timeline_s=float(raw_plan["resolved_duration_s"]),
+            language=None,
+            shown_rows=others,
+            faces=(current_phone_text_policy() or {}).get("_guided_face_boxes") or [],
+        )
+        look = hook(copy.deepcopy(rows[index])) if hook is not None else None
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_look.guided_failed", job_id=job_id, error=str(exc)[:200])
+        return raw_plan, {}
+    if not look:
+        return raw_plan, receipt
+    return {**raw_plan, "text_elements": [*rows[:index], *look, *rows[index + 1 :]]}, receipt
+
+
+def _creator_look_hook(
+    job_id: str,
+    snapshot: Mapping[str, Any],
+    *,
+    route: str,
+    timeline_s: float,
+    language: str | None,
+    shown_rows: Sequence[Mapping[str, Any]] = (),
+    faces: Sequence[Any] | None = None,
+) -> tuple[Any, dict[str, Any]]:
+    """KRI-1660: for a route that builds its title inside its compiler, ``(hook, receipt)``:
+    ``hook(title_row)`` answers the rows of the look she picked in the chat for that styled
+    plain title (`draw_creator_look`), clear of the sampled faces, the captions and
+    ``shown_rows``; ``None`` keeps the plain title. ``faces`` are the sampled faces where the
+    phone draws them (default: this generation's). The compiler and the variant row ask for the
+    same title, so each answer is kept. ``receipt`` fills in once the look was fitted. Without a
+    creator stamp the hook is ``None`` and the route is untouched."""
+    from app.pipeline.intro_scene_pick import draw_creator_look, pinned_intro_scene  # noqa: PLC0415
+
+    ask = pinned_intro_scene(snapshot)
+    receipt: dict[str, Any] = {}
+    if ask is None or ask.get("source") != "creator":
+        return None, receipt
+    try:
+        with _sync_session() as db:
+            owner = getattr(db.get(Job, uuid.UUID(job_id)), "user_id", None)
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_look.owner_failed", job_id=job_id, error=str(exc)[:200])
+        return None, receipt
+    # Per plain row: the look's rows and the legibility receipt they were drawn with.
+    answers: dict[str, tuple[list[dict] | None, Any]] = {}
+
+    def hook(row: dict) -> list[dict] | None:
+        try:
+            return answer(row)
+        except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+            log.warning("intro_look.hook_failed", job_id=job_id, error=str(exc)[:200])
+            return None
+
+    def answer(row: dict) -> list[dict] | None:
+        from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
+
+        key = json.dumps(row, sort_keys=True, default=str)
+        if key in answers:
+            # Building the plain row again re-registered ITS receipt; the look is what is drawn.
+            rows, legible = answers[key]
+            register_title_legibility(legible)
+            return rows
+        from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
+        from app.kria.recipes import Canvas  # noqa: PLC0415
+        from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+        from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
+        from app.pipeline.phone_narrated_plan import _compile_title_layers  # noqa: PLC0415
+        from app.services.phone_text_styling import (  # noqa: PLC0415
+            generation_face_boxes,
+            generation_title_frames,
+        )
+
+        policy = current_phone_text_policy() or {}
+        start, end = float(row["start_s"]), float(row["end_s"])
+        rows, fitted = draw_creator_look(
+            snapshot,
+            [row],
+            route=route,
+            user_id=owner,
+            canvas=PORTRAIT,
+            timeline_duration_s=timeline_s,
+            language=language,
+            faces=_sampled_faces(generation_face_boxes() if faces is None else faces),
+            avoid=_text_boxes([*shown_rows, *(policy.get("_caption_boxes") or [])], start, end),
+            frames=generation_title_frames(),
+            policy=policy,
+        )
+        if rows:
+            try:
+                _compile_title_layers(
+                    [TextElement.model_validate(line) for line in rows],
+                    canvas=Canvas(width=PORTRAIT.width, height=PORTRAIT.height),
+                    timeline_duration_s=timeline_s,
+                )
+            except UnsupportedPhonePlan:
+                rows, fitted = None, {"intro_scene": None, "reason": "compile_refused"}
+        if fitted is not None:
+            receipt.clear()
+            receipt.update(fitted)
+        legible = (current_phone_text_policy() or {}).get("_title_legibility_receipt")
+        answers[key] = (rows, legible if rows else None)
+        return rows
+
+    return hook, receipt
 
 
 def _narrated_block_facts(
