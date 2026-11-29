@@ -14,9 +14,9 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - label: slow-and-hold-a
+          - label: keep-bundles-a
             settle: "2"
-          - label: slow-and-hold-b
+          - label: keep-bundles-b
             settle: "2"
     steps:
       - uses: actions/checkout@v4
@@ -48,3 +48,11 @@ jobs:
         env:
           TEST_RUNNER_KRIA_EXP_SETTLE: ${{ matrix.settle }}
         run: bash scripts/exp-clip-order.sh 16
+      - name: Keep failed passes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clip-order-${{ matrix.label }}
+          path: exp-out
+          if-no-files-found: ignore
+          retention-days: 14
