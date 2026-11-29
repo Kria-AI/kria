@@ -60,6 +60,22 @@ IOS_NATIVE_FIXTURE_DIR = "src/apps/api/tests/fixtures/"
 # `scripts/kria-tools/` still select everything.
 API_TEST_ROOT_FILES = ("Makefile",)
 API_TEST_ROOT_FOLDERS = ("scripts/kria/", "scripts/dev/")
+# The API shard runner and the data it reads (KRI-1667). Only jobs the `api`
+# selection starts run them; no iPhone job or script does. Their unit tests run
+# in ci-selftests on every PR, whatever is selected. ApiRunnerPathTests in
+# test_select_tests.py checks each of those statements against the workflows.
+API_RUNNER_FILES = (
+    "scripts/ci/api-tests.py",
+    "scripts/ci/api-expected-skips.json",
+    "scripts/ci/api-test-timings.json",
+    "scripts/ci/api-test-timings.py",
+    "scripts/ci/api-times.py",
+)
+API_RUNNER_TESTS = (
+    "scripts/ci/test_api_tests.py",
+    "scripts/ci/test_api_test_timings.py",
+    "scripts/ci/test_api_times.py",
+)
 
 # This is deliberately independent from the broad suite selector.  KRI-559 is
 # a cross-runtime proof: the saved creation transport must survive the API
@@ -498,6 +514,12 @@ def affected(path):
         return {"api"}
     # Only `PR evidence` reads it, and that check runs on every PR.
     if path == ".github/PULL_REQUEST_TEMPLATE.md" and not selection_rollback():
+        return set()
+    # The API runner is run only by API jobs, and ci-selftests runs its unit
+    # tests on every PR: neither needs a Mac (KRI-1667).
+    if path in API_RUNNER_FILES and not selection_rollback():
+        return {"api"}
+    if path in API_RUNNER_TESTS and not selection_rollback():
         return set()
     if path.startswith(("docs/", "plans/", "agents/")) or path in (
         "README.md",
