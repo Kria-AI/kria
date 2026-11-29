@@ -1321,6 +1321,8 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let ids = before.split(separator: ",").map(String.init)
         XCTAssertEqual(ids.count, 3)
         guard ids.count == 3 else { return }
+        XCTAssertFalse(app.staticTexts["3 clips"].exists, "no clip count in the header")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'was '")).firstMatch.exists, "no was-N text")
         app.buttons["native-editor-reorder-down-\(ids[0])"].tap()
         XCTAssertEqual(sheet.value as? String, [ids[1], ids[0], ids[2]].joined(separator: ","))
         app.buttons["native-editor-reorder-use"].tap()
