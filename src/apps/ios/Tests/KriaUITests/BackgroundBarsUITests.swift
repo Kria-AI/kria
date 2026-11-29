@@ -156,6 +156,35 @@ final class BackgroundBarsUITests: XCTestCase {
         XCTAssertFalse(reopened.buttons["native-editor-save"].isEnabled, "nothing unsaved after reopening")
     }
 
+    /// Controls-only bar panel (KRI-1665). Ways this breaks: a colour bar shows Crop and Replace (it has no picture); the
+    /// swatches write nothing, or light the wrong one; the file name and Starts/Ends rows come back.
+    func testAColourBarsPanelIsTheSwatchesAndNothingElse() {
+        let app = launch(reset: true)
+        app.buttons["native-editor-tool-background"].tap()
+        let green = app.buttons["native-editor-background-color-green"]
+        XCTAssertTrue(green.waitForExistence(timeout: 5))
+        green.tap()
+        app.buttons["native-editor-background-done"].tap()
+        let bar = anyBar(app)
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "the colour is a bar on the lane")
+        bar.tap()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-green"].isSelected, "the bar's colour is lit")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-selected-background-crop"].exists, "a colour has no picture to crop")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-selected-background-replace"].exists)
+        attach(app, "A colour bar's panel")
+        app.buttons["native-editor-selected-background-color-black"].tap()
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-black"].isSelected)
+        XCTAssertFalse(app.buttons["native-editor-selected-background-color-green"].isSelected)
+        app.buttons["native-editor-bar-done"].tap()
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "the colour change is an unsaved edit")
+        // One undo step takes the colour back to green.
+        app.buttons["native-editor-undo"].tap()
+        anyBar(app).tap()
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-green"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-green"].isSelected, "Undo restores the colour in one step")
+    }
+
     func testRemovingTheOnlyBarClearsTheBackground() {
         let app = launch(reset: true)
         let bar = block(app, "fill-0")
