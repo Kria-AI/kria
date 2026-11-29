@@ -13,6 +13,7 @@ enum NativeEditorUITestFixtures {
         case sourceText = "source-text"
         case selectionBoundary = "selection-boundary"
         case gamedayAdd = "gameday-add"
+        case photoHold = "photo-hold"
         case twoText = "two-text"
         case boundary = "boundary"
         case allLanes = "all-lanes"
@@ -171,6 +172,7 @@ enum NativeEditorUITestFixtures {
         case .sourceText: sourceText
         case .selectionBoundary: selectionBoundary
         case .gamedayAdd: gamedayAdd
+        case .photoHold: photoHold
         case .twoText: twoText
         case .boundary: boundary
         case .allLanes: allLanes
@@ -490,6 +492,52 @@ enum NativeEditorUITestFixtures {
             "timeline_slots": slots(for: clips),
             "text_elements": .array([textRecord(layer, start: 0, end: 4, z: 1,
                 extra: ["font_family": .string("Inter"), "size_px": .number(72)])]),
+        ])
+    }
+
+    static let savedPhotoHoldKey = "native-editor-photo-hold-saved"
+
+    /// Disposable authored montage: a server-saved still, a freshly admitted still,
+    /// and a bounded video. The transport persists the actual committed slots.
+    static var photoHold: EditorDraft {
+        let defaults = UserDefaults.standard
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-hold-reset") {
+            defaults.removeObject(forKey: savedPhotoHoldKey)
+        }
+        let initial: [[String: JSONValue]] = [
+            ["slot_id": .string("slot-0"), "clip_index": .number(0), "in_s": .number(0),
+             "duration_s": .number(0.8), "source_kind": .string("image"), "media_id": .string("fixture-source-0")],
+            ["slot_id": .string("slot-1"), "clip_index": .number(1), "in_s": .number(0),
+             "duration_s": .number(1.1), "media_kind": .string("image"), "media_id": .string("fixture-source-1")],
+            ["slot_id": .string("slot-2"), "clip_index": .number(2), "in_s": .number(0),
+             "duration_s": .number(1.5), "source_kind": .string("video"), "media_id": .string("fixture-source-2"),
+             "source_duration_s": .number(4)],
+        ]
+        var rows = initial
+        if let data = defaults.data(forKey: savedPhotoHoldKey),
+           let saved = try? JSONDecoder().decode([[String: JSONValue]].self, from: data) {
+            rows = saved.map { row in
+                guard let number = row["clip_index"]?.numberValue, let index = Int(exactly: number), initial.indices.contains(index) else { return row }
+                // The real server's source catalog, not the Save DTO, owns the kind and media ID.
+                var result = row
+                result["source_kind"] = .string(index < 2 ? "image" : "video")
+                result["media_id"] = initial[index]["media_id"]
+                result["media_kind"] = nil
+                result["source_duration_s"] = initial[index]["source_duration_s"]
+                return result
+            }
+        }
+        let clips = rows.enumerated().map { offset, row in
+            let index = Int(row["clip_index"]?.numberValue ?? Double(offset))
+            let duration = row["duration_s"]?.numberValue ?? 0.1
+            let start = rows.prefix(offset).reduce(0.0) { $0 + ($1["duration_s"]?.numberValue ?? 0.1) }
+            return EditorClip(id: id(index), assetID: id(1000 + index), sourceClipIndex: index,
+                start: start, end: start + duration, trimIn: row["in_s"]?.numberValue ?? 0,
+                trimOut: (row["in_s"]?.numberValue ?? 0) + duration,
+                sourceDuration: row["source_duration_s"]?.numberValue, slotID: row["slot_id"]?.stringValue)
+        }
+        return draft(clips: clips, text: [], captions: false, music: false, sections: [
+            "timeline_slots": .array(rows.map(JSONValue.object)), "split_screen_sections": .array([]),
         ])
     }
 
@@ -1597,6 +1645,11 @@ enum NativeEditorUITestCommitTransport {
                         UserDefaults.standard.set(encoded, forKey: splitTimelineKey)
                     }
                 }
+                if url.path.contains("fixture-photo-hold-item"),
+                   let slots = fields["timeline_slots"]?.arrayValue?.compactMap(\.objectValue),
+                   let saved = try? JSONEncoder().encode(slots) {
+                    UserDefaults.standard.set(saved, forKey: NativeEditorUITestFixtures.savedPhotoHoldKey)
+                }
                 if let lane = fields["speaker_background"], let saved = try? JSONEncoder().encode(lane) {
                     UserDefaults.standard.set(saved, forKey: NativeEditorUITestFixtures.savedSpeakerBackgroundKey)
                 }
@@ -1617,7 +1670,7 @@ enum NativeEditorUITestCommitTransport {
                 // A deleted drawing is saved by the lane being sent (possibly empty).
                 if fields["deletions"] != nil, fields["drawings"] == nil { flags["drawings"] = .bool(true) }
                 let response: [String: JSONValue] = ["ok": .bool(true), "generation": url.path.contains("fixture-gameday-item") ? fields["base_generation"] ?? .string("fixture-generation") : .string("fixture-generation-2"), "sections": .object(flags),
-                                                      "revision_number": .number(4), "revision_hash": .string("fixture-hash"), "expected_duration_s": .number(url.path.contains("fixture-gameday-item") ? gamedayDuration : 6)]
+                                                      "revision_number": .number(4), "revision_hash": .string("fixture-hash"), "expected_duration_s": .number(url.path.contains("fixture-gameday-item") || url.path.contains("fixture-photo-hold-item") ? gamedayDuration : 6)]
                 status = 200
                 body = (try? JSONEncoder().encode(JSONValue.object(response))) ?? body
             }

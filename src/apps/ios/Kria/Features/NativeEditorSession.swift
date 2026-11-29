@@ -2319,6 +2319,11 @@ enum EditorOpenIntent { case warm, open }
                 ? "fixture-split-controls-item" : "fixture-speaker-background-item"
             variantKey = "initial"
         }
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-hold") {
+            api = NativeEditorUITestCommitTransport.api()
+            itemID = "fixture-photo-hold-item"
+            variantKey = "guided_story"
+        }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-delayed-source") { loadState = .loading }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout") {
             previewVariant = NativeEditorUITestFixtures.montageLayoutVariant
@@ -4328,7 +4333,8 @@ enum EditorOpenIntent { case warm, open }
                     sourceURL = root.appendingPathComponent(name)
                     sourceFingerprint = try SHA256Fingerprinter().fingerprint(file: sourceURL)
                 }
-                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-color-cuts") {
+                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-color-cuts")
+                    || (ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-hold") && index < 2) {
                     sourceURL = FileManager.default.temporaryDirectory.appendingPathComponent("scrub-color-\(index).png")
                     let image = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 160)).image { context in
                         (index == 0 ? UIColor.red : UIColor.blue).setFill()
@@ -5858,6 +5864,7 @@ enum EditorOpenIntent { case warm, open }
         let sourceDuration = Self.number(slot.raw["source_duration_s"] ?? slot.raw["source_duration"])
         let sourceIn = max(0, slot.inS)
         let currentDuration = max(minimumClipDuration, slot.durationS ?? minimumClipDuration)
+        let still = isStillSlot(slot)
         // One geometry for every way of changing a window (KRI-770): the Range sheet and this edge drag both
         // go through `KriaSourceWindowGeometry`, which is rate-aware, never returns a length under the 0.1 s
         // minimum (computing `(in + 0.1) - in` directly gives 0.09999999999999998, which the server refused),
@@ -5865,7 +5872,18 @@ enum EditorOpenIntent { case warm, open }
         let rate = Self.explicitPlaybackRate(slot)
         let window = KriaSourceWindowGeometry.Window(start: sourceIn, length: currentDuration)
         var resized: KriaSourceWindowGeometry.Window
-        if slot.raw["freeze_frame_s"]?.numberValue != nil {
+        if still, slot.splitSectionID == nil {
+            // A still has an output hold, not a finite source window. Both edges resize
+            // the hold; the serial clip's start stays fixed and later clips ripple.
+            // Save limits the sum of standalone lengths (before transition overlaps).
+            let serialDuration = next.clips.filter { !$0.removed && $0.splitSectionID == nil }
+                .reduce(0.0) { $0 + max(minimumClipDuration, $1.durationS ?? minimumClipDuration) }
+            let splitDuration = next.splitScreenSections.reduce(0.0) { $0 + $1.durationS }
+            let available = EditorLimits.maxTimelineSeconds - serialDuration - splitDuration + currentDuration
+            let limit = max(currentDuration, available)
+            let delta = active.edge == .leading ? -translation : translation
+            resized = .init(start: slot.inS, length: min(limit, max(minimumClipDuration, currentDuration + delta)))
+        } else if slot.raw["freeze_frame_s"]?.numberValue != nil {
             switch active.edge {
             case .leading:
                 let delta = min(max(translation, -sourceIn / rate), currentDuration - minimumClipDuration)
@@ -5933,7 +5951,6 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         // A photo has no source clock: only its length changes, and the server refuses a photo with a source offset.
-        let still = isStillSlot(slot)
         if still { resized.start = slot.inS }
         // A gesture that lands back on the baseline must compare equal to it (no phantom undo step).
         if abs(resized.start - slot.inS) >= 1e-9 { slot.raw["source_start_locked"] = .bool(true) }
@@ -10226,12 +10243,8 @@ enum EditorOpenIntent { case warm, open }
     /// A photo can still crop, but has no source timeline to retime.
     func speedBlockedReason(for selection: EditorSelection?) -> String? {
         guard let selection, selection.kind == .clip else { return nil }
-        if let found = sourceWindowSlot(for: selection) {
-            let kind = found.slot.raw["media_kind"]?.stringValue ?? found.slot.raw["kind"]?.stringValue
-            if kind == "image" { return String(localized: "Photos do not have playback speed.") }
-            if let url = found.clip.sourceClipIndex.flatMap({ resolvedSources?[$0] })?.url, isStill(url) {
-                return String(localized: "Photos do not have playback speed.")
-            }
+        if let found = sourceWindowSlot(for: selection), !found.slot.isBlank, isStillSlot(found.slot) {
+            return String(localized: "Photos do not have playback speed.")
         }
         return rendersOnDevice ? clipSpeedBlockedReason : nil
     }
@@ -10338,9 +10351,7 @@ enum EditorOpenIntent { case warm, open }
             // The timeline is closed for Talking; the leaf alone decides a window change on its own segments.
             if !leaf.editable { return NativePhoneTalkingSource.rangeClosedCopy(reason: leaf.reason) }
         } else if !canEditTimeline || !canEdit(.timeline) { return String(localized: "Clip edits are locked for this render.") }
-        let kind = found.slot.raw["media_kind"]?.stringValue ?? found.slot.raw["kind"]?.stringValue
-        if kind == "image" { return String(localized: "Photos have no range to choose.") }
-        if let url = found.clip.sourceClipIndex.flatMap({ resolvedSources?[$0] })?.url, isStill(url) { return String(localized: "Photos have no range to choose.") }
+        if !found.slot.isBlank, isStillSlot(found.slot) { return String(localized: "Photos have no range to choose.") }
         return nil
     }
 
@@ -12874,8 +12885,9 @@ extension NativeEditorSession {
     }
 
     private func isStillSlot(_ slot: EditorTimelineSlot) -> Bool {
-        slot.isBlank || (slot.raw["media_kind"]?.stringValue ?? slot.raw["kind"]?.stringValue) == "image"
-            || resolvedSources?[slot.clipIndex].map { isStill($0.url) } == true
+        // Imported placements carry media_kind; authored Save hydrates source_kind.
+        let kind = slot.raw["media_kind"]?.stringValue ?? slot.raw["source_kind"]?.stringValue ?? slot.raw["kind"]?.stringValue
+        return slot.isBlank || kind == "image" || resolvedSources?[slot.clipIndex].map { isStill($0.url) } == true
     }
 
     /// Adds an empty panel, or removes the bottom one while another panel still holds footage.
