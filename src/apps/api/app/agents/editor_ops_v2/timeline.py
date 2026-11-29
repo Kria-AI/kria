@@ -87,6 +87,17 @@ def offered_patch_keys(snapshot: dict) -> frozenset[str]:
     return frozenset(key for key in _PATCH_KEYS if is_open(key))
 
 
+def offered_tilt_parts(snapshot: dict | None) -> dict[str, bool]:
+    """Whether this edit opens a ``patch_slots`` ``tilt``'s ``zoom`` (``zoom`` / ``zoom_delta``)
+    and its ``media_backdrop``; ``_coerce_patch_slots`` refuses a closed one."""
+    capabilities = (snapshot or {}).get("timeline_patch_capabilities")
+    capabilities = capabilities if isinstance(capabilities, dict) else {}
+    return {
+        "zoom": capabilities.get("tilt_zoom") is True,
+        "media_backdrop": capabilities.get("tilt_backdrop_media") is True,
+    }
+
+
 # ── Parser coercion ───────────────────────────────────────────────────────────
 
 
@@ -242,19 +253,16 @@ def _clean_tilt(
 
 
 def _media_backdrop_offered(snapshot: dict | None, asset_id: str | None) -> bool:
-    capabilities = (snapshot or {}).get("timeline_patch_capabilities")
     pool = (snapshot or {}).get("tilt_backdrop_pool")
     return bool(
-        isinstance(capabilities, dict)
-        and capabilities.get("tilt_backdrop_media") is True
+        offered_tilt_parts(snapshot)["media_backdrop"]
         and isinstance(pool, list)
         and any(isinstance(row, dict) and row.get("id") == asset_id for row in pool)
     )
 
 
 def _media_backdrop_note(snapshot: dict | None) -> str:
-    capabilities = (snapshot or {}).get("timeline_patch_capabilities")
-    if not (isinstance(capabilities, dict) and capabilities.get("tilt_backdrop_media") is True):
+    if not offered_tilt_parts(snapshot)["media_backdrop"]:
         return say(
             en="I can't put a photo or video behind a clip on this edit.",
             tr="Bu videoda bir klibin arkasına fotoğraf ya da video koyamıyorum.",
@@ -352,7 +360,6 @@ def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) ->
             state.invalid_value()
             return None
         clean[key] = cleaned
-    capabilities = snapshot.get("timeline_patch_capabilities")
     closed = set(clean) - offered_patch_keys(snapshot)
     if {"muted", "source_audio_volume"} & closed:
         state.reject(
@@ -380,7 +387,7 @@ def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) ->
     if (
         isinstance(clean.get("tilt"), dict)
         and any(key in clean["tilt"] for key in _TILT_ZOOM_KEYS)
-        and not (isinstance(capabilities, dict) and capabilities.get("tilt_zoom") is True)
+        and not offered_tilt_parts(snapshot)["zoom"]
     ):
         unavailable = say(
             en="I can't zoom clips on this edit.",

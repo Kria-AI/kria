@@ -1,0 +1,385 @@
+{
+ "about": "KRI-1626, Cusco DJI T1 'Good Take with Tight Pauses' (prod job d988bb99-bf5c-4bc5-9e83-aa2ffae1ca76, build 2016, server 80c96b04c, 2026-11-17). Take 2 (kit clip T1_02.mp4, 19.9 s, Turkish): the creator says 'son', hesitates 0.7 s and says 'son kısımlarındayız'. Clean up speech cut three pauses and kept both copies.",
+ "duration_s": 19.904,
+ "words": [
+  {
+   "text": "Evet",
+   "start_s": 0.0,
+   "end_s": 0.64
+  },
+  {
+   "text": "arkadaşlar,",
+   "start_s": 0.64,
+   "end_s": 1.22
+  },
+  {
+   "text": "Coricancha'nın",
+   "start_s": 1.46,
+   "end_s": 3.4
+  },
+  {
+   "text": "artık",
+   "start_s": 3.4,
+   "end_s": 3.76
+  },
+  {
+   "text": "son,",
+   "start_s": 3.76,
+   "end_s": 4.18
+  },
+  {
+   "text": "son",
+   "start_s": 4.18,
+   "end_s": 4.98
+  },
+  {
+   "text": "kısımlarındayız",
+   "start_s": 4.98,
+   "end_s": 5.6
+  },
+  {
+   "text": "şimdi,",
+   "start_s": 5.6,
+   "end_s": 5.76
+  },
+  {
+   "text": "son",
+   "start_s": 5.96,
+   "end_s": 5.96
+  },
+  {
+   "text": "hikayeyle",
+   "start_s": 5.96,
+   "end_s": 6.56
+  },
+  {
+   "text": "sizi",
+   "start_s": 6.56,
+   "end_s": 7.22
+  },
+  {
+   "text": "de",
+   "start_s": 7.22,
+   "end_s": 7.34
+  },
+  {
+   "text": "buraya",
+   "start_s": 7.34,
+   "end_s": 7.5
+  },
+  {
+   "text": "bitireceğim.",
+   "start_s": 7.5,
+   "end_s": 7.9
+  },
+  {
+   "text": "Coricancha",
+   "start_s": 9.92,
+   "end_s": 10.68
+  },
+  {
+   "text": "sadece",
+   "start_s": 10.68,
+   "end_s": 11.44
+  },
+  {
+   "text": "bir",
+   "start_s": 11.44,
+   "end_s": 11.78
+  },
+  {
+   "text": "mimari",
+   "start_s": 11.78,
+   "end_s": 12.06
+  },
+  {
+   "text": "harika",
+   "start_s": 12.06,
+   "end_s": 12.46
+  },
+  {
+   "text": "değil,",
+   "start_s": 12.46,
+   "end_s": 12.74
+  },
+  {
+   "text": "kutsal",
+   "start_s": 16.22,
+   "end_s": 16.5
+  },
+  {
+   "text": "bir",
+   "start_s": 16.5,
+   "end_s": 16.7
+  },
+  {
+   "text": "yer",
+   "start_s": 16.7,
+   "end_s": 16.74
+  },
+  {
+   "text": "ve",
+   "start_s": 16.74,
+   "end_s": 17.3
+  },
+  {
+   "text": "İnka'ların",
+   "start_s": 17.3,
+   "end_s": 17.86
+  },
+  {
+   "text": "dünyaya",
+   "start_s": 17.86,
+   "end_s": 18.24
+  },
+  {
+   "text": "nasıl",
+   "start_s": 18.24,
+   "end_s": 18.42
+  },
+  {
+   "text": "baktığını",
+   "start_s": 18.42,
+   "end_s": 18.78
+  },
+  {
+   "text": "anlatıyor.",
+   "start_s": 18.78,
+   "end_s": 19.2
+  }
+ ],
+ "words_source": "The job's caption cue words for this take (output seconds) mapped back to source seconds through the job's own cut list for the take; 'bitireceğim.' is whisper-1's word before caption correction. With both word fixes off, the analysis on these words and the clip's silence spans reproduces prod's three cuts.",
+ "silence_spans": [
+  [
+   0.0,
+   0.43
+  ],
+  [
+   2.071,
+   3.255
+  ],
+  [
+   4.13,
+   4.792
+  ],
+  [
+   6.565,
+   7.074
+  ],
+  [
+   7.93,
+   9.37
+  ],
+  [
+   10.212,
+   11.02
+  ],
+  [
+   12.73,
+   16.07
+  ],
+  [
+   17.199,
+   17.318
+  ],
+  [
+   18.982,
+   19.102
+  ],
+  [
+   19.223,
+   19.904
+  ]
+ ],
+ "floor_db": -42.3,
+ "speech_db": -15.0,
+ "voiced_runs": [
+  [
+   0.465,
+   0.755
+  ],
+  [
+   0.825,
+   0.975
+  ],
+  [
+   1.345,
+   1.485
+  ],
+  [
+   1.555,
+   1.745
+  ],
+  [
+   3.245,
+   3.505
+  ],
+  [
+   3.605,
+   3.665
+  ],
+  [
+   3.825,
+   4.045
+  ],
+  [
+   4.785,
+   4.965
+  ],
+  [
+   5.135,
+   5.535
+  ],
+  [
+   5.605,
+   5.715
+  ],
+  [
+   5.805,
+   5.965
+  ],
+  [
+   6.085,
+   6.565
+  ],
+  [
+   7.085,
+   7.515
+  ],
+  [
+   7.595,
+   7.845
+  ],
+  [
+   9.485,
+   9.565
+  ],
+  [
+   9.575,
+   9.645
+  ],
+  [
+   9.705,
+   9.895
+  ],
+  [
+   10.005,
+   10.115
+  ],
+  [
+   11.105,
+   11.465
+  ],
+  [
+   11.475,
+   12.225
+  ],
+  [
+   12.235,
+   12.295
+  ],
+  [
+   12.335,
+   12.455
+  ],
+  [
+   12.465,
+   12.645
+  ],
+  [
+   16.095,
+   16.195
+  ],
+  [
+   16.315,
+   16.695
+  ],
+  [
+   16.715,
+   16.975
+  ],
+  [
+   17.325,
+   17.515
+  ],
+  [
+   17.545,
+   18.305
+  ],
+  [
+   18.665,
+   18.985
+  ],
+  [
+   19.085,
+   19.215
+  ]
+ ],
+ "prod": {
+  "detector_version": "mixed-gap-v9-sentence-head",
+  "removed": [
+   [
+    8.025,
+    9.37
+   ],
+   [
+    12.865,
+    16.07
+   ],
+   [
+    19.7,
+    19.9
+   ]
+  ],
+  "caption_cues": [
+   "Evet arkadaşlar, Coricancha'nın artık son",
+   "son kısımlarındayız şimdi, son",
+   "hikayeyle sizi de buraya getireceğim."
+  ]
+ },
+ "speech_truth": {
+  "method": "Independent of whisper-1 and of the ambient silence spans: voice-band level of the clip (FFT band-pass 300-3400 Hz, 50 ms RMS; speech = 10 dB or more over the 10th-percentile floor). Gaps of 0.3 s or more. Local whisper.cpp (large-v3-turbo) hears 'artık son' on 3.2-4.15 s and 'Son kısımlarındayız şimdi.' on 4.6-5.9 s: the word is said twice.",
+  "voice_band_gaps": [
+   [
+    0.0,
+    0.4,
+    0.4
+   ],
+   [
+    2.05,
+    3.25,
+    1.2
+   ],
+   [
+    4.05,
+    4.75,
+    0.7
+   ],
+   [
+    6.55,
+    7.1,
+    0.55
+   ],
+   [
+    7.85,
+    9.45,
+    1.6
+   ],
+   [
+    10.2,
+    11.1,
+    0.9
+   ],
+   [
+    12.7,
+    16.1,
+    3.4
+   ],
+   [
+    19.2,
+    19.9,
+    0.7
+   ]
+  ]
+ }
+}

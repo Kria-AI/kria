@@ -70,6 +70,24 @@ def loose_words(value: str) -> list[str]:
     return _WORD_RUN.findall(loose_text(value))
 
 
+_NOT_WORD = re.compile(r"[\W_]+")
+
+
+def word_key(value: str) -> str:
+    """One spoken token as compared with another: ``fold_case`` with punctuation dropped.
+
+    Diacritics are kept ("Son," == "son", but "şu" != "su"): this asks whether two transcript
+    tokens are the same word, not whether a creator typed a name without Turkish letters.
+    """
+    return _NOT_WORD.sub("", fold_case(value))
+
+
+def same_word(first: str, second: str) -> bool:
+    """Two tokens that are one word said (or written) twice."""
+    key = word_key(first)
+    return bool(key) and key == word_key(second)
+
+
 @dataclass(frozen=True)
 class Marker:
     """A marker phrase whose ending matters (a plain string allows any ending).
