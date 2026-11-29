@@ -54,6 +54,10 @@ def test_preparation_keeps_case_identity_and_never_calls_provider():
     a = prepare_case(case, arm)
     b = prepare_case(case, arm)
     assert a == b and a["estimated_max_usd"] > 0
+    assert a["price_version"] == "multi-provider-2026-11-02.v6"
+    gemini = prepare_case(case, Arm("gemini", "gemini-3.1-pro-preview", "medium"))
+    assert gemini["price_version"] == "google-gemini-2026-11-29.v7"
+    assert gemini["estimated_max_usd"] > 0
     assert "Help me choose" not in str(a)
     with pytest.raises(ValueError, match="holdout"):
         prepare_case({**case, "split": "holdout"}, arm)
