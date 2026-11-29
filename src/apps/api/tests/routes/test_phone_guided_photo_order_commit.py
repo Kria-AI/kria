@@ -302,6 +302,172 @@ def mixed_montage(
     return job, variant, revision
 
 
+@pytest.mark.parametrize("poison", [False, True], ids=["photo-hold", "video-endpoint-refused"])
+def test_guided_split_save_reopens_photo_holds_and_exact_video_clock(monkeypatch, poison):
+    """Exercise the same three-panel clock shape as the native mixed-photo Save regression."""
+    from app.services.editor_empty_drafts import stage_initial_authored_baseline
+
+    job, variant, _ = mixed_montage(monkeypatch)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "splitScreen"],
+    )
+    staged = stage_initial_authored_baseline(
+        job, "guided_story", gj.editor_deletion_timeline(job, variant)
+    )
+    variant = staged.assembly_plan["variants"][0]
+    catalog = gj.editor_deletion_timeline(staged, variant)
+    photo = next(row for row in catalog if row["clip_index"] == 12)
+    video = next(row for row in catalog if row["clip_index"] == 0)
+    slots = [
+        {
+            "slot_id": video["slot_id"],
+            "clip_index": video["clip_index"],
+            "in_s": 0.5,
+            "source_end_s": 3.5,
+            "playback_rate": 1,
+        },
+        {"slot_id": photo["slot_id"], "clip_index": photo["clip_index"], "in_s": 0},
+        {"slot_id": str(uuid.uuid4()), "clip_index": photo["clip_index"], "in_s": 0},
+    ]
+    for panel, row in enumerate(slots):
+        row.update(duration_s=3, split_section_id="s", split_panel_index=panel, split_offset_s=0)
+    section = {"id": "s", "duration_s": 3, "panel_count": 3, "panel_weights": [1, 1, 1]}
+    text = [{"id": "manual-match", "text": "Match day", "start_s": 0, "end_s": 1}]
+    payload = gj.EditorCommitRequest.model_validate(
+        {
+            "base_generation": gj.variant_render_baseline(variant),
+            "editor_state_version": 2,
+            "timeline_slots": slots,
+            "split_screen_sections": [section],
+            "text_elements": text,
+        }
+    )
+    gj.prepare_editor_commit(staged, "guided_story", payload)
+    variant = staged.assembly_plan["variants"][0]
+    reopened = copy.deepcopy(editor_sections(staged, "guided_story"))
+    rows = reopened["timeline_slots"]
+    assert len(rows) == 3
+    assert rows[1]["source_end_s"] is None
+    assert rows[2]["source_end_s"] is None
+    for row in rows:
+        row["duration_s"] = 2
+    rows[0]["source_end_s"] = 2.5
+    if poison:
+        # Old Swift checked key presence, then promoted the saved null to 2s.
+        rows[1]["source_end_s"] = 2
+    section = {**section, "duration_s": 2}
+    before = copy.deepcopy(staged.assembly_plan)
+    payload = gj.EditorCommitRequest.model_validate(
+        {
+            "base_generation": gj.variant_render_baseline(variant),
+            "editor_state_version": 2,
+            "timeline_slots": rows,
+            "split_screen_sections": [section],
+            "text_elements": text,
+        }
+    )
+    if poison:
+        with pytest.raises(HTTPException) as error:
+            gj.prepare_editor_commit(staged, "guided_story", payload)
+        assert error.value.detail == {
+            "code": "phone_edit_unsupported",
+            "reason": "image_source_clock",
+        }
+        assert staged.assembly_plan == before
+        return
+    gj.prepare_editor_commit(staged, "guided_story", payload)
+    result = editor_sections(staged, "guided_story")
+    recipe = device_status(staged, "guided_story").request.recipe
+    assert recipe.duration == 2
+    assert [
+        (row["media_id"], row["duration_s"], row["source_end_s"])
+        for row in result["timeline_slots"]
+    ] == [("v0", 2, 2.5), ("p0", 2, None), ("p0", 2, None)]
+    assert result["text_elements"][0]["text"] == "Match day"
+    assert [
+        clip.source_duration for track in recipe.tracks for clip in track.clips if clip.split_screen
+    ] == [2, 2, 2]
+
+
+@pytest.mark.parametrize("saved_clock", ["rate", "freeze"])
+def test_guided_video_to_photo_replacement_requires_explicit_clock_clear(monkeypatch, saved_clock):
+    from app.services.editor_empty_drafts import stage_initial_authored_baseline
+
+    job, variant, _ = mixed_montage(monkeypatch)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "variableSpeed", "freezeFrame"],
+    )
+    job = stage_initial_authored_baseline(
+        job, "guided_story", gj.editor_deletion_timeline(job, variant)
+    )
+    variant = job.assembly_plan["variants"][0]
+    slot = gj.editor_deletion_timeline(job, variant)[0]
+    clock = (
+        {"source_end_s": 4, "playback_rate": 2}
+        if saved_clock == "rate"
+        else {"freeze_frame_s": 1.5, "freeze_hold_s": 0.5}
+    )
+    gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest.model_validate(
+            {
+                "base_generation": gj.variant_render_baseline(variant),
+                "editor_state_version": 2,
+                "timeline_slots": [
+                    {
+                        "slot_id": slot["slot_id"],
+                        "clip_index": 0,
+                        "in_s": 0,
+                        "duration_s": 2,
+                        **clock,
+                    }
+                ],
+            }
+        ),
+    )
+    variant = job.assembly_plan["variants"][0]
+    photo = {"slot_id": slot["slot_id"], "clip_index": 12, "in_s": 0, "duration_s": 2}
+
+    def request(row):
+        return gj.EditorCommitRequest.model_validate(
+            {
+                "base_generation": gj.variant_render_baseline(variant),
+                "editor_state_version": 2,
+                "timeline_slots": [row],
+            }
+        )
+
+    before = copy.deepcopy(job.assembly_plan)
+    with pytest.raises(HTTPException) as error:
+        gj.prepare_editor_commit(job, "guided_story", request(photo))
+    assert error.value.detail == {"code": "phone_edit_unsupported", "reason": "image_source_clock"}
+    assert job.assembly_plan == before
+    gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        request(
+            {
+                **photo,
+                "playback_rate": None,
+                "freeze_frame_s": None,
+                "freeze_hold_s": None,
+            }
+        ),
+    )
+    saved = editor_sections(job, "guided_story")["timeline_slots"][0]
+    assert saved["media_id"] == "p0"
+    assert saved["duration_s"] == 2
+    assert saved["source_end_s"] is None
+    assert saved["freeze_hold_s"] is None
+    assert saved["freeze_frame_s"] is None
+    assert saved["playback_rate"] == 1
+
+
 @pytest.mark.parametrize(
     "options",
     [

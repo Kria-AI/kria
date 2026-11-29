@@ -442,6 +442,40 @@ def _cases() -> dict[str, tuple[str, list]]:
             },
             ChoiceCapability(creator_id="u", client_protocol=TEXT_DESIGN_PICKER_PROTOCOL),
         )
+    # KRI-1660: which intro look a phone Talking title opens with.
+    from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+
+    with (
+        patch.object(settings, "intro_scene_enabled", True),
+        patch.object(settings, "intro_scene_user_ids", ["u"]),
+        patch.object(settings, "title_look_enabled", True),
+        patch.object(settings, "informative_text_designs_enabled", True),
+        patch.object(settings, "phone_text_styling_enabled", True),
+        patch.object(settings, "phone_rendering_enabled", True),
+        patch.object(settings, "phone_render_user_ids", []),
+        patch.object(settings, "phone_subtitled_rendering_enabled", True),
+        patch.object(settings, "subtitled_archetype_enabled", True),
+        patch.object(
+            settings,
+            "phone_render_verified_features",
+            [*settings.phone_render_verified_features, "textDesigns"],
+        ),
+    ):
+        add(
+            "intro_look",
+            cq.CONFLICT_INTRO_LOOK,
+            {
+                "edit_format": "subtitled",
+                "audio_strategy": "original_audio",
+                "opening_title": "bu yılın en büyük tasarım trendi şu an",
+            },
+            _brief(),
+            {
+                "clip_assignments": [{"media_id": "a", "kind": "video", "duration_s": 9.0}],
+                "clip_paths": ["users/u/creation-threads/t/analysis-proxy-ios-0.mp4"],
+            },
+            ChoiceCapability(creator_id="u", client_protocol=INTRO_STYLES_PROTOCOL, thread_id="t"),
+        )
     return cases
 
 

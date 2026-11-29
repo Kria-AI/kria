@@ -493,6 +493,10 @@
       "source": "default",
       "value": 64
     },
+    "intro_look_ask_min_client_protocol": {
+      "source": "default",
+      "value": 57
+    },
     "intro_scene_enabled": {
       "source": "default",
       "value": false
