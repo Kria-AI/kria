@@ -25,7 +25,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(scope.isHittable)
         scope.buttons["Line 1"].tap()
         XCTAssertTrue(scope.buttons["Line 1"].isSelected)
-        let size = app.sliders["Caption font size in output pixels"]
+        let size = app.sliders["native-editor-caption-size"]
         XCTAssertTrue(size.isHittable)
         size.adjust(toNormalizedSliderPosition: 0.2)
         let top = app.buttons["native-editor-caption-position-top"]

@@ -51,25 +51,26 @@ struct NativeBackgroundPanel: View {
 
     // MARK: Full-screen opening (Qendresa item 16)
 
-    /// "Starts full screen · 7.2 s" with a remove control; shown only while the edit has an opening. Taking it away puts the
-    /// speaker in the corner from the first frame (one undo step). Read-only while the server does not open the capability.
+    /// A "Full screen ✕" chip while the edit has an opening; ✕ puts the speaker in the corner from the first frame (one undo
+    /// step).
     private func fullScreenOpeningRow(_ opening: EditorFullScreenWindow) -> some View {
-        let length = ((opening.endS - opening.startS) * 10).rounded() / 10
-        let text = String(localized: "Starts full screen · \(length, format: .number.precision(.fractionLength(0...1))) s")
-        return HStack(spacing: 8) {
-            Text(text).font(KriaFont.body(13)).foregroundStyle(KriaColor.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("background.fullScreenOpening")
-            Button { session.endTransaction(); _ = session.removeFullScreenOpening() } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 20, height: 20).background(KriaColor.ink.opacity(0.8), in: Circle())
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+        HStack(spacing: 0) {
+            HStack(spacing: 2) {
+                Text("Full screen").kriaType(.label).foregroundStyle(KriaColor.ink)
+                    .padding(.leading, 14)
+                    .accessibilityIdentifier("background.fullScreenOpening")
+                Button { session.endTransaction(); _ = session.removeFullScreenOpening() } label: {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(KriaColor.ink)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!session.canEditSpeakerFullOpening)
+                .accessibilityLabel("Remove the full screen start")
+                .accessibilityIdentifier("background.fullScreenOpening.remove")
             }
-            .buttonStyle(.plain)
-            .disabled(!session.canEditSpeakerFullOpening)
-            .accessibilityLabel("Remove the full screen start")
-            .accessibilityIdentifier("background.fullScreenOpening.remove")
+            .background(KriaColor.fill, in: Capsule())
+            Spacer(minLength: 0)
         }
     }
 
@@ -190,17 +191,6 @@ struct NativeBackgroundPanel: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .accessibilityIdentifier("native-editor-background-speaker-" + choice.preset)
                 }
-            }
-            if speakerSelection == "custom" {
-                Text("Placed by hand. Pick a corner to replace it.").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("native-editor-background-speaker-custom")
-            }
-            if session.canMoveSpeakerOnPreview {
-                Label("Tap yourself on the video to move or resize.", systemImage: "hand.tap")
-                    .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("native-editor-background-speaker-hint")
             }
         }
     }

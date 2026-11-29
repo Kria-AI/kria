@@ -8124,6 +8124,7 @@ async def _gate_unresolved_choices(
                 strategy=resolution.strategy,
                 media_snapshot=enriched_snapshot,
                 capability=capability,
+                brief=answered_brief(brief, resolution.strategy),
             )
         if frozen_music is not None:
             question["length_context"] = {

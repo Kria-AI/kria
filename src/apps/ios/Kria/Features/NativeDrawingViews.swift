@@ -373,35 +373,24 @@ struct NativeDrawingAnimationControls: View {
     }
 
     private var speedSection: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                heading(String(localized: "Draw speed"))
-                Spacer()
-                // One line for every entrance, so the section never changes height when the entrance does.
-                Text(drawsOn ? String(localized: "\(NativeDrawingSpeed.multiplier(position: speedPosition), format: .number.precision(.fractionLength(1)))×") : String(localized: "Draw only"))
-                    .font(KriaFont.body(13)).foregroundStyle(drawsOn ? KriaColor.zinc : KriaColor.mutedInk).monospacedDigit()
-            }
-            // Continuous on purpose: a `step` makes iOS draw a tick dot per step.
-            NativeEditorSlider(session: session, value: $speedPosition, in: NativeDrawingSpeed.bounds(window: window),
-                               onEditingChanged: { dragging = $0 }) {
-                Text("Draw speed")
-            }
-            .onChange(of: speedPosition) { _, position in
-                let seconds = NativeDrawingSpeed.seconds(position: position)
-                if abs(seconds - drawing.drawDurationS) > 0.02 { session.setDrawingDrawDuration(id: id, seconds: seconds) }
-                if dragging { tick = NativeDrawingSpeed.tick(position: position) }
-            }
-            // A tick per notch under the finger (the system slider gives one only at the ends), firmer on 1x.
-            .sensoryFeedback(trigger: tick) { old, new in
-                guard old != new else { return nil }
-                return new.isDefault ? .impact(weight: .medium) : .selection
-            }
-            .accessibilityValue(String(localized: "\(NativeDrawingSpeed.multiplier(position: speedPosition), format: .number.precision(.fractionLength(1))) times"))
-            .accessibilityIdentifier("native-editor-drawing-draw-speed")
-            HStack {
-                Text("Slower"); Spacer(); Text("Faster")
-            }
-            .font(KriaFont.body(11)).foregroundStyle(KriaColor.mutedInk)
+        let multiplier = NativeDrawingSpeed.multiplier(position: speedPosition)
+        // Continuous on purpose: a `step` makes iOS draw a tick dot per step.
+        return NativeLabeledSlider(
+            session: session, title: String(localized: "Draw speed"), accessibilityName: String(localized: "Draw speed"),
+            value: $speedPosition, in: NativeDrawingSpeed.bounds(window: window),
+            valueText: String(localized: "\(multiplier, format: .number.precision(.fractionLength(1)))×"),
+            accessibilityValue: String(localized: "\(multiplier, format: .number.precision(.fractionLength(1))) times"),
+            identifier: "native-editor-drawing-draw-speed", onEditingChanged: { dragging = $0 }
+        )
+        .onChange(of: speedPosition) { _, position in
+            let seconds = NativeDrawingSpeed.seconds(position: position)
+            if abs(seconds - drawing.drawDurationS) > 0.02 { session.setDrawingDrawDuration(id: id, seconds: seconds) }
+            if dragging { tick = NativeDrawingSpeed.tick(position: position) }
+        }
+        // A tick per notch under the finger (the system slider gives one only at the ends), firmer on 1x.
+        .sensoryFeedback(trigger: tick) { old, new in
+            guard old != new else { return nil }
+            return new.isDefault ? .impact(weight: .medium) : .selection
         }
         .opacity(drawsOn ? 1 : 0.4)
         .disabled(!drawsOn)

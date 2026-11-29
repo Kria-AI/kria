@@ -391,12 +391,18 @@ struct NativeSplitPanel: View {
 
                 if showsLayout {
                     VStack(alignment: .leading, spacing: 8) {
-                        LabeledContent("Divider spacing", value: String(localized: "\(context.section.gutter * 100, format: .number.precision(.fractionLength(1)))%"))
-                        NativeEditorSlider(session: session, value: Binding(
-                            get: { session.splitContextAtPlayhead?.section.gutter ?? context.section.gutter },
-                            set: { session.setSplitScreenGutter($0) }
-                        ), in: 0...0.1, step: 0.005) { Text("Divider spacing") }
-                        .accessibilityIdentifier("native-editor-split-gutter")
+                        let gutter = session.splitContextAtPlayhead?.section.gutter ?? context.section.gutter
+                        NativeLabeledSlider(
+                            session: session, title: String(localized: "Divider spacing"), accessibilityName: String(localized: "Divider spacing"),
+                            value: Binding(
+                                get: { session.splitContextAtPlayhead?.section.gutter ?? context.section.gutter },
+                                set: { session.setSplitScreenGutter($0) }
+                            ),
+                            in: 0...0.1, step: 0.005,
+                            valueText: String(localized: "\(gutter * 100, format: .number.precision(.fractionLength(1)))%"),
+                            accessibilityValue: String(localized: "\(gutter * 100, format: .number.precision(.fractionLength(1))) percent"),
+                            identifier: "native-editor-split-gutter"
+                        )
                         ColorPicker("Background color", selection: Binding(
                             get: { nativeEditorColor(session.splitContextAtPlayhead?.section.backgroundColor ?? context.section.backgroundColor) },
                             set: { session.setSplitScreenBackgroundColor(nativeEditorHex($0)) }
