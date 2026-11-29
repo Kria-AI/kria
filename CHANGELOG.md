@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.23.0] - 2026-11-29
+
+### Changed
+- Distinguish authored montage Save refusal reasons (#2554) <!-- release-pr: 2554 -->
+
 ## [0.91.22.0] - 2026-11-28
 
 ### Changed
