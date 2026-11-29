@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.40.0] - 2026-11-29
+
+### Changed
+- test(api): two tests #2574 made fast leave the slow list (KRI-1669) (#2582) <!-- release-pr: 2582 -->
+
 ## [0.91.39.0] - 2026-11-29
 
 ### Changed
