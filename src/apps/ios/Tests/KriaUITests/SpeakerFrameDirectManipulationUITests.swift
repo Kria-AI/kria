@@ -65,6 +65,7 @@ final class SpeakerFrameDirectManipulationUITests: XCTestCase {
         position.tap()
         let reset = full.buttons["native-editor-speaker-use-default"]
         XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        XCTAssertEqual(full.staticTexts["native-editor-speaker-hint"].label, "Changes affect only this clip.", "the panel still says what a change applies to")
         reset.tap()
         XCTAssertTrue(occurrence(full, "bottom").waitForExistence(timeout: 5))
         XCTAssertEqual(geometry(occurrence(full, "bottom")), original)
@@ -236,6 +237,7 @@ final class SpeakerFrameDirectManipulationUITests: XCTestCase {
             XCTAssertEqual(resized.y, moved.y, accuracy: 1)
             let size = app.sliders["native-editor-speaker-size"]
             XCTAssertTrue(size.exists, "the panel's size slider")
+            XCTAssertFalse(app.staticTexts["native-editor-speaker-hint"].exists, "the whole-video default needs no scope line")
             XCTAssertTrue((size.value as? String ?? "").hasPrefix("\(resized.size) percent"), "the slider follows the pinch: \(String(describing: size.value))")
         }
 
