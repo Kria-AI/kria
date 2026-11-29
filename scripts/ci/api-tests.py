@@ -46,6 +46,11 @@ WORKER_DB_SWITCH = "NOVA_TEST_DB_PER_WORKER"
 # Set for pytest once the copies exist: the URL they were copied from. conftest
 # moves a worker only while its DATABASE_URL is still this one.
 WORKER_DB_COPIED_FROM = "NOVA_TEST_DB_WORKER_COPIES_OF"
+# The tests that keep a 60 s limit while every other test gets pyproject.toml's
+# 30 s, under the API root (tests/_slow_tests.py applies it). A listed test that
+# did not run with that limit fails the shard: a stale line, or a limit that is
+# listed and not applied, must not pass quietly (KRI-1664).
+SLOW_TESTS = "tests/slow_tests.json"
 
 
 def test_files(api_root: Path) -> list[Path]:
@@ -197,11 +202,79 @@ def pytest_command(selected: list[Path], workers: int | None = None) -> list[str
         "--ignore=tests/quality",
         "-n",
         "auto" if workers is None else str(workers),
-        "--timeout=60",
+        # No --timeout: the limit is pyproject.toml's, the same one a laptop uses.
         "--durations=20",
         # Per-test times for scripts/ci/api-test-timings.py; ci.yml uploads it.
         f"--junitxml={JUNIT}",
     ]
+
+
+def slow_test_problems(api_root: Path, selected: list[Path], slow_list: Path) -> list[str]:
+    """Listed slow tests and files of this shard that did not run with the list's limit.
+
+    Read from the recorder's rows, so it is what pytest-timeout was given, not
+    what the list says. A listed test must have run with exactly the limit. A
+    file listed whole must have run, and every test in it with the limit or a
+    longer one of its own. What another shard runs is that shard's to prove. An
+    unreadable list is a problem, never an empty list.
+    """
+    try:
+        doc = json.loads(slow_list.read_text())
+        limit = float(doc["limit_seconds"])
+        listed = {str(nodeid) for nodeid in dict(doc["tests"])}
+        whole = {str(name) for name in dict(doc["files"])}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"cannot read {slow_list.name}: {error!r}"]
+    files = {path.as_posix() for path in selected}
+    ran: dict[str, object] = {}
+    in_whole: dict[str, dict[str, object]] = {name: {} for name in whole & files}
+    for path in sorted((api_root / TIMES).glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("kind") != "test":
+                continue
+            nodeid = str(row.get("nodeid"))
+            if nodeid in listed:
+                ran[nodeid] = row.get("timeout")
+            name = nodeid.split("::", 1)[0]
+            if name in in_whole:
+                in_whole[name][nodeid] = row.get("timeout")
+    problems = []
+    for nodeid in sorted(n for n in listed if n.split("::", 1)[0] in files):
+        if nodeid not in ran:
+            problems.append(
+                f"{nodeid} is in {slow_list.name} and did not run: renamed or removed? "
+                "Delete its line"
+            )
+        elif ran[nodeid] != limit:
+            problems.append(
+                f"{nodeid} is in {slow_list.name} and ran with a limit of "
+                f"{ran[nodeid]} s, not {limit:g} s"
+            )
+    for name, tests in sorted(in_whole.items()):
+        if not tests:
+            problems.append(f"{name} is in {slow_list.name} and no test of it ran: delete its line")
+        for nodeid, given in sorted(tests.items()):
+            if not isinstance(given, (int, float)) or given < limit:
+                problems.append(
+                    f"{nodeid} is in a file {slow_list.name} lists whole and ran with a "
+                    f"limit of {given} s, under {limit:g} s"
+                )
+    return problems
+
+
+def check_slow_tests(api_root: Path, selected: list[Path]) -> int:
+    problems = slow_test_problems(api_root, selected, api_root / SLOW_TESTS)
+    if not problems:
+        print("Time limits: every listed slow test and file of this shard ran with the list's limit.")
+        return 0
+    print(f"::error::{len(problems)} problem(s) with {SLOW_TESTS}.")
+    for problem in problems:
+        print(f"  {problem}")
+    return 1
 
 
 def pytest_env(environ: dict[str, str]) -> dict[str, str]:
@@ -334,12 +407,13 @@ def main(argv: list[str] | None = None) -> int:
         env=env,
         check=False,
     ).returncode
-    # Both checked even when pytest failed, so one run reports everything.
+    # All checked even when pytest failed, so one run reports everything.
     skips = check_skips(api_root)
+    slow = check_slow_tests(api_root, selected)
     proof = 0
     if workers is not None:
         proof = check_worker_databases(api_root, env[WORKER_DB_COPIED_FROM], workers)
-    return status or skips or proof
+    return status or skips or slow or proof
 
 
 if __name__ == "__main__":
