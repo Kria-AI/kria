@@ -1,13 +1,9 @@
 import SwiftUI
 
 /// KRI-288: the Effects tab of the Sounds panel. Screens (all inside the connected panel):
-/// home ("In this edit") → library (add) → edit sound (selected SFX) → trim.
+/// home → library (add) → edit sound (selected SFX) → trim.
 /// "Edit sound" is derived from the selected sound effect so timeline taps land on it.
 enum NativeSfxFormat {
-    static func clock(_ seconds: Double) -> String {
-        let total = max(0, seconds)
-        return String(format: "%d:%04.1f", Int(total) / 60, total.truncatingRemainder(dividingBy: 60))
-    }
     static func seconds(_ value: Double) -> String { String(localized: "\(value, format: .number.precision(.fractionLength(1)))s") }
 }
 
@@ -58,11 +54,6 @@ struct NativeSoundEffectsPanelBody: View {
     }
 }
 
-@MainActor private func sfxKept(_ session: NativeEditorSession, _ effect: EditorTimedEffect) -> Double {
-    let window = NativeEditorSession.soundEffectTrimWindow(effect, minimum: NativeEditorSession.sfxMinimumTrim)
-    return window.end - window.start
-}
-
 private func sfxGain(_ effect: EditorTimedEffect) -> Double {
     if case .number(let value) = effect.raw["gain"] { return min(1, max(0, value)) }
     return 1
@@ -92,10 +83,9 @@ struct NativeSfxHomeView: View {
             if effects.isEmpty {
                 emptyState
             } else {
-                HStack {
-                    Text("In this edit").font(KriaFont.body(15).weight(.semibold))
-                    Spacer()
-                    if canEdit {
+                if canEdit {
+                    HStack {
+                        Spacer()
                         Button("+ Add sound") { panelDrafts.sfxScreen = .library }
                             .font(KriaFont.body(14).weight(.semibold)).frame(minHeight: 44)
                             .accessibilityIdentifier("native-editor-sfx-add-sound")
@@ -138,11 +128,13 @@ struct NativeSfxHomeView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(sfxName(effect)).font(KriaFont.body(15).weight(.semibold)).foregroundStyle(KriaColor.ink)
-                        Text(failed ? String(localized: "Preview unavailable · Retry")
-                             : "\(NativeSfxFormat.clock(effect.startS)) · \(NativeSfxFormat.seconds(sfxKept(session, effect)))")
-                            .font(KriaFont.body(12)).foregroundStyle(failed ? KriaColor.failureText : KriaColor.mutedInk)
+                        if failed {
+                            Text("Preview unavailable · Retry").font(KriaFont.body(12)).foregroundStyle(KriaColor.failureText)
+                        }
                     }
                     Spacer(minLength: 8)
+                    Image(systemName: "waveform").font(.system(size: 16)).foregroundStyle(KriaColor.zinc)
+                        .accessibilityHidden(true)
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(KriaColor.ink)
                 }
                 .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
@@ -189,13 +181,12 @@ struct NativeSfxLibraryView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button { panelDrafts.sfxScreen = .home } label: {
-                    Text("‹ In this edit (\(session.document.soundEffects.count))").font(KriaFont.body(14).weight(.semibold))
-                        .frame(minHeight: 44)
+                    Image(systemName: "chevron.left").font(.system(size: 15, weight: .semibold))
+                        .frame(minWidth: 44, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                 }
+                .accessibilityLabel("Back")
                 .accessibilityIdentifier("native-editor-sfx-library-back")
                 Spacer()
-                Text("Add at \(NativeSfxFormat.clock(session.currentTime))")
-                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
             }
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass").foregroundStyle(KriaColor.zinc)
@@ -229,7 +220,7 @@ struct NativeSfxLibraryView: View {
             ForEach(groups, id: \.key) { group in
                 VStack(alignment: .leading, spacing: 6) {
                     if showsCategoryLabels {
-                        Text("\(group.label) (\(group.effects.count))")
+                        Text(group.label)
                             .font(KriaFont.body(12).weight(.semibold)).foregroundStyle(KriaColor.zinc)
                     }
                     ForEach(group.effects) { effect in row(effect) }
@@ -277,6 +268,7 @@ struct NativeSfxEditView: View {
     private var volume: Binding<Double> {
         Binding(get: { sfxGain(effect) }, set: { session.setSoundEffectGain(id: effect.id, gain: $0) })
     }
+    private var volumePercent: Int { Int((volume.wrappedValue * 100).rounded()) }
     private var editable: Bool { session.canEdit(.soundEffects) }
     private var trimLabel: String {
         let window = NativeEditorSession.soundEffectTrimWindow(effect, minimum: NativeEditorSession.sfxMinimumTrim)
@@ -301,23 +293,12 @@ struct NativeSfxEditView: View {
                     }
                 }
                 Spacer()
-                Text(NativeSfxFormat.seconds(sfxKept(session, effect))).font(KriaFont.body(14)).foregroundStyle(KriaColor.mutedInk)
             }
-            VStack(spacing: 4) {
-                HStack {
-                    Text("Volume").font(KriaFont.body(14))
-                    Spacer()
-                    Text("\(Int((volume.wrappedValue * 100).rounded()))%").font(KriaFont.body(14).weight(.bold))
-                }
-                HStack(spacing: 10) {
-                    Text("0%").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                    NativePaperSlider(session: session, value: volume, bounds: 0...1, step: 0.01, label: String(localized: "Sound volume"))
-                        .frame(height: 44)
-                    Text("100%").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("native-editor-sfx-volume")
+            NativeLabeledSlider(
+                session: session, title: String(localized: "Volume"), accessibilityName: String(localized: "Sound volume"),
+                value: volume, in: 0...1, step: 0.01, valueText: "\(volumePercent)%", accessibilityValue: "\(volumePercent)%",
+                identifier: "native-editor-sfx-volume"
+            )
             Button { panelDrafts.sfxScreen = .trim } label: {
                 HStack {
                     Text("Trim sound").font(KriaFont.body(15))
@@ -379,8 +360,6 @@ struct NativeSfxTrimView: View {
             HStack {
                 Button(String(localized: "From \(w.start, format: .number.precision(.fractionLength(2)))s")) { entry = String(format: "%.2f", w.start); entering = .from }
                     .frame(minHeight: 44).accessibilityIdentifier("native-editor-sfx-trim-from")
-                Spacer()
-                Text(String(localized: "\(w.end - w.start, format: .number.precision(.fractionLength(2)))s kept")).foregroundStyle(KriaColor.mutedInk)
                 Spacer()
                 Button(String(localized: "To \(w.end, format: .number.precision(.fractionLength(2)))s")) { entry = String(format: "%.2f", w.end); entering = .to }
                     .frame(minHeight: 44).accessibilityIdentifier("native-editor-sfx-trim-to")

@@ -2723,13 +2723,16 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.buttons["native-editor-sounds-tab-Effects"].tap()
         let home = app.descendants(matching: .any)["native-editor-sfx-home"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native-editor-sfx-row-sfx-1"].exists, "the fixture sound is listed under In this edit")
+        XCTAssertTrue(app.buttons["native-editor-sfx-row-sfx-1"].exists, "the fixture sound is listed on the Effects tab")
+        XCTAssertFalse(app.staticTexts["In this edit"].exists, "no list header")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '·'")).firstMatch.exists, "rows carry no timecode")
         attachShot("sfx-1-home", app)
 
         app.buttons["native-editor-sfx-add-sound"].tap()
         XCTAssertTrue(app.buttons["native-editor-sfx-library-back"].waitForExistence(timeout: 3))
         attachShot("sfx-2-library", app)
         let search = app.textFields["native-editor-sfx-search"]
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add at'")).firstMatch.exists, "no playhead readout")
         search.tap()
         search.typeText("zzzz\n")
         XCTAssertTrue(app.buttons["native-editor-sfx-clear-search"].waitForExistence(timeout: 3))
@@ -2749,6 +2752,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["native-editor-sfx-trim-reset"].waitForExistence(timeout: 2))
         attachShot("sfx-4-trim", app)
         app.buttons["native-editor-sfx-trim-reset"].tap()
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'kept'")).firstMatch.exists, "no kept-length readout")
         app.buttons["native-editor-sfx-trim-back"].tap()
 
         app.buttons["native-editor-remove-sfx"].tap()
