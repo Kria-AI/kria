@@ -311,10 +311,11 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                 }
             )
             VStack(alignment: .leading, spacing: 2) {
-                sliderRow(
-                    String(localized: "Bend", comment: "Slider: curve the text along an arc"), accessibilityName: String(localized: "Text bend"), value: bend, range: -100...100, step: 1,
+                NativeLabeledSlider(
+                    session: session, title: String(localized: "Bend", comment: "Slider: curve the text along an arc"),
+                    accessibilityName: String(localized: "Text bend"), value: bend, in: -100...100, step: 1,
                     valueText: shown > 0 ? "+\(shown)" : "\(shown)", accessibilityValue: "\(shown)",
-                    identifier: "native-editor-text-bend"
+                    identifier: "native-editor-text-bend", layout: .inline, usesAccessibilityLayout: usesAccessibilityLayout
                 )
                 .disabled(reason != nil)
                 if let reason {
@@ -345,10 +346,11 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                 session.updateTextRaw(id: id, key: "rotation_deg", value: .number(Self.snappedRotation(next)))
             }
         )
-        return sliderRow(
-            String(localized: "Rotation"), accessibilityName: String(localized: "Text rotation"), value: rotation, range: -180...180, step: 1,
+        return NativeLabeledSlider(
+            session: session, title: String(localized: "Rotation"), accessibilityName: String(localized: "Text rotation"),
+            value: rotation, in: -180...180, step: 1,
             valueText: "\(degrees)°", accessibilityValue: String(localized: "\(degrees) degrees"),
-            identifier: "native-editor-text-rotation"
+            identifier: "native-editor-text-rotation", layout: .inline, usesAccessibilityLayout: usesAccessibilityLayout
         )
     }
 
@@ -362,42 +364,6 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
     static func snappedRotation(_ degrees: Double) -> Double {
         for target in [-180.0, -90.0, 0.0, 90.0, 180.0] where abs(degrees - target) <= 2 { return target }
         return degrees
-    }
-
-    /// One labelled slider row: title, slider, monospaced value. Reflows to two lines at
-    /// accessibility sizes, like `propertyRow`. The slider keeps the 44pt hit target.
-    private func sliderRow(
-        _ title: String, accessibilityName: String, value: Binding<Double>, range: ClosedRange<Double>,
-        step: Double, valueText: String, accessibilityValue: String, identifier: String
-    ) -> some View {
-        // No `step:` on the slider itself: iOS draws a row of tick marks under a stepped slider. The value is
-        // rounded to `step` as it is written instead, so the control behaves the same without the line.
-        let quantized: Binding<Double> = Binding<Double>(
-            get: { value.wrappedValue },
-            set: { (next: Double) in value.wrappedValue = (next / step).rounded() * step }
-        )
-        let slider = NativeEditorSlider(session: session, value: quantized, in: range) { Text(title) }
-            .frame(minHeight: 44)
-            .accessibilityLabel(accessibilityName)
-            .accessibilityValue(accessibilityValue)
-            .accessibilityIdentifier(identifier)
-        let readout = Text(valueText).font(KriaFont.body(14)).monospacedDigit().frame(minWidth: 52, alignment: .trailing)
-            .accessibilityHidden(true)
-        return Group {
-            if usesAccessibilityLayout {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                    HStack(spacing: 12) { slider; readout }
-                }
-            } else {
-                HStack(spacing: 12) {
-                    Text(title).frame(width: 78, alignment: .leading)
-                    slider
-                    readout
-                }
-            }
-        }
-        .frame(minHeight: 44)
     }
 
     private func fontMenu(expanded: Bool) -> some View {
@@ -574,10 +540,12 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                 session.moveText(id: id, x: key == "x_frac" ? next : nil, y: key == "y_frac" ? next : nil)
             }
         )
-        return sliderRow(
-            key == "x_frac" ? String(localized: "Horizontal") : String(localized: "Vertical"), accessibilityName: key == "x_frac" ? String(localized: "Text horizontal position") : String(localized: "Text vertical position"),
-            value: position, range: 0...1, step: 0.01, valueText: "\(percent)%",
-            accessibilityValue: String(localized: "\(percent) percent"), identifier: "native-editor-text-position-" + axis
+        return NativeLabeledSlider(
+            session: session, title: key == "x_frac" ? String(localized: "Horizontal") : String(localized: "Vertical"),
+            accessibilityName: key == "x_frac" ? String(localized: "Text horizontal position") : String(localized: "Text vertical position"),
+            value: position, in: 0...1, step: 0.01, valueText: "\(percent)%",
+            accessibilityValue: String(localized: "\(percent) percent"), identifier: "native-editor-text-position-" + axis,
+            layout: .inline, usesAccessibilityLayout: usesAccessibilityLayout
         )
     }
 
