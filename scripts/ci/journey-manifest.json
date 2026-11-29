@@ -3780,6 +3780,36 @@
       ]
     },
     {
+      "id": "creative-montage-layouts",
+      "needs_native": true,
+      "api_tests": "tests/services/test_montage_layout_suggestions.py tests/kria/test_creative_montage_layouts.py",
+      "xctests": [
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateBuildsDetachedThreePanelSectionWithoutChangingTimelineLength",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateKeepsAStillSourceAtItsOriginalSourcePosition",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateRejectsStaleOrComplexAnchorInsteadOfChangingTheTimeline",
+        "KriaTests/NativeMontageLayoutProposalTests/testProposalDecoderRejectsUnknownFieldsAndSectionWireRejectsInvalidCreativeShape",
+        "KriaTests/NativeMontageLayoutProposalTests/testContactSheetRevealKeepsTheAnchorPanelAcrossItsFinalThird",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail",
+        "KriaTests/NativeMontageLayoutProposalTests/testBothCreativeBoundariesPreserveOutsideClockAndPanelChoices",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeStartRefusesToBorrowAnUnrelatedPrecedingClip",
+        "KriaTests/NativeMontagePanelEditingTests/testCreativePanelsKeepPeersAndOutsideTimelineThroughCropReplaceTrimAndUndo",
+        "KriaTests/NativeMontagePanelEditingTests/testStartAndEndHaveIndependentUndoAndRedoEntries"
+      ],
+      "paths": [
+        "src/apps/api/app/services/montage_layout_suggestions.py",
+        "src/apps/api/tests/services/test_montage_layout_suggestions.py",
+        "src/apps/api/tests/kria/test_creative_montage_layouts.py",
+        "src/apps/ios/Kria/Core/NativeMontageLayoutProposal.swift",
+        "src/apps/ios/Kria/Features/NativeMontageLayoutPreview.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPanel.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPreviewOverlay.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontageLayoutProposalTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontagePanelEditingTests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontagePreviewPlaybackUITests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontageLayoutUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1264-overlay-card-style",
       "needs_native": true,
       "api_tests": "tests/routes/test_overlay_card_style.py tests/routes/test_overlay_card_tilt.py tests/routes/test_overlay_card_tilt_chat.py",

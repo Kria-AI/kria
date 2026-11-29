@@ -310,6 +310,12 @@ def validate_phone_pilot_recipe(recipe: EditRecipeV2, *, allow_editor_media: boo
         raise PhoneCapabilityUnavailable(
             "Blank split panels await native qualification", capability="splitBlankPanel"
         )
+    if "montageLayouts" in recipe.required_capabilities and not montage_layouts_supported(
+        require_client=False
+    ):
+        raise PhoneCapabilityUnavailable(
+            "Creative montage layouts await native qualification", capability="montageLayouts"
+        )
     placements = [
         clip.visual_placement
         for track in recipe.tracks
@@ -2967,4 +2973,35 @@ def split_blank_supported(*, require_client: bool | None = None) -> bool:
         split_screen_supported(require_client=require_client)
         and "splitBlankPanel" in set(settings.phone_render_verified_features)
         and split_blank_client_supported(require_client=require_client)
+    )
+
+
+def montage_layouts_client_supported(*, require_client: bool | None = None) -> bool:
+    """Whether this build explicitly declares the creative montage layout renderer."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        MONTAGE_LAYOUTS_FEATURE,
+        MONTAGE_LAYOUTS_PROTOCOL,
+        current_client_features,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return (
+        protocol is not None
+        and protocol >= MONTAGE_LAYOUTS_PROTOCOL
+        and MONTAGE_LAYOUTS_FEATURE in current_client_features()
+    )
+
+
+def montage_layouts_supported(*, require_client: bool | None = None) -> bool:
+    """Creative montage layouts require verified native rendering and their own build signal."""
+    return (
+        split_screen_supported(require_client=require_client)
+        and "montageLayouts" in set(settings.phone_render_verified_features)
+        and montage_layouts_client_supported(require_client=require_client)
     )

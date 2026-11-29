@@ -1271,6 +1271,9 @@ class TimelineResponse(BaseModel):
     base_generation: str | None = None
     source_pool: list[dict[str, Any]] = Field(default_factory=list)
     tombstones: list[dict[str, Any]] = Field(default_factory=list)
+    montage_layout_suggestion: dict[str, Any] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 # ── Transactional editor commit (E2) ──────────────────────────────────────────
@@ -8011,6 +8014,8 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
     }
     from app.services.client_protocol import current_client_protocol
     from app.services.phone_rollout import (
+        montage_layouts_client_supported,
+        montage_layouts_supported,
         split_blank_planned_for,
         split_collapse_planned_for,
         split_screen_supported,
@@ -8028,6 +8033,8 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
             capabilities["split_collapse"] = True
         if split_blank_planned_for(current_client_protocol()):
             capabilities["split_blank_panel"] = True
+        if montage_layouts_supported() and montage_layouts_client_supported():
+            capabilities["montage_layouts"] = True
     if (
         variant.get("editor_timeline_mode") == "authored"
         and variant.get("render_destination") == "device"
@@ -9542,6 +9549,25 @@ def dispatch_get_timeline(
                 "code": "client_update_required",
                 "feature": "split_blank_panel",
                 "minimum_client_protocol": SPLIT_BLANK_PANEL_PROTOCOL,
+            },
+        )
+    from app.services.phone_rollout import montage_layouts_client_supported  # noqa: PLC0415
+
+    if (
+        any(
+            isinstance(section, dict) and section.get("presentation") is not None
+            for section in timeline.get("split_screen_sections") or []
+        )
+        and not montage_layouts_client_supported()
+    ):
+        from app.services.client_protocol import MONTAGE_LAYOUTS_PROTOCOL  # noqa: PLC0415
+
+        raise HTTPException(
+            status_code=426,
+            detail={
+                "code": "client_update_required",
+                "feature": "montage_layouts",
+                "minimum_client_protocol": MONTAGE_LAYOUTS_PROTOCOL,
             },
         )
     return timeline
@@ -15669,6 +15695,159 @@ async def edit_variant(
     return GenerativeJobResponse(job_id=str(job.id), status="rendering")
 
 
+def _montage_layout_variant_is_eligible(job: Job, variant: dict[str, Any]) -> bool:
+    return (
+        variant.get("render_destination") == "device"
+        and variant.get("resolved_archetype") == "guided_story"
+        and _editor_capabilities(job, variant).get("montage_layouts") is True
+    )
+
+
+def _montage_layout_suggestion(
+    job: Job,
+    variant: dict[str, Any],
+    timeline: dict[str, Any],
+    *,
+    clip_assignments: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return a preview-only layout card only for grounded native montages."""
+    if (
+        not _montage_layout_variant_is_eligible(job, variant)
+        or timeline.get("editable") is False
+        or bool(timeline.get("split_screen_sections"))
+    ):
+        return None
+
+    from app.services.kria_editor_ops import (  # noqa: PLC0415
+        clip_facts_by_media_id,
+        clip_seen_by_media_id,
+    )
+    from app.services.montage_layout_suggestions import (  # noqa: PLC0415
+        MontageLayoutContext,
+        TimelineOccurrence,
+        recommend_montage_layout,
+    )
+
+    try:
+        facts_by_media = clip_facts_by_media_id(job, variant, clip_assignments)
+        seen_by_media = clip_seen_by_media_id(job, variant, clip_assignments)
+    except Exception:  # noqa: BLE001 - an advisory card must never block opening the editor
+        log.warning(
+            "montage_layout_suggestion_evidence_unavailable",
+            job_id=str(job.id),
+            variant_id=str(variant.get("variant_id") or ""),
+        )
+        return None
+    source_by_index = {
+        source.get("clip_index"): source
+        for source in timeline.get("clips") or []
+        if isinstance(source, dict) and isinstance(source.get("clip_index"), int)
+    }
+    assembly = getattr(job, "assembly_plan", None) or {}
+    execution = assembly.get("guided_story_execution_plan") or {}
+    story_moments = execution.get("story_timeline") or variant.get("story_timeline") or []
+    topics = {
+        (moment["moment_id"], moment["media_id"]): topic
+        for moment in story_moments
+        if isinstance(moment, dict)
+        and isinstance(moment.get("moment_id"), str)
+        and isinstance(moment.get("media_id"), str)
+        and (topic := nonblank_str(moment.get("topic")))
+    }
+    occurrences: list[TimelineOccurrence] = []
+    previous_was_cut = True
+    for slot in timeline.get("slots") or []:
+        if not isinstance(slot, dict) or slot.get("removed"):
+            continue
+        enters_on_cut = previous_was_cut
+        previous_was_cut = slot.get("transition_after") in {None, "cut"}
+        if (
+            not enters_on_cut
+            or not previous_was_cut
+            or slot.get("transition_duration_s") is not None
+            or slot.get("timing_mode") == "rendered"
+            or slot.get("layout") == "supporting_card"
+            or slot.get("playback_rate") not in {None, 1}
+            or any(
+                slot.get(key) is not None
+                for key in (
+                    "split_section_id",
+                    "source_end_s",
+                    "freeze_frame_s",
+                    "freeze_hold_s",
+                    "native_source_span_s",
+                )
+            )
+        ):
+            continue
+        slot_id = slot.get("slot_id")
+        clip_index = slot.get("clip_index")
+        if (
+            not isinstance(slot_id, str)
+            or not 1 <= len(slot_id) <= 128
+            or not isinstance(clip_index, int)
+        ):
+            continue
+        source = source_by_index.get(clip_index) or {}
+        media_id = source.get("media_id")
+        kind = slot.get("media_kind") or source.get("kind")
+        if not isinstance(media_id, str) or kind not in {"image", "video"}:
+            continue
+        duration = slot.get("duration_s")
+        start = slot.get("output_start_s")
+        if (
+            not isinstance(duration, (int, float))
+            or not math.isfinite(duration)
+            or duration <= 0
+            or not isinstance(start, (int, float))
+            or not math.isfinite(start)
+            or start < 0
+        ):
+            continue
+        # Canonical story moments bind both the occurrence and its media.
+        # Legacy native timelines may instead carry the approved title on the row.
+        story_topic = next(
+            (
+                topics[(identity, media_id)]
+                for identity in (slot_id, slot.get("parent_segment_id"))
+                if isinstance(identity, str) and (identity, media_id) in topics
+            ),
+            nonblank_str(slot.get("moment_description")),
+        )
+        if not story_topic:
+            continue
+        visual_grounded = bool(seen_by_media.get(media_id)) or any(
+            fact.get("kind") in {"landmark", "place"} for fact in facts_by_media.get(media_id, [])
+        )
+        occurrences.append(
+            TimelineOccurrence(
+                occurrence_id=slot_id,
+                media_id=media_id,
+                media_kind=kind,
+                story_topic=" ".join(story_topic.casefold().split()),
+                duration_s=float(duration),
+                output_start_s=float(start),
+                visual_grounded=visual_grounded,
+            )
+        )
+    recommendation = recommend_montage_layout(
+        MontageLayoutContext(
+            occurrences=occurrences,
+            story_grounded=bool(occurrences),
+            has_voiceover=bool(
+                variant.get("voiceover_gcs_path")
+                or variant.get("audio_mode") == "voiceover"
+                or variant.get("audio_strategy") == "voiceover"
+                or ((assembly.get("guided_edit") or {}).get("approved_proposal") or {}).get(
+                    "narration"
+                )
+            ),
+            has_captions=bool(variant.get("caption_cues")),
+        )
+    )
+    return recommendation.model_dump(mode="json") if recommendation is not None else None
+
+
 @router.get("/{job_id}/variants/{variant_id}/timeline", response_model=TimelineResponse)
 async def get_variant_timeline(
     job_id: str,
@@ -15708,6 +15887,19 @@ async def get_variant_timeline(
         sign_url=sign_url,
         sfx_paths=await _phone_subtitled_sfx_paths(db, job, variant or {}),
     )
+    if (
+        variant is not None
+        and job.content_plan_item_id is not None
+        and _montage_layout_variant_is_eligible(job, variant)
+    ):
+        item = await db.get(PlanItem, job.content_plan_item_id)
+        if item is not None and item.user_id == job.user_id:
+            timeline["montage_layout_suggestion"] = _montage_layout_suggestion(
+                job,
+                variant,
+                timeline,
+                clip_assignments=list(item.clip_assignments or []),
+            )
     return TimelineResponse(**timeline)
 
 
