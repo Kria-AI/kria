@@ -23,6 +23,11 @@
 #   TEST_RUNNER_KRIA_PERF_LATENCY_MS=400 scripts/ios/bench.sh ...            # cellular-like
 #   TEST_RUNNER_KRIA_PERF_FULL_PROJECTION_MS=600 scripts/ios/bench.sh ...    # a deliberately heavy server
 # The real handler measured ~2 ms for a 200-event draft chat; chats with finished renders were not measured.
+# The upload scenarios (testPickFiveClips*) also pace the storage PUT, at KRIA_PERF_UPLINK_KBPS (default 8000):
+#   TEST_RUNNER_KRIA_PERF_UPLINK_KBPS=2000 scripts/ios/bench.sh --only testPickFiveClipsToAttached ...
+#
+# ZERO-WAIT GATES (KRI-1673). The zero-wait scenarios record what the app does and never fail on it. Judge a result:
+#   python3 scripts/ios/zero_wait_gates.py test-results/ios/bench/<label>-<sha>-sim.json [--require A5,B2]
 #
 # Results: test-results/ios/bench/<label>-<sha>-<dest>.json (+ .log). Compare with `--compare`, or let `--vs` do it.
 # Simulator: KRIA_SIMULATOR_ID, else the one named "Kria Perf" (xcrun simctl create "Kria Perf" "iPhone 17 Pro"),
@@ -46,7 +51,7 @@ DEVICE_ID="${KRIA_DEVICE_ID:-}"
 SKIP_BUILD=0
 
 xcbeautify_or_cat() { if command -v xcbeautify >/dev/null 2>&1; then xcbeautify --quiet; else cat; fi; }
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 if [[ "${1:-}" == "--compare" ]]; then
   shift
