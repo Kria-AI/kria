@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.35.0] - 2026-11-29
+
+### Changed
+- perf(text): a shaped line's width is measured once and kept (KRI-1669) (#2574) <!-- release-pr: 2574 -->
+
 ## [0.91.34.0] - 2026-11-29
 
 ### Changed
