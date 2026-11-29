@@ -20372,6 +20372,16 @@ def _run_phone_narrated_job(
     request = make_device_request(
         job_id=uuid.UUID(job_id), variant_id=variant_id, revision=1, recipe=recipe
     )
+    # KRI-455: the editor preview draws text from the variant, not the pinned recipe, so keep
+    # the title element the recipe was compiled from. Built before the job's row lock: her
+    # intro look (KRI-1660) may fit and trace it here.
+    title_elements = narrated_title_text_elements(
+        recipe,
+        opening_title,
+        end_s=opening_title_end_s,
+        entrance=title_entrance,
+        intro_look=intro_look,
+    )
 
     with _sync_session() as db:
         entry = _lock_owned_entry_job(db, job_id)
@@ -20424,15 +20434,6 @@ def _run_phone_narrated_job(
         }
         if caption_translation_receipt is not None:
             new_entry["caption_translation"] = caption_translation_receipt  # KRI-1501
-        # KRI-455: the editor preview draws text from the variant, not the
-        # pinned recipe, so keep the title element the recipe was compiled from.
-        title_elements = narrated_title_text_elements(
-            recipe,
-            opening_title,
-            end_s=opening_title_end_s,
-            entrance=title_entrance,
-            intro_look=intro_look,
-        )
         if title_elements or spoken_rows:
             new_entry["narrated_title_text_elements"] = title_elements + spoken_rows
         if intro_look_receipt:
