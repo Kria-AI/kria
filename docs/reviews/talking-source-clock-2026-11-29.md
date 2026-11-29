@@ -36,4 +36,8 @@ bash scripts/check-api.sh test tests/test_source_length_policy.py tests/services
 
 The native export fixture can be independently generated with `scripts/ios/talking-source-clock-e2e.py prepare OUT`, then rendered with the production AVFoundation exporter through `AudioParityFixtureTests` as documented in the [phone export proof](../runbooks/ios-development.md#phone-export-proof-kri-139-kri-470-pr-g). Run the script's `compare OUT` to measure eight distinct tones and the finished duration. The longest synthetic source carries an independently distinguishable tone at 430 seconds.
 
+## Native output
+
+On a disposable iPhone 17 Pro simulator (iOS 26.5), the production AVFoundation exporter completed the four-source recipe. The 7.96-second MP4 is H.264/AAC at 1080×1920. Its eight audio windows measured 300, 380, 460, 540, 620, 700, 780 and 860 Hz, in that order. Every measurement matches its independently specified source interval. The 700 Hz window is from 430–431 seconds of the 7:01 source. See [measured native export](talking-source-clock-native-report.json). No creator footage is included in the repository.
+
 No production retry or deployment was attempted. Paid/model-based transcription is not verified; fixture transcripts and independently generated media are the evidence. The native picker UI and actual original creator request remain pending.

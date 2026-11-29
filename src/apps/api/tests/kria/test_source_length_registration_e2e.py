@@ -49,9 +49,20 @@ def _encode_long(path: Path, seconds: float) -> None:
     subprocess.run(
         [
             *("ffmpeg", "-y", "-v", "error"),
-            *("-f", "lavfi", "-i", f"testsrc=size=160x284:rate=5:duration={seconds}"),
+            *("-f", "lavfi", "-i", f"color=c=blue:size=160x284:rate=5:duration={seconds}"),
             *("-f", "lavfi", "-i", f"sine=frequency=440:duration={seconds}", "-shortest"),
-            *("-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac"),
+            *(
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-threads",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+            ),
             str(path),
         ],
         check=True,

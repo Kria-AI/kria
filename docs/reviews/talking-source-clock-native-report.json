@@ -1,0 +1,131 @@
+{
+  "status": "passed",
+  "actual_duration_s": 7.96,
+  "expected": {
+    "timeline": [
+      {
+        "take": "take1",
+        "start": 0,
+        "end": 1,
+        "timeline_center": 0.5,
+        "hz": 300
+      },
+      {
+        "take": "take1",
+        "start": 5.5,
+        "end": 6.46,
+        "timeline_center": 1.48,
+        "hz": 380
+      },
+      {
+        "take": "take2",
+        "start": 0,
+        "end": 1,
+        "timeline_center": 2.46,
+        "hz": 460
+      },
+      {
+        "take": "take2",
+        "start": 5.5,
+        "end": 6.54,
+        "timeline_center": 3.48,
+        "hz": 540
+      },
+      {
+        "take": "take3",
+        "start": 0,
+        "end": 1,
+        "timeline_center": 4.5,
+        "hz": 620
+      },
+      {
+        "take": "take3",
+        "start": 430.0,
+        "end": 431.0,
+        "timeline_center": 5.5,
+        "hz": 700
+      },
+      {
+        "take": "take4",
+        "start": 0,
+        "end": 1,
+        "timeline_center": 6.5,
+        "hz": 780
+      },
+      {
+        "take": "take4",
+        "start": 5.5,
+        "end": 6.46,
+        "timeline_center": 7.48,
+        "hz": 860
+      }
+    ],
+    "duration_s": 7.96
+  },
+  "measured": [
+    {
+      "take": "take1",
+      "start": 0,
+      "end": 1,
+      "timeline_center": 0.5,
+      "hz": 300,
+      "measured_hz": 300.0
+    },
+    {
+      "take": "take1",
+      "start": 5.5,
+      "end": 6.46,
+      "timeline_center": 1.48,
+      "hz": 380,
+      "measured_hz": 380.0
+    },
+    {
+      "take": "take2",
+      "start": 0,
+      "end": 1,
+      "timeline_center": 2.46,
+      "hz": 460,
+      "measured_hz": 460.0
+    },
+    {
+      "take": "take2",
+      "start": 5.5,
+      "end": 6.54,
+      "timeline_center": 3.48,
+      "hz": 540,
+      "measured_hz": 540.0
+    },
+    {
+      "take": "take3",
+      "start": 0,
+      "end": 1,
+      "timeline_center": 4.5,
+      "hz": 620,
+      "measured_hz": 620.0
+    },
+    {
+      "take": "take3",
+      "start": 430.0,
+      "end": 431.0,
+      "timeline_center": 5.5,
+      "hz": 700,
+      "measured_hz": 700.0
+    },
+    {
+      "take": "take4",
+      "start": 0,
+      "end": 1,
+      "timeline_center": 6.5,
+      "hz": 780,
+      "measured_hz": 780.0
+    },
+    {
+      "take": "take4",
+      "start": 5.5,
+      "end": 6.46,
+      "timeline_center": 7.48,
+      "hz": 860,
+      "measured_hz": 860.0
+    }
+  ]
+}
