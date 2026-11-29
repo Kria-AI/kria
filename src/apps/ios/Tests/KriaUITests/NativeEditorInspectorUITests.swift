@@ -1801,16 +1801,21 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native-editor-tool-styles"].exists)
         XCTAssertFalse(app.buttons["native-editor-tool-overlays"].exists)
         let previewHeightBeforeSelection = preview.frame.height
-        let tools = ["text", "captions", "visuals", "sounds"]
+        // This fixture has more than one clip, so the rail offers Reorder (KRI-1651) between Visuals and Sounds.
+        let tools = ["text", "captions", "visuals", "reorder", "sounds"]
         let buttons = tools.map { app.buttons["native-editor-tool-\($0)"] }
         for button in buttons {
             XCTAssertTrue(button.waitForExistence(timeout: 2), "Every tool must remain in the tool rail")
             XCTAssertTrue(button.isHittable, "Every tool must remain reachable without horizontal scrolling")
         }
+        // The spacing checks below read these as neighbours. A tool the list does not name sits between two of
+        // them and shows up as a one-button gap (KRI-1663), so say that here instead.
+        let railTools = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "native-editor-tool-"))
+        XCTAssertEqual(railTools.count, tools.count, "The rail holds a tool this test does not list; add it to `tools` in rail order")
         let widths = buttons.map(\.frame.width)
         for width in widths.dropFirst() { XCTAssertEqual(width, widths[0], accuracy: 2) }
         XCTAssertEqual(buttons[0].frame.minX, toolRail.frame.minX + 8, accuracy: 2)
-        XCTAssertEqual(buttons[3].frame.maxX, toolRail.frame.maxX - 8, accuracy: 2)
+        XCTAssertEqual(buttons[buttons.count - 1].frame.maxX, toolRail.frame.maxX - 8, accuracy: 2)
         for index in 1..<buttons.count {
             XCTAssertEqual(buttons[index].frame.minX - buttons[index - 1].frame.maxX, 2, accuracy: 2)
         }
