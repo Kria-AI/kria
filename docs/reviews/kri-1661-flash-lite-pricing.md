@@ -26,4 +26,4 @@ The last three rows are controls: a requested-model fallback is an estimate, not
 
 ## Verification scope
 
-The synthetic provider fixtures use the actual reservation and settlement SQL and an agent runtime with the Gemini client's transport replaced. No paid request, real redirect, or production billing reconciliation was attempted. The locally verified price table is versioned `multi-provider-2026-11-29.v7`; existing settings, provider calls, and stored settled rows are unchanged. No iPhone export is involved in this internal metering change.
+The synthetic provider fixtures use the actual reservation and settlement SQL and an agent runtime with the Gemini client's transport replaced. No paid request, real redirect, or production billing reconciliation was attempted. The Gemini tariff table is versioned `google-gemini-2026-11-29.v7`; the unaffected OpenAI and other shared tariffs retain `multi-provider-2026-11-02.v6`, including the pinned intent-review qualification. Explicit fixed-cost price versions, existing settings, provider calls, and stored settled rows are unchanged. No iPhone export is involved in this internal metering change.

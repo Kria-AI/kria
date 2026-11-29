@@ -115,7 +115,7 @@ def rows(run_id):
             for row in db.execute(
                 text(
                     "SELECT feature, usage_purpose, test_run_id, status, provider, requested_model,"
-                    " estimated_cost_usd, settled_cost_usd FROM ai_cost_reservations"
+                    " estimated_cost_usd, settled_cost_usd, price_version FROM ai_cost_reservations"
                     " WHERE test_run_id = :run ORDER BY created_at"
                 ),
                 {"run": run_id},
@@ -158,6 +158,7 @@ def test_a_perfect_reviewer_passes_the_pilot_and_then_the_full_run_and_every_num
             "openai",
         )
         assert row["requested_model"] == "gpt-6.1-sol"
+        assert row["price_version"] == "multi-provider-2026-11-02.v6"
         assert float(row["estimated_cost_usd"]) == pytest.approx(built[name].estimate_usd, abs=1e-6)
         assert float(row["settled_cost_usd"]) == pytest.approx(SETTLED_USD, abs=1e-6)
     first = report(tmp_path, PILOT)
@@ -180,6 +181,7 @@ def test_a_perfect_reviewer_passes_the_pilot_and_then_the_full_run_and_every_num
         name = item["item"].split("#")[0]
         provenance = item["provenance"]
         assert provenance["visual_input_received"] is True
+        assert provenance["price_version"] == "multi-provider-2026-11-02.v6"
         assert provenance["frames_sent"] == len(built[name].frames)
         assert provenance["frame_hashes"] == [f.sha256 for f in built[name].frames]
         reply = json.loads((tmp_path / item["reply_file"]).read_text())

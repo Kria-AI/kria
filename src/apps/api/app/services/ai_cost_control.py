@@ -34,7 +34,9 @@ from app.config import settings
 
 log = structlog.get_logger()
 
-PRICE_VERSION = "multi-provider-2026-11-29.v7"
+# The OpenAI intent-review preregistration pins this unchanged table identity.
+PRICE_VERSION = "multi-provider-2026-11-02.v6"
+GEMINI_PRICE_VERSION = "google-gemini-2026-11-29.v7"
 DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 _IMAGE_TILE_SIZE_PX = 768
 _IMAGE_TOKENS_PER_TILE = 258
@@ -55,6 +57,11 @@ _SUGGESTER_FEATURE = "nova.chat.suggestion_agent"
 # KRI-1171: ledger feature name of the paid intent review.
 _INTENT_REVIEW_FEATURE = "intent_review"
 _CANARY_PURPOSES = frozenset({"release_canary", "internal_canary"})
+
+
+def price_version_for_model(model: str) -> str:
+    """Version the tariff's provider table without invalidating unrelated price pins."""
+    return GEMINI_PRICE_VERSION if provider_of(model) == "google" else PRICE_VERSION
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +98,8 @@ class PaidCallRequest:
     ctx: RunContext
     provider: str = "google"
     cached_behavior_available: bool = False
-    price_version: str = PRICE_VERSION
+    # Explicit overrides still identify fixed-cost or independently versioned tariffs.
+    price_version: str | None = None
     capability: str | None = None
 
 
@@ -718,6 +726,7 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
     now = datetime.now(UTC)
     environment = settings.ai_usage_environment
     estimate = max(0.000001, float(request.estimated_cost_usd))
+    price_version = request.price_version or price_version_for_model(request.model)
     period_start = _month_start(now)
     reset_at = _next_month(now)
 
@@ -1094,7 +1103,7 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
                 "test_run_id": test_run_id,
                 "canary_id": request.ctx.release_canary_id,
                 "estimate": estimate,
-                "price_version": request.price_version,
+                "price_version": price_version,
                 "budget_metadata": json.dumps(
                     {"_budget_capability": capability} if capability else {}
                 ),
@@ -1152,7 +1161,7 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
                 feature=request.feature,
                 requested_model=request.model,
                 estimated_cost_usd=estimate,
-                price_version=request.price_version,
+                price_version=price_version,
             )
     except (AiBudgetExceededError, AiCostControlPolicyError, ProviderOutcomeUnknownError):
         raise

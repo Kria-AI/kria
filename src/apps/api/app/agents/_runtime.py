@@ -1120,8 +1120,8 @@ class Agent(ABC, Generic[InputT, OutputT]):
 
             if provider is not None:
                 from app.services.ai_cost_control import (  # noqa: PLC0415
-                    PRICE_VERSION,
                     UsageMeter,
+                    price_version_for_model,
                     settle_paid_call,
                 )
 
@@ -1140,7 +1140,7 @@ class Agent(ABC, Generic[InputT, OutputT]):
                     ),
                 )
                 stats.settled_cost_usd += metered_cost
-                stats.price_version = stats.price_version or PRICE_VERSION
+                stats.price_version = stats.price_version or price_version_for_model(model)
 
             stats.tokens_in += inv.tokens_in
             stats.tokens_out += inv.tokens_out

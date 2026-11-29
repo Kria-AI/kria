@@ -226,7 +226,6 @@ def test_google_flash_lite_pricing_flows_through_reservation_and_settlement(
     from types import SimpleNamespace
 
     from app.services.ai_cost_control import (
-        PRICE_VERSION,
         execute_metered_google_call,
         google_usage_meter,
         settle_paid_call,
@@ -286,7 +285,7 @@ def test_google_flash_lite_pricing_flows_through_reservation_and_settlement(
     assert row["requested_model"] == requested and row["resolved_model"] == reported
     assert float(row["estimated_cost_usd"]) == pytest.approx(estimate)
     assert float(row["settled_cost_usd"]) == pytest.approx(settled)
-    assert row["price_version"] == PRICE_VERSION
+    assert row["price_version"] == "google-gemini-2026-11-29.v7"
     assert row["usage_json"]["tokens_cached"] == 400
     assert row["usage_json"]["tokens_thoughts"] == 100
 
@@ -339,7 +338,8 @@ def test_flash_redirect_prices_provider_version_in_real_agent_runtime(
             row = (
                 conn.execute(
                     text(
-                        "SELECT requested_model, resolved_model, settled_cost_usd, status "
+                        "SELECT requested_model, resolved_model, settled_cost_usd, status, "
+                        "price_version "
                         "FROM ai_cost_reservations WHERE test_run_id = :run_id"
                     ),
                     {"run_id": request.ctx.test_run_id},
@@ -350,6 +350,7 @@ def test_flash_redirect_prices_provider_version_in_real_agent_runtime(
         assert row["requested_model"] == "gemini-2.5-flash"
         assert row["resolved_model"] == reported
         assert row["status"] == "settled"
+        assert row["price_version"] == "google-gemini-2026-11-29.v7"
         assert float(row["settled_cost_usd"]) == pytest.approx(settled)
     finally:
         with sync_engine.begin() as conn:
