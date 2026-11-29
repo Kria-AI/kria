@@ -49316,6 +49316,22 @@
         }
       }
     },
+    "Your clips’ sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ton deiner Clips"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliplerinin sesi"
+          }
+        }
+      }
+    },
     "Your collection was updated. Your local changes are saved. Review the latest collection to continue." : {
       "localizations" : {
         "de" : {
