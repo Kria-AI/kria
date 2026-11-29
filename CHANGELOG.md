@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.33.0] - 2026-11-29
+
+### Added
+- feat(kria): ask which intro look a Talking video opens with (KRI-1660) (#2569) <!-- release-pr: 2569 -->
+
 ## [0.91.32.0] - 2026-11-29
 
 ### Changed
