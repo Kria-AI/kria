@@ -903,12 +903,22 @@ always in her tile's zone, but not always at her tile's spot. With the face top 
 placed as previewed. The real face-band run (`app.cli.intro_cards_fit` fixtures from prod debug
 dumps) is still to do.
 
-**Known gaps.** The chat tile (`DesignPreviewStrip`, 96x136) fills a 9:16 still, so the top
-tenth is cropped and an intro title's first line can be cut in the tile (seen on the simulator);
-the fix is in that shared strip. The "Just the title" tile is the editor's plain-title builder
-under the draft's policy, about 0.02 of the frame from where the worker puts it, and the render's
-styling pass may still pick another face. Fonts she excluded in saved settings are not known at
-ask time, so her tap wins over them. A landscape pick at approval leaves the plain title.
+**Open before rollout (seen on the simulator, `IntroLookAskUITests`; each is a change to the
+shared iOS strip, `DesignPreviewStrip`, and Emir's call):**
+
+* The tile (96x136) fills a 9:16 still, so about a tenth of the frame is cropped top and bottom
+  and an intro title's first line is cut in every tile and in the receipt.
+* "Just the title" is not one tap: the strip preselects the first look and names it on the
+  primary, and the fourth tile starts partly off screen, so the skip is a tile tap plus "Use Just
+  the title".
+* The card also shows "Type my own".
+
+**Known limits.** The "Just the title" tile is the editor's plain-title builder under the draft's
+policy, about 0.02 of the frame from where the worker puts it, and the render's styling pass may
+still pick another face. On a close framing the worker can move her look below her face or shrink
+it with no note (only a look that fits nowhere is said). Fonts she excluded in saved settings are
+not known at ask time, so her tap wins over them. A landscape pick, her own title-look ask or an
+older approving build at approval drops the look with no note.
 
 **Rollback.** `INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL=999` (Fly secret, api and worker restart): no
 ask and no stamp. Jobs already stamped keep their look; "Try intro styles" is unchanged.

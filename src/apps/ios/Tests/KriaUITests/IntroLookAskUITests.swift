@@ -99,7 +99,7 @@ final class IntroLookAskUITests: XCTestCase {
         app.terminate()
     }
 
-    func testJustTheTitleIsOneTapAndItsReceiptShowsThePlainTitle() {
+    func testJustTheTitleSendsPlainAndItsReceiptShowsThePlainTitle() {
         pickAndCheck(3, shot: "Intro looks: Just the title chosen")
     }
 

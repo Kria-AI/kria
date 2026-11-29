@@ -147,7 +147,8 @@ async def _gate(monkeypatch, user_id, thread_id, item, title, events, **extra) -
 
 
 async def _chat(monkeypatch, user_id, thread_id, item, title, pick_key, **extra) -> dict:
-    """Ask, then (unless ``pick_key`` is None) tap: the strategy the draft carries after."""
+    """Ask, then tap ``pick_key`` (``fit.PLAIN``, or the index of a look; ``None`` taps
+    nothing): the strategy the draft carries after, validated as the draft validates it."""
 
     first = await _gate(monkeypatch, user_id, thread_id, item, title, [_said(REQUEST)], **extra)
     question = first.plan.choice_question
@@ -156,8 +157,10 @@ async def _chat(monkeypatch, user_id, thread_id, item, title, pick_key, **extra)
         if question is not None:
             events.insert(1, ("assistant", {"choice_question": question, CONTENT_KEY: "?"}))
     else:
-        key = question["options"][pick_key]["key"]
-        label = question["options"][pick_key]["label"]
+        looks = [o for o in question["options"] if o["key"] != fit.PLAIN]
+        [plain] = [o for o in question["options"] if o["key"] == fit.PLAIN]
+        chosen = plain if pick_key == fit.PLAIN else looks[pick_key]
+        key, label = chosen["key"], chosen["label"]
         events = [
             _said(REQUEST),
             ("assistant", {"choice_question": question, CONTENT_KEY: "Which look?"}),
@@ -170,7 +173,8 @@ async def _chat(monkeypatch, user_id, thread_id, item, title, pick_key, **extra)
         ]
     result = await _gate(monkeypatch, user_id, thread_id, item, title, events, **extra)
     assert result.plan.mode == "act", result.plan.response
-    return {"asked": question, "strategy": result.plan.intents[0].arguments["strategy"]}
+    strategy = CreativeStrategy.model_validate(result.plan.intents[0].arguments["strategy"])
+    return {"asked": question, "strategy": strategy.model_dump(mode="json", exclude_none=True)}
 
 
 # -- approval and dispatch ---------------------------------------------------------------------
@@ -329,7 +333,7 @@ def _run(coro):
 def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title):
     user_id, thread_id, item_id, item = _seed(title)
     chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=1))
-    picked = chat["asked"]["options"][1]["key"]
+    picked = [o for o in chat["asked"]["options"] if o["key"] != fit.PLAIN][1]["key"]
     plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
 
     stamp = plan[pick.INTRO_SCENE_ASK_FIELD]
@@ -371,8 +375,8 @@ def test_every_other_answer_renders_today_s_title(monkeypatch, arm):
     title = EN
     user_id, thread_id, item_id, item = _seed(title)
     if arm == "just_the_title":
-        chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=fit.MAX_LOOKS))
-        assert chat["asked"]["options"][fit.MAX_LOOKS]["key"] == fit.PLAIN
+        chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=fit.PLAIN))
+        assert chat["asked"]["options"][-1]["key"] == fit.PLAIN
     elif arm == "unanswered":
         chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=None))
         assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
@@ -448,7 +452,7 @@ def test_the_finished_render_says_when_her_look_fit_nowhere(monkeypatch, arm):
 
     title = EN
     user_id, thread_id, item_id, item = _seed(title)
-    tap = fit.MAX_LOOKS if arm == "just_the_title" else 0
+    tap = fit.PLAIN if arm == "just_the_title" else 0
     chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=tap))
     plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
     faces = (

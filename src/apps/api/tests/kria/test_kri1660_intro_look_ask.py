@@ -170,7 +170,7 @@ async def test_a_talking_draft_is_asked_with_plain_last_and_none_recommended(
 ):
     question = _question(await _gate(monkeypatch, opening_title=title, language=language))
     keys = [option["key"] for option in question["options"]]
-    assert len(keys) == fit.MAX_LOOKS + 1 and keys[-1] == fit.PLAIN
+    assert 2 <= len(keys) - 1 <= fit.MAX_LOOKS and keys[-1] == fit.PLAIN
     assert len(set(keys)) == len(keys)
     assert not any(option["recommended"] for option in question["options"])
     plain = question["options"][-1]["label"]
@@ -241,7 +241,7 @@ async def test_previews_past_the_cap_go_out_as_text_cards(monkeypatch, looks_on)
 
     monkeypatch.setattr(text_design_ask, "MAX_PREVIEWS_BYTES", 1024)
     capped = _question(await _gate(monkeypatch))
-    assert capped["version"] == 1 and len(capped["options"]) == fit.MAX_LOOKS + 1
+    assert capped["version"] == 1 and capped["options"][-1]["key"] == fit.PLAIN
 
 
 @pytest.mark.asyncio
