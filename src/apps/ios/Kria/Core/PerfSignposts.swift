@@ -36,7 +36,14 @@ enum Perf {
         signposter.endInterval(name, state, "\(detail, privacy: .public)")
         #if DEBUG
         TalkBench.shared.ended(Registry.key(name, id), name: String(describing: name), detail: detail)
+        PerfCounters.shared.snapshotWork(at: String(describing: name))
         #endif
+    }
+
+    /// Forgets an open interval without recording it (the work it timed failed, so nothing it waited for arrived).
+    /// The next `begin` for the name starts a fresh one.
+    static func abandon(_ name: StaticString, id: String = "") {
+        _ = registry.take(Registry.key(name, id))
     }
 
     /// Closes `name` once it has been ticked `needed` times ("the first 6 posters are drawn").
@@ -242,6 +249,22 @@ final class PerfCounters: @unchecked Sendable {
     func snapshot() -> [String: Int] {
         lock.lock(); defer { lock.unlock() }
         return counts
+    }
+
+    /// The intervals whose first end keeps a copy of the request, download and hash counts as they stood then
+    /// (`@<interval> <counter>`), so "requests before the first frame" is read at the frame and not at whatever
+    /// moment a test next looks.
+    static let snapshotIntervals: Set<String> = ["editor.tap.toFrame"]
+
+    func snapshotWork(at interval: String) {
+        guard Self.snapshotIntervals.contains(interval) else { return }
+        lock.lock(); defer { lock.unlock() }
+        let marker = "@\(interval)"
+        guard counts[marker] == nil else { return }
+        counts[marker] = 1
+        for (key, value) in counts where key.hasPrefix("net ") || key.hasPrefix("source.") || key.hasPrefix("sha256.") {
+            counts["\(marker) \(key)"] = value
+        }
     }
 
     func reset() {

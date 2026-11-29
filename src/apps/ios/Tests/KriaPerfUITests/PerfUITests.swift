@@ -545,6 +545,185 @@ final class PerfUITests: XCTestCase {
         book.report(name, prefixes: ["net ", "source", "sha256", "editor.preview.build"])
     }
 
+    // MARK: Zero-wait: editing (KRI-1673)
+
+    /// The editor fixture with one text element and a server that accepts Save.
+    private var saveEditorEnvironment: [String: String] {
+        editorEnvironment.merging(["KRIA_EDITOR_SAVE_FIXTURE": "1"]) { $1 }
+    }
+
+    private static let editPrefixes = ["net ", "source", "sha256", "editor."] + commonPrefixes
+    private static let editAlways = [
+        "editor.frame.admitted", "editor.preview.inPlace", "editor.preview.rebuilt", "editor.preview.inPlaceRefused",
+        "editor.preview.build", "editor.preview.failed", "editor.preparingLabel.shown", "source.download", "sha256.files",
+    ] + commonAlways
+
+    /// A fresh launch with the editor open on the chat's finished render.
+    private func launchEditor(_ environment: [String: String]) -> XCUIApplication {
+        let app = makeApp(reset: true, environment)
+        app.launch()
+        waitForTranscript(app)
+        openEditor(app)
+        return app
+    }
+
+    /// Measures `editor.edit.toFrame` (the edit, or the end of its gesture, to the first admitted frame that shows it)
+    /// over `edit`, once per iteration, with the counters each edit moved. `edit` gets the iteration number.
+    private func measureEdits(_ test: String, in app: XCUIApplication, stages: [String], _ edit: (Int) -> Void) {
+        var book = CounterBook()
+        var iteration = 0
+        var before = counters(app)
+        measure(metrics: ([""] + stages).map { interval("editor.edit" + ($0.isEmpty ? ".toFrame" : "." + $0)) }, options: options) {
+            edit(iteration)
+            iteration += 1
+            let frames = before["editor.frame.admitted"] ?? 0
+            let after = countersWhen(app, timeout: 15) { ($0["editor.frame.admitted"] ?? 0) > frames }
+            book.add(difference(after, before))
+            before = after
+        }
+        book.report(test, prefixes: Self.editPrefixes, always: Self.editAlways)
+    }
+
+    /// One character typed into a text element that is on screen.
+    func testEditTextToFrame() {
+        let app = launchEditor(saveEditorEnvironment)
+        let text = editText(in: app)
+        measureEdits("testEditTextToFrame", in: app, stages: ["compile", "inPlace", "textStore"]) { _ in text.typeText("a") }
+    }
+
+    /// Opens the fixture's text element for typing and returns its field.
+    private func editText(in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let tool = app.buttons["native-editor-tool-text"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 20), "The editor has no Text tool", file: file, line: line)
+        tool.tap()
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'native-editor-text-row-'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "The edit has no text", file: file, line: line)
+        row.tap()
+        let content = app.textViews["native-editor-text-content"]
+        XCTAssertTrue(content.waitForExistence(timeout: 10), "The text did not open for editing", file: file, line: line)
+        content.tap()
+        return content
+    }
+
+    /// The first clip's source window made shorter, then longer, by its trailing handle in the Range sheet.
+    func testEditTrimToFrame() {
+        let app = launchEditor(editorEnvironment)
+        let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+        XCTAssertTrue(clip.waitForExistence(timeout: 20), "The timeline has no first clip")
+        clip.tap()
+        let range = app.buttons["native-editor-clip-range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 10), "The clip offers no Range")
+        range.tap()
+        let handle = app.descendants(matching: .any)["kria-source-window-trailing"].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 10), "The Range sheet has no trailing handle")
+        measureEdits("testEditTrimToFrame", in: app, stages: ["compile"]) { iteration in
+            let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: iteration.isMultiple(of: 2) ? -40 : 40, dy: 0)))
+        }
+    }
+
+    /// The first clip moved down one place in the Reorder sheet and applied.
+    func testEditReorderToFrame() {
+        let app = launchEditor(editorEnvironment)
+        let tool = app.buttons["native-editor-tool-reorder"]
+        XCTAssertTrue(tool.waitForExistence(timeout: 20), "The editor has no Reorder tool")
+        measureEdits("testEditReorderToFrame", in: app, stages: ["compile", "composition"]) { _ in
+            tool.tap()
+            let sheet = app.descendants(matching: .any)["native-editor-reorder-list"].firstMatch
+            XCTAssertTrue(sheet.waitForExistence(timeout: 10), "The Reorder sheet did not open")
+            let first = (sheet.value as? String ?? "").split(separator: ",").first.map(String.init) ?? ""
+            app.buttons["native-editor-reorder-down-\(first)"].tap()
+            app.buttons["native-editor-reorder-use"].tap()
+        }
+    }
+
+    /// A text-only Save, then the editor closed and opened again in the same session: the downloads, file hashes and
+    /// preview builds each caused, and whether the preview was covered by "Preparing preview" / "Applying your edit".
+    func testSaveRebaseDownloads() {
+        let app = launchEditor(saveEditorEnvironment)
+        editText(in: app).typeText(" now")
+        app.buttons["native-editor-text-inspector-done"].tap()
+        let closeText = app.buttons["native-editor-text-done"]
+        if closeText.waitForExistence(timeout: 5) { closeText.tap() }
+        let save = app.buttons["native-editor-save"]
+        XCTAssertTrue(save.waitForExistence(timeout: 10) && save.isEnabled, "The text edit left nothing to save")
+        // The edit's own frame is behind us; what follows is the Save's.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let beforeSave = counters(app)
+        save.tap()
+        let tapped = Date()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Saved'"), object: save)
+        let reachedSaved = XCTWaiter.wait(for: [saved], timeout: 90) == .completed
+        XCTAssertTrue(reachedSaved, "Save never reached Saved; it reads \(save.label)")
+        let savedMS = Int(Date().timeIntervalSince(tapped) * 1000)
+        // Whatever the Save set off (a rebase onto the new generation) has finished when the counters stop moving.
+        var afterSave = counters(app)
+        for _ in 0..<15 {
+            RunLoop.current.run(until: Date().addingTimeInterval(2))
+            let next = counters(app)
+            if Self.editAlways.allSatisfy({ next[$0] == afterSave[$0] }) { break }
+            afterSave = next
+        }
+        let tracked = ["source.download", "sha256.files", "sha256.bytes", "editor.preview.build", "editor.preparingLabel.shown",
+                       "editor.preview.rebuilt", "editor.preview.inPlace", "editor.frame.admitted", "editor.commits"]
+        var reading: [String: Int] = [:]
+        let savedDelta = difference(afterSave, beforeSave)
+        for key in tracked { reading["save." + key] = savedDelta[key] ?? 0 }
+        // The cold open before the edit: shows the same counters tick when the work does happen.
+        for key in ["source.download", "sha256.files", "editor.preview.build"] { reading["open." + key] = beforeSave[key] ?? 0 }
+        reading["save.saved"] = reachedSaved ? 1 : 0
+        reading["save.toSavedMs"] = savedMS
+
+        app.buttons["native-editor-back"].tap()
+        let open = app.buttons["Open editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 20), "Back did not return to the chat")
+        let beforeReopen = counters(app)
+        open.tap()
+        let frames = beforeReopen["editor.frame.admitted"] ?? 0
+        var afterReopen = countersWhen(app, timeout: 60) { ($0["editor.frame.admitted"] ?? 0) > frames }
+        let opened = (afterReopen["editor.frame.admitted"] ?? 0) > frames
+        XCTAssertTrue(opened, "The reopened editor never showed a frame")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        afterReopen = counters(app)
+        let reopenDelta = difference(afterReopen, beforeReopen)
+        for key in tracked { reading["reopen." + key] = reopenDelta[key] ?? 0 }
+        reading["reopen.opened"] = opened ? 1 : 0
+        reading["main.stalls250"] = afterReopen["main.stalls250"] ?? 0
+        reading["http 5xx"] = afterReopen["http 5xx"] ?? 0
+        reading["http dropped"] = afterReopen["http dropped"] ?? 0
+
+        var book = CounterBook()
+        book.add(reading)
+        book.report("testSaveRebaseDownloads", prefixes: ["save.", "reopen.", "open."] + Self.commonPrefixes, always: Self.commonAlways)
+    }
+
+    /// Today's warm reopen: a fresh launch with the sources an earlier session downloaded still on disk, the editor
+    /// opened as soon as the chat offers it. `editor.requestsBeforeFrame` is every editor request (job status, source
+    /// pool, draft) and source download the app had made since launch when the first editor frame was admitted.
+    func testEditorOpenFromDisk() {
+        launchEditor(editorEnvironment).terminate()
+        var book = CounterBook()
+        measure(metrics: [interval("editor.tap.toFrame"), interval("editor.open")], options: options) {
+            let app = makeApp(editorEnvironment)
+            app.launch()
+            waitForTranscript(app)
+            let open = app.buttons["Open editor"]
+            XCTAssertTrue(open.waitForExistence(timeout: 20), "The chat offers no Open editor")
+            open.tap()
+            var reading = countersWhen(app, timeout: 60) { $0["@editor.tap.toFrame"] != nil && $0["t editor.open.done"] != nil }
+            let atFrame = reading.filter { $0.key.hasPrefix("@editor.tap.toFrame ") }
+            reading["editor.frames"] = reading["@editor.tap.toFrame"] ?? 0
+            reading["editor.requestsBeforeFrame"] = atFrame
+                .filter { $0.key.contains("/generative-jobs/") || $0.key.hasSuffix("/draft") || $0.key.hasSuffix("source.download") }
+                .reduce(0) { $0 + $1.value }
+            reading["editor.hashesBeforeFrame"] = atFrame.first { $0.key.hasSuffix("sha256.files") }?.value ?? 0
+            book.add(reading)
+            app.terminate()
+        }
+        book.report("testEditorOpenFromDisk", prefixes: ["net ", "source", "sha256", "editor.", "@editor"] + Self.commonPrefixes,
+                    always: ["editor.frames", "editor.requestsBeforeFrame", "editor.hashesBeforeFrame", "source.download", "sha256.files"] + Self.commonAlways)
+    }
+
     /// Chat scroll while the editor prepares in the background: the hitch gate for warming. A finished render makes the
     /// chat warm its editor the moment it is idle, and a fresh disk store means the first launch downloads every source,
     /// so the flicks overlap the prepare. `Off` is the same run with warming disabled (`KRIA_EDITOR_WARM_DISABLED`), the

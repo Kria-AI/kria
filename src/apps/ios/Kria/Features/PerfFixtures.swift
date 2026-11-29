@@ -25,6 +25,7 @@ import SwiftUI
 /// | `KRIA_FIXTURE_OFFLINE`           | `1` = no request gets a response (`notConnectedToInternet`), as with no connection |
 /// | `KRIA_FIXTURE_GALLERY_LIST_DELAY_MS` | every `GET /me/jobs` answers this much later |
 /// | `KRIA_CHAT_SEED_MEDIA`           | every seeded chat has this many attached clips whose thumbnails load from the network, re-signed on every read |
+/// | `KRIA_EDITOR_SAVE_FIXTURE`       | `1` = the editor fixture has one text element and accepts Save (`editor-commit`): each Save is a new generation |
 /// | `KRIA_FIXTURE_UPLOAD_BENCH`      | `1` = the upload bench: `perf-pick-five` picks five clips through the app's own pipeline (see `PerfUploadBench`) |
 /// | `KRIA_FIXTURE_UPLINK_KBPS`       | the storage PUT takes its bytes at this rate, one upload's bytes at a time; unset = no pacing |
 /// | `KRIA_FIXTURE_PUT_HOLD_MS`       | every storage PUT is held this long first (storage that accepts nothing yet) |
@@ -43,6 +44,7 @@ enum PerfFixture {
     static var offline: Bool { env["KRIA_FIXTURE_OFFLINE"] == "1" }
     static var galleryListDelayMS: Int { Int(env["KRIA_FIXTURE_GALLERY_LIST_DELAY_MS"] ?? "") ?? 0 }
     static var seedMediaCount: Int { Int(env["KRIA_CHAT_SEED_MEDIA"] ?? "") ?? 0 }
+    static var editorSaveFixture: Bool { editorFixture && env["KRIA_EDITOR_SAVE_FIXTURE"] == "1" }
     static var uploadBench: Bool { env["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" }
     static var uplinkKbps: Int { Int(env["KRIA_FIXTURE_UPLINK_KBPS"] ?? "") ?? 0 }
     static var putHoldMS: Int { Int(env["KRIA_FIXTURE_PUT_HOLD_MS"] ?? "") ?? 0 }
@@ -129,6 +131,7 @@ enum PerfFixture {
             }
             if !PerfTokenState.shared.accepts(request) { return unauthorized }
         }
+        if editorSaveFixture, method == "POST", let response = PerfEditorSaveState.shared.commit(request) { return response }
         if editorFixture, method == "GET", let response = editorResponse(path: path) { return response }
         if method == "GET", path == "/creation-threads", seedThreadCount > 0 {
             return seededThreadList(query: query)
@@ -197,12 +200,17 @@ enum PerfFixture {
             let slots: [[String: Any]] = [(4.6, 0), (6.0, 1), (4.6, 2)].map { duration, index in
                 ["slot_id": "s\(index)", "clip_index": index, "in_s": 0, "duration_s": 2, "source_duration_s": duration, "removed": false]
             }
-            return json(["variants": [[
+            var variant: [String: Any] = [
                 "variant_id": "montage", "render_generation_id": "gen-1", "render_status": "ready", "duration_s": 6.0,
                 "output_url": editorRenderURL, "resolved_archetype": "montage",
                 "editor_capabilities": ["timeline": true, "text_elements": true, "mix": false],
                 "user_timeline": ["slots": slots],
-            ]]])
+            ]
+            if editorSaveFixture {
+                variant["render_generation_id"] = PerfEditorSaveState.shared.generation(parts[1])
+                variant["text_elements"] = PerfEditorSaveState.shared.textElements(parts[1])
+            }
+            return json(["variants": [variant]])
         }
         if parts.count == 5, parts[0] == "generative-jobs", parts[2] == "variants", parts[4] == "timeline" {
             let clips: [[String: Any]] = editorSourceFiles.indices.map { index in
@@ -212,7 +220,8 @@ enum PerfFixture {
                 ] as [String: Any]]
             }
             let changed = editorChangedHandoff && PerfEditorHandoffState.shared.hasChanged(parts[1])
-            return json(["base_generation": changed ? "gen-2" : "gen-1", "clips": clips, "slots": [], "native_assets": []])
+            let generation = editorSaveFixture ? PerfEditorSaveState.shared.generation(parts[1]) : changed ? "gen-2" : "gen-1"
+            return json(["base_generation": generation, "clips": clips, "slots": [], "native_assets": []])
         }
         if parts.count == 3, parts[0] == "creation-threads", parts[2] == "draft" {
             return json(["detail": "No draft"], status: 404)
@@ -237,7 +246,7 @@ enum PerfFixture {
         Response(status: 401, data: Data(#"{"detail":"Not authenticated"}"#.utf8))
     }
 
-    private static func json(_ object: Any, status: Int = 200, headers: [String: String] = [:]) -> Response {
+    fileprivate static func json(_ object: Any, status: Int = 200, headers: [String: String] = [:]) -> Response {
         Response(status: status, data: (try? JSONSerialization.data(withJSONObject: object)) ?? Data(), headers: headers)
     }
 
@@ -536,6 +545,67 @@ extension PerfFixture {
         }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: directory.appending(path: "Kria.store")))
+    }
+}
+
+/// `KRIA_EDITOR_SAVE_FIXTURE`: what the server keeps of an editor Save, per chat. A Save stores the text it was sent
+/// and moves the edit to the next generation, which the status and the source pool then report, as the real commit
+/// does. The source clips and their URLs do not change with the generation.
+final class PerfEditorSaveState: @unchecked Sendable {
+    static let shared = PerfEditorSaveState()
+    private let lock = NSLock()
+    private var generations: [String: Int] = [:]
+    private var texts: [String: [Any]] = [:]
+
+    private static var initialText: [Any] {
+        [[
+            "id": "00000000-0000-4000-8000-000000000100", "text": "LISBON IN A DAY",
+            "start_s": 0, "end_s": 6, "x_frac": 0.5, "y_frac": 0.4, "font_family": "Inter", "size_px": 72, "z": 1,
+        ] as [String: Any]]
+    }
+
+    func generation(_ threadID: String) -> String {
+        lock.lock(); defer { lock.unlock() }
+        return "gen-\(generations[threadID.lowercased(), default: 1])"
+    }
+
+    func textElements(_ threadID: String) -> [Any] {
+        lock.lock(); defer { lock.unlock() }
+        return texts[threadID.lowercased()] ?? Self.initialText
+    }
+
+    /// `POST /plan-items/<id>/variants/<variant>/editor-commit`; nil for any other request.
+    func commit(_ request: URLRequest) -> PerfFixture.Response? {
+        let parts = (request.url?.path ?? "").split(separator: "/").map(String.init)
+        guard parts.count == 5, parts[0] == "plan-items", parts[4] == "editor-commit" else { return nil }
+        let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(request))) as? [String: Any] ?? [:]
+        lock.lock(); defer { lock.unlock() }
+        let id = parts[1].lowercased()
+        let current = generations[id, default: 1]
+        guard body["base_generation"] as? String == "gen-\(current)" else {
+            return PerfFixture.json(["detail": "baseline_conflict"], status: 409)
+        }
+        if let posted = body["text_elements"] as? [Any] { texts[id] = posted }
+        generations[id] = current + 1
+        PerfCounters.shared.increment("editor.commits")
+        return PerfFixture.json(["ok": true, "generation": "gen-\(current + 1)", "sections": ["text_elements": true],
+                                 "revision_number": current + 1, "revision_hash": "perf-save-\(current + 1)",
+                                 "expected_duration_s": 6.0])
+    }
+}
+
+extension PerfEditorSaveState {
+    fileprivate static func bodyData(_ request: URLRequest) -> Data {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
     }
 }
 
