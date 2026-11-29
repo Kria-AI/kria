@@ -41,6 +41,8 @@ struct ChoiceQuestion: Equatable, Sendable {
     let questionID: String
     let options: [Option]
     let allowFreeText: Bool
+    /// The server's collector kind (`choice_questions.CONFLICT_*`), such as `intro_look`; nil when it names none.
+    var kind: String? = nil
 
     /// Highest `choice_question.version` this build understands; newer payloads degrade to the text question.
     /// Version 2 adds an optional `preview` per option; a version 1 question parses exactly as before.
@@ -71,7 +73,7 @@ struct ChoiceQuestion: Equatable, Sendable {
         // One option is not a choice: keep the plain text question.
         guard options.count >= 2 else { return nil }
         return ChoiceQuestion(version: version, questionID: questionID, options: options,
-                              allowFreeText: fields["allow_free_text"]?.boolValue ?? true)
+                              allowFreeText: fields["allow_free_text"]?.boolValue ?? true, kind: fields["kind"]?.stringValue)
     }
 
     func option(key: String) -> Option? { options.first { $0.key == key } }

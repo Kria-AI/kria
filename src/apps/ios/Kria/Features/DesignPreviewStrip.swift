@@ -113,30 +113,44 @@ enum DesignPreviewRenderer {
     }
 }
 
-/// Where the strip's tiles sit: 96x136 stills in a 6pt wrap, so three fit a card down to a small iPhone and a fourth
+/// Where the strip's tiles sit: 96pt stills in a 6pt wrap, so three fit a card down to a small iPhone and a fourth
 /// scrolls in at full size.
 enum DesignStripLayout {
     static let gap: CGFloat = 2
     static let wrap: CGFloat = 6
-    static let still = CGSize(width: 96, height: 136)
-    static let tileOuterWidth = still.width + 2 * wrap
+    static let labelInset: CGFloat = 2
+    static let stillWidth: CGFloat = 96
+    static let tileOuterWidth = stillWidth + 2 * wrap
+
+    /// A still is the whole 9:16 frame `DesignPreviewRenderer` draws, so no title near its edge is cut off.
+    static func stillHeight(width: CGFloat) -> CGFloat { width * 16 / 9 }
 
     /// `stripWidth` is the card's inner width plus the wrap it bleeds into the card padding (0 until measured).
-    static func tileWidth(stripWidth: CGFloat, count: Int) -> CGFloat {
-        guard (1...3).contains(count), stripWidth > 0 else { return tileOuterWidth }
+    /// `allInView` narrows every tile into the card instead of scrolling a fourth in.
+    static func tileWidth(stripWidth: CGFloat, count: Int, allInView: Bool = false) -> CGFloat {
+        guard count >= 1, allInView || count <= 3, stripWidth > 0 else { return tileOuterWidth }
         return min(tileOuterWidth, floor((stripWidth - gap * CGFloat(count - 1)) / CGFloat(count)))
+    }
+
+    /// The names' scale at which the widest word of any name fits a tile of `tileWidth` on one line, so a narrowed
+    /// tile never breaks a word in two; 1 when it fits, and never below 0.75 to stay legible.
+    static func labelScale(widestWord: CGFloat, tileWidth: CGFloat) -> CGFloat {
+        let room = tileWidth - 2 * wrap - labelInset
+        guard widestWord > room, room > 0 else { return 1 }
+        return max(0.75, room / widestWord)
     }
 }
 
 /// The creator's pick in a strip: which style is selected, which one is out for sending, and which one a refused
-/// send leaves behind for Try again. A tile only selects; the primary sends.
+/// send leaves behind for Try again. A tile only selects and the primary sends, unless a tile is the answer
+/// (`tileAnswers`): then nothing starts selected and the tapped tile sends.
 struct DesignPick: Equatable {
-    private(set) var selected: String
+    private(set) var selected: String?
     private(set) var sent: String?
     private(set) var failed: String?
 
     init(_ question: ChoiceQuestion) {
-        selected = (question.options.first(where: \.recommended) ?? question.options[0]).key
+        selected = question.tileAnswers ? nil : (question.options.first(where: \.recommended) ?? question.options[0]).key
     }
 
     var isSubmitting: Bool { sent != nil }
@@ -147,7 +161,8 @@ struct DesignPick: Equatable {
         failed = nil
     }
 
-    mutating func send() -> String {
+    mutating func send() -> String? {
+        guard let selected else { return nil }
         sent = selected
         failed = nil
         return selected
@@ -169,12 +184,16 @@ struct DesignPick: Equatable {
     func opacity(of key: String) -> Double { sent != nil && key != sent ? 0.4 : 1 }
 
     func primaryTitle(in question: ChoiceQuestion) -> String {
-        let name = question.option(key: sent ?? selected)?.label ?? ""
+        let name = (sent ?? selected).flatMap(question.option(key:))?.label ?? ""
         return sent == nil ? String(localized: "Use \(name)") : String(localized: "Applying \(name)")
     }
 }
 
 extension ChoiceQuestion {
+    /// KRI-1660: the intro look has no default to start from, so a tap on a tile is her answer and every tile, "Just
+    /// the title" included, sits in the card. The text design picker (KRI-1582) starts on its recommended design.
+    var tileAnswers: Bool { kind == "intro_look" }
+
     /// The style the receipt draws: the option the creator's answer names, when it has a preview. A typed answer or
     /// "Let Kria decide" names none, so its receipt is the plain capsule.
     func previewedOption(answered summary: String) -> Option? {
@@ -183,7 +202,8 @@ extension ChoiceQuestion {
 }
 
 /// The design options as a strip of stills in the question card: each tile is the creator's own clip in that design with its
-/// name under it. A tile selects, the primary "Use <style>" sends it, and "Type my own" stays under the strip.
+/// name under it. A tile selects, the primary "Use <style>" sends it, and "Type my own" stays under the strip; where a
+/// tile is the answer (`tileAnswers`) the tile sends and there is no primary.
 struct DesignPreviewStrip: View {
     let question: ChoiceQuestion
     let projectID: UUID?
@@ -194,6 +214,7 @@ struct DesignPreviewStrip: View {
 
     @State private var pick: DesignPick
     @State private var stripWidth: CGFloat = 0
+    @State private var widestWord: CGFloat = 0
 
     init(question: ChoiceQuestion, projectID: UUID?, isSending: Bool, isLocked: Bool = false,
          typeMyOwn: (() -> Void)? = nil, submit: @escaping (ChoiceQuestion.Option, String) -> Void) {
@@ -209,25 +230,8 @@ struct DesignPreviewStrip: View {
     var body: some View {
         KriaQuestionCard {
             strip
-            VStack(spacing: 8) {
-                if pick.failed != nil {
-                    KriaInlineFailure(text: failureText, announces: false).accessibilityIdentifier("answer-send-failed")
-                    Button("Try again") { if let key = pick.retry() { send(key) } }
-                        .buttonStyle(KriaButtonStyle(role: .ink, fullWidth: true))
-                        .disabled(isSending || isLocked)
-                        .accessibilityIdentifier("answer-try-again")
-                } else {
-                    Button(pick.primaryTitle(in: question)) { send(pick.send()) }
-                        .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: pick.isSubmitting))
-                        .disabled(isSending || isLocked)
-                        .accessibilityIdentifier("choice-use-style")
-                }
-                if let typeMyOwn {
-                    Button("Type my own", action: typeMyOwn)
-                        .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium, fullWidth: true))
-                        .disabled(isSending || isLocked)
-                        .accessibilityIdentifier("answer-type-my-own")
-                }
+            if pick.failed != nil || !question.tileAnswers || typeMyOwn != nil {
+                actions
             }
         }
         .onChange(of: isSending) { wasSending, nowSending in
@@ -237,16 +241,42 @@ struct DesignPreviewStrip: View {
         }
     }
 
+    private var actions: some View {
+        VStack(spacing: 8) {
+            if pick.failed != nil {
+                KriaInlineFailure(text: failureText, announces: false).accessibilityIdentifier("answer-send-failed")
+                Button("Try again") { if let key = pick.retry() { send(key) } }
+                    .buttonStyle(KriaButtonStyle(role: .ink, fullWidth: true))
+                    .disabled(isSending || isLocked)
+                    .accessibilityIdentifier("answer-try-again")
+            } else if !question.tileAnswers {
+                Button(pick.primaryTitle(in: question)) { if let key = pick.send() { send(key) } }
+                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: pick.isSubmitting))
+                    .disabled(isSending || isLocked)
+                    .accessibilityIdentifier("choice-use-style")
+            }
+            if let typeMyOwn {
+                Button("Type my own", action: typeMyOwn)
+                    .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium, fullWidth: true))
+                    .disabled(isSending || isLocked)
+                    .accessibilityIdentifier("answer-type-my-own")
+            }
+        }
+    }
+
     private var failureText: String { String(localized: "Couldn’t apply that style.") }
 
     private var strip: some View {
-        let width = DesignStripLayout.tileWidth(stripWidth: stripWidth, count: question.options.count)
+        let width = DesignStripLayout.tileWidth(stripWidth: stripWidth, count: question.options.count,
+                                                allInView: question.tileAnswers)
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: DesignStripLayout.gap) {
                 ForEach(question.options) { option in
                     DesignPreviewTile(option: option, projectID: projectID, width: width,
+                                      labelScale: DesignStripLayout.labelScale(widestWord: widestWord, tileWidth: width),
                                       isSelected: pick.selected == option.key, opacity: isLocked ? 0.4 : pick.opacity(of: option.key)) {
                         pick.select(option.key)
+                        if question.tileAnswers, let key = pick.send() { send(key) }
                     }
                     .disabled(isSending || isLocked || pick.isSubmitting)
                 }
@@ -254,7 +284,21 @@ struct DesignPreviewStrip: View {
         }
         .padding(.horizontal, -DesignStripLayout.wrap)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
+        .background(alignment: .topLeading) { words }
         .accessibilityIdentifier("design-preview-strip")
+    }
+
+    /// Every word of every name on its own line at the selected weight, unseen: its width is the widest word.
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(Set(question.options.flatMap { $0.label.split(separator: " ").map(String.init) })), id: \.self) {
+                Text($0).kriaType(.label).fontWeight(.semibold)
+            }
+        }
+        .fixedSize()
+        .hidden()
+        .accessibilityHidden(true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widestWord = $0 }
     }
 
     private func send(_ key: String) {
@@ -280,12 +324,12 @@ struct DesignYouChose: View {
                 VStack(spacing: 6) {
                     Group {
                         if let rendered {
-                            Image(decorative: rendered.image, scale: 1).resizable().scaledToFill()
+                            Image(decorative: rendered.image, scale: 1).resizable().scaledToFit()
                         } else {
                             KriaColor.mutedInk
                         }
                     }
-                    .frame(width: 84, height: 112)
+                    .frame(width: 84, height: DesignStripLayout.stillHeight(width: 84))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     Text(option.label).kriaType(.label).foregroundStyle(KriaColor.paper)
                         .multilineTextAlignment(.center)
@@ -321,6 +365,7 @@ private struct DesignPreviewTile: View {
     let option: ChoiceQuestion.Option
     let projectID: UUID?
     let width: CGFloat
+    let labelScale: CGFloat
     let isSelected: Bool
     let opacity: Double
     let select: () -> Void
@@ -329,7 +374,7 @@ private struct DesignPreviewTile: View {
 
     private var stillSize: CGSize {
         let w = width - 2 * DesignStripLayout.wrap
-        return CGSize(width: w, height: (w * DesignStripLayout.still.height / DesignStripLayout.still.width).rounded())
+        return CGSize(width: w, height: DesignStripLayout.stillHeight(width: w))
     }
 
     var body: some View {
@@ -345,11 +390,11 @@ private struct DesignPreviewTile: View {
                                 .padding(6)
                         }
                     }
-                Text(option.label).kriaType(.label).fontWeight(isSelected ? .semibold : .medium)
+                Text(option.label).kriaType(.label, scale: labelScale).fontWeight(isSelected ? .semibold : .medium)
                     .foregroundStyle(KriaColor.ink)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 2)
+                    .padding(.leading, DesignStripLayout.labelInset)
             }
             .padding(DesignStripLayout.wrap)
             .frame(width: width, alignment: .topLeading)
@@ -372,7 +417,7 @@ private struct DesignPreviewTile: View {
 
     @ViewBuilder private var still: some View {
         if let rendered {
-            Image(decorative: rendered.image, scale: 1).resizable().scaledToFill()
+            Image(decorative: rendered.image, scale: 1).resizable().scaledToFit()
         } else {
             ZStack {
                 KriaColor.ink
