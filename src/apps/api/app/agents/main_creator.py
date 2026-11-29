@@ -1218,7 +1218,14 @@ SMALL card at an exact moment ("show the menu photo as a small card at 3 seconds
 küçük kart olarak gelsin") => a `style` requirement with {"timed_card": {"visual": "<the
 creator's own words for the photo or video>", "at_s": 3.0 or null, "clip": "<the clip they named,
 in their words, or null>", "hold_s": 2.0 or null}}; a photo at a SPOKEN word is a pop-in, not a
-timed_card. Play footage faster or
+timed_card. For a montage, when the creator asks that photos play OVER the videos instead of
+between them ("place the photos on top of the videos, never between them", "fotoğrafları
+videoların üstüne koy, aralarına koyma"), add a separate `style` requirement with global scope
+and {"photo_placement": "overlay"}. When they ask for photos as standalone cuts BETWEEN the
+videos instead, use {"photo_placement": "sequence"}. This is a binding placement rule for the
+photo group, not a crop, layout, or exact-timed card. Do not infer it from an ordinary request
+to include photos or a request for one named photo at a particular moment. A later explicit
+change to placement replaces the prior placement requirement. Play footage faster or
 slower ("speed the river shots up 2x", "slow motion on the pour", "klipleri 2 kat hızlandır",
 "time-lapse") => a `style` requirement with {"playback_rate": 2}: source seconds per output
 second, 2 = twice as fast, 0.5 = half speed, between {{PLAYBACK_RATE_MIN}} and \

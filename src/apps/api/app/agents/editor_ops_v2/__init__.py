@@ -39,6 +39,7 @@ LANES: tuple[str, ...] = (
     "audio",
     "slides",
     "overlays",
+    "timed_overlays",
     "background",
     "split_screen",
     "color_moments",

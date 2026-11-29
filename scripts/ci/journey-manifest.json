@@ -4,7 +4,7 @@
     {
       "id": "kri-1651-montage-photo-timeline",
       "needs_native": true,
-      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py",
+      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py",
       "xctests": [
         "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
@@ -13,7 +13,9 @@
         "KriaTests/NativeSplitGapTests/testStandalonePhotoHoldExtendsFromEitherEdgeWithoutChangingItsSource",
         "KriaTests/NativeEditorSessionTests/testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo",
         "KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo",
-        "KriaTests/RenderedOriginalClockTests/testMixedMontagePhotoQuickCutReordersReopensAndExportsSixFrames"
+        "KriaTests/RenderedOriginalClockTests/testMixedMontagePhotoQuickCutReordersReopensAndExportsSixFrames",
+        "KriaTests/NativeEditorFixtureTests/testTimedPhotoCardsStaySeparateFromGenericOverlaysAcrossSaveAndReopen",
+        "KriaTests/RenderedOriginalClockTests/testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport"
       ],
       "paths": [
         "src/apps/api/app/agents/edit_copilot.py",
@@ -34,6 +36,8 @@
         "src/apps/ios/Kria/Features/NativeEditorIsland.swift",
         "src/apps/ios/Kria/Features/NativeEditorView.swift",
         "src/apps/ios/Kria/Features/NativeEditorMediaViews.swift",
+        "src/apps/ios/Kria/Features/NativeEditorInspectors.swift",
+        "src/apps/ios/Kria/Features/NativeVisualPanel.swift",
         "src/apps/ios/Kria/Features/NativeEditorSession.swift",
         "src/apps/ios/Kria/Features/NativeEditorUITestFixtures.swift",
         "src/apps/ios/Tests/KriaTests/NativeEditorSessionTests.swift",
@@ -46,7 +50,15 @@
         "src/apps/ios/Tests/KriaTests/NativeSplitScreenRowsTests.swift",
         "src/apps/ios/Tests/KriaUITests/NativeEditorInspectorUITests.swift",
         "src/apps/ios/Tests/KriaTests/RenderedOriginalClockTests.swift",
-        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/RecipeVideoCompositor.swift"
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/RecipeVideoCompositor.swift",
+        "src/apps/api/app/agents/editor_ops_v2/__init__.py",
+        "src/apps/api/app/services/kria_editor_ops_diff.py",
+        "src/apps/api/tests/pipeline/test_unified_montage.py",
+        "src/apps/api/tests/tasks/test_phone_timed_cards_dispatch.py",
+        "src/apps/ios/Tests/KriaTests/NativeEditorFixtureTests.swift",
+        "src/apps/api/app/agents/editor_ops_v2/timed_overlays.py",
+        "src/apps/api/app/kria/photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_placement.py"
       ]
     },
     {

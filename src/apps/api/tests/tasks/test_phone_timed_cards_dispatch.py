@@ -88,6 +88,101 @@ def test_dispatcher_grounds_the_card_binds_the_photo_and_pins_the_lane(monkeypat
     cloud.assert_not_called()
 
 
+def test_unified_photo_overlay_pins_every_requested_image_as_a_nonfullscreen_card(monkeypatch):
+    job, snapshot, _cloud = _timed_setup(monkeypatch)
+    import json
+
+    from app.agents._schemas.creator_agent import CapabilityAvailability
+    from app.agents.main_creator import MainCreatorAgent, MainCreatorInput
+    from app.kria.brief import apply_updates
+    from app.kria.brief_binding import BriefBinding
+    from app.pipeline.unified_montage import UnifiedClip, brief_view, plan_unified_montage
+    from app.services.creator_capabilities import resolve_creator_manifest
+
+    request = "Put the photos on top of the videos, never between them."
+    manifest = resolve_creator_manifest(
+        item_id=str(photos.ITEM_ID),
+        edit_format="montage",
+        media=[
+            {"media_id": "source", "kind": "video", "duration_s": 3},
+            {"media_id": f"asset-{photos.PHOTO_ID}", "kind": "image"},
+        ],
+        phone_source_media_ids=["source"],
+        phone_rendering_allowed=True,
+    )
+    manifest = manifest.model_copy(
+        update={
+            "capabilities": {
+                **manifest.capabilities,
+                "draft_guided_proposal": CapabilityAvailability(available=True),
+                "edit_format:montage": CapabilityAvailability(available=True),
+                "dispatch_render": CapabilityAvailability(available=True),
+            }
+        }
+    )
+    output = MainCreatorAgent(None).parse(
+        json.dumps(
+            {
+                "action": {
+                    "kind": "propose_strategy",
+                    "summary": request,
+                    "strategy": {
+                        "edit_format": "montage",
+                        "render_program": "guided",
+                        "direction": "fast_montage",
+                        "audio_strategy": "original_audio",
+                        "target_duration_s": 3,
+                        "rationale": "Use the clips as the base.",
+                    },
+                },
+                "brief_updates": [{"kind": "style", "scope": "global", "description": request}],
+            }
+        ),
+        MainCreatorInput(user_message=request, capability_manifest=manifest, brief_enabled=True),
+    )
+    brief = apply_updates(None, output.brief_updates, creator_text=request, source_turn_id="1")
+    binding = BriefBinding.create("synthetic", brief, latest_message=request)
+    plan = plan_unified_montage(
+        [
+            UnifiedClip(
+                media_id="source",
+                proxy_path="synthetic/video.mp4",
+                generation="1",
+                duration_s=3,
+                width=1080,
+                height=1920,
+            )
+        ],
+        brief_view(binding.resolve()),
+        strategy=output.action.strategy.model_dump(mode="json"),
+        visuals=[
+            UnifiedClip(
+                media_id=photos.PHOTO_ID,
+                manifest_id=f"asset-{photos.PHOTO_ID}",
+                proxy_path=photos.PHOTO_PATH,
+                generation=photos.PHOTO_GENERATION,
+                duration_s=0,
+                lane="asset",
+                kind="image",
+            )
+        ],
+    )
+    assert plan.clip_ids == ["source"]
+    snapshot["unified_montage"] = plan.record()
+    job.assembly_plan["unified_montage"] = snapshot["unified_montage"]
+    gb._run_phone_guided_job(str(job.id), snapshot, ownership_epoch=3)
+
+    recipe, clips = _overlay_clips(job)
+    (card,) = clips
+    assert card.source_asset_id == f"visual-{photos.PHOTO_ID}"
+    assert card.visual_placement.width_fraction < 1
+    assert card.visual_placement.window_end > card.visual_placement.window_start
+    primary = next(track for track in recipe.tracks if track.id == "story")
+    assert card.source_asset_id not in {clip.source_asset_id for clip in primary.clips}
+    saved = job.assembly_plan["variants"][0][TIMED_CARDS_FIELD]
+    assert saved[0]["media_id"] == photos.PHOTO_ID
+
+
 def test_clip_anchor_lands_on_the_compiled_clip_and_a_late_card_is_reported(monkeypatch):
     """1 / 4: "during the clip" = that clip's compiled start + offset; past the end = receipt."""
     cards = [

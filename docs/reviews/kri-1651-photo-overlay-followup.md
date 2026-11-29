@@ -1,0 +1,63 @@
+# KRI-1651: montage photo overlay follow-up (synthetic replay)
+
+## Request and observable acceptance
+
+The reported request was that uploaded photos appear on top of the video footage, never as cuts between videos. The approved plan repeated that request but the reported output contained 18 videos and nine photos as 27 serial cuts and no overlay track. A scoped editor request then could not correct placement. This is a paraphrase of the delegated incident, not a customer transcript. No original media, project, or transcript was accessed.
+
+Expected:
+- A confirmed overlay requirement is represented independently of the prose in the brief and approval. The selected photos occupy an editable timed picture layer with underlying video visible; they are not added to the primary timeline.
+- An intentional sequence of photos and unspecified placement keep their original montage behavior.
+- With a closed capability or insufficient eligible base footage, do not promise overlays or silently insert fullscreen cuts. Do not silently generate a new edit in response to a scoped correction.
+- A scoped repair uses the existing photo identities, preserves the base video source windows and music, and does not discard existing supported layers. New timed cards use their pinned generation. Moving/resizing the card, saving and reopening retain its source identity and placement.
+
+## Boundaries and test results
+
+The lost requirement was the untyped style note: the montage planner treated each photo as another primary item even when the approved prose said it was overlaid. The recipe compiler then saw only a serial timeline; the editor had no operation to repair the lane. Bind the choice into the brief, check capability at approval, allocate cards within video windows, check source and placement in the rendered variant, and expose a scoped native edit operation and separately persisted card lane. No new model calls or feature flags.
+
+Offline fixture evidence, with scripted model transport and no paid calls:
+
+| Case | Test path / outcome |
+| --- | --- |
+| 18 video / 9 photo incident shape; exact photo identities off the main track | `tests/pipeline/test_unified_montage.py` |
+| Main Creator parse → brief → worker → native recipe, pinned non-fullscreen cards over the base | `tests/tasks/test_phone_timed_cards_dispatch.py::test_unified_photo_overlay_pins_every_requested_image_as_a_nonfullscreen_card` passed |
+| Receipt rejects identical photo in wrong lane, wrong photo identity, wrong time, or fullscreen cover; accepts deliberate sequence only when sequence is requested | `tests/kria/test_photo_placement.py` |
+| EN/TR, revised choice, unknown or named photo, closed lane, no fit, existing card intervals | `tests/kria/test_photo_placement.py` |
+| Shared editor chat with empty scripted operations → scoped proposal → real native recipe commit → save geometry → reopen; main video and audio unchanged; source URL signed for pinned generation | `tests/services/test_photo_timeline_duration.py::test_overlay_placement_shared_chat_saves_and_reopens_actual_native_recipe` (initial red: no_effect rather than proposed; passed after correction) |
+
+Run from the repository worktree:
+```sh
+bash scripts/check-api.sh test tests/agents/test_main_creator_user_song.py tests/kria/test_plan_review.py tests/kria/test_photo_placement.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py -q
+```
+
+Result: 245 passed on the initial base; 306 passed after rebasing and adding the prompt-hash and plan-review scope guards, 49 warnings (deprecation warnings), local scratch database. The window scheduler capacity tests also failed before the scheduler was implemented and then passed. The prompt hashes changed only for brief-on and the editor cross-lane operation is not allowed in a single-section plan review. The free prompt replay and vocabulary checks passed 408 tests (four deprecation warnings):
+
+```sh
+bash scripts/check-api.sh test tests/evals/test_main_creator_evals.py tests/evals/test_edit_copilot_evals.py tests/agents/test_brief_extractor.py tests/agents/test_prompt_vocab_drift.py -q
+```
+
+Native evidence: a local iPhone simulator XCTest executed with a generated blue AVFoundation video, red PNG and synthesized tone only. `RenderedOriginalClockTests/testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport` passed: red card and blue base both present in active preview and exported frame, blue base outside card window, exported audio track present. The test attaches its generated MP4 in the local XCResult. The first timed editor roundtrip assertion compared stale in-memory raw fields rather than persisted values. The final rerun passed both native tests (2 executed, 0 failures). The second run exercised the session body-move, position and scale controls, isolated dirty section, and serialized reopen. The extracted MP4 was inspected at 0.1 s (blue base only) and 0.7 s (red card over blue base); ffprobe confirmed 1080x1920 H.264 video at 1.92 s and AAC audio at 1.919 s. Local XCResult: `.dev/photo-overlay-ios-final.xcresult`, with the synthetic MP4 attachment. No media is checked into git. The native checks are in journey `kri-1651-montage-photo-timeline` and can run with:
+
+```sh
+xcodebuild test -project src/apps/ios/Kria.xcodeproj -scheme Kria \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -parallel-testing-enabled NO -skipPackagePluginValidation \
+  -only-testing:KriaTests/NativeEditorFixtureTests/testTimedPhotoCardsStaySeparateFromGenericOverlaysAcrossSaveAndReopen \
+  -only-testing:KriaTests/RenderedOriginalClockTests/testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport
+```
+
+After rebasing onto main at `55b4e5fc5a`, the unmodified upstream creative-layout files called the nonexistent `NativeSfxFormat.clock`. The isolated rebuild was blocked by that compile error. A disposable local-only formatter shim (not committed, removed after verification) enabled a four-test run of both new tests plus upstream extended-photo-hold and mixed-montage ordering/export controls: 4 passed, 0 failures. Shim-run XCResult: `.dev/photo-overlay-ios-rebased-shim.xcresult`. The clean rebased head still needs native CI when main compiles.
+
+Use an available iPhone simulator destination rather than changing real devices or accounts. The test is not a reproduction against original footage, does not prove every visual layout or an actual live model response, and the backend commit plus native document/export fixture are separate synthetic tests rather than one authenticated device-to-server session.
+
+## Failure modes for KRI-1651
+
+- Explicit placement lost from an unstructured brief -> typed policy retained | covered by test_explicit_overlay_request_survives_an_unstructured_model_response
+- Requested photo is a primary cut, wrong source or fullscreen cover -> receipt not met | covered by test_render_receipt_rejects_sequential_photo_with_matching_identity
+- Intentional photo sequence -> keep serial photo moments | covered by test_explicit_photo_sequence_stays_on_the_primary_timeline_and_records_no_overlay_ids
+- No room or closed lane -> no false approval, no implicit recreate | covered by test_photo_window_scheduler_refuses_when_no_safe_room and test_draft_does_not_promise_overlay_when_native_lane_is_closed
+- Scoped editor request receives no operations -> corrective proposal with pinned image, unchanged video and music | covered by test_overlay_placement_shared_chat_saves_and_reopens_actual_native_recipe
+- Overlay editor persistence or compositor flattens to a serial cut -> separate lane, dirty section and real preview/export pixels | covered by testTimedPhotoCardsStaySeparateFromGenericOverlaysAcrossSaveAndReopen and testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport
+
+## Scope and remaining gaps
+
+KRI-1651 follow-up; separate from #2576 creative layout and KRI-1653 generated visual sets. Uses the existing verified phone timed-card lane and source binding; no rollout, cloud renderer change, live model, or production work. Room is finite: the planner refuses when selected photos will not fit over video rather than inventing new footage. Broader user-specific phrasing, voiceover/non-unified montage creation, physical iPhone Save against a running server, and production rollout remain unverified. Review must not treat a passing receipt or a single red/blue export as evidence about the original customer's footage.

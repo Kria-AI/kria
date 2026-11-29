@@ -3250,6 +3250,54 @@ def recognize_standalone_photo_hold(
     )
 
 
+def _exact_native_photo_placement(input: EditCopilotInput) -> dict[str, Any] | None:
+    from app.kria.photo_placement import recognize_photo_placement  # noqa: PLC0415
+
+    snapshot = input.variant_snapshot
+    if input.preview_only or not snapshot.get("guided_revision"):
+        return None
+    if recognize_photo_placement(input.utterance) != "overlay":
+        return None
+    offer = snapshot.get("timed_overlay_repair") or {}
+    if not isinstance(offer, dict) or "timed_overlay" not in snapshot.get(
+        "allowed_op_families", ()
+    ):
+        return {
+            "intent": "reject",
+            "ops": [],
+            "confidence": 0.99,
+            "reply": say(
+                en=(
+                    "I can't move these photos over the videos in this editor. "
+                    "Your edit is unchanged."
+                ),
+                tr=(
+                    "Bu editörde fotoğrafları videoların üzerine taşıyamıyorum. "
+                    "Düzenlemen değişmedi."
+                ),
+            ),
+        }
+    if not offer.get("convertible_images"):
+        return {
+            "intent": "describe",
+            "ops": [],
+            "confidence": 0.99,
+            "reply": say(
+                en="There are no separate photo clips left to move onto the videos.",
+                tr="Videoların üzerine taşınacak ayrı fotoğraf klibi kalmadı.",
+            ),
+        }
+    return {
+        "intent": "edit",
+        "ops": [{"op": "convert_sequential_photos_to_overlays"}],
+        "confidence": 0.99,
+        "reply": say(
+            en="I prepared the photos as overlays on the existing videos.",
+            tr="Fotoğrafları mevcut videoların üzerine katman olarak hazırladım.",
+        ),
+    }
+
+
 def _exact_native_photo_timing(input: EditCopilotInput) -> dict[str, Any] | None:
     snapshot = input.variant_snapshot
     if not (snapshot.get("guided_revision") or snapshot.get("render_destination") == "device"):
@@ -4471,8 +4519,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
 
         # A standalone explicit photo duration is bound to its named lane even when the
         # model mistakes it for the length of the whole video.
-        if repair is None and (photo_timing := _exact_native_photo_timing(input)):
-            data = photo_timing
+        if repair is None:
+            if placement := _exact_native_photo_placement(input):
+                data = placement
+            elif photo_timing := _exact_native_photo_timing(input):
+                data = photo_timing
         intent = data.get("intent", "unknown")
         if intent not in _VALID_INTENTS:
             log.warning("edit_copilot.unknown_intent", intent=intent)

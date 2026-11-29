@@ -2624,7 +2624,7 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         items += document.soundEffects.enumerated().map { index, item in projected(EditorSelection(kind: .soundEffect, id: item.id), start: item.startS, end: item.endS, zIndex: timelineZ(item.raw, fallback: 100 + index), sourceIndex: index) }
-        items += document.mediaOverlays.enumerated().map { index, item in projected(EditorSelection(kind: .mediaOverlay, id: item.id), start: item.startS, end: item.endS, zIndex: timelineZ(item.raw, fallback: 200 + index), sourceIndex: index) }
+        items += document.previewMediaOverlays.enumerated().map { index, item in projected(EditorSelection(kind: .mediaOverlay, id: item.id), start: item.startS, end: item.endS, zIndex: timelineZ(item.raw, fallback: 200 + index), sourceIndex: index) }
         items += document.visualBlocks.enumerated().map { index, item in projected(EditorSelection(kind: .visualBlock, id: item.id), start: item.startS, end: item.endS, zIndex: timelineZ(item.raw, fallback: 150 + index), sourceIndex: index) }
         items += document.motionScenes.enumerated().map { index, item in projected(EditorSelection(kind: .motionScene, id: item.id), start: item.startS, end: item.endS, zIndex: timelineZ(item.raw, fallback: 250 + index), sourceIndex: index) }
         items += document.cameraEffects.enumerated().map { index, item in projected(EditorSelection(kind: .cameraEffect, id: item.id), start: item.startS, end: item.endS, zIndex: timelineZ(item.raw, fallback: 260 + index), sourceIndex: index) }
@@ -5064,7 +5064,7 @@ enum EditorOpenIntent { case warm, open }
         // a few at a time rather than one after another.
         let generation = document.revision.baseGeneration
         var wanted: [(key: String, asset: NativeEditorAsset)] = []
-        for overlay in document.mediaOverlays where !IntroStyleCard.isCardID(overlay.id) {
+        for overlay in document.previewMediaOverlays where !IntroStyleCard.isCardID(overlay.id) {
             let key = "overlay:" + overlay.id
             guard resolvedMedia[key] == nil, authoredVisualSources[key] == nil, !skippedPreviewMedia.contains(key) else { continue }
             guard let asset = sourcePool?.nativeAssets.first(where: { $0.kind == "media_overlay" && $0.id == overlay.id }) else {
@@ -5091,7 +5091,7 @@ enum EditorOpenIntent { case warm, open }
                 }
             }
         }
-        let skippedNow = document.mediaOverlays.filter { skippedPreviewMedia.contains("overlay:" + $0.id) }.count
+        let skippedNow = document.previewMediaOverlays.filter { skippedPreviewMedia.contains("overlay:" + $0.id) }.count
         if previewSkippedMediaCount != skippedNow { previewSkippedMediaCount = skippedNow }
         if !document.motionScenes.isEmpty {
             for asset in sourcePool?.nativeAssets.filter({ $0.kind == "motion_scene" }) ?? [] {
@@ -8357,7 +8357,7 @@ enum EditorOpenIntent { case warm, open }
 
     func visualRaw(_ selection: EditorSelection) -> [String: JSONValue]? {
         switch selection.kind {
-        case .mediaOverlay: return document.mediaOverlays.first { $0.id == selection.id }?.raw
+        case .mediaOverlay: return mediaOverlay(id: selection.id)?.raw
         case .visualBlock: return document.visualBlocks.first { $0.id == selection.id }?.raw
         case .motionScene: return document.motionScenes.first { $0.id == selection.id }?.raw
         case .cameraEffect: return document.cameraEffects.first { $0.id == selection.id }?.raw
@@ -8365,23 +8365,42 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
+    func mediaOverlay(id: String) -> EditorTimedEffect? {
+        document.phoneTimedCards.first { $0.id == id } ?? document.mediaOverlays.first { $0.id == id }
+    }
+
+    func mediaOverlaySection(id: String) -> EditorSection {
+        document.phoneTimedCards.contains { $0.id == id } ? .phoneTimedCards : .mediaOverlays
+    }
+
+    func mutateMediaOverlay(id: String, in document: inout EditorDocument, body: (inout EditorTimedEffect) -> Void) {
+        if let index = document.phoneTimedCards.firstIndex(where: { $0.id == id }) {
+            body(&document.phoneTimedCards[index])
+        } else if let index = document.mediaOverlays.firstIndex(where: { $0.id == id }) {
+            body(&document.mediaOverlays[index])
+        }
+    }
+
     /// KRI-1141: a Talking picture card can turn (`editor_capabilities.media_overlay_tilt`) while its fit stays closed
     /// (`visual_editor_style`). Anything with the full style capability may turn; a card needs a pip card, not a cutaway.
     func canRotateVisual(_ selection: EditorSelection) -> Bool {
-        canEdit("visual_editor_style") || canEdit("media_overlay_tilt") && isOnTopCard(selection)
+        if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards { return false }
+        return canEdit("visual_editor_style") || canEdit("media_overlay_tilt") && isOnTopCard(selection)
     }
 
     /// KRI-1264: the same for a Talking card's Zoom and Animation (`editor_capabilities.media_overlay_style`).
     func canStyleVisual(_ selection: EditorSelection) -> Bool {
-        canEdit("visual_editor_style") || canEdit("media_overlay_style") && isOnTopCard(selection)
+        if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards { return false }
+        return canEdit("visual_editor_style") || canEdit("media_overlay_style") && isOnTopCard(selection)
     }
 
     private func isOnTopCard(_ selection: EditorSelection) -> Bool {
-        guard selection.kind == .mediaOverlay, let card = document.mediaOverlays.first(where: { $0.id == selection.id }) else { return false }
+        guard selection.kind == .mediaOverlay, let card = mediaOverlay(id: selection.id) else { return false }
         return card.raw["display_mode"]?.stringValue != "fullscreen"
     }
 
     func setVisualEditorStyle(_ selected: EditorSelection, key: String, value: JSONValue, animationPhase: String? = nil) {
+        if selected.kind == .mediaOverlay, mediaOverlaySection(id: selected.id) == .phoneTimedCards { return }
         let full = canEdit("visual_editor_style")
         let allowed = full || (key == "rotation_deg" ? canRotateVisual(selected) : ["zoom", "animation"].contains(key) && canStyleVisual(selected))
         guard allowed, let raw = visualRaw(selected) else { return }
@@ -8420,7 +8439,8 @@ enum EditorOpenIntent { case warm, open }
     /// Renderer passes are fixed; z orders peer media within the same pass.
     func visualLayerSelections(for selected: EditorSelection) -> [EditorSelection] {
         if selected.kind == .mediaOverlay {
-            return document.mediaOverlays.sorted { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) }
+            let lane = mediaOverlaySection(id: selected.id) == .phoneTimedCards ? document.phoneTimedCards : document.mediaOverlays
+            return lane.sorted { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) }
                 .map { .init(kind: .mediaOverlay, id: $0.id) }
         }
         if selected.kind == .visualBlock {
@@ -8433,7 +8453,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func moveVisualLayer(_ selected: EditorSelection, by offset: Int) {
-        guard let section = section(for: selected.kind), canEditSection(section) else { return }
+        guard let section = section(for: selected), canEditSection(section) else { return }
         var peers = visualLayerSelections(for: selected)
         guard let current = peers.firstIndex(of: selected) else { return }
         let target = min(max(0, current + offset), peers.count - 1)
@@ -8579,9 +8599,11 @@ enum EditorOpenIntent { case warm, open }
                 appendIfPersisted(EditorDeletion(kind: "sound_effect", id: selected.id), selection: selected, to: &document)
             }
         case .mediaOverlay:
-            guard document.mediaOverlays.contains(where: { $0.id == selected.id }) else { return false }
-            transactDocument(section: .mediaOverlays) { document in
-                document.mediaOverlays.removeAll { $0.id == selected.id }
+            guard mediaOverlay(id: selected.id) != nil else { return false }
+            let section = mediaOverlaySection(id: selected.id)
+            transactDocument(section: section) { document in
+                if section == .phoneTimedCards { document.phoneTimedCards.removeAll { $0.id == selected.id } }
+                else { document.mediaOverlays.removeAll { $0.id == selected.id } }
                 appendIfPersisted(EditorDeletion(kind: "media_overlay", id: selected.id), selection: selected, to: &document)
             }
         case .visualBlock:
@@ -8644,7 +8666,7 @@ enum EditorOpenIntent { case warm, open }
                 || cleanDocument.textElements.contains { $0.id == selection.id && $0.isCaption }
         case .music: return cleanDocument.music?.trackID == selection.id
         case .soundEffect: return cleanDocument.soundEffects.contains { $0.id == selection.id }
-        case .mediaOverlay: return cleanDocument.mediaOverlays.contains { $0.id == selection.id }
+        case .mediaOverlay: return cleanDocument.previewMediaOverlays.contains { $0.id == selection.id }
         case .visualBlock: return cleanDocument.visualBlocks.contains { $0.id == selection.id }
         case .motionScene: return cleanDocument.motionScenes.contains { $0.id == selection.id }
         case .cameraEffect: return cleanDocument.cameraEffects.contains { $0.id == selection.id }
@@ -9309,13 +9331,15 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func setMediaOverlayTiming(id: String, startS: Double? = nil, endS: Double? = nil) {
-        mutateTimedEffect(kind: .mediaOverlay, id: id, section: .mediaOverlays, operationKeys: ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
+        let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.timing", "overlays.timing", "media_overlays.timing", "lanes.overlays"]) { effect in
             if let startS { effect.startS = max(0, startS) }
             if let endS { effect.endS = max(effect.startS + minimumClipDuration, endS) }
         }
     }
     func setMediaOverlayPosition(id: String, x: Double, y: Double) {
-        mutateTimedEffect(kind: .mediaOverlay, id: id, section: .mediaOverlays, operationKeys: ["lanes.overlays.position", "overlays.position", "media_overlays.position", "lanes.overlays"]) { effect in
+        let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.position", "overlays.position", "media_overlays.position", "lanes.overlays"]) { effect in
             let across = mediaOverlayXRange(effect.raw)
             effect.raw["x_frac"] = .number(min(max(across.lowerBound, x), across.upperBound)); effect.raw["y_frac"] = .number(min(max(0, y), 1))
         }
@@ -9331,19 +9355,22 @@ enum EditorOpenIntent { case warm, open }
         return VisualMediaPlacement.edgeBleedXRange(width: min(max(raw["scale"]?.numberValue ?? 0.35, 0.05), 1))
     }
     func setMediaOverlayScale(id: String, scale: Double) {
-        mutateTimedEffect(kind: .mediaOverlay, id: id, section: .mediaOverlays, operationKeys: ["lanes.overlays.scale", "overlays.scale", "media_overlays.scale", "lanes.overlays"]) { $0.raw["scale"] = .number(min(max(0.05, scale), 1)) }
+        let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.scale", "overlays.scale", "media_overlays.scale", "lanes.overlays"]) { $0.raw["scale"] = .number(min(max(0.05, scale), 1)) }
     }
     func setMediaOverlayDisplayMode(id: String, mode: String) {
         // KRI-1141 / KRI-1264: the server refuses a full-screen cutaway's angle, zoom and animation, so a card without
         // the full style capability goes full screen plain.
         let dropsStyle = mode == "fullscreen" && !canEdit("visual_editor_style")
-        mutateTimedEffect(kind: .mediaOverlay, id: id, section: .mediaOverlays, operationKeys: ["lanes.overlays.display_mode", "overlays.display_mode", "media_overlays.display_mode", "lanes.overlays"]) {
+        let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["lanes.overlays.display_mode", "overlays.display_mode", "media_overlays.display_mode", "lanes.overlays"]) {
             $0.raw["display_mode"] = .string(mode)
             if dropsStyle { $0.raw["editor_style"] = nil }
         }
     }
     func setMediaOverlayZIndex(id: String, z: Double) {
-        mutateTimedEffect(kind: .mediaOverlay, id: id, section: .mediaOverlays, operationKeys: ["layers.reorder", "layer_order", "lanes.overlays.z_order", "lanes.overlays"]) { $0.raw["z"] = .number(z) }
+        let timedCard = mediaOverlaySection(id: id) == .phoneTimedCards
+        mutateTimedEffect(kind: .mediaOverlay, id: id, section: timedCard ? .phoneTimedCards : .mediaOverlays, operationKeys: timedCard ? ["timed_overlay"] : ["layers.reorder", "layer_order", "lanes.overlays.z_order", "lanes.overlays"]) { $0.raw["z"] = .number(z) }
     }
     func removeMediaOverlay(id: String) {
         _ = deleteSelection(EditorSelection(kind: .mediaOverlay, id: id))
@@ -9488,7 +9515,7 @@ enum EditorOpenIntent { case warm, open }
         let layers = orderedLayers(); guard let current = layers.firstIndex(where: { $0.selection == selection }) else { return }
         let target = min(max(0, destination), layers.count - 1); guard target != current else { return }
         var reordered = layers; let item = reordered.remove(at: current); reordered.insert(item, at: target)
-        let touched = Set(reordered.compactMap { section(for: $0.selection.kind) })
+        let touched = Set(reordered.compactMap { section(for: $0.selection) })
         transactDocument(sections: touched) { doc in
             for (z, item) in reordered.enumerated() { setLayerZ(item.selection, z: Double(z), in: &doc) }
         }
@@ -10252,7 +10279,7 @@ enum EditorOpenIntent { case warm, open }
             return String(localized: "Speed isn’t available while this edit’s text timing is locked.")
         }
         if !document.captionCues.isEmpty { return String(localized: "Speed isn’t available while captions are timed to this edit.") }
-        if !document.mediaOverlays.isEmpty { return String(localized: "Speed isn’t available while media overlays are timed to this edit.") }
+        if !document.previewMediaOverlays.isEmpty { return String(localized: "Speed isn’t available while media overlays are timed to this edit.") }
         if !document.visualBlocks.isEmpty { return String(localized: "Speed isn’t available while visuals are timed to this edit.") }
         if !document.motionScenes.isEmpty { return String(localized: "Speed isn’t available while motion is timed to this edit.") }
         if !document.cameraEffects.isEmpty { return String(localized: "Speed isn’t available while camera effects are timed to this edit.") }
@@ -10304,7 +10331,7 @@ enum EditorOpenIntent { case warm, open }
             source = clip.sourceClipIndex.flatMap { resolvedSources?[$0] }
             time = clip.trimIn
         case .mediaOverlay:
-            source = resolvedMedia["overlay:" + selection.id] ?? document.mediaOverlays.first { $0.id == selection.id }?
+            source = resolvedMedia["overlay:" + selection.id] ?? mediaOverlay(id: selection.id)?
                 .raw["src_gcs_path"]?.stringValue.flatMap { introCardMedia[$0] }
         case .visualBlock: source = resolvedMedia["visual:" + selection.id] ?? authoredVisualSources["visual:" + selection.id]
         default: source = nil
@@ -10461,7 +10488,8 @@ enum EditorOpenIntent { case warm, open }
             case .soundEffect:
                 guard let index = doc.soundEffects.firstIndex(where: { $0.id == id }) else { return }; body(&doc.soundEffects[index])
             case .mediaOverlay:
-                guard let index = doc.mediaOverlays.firstIndex(where: { $0.id == id }) else { return }; body(&doc.mediaOverlays[index])
+                if let index = doc.phoneTimedCards.firstIndex(where: { $0.id == id }) { body(&doc.phoneTimedCards[index]) }
+                else if let index = doc.mediaOverlays.firstIndex(where: { $0.id == id }) { body(&doc.mediaOverlays[index]) }
             default: break
             }
         }
@@ -10490,17 +10518,17 @@ enum EditorOpenIntent { case warm, open }
         var layers: [(EditorSelection, Double, Int)] = []
         for (index, item) in document.textElements.enumerated() where !item.isReadOnly { layers.append((EditorSelection(kind: .text, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 300 + Double(index), 0)) }
         for (index, item) in document.visualBlocks.enumerated() { layers.append((EditorSelection(kind: .visualBlock, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 150 + Double(index), 1)) }
-        for (index, item) in document.mediaOverlays.enumerated() { layers.append((EditorSelection(kind: .mediaOverlay, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 200 + Double(index), 2)) }
+        for (index, item) in document.previewMediaOverlays.enumerated() { layers.append((EditorSelection(kind: .mediaOverlay, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 200 + Double(index), 2)) }
         return layers.sorted { lhs, rhs in lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 < rhs.1 }.map { ($0.0, $0.1) }
     }
 
-    private func section(for kind: EditorSelectionKind) -> EditorSection? {
-        switch kind {
+    private func section(for selection: EditorSelection) -> EditorSection? {
+        switch selection.kind {
         case .text: return .text
         case .captionCue: return .captions
         case .soundEffect: return .soundEffects
         case .visualBlock: return .visualBlocks
-        case .mediaOverlay: return .mediaOverlays
+        case .mediaOverlay: return mediaOverlaySection(id: selection.id)
         case .motionScene: return .motionScenes
         case .cameraEffect: return .cameraEffects
         case .drawing: return .drawings
@@ -10516,7 +10544,7 @@ enum EditorOpenIntent { case warm, open }
         case .visualBlock:
             guard let index = document.visualBlocks.firstIndex(where: { $0.id == selection.id }) else { return }; document.visualBlocks[index].raw["z"] = .number(z)
         case .mediaOverlay:
-            guard let index = document.mediaOverlays.firstIndex(where: { $0.id == selection.id }) else { return }; document.mediaOverlays[index].raw["z"] = .number(z)
+            mutateMediaOverlay(id: selection.id, in: &document) { $0.raw["z"] = .number(z) }
         default: break
         }
     }
@@ -10525,9 +10553,9 @@ enum EditorOpenIntent { case warm, open }
     private func beginTimedEdit(selection: EditorSelection, kind: TimedEditKind, edge: NativeTrimEdge?, gestureID: NativeTimelineGestureID? = nil) -> Bool {
         let operation = kind == .move ? "timing" : "trim"
         guard !timelinePinching, activeTimedEdit == nil, activeTrim == nil,
-              let section = section(for: selection.kind),
+              let section = section(for: selection),
               // KRI-589: a drawing's window moves and trims under the server's `drawings.trim` / `drawings.edit`.
-              canEditOperation(section == .drawings ? ["drawings.trim", "drawings.edit"] : ["\(section.rawValue).\(operation)", section.rawValue], section: section),
+              canEditOperation(section == .drawings ? ["drawings.trim", "drawings.edit"] : section == .phoneTimedCards ? ["timed_overlay"] : ["\(section.rawValue).\(operation)", section.rawValue], section: section),
               // KRI-1162: a background window moves and trims only while the server opens `speaker_background_windows`.
               section != .speakerBackground || canEditSpeakerBackgroundWindows,
               // KRI-1656: a visible piece of the fill moves and trims only where gaps can show her own take (bars mode).
@@ -10543,7 +10571,7 @@ enum EditorOpenIntent { case warm, open }
         active.lastTranslation = translation
         let translation = translation - active.translationOrigin
         var next = active.baseline
-        guard let section = section(for: active.selection.kind) else { return }
+        guard let section = section(for: active.selection) else { return }
         // KRI-1656: a visible piece of a media fill becomes windows the first time it is touched (each keeps its `fill-<n>` id, so
         // the bar under the finger is the same bar). The baseline stays the saved document, so undo lands on it.
         var materializedPiece = false
@@ -10662,7 +10690,7 @@ enum EditorOpenIntent { case warm, open }
         case .text: guard let item = document.textElements.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .captionCue: guard let item = document.captionCues.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .soundEffect: guard let item = document.soundEffects.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
-        case .mediaOverlay: guard let item = document.mediaOverlays.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
+        case .mediaOverlay: guard let item = mediaOverlay(id: selection.id) else { return nil }; return (item.startS, item.endS)
         case .visualBlock: guard let item = document.visualBlocks.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .motionScene: guard let item = document.motionScenes.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .cameraEffect: guard let item = document.cameraEffects.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
@@ -10745,7 +10773,7 @@ enum EditorOpenIntent { case warm, open }
             document.captionCues[index].startS = start; document.captionCues[index].endS = end
         case .soundEffect:
             guard let index = document.soundEffects.firstIndex(where: { $0.id == selection.id }) else { return }; document.soundEffects[index].startS = start; document.soundEffects[index].endS = end; if document.soundEffects[index].pointS != nil { document.soundEffects[index].pointS = start }
-        case .mediaOverlay: guard let index = document.mediaOverlays.firstIndex(where: { $0.id == selection.id }) else { return }; document.mediaOverlays[index].startS = start; document.mediaOverlays[index].endS = end
+        case .mediaOverlay: mutateMediaOverlay(id: selection.id, in: &document) { $0.startS = start; $0.endS = end }
         case .visualBlock:
             guard let index = document.visualBlocks.firstIndex(where: { $0.id == selection.id }), document.visualBlocks[index].kind != "montage" else { return }
             var value = document.visualBlocks[index]
@@ -10828,6 +10856,7 @@ enum EditorOpenIntent { case warm, open }
         switch section {
         case .soundEffects: return ["sound_effects", "sfx", "lanes.sfx"]
         case .mediaOverlays: return ["media_overlays", "overlays", "lanes.overlays"]
+        case .phoneTimedCards: return ["timed_overlay"]
         case .visualBlocks: return ["visual_blocks", "lanes.visual_blocks"]
         case .motionScenes: return ["motion_scenes", "lanes.motion_scenes"]
         case .cameraEffects: return ["camera_effects", "lanes.camera_effects"]
@@ -10853,7 +10882,7 @@ enum EditorOpenIntent { case warm, open }
         case .mix, .music, .backgroundMusic: return canEditMix
         // KRI-589: only the per-operation `drawings.*` capabilities open drawings.
         // KRI-1118: only the server's `speaker_background` capability opens the background.
-        case .soundEffects, .mediaOverlays, .visualBlocks, .motionScenes, .cameraEffects, .drawings,
+        case .soundEffects, .mediaOverlays, .phoneTimedCards, .visualBlocks, .motionScenes, .cameraEffects, .drawings,
              .speakerBackground, .carouselMoment, .lyrics, .title: return false
         // KRI-306: the server capability decides; with no capability the section stays closed.
         case .orientation, .landscapeFit: return false
@@ -10883,6 +10912,7 @@ enum EditorOpenIntent { case warm, open }
             case .landscapeFit: differs = document.effectiveLandscapeFit != cleanDocument.effectiveLandscapeFit
             case .soundEffects: differs = document.soundEffects != cleanDocument.soundEffects
             case .mediaOverlays: differs = document.mediaOverlays != cleanDocument.mediaOverlays
+            case .phoneTimedCards: differs = document.phoneTimedCards != cleanDocument.phoneTimedCards
             case .visualBlocks: differs = document.visualBlocks != cleanDocument.visualBlocks
             case .motionScenes: differs = document.motionScenes != cleanDocument.motionScenes || document.motionRuntimeHash != cleanDocument.motionRuntimeHash
             case .cameraEffects: differs = document.cameraEffects != cleanDocument.cameraEffects
@@ -11085,10 +11115,9 @@ enum EditorOpenIntent { case warm, open }
             orientation: submittedSections.contains(.orientation) ? value["orientation"]?.stringValue : nil,
             landscapeFit: submittedSections.contains(.landscapeFit) ? value["landscape_fit"]?.stringValue : nil,
             soundEffects: array("sound_effects", .soundEffects),
-            // A card lane the edit opened without is encoded only while it holds cards: emptied after a Save that added
-            // some, it must still go out, or the server keeps the cards it is not told to drop.
             mediaOverlays: submittedSections.contains(.mediaOverlays)
                 ? (Self.array(value["media_overlays"]) ?? []).map(IntroStyleCard.committed) : nil,
+            phoneTimedCards: array("phone_timed_cards", .phoneTimedCards),
             visualBlocks: array("visual_blocks", .visualBlocks),
             motionScenes: array("motion_scenes", .motionScenes),
             motionRuntimeHash: submittedSections.contains(.motionScenes) ? document.motionRuntimeHash : nil,
@@ -11150,7 +11179,7 @@ enum EditorOpenIntent { case warm, open }
         if sections.mix { result.insert(.mix) }; if sections.music { result.insert(.music) }
         if sections.backgroundMusic { result.insert(.backgroundMusic) }; if sections.lyrics { result.insert(.lyrics) }
         if sections.orientation { result.insert(.orientation) }; if sections.landscapeFit { result.insert(.landscapeFit) }; if sections.soundEffects { result.insert(.soundEffects) }
-        if sections.mediaOverlays { result.insert(.mediaOverlays) }; if sections.visualBlocks { result.insert(.visualBlocks) }
+        if sections.mediaOverlays { result.insert(.mediaOverlays) }; if sections.phoneTimedCards { result.insert(.phoneTimedCards) }; if sections.visualBlocks { result.insert(.visualBlocks) }
         if sections.motionScenes { result.insert(.motionScenes) }; if sections.cameraEffects { result.insert(.cameraEffects) }; if sections.drawings { result.insert(.drawings) }
         if sections.carouselMoment { result.insert(.carouselMoment) }; if sections.title { result.insert(.title) }
         // KRI-1118: an accepted background is saved even if the server does not echo the section (a rejected
@@ -11247,6 +11276,7 @@ enum EditorOpenIntent { case warm, open }
         case .landscapeFit: baseline.landscapeFit = submitted.landscapeFit
         case .soundEffects: baseline.soundEffects = submitted.soundEffects
         case .mediaOverlays: baseline.mediaOverlays = submitted.mediaOverlays
+        case .phoneTimedCards: baseline.phoneTimedCards = submitted.phoneTimedCards
         case .visualBlocks: baseline.visualBlocks = submitted.visualBlocks
         case .motionScenes:
             baseline.motionScenes = submitted.motionScenes

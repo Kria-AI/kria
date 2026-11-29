@@ -934,6 +934,18 @@ narrated Voiceover (`_run_phone_narrated_job`). Flag `PHONE_TIMED_CARDS_ENABLED`
 - **Editor round-trip**: the grounded rows persist as `variants[i].phone_timed_cards`; a guided
   text-only Save re-attaches them (`phone_editor._compile_editor_commit`); Voiceover edits
   derive the lane from the pinned recipe like any KRI-281 lane.
+- **Photos over the videos**: a montage brief's `photo_placement: overlay` moves its
+  selected photos out of the primary sequence. The approved photo IDs are bound to their exact
+  visual receipts; the writer allocates frame-aligned card windows over the compiled video
+  clock without displacing existing timed cards. If the card lane is unavailable or the photos
+  cannot fit, approval reports the limit. An explicit `photo_placement: sequence` and requests
+  without a placement rule keep ordinary photo cuts.
+- **Guided montage editing**: the scoped chat operation
+  `convert_sequential_photos_to_overlays` removes the photo occurrences from the existing draft
+  and places their approved assets over the remaining video windows. The new
+  `phone_timed_cards` commit section replaces only that card lane; it never accepts an unbound
+  source. The iPhone still sends ordinary `media_overlays` separately. The same timed card
+  capability gates creation and editing. Save, reopen and export use the pinned card rows.
 - **Flag off**: byte-identical -- no `timed_cards` manifest key (hashes unchanged),
   `media_overlays` keeps `unsupported_on_phone`, strategies stripped with a notice, the
   worker writes a `matcher: "disabled"` receipt and no lane. Apply / rollback: `fly secrets set

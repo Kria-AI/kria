@@ -144,6 +144,11 @@ from app.kria.narration_notes import (
 )
 from app.kria.order_replacement import OrderReplacementProof
 from app.kria.paid_call_scope import paid_call_request_id
+from app.kria.photo_placement import (
+    bind_photo_placement_updates,
+    photo_placement_of,
+    scoped_photo_placement,
+)
 from app.kria.removed_messages import is_removed, removed_turn_ids
 from app.kria.reply_language import (
     adopt_conversation_language,
@@ -350,7 +355,9 @@ from app.services.turn_checkpoint import checkpointed
 log = structlog.get_logger()
 
 
-def _held_visual_pool(manifest: Any, strategy: Mapping[str, Any]) -> tuple[str, ...] | None:
+def _held_visual_pool(
+    manifest: Any, strategy: Mapping[str, Any], brief: CreativeBrief | None = None
+) -> tuple[str, ...] | None:
     """KRI-824: the Visual stills (``asset-*`` pool photos) a unified montage places.
 
     Only the montage family without a recorded voiceover places Visuals beside the
@@ -362,6 +369,8 @@ def _held_visual_pool(manifest: Any, strategy: Mapping[str, Any]) -> tuple[str, 
 
     if strategy.get("edit_format") != "montage" or strategy.get("audio_strategy") == "voiceover":
         return None
+    if photo_placement_of(brief) == "overlay":
+        return ()
     selected = selected_visual_ids(strategy)
     return tuple(
         media.media_id
@@ -3320,6 +3329,7 @@ async def _plan_editor_revision(
         not preview_only
         and response.outcome in {"unsupported", "no_effect"}
         and is_overlay_display_ask(user_message)
+        and not scoped_photo_placement(user_message)
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a
@@ -3346,6 +3356,7 @@ async def _plan_editor_revision(
         if (
             not preview_only
             and response.outcome == "unsupported"
+            and not scoped_photo_placement(user_message)
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
         ):
@@ -7974,7 +7985,7 @@ async def _gate_unresolved_choices(
         closing_quote=closing_quote,
         named_lines=named_lines,
         camera_sound=camera_sound,
-        visual_photo_ids=_held_visual_pool(planned.brief_manifest, strategy),
+        visual_photo_ids=_held_visual_pool(planned.brief_manifest, strategy, brief),
         attached_visual_ids=_attached_visual_ids(planned.brief_manifest),
         moment_pins=moments,
     )
@@ -8182,7 +8193,7 @@ async def _gate_unresolved_choices(
         closing_quote=closing_quote,
         named_lines=named_lines,
         camera_sound=camera_sound,
-        visual_photo_ids=_held_visual_pool(planned.brief_manifest, chosen),
+        visual_photo_ids=_held_visual_pool(planned.brief_manifest, chosen, final_brief),
         attached_visual_ids=_attached_visual_ids(planned.brief_manifest),
         moment_pins=moments,
     )
@@ -9267,6 +9278,8 @@ async def _plan_live_turn(
                 if batch is not None:
                     pre_extracted_retrieved_ids.extend(batch.requirement_ids)
             semantic_request_scope, clarification = _extraction_request_scope(extraction_outputs)
+            if semantic_request_scope == "rebuild" and scoped_photo_placement(user_message):
+                semantic_request_scope = "edit"
             # A retry that cannot be distinguished from a remake must not mutate
             # the ledger or fall through to an editor/default rebuild decision.
             if semantic_request_scope == "clarify":
@@ -9308,8 +9321,15 @@ async def _plan_live_turn(
             }
             # KRI-776: the creator's own moment numbers ride on the brief, whatever the
             # extractor's paraphrase kept.
-            pre_extracted_updates = carry_moment_ask(
-                prior_brief, tuple(unique_extracted.values()), user_message
+            pre_extracted_updates = tuple(
+                bind_photo_placement_updates(
+                    list(
+                        carry_moment_ask(
+                            prior_brief, tuple(unique_extracted.values()), user_message
+                        )
+                    ),
+                    user_message,
+                )
             )
             extracted_delegation = _declares_delegation(extraction_outputs, pre_extracted_updates)
             extracted_read_ids = extraction_inputs.delegation_read_ids
@@ -9650,7 +9670,12 @@ async def _plan_live_turn(
     }
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
-    updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
+    updates = tuple(
+        bind_photo_placement_updates(
+            list(carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)),
+            user_message,
+        )
+    )
     updates = await _with_approved_copy(
         db,
         thread_id=thread_id,
@@ -9970,12 +9995,23 @@ async def extract_deferred_brief(
         _adopt_read_language(output)
         _note_starts_fresh(output)
     scope, _clarification = _extraction_request_scope(extraction_outputs)
+    if scope == "rebuild" and scoped_photo_placement(user_message):
+        scope = "edit"
     if scope in {"clarify", "preview"}:
         return (), None
-    updates = carry_moment_ask(
-        prior_brief,
-        tuple(update for output in extraction_outputs for update in output.brief_updates),
-        user_message,
+    updates = tuple(
+        bind_photo_placement_updates(
+            list(
+                carry_moment_ask(
+                    prior_brief,
+                    tuple(
+                        update for output in extraction_outputs for update in output.brief_updates
+                    ),
+                    user_message,
+                )
+            ),
+            user_message,
+        )
     )
     effective = apply_updates(prior_brief, updates, source_turn_id=None, creator_text=user_message)
     fresh = new_requirements(prior_brief, effective)
