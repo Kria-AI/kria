@@ -94,8 +94,9 @@ final class IntroLookAskUITests: XCTestCase {
         XCTAssertEqual(options.count, 4, "three looks and Just the title")
         XCTAssertEqual(options.last?.key, "plain")
         let app = launch()
-        XCTAssertTrue(element(app, "design-preview-strip").waitForExistence(timeout: 20), "the looks show as stills")
-        let card = element(app, "choice-card").frame
+        // The strip is this card's only child, so the card and the strip are one element, "choice-card".
+        let card = element(app, "choice-card")
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the looks show as a card")
         for option in options {
             let tile = app.buttons["choice-option-\(option.key)"]
             XCTAssertTrue(tile.waitForExistence(timeout: 5), "\(option.key) is offered")
@@ -103,8 +104,8 @@ final class IntroLookAskUITests: XCTestCase {
                           "\(option.key) is drawn over her clip; reads \(tile.value ?? "nil")")
             XCTAssertFalse(tile.label.hasSuffix("recommended"), "\(option.key) is not recommended")
             XCTAssertFalse(tile.isSelected, "\(option.key) is not chosen for her")
-            XCTAssertGreaterThanOrEqual(tile.frame.minX, card.minX - 0.5, "\(option.key) starts inside the card")
-            XCTAssertLessThanOrEqual(tile.frame.maxX, card.maxX + 0.5, "\(option.key) ends inside the card, no scroll")
+            XCTAssertGreaterThanOrEqual(tile.frame.minX, card.frame.minX - 0.5, "\(option.key) starts inside the card")
+            XCTAssertLessThanOrEqual(tile.frame.maxX, card.frame.maxX + 0.5, "\(option.key) ends inside the card, no scroll")
             XCTAssertTrue(tile.isHittable, "\(option.key) can be tapped")
             XCTAssertTrue(topEdgeIsClear(tile), "\(option.key)'s title is whole under the still's top edge")
         }
