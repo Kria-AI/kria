@@ -1,8 +1,9 @@
 import XCTest
 
-/// KRI-1660: the chat asks which intro look a Talking video opens with, before it is made.
+/// KRI-1660: the chat asks which intro look a video opens with, before it is made (Talking, and a montage).
 ///
-/// The fixture server (`DesignPickerUITestFixture`, pointed at `Tests/Fixtures/KRI1660IntroLook.json`) answers with
+/// The fixture server (`DesignPickerUITestFixture`, pointed at `Tests/Fixtures/KRI1660IntroLook.json`, or
+/// `KRI1660IntroLookMontage.json` for a montage, whose tiles sit over her first clip) answers with
 /// the server's own question, generated from the real collector and preview compile and drift-checked by
 /// `tests/kria/test_kri1660_intro_look_ask.py`. The question is a version 2 `choice_question` of kind `intro_look`,
 /// drawn by the design picker's strip, where a tile is the answer.
@@ -14,10 +15,13 @@ import XCTest
 /// show the look she chose; the draft is not offered after her answer.
 @MainActor
 final class IntroLookAskUITests: XCTestCase {
-    private static let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("Fixtures/KRI1660IntroLook.json")
+    private static let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Fixtures")
+    private static let fixture = fixtures.appendingPathComponent("KRI1660IntroLook.json")
+    /// The same card for a montage (KRI-1660 all products): its tiles sit over her first clip.
+    private static let montageFixture = fixtures.appendingPathComponent("KRI1660IntroLookMontage.json")
 
-    private static var options: [(key: String, label: String)] {
+    private static func options(_ fixture: URL) -> [(key: String, label: String)] {
         let data = (try? Data(contentsOf: fixture)) ?? Data()
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         let question = object?["question"] as? [String: Any]
@@ -64,12 +68,12 @@ final class IntroLookAskUITests: XCTestCase {
         }
     }
 
-    private func launch() -> XCUIApplication {
+    private func launch(_ fixture: URL) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
         app.launchEnvironment = [
             "KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_FIXTURE_MEDIA": "1", "KRIA_EDITOR_FIXTURE": "1",
-            "KRIA_CHAT_DESIGN_PICKER": "1", "KRIA_CHAT_DESIGN_PICKER_FIXTURE": Self.fixture.path, "UI_TEST_REDUCE_MOTION": "1",
+            "KRIA_CHAT_DESIGN_PICKER": "1", "KRIA_CHAT_DESIGN_PICKER_FIXTURE": fixture.path, "UI_TEST_REDUCE_MOTION": "1",
         ]
         app.launch()
         let openProjects = app.buttons["Open projects"]
@@ -89,11 +93,11 @@ final class IntroLookAskUITests: XCTestCase {
 
     /// Every look and "Just the title" drawn whole over her clip, all in the card, none chosen or recommended; one tap
     /// sends that option and its receipt.
-    private func pickAndCheck(_ index: Int, shot: String) {
-        let options = Self.options
+    private func pickAndCheck(_ index: Int, shot: String, fixture: URL = IntroLookAskUITests.fixture) {
+        let options = Self.options(fixture)
         XCTAssertEqual(options.count, 4, "three looks and Just the title")
         XCTAssertEqual(options.last?.key, "plain")
-        let app = launch()
+        let app = launch(fixture)
         // The strip is this card's only child, so the card and the strip are one element, "choice-card".
         let card = element(app, "choice-card")
         XCTAssertTrue(card.waitForExistence(timeout: 20), "the looks show as a card")
@@ -135,5 +139,9 @@ final class IntroLookAskUITests: XCTestCase {
 
     func testALookSendsItsKeyAndTheReceiptShowsIt() {
         pickAndCheck(1, shot: "Intro looks: a look chosen")
+    }
+
+    func testAMontageLookIsDrawnOverHerClipAndSendsItsKey() {
+        pickAndCheck(2, shot: "Intro looks: a montage look chosen", fixture: Self.montageFixture)
     }
 }

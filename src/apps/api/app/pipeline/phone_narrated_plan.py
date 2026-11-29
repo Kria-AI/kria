@@ -183,12 +183,15 @@ from app.pipeline.phone_recipe_shared import (
 from app.services.phone_sources import PhoneSourceBinding, PhoneVisualBinding
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from app.agents._schemas.text_element import TextElement
     from app.pipeline.phone_captions import PhoneCaptionLook
     from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes
     from app.schemas.edit_proposal import PinnedText
+
+    # KRI-1660: the styled plain title row -> the rows of the intro look she picked, else None.
+    IntroLook = Callable[[dict], list[dict] | None]
 
 # Only text layers (captions and the opening title) ask for these in a
 # narrated recipe. `authoredText` is added by the `EditRecipeV2` validator for
@@ -606,14 +609,15 @@ def narrated_title_text_elements(
     *,
     end_s: float | None,
     entrance: Mapping[str, Any] | None = None,
+    intro_look: IntroLook | None = None,
 ) -> list[dict]:
     """The title element behind ``recipe``'s title layers, as variant-row JSON.
 
     The editor preview compiles text from the variant, never from the pinned
     recipe, so the phone worker persists this beside the recipe it compiled
-    with the same ``opening_title`` / ``end_s``. Empty when the recipe has no
-    title layer. ``entrance`` is kept only when the recipe's title plays it, so
-    the row never claims an animation the recipe does not draw.
+    with the same ``opening_title`` / ``end_s`` / ``intro_look``. Empty when the
+    recipe has no title layer. ``entrance`` is kept only when the recipe's title
+    plays it, so the row never claims an animation the recipe does not draw.
     """
     video = next((track for track in recipe.tracks if track.id == "narrated"), None)
     if video is None or not any(_is_title_layer(layer) for layer in recipe.text_layers):
@@ -621,14 +625,19 @@ def narrated_title_text_elements(
     drawn = next(
         (layer for layer in recipe.text_layers if layer.id == f"{TITLE_LAYER_PREFIX}0"), None
     )
+    plays = _draws_entrance(drawn, entrance)
     element = narrated_title_element(
         opening_title,
         end_s=end_s,
         timeline_duration_s=timeline_end_s(video.clips),
         canvas=recipe.canvas,
-        entrance=entrance if _draws_entrance(drawn, entrance) else None,
+        entrance=entrance if plays else None,
     )
-    return [element.model_dump(mode="json", exclude_none=True)] if element is not None else []
+    if element is None:
+        return []
+    row = element.model_dump(mode="json", exclude_none=True)
+    look = intro_look(row) if intro_look is not None and not plays else None
+    return [dict(line) for line in look] if look else [row]
 
 
 def _compile_title_layers(
@@ -1011,6 +1020,7 @@ def compile_phone_narrated_plan(
     visuals: tuple[PhoneVisualBinding, ...] = (),
     opening_title: str | None = None,
     opening_title_end_s: float | None = None,
+    intro_look: IntroLook | None = None,
     source_audio_media_ids: tuple[str, ...] | list[str] | None = None,
     resolved_text_elements: list[dict] | None = None,
     under_voice_media_ids: frozenset[str] = frozenset(),
@@ -1037,6 +1047,11 @@ def compile_phone_narrated_plan(
     ``opening_title`` / ``opening_title_end_s`` (KRI-455): the creator's
     confirmed title and when it fades out (`narrated_title_end_s`; ``None``
     holds it the full 3 s). See "Opening title" in the module docstring.
+    ``intro_look`` (KRI-1660): given the styled plain title row, the rows of the
+    intro look she picked in the chat (`IntroLook`, which only answers rows that
+    compile), drawn in its place. With one the captions are styled first and the
+    look is fitted clear of them. ``None`` from it, or none given, is the plain
+    title.
 
     ``steps`` must already be in narration-timeline order and tile
     ``[0, voiceover_duration_s]`` contiguously (see "Step-timing contract").
@@ -1310,7 +1325,10 @@ def compile_phone_narrated_plan(
     # Tahini run: a readable title takes its top spot first and the captions keep off it;
     # otherwise the captions are styled first and the title finds room around them.
     title_first = bool(opening_title and opening_title.strip()) and _readable_title()
-    captions_first = bool(current_phone_text_policy() and caption_cues) and not title_first
+    # KRI-1660: her chat-picked look is fitted clear of the captions, as Talking's title is.
+    captions_first = bool(current_phone_text_policy() and caption_cues) and (
+        not title_first or intro_look is not None
+    )
     if captions_first:
         recipe = replace_narrated_captions(
             recipe, caption_cues=caption_cues, caption_style=caption_style, look=caption_look
@@ -1322,9 +1340,20 @@ def compile_phone_narrated_plan(
         canvas=story_canvas,
         entrance=title_entrance,
     )
+    look = (
+        intro_look(title.model_dump(mode="json", exclude_none=True))
+        if intro_look is not None and title is not None and title_entrance is None
+        else None
+    )
+    if look:
+        from app.agents._schemas.text_element import TextElement
+
+        titles = [TextElement.model_validate(row) for row in look]
+    else:
+        titles = [title] if title is not None else []
     try:
         recipe = _with_opening_title(
-            recipe, title, resolved_text_elements=resolved_text_elements, clips=clips
+            recipe, titles, resolved_text_elements=resolved_text_elements, clips=clips
         )
     except UnsupportedPhonePlan:
         if title_entrance is None:
@@ -1336,7 +1365,10 @@ def compile_phone_narrated_plan(
             canvas=story_canvas,
         )
         recipe = _with_opening_title(
-            recipe, plain, resolved_text_elements=resolved_text_elements, clips=clips
+            recipe,
+            [plain] if plain is not None else [],
+            resolved_text_elements=resolved_text_elements,
+            clips=clips,
         )
     if caption_cues and not captions_first:
         # Captions go through the same swap a phone-editor caption Save uses
@@ -1352,24 +1384,25 @@ def compile_phone_narrated_plan(
 
 def _with_opening_title(
     recipe: EditRecipeV2,
-    title: TextElement | None,
+    titles: list[TextElement],
     *,
     resolved_text_elements: list[dict] | None,
     clips: list[TimelineClip],
 ) -> EditRecipeV2:
-    """``recipe`` with the opening title as its first text layer, then the authored rows."""
+    """``recipe`` with the opening title's rows as its first text layers, then the authored
+    rows."""
     if resolved_text_elements is not None:
-        title_rows = ([title.model_dump(mode="json")] if title is not None else []) + list(
+        title_rows = [title.model_dump(mode="json") for title in titles] + list(
             resolved_text_elements
         )
         return replace_narrated_title(recipe, title_rows)
-    if title is None:
+    if not titles:
         return recipe
     return _with_text_layers(
         recipe,
         [
             *_compile_title_layers(
-                [title], canvas=recipe.canvas, timeline_duration_s=timeline_end_s(clips)
+                titles, canvas=recipe.canvas, timeline_duration_s=timeline_end_s(clips)
             ),
             *recipe.text_layers,
         ],
