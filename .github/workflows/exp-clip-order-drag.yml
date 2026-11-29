@@ -14,10 +14,10 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - label: keep-bundles-a
-            settle: "2"
-          - label: keep-bundles-b
-            settle: "2"
+          - label: counters-a
+            settle: "0"
+          - label: counters-b
+            settle: "0"
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1

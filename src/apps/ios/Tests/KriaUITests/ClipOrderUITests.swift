@@ -120,6 +120,8 @@ final class ClipOrderUITests: XCTestCase {
             settleWait = Date().timeIntervalSince(start)
         }
         let before = order(app, "clip-order-sheet-list")
+        func probe() -> String { element(app, "clip-order-probe").value as? String ?? "?" }
+        let probeBefore = probe()
         let handleBefore = handle.frame
         let sheetBefore = sheet.frame
         let began = Date()
@@ -130,6 +132,7 @@ final class ClipOrderUITests: XCTestCase {
             from.press(forDuration: 0.4, thenDragTo: target)
         }
         let returned = Date().timeIntervalSince(began)
+        let probeReturned = probe()
         let handleAfter = handle.frame
         let sheetAfter = sheet.frame
         var changedAfter: Double?
@@ -138,6 +141,7 @@ final class ClipOrderUITests: XCTestCase {
             usleep(100_000)
         }
         let verdict = changedAfter.map { String(format: "changed %.2fs", $0) } ?? "NEVER"
+        print("EXPDRAG3 row=\(id) \(verdict.hasPrefix("NEVER") ? "NEVER" : "changed") before[\(probeBefore)] returned[\(probeReturned)] end[\(probe())]")
         print(String(format: "EXPDRAG2 row=%@ by=%d settleWait=%.2fs dragTook=%.2fs %@ handleBeforeY=%.0f handleAfterY=%.0f sheetBeforeY=%.0f sheetAfterY=%.0f",
                      id, rows, settleWait, returned, verdict, handleBefore.minY, handleAfter.minY, sheetBefore.minY, sheetAfter.minY))
     }

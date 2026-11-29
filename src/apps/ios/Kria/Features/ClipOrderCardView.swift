@@ -199,6 +199,16 @@ private struct OriginBadge: View {
     }
 }
 
+/// EXP (throwaway, KRI-1604): what happened to the sheet while a test dragged a row.
+enum ClipOrderProbe {
+    nonisolated(unsafe) static var inits = 0
+    nonisolated(unsafe) static var bodies = 0
+    nonisolated(unsafe) static var listBodies = 0
+    nonisolated(unsafe) static var moves = 0
+    nonisolated(unsafe) static var seeds = Set<UUID>()
+    static var value: String { "inits=\(inits);bodies=\(bodies);lists=\(listBodies);moves=\(moves);seeds=\(seeds.count)" }
+}
+
 /// "Reorder clips": every clip in play order. Drag to reorder (or use the Move up / Move down actions), tap a
 /// thumbnail to see that clip larger, "Use this order" sends the whole order once. Closing sends nothing.
 struct ClipOrderSheet: View {
@@ -219,12 +229,17 @@ struct ClipOrderSheet: View {
         self.confirm = confirm
         self.close = close
         _draft = State(initialValue: ClipOrderDraft(order: seed.order))
+        ClipOrderProbe.inits += 1
+        ClipOrderProbe.seeds.insert(seed.id)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        let _ = (ClipOrderProbe.bodies += 1)
+        return VStack(spacing: 0) {
             header
             list
+            Text(ClipOrderProbe.value).font(.system(size: 1)).opacity(0.01)
+                .accessibilityIdentifier("clip-order-probe").accessibilityValue(ClipOrderProbe.value)
         }
         .background(KriaColor.paper)
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -268,7 +283,8 @@ struct ClipOrderSheet: View {
 
     // A List gives real drag-to-reorder (`onMove`) and scrolls itself, so 19 or 40 clips just work.
     private var list: some View {
-        List {
+        let _ = (ClipOrderProbe.listBodies += 1)
+        return List {
             ForEach(draft.order, id: \.self) { id in
                 row(id)
                     .listRowInsets(EdgeInsets(top: 6, leading: 24, bottom: 6, trailing: 12))
@@ -276,6 +292,7 @@ struct ClipOrderSheet: View {
                     .listRowSeparator(.hidden)
             }
             .onMove { source, destination in
+                ClipOrderProbe.moves += 1
                 guard let first = source.min(), draft.order.indices.contains(first) else { return }
                 reorder(draft.order[first]) { $0.move(from: source, to: destination) }
             }
