@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.30.0] - 2026-11-29
+
+### Changed
+- ci(api): tests get pyproject's 30 s limit; 60 listed tests and 4 files keep 60 s (KRI-1664) (#2565) <!-- release-pr: 2565 -->
+
 ## [0.91.29.0] - 2026-11-29
 
 ### Changed
