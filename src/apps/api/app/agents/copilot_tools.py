@@ -3,8 +3,9 @@
 ``EDIT_COPILOT_OUTPUT_MODE=tools`` runs ``ToolsEditCopilotAgent``. Each operation open on the
 edit (``_family_allowed``) is offered as a tool whose arguments schema is that operation's entry
 in the typed wire registry (``_creator_wire.copilot_operation_schemas``), with ``patch`` narrowed
-to the keys that op's coercer reads, so the parser and the tools come from one table. A ``reply``
-tool carries the turn's non-operation fields.
+to the keys that op's coercer reads, so the parser and the tools come from one table. On an edit,
+``patch_slots`` lists only the keys that edit opens, and inside ``tilt`` only the zoom and the
+photo or video backdrop it opens. A ``reply`` tool carries the turn's non-operation fields.
 
 The rules prompt goes in the provider's system block (cached); the turn block is the user
 message. Each operation's definition bullet moves out of the rules into its tool description,
@@ -30,6 +31,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.agents._creator_wire import (
+    clip_tilt_schema,
     copilot_operation_schemas,
     copilot_patch_field_schemas,
     copilot_schema,
@@ -141,6 +143,16 @@ def _description(name: str, prose: str | None) -> str:
     return f"Editor operation {name}. Example arguments and rules: {prose}"
 
 
+def _offered_tilt(name: str, snapshot: dict | None) -> dict | None:
+    """The ``tilt`` object ``patch_slots`` offers on this edit: without the zoom or the photo or
+    video backdrop the edit keeps closed (``offered_tilt_parts``). None is the wire's full one."""
+    if name != "patch_slots" or snapshot is None:
+        return None
+    from app.agents.editor_ops_v2.timeline import offered_tilt_parts
+
+    return clip_tilt_schema(**offered_tilt_parts(snapshot))
+
+
 def operation_tool(name: str, prose: str | None = None, snapshot: dict | None = None) -> ToolSpec:
     schemas, _ = _schemas()
     branch = schemas[name]
@@ -149,7 +161,9 @@ def operation_tool(name: str, prose: str | None = None, snapshot: dict | None = 
     if keys is not None and "patch" in properties:
         properties["patch"] = {
             **properties["patch"],
-            "properties": copilot_patch_field_schemas(sorted(keys)),
+            "properties": copilot_patch_field_schemas(
+                sorted(keys), tilt=_offered_tilt(name, snapshot)
+            ),
         }
     parameters = {
         "type": "object",

@@ -4782,7 +4782,8 @@ gone and the row still saves.
 **Chat.** `patch_slots.tilt.backdrop` accepts `{"kind": "media", "asset_id": ...}` only while
 `timeline_patch_capabilities.tilt_backdrop_media` is open and only for an id in the snapshot's `tilt_backdrop_pool`
 (`clip_tilt_media.txt` teaches it, `EDIT_COPILOT_PROMPT_VERSION` `2026-11-01-v102`); an id outside the pool is refused in
-a plain sentence and never reaches the draft.
+a plain sentence and never reaches the draft. In tools mode the `patch_slots` tool's `tilt.backdrop` lists the `media`
+kind and `asset_id` only while that capability is open (`offered_tilt_parts`, shared with the parser; KRI-1648).
 
 Failure modes and what pins each: an older build decodes the recipe (426 above, `test_clip_backdrop_media.py`);
 asset not in the pool or not ready (the 422 and `test_clip_backdrop_media_save.py`); asset deleted after Save (the
@@ -4835,6 +4836,8 @@ clamped with a sentence, a relative one is clamped against each clip's own zoom 
 "fill the corners", `EDIT_COPILOT_PROMPT_VERSION` `2026-11-02-v108`), the snapshot's per-clip zoom and
 `timeline_patch_capabilities.tilt_zoom` exist only while `clips.tilt_zoom` is open, so a closed gate leaves every prompt and
 snapshot byte-identical. `{"tilt":null}` resets the zoom with the rest; `{"tilt":{"zoom":1}}` resets only the zoom.
+In tools mode the `patch_slots` tool's `tilt` lists `zoom` / `zoom_delta` only while
+`timeline_patch_capabilities.tilt_zoom` is open (`offered_tilt_parts`, shared with the parser; KRI-1648).
 
 Failure modes and what pins each: zoom after the rotation or about the wrong pivot (`ClipTiltCompositionTests.testZoom*`,
 `ClipTiltRenderTests`, pixel reads of a red marker and the corners); double application on a letterboxed clip

@@ -7,6 +7,18 @@ the tool transport rewrites. Also when a patch value the JSON answer accepts (a 
 a dim, a tilt or a text pill) is refused by its tool, or when a clip field the edit keeps closed
 (dim, tilt, source audio, or a crop or look the edit sets false) is offered as a tool argument the
 parser will then refuse.
+
+KRI-1648, inside ``patch_slots`` ``tilt``. The ways its tool schema can be wrong:
+- it lists ``zoom`` / ``zoom_delta`` while ``tilt_zoom`` is closed, or a ``media`` backdrop
+  (the kind, or its ``asset_id``) while ``tilt_backdrop_media`` is closed: the model asks, the
+  parser refuses;
+- it drops either one on an edit that opens it, so the model cannot ask for what the parser takes;
+- closing one of the two closes the other;
+- closing them also drops the angle, a blank / blur / colour backdrop, or the null that
+  straightens a clip;
+- the tool reads a capability more loosely than the parser (any truthy value, not ``true``);
+- narrowing one edit's tool changes the tool of a later edit, or the full contract built
+  without an edit.
 """
 
 from __future__ import annotations
@@ -158,3 +170,105 @@ def test_a_clip_field_the_edit_keeps_closed_is_never_offered_as_a_tool_argument(
     assert key not in _offered_slot_keys(closed)
     assert _kept_ops(opened, op) != []
     assert key in _offered_slot_keys(opened)
+
+
+_TILT_GATES = {"tilt_zoom", "tilt_backdrop_media"}
+_MEDIA_BACKDROP = {"backdrop": {"kind": "media", "asset_id": "photo-1"}}
+
+
+def _tilt_edit(**capabilities: object) -> dict:
+    return {
+        **_clip_edit(duration_s=True, tilt=True, **capabilities),
+        "tilt_backdrop_pool": [{"id": "photo-1", "kind": "image", "label": "beach"}],
+    }
+
+
+def _tilt_op(tilt: dict | None) -> dict:
+    return {"op": "patch_slots", "selector": {"all": True}, "patch": {"tilt": tilt}}
+
+
+def _tilt_tool(snapshot: dict | None) -> dict:
+    if snapshot is None:
+        tool = operation_tool("patch_slots")
+    else:
+        tool = next(tool for tool in copilot_tools(snapshot, {}) if tool.name == "patch_slots")
+    return tool.parameters["properties"]["patch"]["properties"]["tilt"]
+
+
+def _offered_tilt_parts(snapshot: dict | None) -> set[str]:
+    """Every name the tool lists inside ``tilt``: its keys, its backdrop's keys and kinds."""
+    shape = next(b for b in _tilt_tool(snapshot)["anyOf"] if b.get("type") == "object")
+    backdrop = shape["properties"]["backdrop"]["properties"]
+    return (
+        set(shape["properties"])
+        | {f"backdrop.{name}" for name in backdrop}
+        | {f"backdrop.kind={kind}" for kind in backdrop["kind"]["enum"]}
+    )
+
+
+def _tool_takes_tilt(snapshot: dict | None, tilt: dict | None) -> bool:
+    return Draft202012Validator(_tilt_tool(snapshot)).is_valid(tilt)
+
+
+@pytest.mark.parametrize(
+    ("gate", "parts", "tilt"),
+    [
+        ("tilt_zoom", {"zoom"}, {"zoom": 1.3}),
+        ("tilt_zoom", {"zoom_delta"}, {"zoom_delta": 0.2}),
+        ("tilt_zoom", {"zoom"}, {"rotation_deg": 8, "zoom": 1.24}),
+        (
+            "tilt_backdrop_media",
+            {"backdrop.kind=media", "backdrop.asset_id"},
+            _MEDIA_BACKDROP,
+        ),
+        (
+            "tilt_backdrop_media",
+            {"backdrop.kind=media", "backdrop.asset_id"},
+            {"rotation_deg": 10, **_MEDIA_BACKDROP},
+        ),
+    ],
+)
+def test_a_tilt_part_the_edit_keeps_closed_is_never_offered_as_a_tool_argument(gate, parts, tilt):
+    # The other gate is open where this one is closed, and closed where this one is open.
+    (other,) = _TILT_GATES - {gate}
+    closed, opened = _tilt_edit(**{other: True}), _tilt_edit(**{gate: True})
+    op = _tilt_op(tilt)
+    assert _kept_ops(closed, op) == []
+    assert not parts & _offered_tilt_parts(closed)
+    assert not _tool_takes_tilt(closed, tilt)
+    assert _kept_ops(opened, op) != []
+    assert parts <= _offered_tilt_parts(opened)
+    assert _tool_takes_tilt(opened, tilt)
+    # The full contract, built without an edit, still lists every part.
+    assert parts <= _offered_tilt_parts(None)
+
+
+@pytest.mark.parametrize(
+    "tilt",
+    [
+        None,
+        {"rotation_deg": 10},
+        {"rotation_delta_deg": -5},
+        {"backdrop": {"kind": "blank"}},
+        {"backdrop": {"kind": "blur"}},
+        {"rotation_deg": 6, "backdrop": {"kind": "color", "color": "#112233"}},
+    ],
+)
+def test_a_tilt_with_its_zoom_and_photo_backdrop_closed_still_offers_the_rest(tilt):
+    snapshot = _tilt_edit()
+    assert _kept_ops(snapshot, _tilt_op(tilt)) != []
+    assert _tool_takes_tilt(snapshot, tilt)
+    assert _offered_tilt_parts(snapshot) == _offered_tilt_parts(None) - {
+        "zoom",
+        "zoom_delta",
+        "backdrop.kind=media",
+        "backdrop.asset_id",
+    }
+
+
+@pytest.mark.parametrize("value", [{"editable": True}, 1, "true"])
+def test_a_tilt_part_opens_in_the_tool_only_on_the_value_that_opens_it_in_the_parser(value):
+    snapshot = _tilt_edit(tilt_zoom=value, tilt_backdrop_media=value)
+    for tilt in ({"zoom": 1.3}, _MEDIA_BACKDROP):
+        assert _kept_ops(snapshot, _tilt_op(tilt)) == []
+        assert not _tool_takes_tilt(snapshot, tilt)
