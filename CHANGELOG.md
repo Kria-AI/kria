@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.25.0] - 2026-11-29
+
+### Changed
+- Fix editor text options preview on mixed montages (#2557) <!-- release-pr: 2557 -->
+
 ## [0.91.24.0] - 2026-11-29
 
 ### Changed
