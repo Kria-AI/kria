@@ -144,6 +144,8 @@ _SPECS = (
     _gemini3("gemini-3.7-flash", TokenPrice(_r("0.75", "3.75", "0.075"))),
     _gemini3("gemini-3.6-flash", TokenPrice(_r("0.75", "3.75", "0.075"))),
     _gemini3("gemini-3.5-flash", TokenPrice(_r("1.50", "9.00", "0.15"))),
+    # Google Developer API Standard, verified 2026-11-29. Audio uses the same rates.
+    _gemini3("gemini-3.5-flash-lite", TokenPrice(_r("0.30", "2.50", "0.03"))),
     _gemini3("gemini-3-flash", TokenPrice(_r("0.50", "3.00", "0.05"))),
     _gemini3("gemini-3", _GOOGLE_CEILING),
     _gemini(

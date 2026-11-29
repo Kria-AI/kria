@@ -202,6 +202,163 @@ def test_specific_flash_prefix_is_not_priced_as_generic_gemini_three() -> None:
     assert cost == pytest.approx(4.5)
 
 
+# Google’s published Standard prices, per million tokens (2026-11-29).
+# A mixed usage fixture has 700 uncached input tokens (including 100 tool),
+# 400 cached input tokens, 300 output-priced tokens (including 100 thoughts).
+# Its audio subset is 300 uncached and 300 cached input tokens.
+@pytest.mark.parametrize(
+    ("requested", "reported", "audio", "estimate", "settled"),
+    [
+        ("gemini-3.5-flash-lite", "gemini-3.5-flash-lite", False, 0.0053, 0.000972),
+        ("gemini-3.5-flash-lite", "gemini-3.5-flash-lite-001", True, 0.00542, 0.000972),
+        ("gemini-3.5-flash-lite-001", "gemini-3.5-flash-lite-001", True, 0.00542, 0.000972),
+        ("gemini-2.5-flash", "gemini-3.5-flash-lite-001", True, 0.0057, 0.000972),
+        ("gemini-3.5-flash-lite", None, True, 0.00542, 0.000972),
+        ("gemini-2.5-flash", None, True, 0.0057, 0.001203),
+        ("gemini-2.5-flash-lite", None, True, 0.00102, 0.000260),
+        ("gemini-3.5-flash", "gemini-3.5-flash-001", True, 0.0201, 0.003810),
+    ],
+)
+def test_google_flash_lite_pricing_flows_through_reservation_and_settlement(
+    ledger, monkeypatch, requested, reported, audio, estimate, settled
+):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from app.services.ai_cost_control import (
+        PRICE_VERSION,
+        execute_metered_google_call,
+        google_usage_meter,
+        settle_paid_call,
+    )
+
+    monkeypatch.setattr(settings, "ai_usage_environment", "development")
+    # A normal Lite request should fit the cap that the more expensive Flash
+    # prefix would exceed, even when the provider reports no model version.
+    if requested.startswith("gemini-3.5-flash-lite"):
+        monkeypatch.setattr(settings, "ai_development_monthly_budget_usd", 0.01)
+    actual_estimate = estimate_call_cost_usd(
+        model=requested,
+        prompt="x" * 3000,
+        max_output_tokens=1000,
+        media_mime="audio/wav" if audio else None,
+        media_duration_s=10 if audio else None,
+    )
+    request = replace(_request(ledger, "lite", estimate=actual_estimate), model=requested)
+    sdk_usage = SimpleNamespace(
+        prompt_token_count=1000,
+        cached_content_token_count=400,
+        tool_use_prompt_token_count=100,
+        candidates_token_count=200,
+        thoughts_token_count=100,
+        prompt_tokens_details=[
+            {"modality": "AUDIO" if audio else "TEXT", "token_count": 600},
+            {"modality": "TEXT", "token_count": 400},
+        ],
+        cache_tokens_details=[
+            {"modality": "AUDIO" if audio else "TEXT", "token_count": 300},
+            {"modality": "TEXT", "token_count": 100},
+        ],
+    )
+    response = SimpleNamespace(usage_metadata=sdk_usage, response_id="offline-response")
+    if reported is not None:
+        response.model_version = reported
+    # The same usage can be priced with rollout enforcement disabled; a missing
+    # version must not become a generic Gemini ceiling or a fabricated identity.
+    meter = google_usage_meter(response, requested_model=requested)
+    assert meter.resolved_model == reported
+    assert settle_paid_call(None, meter) == pytest.approx(settled)
+    assert execute_metered_google_call(request=request, operation=lambda: response) is response
+    with sync_engine.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    "SELECT requested_model, resolved_model, estimated_cost_usd, settled_cost_usd, "
+                    "status, price_version, usage_json FROM ai_cost_reservations "
+                    "WHERE idempotency_key = :key"
+                ),
+                {"key": request.idempotency_key},
+            )
+            .mappings()
+            .one()
+        )
+    assert row["status"] == "settled"
+    assert row["requested_model"] == requested and row["resolved_model"] == reported
+    assert float(row["estimated_cost_usd"]) == pytest.approx(estimate)
+    assert float(row["settled_cost_usd"]) == pytest.approx(settled)
+    assert row["price_version"] == PRICE_VERSION
+    assert row["usage_json"]["tokens_cached"] == 400
+    assert row["usage_json"]["tokens_thoughts"] == 100
+
+
+@pytest.mark.parametrize(
+    ("reported", "settled"),
+    [
+        ("gemini-3.5-flash-lite", 0.000972),
+        ("gemini-3.5-flash-lite-001", 0.000972),
+        (None, 0.001203),
+    ],
+)
+def test_flash_redirect_prices_provider_version_in_real_agent_runtime(
+    ledger, monkeypatch, reported, settled
+):
+    from types import SimpleNamespace
+
+    from app.agents._model_client import GeminiClient
+    from tests.agents.conftest import SampleAgent, SampleInput
+
+    monkeypatch.setattr(settings, "ai_usage_environment", "development")
+    request = _request(ledger, "agent", estimate=0.1)
+    request.ctx.extra["skip_agent_run_persist"] = True
+    response = SimpleNamespace(
+        text='{"answer":"ok","score":50}',
+        usage_metadata=SimpleNamespace(
+            prompt_token_count=1000,
+            cached_content_token_count=400,
+            tool_use_prompt_token_count=100,
+            candidates_token_count=200,
+            thoughts_token_count=100,
+            prompt_tokens_details=[{"modality": "AUDIO", "token_count": 600}],
+            cache_tokens_details=[{"modality": "AUDIO", "token_count": 300}],
+        ),
+        candidates=[],
+        response_id="offline-agent",
+    )
+    if reported is not None:
+        response.model_version = reported
+    client = GeminiClient()
+    monkeypatch.setattr(
+        client,
+        "_get",
+        lambda: SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: response)),
+    )
+    try:
+        output = SampleAgent(client).run(SampleInput(topic="cost replay"), ctx=request.ctx)
+        assert output.answer == "ok"
+        with sync_engine.connect() as conn:
+            row = (
+                conn.execute(
+                    text(
+                        "SELECT requested_model, resolved_model, settled_cost_usd, status "
+                        "FROM ai_cost_reservations WHERE test_run_id = :run_id"
+                    ),
+                    {"run_id": request.ctx.test_run_id},
+                )
+                .mappings()
+                .one()
+            )
+        assert row["requested_model"] == "gemini-2.5-flash"
+        assert row["resolved_model"] == reported
+        assert row["status"] == "settled"
+        assert float(row["settled_cost_usd"]) == pytest.approx(settled)
+    finally:
+        with sync_engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM ai_cost_reservations WHERE test_run_id = :run_id"),
+                {"run_id": request.ctx.test_run_id},
+            )
+
+
 def test_media_estimate_counts_every_image_and_full_explicit_duration() -> None:
     single_image = estimate_call_cost_usd(
         model="gemini-2.5-flash",

@@ -407,6 +407,13 @@ class ModelInvocation:
     tokens_tool: int = 0
     token_details: dict[str, Any] = field(default_factory=dict)
     finish_status: str = "completed"
+    # Gemini keeps model_used as its fallback pricing identity when SDK metadata is absent.
+    # False distinguishes that fallback from a provider report; None is for other clients.
+    model_version_reported: bool | None = None
+
+    @property
+    def resolved_model(self) -> str | None:
+        return None if self.model_version_reported is False else self.model_used
 
 
 @dataclass(slots=True)
@@ -1128,7 +1135,8 @@ class Agent(ABC, Generic[InputT, OutputT]):
                         tokens_tool=inv.tokens_tool,
                         token_details=inv.token_details,
                         provider_request_id=inv.provider_request_id,
-                        resolved_model=inv.model_used or model,
+                        resolved_model=inv.resolved_model,
+                        requested_model=model,
                     ),
                 )
                 stats.settled_cost_usd += metered_cost
