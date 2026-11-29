@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.36.0] - 2026-11-29
+
+### Changed
+- feat(ios): editor panels show only controls — shared controls and copy removals (KRI-1665) (#2578) <!-- release-pr: 2578 -->
+
 ## [0.91.35.0] - 2026-11-29
 
 ### Changed
