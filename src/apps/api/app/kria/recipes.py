@@ -362,6 +362,9 @@ MediaCapability = Literal[
     # Protocol 51: a split section's `blanks` (flat-colour blocks drawn in one panel). Always
     # accompanies `splitScreen`.
     "splitBlankPanel",
+    # Protocol 65: creative three-panel montage presentations. It accompanies
+    # ``splitScreen`` and has its own decoder and editor round-trip gate.
+    "montageLayouts",
     # A tilted clip (`transform.rotation_degrees != 0`) and/or a `backdrop` under a main-track
     # clip, drawn on device by `KriaMediaEngine`'s compositor (KRI-1134).
     "clipTilt",

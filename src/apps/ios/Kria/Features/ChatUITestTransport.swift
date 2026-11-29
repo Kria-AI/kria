@@ -2,18 +2,47 @@
 import AVFoundation
 import Foundation
 import KriaMediaEngine
+import Photos
 import UIKit
 
 /// Offline chat fixture: every HTTP request is intercepted, even if a caller
 /// changes its URL. The existing UI-only fallback supplies projects and drafts.
 enum ChatUITestTransport {
+    @MainActor
+    static func seedMontagePhotos() async {
+        let fixtureNames = ["audit-fail.png", "audit-good.png"]
+        var missing = Set(fixtureNames)
+        PHAsset.fetchAssets(with: .image, options: nil).enumerateObjects { asset, _, _ in
+            missing.subtract(PHAssetResource.assetResources(for: asset).map(\.originalFilename))
+        }
+        guard !missing.isEmpty else { return }
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32)).pngData { context in
+            UIColor.systemPurple.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let inputs = fixtureNames.enumerated().filter { missing.contains($0.element) }
+        await addMontagePhotos(inputs, png: png)
+    }
+
+    private nonisolated static func addMontagePhotos(_ inputs: [(offset: Int, element: String)], png: Data) async {
+        try? await PHPhotoLibrary.shared().performChanges {
+            for (index, name) in inputs {
+                let request = PHAssetCreationRequest.forAsset()
+                request.creationDate = Date(timeIntervalSince1970: 2_000_000_000 + Double(index))
+                let options = PHAssetResourceCreationOptions()
+                options.originalFilename = name
+                request.addResource(with: .photo, data: png, options: options)
+            }
+        }
+    }
+
     /// Uploads in the re-record fixture run through the same offline server, so the PUT lands and the real attach
     /// path (reserve, upload, replace) runs without a network. Nil for every other fixture: the background session stays.
     static func uploadSessionConfiguration() -> URLSessionConfiguration? {
         guard CreationChatFixture.rerecordMode != nil || CreationChatFixture.uploadsLand else { return nil }
         // Every launch starts with no leftover uploads, except a relaunch that is testing recovery.
         if ProcessInfo.processInfo.environment["KRIA_RERECORD_KEEP_UPLOADS"] != "1" {
-            for suffix in ["", ".preparing", ".photo-selection", ".editor-source-placements"] {
+            for suffix in ["", ".preparing", ".photo-selection", ".editor-source-placements", ".montage-footage-order"] {
                 UserDefaults.standard.removeObject(forKey: "kria.rerecord-ui-fixture.uploads" + suffix)
             }
         }
@@ -23,6 +52,13 @@ enum ChatUITestTransport {
     }
 
     static func api() -> KriaAPI {
+        if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_SAVED_RELINK"] == "1" {
+            Task { @MainActor in
+                let file = FileManager.default.temporaryDirectory.appending(path: "wrong-original-\(UUID().uuidString).png")
+                try? Data([1, 2, 3]).write(to: file)
+                SavedUploadsView.debugRelinkFile = file
+            }
+        }
         if ProcessInfo.processInfo.environment["KRIA_GENERATED_MEDIA"] == "1" {
             URLProtocol.registerClass(GeneratedMediaImageFixtureProtocol.self)
         }
@@ -226,6 +262,7 @@ final class CreationChatFixture: @unchecked Sendable {
     private var slideGenerationTargets: [String: String] = [:]
     private var generatedMediaOperations: [String: [String: Any]] = [:]
     private var generatedMediaAssets: [String: [[String: Any]]] = [:]
+    private var rejectedMontagePhotoReservations: Set<String> = []
     private var generatedMediaPostCount = 0
     private var generatedMediaLookupCount = 0
     private var rejectedGeneratedMediaEvent: String?
@@ -528,6 +565,7 @@ final class CreationChatFixture: @unchecked Sendable {
             var capabilities: [String: Any] = ["formats": formatRows.map { ["id": $0.0, "edit_format": $0.1, "max_clips": $0.2] as [String: Any] }, "runtime_versions": runtime == 2 ? [1, 2] : [1], "visuals_enabled": true]
             if offersLipsync { capabilities["media"] = ["song": ["max": 1, "max_file_bytes": 52_428_800, "content_types": ["audio/mpeg", "audio/mp4"]]] }
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1" { capabilities["live_plan_review_enabled"] = true }
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1" { capabilities["media_library"] = true }
             // `-camera-roll-surface-fixture` (KRI-944): the Camera roll row in the drawer. The surface brings its own fixture API.
             if ProcessInfo.processInfo.arguments.contains("-camera-roll-surface-fixture") { capabilities["media_collections"] = true }
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
@@ -612,7 +650,7 @@ final class CreationChatFixture: @unchecked Sendable {
             // KRIA_CHAT_CHOICE_QUESTION: "1" = server advertises choice_questions; "refuse-first" = the same, and the first
             // answer is refused; "legacy" = it still sends the
             // choice_question payload but does not advertise the capability (old-server text fallback).
-            if ["1", "refuse-first"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
+            if ["1", "refuse-first", "creative-copy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
             if HeldDraftReplayFixture.isEnabled || DesignPickerUITestFixture.isEnabled { capabilities["choice_questions"] = true }
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
             // A server that still advertises the removed place-hint capability: the app must ignore it.
@@ -842,6 +880,39 @@ final class CreationChatFixture: @unchecked Sendable {
                 threads[itemID] = thread
             }
             return response(operation)
+        }
+        let montageMediaAudit = ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1"
+        if montageMediaAudit, path == "/me/media-assets", request.httpMethod == "GET" {
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_SAVED_RELINK"] == "1" {
+                let photo: [String: Any] = [
+                    "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "kind": "image", "status": "ready",
+                    "original_declared_sha256": String(repeating: "a", count: 64), "original_byte_count": 3,
+                    "original_availability": "cloud_backed", "metadata_json": ["filename": "Original fixture photo.png"],
+                    "sources": [], "usage": [], "storage_warnings": [],
+                ]
+                return response(["assets": [photo], "active_count": 1, "limit": 500])
+            }
+            return response(["assets": [], "active_count": 0, "limit": 500])
+        }
+        if montageMediaAudit, Self.uploadsLand, parts.first == "plan-items", parts.count == 4,
+           parts[2] == "assets", parts[3] == "upload-urls", request.httpMethod == "POST" {
+            if (body["files"] as? [[String: Any]])?.first?["filename"] as? String == nil {
+                return response(["detail": "Fixture needs a filename"], status: 422)
+            }
+            let id = UUID().uuidString
+            return response(["urls": [["reservation_id": id, "gcs_path": "fixture/\(id)", "upload_url": "https://fixture.invalid/upload/\(id)", "upload_headers": [:]]]])
+        }
+        if montageMediaAudit, Self.uploadsLand, parts.first == "plan-items", parts.count == 3,
+           parts[2] == "assets", request.httpMethod == "POST" {
+            guard let id = body["reservation_id"] as? String, let name = body["source_filename"] as? String else {
+                return response(["detail": "Fixture needs a reservation and filename"], status: 422)
+            }
+            if name.hasSuffix("audit-fail.png"), rejectedMontagePhotoReservations.insert(id).inserted {
+                return response(["detail": "Fixture rejected photo once"], status: 422)
+            }
+            let visual = ["id": id, "kind": "image", "status": "ready", "source_filename": name]
+            generatedMediaAssets[parts[1], default: []].append(visual)
+            return response(visual)
         }
         if parts.first == "plan-items", parts.count > 1, parts.last == "assets",
            ProcessInfo.processInfo.environment["KRIA_GENERATED_MEDIA"] == "1" {
@@ -1432,6 +1503,22 @@ final class CreationChatFixture: @unchecked Sendable {
                                payload: ["turn_id": turnID, "turn_value": "question",
                                          "options": ["About 1 second", "About 0.8 seconds", "About 0.5 seconds"]])
                     }
+                case "review-no-lead":
+                    let reviewReceipts: [[String: Any]] = [
+                        ["requirement_id": "req-hook", "status": "partial", "verification": "unchecked",
+                         "reason": "I can't verify this one automatically yet."],
+                        ["requirement_id": "req-crowd", "status": "partial", "verification": "unchecked",
+                         "reason": "I can't verify this one automatically yet."],
+                        ["requirement_id": "req-skyline", "status": "met", "verification": "checked",
+                         "reason": "Checked in the video."],
+                    ]
+                    append("draft_applied", text: "Have a look at these in the video:\n- Must visit night out spot in London",
+                           payload: ["turn_id": turnID, "reply_lead": "Have a look at these in the video.",
+                                     "changes": ["title"], "requirement_receipts": Array(reviewReceipts.prefix(1))])
+                    append("assistant_review",
+                           text: "- Done: Keep the London skyline shot (Checked in the video)\nHave a look at these in the video:\n- Must visit night out spot in London\n- Keep the crowd noise low",
+                           payload: ["turn_id": turnID, "turn_value": "review",
+                                     "requirement_receipts": reviewReceipts])
                 default:
                     let single = replyFixture == "receipt-single"
                     // An older server (or a review turn): the same receipts with no `reply_lead` / `also_changed`.
@@ -1619,7 +1706,29 @@ final class CreationChatFixture: @unchecked Sendable {
                     ])
                 }
             } else if runtime == 2, ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"] != nil {
-                if let selection = body["choice_selection"] as? [String: Any] {
+                if ["creative-copy", "creative-copy-legacy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) {
+                    if let selection = body["choice_selection"] as? [String: Any] {
+                        append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")]")
+                    } else if (body["message"] as? String ?? "").hasPrefix("A midnight") {
+                        append("assistant_response", text: "Got it. typed[\(body["message"] ?? "")]")
+                    } else {
+                        for index in 1...8 {
+                            append("assistant_response", text: "Planning note \(index): your original montage is ready to edit. The footage and its sound are unchanged.")
+                        }
+                        append("assistant_response", text: "Do you have an idea, or would you like me to write one?\nI have an idea · Generate one · Skip it", payload: [
+                            "turn_id": turnID, "turn_value": "question",
+                            "choice_question": [
+                                "version": 1, "question_id": "creative-copy-q", "conflict": "creative_copy",
+                                "kind": "creative_copy_authorship", "creative_target": "opening_title", "allow_free_text": true,
+                                "options": [
+                                    ["key": "write_my_own", "label": "I have an idea", "recommended": false],
+                                    ["key": "generate", "label": "Generate one", "recommended": false],
+                                    ["key": "cancel", "label": "Skip it", "recommended": false],
+                                ],
+                            ] as [String: Any],
+                        ])
+                    }
+                } else if let selection = body["choice_selection"] as? [String: Any] {
                     // Echo what the server received so the UI test can pin the structured payload.
                     choiceAccepted += 1
                     append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")] question[\(selection["question_id"] ?? "")] accepted[\(choiceAccepted)]")
@@ -2065,7 +2174,15 @@ final class CreationChatFixture: @unchecked Sendable {
     }
 
     private static func fixtureBrief(threadID: String) -> [String: Any] {
-        ["thread_id": threadID, "version": 1,
+        if ProcessInfo.processInfo.environment["KRIA_CHAT_REPLY_FIXTURE"] == "review-no-lead" {
+            return ["thread_id": threadID, "version": 1,
+                    "requirements": [
+                        ["id": "req-hook", "kind": "text", "description": "Must visit night out spot in London"],
+                        ["id": "req-crowd", "kind": "audio", "description": "Keep the crowd noise low"],
+                        ["id": "req-skyline", "kind": "select", "description": "Keep the London skyline shot"],
+                    ]]
+        }
+        return ["thread_id": threadID, "version": 1,
          "requirements": [
             ["id": "req-labels", "kind": "text", "scope": "per_clip", "description": "Label each clip with its place", "status": "met"],
             ["id": "req-length", "kind": "duration", "scope": "per_clip", "description": "Make the clips about 0.8 seconds", "status": "met"],

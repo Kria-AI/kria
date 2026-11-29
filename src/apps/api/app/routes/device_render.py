@@ -567,6 +567,8 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
     newer than the one that declined is not necessarily new enough for the recipe.
     """
     from app.services.client_protocol import (  # noqa: PLC0415
+        MONTAGE_LAYOUTS_FEATURE,
+        MONTAGE_LAYOUTS_PROTOCOL,
         SPEAKER_SECTIONS_FEATURE,
         SPEAKER_SECTIONS_PROTOCOL,
         SPEECH_DUCK_PROTOCOL,
@@ -594,6 +596,15 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "split_blank_panel",
             "minimum_client_protocol": SPLIT_BLANK_PANEL_PROTOCOL,
+        }
+    if "montageLayouts" in recipe.required_capabilities and (
+        protocol < MONTAGE_LAYOUTS_PROTOCOL
+        or MONTAGE_LAYOUTS_FEATURE not in current_client_features()
+    ):
+        return {
+            "code": "client_update_required",
+            "feature": "montage_layouts",
+            "minimum_client_protocol": MONTAGE_LAYOUTS_PROTOCOL,
         }
     # KRI-1558: an older build would click at every layout change and could flash the uncut frame;
     # a build that does not advertise the feature (another branch's build with the same number)

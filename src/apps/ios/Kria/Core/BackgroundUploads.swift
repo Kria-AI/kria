@@ -245,6 +245,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     @Published private(set) var progress: [UUID: Double] = [:]
     @Published private(set) var lastError: String?
     @Published private(set) var attachedThreads: [UUID: CreationThread] = [:]
+    /// Device-local display order. The server still owns the two source pools and montage planning.
+    @Published private(set) var montageFootageOrder: [String: [String]] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -335,6 +337,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         records = Self.restoreRecords(key: defaultsKey)
         pendingEditorPlacements = Self.restoreEditorPlacements(key: defaultsKey)
         photoSelections = Self.restorePhotoSelections(key: defaultsKey)
+        montageFootageOrder = UserDefaults.standard.object(forKey: defaultsKey + ".montage-footage-order") as? [String: [String]] ?? [:]
         pruneOrphanedClaims()
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
@@ -763,7 +766,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Returns the work it started (through enqueue, or the failure it records), or nil when the choice
     /// started nothing. The picker ignores it; a test awaits it instead of polling for its effects.
     @discardableResult
-    func select(_ request: PhotoSelectionRequest, debounce: Duration = .milliseconds(500), loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
+    func select(_ request: PhotoSelectionRequest, debounce: Duration = .milliseconds(500), montageFootage: Bool = false, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
         let key = Self.selectionKey(request.projectID, request.role, request.itemID, request.assetIdentifier)
         guard selectionTasks[key] == nil else { return nil }
         // Already failed and still shown as failed: a picker re-diff must not redo the whole export,
@@ -774,6 +777,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             return nil
         }
         let recordID = UUID()
+        if montageFootage { rememberMontageFootage([recordID.uuidString], projectID: request.projectID) }
         claim(request, recordID: recordID)
         let work = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -802,7 +806,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // exported file is gone, and a re-pick is also what a failed key allows again).
                     if self.failures.contains(where: { $0.id == recordID && $0.cause == .uploadFailed }) {
                         self.intakeRetries[recordID] = { [weak self] in
-                            _ = self?.select(request, debounce: .zero, loadFile: loadFile)
+                            _ = self?.select(request, debounce: .zero, montageFootage: montageFootage, loadFile: loadFile)
                         }
                     }
                 }
@@ -1028,6 +1032,23 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     }
 
     func clearInFlight(_ recordID: UUID) { inFlight[recordID] = nil }
+
+    func rememberMontageFootage(_ keys: [String], projectID: UUID) {
+        let project = projectID.uuidString
+        var order = montageFootageOrder[project] ?? []
+        for key in keys where !order.contains(key) { order.append(key) }
+        montageFootageOrder[project] = order
+        UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+    }
+
+    private func bindMontageFootageOrder(record: UploadRecoveryRecord, to mediaID: String) {
+        let project = record.projectID.uuidString
+        guard var order = montageFootageOrder[project],
+              let index = order.firstIndex(of: record.id.uuidString) else { return }
+        order[index] = mediaID
+        montageFootageOrder[project] = order
+        UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+    }
 
     func reportFailure(id: UUID = UUID(), projectID: UUID, role: CreationMediaRole, filename: String, message: String, cause: UploadFailure.Cause = .unreadable) {
         recordFailure(id: id, projectID: projectID, role: role, filename: filename, message: message, cause: cause, replacesMediaID: records.first(where: { $0.id == id })?.replacesMediaID)
@@ -1673,6 +1694,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // it; no creation-thread attachment is part of this path.
                     return
                 }
+                bindMontageFootageOrder(record: record, to: visual.id)
                 attachedThreads[record.projectID] = try await api.project(threadID: record.projectID)
                 bindSelection(recordID: record.id, projectID: record.projectID, mediaID: reservationID)
                 CreationMediaPreview.discard(recordID: record.id)   // visuals show the server's own preview
@@ -1765,6 +1787,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     previewVersion += 1
                 }
                 await retainLibraryOriginal(in: attachedThread, record: record, mediaID: mediaID, ownerAtStart: libraryOwnerAtStart)
+                bindMontageFootageOrder(record: record, to: mediaID)
                 attachedThreads[record.projectID] = attachedThread
                 // Hand the asset's identity from the (about to be deleted) record to the ledger, so
                 // the clip still shows as chosen the next time the picker opens.

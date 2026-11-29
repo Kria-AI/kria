@@ -787,3 +787,51 @@ async def test_chat_native_save_add_and_remove_native_save(
         "new-video",
     ]
     assert reopened["text_elements"] == sections["text_elements"]
+
+    # A standalone native edge trim changes only the hold. Extend a photo from
+    # the original saved montage and the newly admitted photo after this Save.
+    first_photo = next(
+        row["media_id"] for row in reopened["timeline_slots"] if row["source_kind"] == "image"
+    )
+    holds = {first_photo: 2.0, "new-photo": 5.25}
+    rows = copy.deepcopy(reopened["timeline_slots"])
+    for row in rows:
+        if row["media_id"] in holds:
+            row["duration_s"] = holds[row["media_id"]]
+            assert row["in_s"] == 0
+            assert row.get("source_end_s") is None
+            assert row.get("playback_rate") in (None, 1)
+    variant = baseline.assembly_plan["variants"][0]
+    extended_body = gj.EditorCommitRequest.model_validate(
+        {
+            "base_generation": gj.variant_render_baseline(variant),
+            "editor_state_version": 2,
+            "timeline_slots": rows,
+            "split_screen_sections": [],
+            "text_elements": reopened["text_elements"],
+        }
+    )
+    prep = prepare_authored_editor_commit(
+        baseline, "guided_story", extended_body, validation_arguments={}
+    )
+    assert prep["render_destination"] == "device"
+    extended_recipe = device_status(baseline, "guided_story").request.recipe
+    assert _recipe_order(extended_recipe) == _recipe_order(recipe)
+    saved_rows = editor_sections(baseline, "guided_story")["timeline_slots"]
+    assert {
+        row["media_id"]: row["duration_s"] for row in saved_rows if row["media_id"] in holds
+    } == holds
+    for old, new in zip(reopened["timeline_slots"], saved_rows, strict=True):
+        assert old["media_id"] == new["media_id"]
+        if old["media_id"] not in holds:
+            assert old["duration_s"] == new["duration_s"]
+            assert old["in_s"] == new["in_s"]
+    asset_ids = {
+        asset.id: getattr(asset, "visual_id", None)
+        for asset in extended_recipe.asset_manifest.assets
+    }
+    assert {
+        asset_ids[clip.source_asset_id]: clip.source_duration
+        for clip in extended_recipe.tracks[0].clips
+        if asset_ids[clip.source_asset_id] in holds
+    } == pytest.approx(holds)

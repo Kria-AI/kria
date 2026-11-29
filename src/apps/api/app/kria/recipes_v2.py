@@ -106,12 +106,37 @@ class EditRecipeV2(EditRecipeV1):
                 used.add(section.id)
         if used != set(sections):
             raise ValueError("split section has no clips")
+        for section in sections.values():
+            if section.presentation != "contact_sheet_reveal":
+                continue
+            reveal_start = section.start + (section.end - section.start) * (2 / 3)
+            continuous = [
+                clip
+                for track in self.tracks
+                for clip in track.clips
+                if clip.split_screen is not None
+                and clip.split_screen.section_id == section.id
+                and clip.split_screen.panel_index == section.reveal_panel
+                and clip.timeline_start <= reveal_start + 1e-6
+                and (
+                    clip.timeline_start
+                    + clip.source_duration / clip.rate
+                    + (clip.hold_duration or 0)
+                    >= section.end - 1e-6
+                )
+            ]
+            if len(continuous) != 1:
+                raise ValueError(
+                    "contact sheet reveal panel needs one member through the final third"
+                )
         if sections:
             self.required_capabilities |= {"splitScreen"}
         if any(section.collapse_empty_panels for section in sections.values()):
             self.required_capabilities |= {"splitCollapse"}
         if any(section.blanks for section in sections.values()):
             self.required_capabilities |= {"splitBlankPanel"}
+        if any(section.presentation is not None for section in sections.values()):
+            self.required_capabilities |= {"montageLayouts"}
         return self
 
     @model_validator(mode="after")
