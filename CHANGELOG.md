@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.46.0] - 2026-11-29
+
+### Changed
+- Allow montage photo duration extension in iPhone editor (KRI-1662) (#2564) <!-- release-pr: 2564 -->
+
 ## [0.91.45.0] - 2026-11-29
 
 ### Changed
