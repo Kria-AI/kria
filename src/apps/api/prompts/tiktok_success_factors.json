@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-15-research-22",
+  "version": "2026-11-29-research-23",
   "_comment": "Codified 'why short-form videos perform' levers, injected into generate_persona.txt, generate_content_plan.txt and write_intro_text.txt so plan/hook decisions cite real strategy. Two provenances, NEVER conflated: 'corpus' = observed in our own fetched engagement data (view_index = views / account median); 'public' = curated from public TikTok Creator docs. Body fields carry NO @handles/captions verbatim — attribution lives in `source`. PERSONA_PROMPT_VERSION and CONTENT_PLAN_PROMPT_VERSION are fingerprints of this file; bumping `version` still requires bumping IntroTextWriterAgent.spec.prompt_version (the coupling guard).",
   "factors": [
     {
@@ -269,6 +269,30 @@
       "provenance": "corpus",
       "evidence": "In our Nov 2026 fetched wellness-founder set, one short granola-bowl post framed around returning to routines after a holiday indexed ~528x the account median at 10.2M views. Single-post observation; no causal effect or typical performance uplift is established",
       "source": "tiktok market research 2026-11-15 (wellness-founder account)"
+    },
+    {
+      "id": "serial-tutorial-promise-corpus-18",
+      "factor": "In a first-impressions or early-use video, explicitly promise a detailed tutorial to come — the promise creates return motivation and frames the creator as the subject-matter authority",
+      "why": "A serial commitment gives existing followers a reason to come back and signals to the algorithm that this creator has depth on the topic; first-impressions without the promise feel like one-off content",
+      "applies_to": [
+        "plan",
+        "hook"
+      ],
+      "provenance": "corpus",
+      "evidence": "In our Nov 2026 fetched lifestyle-education set, a product first-impressions video with an explicit 'detailed tutorial coming soon' promise indexed ~7.2x the account median — notably higher than the same creator's standalone reviews in the same sample",
+      "source": "tiktok market research 2026-11-29 (wellness-lifestyle account)"
+    },
+    {
+      "id": "classic-destination-phrase-corpus-19",
+      "factor": "Use a universally known, culturally shared phrase about a beloved destination as the entire caption — the phrase activates collective memory without explanation and pairs with any honest clip from that place",
+      "why": "A phrase everyone already knows bypasses the need to explain why the place matters; it invites anyone who has been there or dreams of going to feel seen, which drives shares",
+      "applies_to": [
+        "hook",
+        "plan"
+      ],
+      "provenance": "corpus",
+      "evidence": "In our Nov 2026 fetched city-travel set, a simple clip captioned with a classic shared phrase about a beloved European city indexed ~2.6x the account median at 20.4% engagement — significantly higher engagement than the creator's city-guide posts in the same sample",
+      "source": "tiktok market research 2026-11-29 (city-lifestyle account)"
     }
   ]
 }

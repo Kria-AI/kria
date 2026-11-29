@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-15-research-22",
+  "version": "2026-11-29-research-23",
   "examples": [
     {
       "id": "pov-surprise-karaoke-01",
@@ -413,6 +413,19 @@
       "highlight_color": "#A3E635",
       "niche": "wellness & lifestyle rituals",
       "source": "tiktok market research 2026-11-15"
+    },
+    {
+      "id": "luxury-dupe-reveal-popin-01",
+      "content_profile": "fashion or lifestyle reveal — showing an item that resembles a luxury brand but is an affordable alternative; the reveal is the hook",
+      "effect": "pop-in",
+      "text": "looks like [brand] — it's not",
+      "highlight_word": "not",
+      "position": "center",
+      "size_class": "large",
+      "text_color": "#FFFFFF",
+      "highlight_color": "#FFD24A",
+      "niche": "lifestyle & affordable fashion",
+      "source": "tiktok market research 2026-11-29"
     }
   ]
 }

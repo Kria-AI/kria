@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-15-research-22",
+  "version": "2026-11-29-research-23",
   "_comment": "Persona pool / style types mined by the weekly /research-tiktok agent. Style references only — never reproduced verbatim. Seeded 2026-05-29 from 4 public accounts; 2026-05-30 added optional `performance` (best representative post per lane) so the persona generator surfaces proven lanes first. The agent grows this each week (dedup by id). PERSONA_PROMPT_VERSION is a fingerprint of this file, so an edit needs no prompt-version bump.",
   "archetypes": [
     {
@@ -278,6 +278,30 @@
         "engagement_rate": 0.042,
         "view_index": 3.99,
         "sampled_at": "2026-11-15"
+      }
+    },
+    {
+      "id": "lifestyle-educator-ritual-01",
+      "niche": "wellness & lifestyle education",
+      "summary": "You teach people to do everyday lifestyle rituals properly — how to actually make [beverage], how to actually use [tool] — framing it as a beginner's guide (101) so anyone can follow without feeling excluded.",
+      "tone": "approachable, knowledgeable, genuinely helpful — teacher energy without condescension",
+      "content_pillars": [
+        "beginner-friendly ritual tutorials (101 format)",
+        "first-impressions with an explicit follow-up promise",
+        "lifestyle product and tool education",
+        "daily ritual quality upgrades"
+      ],
+      "audience": "people who want to do [activity] properly but have never been taught — beginners who felt intimidated by the craft",
+      "sample_hooks": [
+        "[ritual] 101: learning to do it properly",
+        "first impressions — detailed tutorial coming soon",
+        "the right way to [everyday ritual]"
+      ],
+      "source": "tiktok:@nermozdemir (2026-11)",
+      "performance": {
+        "engagement_rate": 0.021,
+        "view_index": 7.2,
+        "sampled_at": "2026-11-29"
       }
     }
   ]
