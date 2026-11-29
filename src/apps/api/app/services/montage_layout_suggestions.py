@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 MontageLayout = Literal["postcards", "three_way_split", "contact_sheet_reveal"]
 _SHORT_INTERVAL_S = 1.5
+_LOCAL_STORY_WINDOW_S = 12.0
 
 
 class TimelineOccurrence(BaseModel):
@@ -61,34 +62,41 @@ def recommend_montage_layout(
     ):
         return None
 
-    candidates: list[TimelineOccurrence] = []
-    seen_occurrence_ids: set[str] = set()
-    seen_media_ids: set[str] = set()
-    for occurrence in context.occurrences:
-        if (
-            occurrence.occurrence_id in seen_occurrence_ids
-            or occurrence.media_id in seen_media_ids
-            or occurrence.duration_s < _SHORT_INTERVAL_S
-            or not occurrence.visual_grounded
-        ):
-            continue
-        seen_occurrence_ids.add(occurrence.occurrence_id)
-        if occurrence.media_id is not None:
-            seen_media_ids.add(occurrence.media_id)
-        candidates.append(occurrence)
-    if len(candidates) < 3:
-        return None
-
-    selected = candidates[:3]
-    layout = _layout_for(selected)
-    source_slot_ids = tuple(occurrence.occurrence_id for occurrence in selected)
-    return MontageLayoutRecommendation(
-        layout=layout,
-        anchor_slot_id=source_slot_ids[0],
-        source_slot_ids=source_slot_ids,  # type: ignore[arg-type]
-        start_s=selected[0].output_start_s,
-        duration_s=_SHORT_INTERVAL_S,
+    eligible = sorted(
+        (
+            occurrence
+            for occurrence in context.occurrences
+            if occurrence.duration_s >= _SHORT_INTERVAL_S and occurrence.visual_grounded
+        ),
+        key=lambda occurrence: occurrence.output_start_s,
     )
+    # A short accent should borrow from the same nearby part of the story.
+    for index, anchor in enumerate(eligible):
+        cohort = [anchor]
+        seen_slots = {anchor.occurrence_id}
+        seen_media = {anchor.media_id} if anchor.media_id is not None else set()
+        for occurrence in eligible[index + 1 :]:
+            if occurrence.output_start_s > anchor.output_start_s + _LOCAL_STORY_WINDOW_S:
+                break
+            if occurrence.occurrence_id in seen_slots or occurrence.media_id in seen_media:
+                continue
+            cohort.append(occurrence)
+            seen_slots.add(occurrence.occurrence_id)
+            if occurrence.media_id is not None:
+                seen_media.add(occurrence.media_id)
+            if len(cohort) == 3:
+                return MontageLayoutRecommendation(
+                    layout=_layout_for(cohort),
+                    anchor_slot_id=anchor.occurrence_id,
+                    source_slot_ids=(
+                        anchor.occurrence_id,
+                        cohort[1].occurrence_id,
+                        cohort[2].occurrence_id,
+                    ),
+                    start_s=anchor.output_start_s,
+                    duration_s=_SHORT_INTERVAL_S,
+                )
+    return None
 
 
 def _layout_for(occurrences: list[TimelineOccurrence]) -> MontageLayout:

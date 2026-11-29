@@ -111,27 +111,46 @@ final class SplitScreenMediaParityTests: XCTestCase {
 
     @MainActor func testPostcardsRenderWhiteCardsWithStaggeredIndependentPanels() async throws {
         let directory = try artifacts()
-        var urls: [String: URL] = [:]
-        for (id, tone) in [("red", color(1, 0, 0)), ("green", color(0, 1, 0)), ("blue", color(0, 0, 1))] {
-            urls[id] = try await SolidVideoFixture.make(directory: directory, name: id, color: tone, seconds: 3)
-        }
+        let red = try await SolidVideoFixture.make(directory: directory, name: "red", color: color(1, 0, 0), seconds: 4, audioFrequency: 431)
+        let blue = try await SolidVideoFixture.make(directory: directory, name: "blue", color: color(0, 0, 1), seconds: 2, audioFrequency: 997)
+        let green = directory.appendingPathComponent("green.png")
+        try CIContext().writePNGRepresentation(
+            of: CIImage(color: .green).cropped(to: CGRect(x: 0, y: 0, width: 96, height: 160)),
+            to: green, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        let urls = ["red": red, "green": green, "blue": blue]
         var recipe = try makeRecipe(urls, [
-            [.init(id: "top", sourceAssetID: "red", sourceDuration: 3, splitScreen: .init(sectionID: "s", panelIndex: 0))],
-            [.init(id: "middle", sourceAssetID: "green", sourceDuration: 3, splitScreen: .init(sectionID: "s", panelIndex: 1))],
-            [.init(id: "bottom", sourceAssetID: "blue", sourceDuration: 3, splitScreen: .init(sectionID: "s", panelIndex: 2))],
-        ], end: 3)
-        recipe.splitScreenSections = [.init(id: "s", start: 0, end: 3, panelWeights: [1, 1, 1],
+            [.init(id: "before", sourceAssetID: "red", sourceDuration: 1),
+             .init(id: "top", sourceAssetID: "red", sourceStart: 1, sourceDuration: 1.5, timelineStart: 1,
+                   splitScreen: .init(sectionID: "s", panelIndex: 0)),
+             .init(id: "after", sourceAssetID: "red", sourceStart: 2.5, sourceDuration: 1.5, timelineStart: 2.5)],
+            [.init(id: "middle", sourceAssetID: "green", sourceDuration: 1.5, timelineStart: 1,
+                   splitScreen: .init(sectionID: "s", panelIndex: 1))],
+            [.init(id: "bottom", sourceAssetID: "blue", sourceDuration: 1.5, timelineStart: 1, volume: 0,
+                   splitScreen: .init(sectionID: "s", panelIndex: 2))],
+        ], end: 4)
+        recipe.splitScreenSections = [.init(id: "s", start: 1, end: 2.5, panelWeights: [1, 1, 1],
                                              presentation: .postcards, panelOffsets: [.init(x: 0, y: 0), .init(x: 0, y: 0), .init(x: 0, y: 0)])]
         try recipe.validate()
         let preview = try await AVPlayerPreviewComposer().makePreview(recipe: recipe, assetURLs: urls)
         let output = try await export(recipe, urls, directory, "postcards")
         for frames in [generator(preview), AVAssetImageGenerator(asset: AVURLAsset(url: output))] {
-            try await assertPixel(frames, time: 1, x: 1, y: 1, expected: [255, 255, 255])
-            try await assertPixel(frames, time: 1, y: 117, expected: [255, 0, 0])
-            try await assertPixel(frames, time: 1, y: 80, expected: [0, 255, 0])
-            let bottom = try await pixel(frames, time: 1, x: 48, y: 43)
+            for time in [0.75, 2.75] {
+                try await assertPixel(frames, time: time, x: 1, y: 1, expected: [255, 0, 0])
+            }
+            try await assertPixel(frames, time: 1.5, x: 1, y: 1, expected: [255, 255, 255])
+            try await assertPixel(frames, time: 1.5, y: 117, expected: [255, 0, 0])
+            try await assertPixel(frames, time: 1.5, y: 80, expected: [0, 255, 0])
+            let bottom = try await pixel(frames, time: 1.5, x: 48, y: 43)
             XCTAssertGreaterThan(Int(bottom[2]), Int(bottom[0]), "Bottom postcard must remain visibly blue")
             XCTAssertGreaterThan(Int(bottom[2]), Int(bottom[1]), "Bottom postcard must remain visibly blue")
+        }
+        let source = try await decode(AVURLAsset(url: red), nil)
+        for (asset, mix) in [(preview.playerItem.asset, preview.playerItem.audioMix), (AVURLAsset(url: output) as AVAsset, nil)] {
+            let pcm = try await decode(asset, mix)
+            for time in [0.75, 1.5, 2.75] {
+                XCTAssertEqual(try amplitude(pcm, time, 431), try amplitude(source, time, 431) * 0.4, accuracy: 0.015)
+                XCTAssertLessThan(try amplitude(pcm, time, 997), 0.006, "Muted support clip leaks audio")
+            }
         }
     }
 

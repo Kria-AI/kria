@@ -345,3 +345,17 @@ def test_suggestion_reads_real_guided_projection_by_occurrence(monkeypatch) -> N
         generative_jobs._montage_layout_suggestion(job, variant, timeline, clip_assignments=[])
         is None
     )
+
+
+def test_declines_a_burst_across_distant_story_sections() -> None:
+    result = recommend_montage_layout(
+        MontageLayoutContext(
+            occurrences=[
+                _occurrence("opening", output_start_s=0),
+                _occurrence("middle", output_start_s=30),
+                _occurrence("last", output_start_s=60),
+            ],
+            story_grounded=True,
+        )
+    )
+    assert result is None

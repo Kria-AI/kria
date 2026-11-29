@@ -1045,11 +1045,12 @@ enum NativeEditorUITestFixtures {
     /// valid 1.5 s opening window. The split mixed-media hook replaces the
     /// second source with a cached still through the normal resolver path.
     static var montageLayout: EditorDraft {
-        let clips = [
-            clip(1700, start: 0, duration: 3, sourceDuration: 20),
-            clip(1701, start: 3, duration: 3, sourceDuration: 20),
-            clip(1702, start: 6, duration: 3, sourceDuration: 20),
-        ]
+        let clips = (0..<3).map { index in
+            let start = Double(index * 3)
+            return EditorClip(id: id(1700 + index), assetID: id(2700 + index), sourceClipIndex: index,
+                              start: start, end: start + 3, trimIn: 0, trimOut: 3,
+                              sourceDuration: 20, muted: false, slotID: "slot-\(1700 + index)")
+        }
         var value = draft(clips: clips, text: [], captions: false, music: false,
                           sections: ["timeline_slots": slots(for: clips)], rootExtras: [
                             "render_destination": .string("device"),
@@ -1072,8 +1073,10 @@ enum NativeEditorUITestFixtures {
             value.serverSnapshot["editor_payload"] = .object(snapshot)
         }
         var document = EditorDocument(snapshot: value.serverSnapshot)
-        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-mixed-media"), document.clips.indices.contains(1) {
-            document.clips[1].raw["media_kind"] = .string("image")
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-mixed-media") {
+            for index in document.clips.indices where document.clips[index].clipIndex == 1 {
+                document.clips[index].raw["media_kind"] = .string("image")
+            }
             value.serverSnapshot = document.encodeSnapshot()
         }
         let projection = NativeEditorInteraction.timelineProjection(

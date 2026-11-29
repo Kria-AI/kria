@@ -153,7 +153,16 @@ final class NativeMontageLayoutUITests: XCTestCase {
 
         let reopened = launch(layout, reset: false)
         XCTAssertTrue(reopened.descendants(matching: .any)["native-editor-clip-1"].firstMatch.waitForExistence(timeout: 20))
-        XCTAssertEqual(try canonical(document(reopened)), try canonical(expected), "Save/reopen preserves the layout and its final panel edit")
+        var actual = try document(reopened)
+        var authored = expected
+        // The fixture rebuilds the legacy UI mirror at launch. Save persists the
+        // actual timeline and section lanes, not the previous launch's mirror.
+        actual.removeValue(forKey: "ios_editor")
+        authored.removeValue(forKey: "ios_editor")
+        for key in Set(actual.keys).union(authored.keys).sorted() {
+            XCTAssertEqual(try canonical(actual[key] ?? NSNull()), try canonical(authored[key] ?? NSNull()),
+                           "Save/reopen preserves the authored \(key) lane")
+        }
         XCTAssertFalse(reopened.buttons["native-editor-save"].isEnabled)
     }
 
