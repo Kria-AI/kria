@@ -363,7 +363,7 @@ def stamp_creator_intro_look(job: Any) -> bool:
         creator_id=user_id,
         strategy=strategy,
         brief=_bound_brief(binding),
-        clip_paths=(binding.get("media_snapshot") or {}).get("clip_paths") or (),
+        media=binding.get("media_snapshot"),
     )
     if target is None:
         return False

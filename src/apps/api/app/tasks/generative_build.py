@@ -5056,6 +5056,10 @@ def _run_phone_guided_job(
         if placed != raw_plan["text_elements"]:
             raw_plan["text_elements"] = placed
             plan = GuidedStoryExecutionPlan.model_validate(raw_plan)
+    # KRI-1660: after both passes above, which restyle and move the plain title row by row.
+    looked, intro_look_receipt = _guided_creator_look(job_id, snapshot, raw_plan)
+    if looked is not raw_plan:
+        raw_plan, plan = looked, GuidedStoryExecutionPlan.model_validate(looked)
     if plan.narration is not None:
         # "Clean up speech": a required_v1 Job plays exactly the cleaned
         # derivative its immutable preflight snapshot consented to, never the
@@ -5434,6 +5438,10 @@ def _run_phone_guided_job(
                 "ok": False,
             }
         ]
+        if intro_look_receipt:
+            from app.pipeline.intro_scene_pick import INTRO_LOOK_FIT_FIELD  # noqa: PLC0415
+
+            current["variants"][0][INTRO_LOOK_FIT_FIELD] = dict(intro_look_receipt)
         if guided_protected_receipt is not None:
             from app.kria.protected_targets import (  # noqa: PLC0415
                 PROTECTED_TEXT_FIELD,
@@ -20575,6 +20583,37 @@ def _sampled_faces(faces: Sequence[Any]) -> list[Any]:
     return regions
 
 
+def _guided_creator_look(
+    job_id: str, snapshot: Mapping[str, Any], raw_plan: dict
+) -> tuple[dict, dict[str, Any]]:
+    """KRI-1660: ``raw_plan`` with the intro look she picked in the chat in place of its one
+    plain ``guided-title`` row, and the fit receipt. Unchanged without a creator stamp, on a
+    landscape plan, or when the plan draws no plain title (her words as a pin or a label, a
+    stack she already has)."""
+    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
+
+    rows = list(raw_plan.get("text_elements") or [])
+    family = [i for i, row in enumerate(rows) if title_family_of(row.get("id")) == "guided-title"]
+    if raw_plan.get("output_orientation") == "landscape" or len(family) != 1:
+        return raw_plan, {}
+    [index] = family
+    lanes = ("text_elements", "context_label_text_elements", "narration_label_text_elements")
+    others = [row for lane in lanes for row in raw_plan.get(lane) or [] if row is not rows[index]]
+    hook, receipt = _creator_look_hook(
+        job_id,
+        snapshot,
+        route="montage",
+        timeline_s=float(raw_plan["resolved_duration_s"]),
+        language=None,
+        shown_rows=others,
+        faces=(current_phone_text_policy() or {}).get("_guided_face_boxes") or [],
+    )
+    look = hook(copy.deepcopy(rows[index])) if hook is not None else None
+    if not look:
+        return raw_plan, receipt
+    return {**raw_plan, "text_elements": [*rows[:index], *look, *rows[index + 1 :]]}, receipt
+
+
 def _creator_look_hook(
     job_id: str,
     snapshot: Mapping[str, Any],
@@ -20583,11 +20622,13 @@ def _creator_look_hook(
     timeline_s: float,
     language: str | None,
     shown_rows: Sequence[Mapping[str, Any]] = (),
+    faces: Sequence[Any] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
     """KRI-1660: for a route that builds its title inside its compiler, ``(hook, receipt)``:
     ``hook(title_row)`` answers the rows of the look she picked in the chat for that styled
     plain title (`draw_creator_look`), clear of the sampled faces, the captions and
-    ``shown_rows``; ``None`` keeps the plain title. The compiler and the variant row ask for the
+    ``shown_rows``; ``None`` keeps the plain title. ``faces`` are the sampled faces where the
+    phone draws them (default: this generation's). The compiler and the variant row ask for the
     same title, so each answer is kept. ``receipt`` fills in once the look was fitted. Without a
     creator stamp the hook is ``None`` and the route is untouched."""
     from app.pipeline.intro_scene_pick import draw_creator_look, pinned_intro_scene  # noqa: PLC0415
@@ -20624,7 +20665,7 @@ def _creator_look_hook(
             canvas=PORTRAIT,
             timeline_duration_s=timeline_s,
             language=language,
-            faces=_sampled_faces(generation_face_boxes()),
+            faces=_sampled_faces(generation_face_boxes() if faces is None else faces),
             avoid=_text_boxes([*shown_rows, *(policy.get("_caption_boxes") or [])], start, end),
             frames=generation_title_frames(),
             policy=policy,

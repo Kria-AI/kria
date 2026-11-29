@@ -2261,7 +2261,7 @@ def intro_look_offer(
             creator_id=cap.creator_id,
             strategy=strategy,
             brief=brief,
-            clip_paths=(media_snapshot or {}).get("clip_paths") or (),
+            media=media_snapshot,
         )
         if target is None:
             return None

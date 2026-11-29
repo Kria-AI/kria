@@ -358,15 +358,16 @@ async def test_not_asked_from_a_build_before_intro_looks(monkeypatch, looks_on):
 @pytest.mark.parametrize(
     "strategy",
     [
-        {"edit_format": "montage", "audio_strategy": "licensed_music"},
-        {"edit_format": "narrated", "audio_strategy": "voiceover"},
+        {"edit_format": "montage", "audio_strategy": "voiceover"},
         {"opening_title": None},
         {"opening_title": "best / coffee / in town"},
         {"opening_title": "routine"},
     ],
-    ids=["montage", "narrated", "no_title", "typed_stack", "one_word"],
+    ids=["voiceover_montage", "no_title", "typed_stack", "one_word"],
 )
-async def test_not_asked_off_a_plain_phone_talking_title(monkeypatch, looks_on, strategy):
+async def test_not_asked_without_a_plain_phone_opening_title(monkeypatch, looks_on, strategy):
+    """KRI-1660 all products: narrated and montage are asked too
+    (`test_kri1660_intro_look_routes_e2e_postgres`); a voiceover montage has no title look."""
     _no_look_question(await _gate(monkeypatch, **strategy))
 
 

@@ -10,6 +10,12 @@ a recording this test does not have.
 
 Ways this could go wrong, written before the code, and the guard for each:
 
+Every route:
+R1 the ask reads one title and the stamp or the answer another (a montage title can come from the
+   brief): one `look_target` for the question, the answer and the stamp; the writer draws her look
+   only on the title it was picked for (the stamp's seed).
+R2 the tile is not what the render draws: the question's previews are version 2 on every option.
+
 Narrated (a recorded voiceover; `phone_narrated_plan`):
 N1 her pick never reaches the render, or reaches only the recipe or only the editor's rows: the
    pair's faces on the variant's title rows AND on the recipe's ``title-`` layers, EN and TR.
@@ -19,6 +25,19 @@ N3 "Just the title", unanswered, an older title's answer: no stamp, and the whol
    and the pinned recipe equal the kill-switch control's.
 N4 asked where the writer would not draw it (a title entrance, a typed hold): not asked.
 N5 a look that fits nowhere on her footage: the plain title, and the finished render says so.
+
+Montage (the unified planner, then the guided writer):
+M1 her pick never reaches the render: the pair's faces on the variant's ``guided-title`` rows, the
+   recipe draws those rows, EN and TR.
+M2 the text pass restyles the stack, or the face placement moves line 1 alone: the look is put in
+   after both passes, so the rows persisted are the look's.
+M3 the render contract's repair finds line 1 short of her title and puts the plain title back
+   (two titles on screen): one title family in the variant and the recipe, her words once.
+M4 the stack lands on her labels or captions, or on her face: placed clear of the plan's other
+   rows in the title's window and of the sampled faces; a face that leaves no room keeps the
+   plain title, and the finished render says so.
+M5 "Just the title", unanswered, an older title: the variant and the recipe equal the control's.
+M6 asked where the planner draws its own title look (an entrance): not asked.
 """
 
 from __future__ import annotations
@@ -50,10 +69,12 @@ from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
 from app.services.choice_questions import CONFLICT_INTRO_LOOK, CONTENT_KEY, tag_event
 from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+from app.services.creator_render_contract import CONTRACT_FIELD
 from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD
 from app.tasks import generative_build as gb
 from app.tasks.content_plan_build import dispatch_item_render_for
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
+from tests.tasks.test_unified_montage_dispatch import harness  # noqa: F401 - pytest fixture
 
 _database_name = make_url(settings.database_url).database or ""
 if not _database_name.endswith("_test"):
@@ -112,6 +133,12 @@ ROUTES = {
         "request": "Make a voiceover video from my clips",
         "media": "analysis-proxy-ios-walk.mp4",
     },
+    "montage": {
+        "edit_format": "montage",
+        "audio_strategy": "licensed_music",
+        "request": "Make a montage from my day",
+        "media": "analysis-proxy-ios-day.mp4",
+    },
 }
 
 
@@ -136,9 +163,9 @@ def _said(words: str) -> tuple[str, dict]:
     return tag_event("user", {}, "user_message", words)
 
 
-async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, **extra):
+async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, brief=None, **extra):
     monkeypatch.setattr(
-        planner, "load_latest_brief", AsyncMock(return_value=CreativeBrief(version=1))
+        planner, "load_latest_brief", AsyncMock(return_value=brief or CreativeBrief(version=1))
     )
     monkeypatch.setattr(type(settings), "creative_brief_for", lambda _s, _i: True)
     monkeypatch.setattr(type(settings), "brief_binding_for", lambda _s, _i: True)
@@ -167,13 +194,15 @@ async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, **e
         )
 
 
-async def _chat(monkeypatch, route, user_id, thread_id, item, title, pick_key, **extra) -> dict:
+async def _chat(
+    monkeypatch, route, user_id, thread_id, item, title, pick_key, brief=None, **extra
+) -> dict:
     """Ask, then tap ``pick_key`` (``fit.PLAIN``, or the index of a look; ``None`` taps
     nothing): the strategy the draft carries after, validated as the draft validates it."""
 
     request = ROUTES[route]["request"]
     args = (monkeypatch, route, user_id, thread_id, item, title)
-    first = await _gate(*args, [_said(request)], **extra)
+    first = await _gate(*args, [_said(request)], brief, **extra)
     question = first.plan.choice_question
     if pick_key is None or question is None or question.get("kind") != CONFLICT_INTRO_LOOK:
         events = [_said(request), _said("just make it")]
@@ -198,7 +227,7 @@ async def _chat(monkeypatch, route, user_id, thread_id, item, title, pick_key, *
                 chosen["label"],
             ),
         ]
-    result = await _gate(*args, events, **extra)
+    result = await _gate(*args, events, brief, **extra)
     assert result.plan.mode == "act", result.plan.response
     strategy = CreativeStrategy.model_validate(result.plan.intents[0].arguments["strategy"])
     return {"asked": question, "strategy": strategy.model_dump(mode="json", exclude_none=True)}
@@ -323,7 +352,13 @@ def _dispatch(route: str, item_id, thread_id, strategy: dict, *, protocol=INTRO_
         return copy.deepcopy(job.assembly_plan), copy.deepcopy(job.all_candidates), job.user_id
 
 
-_PINS = (PHONE_TEXT_STYLE_FIELD, pick.INTRO_SCENE_ASK_FIELD, "creator_brief_binding")
+_PINS = (
+    PHONE_TEXT_STYLE_FIELD,
+    pick.INTRO_SCENE_ASK_FIELD,
+    "creator_brief_binding",
+    CONTRACT_FIELD,
+    "creator_generation_id",
+)
 
 
 # -- the narrated writer -----------------------------------------------------------------------
@@ -440,11 +475,11 @@ def test_her_tapped_look_opens_the_voiceover_video(monkeypatch, title):
 
 def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
     """Her face fills the lower half, so her captions rise to the top where the look sits. Each
-    look line is clear of each caption by the placement's own bound (`_MAX_COVERAGE` either way
-    round, the measure the title placement uses, the captions' drawn ink)."""
+    look line's drawn ink is clear of each caption's by the placement's own bound
+    (`_MAX_COVERAGE` either way round)."""
     from app.pipeline import phone_subtitled_title as title_mod
     from app.pipeline.canvas import PORTRAIT
-    from app.pipeline.phone_title_look import _MAX_COVERAGE
+    from app.pipeline.phone_title_look import _MAX_COVERAGE, _ink_insets
     from app.pipeline.render_geometry import NormalizedBox
     from app.services import phone_text_styling as styling
 
@@ -467,7 +502,9 @@ def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
     captions = [NormalizedBox(*c["box"]) for c in drawn if float(c["start_s"]) < end]
     assert captions and all(c.top < 0.5 for c in captions), "the captions rose above her face"
     for row in rows:
-        line = title_mod._measure_title_box(row, canvas=PORTRAIT)
+        box = title_mod._measure_title_box(row, canvas=PORTRAIT)
+        above, below = _ink_insets(row, PORTRAIT)
+        line = NormalizedBox(box.left, box.top + above, box.right, box.bottom - below)
         for caption in captions:
             assert max(line.coverage_by(caption), caption.coverage_by(line)) <= _MAX_COVERAGE
 
@@ -475,13 +512,13 @@ def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
 # -- N3: every other answer is today's video ---------------------------------------------------
 
 
-def _video(job) -> tuple[dict, dict]:
+def _video(job, variant_id: str = "narrated") -> tuple[dict, dict]:
+    """The variant entry and the pinned recipe, less the dispatch's own generation id."""
     from app.services.device_render import device_status
 
-    return (
-        copy.deepcopy(job.assembly_plan["variants"][0]),
-        device_status(job, "narrated").request.recipe.model_dump(mode="json"),
-    )
+    variant = copy.deepcopy(job.assembly_plan["variants"][0])
+    del variant["render_generation_id"]
+    return variant, device_status(job, variant_id).request.recipe.model_dump(mode="json")
 
 
 @pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
@@ -581,3 +618,156 @@ def test_the_voiceover_video_says_when_her_look_fit_nowhere(monkeypatch, arm):
     else:
         assert (len(rows) >= 2) == (arm == "fits")
         assert UNFIT not in reply
+
+
+# -- the montage writers -----------------------------------------------------------------------
+
+
+def _montage(monkeypatch, harness, plan: dict, candidates: dict, owner, faces=()) -> object:  # noqa: F811
+    """The real unified planner and guided writer over the dispatched pins, ``faces`` (canvas
+    space) sampled on her clips."""
+    from app.pipeline import phone_guided_text_placement as placement
+    from app.pipeline import phone_text_background as background
+    from app.pipeline.render_geometry import NormalizedBox, ProtectedRegion
+    from app.services import phone_text_styling as styling
+
+    job, _snapshot, session, _bindings, _plain = harness()
+    session.get = lambda *_a, **_k: SimpleNamespace(user_id=owner)
+    regions = [ProtectedRegion(0.0, 60.0, NormalizedBox(*box), kind="face") for box in faces]
+    monkeypatch.setattr(
+        placement, "build_phone_face_sampler", lambda *_a, **_k: lambda *_b: (regions, {})
+    )
+    monkeypatch.setattr(background, "sample_background", lambda *_a, **_k: None)
+    monkeypatch.setattr(styling, "select_fonts", lambda *_a, **_k: {})
+    pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
+    job.assembly_plan = {**job.assembly_plan, **pins}
+    title = candidates["creator_strategy"]["opening_title"]
+    job.all_candidates["creator_strategy"] = {
+        **job.all_candidates["creator_strategy"],
+        "opening_title": title,
+    }
+    job.all_candidates["creator_client_protocol"] = INTRO_STYLES_PROTOCOL
+    # Her clip votes portrait, so the app approves the portrait shape (the harness's clips are
+    # landscape, which on their own make a landscape montage).
+    job.all_candidates["creator_render_shape"] = {
+        "output_orientation": "portrait",
+        "landscape_fit": "fill",
+    }
+    gb._run_generative_job(str(job.id))
+    assert job.status == "awaiting_device", job.error_detail
+    return job
+
+
+def _montage_title(job) -> tuple[list[dict], list]:
+    from app.pipeline.title_family import title_family_of
+    from app.services.device_render import device_status
+
+    variant = job.assembly_plan["variants"][0]
+    rows = [row for row in variant["text_elements"] if title_family_of(row["id"])]
+    layers = device_status(job, "guided_story").request.recipe.text_layers
+    return rows, layers
+
+
+def _shown(layers: list, at_s: float) -> list[str]:
+    return [
+        " ".join(run.text for run in layer.runs)
+        for layer in layers
+        if float(layer.start) <= at_s < float(layer.end)
+    ]
+
+
+@pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
+def test_her_tapped_look_opens_the_montage(monkeypatch, harness, title):  # noqa: F811
+    from app.text_fold import fold_text
+
+    user_id, thread_id, item_id, item = _seed("montage")
+    chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, title, pick_key=1))
+    question = chat["asked"]
+    assert question["kind"] == CONFLICT_INTRO_LOOK
+    assert question["version"] == 2 and all(o.get("preview") for o in question["options"])
+    picked = [o for o in question["options"] if o["key"] != fit.PLAIN][1]["key"]
+    plan, candidates, owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
+    assert plan[pick.INTRO_SCENE_ASK_FIELD]["look"] == picked
+
+    job = _montage(monkeypatch, harness, plan, candidates, owner)
+    rows, layers = _montage_title(job)
+    pair = scene_mod.FONT_PAIRS[picked]
+    assert len(rows) >= 2, "the look was drawn, not today's single row"
+    assert [row["id"] for row in rows] == [
+        "guided-title",
+        *(f"guided-title-line-{n}" for n in range(2, len(rows) + 1)),
+    ]
+    assert {row["font_family"] for row in rows} <= {pair.solid.family, pair.accent.family}
+    assert " ".join(row["text"] for row in rows) == title
+    on_screen = " ".join(_shown(layers, max(float(r["start_s"]) for r in rows) + 0.5))
+    assert fold_text(on_screen).count(fold_text(rows[-1]["text"])) == 1, "her words once"
+    assert fold_text(title.split()[0]) in fold_text(on_screen)
+    if LANGUAGE[title] == "tr":
+        assert {row.get("text_language") for row in rows} == {"tr"}
+    receipt = job.assembly_plan["variants"][0][pick.INTRO_LOOK_FIT_FIELD]
+    assert receipt["intro_scene"]["font_pair"] == picked
+
+
+@pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
+def test_every_other_answer_is_today_s_montage(monkeypatch, harness, arm):  # noqa: F811
+    user_id, thread_id, item_id, item = _seed("montage")
+    args = (monkeypatch, "montage", user_id, thread_id, item)
+    if arm == "just_the_title":
+        chat = _run(_chat(*args, EN, pick_key=fit.PLAIN))
+    elif arm == "unanswered":
+        chat = _run(_chat(*args, EN, pick_key=None))
+        assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
+    else:
+        chat = _run(_chat(*args, "my morning routine in five steps", pick_key=0))
+        chat["strategy"]["opening_title"] = EN
+    plan, candidates, owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
+    assert pick.INTRO_SCENE_ASK_FIELD not in plan
+    control_plan, control_candidates, control_owner = _control(monkeypatch, "montage", EN)
+    video = _video(_montage(monkeypatch, harness, plan, candidates, owner), "guided_story")
+    control = _video(
+        _montage(monkeypatch, harness, control_plan, control_candidates, control_owner),
+        "guided_story",
+    )
+    assert [row["id"] for row in control[0]["text_elements"]].count("guided-title") == 1
+    assert video == control
+
+
+def test_a_face_that_fills_her_clips_keeps_the_montage_title_and_says_so(monkeypatch, harness):  # noqa: F811
+    user_id, thread_id, item_id, item = _seed("montage")
+    chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0))
+    plan, candidates, owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
+    job = _montage(monkeypatch, harness, plan, candidates, owner, faces=[(0.01, 0.01, 0.99, 0.99)])
+    rows, _layers = _montage_title(job)
+    assert len(rows) == 1, "today's title is kept"
+    assert UNFIT in _reply(monkeypatch, job)
+
+
+@pytest.mark.parametrize("case", ["title_animation", "her_title_entrance", "landscape_clips"])
+def test_a_montage_title_the_planner_animates_or_a_landscape_montage_is_not_asked(
+    monkeypatch, case
+):
+    from app.kria.brief import BriefRequirement
+    from app.schemas.text_style_intent import _TITLE_ANIMATIONS
+
+    user_id, thread_id, item_id, item = _seed("montage")
+    extra: dict = {}
+    if case == "title_animation":
+        extra["title_animation"] = _TITLE_ANIMATIONS[0]
+    elif case == "her_title_entrance":
+        extra["brief"] = CreativeBrief(
+            version=1,
+            requirements=[
+                BriefRequirement(
+                    id="t1",
+                    kind="text",
+                    scope="title",
+                    literal=EN,
+                    facts={"animation": _TITLE_ANIMATIONS[0]},
+                )
+            ],
+        )
+    else:
+        proxy = item.clip_assignments[0]["upload_contract"]["proxy"]["original"]
+        proxy["width"], proxy["height"] = 1920, 1080
+    chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0, **extra))
+    assert chat["asked"] is None or chat["asked"].get("kind") != CONFLICT_INTRO_LOOK

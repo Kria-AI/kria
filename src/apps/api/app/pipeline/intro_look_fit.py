@@ -44,6 +44,7 @@ _TIMELINE_S = 60.0
 ROUTE_FAMILIES: dict[str, str] = {
     "talking_head": "talking",
     "narrated": "narrated",
+    "unified_montage": "montage",
 }
 # No speaker is known before the render on these: the looks are fitted on no face.
 FACELESS = frozenset({"narrated", "montage"})
@@ -65,15 +66,18 @@ def look_target(
     creator_id: object,
     strategy: Mapping[str, Any],
     brief: Any,
-    clip_paths: Collection[object],
+    media: Mapping[str, Any] | None,
 ) -> LookTarget | None:
     """The route that will draw this draft's opening title on the phone and the words it draws,
     or ``None`` where no intro look is asked: a route without a phone opening title, no title,
-    or a title the route animates, bends or holds on its own (her look would replace that).
-    Talking keeps the predicate it was asked under since KRI-1660; a self-narrated Talking draft
-    (``TALKING_HEAD`` from a narrated format) is not asked."""
+    a title the route animates, bends or holds on its own (her look would replace that), or a
+    montage her clips make landscape. ``media`` is the draft's media snapshot
+    (`brief_binding.snapshot_media`). Talking keeps the predicate it was asked under since
+    KRI-1660; a self-narrated Talking draft (``TALKING_HEAD`` from a narrated format) is not
+    asked."""
     from app.kria.brief_checks import defers_caption_words_to_phone_render  # noqa: PLC0415
 
+    clip_paths = (media or {}).get("clip_paths") or ()
     edit_format = strategy.get("edit_format")
     opening = strategy.get("opening_title")
     if edit_format == "subtitled" and defers_caption_words_to_phone_render(
@@ -91,6 +95,12 @@ def look_target(
     route = route_id.value if route_id is not None else None
     if route not in ROUTE_FAMILIES or route == "talking_head":
         return None
+    if ROUTE_FAMILIES[route] == "montage":
+        from app.services.render_shape import vote_orientation  # noqa: PLC0415
+
+        # Unchosen, a montage takes the shape its clips vote for (`infer_story_output_orientation`).
+        if vote_orientation((media or {}).get("clip_assignments")) == "landscape":
+            return None
     title = _route_title(route, strategy, brief)
     if not title:
         return None
@@ -101,12 +111,23 @@ def _route_title(route: str, strategy: Mapping[str, Any], brief: Any) -> str | N
     """The opening title ``route`` draws plain (no entrance, bend or hold of its own), read from
     the same inputs its planner reads, else ``None``."""
     requirements = brief.live() if brief is not None and hasattr(brief, "live") else []
-    from app.pipeline.phone_narrated_plan import narrated_title_entrance  # noqa: PLC0415
+    if route == "narrated":
+        from app.pipeline.phone_narrated_plan import narrated_title_entrance  # noqa: PLC0415
 
-    title = strategy.get("opening_title")
-    if narrated_title_entrance(strategy, requirements) is not None:
+        title = strategy.get("opening_title")
+        if narrated_title_entrance(strategy, requirements) is not None:
+            return None
+        return title if isinstance(title, str) else None
+    from app.kria.brief_route import fold_text  # noqa: PLC0415
+    from app.pipeline.unified_montage import brief_view, montage_title  # noqa: PLC0415
+
+    view = brief_view(brief)
+    if view.title_animation or view.text_animation:
         return None
-    return title if isinstance(title, str) else None
+    title = montage_title(strategy, brief)
+    if title is None or view.curved_title or fold_text(title) in view.curved_texts:
+        return None
+    return title
 
 
 @dataclass(frozen=True)
