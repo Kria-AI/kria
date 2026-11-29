@@ -3,7 +3,7 @@ import XCTest
 /// The composer's + is the one way to add media (KRI-1272). The footage stage no longer carries an "Add more" row, so
 /// each state of the tray must land on the place its row names, or say why it cannot.
 @MainActor final class AddMediaTrayUITests: XCTestCase {
-    func testClipsOnTheStageHaveNoAddMoreRowAndPlusReachesTheCamera() {
+    func testMontageWithClipsOffersUploadButNoCameraInTray() {
         let app = launch(format: "format-montage")
         XCTAssertTrue(app.descendants(matching: .any)["footage-ready-count"].waitForExistence(timeout: 10), "a clip is attached")
         XCTAssertTrue(app.staticTexts["footage-add-more-hint"].exists, "the stage points to the + instead of repeating it")
@@ -13,20 +13,16 @@ import XCTest
         capture(app, "Stage with a clip, no Add more row")
 
         app.buttons["chat-attach"].tap()
-        XCTAssertTrue(app.buttons["attach-record"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["attach-record"].isEnabled)
+        XCTAssertTrue(app.buttons["attach-upload"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["attach-record"].exists)
         XCTAssertTrue(app.buttons["attach-upload"].isEnabled)
         XCTAssertFalse(app.staticTexts["attach-tray-full"].exists, "there is still room")
         capture(app, "Tray with room")
 
-        app.buttons["attach-record"].tap()
-        XCTAssertTrue(app.buttons["teleprompter-close"].waitForExistence(timeout: 20), "Record opens the camera")
-        app.buttons["teleprompter-close"].tap()
-        assertBackInTheChat(app, "closing the camera from the tray lands in the chat, not on the clip list")
     }
 
     func testClosingTheCameraFromTheAddMediaStepStaysOnAddMedia() {
-        let app = launch(format: "format-montage", media: false)
+        let app = launch(format: "format-talking_to_camera", media: false)
         let record = app.buttons["record-footage"]
         XCTAssertTrue(record.waitForExistence(timeout: 10), "the stage offers Record before any clip is attached")
         record.tap()
@@ -34,7 +30,7 @@ import XCTest
         app.buttons["teleprompter-close"].tap()
         XCTAssertTrue(app.buttons["attachment-close"].waitForExistence(timeout: 10), "opened from the stage, the camera returns to Add media")
         XCTAssertTrue(app.buttons["source-record"].exists)
-        capture(app, "After closing the camera from the Add media step")
+        capture(app, "07-talk-to-camera-footage-record")
 
         app.buttons["source-record"].tap()
         XCTAssertTrue(app.buttons["teleprompter-close"].waitForExistence(timeout: 20))
@@ -175,7 +171,7 @@ import XCTest
         app.buttons["chat-attach"].tap()
         XCTAssertTrue(app.buttons["attach-upload"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5), "the tray replaces the keyboard")
-        XCTAssertTrue(app.buttons["attach-record"].isHittable)
+        XCTAssertTrue(app.buttons["attach-upload"].isHittable)
         capture(app, "Tray after the keyboard closed")
     }
 
@@ -193,7 +189,7 @@ import XCTest
         XCTAssertTrue(reason.waitForExistence(timeout: 5))
         XCTAssertTrue(reason.label.contains("replying"), "the reason matches the cause: \(reason.label)")
         XCTAssertFalse(reason.label.contains("format"))
-        XCTAssertFalse(app.buttons["attach-record"].isEnabled)
+        XCTAssertFalse(app.buttons["attach-record"].exists)
         XCTAssertFalse(app.buttons["attach-upload"].isEnabled)
         capture(app, "Tray while Kria is replying")
     }

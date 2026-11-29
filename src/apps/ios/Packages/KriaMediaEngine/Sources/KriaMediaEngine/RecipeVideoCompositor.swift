@@ -26,6 +26,8 @@ struct RecipeVideoLayer: @unchecked Sendable {
     var overlayPreserveAlpha: Bool? = nil
     var overlayCenter: CGPoint = .zero
     var panelViewport: CGRect? = nil
+    /// A postcard card wraps the panel source with a white border and rotates the whole card in canvas space.
+    var postcard: PostcardPlacement? = nil
     var visualPlacement: VisualMediaPlacement? = nil
     /// Clockwise degrees a PLACED card (a clip with a `visualPlacement`) is turned about its centre: the clip's
     /// `transform.rotationDegrees`, which the placement path otherwise ignores. See `TimelineClip.placementTiltDegrees`.
@@ -788,9 +790,19 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             frame = positioned.composited(over: frame).cropped(to: canvas)
         }
         if let viewport = layer.panelViewport {
-            return frame.cropped(to: canvas)
+            let panel = frame.cropped(to: canvas)
                 .transformed(by: CGAffineTransform(translationX: viewport.minX, y: viewport.minY))
-                .cropped(to: viewport).composited(over: background).cropped(to: instruction.canvas)
+                .cropped(to: viewport)
+            if let postcard = layer.postcard {
+                let card = CIImage(color: .white).cropped(to: postcard.cardRect)
+                let angle = postcard.rotationDegrees * .pi / 180
+                let rotated = panel.composited(over: card).cropped(to: postcard.cardRect)
+                    .transformed(by: CGAffineTransform(translationX: -postcard.cardRect.midX, y: -postcard.cardRect.midY))
+                    .transformed(by: CGAffineTransform(rotationAngle: angle))
+                    .transformed(by: CGAffineTransform(translationX: postcard.cardRect.midX, y: postcard.cardRect.midY))
+                return rotated.cropped(to: instruction.canvas).composited(over: background).cropped(to: instruction.canvas)
+            }
+            return panel.composited(over: background).cropped(to: instruction.canvas)
         }
         return frame
     }

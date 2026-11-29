@@ -33,7 +33,7 @@ final class SongRangeUITests: XCTestCase {
         let addSong = app.buttons["attach-song"]
         XCTAssertTrue(addSong.waitForExistence(timeout: 5), "the tray offers Add song where the server advertises it")
         addSong.tap()
-        XCTAssertTrue(app.staticTexts["Add your song"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 5))
     }
 
     private func wheel(_ app: XCUIApplication, _ id: String) -> XCUIElement {

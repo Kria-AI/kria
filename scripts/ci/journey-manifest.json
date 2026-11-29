@@ -9,6 +9,10 @@
         "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
         "KriaUITests/NativeEditorInspectorUITests/testReorderToolbarFitsAllFiveToolsInNarrowEditor",
+        "KriaUITests/NativeEditorInspectorUITests/testStandalonePhotoHoldDragSaveAndReopen",
+        "KriaTests/NativeSplitGapTests/testStandalonePhotoHoldExtendsFromEitherEdgeWithoutChangingItsSource",
+        "KriaTests/NativeEditorSessionTests/testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo",
+        "KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo",
         "KriaTests/RenderedOriginalClockTests/testMixedMontagePhotoQuickCutReordersReopensAndExportsSixFrames"
       ],
       "paths": [
@@ -31,6 +35,13 @@
         "src/apps/ios/Kria/Features/NativeEditorView.swift",
         "src/apps/ios/Kria/Features/NativeEditorMediaViews.swift",
         "src/apps/ios/Kria/Features/NativeEditorSession.swift",
+        "src/apps/ios/Kria/Features/NativeEditorUITestFixtures.swift",
+        "src/apps/ios/Tests/KriaTests/NativeEditorSessionTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeSplitGapTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/EditorLimits.generated.swift",
+        "src/apps/api/app/services/editor_limits.py",
+        "src/apps/api/scripts/generate_native_text_contract.py",
+        "src/apps/api/app/schemas/edit_proposal.py",
         "src/apps/ios/Kria/Resources/Localizable.xcstrings",
         "src/apps/ios/Tests/KriaTests/NativeSplitScreenRowsTests.swift",
         "src/apps/ios/Tests/KriaUITests/NativeEditorInspectorUITests.swift",
@@ -3778,6 +3789,36 @@
         "scripts/verify-split-screen-request-output.py",
         "src/apps/api/tests/scripts/test_split_screen_request_output.py",
         "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/Fixtures/split-screen-request-output.json"
+      ]
+    },
+    {
+      "id": "creative-montage-layouts",
+      "needs_native": true,
+      "api_tests": "tests/services/test_montage_layout_suggestions.py tests/kria/test_creative_montage_layouts.py",
+      "xctests": [
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateBuildsDetachedThreePanelSectionWithoutChangingTimelineLength",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateKeepsAStillSourceAtItsOriginalSourcePosition",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateRejectsStaleOrComplexAnchorInsteadOfChangingTheTimeline",
+        "KriaTests/NativeMontageLayoutProposalTests/testProposalDecoderRejectsUnknownFieldsAndSectionWireRejectsInvalidCreativeShape",
+        "KriaTests/NativeMontageLayoutProposalTests/testContactSheetRevealKeepsTheAnchorPanelAcrossItsFinalThird",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail",
+        "KriaTests/NativeMontageLayoutProposalTests/testBothCreativeBoundariesPreserveOutsideClockAndPanelChoices",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeStartRefusesToBorrowAnUnrelatedPrecedingClip",
+        "KriaTests/NativeMontagePanelEditingTests/testCreativePanelsKeepPeersAndOutsideTimelineThroughCropReplaceTrimAndUndo",
+        "KriaTests/NativeMontagePanelEditingTests/testStartAndEndHaveIndependentUndoAndRedoEntries"
+      ],
+      "paths": [
+        "src/apps/api/app/services/montage_layout_suggestions.py",
+        "src/apps/api/tests/services/test_montage_layout_suggestions.py",
+        "src/apps/api/tests/kria/test_creative_montage_layouts.py",
+        "src/apps/ios/Kria/Core/NativeMontageLayoutProposal.swift",
+        "src/apps/ios/Kria/Features/NativeMontageLayoutPreview.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPanel.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPreviewOverlay.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontageLayoutProposalTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontagePanelEditingTests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontagePreviewPlaybackUITests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontageLayoutUITests.swift"
       ]
     },
     {

@@ -52,8 +52,6 @@
     "tests/pipeline/test_guided_story_ffmpeg.py::test_real_ffmpeg_mixed_story_has_text_audio_and_exact_receipt[True-portrait-True-6]": 12.8,
     "tests/pipeline/test_intro_styles.py::test_every_look_is_clear_of_her_saved_face_and_the_captions_on_screen[tall]": 12.8,
     "tests/pipeline/test_overlay_verify.py::test_fixtures_render_unclipped[kri885_886_unbreakable_and_off_centre.json]": 15.3,
-    "tests/pipeline/test_phone_text_fit_never_fails.py::test_caption_placement_does_not_starve_the_rows_styled_after_it[40]": 54.8,
-    "tests/pipeline/test_phone_text_fit_never_fails.py::test_caption_placement_does_not_starve_the_rows_styled_after_it[8]": 20.4,
     "tests/pipeline/test_song_alignment.py::test_chatter_of_common_words_stays_weak_evidence": 22.3,
     "tests/pipeline/test_text_behind_subject_render.py::test_behind_subject_45s_window_not_clamped_at_long_running_ceiling": 20.7,
     "tests/pipeline/test_text_overlay.py::TestFontCycleEffect::test_font_cycle_frame_cap_fills_gap": 12.1,

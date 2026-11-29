@@ -24,11 +24,11 @@ enum SlideMediaCopy {
 
 struct AttachmentHeading: View {
     let title: String
-    let subtitle: String
+    let subtitle: String?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).kriaType(.title).foregroundStyle(KriaColor.ink).accessibilityAddTraits(.isHeader)
-            Text(subtitle).kriaType(.body).foregroundStyle(KriaColor.mutedInk)
+            if let subtitle { Text(subtitle).kriaType(.body).foregroundStyle(KriaColor.mutedInk) }
         }
     }
 }

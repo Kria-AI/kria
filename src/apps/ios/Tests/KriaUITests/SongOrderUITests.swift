@@ -333,13 +333,13 @@ final class SongOrderUITests: XCTestCase {
         let attach = on.buttons["chat-attach"]
         XCTAssertTrue(attach.waitForExistence(timeout: 10))
         attach.tap()
-        XCTAssertTrue(on.buttons["attach-record"].waitForExistence(timeout: 5), "the composer + opens the tray")
+        XCTAssertTrue(on.buttons["attach-upload"].waitForExistence(timeout: 5), "the composer + opens the tray")
         let addSong = on.buttons["attach-song"]
         XCTAssertTrue(addSong.exists, "the tray offers Add song where the server advertises it")
         addSong.tap()
         XCTAssertTrue(on.staticTexts["Add your song"].waitForExistence(timeout: 5))
         XCTAssertTrue(on.staticTexts["song-rights-note"].exists)
-        XCTAssertTrue(on.staticTexts["Only use songs you have the rights to."].exists)
+        XCTAssertTrue(on.staticTexts["Only use songs you have the rights to. Kria uploads the full file to analyze and render it with your video."].exists)
         XCTAssertTrue(on.buttons["song-skip"].exists, "a song is optional")
         // A song is an audio file: the Upload tile says Files, and with no saved library it goes straight to the Files
         // picker, never to a list that offers Photos.
@@ -355,7 +355,7 @@ final class SongOrderUITests: XCTestCase {
 
         let off = launch(songOrder: nil, media: false)
         off.buttons["chat-attach"].tap()
-        XCTAssertTrue(off.buttons["attach-record"].waitForExistence(timeout: 5))
+        XCTAssertTrue(off.buttons["attach-upload"].waitForExistence(timeout: 5))
         XCTAssertFalse(off.buttons["attach-song"].exists, "without media.song the tray has no Add song row")
         off.buttons["chat-attach"].tap()
         // Footage stage Upload opens Add media; close the "Upload from" list over it, then step on from footage.

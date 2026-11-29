@@ -6,6 +6,8 @@ public enum EditorLimits {
     public static let outputFPS = 30
     /// Shortest an editor clip window may be.
     public static let minClipSeconds: Double = 0.1
+    /// Maximum authored timeline length accepted by Save.
+    public static let maxTimelineSeconds: Double = 240
     /// Source seconds per output second a clip may play at.
     public static let playbackRate: ClosedRange<Double> = 0.25...4.0
 }

@@ -411,12 +411,14 @@ class GeminiClient(ModelClient):
         tokens_cached = int(getattr(usage, "cached_content_token_count", 0) or 0) if usage else 0
         tokens_tool = int(getattr(usage, "tool_use_prompt_token_count", 0) or 0) if usage else 0
 
+        reported_model = _text_metadata(getattr(response, "model_version", None))
         return ModelInvocation(
             raw_text=raw_text,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
             raw_response=response,
-            model_used=_text_metadata(getattr(response, "model_version", None)) or model,
+            model_used=reported_model or model,
+            model_version_reported=reported_model is not None,
             provider_request_id=_provider_request_id(response),
             tokens_thoughts=tokens_thoughts,
             tokens_cached=tokens_cached,
