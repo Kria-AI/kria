@@ -23,20 +23,23 @@ final class BackgroundLaneUITests: XCTestCase {
         app.buttons["native-editor-timeline-\(windowKind)-\(id)"]
     }
 
-    private func seconds(_ app: XCUIApplication, _ edge: String) -> Double {
-        let element = app.staticTexts["native-editor-selected-\(windowKind)-\(edge)"]
-        XCTAssertTrue(element.waitForExistence(timeout: 5), "the inspector shows the window's \(edge)")
-        return Double(element.value as? String ?? "") ?? -1
+    /// The bar's span at full precision: the value the timeline bar carries under `-ui-testing-editor`
+    /// ("0:02.5 to 0:05.0, selected;start=2.500;end=5.000"), since the spoken timing rounds to a tenth of a second.
+    private func seconds(_ bar: XCUIElement, _ edge: String) -> Double {
+        let value = bar.value as? String ?? ""
+        return value.components(separatedBy: "\(edge)=").dropFirst().first
+            .flatMap { Double($0.prefix { "0123456789.-".contains($0) }) } ?? -1
     }
 
-    /// Opens the inspector of a window by tapping its block, reads its times, and closes it again.
+    /// Opens the panel of a window by tapping its block, closes it again, and reads the block's times.
     private func readTimes(_ app: XCUIApplication, _ id: String) -> (start: Double, end: Double) {
         let target = block(app, id)
         XCTAssertTrue(target.waitForExistence(timeout: 10), "the BACKGROUND lane has a block for \(id)")
         target.tap()
-        let times = (seconds(app, "start"), seconds(app, "end"))
-        app.buttons["native-editor-inspector-done"].tap()
-        return times
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-bar-panel"].firstMatch.waitForExistence(timeout: 5), "the bar opens its panel")
+        // The panel covers the timeline: close it (the bar stays selected), then read the bar.
+        app.buttons["native-editor-bar-done"].tap()
+        return (seconds(target, "start"), seconds(target, "end"))
     }
 
     private func openBackgroundTool(_ app: XCUIApplication) {
@@ -108,7 +111,7 @@ final class BackgroundLaneUITests: XCTestCase {
         XCTAssertEqual(times.start, 0, accuracy: 0.001)
         XCTAssertEqual(times.end, 2, accuracy: 0.001)
 
-        // Its inspector offers Crop, Replace and Remove.
+        // Its panel offers Crop, Replace and Remove.
         added.tap()
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-selected-background-crop"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-selected-background-replace"].exists)

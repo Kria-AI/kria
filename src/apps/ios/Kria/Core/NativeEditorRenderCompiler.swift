@@ -1188,7 +1188,9 @@ enum NativeEditorRenderError: Error, Equatable {
             }
             return SplitScreenSection(id: section.id, start: start, end: start + section.durationS,
                                       panelWeights: section.panelWeights, gutter: section.gutter, backgroundColor: section.backgroundColor,
-                                      collapseEmptyPanels: section.collapseEmptyPanels, blanks: blanks)
+                                      collapseEmptyPanels: section.collapseEmptyPanels, blanks: blanks,
+                                      presentation: section.presentation, revealPanel: section.revealPanel,
+                                      panelOffsets: section.panelOffsets)
         }
         // KRI-589: drawings follow the timeline the cuts left them (the projected window), then take the
         // same clamp the server's `compile_drawing_layers` applies; both are pinned by compile_v1.json.

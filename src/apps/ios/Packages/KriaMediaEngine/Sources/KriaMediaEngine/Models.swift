@@ -263,6 +263,7 @@ public struct EditRecipe: Codable, Equatable, Sendable {
         if splitScreenSections.contains(where: \.collapseEmptyPanels) { result.insert(.splitCollapse) }
         // Protocol 51: a build without blanks would leave the panel showing the section background.
         if splitScreenSections.contains(where: { !$0.blanks.isEmpty }) { result.insert(.splitBlankPanel) }
+        if splitScreenSections.contains(where: { $0.presentation != nil }) { result.insert(.montageLayouts) }
         let clips = tracks.flatMap(\.clips)
         if !clips.isEmpty { result.formUnion([.basicComposition, .local1080Export]) }
         if !textLayers.isEmpty { result.insert(.positionedText) }
@@ -629,7 +630,7 @@ public enum MediaCapability: String, Codable, Hashable, Sendable, CaseIterable {
          captions, customEffects, mediaCards, carouselEffects, motionPresets, narrationAudio,
          soundEffects, audioDucking, slidePosts, semanticCamera, musicBed, processedAudio, stillImages, visualVideos, sourceCrop, freehandDrawing, textBend, textDesigns, singleWordText, freezeFrame,
          behindSubject, speakerBackground, clipTilt, clipBackdropMedia,
-         speakerBackgroundWindows, speakerBackgroundColor, scriptFonts, speakerFrameWindows, backgroundFocus, splitScreen, splitCollapse, splitBlankPanel,
+         speakerBackgroundWindows, speakerBackgroundColor, scriptFonts, speakerFrameWindows, backgroundFocus, splitScreen, splitCollapse, splitBlankPanel, montageLayouts,
          colorMoments, speechDuck, clipDim, speakerSections
 }
 

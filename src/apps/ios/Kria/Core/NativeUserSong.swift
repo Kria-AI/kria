@@ -8,13 +8,6 @@ struct NativeUserSong: Equatable, Sendable {
     enum Mode: String, Sendable {
         case background
         case lipsync
-
-        var label: String {
-            switch self {
-            case .background: String(localized: "Background", comment: "Song mode: song plays as background music")
-            case .lipsync: String(localized: "Lip-sync · master audio")
-            }
-        }
     }
 
     let title: String?
@@ -325,42 +318,25 @@ struct NativeEditorSongBed: Equatable, Sendable {
     }
 }
 
-/// What the Sounds tab shows for a project with the creator's own song. The
+/// What the Sounds tab shows for a project with the creator's own song: its name. The
 /// row is display-only; volume, start and remove edits live on the editor
 /// document (`EditorUserSongState`) and are gated by `user_song.*` capabilities (KRI-428).
 struct NativeEditorYourSong: Equatable, Sendable {
     let title: String
-    let window: String
-    let mode: String?
 
     static let fallbackTitle = String(localized: "Your song")
-    static let helperCopy = String(localized: "This is the song you added. Camera audio is muted so it plays alone, until you turn up Original audio.")
     static let songEndsEarlyCopy = String(localized: "Song ends before the video does.")
     static let songStoppedCopy = String(localized: "Song stops where you set it, before the video ends.")
-    static let underVoiceHelperCopy = String(localized: "Plays quietly under your voice.")
     static let lipSyncLockCopy = String(localized: "Lip-sync keeps the song where you filmed it.")
     static let lipSyncTrimHintCopy = String(localized: "Trimming cuts your video to match.")
     static let removedUnderVoiceHelperCopy = String(localized: "Song removed. Your voice plays on its own.")
     static let removedHelperCopy = String(localized: "Song removed. Your camera audio plays instead.")
 
-    var accessibilitySummary: String {
-        [title, window, mode].compactMap { $0 }.joined(separator: ", ")
-    }
-
-    /// `userSong` wins; without it (an older server) the recipe's own clip
-    /// supplies the window, and the mode is simply not claimed.
+    /// `userSong` wins; without it (an older server) the recipe's own clip still connects the tab.
     static func make(userSong: NativeUserSong?, bed: NativeEditorSongBed?) -> NativeEditorYourSong? {
-        if let userSong {
-            return NativeEditorYourSong(
-                title: userSong.title ?? fallbackTitle,
-                window: windowLabel(start: userSong.windowStartS, end: userSong.windowEndS),
-                mode: userSong.mode.label)
-        }
+        if let userSong { return NativeEditorYourSong(title: userSong.title ?? fallbackTitle) }
         guard let bed, bed.sourceDuration.isFinite else { return nil }
-        return NativeEditorYourSong(
-            title: fallbackTitle,
-            window: windowLabel(start: bed.sourceStart, end: bed.sourceStart + bed.sourceDuration),
-            mode: nil)
+        return NativeEditorYourSong(title: fallbackTitle)
     }
 
     static func windowLabel(start: TimeInterval, end: TimeInterval) -> String {

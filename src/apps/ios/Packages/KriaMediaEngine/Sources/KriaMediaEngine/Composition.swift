@@ -321,6 +321,7 @@ public struct PreviewComposition: @unchecked Sendable {
                             overlayCenter: CGPoint(x: clipCanvas.width / 2 + clip.transform.positionX, y: clipCanvas.height / 2 - clip.transform.positionY),
                             visualPlacement: clip.visualPlacement, visualOrder: overlayOrders[clip.id] ?? clip.visualPlacement?.order ?? (recipeTrack.kind == .overlay ? 2000 : 0))
                         layer.panelViewport = placement.viewport
+                        layer.postcard = placement.postcard
                         layer.sourceCrop = clip.sourceCrop
                         layer.placementTilt = clip.placementTiltDegrees
                         layer.backdrop = clip.backdrop
@@ -356,6 +357,7 @@ public struct PreviewComposition: @unchecked Sendable {
                             overlayCenter: CGPoint(x: clipCanvas.width / 2 + clip.transform.positionX, y: clipCanvas.height / 2 - clip.transform.positionY),
                             visualPlacement: clip.visualPlacement, visualOrder: overlayOrders[clip.id] ?? clip.visualPlacement?.order ?? (recipeTrack.kind == .overlay ? 2000 : 0))
                         layer.panelViewport = placement.viewport
+                        layer.postcard = placement.postcard
                         layer.sourceCrop = clip.sourceCrop
                         layer.placementTilt = clip.placementTiltDegrees
                         if clip.stillLayout == nil { layer.backdrop = clip.backdrop }
@@ -380,7 +382,7 @@ public struct PreviewComposition: @unchecked Sendable {
             }
         }
         for section in recipe.splitScreenSections {
-            let hex = UInt32(section.backgroundColor.dropFirst(), radix: 16)!
+            let hex = UInt32(section.renderedBackgroundColor.dropFirst(), radix: 16)!
             let color = CIColor(red: Double((hex >> 16) & 255) / 255,
                 green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
             layers.append(RecipeVideoLayer(trackID: nil,

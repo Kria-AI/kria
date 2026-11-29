@@ -65,6 +65,59 @@ import KriaMediaEngine
         add(attachment)
     }
 
+    func testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo() async throws {
+        let fixture = try await makeFixture(video: true, duration: 1.9)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        fixture.session.setResolvedSourcesForTesting(fixture.sources)
+        fixture.session.setClipTiming(clipID: "first", durationS: 0.2)
+        let photo = try XCTUnwrap(fixture.session.timelineClips.first)
+        XCTAssertTrue(fixture.session.beginTrim(clipID: photo.id, edge: .trailing))
+        fixture.session.updateTrim(by: 1)
+        fixture.session.endTrim()
+        let snapshot = DraftSnapshot(draftID: "extended-hold", itemID: "fixture", variantKey: "guided_story",
+            draftRevision: 1, snapshotHash: "", etag: "", baseJobID: nil, baseGenerationID: nil,
+            snapshot: fixture.session.document.encodeSnapshot(), canUndo: false, createdAt: .now)
+        let reopened = NativeEditorSession(draft: snapshot.editorDraft(projectID: UUID()))
+        let saved = Fixture(directory: fixture.directory, session: reopened, sources: fixture.sources)
+        XCTAssertEqual(try XCTUnwrap(reopened.document.clips[0].durationS), 1.2, accuracy: 1e-9)
+        XCTAssertEqual(reopened.document.clips[0].inS, 0)
+        XCTAssertEqual(try XCTUnwrap(reopened.document.clips[1].durationS), 1.9, accuracy: 1e-9)
+        let program = try compile(saved)
+        XCTAssertEqual(TimelineMath.totalDuration(of: program.recipe), 3.1, accuracy: 1e-9)
+
+        let output = fixture.directory.appendingPathComponent("extended-hold.mp4")
+        _ = try await AVFoundationLocalExporter(
+            stateStore: FileExportStateStore(directory: fixture.directory.appendingPathComponent("export-state")), branding: .none
+        ).export(recipe: program.recipe, assetURLs: program.assetURLs, outputURL: output)
+        let asset = AVURLAsset(url: output)
+        let duration = try await asset.load(.duration).seconds
+        XCTAssertEqual(duration, 3.1, accuracy: 1e-3)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        generator.maximumSize = CGSize(width: 32, height: 32)
+        // Read each still frame, particularly those past its original six-frame hold,
+        // then the first video frame. No blank or repeated boundary frame is accepted.
+        for frame in 0...36 {
+            let result = try await generator.image(at: CMTime(value: Int64(frame), timescale: 30))
+            let color = try pixel(result.image)
+            if frame == 36 { XCTAssertGreaterThan(Int(color[2]), Int(color[0]) + 100, "video starts on frame 36") }
+            else { XCTAssertGreaterThan(Int(color[0]), Int(color[2]) + 100, "photo frame \(frame)") }
+        }
+        let preview = try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs)
+        let previewGenerator = AVAssetImageGenerator(asset: preview.preview.playerItem.asset)
+        previewGenerator.videoComposition = preview.preview.playerItem.videoComposition
+        previewGenerator.requestedTimeToleranceBefore = .zero
+        previewGenerator.requestedTimeToleranceAfter = .zero
+        let still = try await previewGenerator.image(at: CMTime(value: 35, timescale: 30))
+        let color = try pixel(still.image)
+        XCTAssertGreaterThan(Int(color[0]), Int(color[2]) + 100)
+        let attachment = XCTAttachment(contentsOfFile: output)
+        attachment.name = "mixed-montage-extended-photo-hold.mp4"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func pixel(_ image: CGImage) throws -> [UInt8] {
         var rgba = [UInt8](repeating: 0, count: 4)
         try rgba.withUnsafeMutableBytes { bytes in

@@ -831,6 +831,13 @@ struct NativeEditorView: View {
             NativeDrawingPanel(session: session, id: id, onDrawMore: { enterDrawMode(appendingTo: id) }, onDone: { changePanel(to: nil) }).id(id)
         case .split:
             NativeSplitPanel(session: session, addRequest: $splitAddRequest) { changePanel(to: nil) }
+        case .music:
+            NativeMusicPanel(session: session) { changePanel(to: nil) }
+        case .carousel:
+            NativeCarouselPanel(session: session) { changePanel(to: nil) }
+        case .backgroundBar(let id):
+            // The panel covers the timeline, so Done keeps the bar selected: its trim handles are what the creator closes the panel for.
+            NativeBackgroundBarPanel(session: session, barID: id) { changePanel(to: nil) }.id(id)
         case nil:
             EmptyView()
         }
@@ -855,7 +862,7 @@ struct NativeEditorView: View {
             // An empty draft returns nil and the pending-text observer closes the panel.
             if let selection = session.finishTextCreation() { textCreated(selection) }
         case .text: textEditingDone()
-        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles: changePanel(to: nil)
+        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar: changePanel(to: nil)
         case .speaker:
             if session.selection?.kind == .speaker { session.select(nil, seekToStart: false) }
             changePanel(to: nil)
@@ -999,6 +1006,10 @@ struct NativeEditorView: View {
         guard let selection = session.selection else {
             if case .text = panel { changePanel(to: nil) }
             if panel == .speaker { changePanel(to: nil) }
+            switch panel {
+            case .music, .carousel, .backgroundBar: changePanel(to: nil)
+            default: break
+            }
             selectedTextForActions = nil
             selectedSoundEffectForActions = nil
             return
@@ -1048,6 +1059,18 @@ struct NativeEditorView: View {
             return
         }
         selectedTextForActions = nil
+        if selection.kind == .music {
+            changePanel(to: .music)
+            return
+        }
+        if selection.kind == .carousel {
+            changePanel(to: .carousel)
+            return
+        }
+        if selection.kind == .speakerBackgroundWindow {
+            changePanel(to: .backgroundBar(selection.id))
+            return
+        }
         // The Split panel selects clips itself (this clip, a panel's member); that must not close it.
         if panel == .split, selection.kind == .clip { return }
         changePanel(to: nil)
@@ -1489,6 +1512,7 @@ private struct NativeSoundsControls: View {
     private var volume: Binding<Double> {
         Binding(get: { session.draft.music?.volume ?? 0 }, set: { session.setMusicVolume($0) })
     }
+    private var musicPercent: Int { Int((volume.wrappedValue * 100).rounded()) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let song = session.yourSong {
@@ -1520,20 +1544,16 @@ private struct NativeSoundsControls: View {
                 HStack(spacing: 12) {
                     Image(systemName: "music.note").frame(width: 44, height: 44)
                         .background(KriaColor.sage, in: RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(session.draft.music?.title ?? String(localized: "Music")).font(KriaFont.body(15).weight(.semibold))
-                        Text("Music track").font(KriaFont.body(12)).foregroundStyle(KriaColor.zinc)
-                    }
+                        .accessibilityHidden(true)
+                    Text(session.draft.music?.title ?? String(localized: "Music")).font(KriaFont.body(15).weight(.semibold))
                     Spacer(minLength: 0)
                 }
-                HStack(spacing: 12) {
-                    Text("Volume")
-                    NativeEditorSlider(session: session, value: volume, in: 0...1) { Text("Music volume") }
-                    Text("\(Int(volume.wrappedValue * 100))%")
-                        .font(.system(.caption, design: .monospaced)).frame(width: 42, alignment: .trailing)
-                }
                 .frame(minHeight: 44)
-                .accessibilityIdentifier("native-editor-music-volume")
+                NativeLabeledSlider(
+                    session: session, title: String(localized: "Music"), accessibilityName: String(localized: "Music volume"),
+                    value: volume, in: 0...1, step: 0.01, valueText: "\(musicPercent)%", accessibilityValue: "\(musicPercent)%",
+                    identifier: "native-editor-music-volume"
+                )
                 .disabled(!session.canEditMix)
             }
             if session.hasOriginalAudioControl {

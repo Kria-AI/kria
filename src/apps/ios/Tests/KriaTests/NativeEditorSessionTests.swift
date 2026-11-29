@@ -500,7 +500,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let video = try XCTUnwrap(displayed.tracks.first { $0.kind == .video })
         XCTAssertFalse(video.clips.isEmpty)
         XCTAssertTrue(video.clips.allSatisfy { $0.volume == 0 }, "camera audio must never play over the song")
-        XCTAssertEqual(older.yourSong, NativeEditorYourSong(title: "Your song", window: "Plays 0:01 – 0:03", mode: nil))
+        XCTAssertEqual(older.yourSong, NativeEditorYourSong(title: "Your song"))
         // Preparing again is memoized: the recipe is not fetched twice for one generation.
         await older.prepareFixtureSourcePreview(url: sourceURL)
         XCTAssertEqual(fake.deviceRenderCallCount, 1)
@@ -510,8 +510,7 @@ final class NativeEditorSessionTests: XCTestCase {
             "duration_s": .number(214), "window_start_s": .number(108), "window_end_s": .number(123)])
         let (current, _) = await session(variant: authoritative)
         await current.prepareFixtureSourcePreview(url: sourceURL)
-        XCTAssertEqual(current.yourSong, NativeEditorYourSong(title: "Midnight Drive", window: "Plays 1:48 – 1:50",
-                                                              mode: "Lip-sync · master audio"))
+        XCTAssertEqual(current.yourSong, NativeEditorYourSong(title: "Midnight Drive"))
     }
 
     /// KRI-428: volume, start and remove edit the song in the document (undoable, dirty, committed as `user_song`),
@@ -537,7 +536,7 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.document.userSong, EditorUserSongState(volume: 0.4))
         session.setUserSongStart(1.5)
         XCTAssertEqual(session.document.userSong, EditorUserSongState(volume: 0.4, windowStartS: 1.5))
-        XCTAssertEqual(session.yourSong?.window, "Plays 0:02 – 0:04", "the row shows the edited window")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 0:02 – 0:04", "the Trim bar shows the edited window")
         await session.prepareFixtureSourcePreview(url: sourceURL)
         let edited = try XCTUnwrap(song(session))
         XCTAssertEqual(edited.volume, 0.4, accuracy: 0.001, "preview plays the volume the server will write")
@@ -928,7 +927,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let controls = try XCTUnwrap(session.yourSongControls)
         XCTAssertEqual(controls.windowLengthS, 1, accuracy: 0.001, "the window shrinks to the song that is left")
         XCTAssertTrue(controls.songEndsBeforeVideo)
-        XCTAssertEqual(session.yourSong?.window, "Plays 3:33 – 3:34", "the label ends where the song ends, not where the video would")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 3:33 – 3:34", "the label ends where the song ends, not where the video would")
         fake.commitResponse = okResponse("generation-2")
         await session.save()
         XCTAssertEqual(try XCTUnwrap(fake.lastRequest?.userSong?.windowStartS), 213, accuracy: 0.001)
@@ -938,7 +937,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let roomy = try XCTUnwrap(session.yourSongControls)
         XCTAssertEqual(roomy.windowLengthS, 14.347, accuracy: 0.001)
         XCTAssertFalse(roomy.songEndsBeforeVideo)
-        XCTAssertEqual(session.yourSong?.window, "Plays 1:40 – 1:54")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 1:40 – 1:54")
     }
 
     /// The song follows the video as it changes, with no Save: the label's end tracks the video, and a pending
@@ -953,7 +952,7 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.duration, 3.5, accuracy: 0.001)
         XCTAssertEqual(session.yourSongControls?.windowLengthS ?? 0, 3.5, accuracy: 0.001, "extending the video extends the window")
         XCTAssertEqual(session.yourSongControls?.startS ?? 0, 50, accuracy: 0.001, "and never moves the start")
-        XCTAssertEqual(session.yourSong?.window, "Plays 0:50 – 0:54")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 0:50 – 0:54")
         fake.commitResponse = okResponse("generation-2")
         await session.save()
         XCTAssertEqual(try XCTUnwrap(fake.lastRequest?.userSong?.windowStartS), 50, accuracy: 0.001)
@@ -1517,7 +1516,7 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.document.userSong, EditorUserSongState(windowEndS: 25))
         XCTAssertEqual(session.yourSongControls?.endS ?? 0, 25, accuracy: 1e-9)
         XCTAssertEqual(session.yourSongControls?.hasCreatorEnd, true)
-        XCTAssertEqual(session.yourSong?.window, "Plays 0:10 – 0:25")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 0:10 – 0:25")
 
         // Moving the start later keeps the end, and cannot pass it: at most a second before.
         session.setUserSongStart(40)
@@ -1634,7 +1633,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let after = try XCTUnwrap(session.yourSongControls)
         XCTAssertEqual(after.startS, 102.5, accuracy: 1e-6, "the song start follows the cuts")
         XCTAssertEqual(after.endS, 107.5, accuracy: 1e-6)
-        XCTAssertEqual(session.yourSong?.window, "Plays 1:43 – 1:48")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 1:43 – 1:48")
 
         await session.prepareFixtureSourcePreview(url: sourceURL)
         let start = try XCTUnwrap(session.displayedSourcePreviewRecipe?.tracks.first { $0.id == "song" }?.clips.first).sourceStart
@@ -3296,6 +3295,20 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(inserted.raw["media_kind"], .string("image"))
         session.undo(); XCTAssertEqual(session.document.clips.count, before)
         session.redo(); XCTAssertEqual(session.document.clips.count, before + 1)
+        let clip = try XCTUnwrap(session.timelineClips.last)
+        XCTAssertTrue(session.beginTrim(clipID: clip.id, edge: .trailing))
+        session.updateTrim(by: 2.25)
+        session.endTrim()
+        let extended = try XCTUnwrap(session.document.clips.last)
+        XCTAssertEqual(extended.durationS ?? 0, 5.25, accuracy: 1e-9)
+        XCTAssertEqual(extended.inS, 0)
+        XCTAssertNil(extended.raw["source_end_s"])
+        XCTAssertNil(extended.raw["playback_rate"])
+        XCTAssertEqual(extended.raw["editor_source_placement_id"], .string(placement.id.uuidString))
+        session.undo()
+        XCTAssertEqual(session.document.clips.last?.durationS, 3)
+        session.redo()
+        XCTAssertEqual(session.document.clips.last?.durationS, 5.25)
     }
 
     func testAdmittedSplitPanelPhotoIsAnImageWithoutFootageLengthAndCompilesWhenExtended() async throws {

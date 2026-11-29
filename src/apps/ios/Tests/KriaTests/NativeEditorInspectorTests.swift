@@ -82,24 +82,19 @@ final class NativeEditorInspectorTests: XCTestCase {
         ] { XCTAssertNil(NativeUserSong(variant: variant(broken)), "\(broken)") }
     }
 
-    func testYourSongRowShowsTitleWindowAndModeOrAnHonestFallback() {
+    func testYourSongRowShowsTheTitleOrAnHonestFallback() {
         let background = NativeUserSong(variant: ["user_song": .object(["title": .string("Midnight Drive"), "mode": .string("background"),
             "duration_s": .number(214), "window_start_s": .number(108), "window_end_s": .number(123)])])
-        let row = NativeEditorYourSong.make(userSong: background, bed: nil)
-        XCTAssertEqual(row, NativeEditorYourSong(title: "Midnight Drive", window: "Plays 1:48 – 2:03", mode: "Background"))
-        XCTAssertEqual(row?.accessibilitySummary, "Midnight Drive, Plays 1:48 – 2:03, Background")
+        XCTAssertEqual(NativeEditorYourSong.make(userSong: background, bed: nil), NativeEditorYourSong(title: "Midnight Drive"))
 
         let lipsync = NativeUserSong(variant: ["user_song": .object(["mode": .string("lipsync"),
             "window_start_s": .number(59.6), "window_end_s": .number(75)])])
-        XCTAssertEqual(NativeEditorYourSong.make(userSong: lipsync, bed: nil),
-                       NativeEditorYourSong(title: "Your song", window: "Plays 1:00 – 1:15", mode: "Lip-sync · master audio"))
+        XCTAssertEqual(NativeEditorYourSong.make(userSong: lipsync, bed: nil), NativeEditorYourSong(title: "Your song"))
 
-        // An older server sends no user_song: the recipe's clip still connects the tab, without claiming a mode.
+        // An older server sends no user_song: the recipe's clip still connects the tab.
         let bed = NativeEditorSongBed(assetID: "song-item", sourceStart: 108, sourceDuration: 15)
-        XCTAssertEqual(NativeEditorYourSong.make(userSong: nil, bed: bed),
-                       NativeEditorYourSong(title: "Your song", window: "Plays 1:48 – 2:03", mode: nil))
+        XCTAssertEqual(NativeEditorYourSong.make(userSong: nil, bed: bed), NativeEditorYourSong(title: "Your song"))
         XCTAssertNil(NativeEditorYourSong.make(userSong: nil, bed: nil))
-        XCTAssertTrue(NativeEditorYourSong.helperCopy.contains("Camera audio is muted"))
     }
 
     func testSoundsTabKeepsCatalogControlsWhenThereIsNoCreatorSong() {

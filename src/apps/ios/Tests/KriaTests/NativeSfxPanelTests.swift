@@ -54,9 +54,4 @@ final class NativeSfxPanelTests: XCTestCase {
         session.removeSoundEffect(id: "sfx-1")
         XCTAssertNil(NativeSoundEffectsPanelBody.selectedEffect(session), "removing the sound returns to the list")
     }
-
-    func testClockFormatsMinutesAndTenths() {
-        XCTAssertEqual(NativeSfxFormat.clock(4.2), "0:04.2")
-        XCTAssertEqual(NativeSfxFormat.clock(75.5), "1:15.5")
-    }
 }
