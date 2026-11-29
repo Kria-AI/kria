@@ -45,7 +45,7 @@ xcodebuild test -project src/apps/ios/Kria.xcodeproj -scheme Kria \
   -only-testing:KriaTests/RenderedOriginalClockTests/testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport
 ```
 
-After rebasing onto main at `55b4e5fc5a`, the unmodified upstream creative-layout files called the nonexistent `NativeSfxFormat.clock`. The isolated rebuild was blocked by that compile error. A disposable local-only formatter shim (not committed, removed after verification) enabled a four-test run of both new tests plus upstream extended-photo-hold and mixed-montage ordering/export controls: 4 passed, 0 failures. Shim-run XCResult: `.dev/photo-overlay-ios-rebased-shim.xcresult`. The clean rebased head still needs native CI when main compiles.
+After rebasing onto main at `55b4e5fc5a`, the unmodified upstream creative-layout files called the nonexistent `NativeSfxFormat.clock`. The isolated rebuild was blocked by that compile error. A disposable local-only formatter shim (not committed, removed after verification) enabled a four-test run of both new tests plus upstream extended-photo-hold and mixed-montage ordering/export controls: 4 passed, 0 failures. Shim-run XCResult: `.dev/photo-overlay-ios-rebased-shim.xcresult`. At that tested revision, the clean rebased head still needed native CI when main compiled.
 
 Use an available iPhone simulator destination rather than changing real devices or accounts. The test is not a reproduction against original footage, does not prove every visual layout or an actual live model response, and the backend commit plus native document/export fixture are separate synthetic tests rather than one authenticated device-to-server session.
 
@@ -77,7 +77,7 @@ cd src/apps/api
 STORAGE_BUCKET=nova-test DATABASE_URL="$(cat ../../../.dev/test-db-url)" .venv/bin/python -m app.cli.kria_contracts --check
 ```
 
-After generating the native OpenAPI projection, the local iPhone simulator run was repeated with the exact independently owned #2588 patch (`33d9cb0093ae0b650a11ca0bf54a0042daa7ae10`) applied temporarily to the worktree. All four overlay and sequential-photo tests passed (0 failures); the attached synthetic export was 1080x1920 H.264 with non-silent AAC. Result bundle: `.dev/photo-overlay-ios-exact-clock.xcresult`. The exact patch was reversed after the run and is not in this PR. The clean branch still depends on that fix being on its build base.
+After generating the native OpenAPI projection, the local iPhone simulator run was repeated with the exact independently owned #2588 patch (`33d9cb0093ae0b650a11ca0bf54a0042daa7ae10`) applied temporarily to the worktree. All four overlay and sequential-photo tests passed (0 failures); the attached synthetic export was 1080x1920 H.264 with non-silent AAC. Result bundle: `.dev/photo-overlay-ios-exact-clock.xcresult`. The exact patch was reversed after the run and is not in this PR. At that tested revision, the clean branch still depended on that fix being on its build base.
 
 
 ## Second hosted guard repair
@@ -93,3 +93,26 @@ Local focused checks: 344 tests passed (KRI-667, shared frame-rate, copilot pars
 Repeated all four native tests after the structured-intent repair, again with exact #2588 applied temporarily and reversed. Four passed, zero failed. The attached 1080x1920 synthetic MP4 still shows the red photo over the visible blue base with non-silent AAC; result bundle `.dev/photo-overlay-ios-structured-clock.xcresult`. No dependency files are part of the PR.
 
 All three hosted copy guards passed locally, including the git-history creator-contract replay and Turkish generated-catalog and runtime `say()` checks. The 11 new English/Turkish literals are harvested and registered in the actual routed-pair list. The next hosted run on `d0b3eed32e` exposed the German completeness requirement: all 11 keys were missing, and runtime English fallback was not sufficient. Added concise German translations preserving scope and placeholders, without changing any existing catalog entries. Reproduced the exact completeness failure before the edit and checked that all 11 resolve through the real German `say()` path without fallback. The full completeness and copy-contract suite passed 19 tests with git-history checks required, and the generated Kria/mobile/OpenAPI contracts still match.
+
+## Clean-head verification after the independent iOS repair merged
+
+Refreshed the isolated branch onto main `4640e11601662697a12916e9a9dc8310ba993ee2`, which includes #2589 (`cd0c2a03f0832a54c4f2027130b15f4a8f794378`). Git range-diff matched all four original patches exactly; the independent formatter fix is not part of the PR diff. Tested runtime revision: `99e44eee5cd1d5cfbb83799c9644fe604a2ddc46`; no temporary dependency patch or local formatter shim was present. The following focused suite passed 987 tests (49 deprecation warnings), using the local scratch database and scripted provider transport only. All three generated runtime/mobile/OpenAPI contract projections matched.
+
+```sh
+NOVA_REQUIRE_GIT_HISTORY=1 bash scripts/check-api.sh test tests/kria/test_photo_placement.py tests/kria/test_kri667_no_new_intent_regexes.py tests/test_editor_limits_single_source.py tests/services/test_photo_timeline_duration.py tests/tasks/test_phone_timed_cards_dispatch.py tests/pipeline/test_unified_montage.py tests/agents/test_editor_ops_v2.py tests/test_edit_copilot.py tests/evals/test_plan_review_scope_eval.py tests/routes/test_editor_capability_save_matrix.py::test_every_editor_section_is_saved_by_a_row_or_a_named_suite tests/routes/test_editor_commit.py::test_happy_path_persists_all_sections_and_kicks_once tests/routes/test_editor_commit.py::test_narrated_caption_commit_persists_cues_and_reburns_caption_task tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe tests/kria/test_copy_completeness.py tests/kria/test_copy_catalog.py tests/kria/test_golden_replay.py tests/kria/test_insert_clip_planner.py tests/kria/test_speaker_background_chat.py tests/agents/test_main_creator_user_song.py tests/agents/test_brief_extractor.py tests/evals/test_main_creator_evals.py tests/evals/test_edit_copilot_evals.py tests/agents/test_prompt_vocab_drift.py -q
+```
+
+Clean native build and all four iPhone 17 Pro simulator tests passed, zero skipped or failed:
+
+```sh
+bash scripts/ios/generate-project.sh
+xcodebuild test -project src/apps/ios/Kria.xcodeproj -scheme Kria \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+  -parallel-testing-enabled NO -skipPackagePluginValidation \
+  -only-testing:KriaTests/NativeEditorFixtureTests/testTimedPhotoCardsStaySeparateFromGenericOverlaysAcrossSaveAndReopen \
+  -only-testing:KriaTests/RenderedOriginalClockTests/testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport \
+  -only-testing:KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo \
+  -only-testing:KriaTests/RenderedOriginalClockTests/testMixedMontagePhotoQuickCutReordersReopensAndExportsSixFrames
+```
+
+The result bundle is `.dev/photo-overlay-ios-clean-refreshed.xcresult`. Its attached MP4 uses disposable generated footage only. The native frame assertions verified the blue source remains visible beside the red card while active and without the card outside its window, in both the preview and export. The media probe measured 1080x1920 H.264 at 1.92 s, AAC at 1.918937 s, and audio mean/max levels of -17.1/-13.8 dB. The separate native Save/reopen fixture and both sequential-photo controls passed. This supersedes the earlier shim-based build caveat and verifies synthetic export fidelity, not original incident fulfillment or one authenticated physical-phone session. Production rollout remains unverified.
