@@ -2659,6 +2659,8 @@ def style_guided_generation(plan, bindings, *, job_id: str) -> dict:
             record_pipeline_event("text", "styling_face_sample", {"decision": "unavailable"})
     if policy is not None:
         policy["_background_frames"] = frames
+        # KRI-1660: her intro look is placed after this pass (`_guided_creator_look`).
+        policy["_guided_face_boxes"] = boxes
     styled = generation_style_rows(
         rows,
         canvas=canvas_for_orientation(plan.output_orientation),

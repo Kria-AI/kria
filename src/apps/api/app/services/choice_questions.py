@@ -2208,13 +2208,14 @@ _INTRO_LOOK_NAMES: dict[str, tuple[str, str]] = {
 
 
 def intro_look_answer(
-    strategy: Mapping[str, Any] | None, *, seed: str
+    strategy: Mapping[str, Any] | None, *, title: str, seed: str
 ) -> tuple[str, dict[str, Any]] | None:
-    """The look she picked for her title, as ``(option, detail)`` (``intro_look_fit.PLAIN`` for
-    "Just the title"), or ``None``: unanswered, or answered for another title."""
+    """The look she picked for ``title`` (`intro_look_fit.look_target`'s), as ``(option,
+    detail)`` (``intro_look_fit.PLAIN`` for "Just the title"), or ``None``: unanswered, or
+    answered for another title."""
 
     data = strategy or {}
-    digest = _digest(CONFLICT_INTRO_LOOK, data.get("opening_title"), seed)
+    digest = _digest(CONFLICT_INTRO_LOOK, title, seed)
     rows = data.get("choice_answers")
     for row in rows if isinstance(rows, list) else ():
         if (
@@ -2237,38 +2238,47 @@ class IntroLookOffer:
     language: str | None
     policy: dict[str, Any] | None  # `asked_text_policy`: the plain title is styled under it
     looks: tuple[Any, ...]  # `intro_look_fit.IntroLook`, at least two
+    family: str = "talking"  # the title family that draws it (`intro_look_fit.LookTarget`)
+    route: str = "talking_head"  # the route that draws it
 
 
 def intro_look_offer(
     strategy: Mapping[str, Any],
     media_snapshot: Mapping[str, Any] | None,
     cap: ChoiceCapability,
+    brief: Any = None,
 ) -> IntroLookOffer | None:
-    """The looks to offer for her title, or ``None`` where none is asked: off a phone Talking
-    edit, where the worker would not draw the pick (`intro_scene_pick.intro_look_applies`), or
-    with fewer than two looks fitted. Never raises."""
+    """The looks to offer for her title, or ``None`` where none is asked: no phone route that
+    draws an opening title for it (`intro_look_fit.look_target`), where the worker would not draw
+    the pick (`intro_scene_pick.intro_look_applies`), or with fewer than two looks fitted. Never
+    raises."""
 
-    if cap.creator_id is None or cap.thread_id is None:
-        return None
-    from app.kria.brief_checks import defers_caption_words_to_phone_render  # noqa: PLC0415
-
-    if strategy.get("edit_format") != "subtitled" or not defers_caption_words_to_phone_render(
-        creator_id=cap.creator_id,
-        edit_format="subtitled",
-        audio_strategy=strategy.get("audio_strategy"),
-        clip_paths=(media_snapshot or {}).get("clip_paths") or (),
-    ):
-        return None
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
     from app.services.phone_text_styling import asked_text_policy  # noqa: PLC0415
 
-    title = strategy.get("opening_title")
+    if (
+        cap.creator_id is None
+        or cap.thread_id is None
+        or not pick.intro_look_open(cap.creator_id, cap.client_protocol)
+    ):
+        return None
+
     try:
+        target = fit.look_target(
+            creator_id=cap.creator_id,
+            strategy=strategy,
+            brief=brief,
+            media=media_snapshot,
+        )
+        if target is None:
+            return None
+        title = target.title
         policy = asked_text_policy(
             dict(strategy), cap.creator_request, client_protocol=cap.client_protocol
         )
         if not pick.intro_look_applies(
+            route=target.family,
             user_id=cap.creator_id,
             title=title,
             policy=policy,
@@ -2276,16 +2286,25 @@ def intro_look_offer(
             client_protocol=cap.client_protocol,
         ):
             return None
-        assert isinstance(title, str)
         seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
         language = pick.language_of(title, current_reply_language())
-        looks = fit.fitted_intro_looks(title, seed, language, pick.excluded_font_families(policy))
+        looks = fit.fitted_intro_looks(
+            title, seed, language, pick.excluded_font_families(policy), target.family
+        )
     except Exception:  # noqa: BLE001 - an intro look never holds up the turn
         log.exception("kria_intro_look_ask_failed")
         return None
     if len(looks) < 2:
         return None
-    return IntroLookOffer(title=title, seed=seed, language=language, policy=policy, looks=looks)
+    return IntroLookOffer(
+        title=title,
+        seed=seed,
+        language=language,
+        policy=policy,
+        looks=looks,
+        family=target.family,
+        route=target.route,
+    )
 
 
 def _intro_look(
@@ -2300,7 +2319,7 @@ def _intro_look(
     is a look fitted to her title (`intro_look_offer`), the last one her plain title. None is
     recommended: unanswered, the title is today's."""
 
-    offer = intro_look_offer(strategy, snapshot, cap)
+    offer = intro_look_offer(strategy, snapshot, cap, brief)
     if offer is None:
         return None
     from app.pipeline.intro_look_fit import PLAIN  # noqa: PLC0415

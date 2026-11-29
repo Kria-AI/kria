@@ -165,6 +165,7 @@
       }
     },
     "%@ (seconds)" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -423,6 +424,22 @@
         }
       }
     },
+    "%@ decibels" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ Dezibel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ desibel"
+          }
+        }
+      }
+    },
     "%@ decided. %@" : {
       "localizations" : {
         "de" : {
@@ -611,6 +628,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ paneli, "
+          }
+        }
+      }
+    },
+    "%@ percent" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ Prozent"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "yüzde %@"
           }
         }
       }
@@ -2185,6 +2218,7 @@
       }
     },
     "%lld lines couldn’t be translated, so they show no translated line." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "variations" : {
@@ -2960,6 +2994,22 @@
         }
       }
     },
+    "%lld pixels" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld Pixel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld piksel"
+          }
+        }
+      }
+    },
     "%lld points" : {
       "localizations" : {
         "de" : {
@@ -3007,6 +3057,7 @@
       }
     },
     "%lld px" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -4891,6 +4942,7 @@
       }
     },
     "Add a clip or photo" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -4939,6 +4991,7 @@
       }
     },
     "Add a smaller line under your captions in a second language. Pick the language:" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -7565,6 +7618,7 @@
     },
     "Available" : {
       "comment" : "Lyrics are available",
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -8876,6 +8930,7 @@
       }
     },
     "Captions are in %@." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -9309,7 +9364,40 @@
         }
       }
     },
+    "Changes affect only this clip." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Änderungen gelten nur für diesen Clip."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Değişiklikler yalnızca bu klibi etkiler."
+          }
+        }
+      }
+    },
+    "Changes affect only this part of the video." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Änderungen gelten nur für diesen Teil des Videos."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Değişiklikler yalnızca videonun bu bölümünü etkiler."
+          }
+        }
+      }
+    },
     "Changes every translated line." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -9342,6 +9430,7 @@
       }
     },
     "Changes motion speed. Caption timing stays the same." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -9358,6 +9447,7 @@
       }
     },
     "Changes motion speed. Text timing stays the same." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -14790,6 +14880,7 @@
       }
     },
     "Drag yourself on the video to move. Pinch, or drag a corner, to resize. One spot and size for the whole video." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -14806,6 +14897,7 @@
       }
     },
     "Drag yourself to move. Pinch, or drag a corner, to resize. Changes affect only this clip." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -14822,6 +14914,7 @@
       }
     },
     "Drag yourself to move. Pinch, or drag a corner, to resize. Changes affect only this part of the video." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -14919,6 +15012,7 @@
       }
     },
     "Draw only" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -20864,6 +20958,7 @@
       }
     },
     "Kria keeps proposals reversible. Pick one to make a small, visible change, then decide whether to save." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -21716,6 +21811,7 @@
       }
     },
     "Level" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -22537,6 +22633,7 @@
       }
     },
     "Lyrics" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -25593,6 +25690,7 @@
       }
     },
     "Only this line changes." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -26379,6 +26477,7 @@
       }
     },
     "Orientation" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -26395,6 +26494,7 @@
       }
     },
     "Orientation is read-only in this native pass." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -26752,6 +26852,7 @@
       }
     },
     "Output pixels on a %lld × %lld canvas. The preview scales to fit; letter height varies by font." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -28035,6 +28136,7 @@
       }
     },
     "Placed by hand. Pick a corner to replace it." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -32137,6 +32239,7 @@
       }
     },
     "Replaces size or position for every caption in this video. Other styling stays unchanged." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -34553,6 +34656,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yeni kod gönder"
+          }
+        }
+      }
+    },
+    "Send back" : {
+      "comment" : "Visual layer: move one step behind the others",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nach hinten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arkaya gönder"
           }
         }
       }
@@ -38581,6 +38701,7 @@
       }
     },
     "Tap yourself on the video to move or resize." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -40007,6 +40128,7 @@
       }
     },
     "The caption changed. This translation may be out of date." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -44059,6 +44181,7 @@
       }
     },
     "Title and lyrics are read-only in this native pass." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -44432,6 +44555,7 @@
       }
     },
     "Translated line %lld" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -45361,6 +45485,7 @@
       }
     },
     "Untitled" : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -48584,6 +48709,7 @@
       }
     },
     "You can also drag or pinch a translated line on the video." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -49203,6 +49329,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sohbetin oluşturulamadı."
+          }
+        }
+      }
+    },
+    "Your clips’ sound" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ton deiner Clips"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliplerinin sesi"
           }
         }
       }

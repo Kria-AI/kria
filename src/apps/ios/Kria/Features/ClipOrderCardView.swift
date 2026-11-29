@@ -422,11 +422,8 @@ struct NativeEditorClipOrderSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Reorder clips").kriaType(.title).foregroundStyle(KriaColor.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Text("\(draft.order.count) clips").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                }
+                Text("Reorder clips").kriaType(.title).foregroundStyle(KriaColor.ink)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
                 Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)) }
                     .buttonStyle(.kriaIcon)
@@ -468,16 +465,10 @@ struct NativeEditorClipOrderSheet: View {
     }
 
     private func row(_ item: NativeEditorSession.ClipOrderItem) -> some View {
-        let position = draft.position(of: item.id) ?? 0
         let label = item.split ? String(localized: "Split screen") : item.isPhoto ? String(localized: "Photo") : String(localized: "Video")
         return HStack(spacing: 12) {
             NativeEditorOrderThumbnail(session: session, item: item)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "\(position)  \(label)").kriaType(.button).foregroundStyle(KriaColor.ink)
-                if let before = draft.was(item.id) {
-                    Text(ClipOrderWas.text(before)).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                }
-            }
+            Text(label).kriaType(.button).foregroundStyle(KriaColor.ink)
             Spacer(minLength: 0)
             Button { draft.moveUp(item.id) } label: { Image(systemName: "chevron.up").frame(width: 36, height: 44) }
                 .buttonStyle(.borderless).disabled(!draft.canMoveUp(item.id))
