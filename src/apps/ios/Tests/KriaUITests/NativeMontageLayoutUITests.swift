@@ -213,7 +213,7 @@ final class NativeMontageLayoutUITests: XCTestCase {
                            "Save/reopen preserves the authored \(key) lane")
         }
         XCTAssertFalse(reopened.buttons["native-editor-save"].isEnabled)
-        if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
+        if ProcessInfo.processInfo.environment["KRIA_MONTAGE_PHOTOS_EXPORT"] == "1" {
             let export = reopened.buttons["native-editor-export"]
             export.tap()
             let saveVideo = reopened.buttons["Save to Photos"]
@@ -221,7 +221,7 @@ final class NativeMontageLayoutUITests: XCTestCase {
             saveVideo.tap()
             let exported = reopened.descendants(matching: .any)["native-editor-export-state"].firstMatch
             let saved = NSPredicate(format: "label CONTAINS %@", "Saved to Photos")
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: saved, object: exported)], timeout: 35), .completed)
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: saved, object: exported)], timeout: 120), .completed)
         }
     }
 

@@ -138,11 +138,8 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
         } else { guard o["panel_weights"] == nil else { return nil }; weights = nil }
         let presentation: SplitScreenPresentation?
         if let raw = o["presentation"]?.stringValue {
-            switch raw {
-            case "postcards": presentation = .postcards
-            case "contact_sheet_reveal": presentation = .contactSheetReveal
-            default: return nil
-            }
+            guard let value = SplitScreenPresentation(rawValue: raw) else { return nil }
+            presentation = value
         } else { guard o["presentation"] == nil else { return nil }; presentation = nil }
         let revealPanel: Int?
         if let value = o["reveal_panel"]?.numberValue {
@@ -201,14 +198,7 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
         var object: [String: JSONValue] = ["id": .string(id), "duration_s": .number(durationS), "panel_count": .number(Double(panelCount)),
                                            "panel_weights": .array(panelWeights.map(JSONValue.number)), "gutter": .number(gutter), "background_color": .string(backgroundColor)]
         if collapseEmptyPanels { object["collapse_empty_panels"] = .bool(true) }
-        if let presentation {
-            let wirePresentation: String
-            switch presentation {
-            case .postcards: wirePresentation = "postcards"
-            case .contactSheetReveal: wirePresentation = "contact_sheet_reveal"
-            }
-            object["presentation"] = .string(wirePresentation)
-        }
+        if let presentation { object["presentation"] = .string(presentation.rawValue) }
         if let revealPanel { object["reveal_panel"] = .number(Double(revealPanel)) }
         if let panelOffsets {
             object["panel_offsets"] = .array(panelOffsets.map { .object(["x": .number($0.x), "y": .number($0.y)]) })

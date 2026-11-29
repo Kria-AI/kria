@@ -48,7 +48,7 @@ public struct SplitScreenBlank: Codable, Equatable, Sendable, Identifiable {
 /// An additive treatment for a three-panel split section. `nil` preserves the legacy stacked-panel rendering.
 public enum SplitScreenPresentation: String, Codable, Equatable, Sendable {
     case postcards
-    case contactSheetReveal
+    case contactSheetReveal = "contact_sheet_reveal"
 }
 
 /// A postcard card's normalized displacement from its default position. The offset is measured in canvas units.

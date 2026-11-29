@@ -33,13 +33,13 @@ On an iPhone simulator, generate the Xcode project and run the `NativeMontageLay
 
 ## Exposure
 
-No production project, live model call, or deployment is needed for this evidence. The new presentations require the existing native parity allowlist, as well as a protocol-65 client explicitly advertising `montageLayouts`. No setting change is part of this patch. Physical hardware, live-traffic recommendation quality, and a signed client-to-server round trip are outside the local evidence.
+No production project, live model call, or deployment is needed for this evidence. The new presentations require the existing native parity allowlist, as well as a protocol-65 client explicitly advertising `montageLayouts`. No setting change is part of this patch. Physical hardware, live-traffic recommendation quality, and a direct simulator-to-server network round trip are outside the local evidence.
 
 ## Real Save replay and native export capture
 
 The simulator checks both section boundaries, panel order and styling, Undo/Redo, and Save/reopen. The contact preview proof seeks to a nonzero interval and inspects the video surface before and after the reveal. The normal offline UI suite uses the fixture receipt.
 
-For deeper local evidence, run the same UI suite with `TEST_RUNNER_KRIA_MONTAGE_EVIDENCE=1` on a disposable simulator. Grant Photos add permission only to that simulator app. The app writes each synthetic Save request and its rendered source-preview MP4 into its Documents folder. This opt-in run refuses a bundled placeholder or finished-file export. Copy those files out of the simulator after testing.
+For deeper local evidence, run the same UI suite with `TEST_RUNNER_KRIA_MONTAGE_EVIDENCE=1` on a disposable simulator. The app writes each synthetic Save request into its Documents folder. Copy those requests out of the simulator after testing.
 
 On a migrated scratch PostgreSQL database, point `KRIA_MONTAGE_EVIDENCE` at that folder and run:
 
@@ -47,4 +47,13 @@ On a migrated scratch PostgreSQL database, point `KRIA_MONTAGE_EVIDENCE` at that
 pytest -q tests/integration/test_durable_editor_save.py -k native_http
 ```
 
-This submits the captured request through the real mobile-auth endpoint, reads the saved database draft and device recipe, and saves the reopened state again. The fixture names the original occurrences and replaces only the generation token. It never pre-registers generated layout fragments. New fragments use deterministic UUIDs scoped to their section, which the existing stale-slot guard admits without any server exemption. The local replay is not a direct simulator-to-server network session.
+This submits the captured request through the real mobile-auth endpoint, reads the saved database draft and device recipe, and saves the reopened state again. The fixture names the original occurrences and maps the generation token and the still’s source index to the scratch catalog. The authored placements, timing, and section are unchanged. It never pre-registers generated layout fragments. New fragments use deterministic UUIDs scoped to their section, which the existing stale-slot guard admits without any server exemption. The Contact Sheet presentation uses the same canonical token in the editor timeline and device render recipe. The local replay is not a direct simulator-to-server network session. The package test exports those database-saved recipes with the native AVFoundation exporter, lab fixture media, and the bundled font:
+
+```sh
+KRIA_MONTAGE_EVIDENCE=/path/to/requests \
+KRIA_MONTAGE_FONT_DIRECTORY="$PWD/src/apps/api/assets/fonts" \
+swift test --package-path src/apps/ios/Packages/KriaMediaEngine \
+  --filter SplitScreenMediaParityTests/testExportCapturedMontageSavedRecipes
+```
+
+The optional simulator Photos receipt test uses both `TEST_RUNNER_KRIA_MONTAGE_EVIDENCE=1` and `TEST_RUNNER_KRIA_MONTAGE_PHOTOS_EXPORT=1` to distinguish a fresh source export from preview-file reuse.

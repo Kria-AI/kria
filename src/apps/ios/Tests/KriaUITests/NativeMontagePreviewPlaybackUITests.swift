@@ -20,7 +20,7 @@ final class NativeMontagePreviewPlaybackUITests: XCTestCase {
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         // Slow only the fixture player so both rendered states can be inspected.
         // The composition and player path are identical to the creator path.
-        app.launchEnvironment["UI_TEST_MONTAGE_PREVIEW_PLAYBACK_RATE"] = "0.25"
+        app.launchEnvironment["UI_TEST_MONTAGE_PREVIEW_PLAYBACK_RATE"] = "0.12"
         app.launch()
         defer { app.terminate() }
 
@@ -32,19 +32,31 @@ final class NativeMontagePreviewPlaybackUITests: XCTestCase {
         let playback = app.descendants(matching: .any)["native-montage-preview-playback"].firstMatch
         XCTAssertTrue(playback.waitForExistence(timeout: 5))
 
+        let replay = app.buttons["native-montage-preview-playback-toggle"]
         let gridValue = wait(for: playback, containing: "phases=contactSheet", timeout: 5)
         XCTAssertGreaterThanOrEqual(try playbackTime(gridValue), 3.0)
         XCTAssertLessThan(try playbackTime(gridValue), 4.0)
+        replay.tap()
+        let paused = NSPredicate(format: "label == %@", "Play preview")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: paused, object: replay)], timeout: 5), .completed)
+        XCTAssertLessThan(try playbackTime(try XCTUnwrap(playback.value as? String)), 4.0,
+                          "Pause pins the grid before sampling the video layer")
         let gridImage = video.screenshot()
         let grid = XCTAttachment(screenshot: gridImage)
         grid.name = "contact-sheet-preview-grid"
         grid.lifetime = .keepAlways
         add(grid)
 
-        let revealValue = wait(for: playback, containing: "phases=contactSheet,reveal", timeout: 10)
+        replay.tap()
+        let revealValue = wait(for: playback, containing: "phases=contactSheet,reveal", timeout: 20)
         XCTAssertGreaterThanOrEqual(try playbackTime(revealValue), 4.0,
                                     "The reveal begins at the final third of the 3.0–4.5 suggested interval")
         XCTAssertLessThanOrEqual(try playbackTime(revealValue), 4.55)
+        let replayReady = NSPredicate(format: "label == %@", "Replay")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: replayReady, object: replay)], timeout: 10), .completed)
+        let endedValue = try XCTUnwrap(playback.value as? String)
+        XCTAssertLessThanOrEqual(try playbackTime(endedValue), 4.55,
+                                 "The bounded player cannot run past the suggested end")
         let revealImage = video.screenshot()
         let reveal = XCTAttachment(screenshot: revealImage)
         reveal.name = "contact-sheet-preview-reveal"
@@ -53,19 +65,13 @@ final class NativeMontagePreviewPlaybackUITests: XCTestCase {
         XCTAssertNotEqual(gridImage.pngRepresentation, revealImage.pngRepresentation,
                           "Only the AVPlayerLayer surface differs between the contact-sheet grid and fullscreen reveal")
 
-        let replay = app.buttons["native-montage-preview-playback-toggle"]
-        let replayReady = NSPredicate(format: "label == %@", "Replay")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: replayReady, object: replay)], timeout: 10), .completed)
-        let endedValue = try XCTUnwrap(playback.value as? String)
-        XCTAssertLessThanOrEqual(try playbackTime(endedValue), 4.55,
-                                 "The bounded player cannot run past the suggested end")
         replay.tap()
         let replayRecorded = wait(for: playback, timeout: 5) { value in
             self.playbackValue(value, key: "replay_seek_s") != nil
         }
         XCTAssertEqual(try XCTUnwrap(playbackValue(replayRecorded, key: "replay_seek_s")), 3.0, accuracy: 1.0 / 30.0,
                        "Replay records the actual AVPlayer seek at the nonzero suggested start")
-        _ = wait(for: playback, timeout: 5) { value in
+        _ = wait(for: playback, timeout: 10) { value in
             guard let time = try? self.playbackTime(value) else { return false }
             return time > 3.15 && time <= 4.5
         }

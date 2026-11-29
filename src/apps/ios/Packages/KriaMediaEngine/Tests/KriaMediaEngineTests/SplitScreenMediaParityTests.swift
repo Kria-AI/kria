@@ -185,6 +185,75 @@ final class SplitScreenMediaParityTests: XCTestCase {
         }
     }
 
+    func testContactSheetDecodesAndEncodesTheServerPresentation() throws {
+        let wire = Data("""
+        {"id":"section","start":0.2,"end":1.7,"panel_weights":[1,1,1],"gutter":0,
+         "background_color":"#000000","presentation":"contact_sheet_reveal","reveal_panel":1}
+        """.utf8)
+        let section = try RecipeJSON.decoder().decode(SplitScreenSection.self, from: wire)
+        XCTAssertEqual(section.presentation, .contactSheetReveal)
+        XCTAssertEqual(section.revealPanel, 1)
+        let encoded = try RecipeJSON.encoder().encode(section)
+        let roundTrip = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(roundTrip["presentation"] as? String, "contact_sheet_reveal")
+    }
+
+    @MainActor func testExportCapturedMontageSavedRecipes() async throws {
+        guard let folder = ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] else {
+            throw XCTSkip("Set KRIA_MONTAGE_EVIDENCE to the local signed Save replay output")
+        }
+        let directory = URL(fileURLWithPath: folder)
+        let fontDirectory = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["KRIA_MONTAGE_FONT_DIRECTORY"]))
+        let originals = directory.appendingPathComponent("native-fixtures-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: originals, withIntermediateDirectories: true)
+        let red = try await SolidVideoFixture.make(directory: originals, name: "receipt-video", color: color(1, 0, 0), seconds: 4, audioFrequency: 431)
+        let blue = originals.appendingPathComponent("receipt-photo.png")
+        try CIContext().writePNGRepresentation(
+            of: CIImage(color: .blue).cropped(to: CGRect(x: 0, y: 0, width: 96, height: 160)),
+            to: blue, format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+        for (mode, treatment) in [
+            ("postcards", SplitScreenPresentation.postcards as SplitScreenPresentation?),
+            ("three-way", nil), ("contact-sheet", .contactSheetReveal),
+        ] {
+            let recipeURL = directory.appendingPathComponent("montage-\(mode)-native-commit-saved-recipe.json")
+            let recipe = try RecipeJSON.decode(Data(contentsOf: recipeURL))
+            let section = try XCTUnwrap(recipe.splitScreenSections.first)
+            XCTAssertEqual(section.presentation, treatment)
+            XCTAssertEqual(section.start, 0.2, accuracy: 0.001)
+            XCTAssertEqual(section.end, 1.7, accuracy: 0.001)
+            let assets = try XCTUnwrap(recipe.assetManifest).assets
+            let urls = Dictionary(uniqueKeysWithValues: assets.map { entry in
+                switch entry.source {
+                case .visual(_, _, .image): return (entry.id, blue)
+                case .library(.font, let file, _): return (entry.id, fontDirectory.appendingPathComponent(file))
+                default: return (entry.id, red)
+                }
+            })
+            XCTAssertTrue(urls.values.contains(blue), "The actual saved recipe binds its first-class still")
+            let output = try await export(recipe, urls, directory, "montage-\(mode)-database-native-export")
+            let asset = AVURLAsset(url: output)
+            let frames = AVAssetImageGenerator(asset: asset)
+            for time in [0.1, 1.9] {
+                try await assertPixel(frames, time: time, x: 48, y: 80, expected: [255, 0, 0])
+            }
+            switch treatment {
+            case .postcards:
+                try await assertPixel(frames, time: 0.8, x: 3, y: 3, expected: [255, 255, 255])
+            case .contactSheetReveal:
+                try await assertPixel(frames, time: 0.8, x: 3, y: 3, expected: [16, 16, 16])
+                try await assertPixel(frames, time: 1.5, x: 48, y: 80, expected: [0, 0, 255])
+            case nil:
+                try await assertPixel(frames, time: 0.8, x: recipe.canvas.width / 2,
+                                      y: recipe.canvas.height / 6, expected: [0, 0, 255])
+            }
+            let pcm = try await decode(asset, nil)
+            for time in [0.12, 2.3] {
+                XCTAssertGreaterThan(try amplitude(pcm, time, 431), 0.01,
+                                     "The original audio remains present outside the layout")
+            }
+        }
+    }
+
     func artifacts() throws -> URL {
         let root = ProcessInfo.processInfo.environment["KRIA_SPLIT_SCREEN_ARTIFACTS"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
         let directory = root.appendingPathComponent(UUID().uuidString)
