@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.45.0] - 2026-11-29
+
+### Changed
+- feat(ios): unify montage footage intake and tidy media sheets (#2571) <!-- release-pr: 2571 -->
+
 ## [0.91.44.0] - 2026-11-29
 
 ### Changed
