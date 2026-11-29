@@ -120,6 +120,11 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
     private var buffered: URLRequest?
     override func startLoading() {
         buffered = ChatRequestCapture.record(request)
+        if PerfFixture.offline {
+            countOutcome(nil)
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         if request.httpMethod == "POST", request.url?.path == "/creation-threads",
            let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_CREATE_DELAY"].flatMap(Double.init), delay > 0 {
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
@@ -173,6 +178,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
                 return
             }
+            countOutcome(perf.status)
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: perf.data)
             client?.urlProtocolDidFinishLoading(self)
@@ -183,9 +189,11 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             : (503, Data())
         // No fixture response means the connection dropped before the server answered.
         guard let result = fixture else {
+            countOutcome(nil)
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
+        countOutcome(result.0)
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: result.0, httpVersion: nil, headerFields: ["Content-Type": "application/json"]) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -196,6 +204,13 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() { delayedResponse?.cancel() }
+
+    /// `http 2xx` / `http 4xx` / `http 5xx` / `http dropped`: what the fixture server answered, so a bench run can show
+    /// that its numbers do not come from refused or dropped requests.
+    private func countOutcome(_ status: Int?) {
+        guard PerfFixture.countersProbe else { return }
+        PerfCounters.shared.increment(status.map { "http \($0 / 100)xx" } ?? "http dropped")
+    }
 }
 /// KRI-1625 (`KRIA_CHAT_REQUEST_CAPTURE=<path>`): every editor-commit and chat-turn POST the app sends is appended to
 /// the file as one `{"path": ..., "body": ...}` line, so a UI test (another process) can read what left the phone.

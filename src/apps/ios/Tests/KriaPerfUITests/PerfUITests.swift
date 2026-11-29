@@ -78,9 +78,13 @@ final class PerfUITests: XCTestCase {
             samples += 1
         }
         /// `PERF <test> key=average ...` for the keys `prefixes` select: requests per route, rebuilds, fetches.
-        func report(_ test: String, prefixes: [String]) {
+        /// `always` names keys printed even when they never ticked: a counter that is absent from a result reads as
+        /// "not measured" to `zero_wait_gates.py`, and a gate that wants zero needs the zero written down.
+        func report(_ test: String, prefixes: [String], always: [String] = []) {
             guard samples > 0 else { return }
-            let pairs = totals.filter { entry in prefixes.contains { entry.key.hasPrefix($0) } }
+            var totals = totals
+            for key in always where totals[key] == nil { totals[key] = 0 }
+            let pairs = totals.filter { entry in always.contains(entry.key) || prefixes.contains { entry.key.hasPrefix($0) } }
                 .sorted { $0.key < $1.key }
                 .map { "\($0.key.replacingOccurrences(of: " ", with: "_"))=\(String(format: "%.2f", Double($0.value) / Double(samples)))" }
             print("PERF \(test) \(pairs.joined(separator: " "))")
@@ -140,6 +144,72 @@ final class PerfUITests: XCTestCase {
             app.terminate()
         }
         book.report("testLaunchExpiredToken", prefixes: ["net ", "auth ", "fullread ", "t ", "fixture "])
+    }
+
+    // MARK: Zero-wait baseline (KRI-1673)
+
+    /// What every zero-wait scenario reports besides its own counters: main-thread stalls, and what the fixture
+    /// server answered (a run full of refused or dropped requests measured nothing).
+    private static let commonPrefixes = ["main.stalls250", "main.maxStallMs", "http "]
+    private static let commonAlways = ["main.stalls250", "http 5xx", "http dropped"]
+
+    /// One launch's reading for the launch scenarios: the app's counters plus `transcriptMs`, milliseconds from
+    /// process start to the first transcript state (-1 when no transcript appeared).
+    private func launchReading(_ app: XCUIApplication, transcriptShown: Bool) -> [String: Int] {
+        var reading = counters(app)
+        reading["transcriptMs"] = transcriptShown ? (reading["t transcript.visible"] ?? -1) : -1
+        reading["transcript.shown"] = transcriptShown ? 1 : 0
+        return reading
+    }
+
+    private static let launchPrefixes = ["net ", "workspace.", "transcript", "capabilities."] + commonPrefixes
+    private static let launchAlways = ["workspace.recovery.shown", "workspace.loading.shown", "transcriptMs", "transcript.shown"] + commonAlways
+
+    /// A warm launch (chat list and transcript on disk) while the capabilities read takes ten seconds: how long until
+    /// the transcript is on screen, and whether the creator was shown "Your workspace couldn’t open." or the loading
+    /// screen meanwhile. Then the same launch with no connection at all, and a first launch (nothing on disk) with
+    /// the slow read, each once.
+    func testColdLaunchCapabilitiesSlow() {
+        let slow = ["KRIA_FIXTURE_CAPABILITIES_DELAY_MS": "10000"]
+        warmCache()
+        var book = CounterBook()
+        measure(metrics: [interval("launch.toTranscript"), interval("launch.toPixels")], options: options) {
+            let app = makeApp(slow)
+            app.launch()
+            let shown = transcriptRows(app).firstMatch.waitForExistence(timeout: 30)
+            XCTAssertTrue(shown, "The transcript never appeared")
+            var reading = launchReading(app, transcriptShown: shown)
+            reading["capabilities.delayMs"] = 10_000
+            book.add(reading)
+            app.terminate()
+        }
+        book.report("testColdLaunchCapabilitiesSlow", prefixes: Self.launchPrefixes, always: Self.launchAlways)
+
+        func once(_ prefix: String, _ app: XCUIApplication) {
+            app.launch()
+            var variant = CounterBook()
+            variant.add(launchReading(app, transcriptShown: transcriptRows(app).firstMatch.waitForExistence(timeout: 30))
+                .reduce(into: [:]) { $0[prefix + $1.key] = $1.value })
+            app.terminate()
+            variant.report("testColdLaunchCapabilitiesSlow", prefixes: Self.launchPrefixes.map { prefix + $0 }, always: Self.launchAlways.map { prefix + $0 })
+        }
+        once("offline.", makeApp(["KRIA_FIXTURE_OFFLINE": "1"]))
+        once("first.", makeApp(reset: true, slow))
+    }
+
+    /// Polls the app's counters until `done` accepts a reading (or `timeout`), and returns the last one read.
+    private func countersWhen(_ app: XCUIApplication, timeout: TimeInterval, _ done: ([String: Int]) -> Bool) -> [String: Int] {
+        let deadline = Date().addingTimeInterval(timeout)
+        var reading = counters(app)
+        while !done(reading), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            reading = counters(app)
+        }
+        return reading
+    }
+
+    private func difference(_ after: [String: Int], _ before: [String: Int]) -> [String: Int] {
+        after.reduce(into: [:]) { $0[$1.key] = $1.value - (before[$1.key] ?? 0) }
     }
 
     // MARK: Opening chats
@@ -466,6 +536,102 @@ final class PerfUITests: XCTestCase {
             waitForPoster(app)
             app.terminate()
         }
+    }
+
+    /// Gallery tapped straight after a later launch (it was opened once before) while the list takes three seconds:
+    /// the wait from the tap to the first row, and whether a row was drawn before the list answered.
+    func testGalleryOpenSlowList() {
+        let environment = ["KRIA_GALLERY_ITEMS": "200"]
+        let first = makeApp(reset: true, environment)
+        first.launch()
+        waitForTranscript(first)
+        openGallery(first)
+        waitForPoster(first)
+        RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+        first.terminate()
+        var book = CounterBook()
+        measure(metrics: [interval("gallery.open")], options: options) {
+            let app = makeApp(environment.merging(["KRIA_FIXTURE_GALLERY_LIST_DELAY_MS": "3000"]) { $1 })
+            app.launch()
+            waitForTranscript(app)
+            openGallery(app)
+            waitForPoster(app)
+            var reading = countersWhen(app, timeout: 15) { $0["t fixture.jobs.sent"] != nil && $0["t gallery.row"] != nil }
+            let row = reading["t gallery.row"], sent = reading["t fixture.jobs.sent"], tap = reading["t gallery.tap"]
+            reading["gallery.rows.shown"] = row == nil ? 0 : 1
+            reading["gallery.rowsBeforeList"] = (row ?? .max) < (sent ?? 0) ? 1 : 0
+            reading["gallery.rowMs"] = (row ?? 0) - (tap ?? 0)
+            reading["gallery.listDelayMs"] = 3000
+            book.add(reading)
+            app.terminate()
+        }
+        book.report("testGalleryOpenSlowList", prefixes: ["net ", "gallery.", "poster."] + Self.commonPrefixes,
+                    always: ["gallery.rows.shown", "gallery.rowsBeforeList", "gallery.rowMs", "gallery.listDelayMs"] + Self.commonAlways)
+    }
+
+    /// Images fetched from the network the second time a screen is shown: the gallery closed and opened again, the
+    /// gallery after a relaunch, and a chat with clip thumbnails left and come back to.
+    ///
+    /// The chat half does not work yet: the seeded chat (`KRIA_CHAT_SEED_MEDIA`) fetches no thumbnail on its first
+    /// open either (`chat.first.imageFetches` reads 0), so its "0 on reopen" says nothing. `zero_wait_gates.py` reads
+    /// that as NO DATA for C2, not as a pass, until a chat here really loads its thumbnails from the network.
+    func testReopenImageFetches() {
+        let gallery = ["KRIA_GALLERY_ITEMS": "200"]
+        var app = makeApp(reset: true, gallery)
+        app.launch()
+        waitForTranscript(app)
+        openGallery(app)
+        waitForPoster(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        var reading: [String: Int] = [:]
+        let first = counters(app)["poster.network"] ?? 0
+        reading["gallery.first.imageFetches"] = first
+        closeGallery(app)
+        openGallery(app)
+        waitForPoster(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        var last = counters(app)
+        reading["gallery.reopen.imageFetches"] = (last["poster.network"] ?? 0) - first
+        reading["main.stalls250"] = last["main.stalls250"] ?? 0
+        app.terminate()
+
+        app = makeApp(gallery)
+        app.launch()
+        waitForTranscript(app)
+        openGallery(app)
+        waitForPoster(app)
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        last = counters(app)
+        reading["gallery.relaunch.imageFetches"] = last["poster.network"] ?? 0
+        reading["main.stalls250", default: 0] += last["main.stalls250"] ?? 0
+        app.terminate()
+
+        app = makeApp(reset: true, ["KRIA_CHAT_SEED_MEDIA": "3"])
+        app.launch()
+        waitForTranscript(app)
+        openChat(app, "Chat 2")
+        let thumbnails = countersWhen(app, timeout: 15) { ($0["poster.network"] ?? 0) >= 3 }["poster.network"] ?? 0
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let seen = counters(app)["poster.network"] ?? 0
+        reading["chat.first.imageFetches"] = thumbnails
+        openChat(app, "Chat 3")
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let away = counters(app)["poster.network"] ?? 0
+        openChat(app, "Chat 2")
+        RunLoop.current.run(until: Date().addingTimeInterval(3))
+        last = counters(app)
+        reading["chat.reopen.imageFetches"] = (last["poster.network"] ?? 0) - away
+        reading["chat.other.imageFetches"] = away - seen
+        reading["main.stalls250", default: 0] += last["main.stalls250"] ?? 0
+        reading["http 5xx"] = last["http 5xx"] ?? 0
+        reading["http dropped"] = last["http dropped"] ?? 0
+        app.terminate()
+
+        var book = CounterBook()
+        book.add(reading)
+        book.report("testReopenImageFetches", prefixes: ["gallery.", "chat."] + Self.commonPrefixes,
+                    always: ["gallery.first.imageFetches", "gallery.reopen.imageFetches", "gallery.relaunch.imageFetches",
+                             "chat.first.imageFetches", "chat.reopen.imageFetches"] + Self.commonAlways)
     }
 
     /// Functional guard for library paging: with 200 videos the gallery reaches video 150 by scrolling. Fails on a

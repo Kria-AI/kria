@@ -21,6 +21,10 @@ import SwiftUI
 /// | `KRIA_EDITOR_FIXTURE`            | `1` = seeded chats have a finished render the editor can open: job status, timeline, three source clips |
 /// | `KRIA_EDITOR_TIMELINE_DELAY_MS`  | delay only editor source-pool responses while real preparation is pending |
 /// | `KRIA_EDITOR_CHANGED_HANDOFF`    | `1` = a completing followup changes the same target's title/generation; encoded render stays pending |
+/// | `KRIA_FIXTURE_CAPABILITIES_DELAY_MS` | every `GET /creation-threads/capabilities`, the first included, answers this much later |
+/// | `KRIA_FIXTURE_OFFLINE`           | `1` = no request gets a response (`notConnectedToInternet`), as with no connection |
+/// | `KRIA_FIXTURE_GALLERY_LIST_DELAY_MS` | every `GET /me/jobs` answers this much later |
+/// | `KRIA_CHAT_SEED_MEDIA`           | every seeded chat has this many attached clips whose thumbnails load from the network, re-signed on every read |
 ///
 /// `-perf-reset` wipes the disk store on launch.
 enum PerfFixture {
@@ -29,6 +33,10 @@ enum PerfFixture {
     static var latencyMS: Int { Int(env["KRIA_FIXTURE_LATENCY_MS"] ?? "") ?? 0 }
     static var fullProjectionMS: Int { Int(env["KRIA_FIXTURE_FULL_PROJECTION_MS"] ?? "") ?? 0 }
     static var editorTimelineMS: Int { Int(env["KRIA_EDITOR_TIMELINE_DELAY_MS"] ?? "") ?? 0 }
+    static var capabilitiesDelayMS: Int { Int(env["KRIA_FIXTURE_CAPABILITIES_DELAY_MS"] ?? "") ?? 0 }
+    static var offline: Bool { env["KRIA_FIXTURE_OFFLINE"] == "1" }
+    static var galleryListDelayMS: Int { Int(env["KRIA_FIXTURE_GALLERY_LIST_DELAY_MS"] ?? "") ?? 0 }
+    static var seedMediaCount: Int { Int(env["KRIA_CHAT_SEED_MEDIA"] ?? "") ?? 0 }
     static var seedThreadCount: Int { Int(env["KRIA_CHAT_SEED_THREADS"] ?? "") ?? 0 }
     static var galleryItemCount: Int { Int(env["KRIA_GALLERY_ITEMS"] ?? "") ?? 0 }
     static var expiredToken: Bool { env["KRIA_FIXTURE_EXPIRED_TOKEN"] == "1" }
@@ -52,6 +60,8 @@ enum PerfFixture {
     static func delay(for request: URLRequest) -> TimeInterval {
         var milliseconds = latencyMS
         if fullProjectionMS > 0, isFullProjectionRead(request) { milliseconds += fullProjectionMS }
+        if capabilitiesDelayMS > 0, request.url?.path == "/creation-threads/capabilities" { milliseconds += capabilitiesDelayMS }
+        if galleryListDelayMS > 0, request.url?.path == "/me/jobs" { milliseconds += galleryListDelayMS }
         if editorFixture, editorTimelineMS > 0, (request.httpMethod ?? "GET") == "GET", let url = request.url {
             let parts = url.path.split(separator: "/")
             if parts.count == 5, parts[0] == "generative-jobs", parts[2] == "variants", parts[4] == "timeline" {
@@ -111,6 +121,7 @@ enum PerfFixture {
             return seededThreadList(query: query)
         }
         if method == "GET", path == "/me/jobs", galleryItemCount > 0 {
+            Perf.mark("fixture.jobs.sent")
             return galleryPage(query: query)
         }
         return nil
@@ -228,7 +239,7 @@ enum PerfFixture {
     static func seededThread(_ index: Int, runtime: Int, includeEvents: Bool = true) -> [String: Any] {
         let id = seededThreadID(index)
         let count = longHistoryCount ?? 12
-        let events: [[String: Any]] = !includeEvents ? [] : (0..<count).map { sequence in
+        var events: [[String: Any]] = !includeEvents ? [] : (0..<count).map { sequence in
             let isUser = sequence.isMultiple(of: 2)
             return [
                 "id": UUID().uuidString, "sequence": sequence, "revision": sequence + 1,
@@ -240,9 +251,26 @@ enum PerfFixture {
                 "payload": [String: Any](), "created_at": timestamp(hoursAgo: index),
             ]
         }
+        var state: [String: Any] = ["format": "montage", "edit_format": "montage"]
+        var revision = count
+        if seedMediaCount > 0 {
+            let media: [[String: Any]] = (0..<seedMediaCount).map { item in
+                ["media_id": "seed-\(index)-\(item).mp4", "kind": "video", "filename": "Clip \(item + 1).mp4", "duration_s": 5.0,
+                 "content_type": "video/mp4",
+                 "poster_url": "https://\(PerfPosterURLProtocol.host)/chat-\(index)-\(item).jpg?sig=\(UUID().uuidString)"]
+            }
+            state["media"] = media
+            if includeEvents {
+                revision += 1
+                events.append([
+                    "id": UUID().uuidString, "sequence": count, "revision": revision, "role": "user", "event_type": "media_added",
+                    "content": "", "payload": ["media": media, "media_count": media.count], "created_at": timestamp(hoursAgo: index),
+                ])
+            }
+        }
         var thread: [String: Any] = [
-            "id": id, "title": "Chat \(index + 1)", "status": "active", "revision": count, "runtime_version": runtime,
-            "state": ["format": "montage", "edit_format": "montage"], "events": events,
+            "id": id, "title": "Chat \(index + 1)", "status": "active", "revision": revision, "runtime_version": runtime,
+            "state": state, "events": events,
             "active_plan_item_id": id, "updated_at": timestamp(hoursAgo: index),
         ]
         if editorFixture {
@@ -372,7 +400,7 @@ final class PerfPosterURLProtocol: URLProtocol, @unchecked Sendable {
     private var pending: DispatchWorkItem?
 
     static func registerIfNeeded() {
-        guard PerfFixture.galleryItemCount > 0 else { return }
+        guard PerfFixture.galleryItemCount > 0 || PerfFixture.seedMediaCount > 0 else { return }
         URLProtocol.registerClass(PerfPosterURLProtocol.self)
         PerfCounters.shared.increment("poster.protocolRegistered")
     }
