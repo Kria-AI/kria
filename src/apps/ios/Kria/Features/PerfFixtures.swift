@@ -25,6 +25,12 @@ import SwiftUI
 /// | `KRIA_FIXTURE_OFFLINE`           | `1` = no request gets a response (`notConnectedToInternet`), as with no connection |
 /// | `KRIA_FIXTURE_GALLERY_LIST_DELAY_MS` | every `GET /me/jobs` answers this much later |
 /// | `KRIA_CHAT_SEED_MEDIA`           | every seeded chat has this many attached clips whose thumbnails load from the network, re-signed on every read |
+/// | `KRIA_FIXTURE_UPLOAD_BENCH`      | `1` = the upload bench: `perf-pick-five` picks five clips through the app's own pipeline (see `PerfUploadBench`) |
+/// | `KRIA_FIXTURE_UPLINK_KBPS`       | the storage PUT takes its bytes at this rate, one upload's bytes at a time; unset = no pacing |
+/// | `KRIA_FIXTURE_PUT_HOLD_MS`       | every storage PUT is held this long first (storage that accepts nothing yet) |
+/// | `KRIA_FIXTURE_RESERVE_DELAY_MS`  | every `POST .../upload-urls` answers this much later |
+/// | `KRIA_FIXTURE_EXPORT_HOLD_MS`    | every Photos export stand-in takes this much longer (an asset still in iCloud) |
+/// | `KRIA_FIXTURE_UNTICK_AFTER_MS`   | the bench un-chooses its first clip this long after the pick |
 ///
 /// `-perf-reset` wipes the disk store on launch.
 enum PerfFixture {
@@ -37,6 +43,12 @@ enum PerfFixture {
     static var offline: Bool { env["KRIA_FIXTURE_OFFLINE"] == "1" }
     static var galleryListDelayMS: Int { Int(env["KRIA_FIXTURE_GALLERY_LIST_DELAY_MS"] ?? "") ?? 0 }
     static var seedMediaCount: Int { Int(env["KRIA_CHAT_SEED_MEDIA"] ?? "") ?? 0 }
+    static var uploadBench: Bool { env["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" }
+    static var uplinkKbps: Int { Int(env["KRIA_FIXTURE_UPLINK_KBPS"] ?? "") ?? 0 }
+    static var putHoldMS: Int { Int(env["KRIA_FIXTURE_PUT_HOLD_MS"] ?? "") ?? 0 }
+    static var reserveDelayMS: Int { Int(env["KRIA_FIXTURE_RESERVE_DELAY_MS"] ?? "") ?? 0 }
+    static var exportHoldMS: Int { Int(env["KRIA_FIXTURE_EXPORT_HOLD_MS"] ?? "") ?? 0 }
+    static var untickAfterMS: Int? { Int(env["KRIA_FIXTURE_UNTICK_AFTER_MS"] ?? "") }
     static var seedThreadCount: Int { Int(env["KRIA_CHAT_SEED_THREADS"] ?? "") ?? 0 }
     static var galleryItemCount: Int { Int(env["KRIA_GALLERY_ITEMS"] ?? "") ?? 0 }
     static var expiredToken: Bool { env["KRIA_FIXTURE_EXPIRED_TOKEN"] == "1" }
@@ -62,6 +74,7 @@ enum PerfFixture {
         if fullProjectionMS > 0, isFullProjectionRead(request) { milliseconds += fullProjectionMS }
         if capabilitiesDelayMS > 0, request.url?.path == "/creation-threads/capabilities" { milliseconds += capabilitiesDelayMS }
         if galleryListDelayMS > 0, request.url?.path == "/me/jobs" { milliseconds += galleryListDelayMS }
+        if reserveDelayMS > 0, request.httpMethod == "POST", request.url?.path.hasSuffix("/upload-urls") == true { milliseconds += reserveDelayMS }
         if editorFixture, editorTimelineMS > 0, (request.httpMethod ?? "GET") == "GET", let url = request.url {
             let parts = url.path.split(separator: "/")
             if parts.count == 5, parts[0] == "generative-jobs", parts[2] == "variants", parts[4] == "timeline" {
@@ -213,6 +226,10 @@ enum PerfFixture {
         SHA256Fingerprinter.observer = { byteCount in
             PerfCounters.shared.increment("sha256.files")
             PerfCounters.shared.increment("sha256.bytes", by: Int(byteCount))
+            if uploadBench, PerfUploadBench.pickSizes.contains(byteCount) {
+                PerfCounters.shared.increment("sha256.pickFiles")
+                PerfCounters.shared.increment("sha256.pickBytes", by: Int(byteCount))
+            }
         }
     }
 
@@ -488,6 +505,7 @@ extension PerfFixture {
         let models: [any PersistentModel.Type] = [CachedProject.self, CachedAsset.self, CachedUploadJob.self, CachedReceipt.self]
         let schema = Schema(models)
         let directory = URL.applicationSupportDirectory.appending(path: "perf", directoryHint: .isDirectory)
+        if uploadBench { PerfUploadBench.wipeDisk() }
         if resetRequested {
             // An image a suggestion card was making, and the overlays handed to the review: both survive a closed app.
             for key in UserDefaults.standard.dictionaryRepresentation().keys

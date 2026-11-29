@@ -1399,6 +1399,12 @@ struct ChatComposer: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: dictation?.phase)
         .onDisappear { dictation?.cancel() }
+        .onChange(of: canSend, initial: true) { _, enabled in
+            #if DEBUG
+            PerfCounters.shared.set("composer.canSend", enabled ? 1 : 0)
+            #endif
+            if enabled { Perf.endOpenOnNextFrame("upload.pick.toSendEnabled") }
+        }
     }
 
     private var answeringCapsule: some View {

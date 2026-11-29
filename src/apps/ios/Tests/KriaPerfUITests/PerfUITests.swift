@@ -212,6 +212,117 @@ final class PerfUITests: XCTestCase {
         after.reduce(into: [:]) { $0[$1.key] = $1.value - (before[$1.key] ?? 0) }
     }
 
+    // MARK: Zero-wait: picking clips
+
+    private var uploadEnvironment: [String: String] {
+        [
+            "KRIA_CHAT_SEED_THREADS": "3", "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_CHAT_UPLOADS_LAND": "1", "KRIA_FIXTURE_UPLOAD_BENCH": "1",
+            // The uplink is an assumption like the latency: `TEST_RUNNER_KRIA_PERF_UPLINK_KBPS=2000 scripts/ios/bench.sh ...`.
+            "KRIA_FIXTURE_UPLINK_KBPS": ProcessInfo.processInfo.environment["KRIA_PERF_UPLINK_KBPS"] ?? "8000",
+        ]
+    }
+
+    private static let uploadPrefixes = ["net ", "upload.", "export.", "sha256.", "gate.", "untick.", "thumb.", "send.", "put.", "reserve."] + commonPrefixes
+    private static let uploadAlways = [
+        "upload.attached", "upload.puts", "upload.reserves", "upload.fullReads", "upload.failures", "upload.recordsLeft",
+        "upload.turns.beforeLastAttach", "upload.turns.afterLastAttach", "upload.thumbnail.shown",
+        "sha256.pickBytes", "sha256.pickFiles", "gate.proxy.duringReserve", "gate.proxy.maxActive", "export.startDelayMs",
+    ] + commonAlways
+
+    /// One pick of five clips, from a fresh launch to the turn the creator sends with them: types a prompt, taps the
+    /// bench's pick, taps Send as soon as the composer allows it, and waits for `attached` clips and the accepted turn.
+    /// Returns the settled counters with `send.enabledMs`, the wait from the pick to an enabled Send as the test saw it.
+    private func pickFiveClips(_ app: XCUIApplication, attached: Int, file: StaticString = #filePath, line: UInt = #line) -> [String: Int] {
+        app.launch()
+        waitForTranscript(app)
+        let field = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Message Kria'")).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20), "The chat has no composer", file: file, line: line)
+        field.tap()
+        field.typeText("Make it punchy")
+        let send = app.buttons["chat-send-message"]
+        XCTAssertTrue(send.waitForExistence(timeout: 10) && send.isEnabled, "Send is not enabled with a typed prompt", file: file, line: line)
+        let pick = app.buttons["perf-pick-five"]
+        XCTAssertTrue(pick.waitForExistence(timeout: 10), "The upload bench is not mounted", file: file, line: line)
+        XCTAssertEqual(countersWhen(app, timeout: 20) { $0["upload.ready"] == 1 }["upload.ready"], 1, "The upload bench never became ready", file: file, line: line)
+        // The bench's controls sit in a window of their own, which the accessibility hit test does not always reach;
+        // a touch at their place does.
+        pick.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let picked = Date()
+        var enabledMS = -1
+        while Date().timeIntervalSince(picked) < 120 {
+            // The composer needs a moment to hear about the pick; an enabled Send before that is the old state.
+            if Date().timeIntervalSince(picked) > 0.3, send.isEnabled {
+                enabledMS = Int(Date().timeIntervalSince(picked) * 1000)
+                send.tap()
+                break
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertGreaterThanOrEqual(enabledMS, 0, "Send never became enabled", file: file, line: line)
+        var reading = countersWhen(app, timeout: 120) {
+            ($0["upload.attached"] ?? 0) >= attached && ($0["upload.turns.beforeLastAttach"] ?? 0) + ($0["upload.turns.afterLastAttach"] ?? 0) >= 1
+        }
+        XCTAssertEqual(reading["upload.attached"] ?? 0, attached, "Not every clip attached", file: file, line: line)
+        // The last attach's own bookkeeping (thumbnail, ledger, record removal) settles before the disk is read.
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+        app.buttons["perf-upload-audit"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        reading = countersWhen(app, timeout: 10) { ($0["upload.audits"] ?? 0) >= 1 }
+        XCTAssertEqual(reading["upload.audits"] ?? 0, 1, "The settled reading was never taken", file: file, line: line)
+        reading["send.enabledMs"] = enabledMS
+        // How often a pending row drew its thumbnail depends on how the list happened to redraw; whether one did does not.
+        reading["upload.thumbnail.shown"] = min(1, reading["upload.thumbnail.shown"] ?? 0)
+        return reading
+    }
+
+    /// Five clips picked from Photos (one of them two seconds late, as from iCloud) on a paced uplink: the waits from
+    /// the tap to the first thumbnail, to an enabled Send, to the accepted turn and to the last attach, the pipeline's
+    /// own `talk.use.*` segments, and what it cost in requests, hashing and export slots.
+    func testPickFiveClipsToAttached() {
+        var book = CounterBook()
+        let segments = ["stageCopy", "proxyGateWait", "import", "proxyTranscode", "contract", "reserve", "put", "attach"]
+        let metrics = ["upload.pick.toThumbnail", "upload.pick.toSendEnabled", "upload.pick.toTurnAccepted", "upload.pick.toLastAttached"].map(interval)
+            + segments.map { interval("talk.use.\($0)") }
+        measure(metrics: metrics, options: options) {
+            let app = makeApp(reset: true, uploadEnvironment)
+            book.add(pickFiveClips(app, attached: 5))
+            app.terminate()
+        }
+        book.report("testPickFiveClipsToAttached", prefixes: Self.uploadPrefixes, always: Self.uploadAlways)
+    }
+
+    private func pickFiveClipsVariant(_ test: String, _ environment: [String: String], attached: Int = 5, always: [String]) {
+        let app = makeApp(reset: true, uploadEnvironment.merging(environment) { $1 })
+        var book = CounterBook()
+        book.add(pickFiveClips(app, attached: attached))
+        app.terminate()
+        book.report(test, prefixes: Self.uploadPrefixes, always: Self.uploadAlways + always)
+    }
+
+    /// Every export held three seconds (nothing has come down from iCloud yet): is a thumbnail on a pending row before
+    /// the first export returns?
+    func testPickFiveClipsExporterBlocked() {
+        pickFiveClipsVariant("testPickFiveClipsExporterBlocked", ["KRIA_FIXTURE_EXPORT_HOLD_MS": "3000"],
+                             always: ["thumb.whileExportBlocked", "export.blockedMs"])
+    }
+
+    /// The first clip un-chosen 200 ms after the pick: the requests made for it and the files it left behind.
+    func testPickFiveClipsUntickEarly() {
+        pickFiveClipsVariant("testPickFiveClipsUntickEarly", ["KRIA_FIXTURE_UNTICK_AFTER_MS": "200"], attached: 4,
+                             always: ["untick.requests", "untick.tmpFiles", "untick.exports", "untick.afterMs"])
+    }
+
+    /// Every reservation two seconds slow: does a clip keep its proxy-export slot while it waits for the server?
+    func testPickFiveClipsReserveDelayed() {
+        pickFiveClipsVariant("testPickFiveClipsReserveDelayed", ["KRIA_FIXTURE_RESERVE_DELAY_MS": "2000"], always: ["reserve.delayMs"])
+    }
+
+    /// Storage takes nothing for four seconds: is Send enabled meanwhile, and when does the turn go out?
+    func testPickFiveClipsPutBlocked() {
+        pickFiveClipsVariant("testPickFiveClipsPutBlocked", ["KRIA_FIXTURE_PUT_HOLD_MS": "4000"],
+                             always: ["send.enabledWhilePutBlocked", "put.holdMs"])
+    }
+
     // MARK: Opening chats
 
     /// Functional guard for the persisted transcript: after a chat has been opened once, relaunching shows its

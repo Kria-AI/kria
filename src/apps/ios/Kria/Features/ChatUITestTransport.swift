@@ -125,6 +125,15 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
+        if PerfFixture.uploadBench {
+            PerfUploadBench.shared.arrived(request)
+            if let delay = PerfUploadBench.shared.putDelay(for: request) {
+                let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
+                delayedResponse = work
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+                return
+            }
+        }
         if request.httpMethod == "POST", request.url?.path == "/creation-threads",
            let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_CREATE_DELAY"].flatMap(Double.init), delay > 0 {
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
@@ -553,6 +562,7 @@ final class CreationChatFixture: @unchecked Sendable {
             let reply = AccountTextPreferenceFixture.shared.reply(request, stale: false, learning: true, initiallyEnabled: true)
             return (reply.0, Data(reply.1.utf8))
         }
+        if PerfFixture.uploadBench { PerfUploadBench.shared.answered(request, body: body) }
         if let reply = rerecordRespond(request, path: path, body: body) { return reply }
         if Self.uploadsLand, request.url?.host == "fixture.invalid", request.httpMethod == "PUT" {
             if Self.partialUploads, let id = request.url?.lastPathComponent,
@@ -688,7 +698,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 capabilities["editor_state_turns"] = true
                 capabilities["editor_state_max_bytes"] = 262_144
             }
-            if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" {
+            if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" || PerfFixture.uploadBench {
                 capabilities["phone_rendering"] = ["enabled": true, "recipe_versions": [1, 2], "verified_features": MediaCapability.allCases.map(\.rawValue)]
             }
             return response(capabilities)
@@ -970,7 +980,7 @@ final class CreationChatFixture: @unchecked Sendable {
         // real server, one `media_added` per file, so the pending rows turn into the media strip.
         if Self.uploadsLand, parts.count == 3, parts[2] == "upload-urls", request.httpMethod == "POST" {
             let files = body["files"] as? [[String: Any]] ?? []
-            return response(files.map { file -> [String: Any] in
+            let reservations = files.map { file -> [String: Any] in
                 let isProxy = (file["upload_contract"] as? [String: Any])?["purpose"] as? String == "analysis_proxy"
                 let clientID = file["client_upload_id"] as? String
                 let mediaID = (isProxy ? "analysis-proxy-" : "") + (Self.partialUploads ? clientID ?? UUID().uuidString : UUID().uuidString) + ".mp4"
@@ -978,7 +988,9 @@ final class CreationChatFixture: @unchecked Sendable {
                 return ["media_id": mediaID, "upload_url": "https://fixture.invalid/upload/\(mediaID)",
                         "gcs_path": "fixture/\(mediaID)", "content_type": file["content_type"] as? String ?? "video/mp4",
                         "upload_headers": [String: String]()]
-            })
+            }
+            if PerfFixture.uploadBench { PerfUploadBench.shared.reserved(files: files, reservations: reservations) }
+            return response(reservations)
         }
         if Self.uploadsLand, parts.count == 3, parts[2] == "media", request.httpMethod == "POST" {
             let key = body["client_event_id"] as? String
