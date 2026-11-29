@@ -105,7 +105,12 @@ final class SplitScreenTests: XCTestCase {
                                                      presentation: .postcards, panelOffsets: [.init(x: 0, y: 0)]).validate())
         XCTAssertThrowsError(try SplitScreenSection(id: "bad", start: 0, end: 1, panelWeights: [1, 1, 1],
                                                      presentation: .postcards, panelOffsets: [.init(x: 0.3, y: 0), .init(x: 0, y: 0), .init(x: 0, y: 0)]).validate())
-        XCTAssertThrowsError(try RecipeJSON.decoder().decode(SplitScreenSection.self, from: Data(##"{"id":"bad","start":0,"end":1,"panelWeights":[1,1,1],"gutter":0,"backgroundColor":"#000000","presentation":"contact_sheet_reveal","revealPanel":0}"##.utf8)))
+        let noncanonical = Data(##"""
+        {"id":"bad","start":0,"end":1,"panel_weights":[1,1,1],"gutter":0,
+         "background_color":"#000000","presentation":"contactSheetReveal","reveal_panel":0}
+        """##.utf8)
+        XCTAssertThrowsError(try RecipeJSON.decoder().decode(SplitScreenSection.self, from: noncanonical),
+                             "The wire accepts the server's token, not the Swift case spelling")
     }
 
 #if canImport(CoreImage)
