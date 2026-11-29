@@ -811,6 +811,13 @@ enum NativeEditorUITestFixtures {
                     return .init(id: cue.id, text: dualCaptionLines[request.language]?[index])
                 }
             }
+            // A known line the creator added words to (a re-translate after an edit) translates as the known line.
+            for (language, texts) in dualCaptionLines {
+                if let index = texts.firstIndex(where: { cue.text.hasPrefix($0) }) {
+                    source = source ?? language
+                    return .init(id: cue.id, text: dualCaptionLines[request.language]?[index])
+                }
+            }
             return .init(id: cue.id, text: nil)
         }
         let dropped = lines.filter { $0.text == nil }.map(\.id)
