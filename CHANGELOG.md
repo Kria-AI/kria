@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.28.0] - 2026-11-29
+
+### Changed
+- fix(kria): Cusco T1 "Good Take": a word said twice is cut like a restart, and a doubled word never splits a caption (KRI-1626) (#2560) <!-- release-pr: 2560 -->
+
 ## [0.91.27.0] - 2026-11-29
 
 ### Changed
