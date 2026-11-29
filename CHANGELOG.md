@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.31.0] - 2026-11-29
+
+### Changed
+- fix(ios): keep photo holds free of video source clocks on Save (KRI-1651) (#2568) <!-- release-pr: 2568 -->
+
 ## [0.91.30.0] - 2026-11-29
 
 ### Changed
