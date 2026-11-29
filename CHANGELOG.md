@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.29.0] - 2026-11-29
+
+### Changed
+- test(ios): the editor chrome test lists the rail's five tools (KRI-1663) (#2567) <!-- release-pr: 2567 -->
+
 ## [0.91.28.0] - 2026-11-29
 
 ### Changed
