@@ -370,6 +370,7 @@ async def test_native_http_save_reopens_and_resaves_creative_montage_layout(
     saved_project, monkeypatch, presentation, section_fields
 ):
     """The phone's signed HTTP Save persists each creative layout before its next Save."""
+    from app.services.client_protocol import MONTAGE_LAYOUTS_FEATURE, MONTAGE_LAYOUTS_PROTOCOL
     from app.services.device_render import device_status
     from app.services.editor_empty_drafts import attach_saved_editor_drafts, saved_editor_draft
     from app.services.mobile_auth import issue_access_token
@@ -388,7 +389,7 @@ async def test_native_http_save_reopens_and_resaves_creative_montage_layout(
     monkeypatch.setattr(
         settings,
         "phone_render_verified_features",
-        [*settings.phone_render_verified_features, "montageLayouts"],
+        [*settings.phone_render_verified_features, MONTAGE_LAYOUTS_FEATURE],
     )
     monkeypatch.setattr(settings, "mobile_jwt_secret", "durable-native-editor-session")
     monkeypatch.setattr(
@@ -487,8 +488,8 @@ async def test_native_http_save_reopens_and_resaves_creative_montage_layout(
         await j.db.commit()
     headers = {
         "Authorization": f"Bearer {access_token}",
-        "X-Kria-Client-Protocol": "65",
-        "X-Kria-Client-Features": "montageLayouts",
+        "X-Kria-Client-Protocol": str(MONTAGE_LAYOUTS_PROTOCOL),
+        "X-Kria-Client-Features": MONTAGE_LAYOUTS_FEATURE,
     }
     route = f"/plan-items/{item_id}/variants/original_text/editor-commit"
     with TestClient(app, raise_server_exceptions=False) as client:
