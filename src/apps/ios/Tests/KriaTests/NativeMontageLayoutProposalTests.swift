@@ -89,13 +89,17 @@ final class NativeMontageLayoutProposalTests: XCTestCase {
             let candidate = try XCTUnwrap(try proposal(layout: layout).candidate(in: fixtureDocument(), photoSlots: ["b"]))
             var seeded = candidate.document
             let sectionID = candidate.sectionID
-            let still = "\(sectionID)-panel-1"
+            let identity = try XCTUnwrap(NativeMontageOccurrenceIdentity(sectionID: sectionID))
+            let still = identity.slotID(.firstSupport)
             seeded.clips[0].raw["source_crop"] = .object(["x": .number(0.1), "width": .number(0.8)])
             let originalPanel = seeded.clips[0]
             let adjusted = try XCTUnwrap(seeded.montageLayoutResizing(sectionID: sectionID, edge: .start, delta: 0.2, photoSlots: [still]))
             let resized = try XCTUnwrap(adjusted.montageLayoutResizing(sectionID: sectionID, edge: .end, delta: 0.3, photoSlots: [still]))
             XCTAssertEqual(totalDuration(resized), totalDuration(seeded), accuracy: 0.000001, layout)
             XCTAssertEqual(resized.clips.suffix(2), seeded.clips.suffix(2), layout)
+            XCTAssertEqual(resized.clips[0].id, identity.slotID(.lead))
+            XCTAssertEqual(resized.clips[4].id, identity.slotID(.tail))
+            XCTAssertNotNil(UUID(uuidString: still))
             XCTAssertEqual(resized.clips[0].inS, 0, accuracy: 0.000001, layout)
             XCTAssertEqual(try XCTUnwrap(resized.clips[0].durationS), 0.2, accuracy: 0.000001, layout)
             XCTAssertNil(resized.clips[0].raw["source_crop"], "Full-screen anchor retains its original crop")
@@ -108,7 +112,7 @@ final class NativeMontageLayoutProposalTests: XCTestCase {
 
             let reopened = EditorDocument(snapshot: resized.encodeSnapshot())
             let restored = try XCTUnwrap(reopened.montageLayoutResizing(sectionID: sectionID, edge: .start, delta: -0.2, photoSlots: [still]))
-            XCTAssertFalse(restored.clips.contains { $0.id == "\(sectionID)-lead" }, layout)
+            XCTAssertFalse(restored.clips.contains { $0.id == identity.slotID(.lead) }, layout)
             XCTAssertEqual(restored.clips[0].inS, 0, accuracy: 0.000001, layout)
             XCTAssertEqual(try XCTUnwrap(restored.clips[0].durationS), 1.8, accuracy: 0.000001, layout)
         }

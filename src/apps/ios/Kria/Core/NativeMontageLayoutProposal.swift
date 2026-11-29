@@ -59,7 +59,8 @@ struct NativeMontageLayoutProposal: Decodable, Equatable, Sendable {
         guard sourceIndices.count == 3, sourceIndices.allSatisfy({ isSimpleLayoutSource(document.clips[$0]) }),
               document.clips[anchorIndex].durationS.map({ $0 >= durationS - 0.001 }) == true else { return nil }
 
-        let sectionID = "montage-layout-\(UUID().uuidString)"
+        let identity = NativeMontageOccurrenceIdentity(namespace: UUID())
+        let sectionID = identity.sectionID
         var candidate = document
         let anchor = document.clips[anchorIndex]
         guard let anchorDuration = anchor.durationS else { return nil }
@@ -72,7 +73,7 @@ struct NativeMontageLayoutProposal: Decodable, Equatable, Sendable {
         var members = [splitAnchor]
         for (panel, sourceIndex) in sourceIndices.dropFirst().enumerated() {
             var support = document.clips[sourceIndex]
-            support.id = "\(sectionID)-panel-\(panel + 1)"
+            support.id = identity.slotID(panel == 0 ? .firstSupport : .secondSupport)
             support.durationS = durationS
             support.transitionAfter = "cut"
             support.transitionDurationS = nil
@@ -85,7 +86,7 @@ struct NativeMontageLayoutProposal: Decodable, Equatable, Sendable {
         let tailDuration = anchorDuration - durationS
         if tailDuration > 0.001 {
             var tail = anchor
-            tail.id = "\(sectionID)-tail"
+            tail.id = identity.slotID(.tail)
             tail.durationS = tailDuration
             tail.transitionAfter = anchor.transitionAfter
             tail.transitionDurationS = anchor.transitionDurationS
@@ -131,11 +132,37 @@ struct NativeMontageLayoutCandidate: Equatable, Sendable {
     let sectionID: String
 }
 
+/// Occurrence IDs must be UUIDs, even before they first appear in the server's timeline.
+struct NativeMontageOccurrenceIdentity {
+    enum Role: String {
+        case lead
+        case tail
+        case firstSupport
+        case secondSupport
+    }
+
+    let namespace: UUID
+    private static let prefix = "montage-layout-"
+    var sectionID: String { Self.prefix + namespace.uuidString }
+
+    init(namespace: UUID) { self.namespace = namespace }
+
+    init?(sectionID: String) {
+        guard sectionID.hasPrefix(Self.prefix),
+              let namespace = UUID(uuidString: String(sectionID.dropFirst(Self.prefix.count))) else { return nil }
+        self.namespace = namespace
+    }
+
+    func slotID(_ role: Role) -> String {
+        EditorCompatibilityClipIdentity.id(projectID: namespace, slotID: "montage-\(role.rawValue)").uuidString
+    }
+}
+
 enum NativeMontageBoundary {
     case start
     case end
 
-    var flankSuffix: String { self == .start ? "lead" : "tail" }
+    var flankRole: NativeMontageOccurrenceIdentity.Role { self == .start ? .lead : .tail }
     var opposite: Self { self == .start ? .end : .start }
 
     func flankIndex(first: Int, last: Int) -> Int { self == .start ? first - 1 : last + 1 }
@@ -147,6 +174,7 @@ extension EditorDocument {
                                photoSlots: Set<String>) -> EditorDocument? {
         let tolerance = 0.000_001
         guard delta.isFinite, abs(delta) > tolerance,
+              let identity = NativeMontageOccurrenceIdentity(sectionID: sectionID),
               let sectionIndex = splitScreenSections.firstIndex(where: { $0.id == sectionID }),
               splitScreenSections[sectionIndex].isCreativeMontageWindow else { return nil }
         let section = splitScreenSections[sectionIndex]
@@ -154,8 +182,9 @@ extension EditorDocument {
         let nextDuration = section.durationS + resizingBy
         guard nextDuration >= EditorLimits.minClipSeconds - tolerance else { return nil }
         let members = clips.indices.filter { !clips[$0].removed && clips[$0].splitSectionID == sectionID }
+        let supportIDs = Set([identity.slotID(.firstSupport), identity.slotID(.secondSupport)])
         guard members.count == 3, let first = members.first, let last = members.last, last - first == 2,
-              let anchorIndex = members.first(where: { clips[$0].id?.hasPrefix("\(sectionID)-panel-") == false }) else { return nil }
+              let anchorIndex = members.first(where: { clips[$0].id.map { !supportIDs.contains($0) } == true }) else { return nil }
         let anchor = clips[anchorIndex]
         func still(_ slot: EditorTimelineSlot) -> Bool { slot.id.map(photoSlots.contains) ?? false }
         let anchorStill = still(anchor)
@@ -165,7 +194,7 @@ extension EditorDocument {
             let index = side.flankIndex(first: first, last: last)
             guard clips.indices.contains(index) else { return nil }
             let slot = clips[index]
-            return slot.id == "\(sectionID)-\(side.flankSuffix)" ? (index, slot) : nil
+            return slot.id == identity.slotID(side.flankRole) ? (index, slot) : nil
         }
         func compatible(_ own: EditorTimelineSlot, side: NativeMontageBoundary) -> Bool {
             guard !own.removed, own.splitSectionID == nil, own.clipIndex == anchor.clipIndex,
@@ -217,7 +246,7 @@ extension EditorDocument {
             if let own { resized.clips.remove(at: own.index) }
         } else {
             var flank = own?.slot ?? opposite ?? anchor
-            flank.id = "\(sectionID)-\(edge.flankSuffix)"
+            flank.id = identity.slotID(edge.flankRole)
             flank.clearSplitMembership()
             let inPoint = anchorStill ? anchor.inS : (edge == .start ? anchor.inS + delta - flankDuration : anchor.inS + end)
             flank.setMontageWindow(inPoint: inPoint, duration: flankDuration)
@@ -226,11 +255,12 @@ extension EditorDocument {
         }
 
         guard resized.splitScreenIsValid,
-              preservesUnrelatedMontageWindows(resized, sectionID: sectionID) else { return nil }
+              preservesUnrelatedMontageWindows(resized, identity: identity) else { return nil }
         return resized
     }
 
-    private func preservesUnrelatedMontageWindows(_ next: EditorDocument, sectionID: String) -> Bool {
+    private func preservesUnrelatedMontageWindows(_ next: EditorDocument, identity: NativeMontageOccurrenceIdentity) -> Bool {
+        let continuations = Set([identity.slotID(.lead), identity.slotID(.tail)])
         func projection(_ document: EditorDocument) -> NativeEditorTimelineProjection {
             NativeEditorInteraction.timelineProjection(slots: document.clips, carousel: document.carouselMoment,
                                                        splitSections: document.splitScreenSections)
@@ -238,7 +268,7 @@ extension EditorDocument {
         func unrelated(_ document: EditorDocument, _ clock: NativeEditorTimelineProjection) -> [NativeEditorClipWindow] {
             clock.clipWindows.filter { window in
                 let slot = document.clips[window.sourceIndex]
-                return slot.splitSectionID != sectionID && slot.id != "\(sectionID)-lead" && slot.id != "\(sectionID)-tail"
+                return slot.splitSectionID != identity.sectionID && slot.id.map(continuations.contains) != true
             }
         }
         let before = projection(self), after = projection(next)

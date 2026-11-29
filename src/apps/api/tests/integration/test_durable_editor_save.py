@@ -1,17 +1,32 @@
 """Real Save transaction/reopen regression; no render broker or provider calls."""
 
 import copy
+import json
+import os
 import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import settings
-from app.models import ContentPlan, CreatorEditDraft, Job, Persona, PlanItem, User
+from app.main import app
+from app.models import (
+    ContentPlan,
+    CreatorEditDraft,
+    Job,
+    MobileSession,
+    Persona,
+    PlanItem,
+    PlanItemAsset,
+    User,
+)
 from app.routes.generative_jobs import EditorCommitRequest, TimelineSlotEdit
 from app.routes.plan_items import _editor_commit_item
 
@@ -77,6 +92,7 @@ async def saved_project(monkeypatch):
         await db.rollback()
         await db.execute(update(PlanItem).where(PlanItem.id == item_id).values(current_job_id=None))
         await db.execute(delete(Job).where(Job.user_id == uid))
+        await db.execute(delete(PlanItemAsset).where(PlanItemAsset.user_id == uid))
         await db.execute(delete(User).where(User.id == uid))
         await db.commit()
     await engine.dispose()
@@ -330,6 +346,196 @@ async def test_owned_expired_source_keeps_exact_draft_with_recovery(saved_projec
     assert response.ok and response.render_started is False
     assert "reconnect" in response.render_recovery.lower()
     assert response.draft.snapshot["editor_payload"]["sections"]["timeline_slots"][0]["in_s"] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("presentation", "section_fields"),
+    [
+        (
+            "postcards",
+            {
+                "panel_offsets": [
+                    {"x": 0.1, "y": -0.1},
+                    {"x": 0, "y": 0},
+                    {"x": -0.1, "y": 0.1},
+                ]
+            },
+        ),
+        (None, {}),
+        ("contact_sheet_reveal", {"reveal_panel": 1}),
+    ],
+)
+async def test_native_http_save_reopens_and_resaves_creative_montage_layout(
+    saved_project, monkeypatch, presentation, section_fields
+):
+    """The phone's signed HTTP Save persists each creative layout before its next Save."""
+    from app.services.device_render import device_status
+    from app.services.editor_empty_drafts import attach_saved_editor_drafts, saved_editor_draft
+    from app.services.mobile_auth import issue_access_token
+    from app.services.phone_editor_sources import EDITOR_SOURCES_FIELD
+    from tests.routes._editor_capability_job import capability_job, section, slot
+
+    j = saved_project
+    item_id, job_id = j.item.id, j.job.id
+    seed = capability_job(monkeypatch)
+    photo_id = uuid.uuid4()
+    photo = seed.assembly_plan["variants"][0][EDITOR_SOURCES_FIELD]["sources"][4]
+    photo["media_id"] = str(photo_id)
+    photo["visual_binding"]["media_id"] = str(photo_id)
+    j.job.assembly_plan = copy.deepcopy(seed.assembly_plan)
+    j.job.all_candidates = copy.deepcopy(seed.all_candidates)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "montageLayouts"],
+    )
+    monkeypatch.setattr(settings, "mobile_jwt_secret", "durable-native-editor-session")
+    monkeypatch.setattr(
+        "app.routes.plan_items.enqueue_editor_commit_render", lambda *args, **kwargs: None
+    )
+    # The source admission boundary is live on this endpoint. The fixture's
+    # signed provenance names local-only objects, so prove their generations
+    # without asking a storage provider or weakening the production validator.
+    monkeypatch.setattr(
+        "app.routes.editor_sources.storage.object_metadata",
+        lambda _path: SimpleNamespace(generation="1"),
+    )
+    session = MobileSession(
+        user_id=j.uid,
+        token_hash=f"durable-{uuid.uuid4()}",
+        family_id=uuid.uuid4(),
+        provider="test",
+        expires_at=datetime.now(UTC) + timedelta(hours=1),
+    )
+    j.db.add(
+        PlanItemAsset(
+            id=photo_id,
+            plan_item_id=j.item.id,
+            user_id=j.uid,
+            gcs_path=photo["gcs_path"],
+            gcs_generation=photo["generation"],
+            kind="image",
+            status="ready",
+        )
+    )
+    j.db.add(session)
+    await j.db.commit()
+    access_token, _ = issue_access_token(j.uid, session.id)
+
+    # This is the native document shape: three independently addressable source
+    # occurrences, one bounded section, and a presentation-specific field set.
+    # It deliberately includes a photo source in panel 1.
+    wire = {
+        "base_generation": "first",
+        "editor_state_version": 2,
+        "timeline_slots": [
+            slot(0, panel=0),
+            slot(5, panel=1, media_kind="image"),
+            slot(2, panel=2),
+        ],
+        "split_screen_sections": [
+            section(
+                4,
+                3,
+                **({"presentation": presentation} if presentation is not None else {}),
+                **section_fields,
+            )
+        ],
+    }
+    capture_names = {
+        None: "montage-three-way-native-commit.json",
+        "postcards": "montage-postcards-native-commit.json",
+        "contact_sheet_reveal": "montage-contact-sheet-native-commit.json",
+    }
+    capture_path = None
+    evidence_dir = os.environ.get("KRIA_MONTAGE_EVIDENCE")
+    if evidence_dir and (capture_name := capture_names.get(presentation)):
+        candidate = Path(evidence_dir) / capture_name
+        if candidate.is_file():
+            wire = json.loads(candidate.read_text())
+            wire["base_generation"] = "first"
+            capture_path = candidate
+            assert wire["timeline_slots"][0]["duration_s"] == pytest.approx(0.2)
+            assert wire["timeline_slots"][4]["in_s"] == pytest.approx(1.7)
+            # Seed only the original clips, never the new creative placements.
+            # Real admission must distinguish their client UUIDs from stale IDs.
+            original_rows = []
+            for row in wire["timeline_slots"]:
+                if row["slot_id"] not in {"slot-1700", "slot-1701", "slot-1702"}:
+                    continue
+                original = {
+                    key: value for key, value in row.items() if not key.startswith("split_")
+                }
+                original.update(in_s=0, duration_s=3)
+                original_rows.append(original)
+            assert len(original_rows) == 3
+            assembly = copy.deepcopy(j.job.assembly_plan)
+            assembly["variants"][0]["user_timeline"] = {
+                "slots": original_rows,
+                "split_screen_sections": [],
+            }
+            j.job.assembly_plan = assembly
+            await j.db.commit()
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "X-Kria-Client-Protocol": "65",
+        "X-Kria-Client-Features": "montageLayouts",
+    }
+    route = f"/plan-items/{item_id}/variants/original_text/editor-commit"
+    with TestClient(app, raise_server_exceptions=False) as client:
+        first = client.post(route, json=wire, headers=headers)
+        assert first.status_code == 200, first.text
+        first_body = first.json()
+        assert first_body["ok"] is True
+        assert first_body["sections"]["timeline"] is True
+
+        j.db.expire_all()
+        loaded = await j.db.get(Job, job_id, populate_existing=True)
+        await attach_saved_editor_drafts(j.db, loaded)
+        reopened = saved_editor_draft(loaded, "original_text").snapshot["editor_payload"][
+            "sections"
+        ]
+
+        def slot_identity(row):
+            return (
+                row["slot_id"],
+                row["clip_index"],
+                row.get("split_panel_index"),
+                row.get("split_offset_s"),
+            )
+
+        assert [slot_identity(row) for row in reopened["timeline_slots"]] == [
+            slot_identity(row) for row in wire["timeline_slots"]
+        ]
+        reopened_section = reopened["split_screen_sections"][0]
+        expected_section = wire["split_screen_sections"][0]
+        assert reopened_section["id"] == expected_section["id"]
+        assert reopened_section.get("presentation") == expected_section.get("presentation")
+        assert reopened_section.get("reveal_panel") == expected_section.get("reveal_panel")
+        assert reopened_section.get("panel_offsets") == expected_section.get("panel_offsets")
+        required = device_status(loaded, "original_text").request.recipe.required_capabilities
+        if presentation is not None:
+            assert "montageLayouts" in required
+
+        resave = {
+            "base_generation": first_body["generation"],
+            "editor_state_version": 2,
+            "timeline_slots": reopened["timeline_slots"],
+            "split_screen_sections": reopened["split_screen_sections"],
+        }
+        second = client.post(route, json=resave, headers=headers)
+        assert second.status_code == 200, second.text
+
+    j.db.expire_all()
+    reloaded = await j.db.get(Job, job_id, populate_existing=True)
+    await attach_saved_editor_drafts(j.db, reloaded)
+    persisted = saved_editor_draft(reloaded, "original_text").snapshot["editor_payload"]["sections"]
+    assert persisted["timeline_slots"] == reopened["timeline_slots"]
+    assert persisted["split_screen_sections"] == reopened["split_screen_sections"]
+    if capture_path is not None:
+        snapshot_path = capture_path.with_name(f"{capture_path.stem}-canonical-snapshot.json")
+        snapshot_path.write_text(json.dumps(persisted, indent=2, sort_keys=True) + "\n")
 
 
 @pytest_asyncio.fixture

@@ -2324,6 +2324,9 @@ enum EditorOpenIntent { case warm, open }
             previewVariant = NativeEditorUITestFixtures.montageLayoutVariant
             if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
                 jobID = draft.projectID
+                // The bundled opening video is only a placeholder. It never
+                // represents the layout saved and reopened by this fixture.
+                finishedRenderIsCurrent = false
             }
         }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-song-reference") {

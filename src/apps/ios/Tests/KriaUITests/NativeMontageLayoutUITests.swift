@@ -159,7 +159,10 @@ final class NativeMontageLayoutUITests: XCTestCase {
         XCTAssertTrue(later.isEnabled)
         later.tap()
         let advanced = try document(app)
-        let lead = try XCTUnwrap(try slots(in: advanced).first { ($0["slot_id"] as? String)?.hasSuffix("-lead") == true })
+        let advancedSlots = try slots(in: advanced)
+        let lead = try XCTUnwrap(advancedSlots.first)
+        XCTAssertNil(lead["split_section_id"])
+        XCTAssertNotNil((lead["slot_id"] as? String).flatMap(UUID.init(uuidString:)))
         XCTAssertEqual(try XCTUnwrap(lead["duration_s"] as? Double), 0.2, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(try section(in: advanced)["duration_s"] as? Double), 1.3, accuracy: 0.001)
         XCTAssertEqual(try canonical(try slots(in: before).suffix(2).map { $0 }), try canonical(try slots(in: advanced).suffix(2).map { $0 }))
@@ -174,7 +177,10 @@ final class NativeMontageLayoutUITests: XCTestCase {
         laterEnd.tap()
         let changed = try document(app)
         XCTAssertEqual(try XCTUnwrap(try section(in: changed)["duration_s"] as? Double), 1.5, accuracy: 0.001)
-        let tail = try XCTUnwrap(try slots(in: changed).first { ($0["slot_id"] as? String)?.hasSuffix("-tail") == true })
+        let changedSlots = try slots(in: changed)
+        let tail = changedSlots[4]
+        XCTAssertNil(tail["split_section_id"])
+        XCTAssertNotNil((tail["slot_id"] as? String).flatMap(UUID.init(uuidString:)))
         XCTAssertEqual(try XCTUnwrap(tail["in_s"] as? Double), 1.7, accuracy: 0.001)
         XCTAssertEqual(try canonical(try slots(in: before).suffix(2).map { $0 }), try canonical(try slots(in: changed).suffix(2).map { $0 }))
     }
