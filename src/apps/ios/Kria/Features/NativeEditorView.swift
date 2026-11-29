@@ -1512,6 +1512,7 @@ private struct NativeSoundsControls: View {
     private var volume: Binding<Double> {
         Binding(get: { session.draft.music?.volume ?? 0 }, set: { session.setMusicVolume($0) })
     }
+    private var musicPercent: Int { Int((volume.wrappedValue * 100).rounded()) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let song = session.yourSong {
@@ -1543,20 +1544,16 @@ private struct NativeSoundsControls: View {
                 HStack(spacing: 12) {
                     Image(systemName: "music.note").frame(width: 44, height: 44)
                         .background(KriaColor.sage, in: RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(session.draft.music?.title ?? String(localized: "Music")).font(KriaFont.body(15).weight(.semibold))
-                        Text("Music track").font(KriaFont.body(12)).foregroundStyle(KriaColor.zinc)
-                    }
+                        .accessibilityHidden(true)
+                    Text(session.draft.music?.title ?? String(localized: "Music")).font(KriaFont.body(15).weight(.semibold))
                     Spacer(minLength: 0)
                 }
-                HStack(spacing: 12) {
-                    Text("Volume")
-                    NativeEditorSlider(session: session, value: volume, in: 0...1) { Text("Music volume") }
-                    Text("\(Int(volume.wrappedValue * 100))%")
-                        .font(.system(.caption, design: .monospaced)).frame(width: 42, alignment: .trailing)
-                }
                 .frame(minHeight: 44)
-                .accessibilityIdentifier("native-editor-music-volume")
+                NativeLabeledSlider(
+                    session: session, title: String(localized: "Music"), accessibilityName: String(localized: "Music volume"),
+                    value: volume, in: 0...1, step: 0.01, valueText: "\(musicPercent)%", accessibilityValue: "\(musicPercent)%",
+                    identifier: "native-editor-music-volume"
+                )
                 .disabled(!session.canEditMix)
             }
             if session.hasOriginalAudioControl {

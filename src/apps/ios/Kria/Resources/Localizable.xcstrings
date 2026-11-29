@@ -34660,6 +34660,23 @@
         }
       }
     },
+    "Send back" : {
+      "comment" : "Visual layer: move one step behind the others",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nach hinten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arkaya gönder"
+          }
+        }
+      }
+    },
     "Send backward" : {
       "localizations" : {
         "de" : {

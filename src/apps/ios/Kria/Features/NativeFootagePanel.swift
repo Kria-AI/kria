@@ -8,13 +8,15 @@ struct NativeFootagePanel: View {
 
     var body: some View {
         Group {
-            if selection.kind == .clip {
-                NativeSplitScreenControls(session: session, selection: selection)
-            }
-            if session.rendersOnDevice {
-                deviceControls
+            if selection.kind != .clip {
+                visualControls
             } else {
-                editableControls
+                NativeSplitScreenControls(session: session, selection: selection)
+                if session.rendersOnDevice {
+                    deviceControls
+                } else {
+                    editableControls
+                }
             }
         }
         // Recreate the controls when the inspector follows another item.
@@ -35,6 +37,34 @@ struct NativeFootagePanel: View {
         .accessibilityIdentifier("native-editor-footage-crop")
         .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
         if let blocked { Text(blocked).font(.footnote).foregroundStyle(.secondary) }
+    }
+
+    /// An overlay or visual in the Visuals panel. The phone has no playback-speed path for it, so Speed appears
+    /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
+    @ViewBuilder private var visualControls: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !session.rendersOnDevice {
+                let rate = session.footagePlaybackRate(for: selection)
+                NativeLabeledSlider(
+                    session: session, title: String(localized: "Speed"), accessibilityName: String(localized: "Playback rate"),
+                    value: Binding(get: { rate }, set: { session.setFootagePlaybackRate(selection, rate: $0) }),
+                    in: EditorLimits.playbackRate, step: 0.05,
+                    valueText: String(localized: "\(rate, format: .number.precision(.fractionLength(0...2)))×", comment: "Playback speed multiplier, e.g. 1.5×"),
+                    accessibilityValue: String(localized: "\(rate, format: .number.precision(.fractionLength(2)))x", comment: "Playback speed multiplier read by VoiceOver"),
+                    identifier: "native-editor-visual-playback-rate"
+                )
+                cropRow.frame(minHeight: 44)
+            } else {
+                if session.footageCrop(for: selection) != nil {
+                    Button("Reset crop") { session.setFootageCrop(selection, crop: nil) }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                if abs(session.footagePlaybackRate(for: selection) - 1) > 0.000_001 {
+                    Button("Reset speed") { session.setFootagePlaybackRate(selection, rate: 1) }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            }
+        }
     }
 
     /// Native speed is available only when the server explicitly verified this

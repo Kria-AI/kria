@@ -1321,6 +1321,8 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let ids = before.split(separator: ",").map(String.init)
         XCTAssertEqual(ids.count, 3)
         guard ids.count == 3 else { return }
+        XCTAssertFalse(app.staticTexts["3 clips"].exists, "no clip count in the header")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'was '")).firstMatch.exists, "no was-N text")
         app.buttons["native-editor-reorder-down-\(ids[0])"].tap()
         XCTAssertEqual(sheet.value as? String, [ids[1], ids[0], ids[2]].joined(separator: ","))
         app.buttons["native-editor-reorder-use"].tap()
@@ -1878,15 +1880,18 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let songRow = app.descendants(matching: .any)["native-editor-your-song"].firstMatch
         XCTAssertTrue(songRow.waitForExistence(timeout: 4))
         assertTouchTarget(songRow.frame.height, "the song row keeps a 44pt touch target")
-        XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-note"].firstMatch.exists)
+        XCTAssertEqual(songRow.label, "Midnight Drive", "the card names the song and nothing else")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-your-song-note"].firstMatch.exists, "no helper note under the song")
+        XCTAssertFalse(app.staticTexts["0%"].exists || app.staticTexts["100%"].exists, "no volume end labels")
         XCTAssertFalse(app.textFields["native-editor-music-track-input"].exists, "the song is a project asset, not a track ID")
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-music-volume"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-volume"].firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["80%"].exists, "the saved song level is shown")
+        XCTAssertEqual(app.sliders["native-editor-your-song-volume"].value as? String, "80%", "the saved song level lives in the slider")
+        XCTAssertFalse(app.staticTexts["Background"].exists, "the song card does not repeat its mode")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-start"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Starts at 0:10"].exists)
         XCTAssertTrue(app.staticTexts["Ends at 0:20"].exists)
-        XCTAssertTrue(app.staticTexts["Plays 0:10 – 0:20"].exists)
+        XCTAssertTrue(app.staticTexts["Plays 0:10 – 0:20"].exists, "the Trim bar keeps its own range readout")
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-your-song-start-locked"].firstMatch.exists)
         XCTAssertFalse(app.buttons["native-editor-save"].exists, "the header is away while Sounds is open")
 
@@ -1941,7 +1946,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.buttons["native-editor-tool-sounds"].tap()
         let row = app.descendants(matching: .any)["native-editor-your-song"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 4))
-        XCTAssertEqual(row.label, "Midnight Drive, Plays 1:48 – 1:58, Lip-sync · master audio")
+        XCTAssertEqual(row.label, "Midnight Drive")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-volume"].firstMatch.exists)
         XCTAssertTrue(app.buttons["native-editor-your-song-remove"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-your-song-start-locked"].firstMatch.exists, "trim replaces the lock")
@@ -1998,7 +2003,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.buttons["native-editor-tool-sounds"].tap()
         let row = app.descendants(matching: .any)["native-editor-your-song"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 4))
-        XCTAssertEqual(row.label, "Midnight Drive, Plays 1:48 – 1:53, Lip-sync · master audio")
+        XCTAssertEqual(row.label, "Midnight Drive")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-volume"].firstMatch.exists)
         XCTAssertTrue(app.buttons["native-editor-your-song-remove"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-start-locked"].firstMatch.exists)
@@ -2022,19 +2027,16 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native-editor-save"].isEnabled)
 
         app.buttons["native-editor-tool-sounds"].tap()
-        let control = app.descendants(matching: .any)["native-editor-original-audio-volume"].firstMatch
-        XCTAssertTrue(control.waitForExistence(timeout: 4), "Sounds carries an Original audio control")
-        let percent = app.staticTexts["native-editor-original-audio-percent"]
-        XCTAssertTrue(percent.exists)
-        XCTAssertEqual(percent.label, "0%", "the song plays alone until the creator turns the camera up")
-        let slider = app.sliders["Original audio volume"]
-        XCTAssertTrue(slider.waitForExistence(timeout: 4))
-        assertTouchTarget(control.frame.height, "the control keeps a 44pt touch target")
+        let slider = app.sliders["native-editor-original-audio-volume"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 4), "Sounds carries an Original audio control")
+        XCTAssertEqual(slider.value as? String, "0%", "the song plays alone until the creator turns the camera up")
+        assertTouchTarget(slider.frame.height, "the Original audio slider keeps a 44pt touch target")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-original-audio-note"].firstMatch.exists, "an editable control needs no note")
         // Scroll the control into the panel's reachable area if the song controls pushed it down.
         let scroll = app.scrollViews["native-editor-sounds-scroll"]
         if !slider.isHittable { scroll.swipeUp() }
         slider.adjust(toNormalizedSliderPosition: 0.5)
-        XCTAssertNotEqual(percent.label, "0%", "moving the slider changes the level")
+        XCTAssertNotEqual(slider.value as? String, "0%", "moving the slider changes the level")
         app.buttons["native-editor-sounds-done"].tap()
         XCTAssertTrue(app.buttons["native-editor-save"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "a level change is an unsaved edit")
@@ -2842,11 +2844,14 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.buttons["native-editor-sounds-tab-Effects"].tap()
         let home = app.descendants(matching: .any)["native-editor-sfx-home"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native-editor-sfx-row-sfx-1"].exists, "the fixture sound is listed under In this edit")
+        XCTAssertTrue(app.buttons["native-editor-sfx-row-sfx-1"].exists, "the fixture sound is listed on the Effects tab")
+        XCTAssertFalse(app.staticTexts["In this edit"].exists, "no list header")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '·'")).firstMatch.exists, "rows carry no timecode")
         attachShot("sfx-1-home", app)
 
         app.buttons["native-editor-sfx-add-sound"].tap()
         XCTAssertTrue(app.buttons["native-editor-sfx-library-back"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add at'")).firstMatch.exists, "no playhead readout")
         attachShot("sfx-2-library", app)
         let search = app.textFields["native-editor-sfx-search"]
         search.tap()
@@ -2866,6 +2871,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: -80, dy: 0)))
         XCTAssertTrue(app.buttons["native-editor-sfx-trim-reset"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'kept'")).firstMatch.exists, "no kept-length readout")
         attachShot("sfx-4-trim", app)
         app.buttons["native-editor-sfx-trim-reset"].tap()
         app.buttons["native-editor-sfx-trim-back"].tap()
