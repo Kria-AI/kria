@@ -105,7 +105,18 @@ final class ClipOrderUITests: XCTestCase {
         let handle = app.buttons["Reorder " + element(app, "clip-order-thumb-\(id)").label]
         XCTAssertTrue(handle.waitForExistence(timeout: 10), "the row's reorder handle")
         let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // EXP (throwaway): was the order already different when the drag returned, did it change later, or never?
+        let before = order(app, "clip-order-sheet-list")
+        let began = Date()
         from.press(forDuration: 0.4, thenDragTo: from.withOffset(CGVector(dx: 0, dy: CGFloat(rows) * 72)))
+        let returned = Date().timeIntervalSince(began)
+        var changedAfter: Double?
+        while Date().timeIntervalSince(began) < returned + 6 {
+            if order(app, "clip-order-sheet-list") != before { changedAfter = Date().timeIntervalSince(began) - returned; break }
+            usleep(100_000)
+        }
+        let verdict = changedAfter.map { String(format: "changed %.2fs after the drag returned", $0) } ?? "NEVER changed in 6s"
+        print(String(format: "EXPDRAG row=%@ by=%d dragTook=%.2fs %@ handleFrame=%@", id, rows, returned, verdict, NSCoder.string(for: handle.frame)))
     }
 
     private func openSheet(_ app: XCUIApplication) {
