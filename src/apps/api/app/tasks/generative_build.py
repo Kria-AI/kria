@@ -11130,7 +11130,12 @@ def _run_phone_subtitled_job(
                 return sounding
 
             probe = probe_video(clip_path)
-            if exceeds(float(probe.duration_s), "talking_clip"):
+            from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
+
+            if exceeds(float(binding.original.duration_s), "talking_clip") or (
+                float(probe.duration_s)
+                > max_duration_s("talking_clip") + PROXY_ORIGINAL_DURATION_TOLERANCE_S
+            ):
                 raise UnsupportedPhonePlan(
                     f"subtitled clips are capped at {limit_phrase(max_duration_s('talking_clip'))} "
                     "-- trim the clip and re-upload"
@@ -11537,6 +11542,33 @@ def _run_phone_subtitled_job(
                     )
                 ),
             )
+            if cleanup_cut_plan is not None:
+                cleanup_cut_plan = _native_talking_cut(
+                    cleanup_cut_plan, float(probe.duration_s), float(binding.original.duration_s)
+                )
+            if cut_plan is not None:
+                cut_plan = _native_talking_cut(
+                    cut_plan, float(probe.duration_s), float(binding.original.duration_s)
+                )
+            for extra_id, extra_binding in zip(
+                extra_speaker_ids, extra_speaker_bindings, strict=True
+            ):
+                if extra_id in extra_take_plans:
+                    extra_take_plans[extra_id] = _native_talking_cut(
+                        extra_take_plans[extra_id],
+                        float(probe_map[clip_id_to_local[extra_id]].duration_s),
+                        float(extra_binding.original.duration_s),
+                    )
+
+            if speech_cleanup_outcome_context is not None and cleanup_cut_plan is not None:
+                applied_cleanup = (cleanup_cut_plan, *extra_take_plans.values())
+                speech_cleanup_outcome_context["output_removal_count"] = sum(
+                    _merged_removal_count(plan.removed) for plan in applied_cleanup
+                )
+                speech_cleanup_outcome_context["output_removed_ms"] = max(
+                    0, int(round(sum(_cleanup_removed_s(plan) for plan in applied_cleanup) * 1000))
+                )
+
             # True when the plan is the start/end cut alone (cleanup off): captions remap
             # through it, but it is never reported as a speech-cleanup outcome.
             opening_cut_only = cleanup_cut_plan is None and cut_plan is not None
@@ -14471,9 +14503,6 @@ def _run_phone_subtitled_job(
                                     }
                                     for row in _phone_cut_summary(
                                         extra_take_plans[extra_id],
-                                        probe_s=float(
-                                            probe_map[clip_id_to_local[extra_id]].duration_s
-                                        ),
                                         original_s=float(extra_binding.original.duration_s),
                                     )["removed"]
                                 ],
@@ -14539,7 +14568,6 @@ def _run_phone_subtitled_job(
             # played and exported the whole take under captions timed for the cut.
             new_entry["silence_cut"] = _phone_cut_summary(
                 cut_plan,
-                probe_s=float(probe.duration_s),
                 original_s=float(binding.original.duration_s),
             )
         if tight_pauses_report is not None:
@@ -14616,23 +14644,11 @@ def _run_phone_subtitled_job(
     )
 
 
-def _phone_cut_summary(cut_plan: CutPlan, *, probe_s: float, original_s: float) -> dict[str, Any]:
-    """The persisted ``silence_cut`` of a phone Talking cut, the record the editor rebuilds the
-    take from (KRI-965).
-
-    The cut is planned on the probed analysis proxy, but the editor plays the original, which
-    can be a hair longer (T1: 26.934 s vs 26.933 s). A removal that runs to the proxy's end
-    runs to the original's end too, or the editor keeps a sliver of the take's last moment after
-    an end cut. Readers clamp each span to the source they play, so it never overshoots."""
+def _phone_cut_summary(cut_plan: CutPlan, *, original_s: float) -> dict[str, Any]:
+    """Persist the native-clock cut the editor rebuilds from."""
     from app.pipeline.silence_cut import plan_summary  # noqa: PLC0415
 
-    summary = plan_summary(cut_plan, original_duration_s=probe_s)
-    take_end_s = round(probe_s, 3)
-    if original_s > probe_s:
-        for row in summary["removed"]:
-            if row["end_s"] >= take_end_s:
-                row["end_s"] = round(original_s, 3)
-    return summary
+    return plan_summary(cut_plan, original_duration_s=original_s)
 
 
 def _phone_speech_cut_asks(snapshot: dict) -> tuple:
@@ -15169,6 +15185,38 @@ def _measure_take_join_gaps(
             gap = round(tail + lead, 3)
         rows.append({"after_take": index, "gap_s": gap})
     return rows
+
+
+def _native_talking_cut(plan: CutPlan, proxy_s: float, native_s: float) -> CutPlan:
+    """Map only the proxy's EOF onto the bound original before deriving the edit timeline."""
+    from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
+
+    if not math.isclose(proxy_s, native_s, rel_tol=0, abs_tol=PROXY_ORIGINAL_DURATION_TOLERANCE_S):
+        raise SpeechCleanupFailure("snapshot_mismatch", "native source duration changed")
+    if proxy_s == native_s:
+        return plan
+
+    def native_end(start: float, end: float) -> float:
+        if not (0 <= start < end <= proxy_s + 1e-6):
+            raise SpeechCleanupFailure("apply_failed", "invalid proxy speech range")
+        if math.isclose(end, proxy_s, rel_tol=0, abs_tol=1e-6):
+            return native_s
+        return min(end, native_s)
+
+    kept = [(start, native_end(start, end)) for start, end in plan.keep_segments]
+    if any(end <= start for start, end in kept):
+        raise SpeechCleanupFailure("snapshot_mismatch", "native source ends before kept speech")
+    removed = [
+        replace(removal, end_s=native_end(removal.start_s, removal.end_s))
+        for removal in plan.removed
+    ]
+    removed = [removal for removal in removed if removal.end_s > removal.start_s]
+    return replace(
+        plan,
+        keep_segments=kept,
+        removed=removed,
+        time_saved_s=max(0.0, native_s - sum(end - start for start, end in kept)),
+    )
 
 
 def _phone_extra_take_plans(
@@ -39485,14 +39533,11 @@ def _render_subtitled_variant(
 
         with _stage_timer("asset_probe"):
             probe = probe_video(clip_path)
-        # The Talking clip limit (`source_length_policy`) is also sized to the CAPTION-TASK
-        # budget, not just whisper's 25MB (~13 min): every Apply/re-transcribe re-encodes the
-        # full clip at preset=fast inside a soft_time_limit=600 task (~realtime on the 4-vCPU
-        # worker). A longer clip renders once, then every caption edit times out forever. Fail
-        # fast with an actionable reason.
-        if exceeds(float(probe.duration_s), "talking_clip"):
+        # Cloud caption edits re-encode inside a fixed task budget; native exports do not.
+        if exceeds(float(probe.duration_s), "cloud_talking_clip"):
             raise ValueError(
-                f"subtitled clips are capped at {limit_phrase(max_duration_s('talking_clip'))} "
+                f"subtitled clips are capped at "
+                f"{limit_phrase(max_duration_s('cloud_talking_clip'))} "
                 "— trim the clip and re-upload"
             )
         if active_snapshot is not None:

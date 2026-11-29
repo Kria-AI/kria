@@ -33,6 +33,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
 from app.database import sync_session
+from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
 from app.models import ContentPlan, PlanItem, SpeechCleanupAnalysis
 from app.pipeline.caption_language import crosscheck_detected_language
 from app.pipeline.silence_cut import NO_SPEECH_BAILOUTS
@@ -114,6 +115,7 @@ class _ClaimedWork:
     engine_version: str
     detector_version: str
     source_kind: str = "unknown"
+    talking: bool = False
     queued_at: Any | None = None
     # Gemini's transcript of the same clip bytes, when its analysis had landed
     # at claim time (see `_reference_transcript`).
@@ -210,6 +212,11 @@ def _claim_work(analysis_id: str) -> _ClaimedWork | None:
         row = db.get(SpeechCleanupAnalysis, claim.analysis_id)
         if row is None:
             raise RuntimeError("claimed speech-cleanup analysis disappeared")
+        item = db.get(PlanItem, row.plan_item_id)
+        talking = (
+            row.source_kind == "embedded_spine"
+            and getattr(item, "edit_format", None) == "subtitled"
+        )
         if row.window_end_s is None:
             work = _ClaimedWork(
                 claim=claim,
@@ -220,6 +227,7 @@ def _claim_work(analysis_id: str) -> _ClaimedWork | None:
                 engine_version=row.engine_version,
                 detector_version=row.detector_version,
                 source_kind=str(getattr(row, "source_kind", "unknown") or "unknown"),
+                talking=talking,
                 queued_at=getattr(row, "created_at", None),
                 reference_transcript=_reference_transcript(db, row),
                 plan_item_id=row.plan_item_id,
@@ -236,6 +244,7 @@ def _claim_work(analysis_id: str) -> _ClaimedWork | None:
                 engine_version=row.engine_version,
                 detector_version=row.detector_version,
                 source_kind=str(getattr(row, "source_kind", "unknown") or "unknown"),
+                talking=talking,
                 queued_at=getattr(row, "created_at", None),
                 reference_transcript=_reference_transcript(db, row),
                 plan_item_id=row.plan_item_id,
@@ -252,7 +261,11 @@ def _validate_work(work: _ClaimedWork) -> None:
         raise SpeechCleanupOperationalError("snapshot_mismatch", detail="non_finite_window")
     if work.window_start_s < 0 or work.duration_s <= 0:
         raise SpeechCleanupOperationalError("snapshot_mismatch", detail="invalid_window")
-    if work.duration_s > speech_analysis_window_s():
+    talking = work.talking or work.multi_take
+    limit = speech_analysis_window_s(talking=talking)
+    if talking:
+        limit += PROXY_ORIGINAL_DURATION_TOLERANCE_S
+    if work.duration_s > limit:
         raise SpeechCleanupOperationalError("unsupported_media", detail="window_too_long")
     if work.engine_version != SPEECH_CLEANUP_ENGINE_VERSION:
         raise SpeechCleanupOperationalError("snapshot_mismatch", detail="engine_version")
@@ -887,6 +900,7 @@ def _analyze_takes(work: _ClaimedWork) -> SpeechCleanupMultiTakeResult:
             window_start_s=float(take.window_start_s),
             window_end_s=float(take.window_end_s),
             reference_transcript=reference,
+            talking=True,
             multi_take=False,
             takes=(),
         )

@@ -417,14 +417,73 @@ def test_subtitled_cut_captions_stay_on_the_raw_float_mapping(monkeypatch):
     assert [start for _, start, _ in words] == pytest.approx([0.5, 0.96, 1.46, 2.16, 2.56, 2.86])
 
 
-def test_subtitled_rejects_clip_over_five_minutes(monkeypatch):
+@pytest.mark.parametrize("duration", [431.0, 600.0])
+def test_long_talking_recipe_keeps_the_last_spoken_word(monkeypatch, duration):
+    job, snapshot, _session, binding = _setup_subtitled(monkeypatch, duration_s=duration)
+    import uuid as _uuid
+
+    from app.services.clip_speech import SilenceDetectionResult
+    from app.services.speech_cleanup_preflight import analysis_snapshot
+
+    fingerprint = "a" * 64
+    words = _words(
+        ("Opening.", 0.1, 0.5),
+        ("Final.", duration - 0.7, duration - 0.2),
+    )
+    analysis = analyze_speech_cleanup(
+        SpeechCleanupAnalysisInput(
+            source_fingerprint=fingerprint,
+            local_media_path="preflight.wav",
+            duration_s=duration,
+            source_window_start_s=0.0,
+            source_window_end_s=duration,
+            mixed_gap_mode="off",
+            over_budget_policy="clamp",
+        ),
+        transcribe_fn=lambda *_a, **_k: SimpleNamespace(
+            words=words, language="en", low_confidence=False
+        ),
+        silence_detect_fn=lambda *_a, **_k: SilenceDetectionResult(spans=[], status="ok"),
+        pcm_loader=silent_pcm,
+    )
+    raw = analysis_snapshot(
+        SimpleNamespace(
+            id=_uuid.uuid4(),
+            status="ready",
+            engine_version="preflight-v1-2026-09-05",
+            detector_version=analysis.detector_version,
+            source_kind="embedded_spine",
+            source_media_identity=binding.media_id,
+            source_storage_path=binding.proxy_path,
+            source_generation="1",
+            source_policy_fingerprint=fingerprint,
+            window_start_s=0.0,
+            window_end_s=duration,
+            analysis_payload=analysis.to_payload(),
+        )
+    )
+    snapshot["speech_cleanup_contract"] = "required_v1"
+    snapshot["_speech_cleanup_internal"] = {"preflight_snapshot": raw}
+    monkeypatch.setattr(gb.settings, "speech_cleanup_long_pauses_enabled", False)
+    monkeypatch.setattr(gb.settings, "tight_pause_cut_enabled", False)
+    gb._run_phone_subtitled_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
+
+    assert job.status == "awaiting_device"
+    recipe = device_status(job, "subtitled").request.recipe
+    assert recipe.duration == pytest.approx(duration)
+    cues = job.assembly_plan["variants"][0]["caption_cues"]
+    assert "final" in cues[-1]["text"].lower()
+    assert cues[-1]["start_s"] > duration - 1.0
+
+
+def test_subtitled_rejects_clip_over_ten_minutes(monkeypatch):
     job, snapshot, _session, _binding_ = _setup_subtitled(monkeypatch)
     import app.pipeline.probe as probe_mod
 
     monkeypatch.setattr(
-        probe_mod, "probe_video", lambda path: SimpleNamespace(duration_s=301.0), raising=False
+        probe_mod, "probe_video", lambda path: SimpleNamespace(duration_s=601.0), raising=False
     )
-    with pytest.raises(UnsupportedPhonePlan, match="5 minutes"):
+    with pytest.raises(UnsupportedPhonePlan, match="10 minutes"):
         gb._run_phone_subtitled_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
 
 
@@ -3707,6 +3766,56 @@ def test_several_takes_are_each_cut_with_their_own_plan(monkeypatch):
     assert row["media_id"] == "take2"
     assert [(r["start_s"], r["end_s"]) for r in row["removed"]] == [(0.88, 1.42), (2.5, 4.4)]
     _assert_receipt_cutaways_match_recipe(receipt, recipe)
+
+
+@pytest.mark.parametrize("drift", [-0.04, 0.04])
+def test_four_takes_keep_speech_on_the_native_clock(monkeypatch, drift):
+    """A proxy's EOF can differ from the native original. All four edits must still join."""
+    ids = ["take1", "take2", "take3", "take4"]
+    job, snapshot, bindings = _setup_talking_multi(
+        monkeypatch, clips=[(cid, DURATION, 8) for cid in ids]
+    )
+    monkeypatch.setattr(gb.settings, "talking_multi_take_cleanup_enabled", True)
+    monkeypatch.setattr(gb.settings, "speech_cleanup_long_pauses_enabled", False)
+    monkeypatch.setattr(gb.settings, "tight_pause_cut_enabled", False)
+    snapshot["speech_cleanup_contract"] = "required_v1"
+    snapshot["_speech_cleanup_internal"] = {
+        "preflight_snapshot": _multi_take_snapshot(
+            [(cid, bindings[cid].proxy_path, True) for cid in ids]
+        )
+    }
+    for row in snapshot[PHONE_SOURCES_FIELD]:
+        row["original"]["duration_s"] = DURATION + drift
+    job.assembly_plan[PHONE_SOURCES_FIELD] = copy.deepcopy(snapshot[PHONE_SOURCES_FIELD])
+
+    gb._run_phone_subtitled_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
+
+    assert job.status == "awaiting_device"
+    recipe = device_status(job, "subtitled").request.recipe
+    main = next(t for t in recipe.tracks if t.id == "subtitled").clips
+    cursor = 0.0
+    for cid in ids:
+        pieces = [c for c in main if c.source_asset_id == cid]
+        assert len(pieces) == 3
+        assert [c.source_start for c in pieces] == pytest.approx([0, 1.42, 4.4])
+        assert pieces[-1].source_start + pieces[-1].source_duration == pytest.approx(
+            DURATION + drift, abs=1e-6
+        )
+        for clip in pieces:
+            assert clip.timeline_start == pytest.approx(cursor, abs=1e-6)
+            cursor += clip.source_duration
+    assert recipe.duration == pytest.approx(cursor, abs=1e-6)
+    cues = job.assembly_plan["variants"][0]["caption_cues"]
+    assert " ".join(c["text"] for c in cues).lower().count("today") == 4
+
+
+def test_four_takes_refuse_a_native_clock_outside_registration_tolerance(monkeypatch):
+    job, snapshot, _bindings = _setup_multi_take_cleanup(monkeypatch)
+    snapshot[PHONE_SOURCES_FIELD][-1]["original"]["duration_s"] = DURATION - 0.5
+    with pytest.raises(gb.SpeechCleanupFailure, match="native") as caught:
+        gb._run_phone_subtitled_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
+    assert caught.value.reason == "snapshot_mismatch"
+    assert job.status != "awaiting_device"
 
 
 def test_several_takes_refuse_a_talking_take_the_check_never_saw(monkeypatch):

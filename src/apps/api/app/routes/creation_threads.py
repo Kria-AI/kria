@@ -60,6 +60,7 @@ from app.kria.language import is_status_question
 from app.kria.media_sources import (
     PROJECT_AUDIO_CONTENT_TYPES,
     PROXY_MEDIA_PREFIX,
+    PROXY_ORIGINAL_DURATION_TOLERANCE_S,
     AnalysisProxyDescriptor,
     ClipCapture,
     ClipPlace,
@@ -7142,7 +7143,19 @@ async def _verify_registered_uploads(
         role: PickRole = (
             "song" if media.role == "song" else "voiceover" if media.kind == "audio" else "clip"
         )
-        if broken := exceeded_pick_rule(duration_s, edit_format, role):
+        pick_duration = duration_s
+        if edit_format == "subtitled" and role == "clip" and contract and contract.proxy:
+            original_s = float(contract.proxy.original.duration_s)
+            if abs(duration_s - original_s) > PROXY_ORIGINAL_DURATION_TOLERANCE_S:
+                reject(
+                    422,
+                    "Analysis proxy duration differs from its original recording",
+                    reason="proxy_verification_failed",
+                    thread_id=str(thread.id),
+                    media_id=media.media_id,
+                )
+            pick_duration = original_s
+        if broken := exceeded_pick_rule(pick_duration, edit_format, role):
             reject(
                 422,
                 too_long_message(edit_format, role),

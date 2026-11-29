@@ -10,10 +10,10 @@ MP4 files and the real upload verifier, reusing `test_replace_media_e2e`'s world
 store is replaced: it serves local files.
 
 Failure modes this file answers:
-  late refusal      a 6-minute Talking clip gets an upload URL or registers, then fails late
+  late refusal      an 11-minute Talking clip gets an upload URL or registers, then fails late
   silent refusal    the refusal does not name the limit
   leak              a montage clip of the same length is refused (the Talking row leaks)
-  off by one        a 4 min 50 s Talking clip is refused
+  off by one        a 7 min 1 s Talking clip is refused
   partial write     a refused attach changes the item or the thread
 """
 
@@ -40,8 +40,8 @@ from tests.kria.test_replace_media_e2e import (  # noqa: F401 - fixtures
     seed_world,
 )
 
-SIX_MINUTES = 360.0
-FOUR_FIFTY = 290.0
+ELEVEN_MINUTES = 660.0
+SEVEN_ONE = 431.0
 
 
 def _encode_long(path: Path, seconds: float) -> None:
@@ -94,9 +94,16 @@ def _contract(path: Path) -> dict:
 @pytest.fixture(scope="module")
 def long_takes(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     root = tmp_path_factory.mktemp("long-takes")
-    files = {"six": root / "six.mp4", "four_fifty": root / "four_fifty.mp4"}
-    _encode_long(files["six"], SIX_MINUTES)
-    _encode_long(files["four_fifty"], FOUR_FIFTY)
+    files = {
+        "eleven": root / "eleven.mp4",
+        "seven_one": root / "seven_one.mp4",
+        "ten": root / "ten.mp4",
+        "ten_over": root / "ten_over.mp4",
+    }
+    _encode_long(files["eleven"], ELEVEN_MINUTES)
+    _encode_long(files["seven_one"], SEVEN_ONE)
+    _encode_long(files["ten"], 600.0)
+    _encode_long(files["ten_over"], 600.2)
     return files
 
 
@@ -154,14 +161,17 @@ def _item_and_thread(world: World) -> tuple[list, int]:
 
 
 @pytest.mark.asyncio
-async def test_six_minute_talking_clip_is_refused_at_upload_urls(long_takes, object_store) -> None:
+@pytest.mark.parametrize("take", ["ten_over", "eleven"])
+async def test_over_limit_talking_clip_is_refused_at_upload_urls(
+    long_takes, object_store, take
+) -> None:
     world = seed_world({}, labels=(), edit_format="subtitled", job=None)
     api = _api(world, object_store)
 
-    refused = await api.post("/upload-urls", _upload_body(long_takes["six"], "ios-six-1"))
+    refused = await api.post("/upload-urls", _upload_body(long_takes[take], "ios-over-limit-1"))
 
     assert refused.status_code == 422, refused.text
-    assert "5 minutes" in refused.text
+    assert "10 minutes" in refused.text
     with sync_session() as db:
         assert (
             db.query(CreationThreadUploadReservation).filter_by(thread_id=world.thread_id).count()
@@ -170,50 +180,51 @@ async def test_six_minute_talking_clip_is_refused_at_upload_urls(long_takes, obj
 
 
 @pytest.mark.asyncio
-async def test_six_minute_talking_clip_is_refused_at_attach(long_takes, object_store) -> None:
+async def test_eleven_minute_talking_clip_is_refused_at_attach(long_takes, object_store) -> None:
     """A reservation made before the check (or without a proxy) still cannot register."""
     world = seed_world({}, labels=(), edit_format="subtitled", job=None)
     api = _api(world, object_store)
-    media_id = _reserve(world, "six", long_takes["six"])
-    object_store.registry[world.paths[media_id]] = long_takes["six"]
+    media_id = _reserve(world, "eleven", long_takes["eleven"])
+    object_store.registry[world.paths[media_id]] = long_takes["eleven"]
     before = _item_and_thread(world)
 
     refused = await _attach(api, media_id)
 
     assert refused.status_code == 422, refused.text
-    assert "5 minutes" in refused.text
+    assert "10 minutes" in refused.text
     assert _item_and_thread(world) == before
 
 
 @pytest.mark.asyncio
-async def test_four_minute_fifty_talking_clip_registers(long_takes, object_store) -> None:
+@pytest.mark.parametrize("take", ["seven_one", "ten"])
+async def test_long_talking_clip_registers(long_takes, object_store, take) -> None:
     world = seed_world({}, labels=(), edit_format="subtitled", job=None)
     api = _api(world, object_store)
 
-    reserved = await api.post("/upload-urls", _upload_body(long_takes["four_fifty"], "ios-450-1"))
+    reserved = await api.post("/upload-urls", _upload_body(long_takes[take], "ios-450-1"))
     assert reserved.status_code == 200, reserved.text
     media_id = reserved.json()[0]["media_id"]
     path = f"users/{world.user_id}/creation-threads/{world.thread_id}/{media_id}"
-    object_store.registry[path] = long_takes["four_fifty"]
+    object_store.registry[path] = long_takes[take]
 
     attached = await _attach(api, media_id)
 
     assert attached.status_code == 200, attached.text
     clips = attached.json()["media_capabilities"]["clips"]
-    assert clips["max_duration_s"] == 300.0
+    assert clips["max_duration_s"] == 600.0
     assert _item_and_thread(world)[0] == [path]
 
 
 @pytest.mark.asyncio
-async def test_six_minute_montage_clip_registers(long_takes, object_store) -> None:
+async def test_eleven_minute_montage_clip_registers(long_takes, object_store) -> None:
     world = seed_world({}, labels=(), edit_format="montage", job=None)
     api = _api(world, object_store)
 
-    reserved = await api.post("/upload-urls", _upload_body(long_takes["six"], "ios-montage-1"))
+    reserved = await api.post("/upload-urls", _upload_body(long_takes["eleven"], "ios-montage-1"))
     assert reserved.status_code == 200, reserved.text
     media_id = reserved.json()[0]["media_id"]
     path = f"users/{world.user_id}/creation-threads/{world.thread_id}/{media_id}"
-    object_store.registry[path] = long_takes["six"]
+    object_store.registry[path] = long_takes["eleven"]
 
     attached = await _attach(api, media_id)
 

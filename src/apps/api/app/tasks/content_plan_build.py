@@ -772,7 +772,7 @@ class DispatchResult:
 # German lines (keyed by this English text) follow the number.
 TALKING_CLIP_TOO_LONG_MESSAGE = (
     "This clip is too long for talking-to-camera on your iPhone. Use a shorter clip "
-    "(under {limit_minutes:g} minutes) and try again. No fallback edit was rendered."
+    "(up to {limit_minutes:g} minutes) and try again. No fallback edit was rendered."
 )
 
 

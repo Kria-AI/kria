@@ -236,6 +236,39 @@ def test_talking_head_window_is_trimmed_then_capped_by_renderer_policy() -> None
     assert result.source.window_clamp == AnalysisWindowClamp(source_end_s=450.0, window_end_s=130.0)
 
 
+@pytest.mark.parametrize("duration", [431.0, 600.0])
+def test_talking_cleanup_covers_every_second_of_long_sources(duration):
+    result = resolve_active_narration_source(
+        request(edit_format="subtitled", clips=(media("long.mp4", duration_s=duration),))
+    )
+    assert result.source is not None
+    assert result.source.window_end_s == duration
+
+
+@pytest.mark.parametrize(
+    ("duration", "original", "available"),
+    [(600.04, 600.0, True), (600.0, 600.04, False), (600.2, 600.0, False)],
+)
+def test_talking_proxy_boundary_uses_the_original_duration(duration, original, available):
+    source = replace(media("long.mp4", duration_s=duration), original_duration_s=original)
+    result = resolve_active_narration_source(request(edit_format="subtitled", clips=(source,)))
+    assert result.available == available
+    if available:
+        assert result.source.window_end_s == duration
+
+
+def test_long_voiceover_and_narrated_source_keep_their_previous_analysis_cap():
+    voiceover = media("take.wav", kind="audio", duration_s=431.0)
+    result = resolve_active_narration_source(
+        request(edit_format="narrated", audio_mode="voiceover", voiceover=voiceover)
+    )
+    assert result.reason == "source_too_long"
+    result = resolve_active_narration_source(
+        request(edit_format="narrated", clips=(media("long.mp4", duration_s=431.0),))
+    )
+    assert result.reason == "source_too_long"
+
+
 @pytest.mark.parametrize(
     ("edit_format", "audio_mode", "voiceover"),
     [

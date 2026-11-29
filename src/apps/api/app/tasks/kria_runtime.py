@@ -8375,8 +8375,8 @@ _VOICEOVER_UNAVAILABLE_TR = (
 )
 # KRI-1554: a template; `{limit_minutes:g}` is the Talking clip limit from `source_length_policy`.
 _TALKING_CLIP_TOO_LONG_TR = (
-    "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. {limit_minutes:g} dakikadan "
-    "kısa bir klip kullan ve tekrar dene. Yedek bir düzenleme oluşturulmadı."
+    "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla {limit_minutes:g} "
+    "dakikalık bir klip kullan ve tekrar dene. Yedek bir düzenleme oluşturulmadı."
 )
 _PHONE_GATE_MESSAGES_TR = {
     "device_render_unsupported": (
