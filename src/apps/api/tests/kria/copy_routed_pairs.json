@@ -3160,6 +3160,11 @@
    "app/services/choice_questions.py",
    "Your video opens with your title.",
    "Videon başlığınla açılıyor."
+  ],
+  [
+   "app/kria/intro_look_ask.py",
+   "Your intro look didn't fit this take, so I kept a plain title.",
+   "Seçtiğin giriş görünümü bu çekime sığmadı, bu yüzden başlığı sade bıraktım."
   ]
  ],
  "retired": [

@@ -9449,17 +9449,20 @@ def _approved_generation_review(
     The cleanup note is read from the variant's own cut record, so it survives a lost brief
     binding (the requirement receipts then cannot say a retake was not cut). What the text
     pass left out after approval (KRI-1376) goes with the left-out lines: this reply is the
-    only place the creator reads it.
+    only place the creator reads it. So does an intro look she picked that fit nowhere on her
+    take (KRI-1660).
     """
     text, receipts = _approved_generation_requirements_review(
         db, thread, job, variant, execution, default_text
     )
+    from app.kria.intro_look_ask import unfitted_look_note  # noqa: PLC0415
     from app.services.creation_text_degrade import finished_render_notes  # noqa: PLC0415
 
     text_notes = finished_render_notes(
         job.assembly_plan or {}, _plan_record_generations(job, variant)
     )
-    text = _with_left_out(text, "\n".join(text_notes))
+    look_note = unfitted_look_note(job.assembly_plan or {}, variant)
+    text = _with_left_out(text, "\n".join([*text_notes, *([look_note] if look_note else [])]))
     contract = (job.assembly_plan or {}).get("speech_cleanup_contract")
     note = speech_cleanup_review_note(
         variant,

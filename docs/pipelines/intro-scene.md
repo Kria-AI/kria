@@ -833,3 +833,82 @@ stay, and her drag past the frame stays on 64 builds.
 Not covered: a label written on a sticker (ref 2), tilted or overlapping stickers (refs 3, 4), a
 sticker beside a photo card in one look, a vertical bleed, and a phone check of the tile's alpha
 on a real device.
+
+## Asked before generation (KRI-1660)
+
+Emir's rulings (2026-11-29): on every Talking video the chat asks which intro look she wants
+before the video is made, so the first render already draws it. Nothing is remembered per
+creator. The skip is a fourth tile, "Just the title", and no option is recommended, so the card
+has no "Let Kria decide". The ask comes last in the turn's sequence, after the text design.
+
+**Shape.** A `choice_questions` kind, `intro_look`, asked once and never at approval:
+
+* `intro_look_fit.fitted_intro_looks(title, seed, language, excluded_fonts)`: up to three looks
+  with distinct font pairs, each the editor's own fit (`intro_styles.fit_looks`) on the typical
+  speaker, top-band zones only, plain looks only (no `pen`, sound, cards, stickers or bleed).
+  Footage-free and memoized: the collector runs several times per turn.
+* The seed is `sha256(thread_id|user_id|title)[:16]` and the answer's digest is
+  `(intro_look, title, seed)`, so every turn offers the same looks and a new title asks again.
+* The options are the looks' font pairs (named as "Try intro styles" names them) and `plain`.
+  A tapped look's answer carries the look as scalars in `ChoiceAnswer.detail` (voices, entrance,
+  zone, ink, stagger, stack). `value` keeps only strings, so a candidate dict cannot ride it.
+* Version 2 previews (`kria/intro_look_ask.py`) for a build at `INTRO_STYLES_PROTOCOL`: each
+  look's own placed rows compiled by `intro_styles.preview_layers` (the editor's tiles use the
+  same), "Just the title" from the editor's plain-title builder, over an early frame of the clip
+  where she talks to camera. All or nothing under 96 KiB, else text-only cards.
+* Dispatch (`intro_scene_pick.stamp_creator_intro_look`, first in `stamp_intro_scene`) pins
+  `intro_scene_ask = {version, seed, look, inks: [her tile's ink, ...], candidates: [the look,
+  her tile's zone first], excluded: [], source: "creator"}`. The worker is unchanged. Once she
+  answered, "Just the title" included, the model arm never picks for her.
+
+**One gate.** `intro_scene_pick.intro_look_applies` is read by the ask (with the draft's
+`phone_text_styling.asked_text_policy`, the builder `stamp_phone_text_style` uses) and by the
+stamp (with the pinned policy and the approving build). It needs `INTRO_SCENE_ENABLED` for the
+account, `TITLE_LOOK_ENABLED`, a build at `INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL` (default 57), a
+one-line title (not a typed " / " stack), the informative-text shapes stamp, no title-look ask in
+her words and no logo above the title (`title_logo_asked`, which the worker's `_asks_title_logo`
+now reads too). The ask also needs a phone Talking draft and two fitted looks; the stamp also
+needs a portrait canvas. The worker's own checks are a subset, so a look she is asked for is a
+look the worker draws, unless her real face leaves no clean spot.
+
+**Failure list and guards** (`tests/pipeline/test_intro_look_fit.py`,
+`tests/kria/test_kri1660_intro_look_ask.py`, `tests/kria/test_kri1660_intro_look_e2e_postgres.py`,
+`src/apps/ios/Tests/KriaUITests/IntroLookAskUITests.swift`):
+
+1. An old build, the flag off, an unadmitted account or the kill switch sees the ask: none asked.
+2. Options shift between turns: the same inputs give the same digest and keys, also after the memo.
+3. The title changes after the tap: a new question, and the old answer stamps nothing.
+4. Her pick never reaches the render: end to end on real PostgreSQL (the real gate, `BriefBinding`,
+   `dispatch_item_render_for` and the Talking worker), her pair's faces on her title rows, EN and TR.
+5. "Just the title", unanswered and an older title's answer change today's render: no stamp, and
+   the worker draws the kill-switch control's rows byte for byte.
+6. Asked where the worker refuses: a logo above the title, her own title-look ask, an older
+   approving build and landscape stamp nothing.
+7. Asked outside phone Talking: montage, narrated, cloud, no title, one word: none asked.
+8. Re-asked or holding approval: asked once; `open_conflicts` leaves it out.
+9. The tile differs from the render: a look's stamp through the worker's `fit_intro_scene` on the
+   same typical speaker draws exactly the tile's rows. Her real face can still move the zone or
+   keep the plain title; then the finished render says "Your intro look didn't fit this take, so I
+   kept a plain title." (`intro_look_ask.unfitted_look_note`, in `_approved_generation_review`).
+10. Turkish: TR copy, `text_language: tr` rows, "TRENDİ" in the caps faces, the Turkish sweep.
+11. A fit that throws: no question, the turn goes on.
+12. Past 96 KiB, or a preview that fails: text-only cards.
+
+**Measured** on 10 EN/TR titles x 5 seeds: 50 of 50 fit three looks on the typical speaker; three
+looks' layers are 6 to 13 KB; the first cold fit took 415 ms, later ones 22 to 85 ms. A tapped
+look's stamp through the worker's fit on synthetic face bands (tops 0.07, 0.15, 0.26, 0.29, 0.38,
+typical captions to avoid; 10 titles x 3 seeds x 3 looks each): `no_candidate_fits` 0 of 450, and
+always in her tile's zone, but not always at her tile's spot. With the face top at 0.07 or 0.15,
+91 of 180 were moved below her face and 89 shrunk or squeezed; at 0.26 to 0.38, 82 of 270 were
+placed as previewed. The real face-band run (`app.cli.intro_cards_fit` fixtures from prod debug
+dumps) is still to do.
+
+**Known gaps.** The chat tile (`DesignPreviewStrip`, 96x136) fills a 9:16 still, so the top
+tenth is cropped and an intro title's first line can be cut in the tile (seen on the simulator);
+the fix is in that shared strip. The "Just the title" tile is the editor's plain-title builder
+under the draft's policy, about 0.02 of the frame from where the worker puts it, and the render's
+styling pass may still pick another face. Fonts she excluded in saved settings are not known at
+ask time, so her tap wins over them. A landscape pick at approval leaves the plain title.
+
+**Rollback.** `INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL=999` (Fly secret, api and worker restart): no
+ask and no stamp. Jobs already stamped keep their look; "Try intro styles" is unchanged.

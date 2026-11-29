@@ -15,8 +15,11 @@ plus none is recommended, "Just the title" is last, and a tap records what the s
 
 from __future__ import annotations
 
+import json
+import os
 import uuid
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -403,3 +406,101 @@ async def test_a_fit_that_throws_asks_nothing_and_the_turn_goes_on(monkeypatch, 
     fit._fitted.cache_clear()
     _no_look_question(result)
     assert result.plan.mode == "act"
+
+
+# -- the iOS UI fixture is what the server sends -----------------------------------------------
+
+_IOS_FIXTURE = Path(__file__).resolve().parents[3] / "ios/Tests/Fixtures/KRI1660IntroLook.json"
+
+
+def _ios_fixture(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """What `IntroLookAskUITests` serves through `DesignPickerUITestFixture`, all from the server's
+    own code: the intro-look question as the collector and previews build it for the app's
+    fixture project (one fixture clip on the phone, an English chat), its plain text, and each
+    option's title rows."""
+    from app.kria.intro_look_ask import _plain_rows, with_intro_previews
+    from app.services.choice_questions import (
+        build_choice_question,
+        choice_question_text,
+        collect_conflicts,
+        intro_look_offer,
+    )
+
+    monkeypatch.setattr(type(settings), "phone_rendering_for", lambda _s, _i: True)
+    snapshot = {
+        "clip_assignments": [{"media_id": "fixture-clip", "kind": "video", "duration_s": 8.0}],
+        "clip_paths": ["users/u/analysis-proxy-fixture-clip.mp4"],
+    }
+    capability = ChoiceCapability(
+        creator_id="fixture-creator",
+        client_protocol=INTRO_STYLES_PROTOCOL,
+        creator_request=_REQUEST,
+        thread_id="fixture-thread",
+    )
+    strategy = _planned(INTRO_STYLES_PROTOCOL).plan.intents[0].arguments["strategy"]
+    monkeypatch.setattr(settings, "intro_scene_user_ids", ["fixture-creator"])
+    with reply_language_for("en"):
+        [choice] = [
+            c
+            for c in collect_conflicts(strategy, None, snapshot, capability)
+            if c.kind == CONFLICT_INTRO_LOOK
+        ]
+        candidate = choice.candidate()
+        question = with_intro_previews(
+            build_choice_question(candidate, question_id="intro-look-q-fixture"),
+            strategy=strategy,
+            media_snapshot=snapshot,
+            capability=capability,
+        )
+        text = choice_question_text(candidate)
+        offer = intro_look_offer(strategy, snapshot, capability)
+    rows = {look.key: list(look.rows) for look in offer.looks}
+    rows[fit.PLAIN] = _plain_rows(offer)
+    return {"question": question, "text": text, "editor_rows": rows}
+
+
+def _shape(fixture: dict) -> dict:
+    """What the app reads, without the floats Skia lays out differently on macOS and Linux."""
+    question = fixture["question"]
+    return {
+        "text": fixture["text"],
+        "version": question["version"],
+        "question_id": question["question_id"],
+        "options": [
+            {
+                "key": option["key"],
+                "label": option["label"],
+                "recommended": option["recommended"],
+                "media_id": option["preview"]["media_id"],
+                "fonts": sorted(option["preview"]["fonts"].values()),
+                "layers": [
+                    " ".join(run["text"] for run in layer["runs"])
+                    for layer in option["preview"]["text_layers"]
+                ],
+            }
+            for option in question["options"]
+        ],
+        "editor_rows": {
+            key: [{k: row.get(k) for k in ("id", "text", "font_family")} for row in rows]
+            for key, rows in fixture["editor_rows"].items()
+        },
+    }
+
+
+def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, looks_on):
+    fresh = _ios_fixture(monkeypatch)
+    keys = [option["key"] for option in fresh["question"]["options"]]
+    assert fresh["question"]["version"] == 2 and keys[-1] == fit.PLAIN
+    if _IOS_FIXTURE.exists() and not _regenerate():
+        stored = json.loads(_IOS_FIXTURE.read_text())
+        assert _shape(stored) == _shape(fresh), (
+            "regenerate: KRI1660_REGENERATE=1 pytest tests/kria/test_kri1660_intro_look_ask.py"
+        )
+        return
+    _IOS_FIXTURE.write_text(json.dumps(fresh, indent=1, ensure_ascii=False) + "\n")
+    if not _regenerate():
+        pytest.fail(f"wrote {_IOS_FIXTURE}; commit it")
+
+
+def _regenerate() -> bool:
+    return os.environ.get("KRI1660_REGENERATE") == "1"

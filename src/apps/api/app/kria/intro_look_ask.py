@@ -23,6 +23,25 @@ import structlog
 log = structlog.get_logger()
 
 
+def unfitted_look_note(plan: Mapping[str, Any], variant: Mapping[str, Any]) -> str | None:
+    """The finished render's line when the look she picked fit no spot on her real face and the
+    worker kept today's title: the job carries her stamp (``source: creator``) and the title's
+    placement receipt has no ``intro_scene``. ``None`` otherwise, or when no title was drawn."""
+    from app.kria.reply_language import say  # noqa: PLC0415
+    from app.pipeline.intro_scene_pick import pinned_intro_scene  # noqa: PLC0415
+
+    ask = pinned_intro_scene(plan)
+    receipt = variant.get("opening_title_placement")
+    if ask is None or ask.get("source") != "creator" or not isinstance(receipt, Mapping):
+        return None
+    if receipt.get("intro_scene"):
+        return None
+    return say(
+        en="Your intro look didn't fit this take, so I kept a plain title.",
+        tr="Seçtiğin giriş görünümü bu çekime sığmadı, bu yüzden başlığı sade bıraktım.",
+    )
+
+
 def _speaker_frame(media_snapshot: Mapping[str, Any] | None, time_s: float) -> dict | None:
     """Her speaker take (the first clip whose understanding has her talking to camera, else her
     first clip), at the second the still shows: the title opens the take."""

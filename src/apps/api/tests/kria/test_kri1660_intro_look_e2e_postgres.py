@@ -286,13 +286,14 @@ def _dispatch(
 # -- the worker --------------------------------------------------------------------------------
 
 
-def _render(monkeypatch, plan: dict, candidates: dict) -> tuple[list[dict], dict]:
-    """The real Talking worker over the dispatched pins: her title rows and the recipe check."""
-    from tests.tasks.test_intro_scene_worker import _check, _title_rows
+def _rendered(monkeypatch, plan: dict, candidates: dict, faces: tuple = ()) -> SimpleNamespace:
+    """The real Talking worker over the dispatched pins (``faces``: the take's sampled faces),
+    with the approval check run on its recipe."""
+    from tests.tasks.test_intro_scene_worker import _check
     from tests.tasks.test_phone_subtitled_narrated_dispatch import _setup_subtitled
     from tests.tasks.test_phone_subtitled_title_worker import _faces
 
-    _faces(monkeypatch)
+    _faces(monkeypatch, faces)
     job, *_ = _setup_subtitled(monkeypatch)
     title = candidates["creator_strategy"]["opening_title"]
     job.all_candidates["language"] = LANGUAGE.get(title) or "en"
@@ -306,8 +307,15 @@ def _render(monkeypatch, plan: dict, candidates: dict) -> tuple[list[dict], dict
     gb._run_generative_job(str(job.id))
     assert job.status == "awaiting_device", job.error_detail
     _check(job, title)  # the approval check finds her words in the recipe
-    variant = job.assembly_plan["variants"][0]
-    return _title_rows(job), variant.get("opening_title_placement") or {}
+    return job
+
+
+def _render(monkeypatch, plan: dict, candidates: dict) -> tuple[list[dict], dict]:
+    """Her title rows and their placement receipt, on a take with no face found."""
+    from tests.tasks.test_intro_scene_worker import _title_rows
+
+    job = _rendered(monkeypatch, plan, candidates)
+    return _title_rows(job), job.assembly_plan["variants"][0].get("opening_title_placement") or {}
 
 
 def _run(coro):
@@ -409,3 +417,49 @@ def test_her_answer_stamps_nothing_where_the_worker_would_not_draw_it(monkeypatc
         kwargs["shape"] = {"output_orientation": "landscape", "landscape_fit": "fill"}
     plan, _ = _dispatch(item_id, thread_id, strategy, **kwargs)
     assert pick.INTRO_SCENE_ASK_FIELD not in plan
+
+
+# -- step 5: a look that fits nowhere on her take is said ---------------------------------------
+
+
+def _reply(monkeypatch, job) -> str:
+    """The finished render's reply (`_approved_generation_review`), its requirement review
+    stubbed to the plain ready line."""
+    from app.tasks import kria_runtime
+
+    ready = "Your video is ready."
+    monkeypatch.setattr(
+        kria_runtime,
+        "_approved_generation_requirements_review",
+        lambda *_args, **_kwargs: (ready, []),
+    )
+    variant = job.assembly_plan["variants"][0]
+    text, _ = kria_runtime._approved_generation_review(None, None, job, variant, None, ready)
+    return text
+
+
+UNFIT = "Your intro look didn't fit this take, so I kept a plain title."
+
+
+@pytest.mark.parametrize("arm", ["face_fills_the_take", "fits", "just_the_title"])
+def test_the_finished_render_says_when_her_look_fit_nowhere(monkeypatch, arm):
+    from app.pipeline.render_geometry import NormalizedBox, ProtectedRegion
+    from tests.tasks.test_intro_scene_worker import _title_rows
+
+    title = EN
+    user_id, thread_id, item_id, item = _seed(title)
+    tap = fit.MAX_LOOKS if arm == "just_the_title" else 0
+    chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=tap))
+    plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
+    faces = (
+        (ProtectedRegion(0.0, 1e6, NormalizedBox(0.01, 0.01, 0.99, 0.99), kind="face"),)
+        if arm == "face_fills_the_take"
+        else ()
+    )
+    job = _rendered(monkeypatch, plan, candidates, faces)
+    reply = _reply(monkeypatch, job)
+    if arm == "face_fills_the_take":
+        assert len(_title_rows(job)) == 1, "today's title is kept"
+        assert UNFIT in reply
+    else:
+        assert UNFIT not in reply
