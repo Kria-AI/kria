@@ -129,8 +129,10 @@ final class NativeMontageLayoutUITests: XCTestCase {
     private func applySuggestion(in app: XCUIApplication) {
         openSuggestion(in: app)
         let apply = app.buttons["native-montage-preview-apply"]
-        XCTAssertTrue(apply.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(apply.isEnabled, "A verified preview is required before the creator can apply it")
+        let ready = NSPredicate(format: "exists == true AND isEnabled == true")
+        let expectation = XCTNSPredicateExpectation(predicate: ready, object: apply)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 15), .completed,
+                       "A verified preview is required before Apply. \(app.debugDescription)")
         apply.tap()
         XCTAssertTrue(app.buttons["native-montage-select-panel-0"].waitForExistence(timeout: 10),
                       "Apply opens the editable native panel controls")

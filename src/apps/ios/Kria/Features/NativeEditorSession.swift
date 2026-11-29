@@ -4359,8 +4359,15 @@ enum EditorOpenIntent { case warm, open }
                 // This account-free fixture has no narration/song bed. Supplying a real
                 // source resolver must not trigger a device-recipe API fetch for that empty lane.
                 deviceNarrationResolutionGeneration = narrationOwnerGeneration(document)
-                // Resolve the admitted photo through the ordinary verified disk-cache path on selection.
-                resolvedSources?.removeValue(forKey: 1)
+                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout") {
+                    // This fixture already includes the photo. Its videos are
+                    // fixture-local, so the add-source pool only describes the still.
+                    resolvedSources?[1] = ResolvedEditorSource(
+                        clipIndex: 1, mediaID: "fixture-source-1", asset: asset, url: storedPhoto)
+                } else {
+                    // Resolve the admitted photo through the ordinary verified disk-cache path on selection.
+                    resolvedSources?.removeValue(forKey: 1)
+                }
             }
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-global-layers") {
                 let greenURL = FileManager.default.temporaryDirectory.appendingPathComponent("boundary-green.png")
@@ -12330,7 +12337,8 @@ extension NativeEditorSession: NativeEditorExportSource {}
 
 extension NativeEditorSession {
     var montageLayoutSuggestion: NativeMontageLayoutProposal? {
-        guard canEditSplitScreen, sourcePreviewSettled, document.capabilities["montage_layouts"]?.editable == true,
+        guard canEditSplitScreen, sourcePreviewState == .ready, sourcePreviewSettled,
+              document.capabilities["montage_layouts"]?.editable == true,
               let value = previewVariant["user_timeline"]?.objectValue?["montage_layout_suggestion"],
               let data = try? JSONEncoder().encode(value) else { return nil }
         return try? JSONDecoder().decode(NativeMontageLayoutProposal.self, from: data)
@@ -12342,7 +12350,7 @@ extension NativeEditorSession {
         let owner = api?.mediaLibraryOwner
         let branding = exportBranding
         let photos = Set(baseline.clips.filter { isStillSlot($0) }.compactMap(\.id))
-        guard canEditSplitScreen, sourcePreviewSettled, !isSaving, pendingText == nil,
+        guard canEditSplitScreen, sourcePreviewState == .ready, sourcePreviewSettled, !isSaving, pendingText == nil,
               let compiler = sourceCompiler, let sources = resolvedSources,
               let candidate = proposal.candidate(in: baseline, photoSlots: photos) else {
             throw RecipeError.invalidTimeline
