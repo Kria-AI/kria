@@ -220,6 +220,45 @@ def has_text_ask(policy: Mapping[str, Any] | None) -> bool:
     )
 
 
+def title_logo_asked(strategy: Mapping[str, Any] | None) -> bool:
+    """She asked for a logo above the opening title: a reaction beat anchored to it."""
+    beats = strategy.get("reaction_beats") if isinstance(strategy, Mapping) else None
+    return isinstance(beats, list) and any(
+        isinstance(beat, dict) and beat.get("anchor") == "title" for beat in beats
+    )
+
+
+def intro_look_applies(
+    *,
+    user_id: object,
+    title: object,
+    policy: Mapping[str, Any] | None,
+    strategy: Mapping[str, Any] | None,
+    client_protocol: int | None,
+) -> bool:
+    """KRI-1660: may the creator's own intro look be drawn on this Talking edit? The one gate the
+    chat ask (with the draft's `asked_text_policy`) and the dispatch stamp (with the pinned
+    policy) both read; the worker's own checks (`_intro_scene_title_rows`) are a subset, so a look
+    she is asked for is a look the worker draws. ``title`` must be one plain line: a stack she
+    typed keeps her own lines."""
+    from app.config import settings  # noqa: PLC0415
+    from app.pipeline import informative_text  # noqa: PLC0415
+    from app.pipeline.phone_title_look import split_title_lines  # noqa: PLC0415
+
+    return bool(
+        settings.intro_scene_for(user_id)
+        and settings.title_look_enabled
+        and client_protocol is not None
+        and client_protocol >= settings.intro_look_ask_min_client_protocol
+        and isinstance(title, str)
+        and title.strip()
+        and split_title_lines(title) is None
+        and informative_text.shapes_enabled(policy)
+        and not has_text_ask(policy)
+        and not title_logo_asked(strategy)
+    )
+
+
 def excluded_font_families(policy: Mapping[str, Any] | None) -> frozenset[str]:
     """Every font family she excluded (saved preferences or this request, `all_text` or
     `title`). They never block an intro; they only remove the font pairs that use them."""

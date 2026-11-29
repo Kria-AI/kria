@@ -3115,6 +3115,51 @@
    "app/routes/_copilot.py",
    "I couldn't prepare text options this time. Your edit is unchanged. Try again.",
    "Bu kez yazı seçenekleri hazırlayamadım. Düzenlemen değişmedi. Tekrar dene."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + handwritten",
+   "Kalın + el yazısı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + loop script",
+   "Kalın + kıvrımlı yazı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + marker",
+   "Kalın + kalem"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Just the title",
+   "Sadece başlık"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Serif + italic",
+   "Serif + italik"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Serif + script",
+   "Serif + zarif yazı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Soft serif",
+   "Yumuşak serif"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Which look should it have?",
+   "Hangi görünümde olsun?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your video opens with your title.",
+   "Videon başlığınla açılıyor."
   ]
  ],
  "retired": [

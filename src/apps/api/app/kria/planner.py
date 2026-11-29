@@ -8071,6 +8071,7 @@ async def _gate_unresolved_choices(
             speech_occurrence=settings.speech_occurrence_question_enabled,
             client_protocol=planned.client_protocol,
             creator_request=creator_request,
+            thread_id=thread_id,
         ),
     )
     if resolution.question is not None:

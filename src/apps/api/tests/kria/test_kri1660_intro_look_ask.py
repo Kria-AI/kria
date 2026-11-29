@@ -1,0 +1,325 @@
+"""KRI-1660: the chat asks which intro look a Talking video opens with, before it is made.
+
+Guards for the plan's failure list (written before the code), through the real
+`planner._gate_unresolved_choices` (its DB reads stubbed) and the real fit:
+1  an old build, the flag off, an unadmitted account or the kill switch sees the ask;
+2  options shift between turns and invalidate her tap;
+3  the title changes after she picked: a new question, and the old answer reads as none;
+6  asked where the worker refuses the look (her own title-look ask, a logo above the title, a
+   title she typed as a stack);
+7  asked outside a phone Talking edit (montage, narrated, cloud);
+8  re-asked, or holding approval;
+11 a fit that throws blocks the turn;
+plus none is recommended, "Just the title" is last, and a tap records what the stamp needs.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from app.agents._schemas.creator_agent import CreativeStrategy, ProposeStrategy
+from app.config import settings
+from app.kria import planner
+from app.kria.brief import CreativeBrief
+from app.kria.planner import PlannedKriaTurn
+from app.kria.reply_language import reply_language_for
+from app.pipeline import intro_look_fit as fit
+from app.pipeline import intro_styles
+from app.services.choice_questions import (
+    CONFLICT_INTRO_LOOK,
+    CONTENT_KEY,
+    ChoiceCapability,
+    intro_look_answer,
+    open_conflicts,
+    tag_event,
+)
+from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+
+CREATOR = uuid.uuid4()
+THREAD = uuid.uuid4()
+EN = "the biggest design trend right now"
+TR = "bu yılın en büyük tasarım trendi şu an"
+SNAPSHOT = {
+    "clip_assignments": [{"media_id": "take", "kind": "video", "duration_s": 12.0}],
+    "clip_paths": ["users/u/creation-threads/t/analysis-proxy-take.mp4"],
+}
+
+
+@pytest.fixture
+def looks_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    for key, value in {
+        "intro_scene_enabled": True,
+        "intro_scene_user_ids": [str(CREATOR)],
+        "title_look_enabled": True,
+        "informative_text_designs_enabled": True,
+        "phone_text_styling_enabled": True,
+        "kria_choice_questions_enabled": True,
+        "phone_subtitled_rendering_enabled": True,
+        "subtitled_archetype_enabled": True,
+        "phone_render_verified_features": [
+            *settings.phone_render_verified_features,
+            "textDesigns",
+        ],
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+
+
+def _planned(protocol: int | None, **strategy: object) -> PlannedKriaTurn:
+    base: dict = {
+        "direction": "native",
+        "edit_format": "subtitled",
+        "audio_strategy": "original_audio",
+        "pacing": "balanced",
+        "rationale": "Her take with captions.",
+        "opening_title": EN,
+    }
+    plan = planner.adapt_creator_action(
+        ProposeStrategy(
+            kind="propose_strategy",
+            strategy=CreativeStrategy(**{**base, **strategy}),
+            summary="A talking video.",
+        ),
+    )
+    return PlannedKriaTurn(
+        plan=plan, manifest_hash="a" * 64, context_hash="b" * 64, client_protocol=protocol
+    )
+
+
+def _said(text: str) -> tuple[str, dict]:
+    return tag_event("user", {}, "user_message", text)
+
+
+_REQUEST = "Make a talking video from my take"
+
+
+async def _gate(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    protocol: int | None = INTRO_STYLES_PROTOCOL,
+    events: tuple = (),
+    snapshot: dict | None = None,
+    language: str | None = None,
+    **strategy: object,
+) -> PlannedKriaTurn:
+    monkeypatch.setattr(
+        planner, "load_latest_brief", AsyncMock(return_value=CreativeBrief(version=1))
+    )
+    monkeypatch.setattr(type(settings), "creative_brief_for", lambda _s, _i: True)
+    monkeypatch.setattr(type(settings), "brief_binding_for", lambda _s, _i: True)
+    monkeypatch.setattr(type(settings), "phone_rendering_for", lambda _s, _i: True)
+    history = list(events) or [_said(_REQUEST)]
+    monkeypatch.setattr(planner, "_load_thread_events", AsyncMock(return_value=history))
+    written = [p.get(CONTENT_KEY) for role, p in history if role == "user" and p.get(CONTENT_KEY)]
+    monkeypatch.setattr(
+        planner, "_load_raw_creator_request", AsyncMock(return_value="\n".join(written))
+    )
+    planned = replace(_planned(protocol, **strategy), media_snapshot=snapshot or SNAPSHOT)
+    with reply_language_for(language):
+        return await planner._gate_unresolved_choices(
+            SimpleNamespace(), planned, thread_id=THREAD, creator_id=CREATOR
+        )
+
+
+def _question(result: PlannedKriaTurn) -> dict:
+    assert result.plan.turn_value == "question", result.plan.response
+    question = result.plan.choice_question
+    assert question and question["kind"] == CONFLICT_INTRO_LOOK, question
+    return question
+
+
+def _no_look_question(result: PlannedKriaTurn) -> None:
+    question = result.plan.choice_question or {}
+    assert question.get("kind") != CONFLICT_INTRO_LOOK, question
+
+
+def _tapped(question: dict, key: str) -> tuple[str, dict]:
+    """Her tap as the app sends it: the option key, and its label as her message."""
+    label = next(o["label"] for o in question["options"] if o["key"] == key)
+    return tag_event(
+        "user",
+        {"choice_selection": {"question_id": question["question_id"], "option_key": key}},
+        "user_message",
+        label,
+    )
+
+
+def _strategy(result: PlannedKriaTurn) -> dict:
+    assert result.plan.mode == "act", result.plan.response
+    return result.plan.intents[0].arguments["strategy"]
+
+
+def _asked(question: dict) -> tuple[str, dict]:
+    return ("assistant", {"choice_question": question, CONTENT_KEY: "Which look?"})
+
+
+# -- the ask -----------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("title", "language"), [(EN, None), (TR, "tr")], ids=["en", "tr"])
+async def test_a_talking_draft_is_asked_with_plain_last_and_none_recommended(
+    monkeypatch, looks_on, title, language
+):
+    question = _question(await _gate(monkeypatch, opening_title=title, language=language))
+    keys = [option["key"] for option in question["options"]]
+    assert len(keys) == fit.MAX_LOOKS + 1 and keys[-1] == fit.PLAIN
+    assert len(set(keys)) == len(keys)
+    assert not any(option["recommended"] for option in question["options"])
+    plain = question["options"][-1]["label"]
+    assert plain == ("Sadece başlık" if language == "tr" else "Just the title")
+
+
+@pytest.mark.asyncio
+async def test_two_turns_offer_the_same_looks(monkeypatch, looks_on):
+    first = _question(await _gate(monkeypatch))
+    fit._fitted.cache_clear()
+    second = _question(await _gate(monkeypatch, events=(_said(_REQUEST), _said("hello"))))
+    assert first["input_digest"] == second["input_digest"]
+    assert [o["key"] for o in first["options"]] == [o["key"] for o in second["options"]]
+
+
+# -- the answer --------------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_tapped_look_records_what_the_stamp_needs(monkeypatch, looks_on):
+    question = _question(await _gate(monkeypatch))
+    key = question["options"][1]["key"]
+    events = (_said(_REQUEST), _asked(question), _tapped(question, key))
+    strategy = _strategy(await _gate(monkeypatch, events=events))
+    seed = fit.look_seed(THREAD, CREATOR, EN)
+    option, detail = intro_look_answer(strategy, seed=seed)
+    assert option == key
+    look = next(look for look in fit.fitted_intro_looks(EN, seed, None) if look.key == key)
+    assert detail == look.detail()
+    assert fit.creator_stamp(EN, seed, option, detail) is not None
+
+
+@pytest.mark.asyncio
+async def test_just_the_title_records_plain(monkeypatch, looks_on):
+    question = _question(await _gate(monkeypatch))
+    events = (_said(_REQUEST), _asked(question), _tapped(question, fit.PLAIN))
+    strategy = _strategy(await _gate(monkeypatch, events=events))
+    assert intro_look_answer(strategy, seed=fit.look_seed(THREAD, CREATOR, EN)) == (
+        fit.PLAIN,
+        {},
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_new_title_after_the_tap_asks_again_and_the_old_answer_is_none(
+    monkeypatch, looks_on
+):
+    question = _question(await _gate(monkeypatch))
+    events = (_said(_REQUEST), _asked(question), _tapped(question, question["options"][0]["key"]))
+    answered = _strategy(await _gate(monkeypatch, events=events))
+    renamed = "my morning routine in five steps"
+    again = _question(await _gate(monkeypatch, events=events, opening_title=renamed))
+    assert again["input_digest"] != question["input_digest"]
+    moved = {**answered, "opening_title": renamed}
+    assert intro_look_answer(moved, seed=fit.look_seed(THREAD, CREATOR, renamed)) is None
+
+
+@pytest.mark.asyncio
+async def test_unanswered_it_is_asked_once_and_never_holds_approval(monkeypatch, looks_on):
+    question = _question(await _gate(monkeypatch))
+    events = (_said(_REQUEST), _asked(question), _said("just make it"))
+    strategy = _strategy(await _gate(monkeypatch, events=events))
+    assert intro_look_answer(strategy, seed=fit.look_seed(THREAD, CREATOR, EN)) is None
+    capability = ChoiceCapability(
+        creator_id=CREATOR, client_protocol=INTRO_STYLES_PROTOCOL, thread_id=THREAD
+    )
+    assert not [
+        c
+        for c in open_conflicts(strategy, CreativeBrief(version=1), SNAPSHOT, capability)
+        if c.kind == CONFLICT_INTRO_LOOK
+    ]
+
+
+# -- where it is not asked ---------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "close",
+    ["flag_off", "unadmitted", "kill_switch", "title_look_off", "designs_off"],
+)
+async def test_not_asked_with_a_gate_closed(monkeypatch, looks_on, close):
+    changes = {
+        "flag_off": ("intro_scene_enabled", False),
+        "unadmitted": ("intro_scene_user_ids", [str(uuid.uuid4())]),
+        "kill_switch": ("intro_look_ask_min_client_protocol", 999),
+        "title_look_off": ("title_look_enabled", False),
+        "designs_off": ("informative_text_designs_enabled", False),
+    }
+    monkeypatch.setattr(settings, *changes[close])
+    _no_look_question(await _gate(monkeypatch))
+
+
+@pytest.mark.asyncio
+async def test_not_asked_from_a_build_before_intro_looks(monkeypatch, looks_on):
+    _no_look_question(await _gate(monkeypatch, protocol=INTRO_STYLES_PROTOCOL - 1))
+    _no_look_question(await _gate(monkeypatch, protocol=None))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "strategy",
+    [
+        {"edit_format": "montage", "audio_strategy": "licensed_music"},
+        {"edit_format": "narrated", "audio_strategy": "voiceover"},
+        {"opening_title": None},
+        {"opening_title": "best / coffee / in town"},
+        {"opening_title": "routine"},
+    ],
+    ids=["montage", "narrated", "no_title", "typed_stack", "one_word"],
+)
+async def test_not_asked_off_a_plain_phone_talking_title(monkeypatch, looks_on, strategy):
+    _no_look_question(await _gate(monkeypatch, **strategy))
+
+
+@pytest.mark.asyncio
+async def test_not_asked_for_a_cloud_render(monkeypatch, looks_on):
+    cloud = {**SNAPSHOT, "clip_paths": ["users/u/creation-threads/t/take.mp4"]}
+    _no_look_question(await _gate(monkeypatch, snapshot=cloud))
+
+
+@pytest.mark.asyncio
+async def test_not_asked_when_she_asked_for_the_title_look_herself(monkeypatch, looks_on):
+    events = (_said("Make a talking video from my take, make the title red"),)
+    _no_look_question(await _gate(monkeypatch, events=events))
+
+
+@pytest.mark.asyncio
+async def test_not_asked_with_a_logo_above_the_title(monkeypatch, looks_on):
+    beat = {"anchor": "title", "kind": "logo", "media_id": "logo", "phrase": "title"}
+    strategy = _planned(INTRO_STYLES_PROTOCOL).plan.intents[0].arguments["strategy"]
+    capability = ChoiceCapability(
+        creator_id=CREATOR, client_protocol=INTRO_STYLES_PROTOCOL, thread_id=THREAD
+    )
+    from app.services.choice_questions import collect_conflicts
+
+    monkeypatch.setattr(type(settings), "phone_rendering_for", lambda _s, _i: True)
+    asked = [c.kind for c in collect_conflicts(strategy, None, SNAPSHOT, capability)]
+    assert CONFLICT_INTRO_LOOK in asked
+    with_logo = {**strategy, "reaction_beats": [beat]}
+    asked = [c.kind for c in collect_conflicts(with_logo, None, SNAPSHOT, capability)]
+    assert CONFLICT_INTRO_LOOK not in asked
+
+
+@pytest.mark.asyncio
+async def test_a_fit_that_throws_asks_nothing_and_the_turn_goes_on(monkeypatch, looks_on):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no skia")
+
+    monkeypatch.setattr(intro_styles, "fit_looks", broken)
+    fit._fitted.cache_clear()
+    result = await _gate(monkeypatch, opening_title="a title nobody fitted yet")
+    fit._fitted.cache_clear()
+    _no_look_question(result)
+    assert result.plan.mode == "act"

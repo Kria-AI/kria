@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.kria.asset_holds import hold_seconds
@@ -64,6 +65,8 @@ from app.services.order_mode import order_mode
 
 if TYPE_CHECKING:
     from app.services.length_policy import DurationBound
+
+log = structlog.get_logger(__name__)
 
 CHOICE_QUESTION_VERSION = 1
 MAX_CHOICE_OPTIONS = 6
@@ -991,6 +994,9 @@ OPT_LEAVE_OUT_SOURCES = "leave_out_sources"
 # KRI-1582: which informative text design (A1, A2, A3, B1) sourced facts are written and drawn
 # in. Not a conflict: an optional look with a default, asked last and never at approval.
 CONFLICT_TEXT_DESIGN = "text_design"
+# KRI-1660: which intro look a Talking video opens with. Like the text design, an optional look
+# asked last and never at approval; unanswered, the title is today's.
+CONFLICT_INTRO_LOOK = "intro_look"
 # Fixed priority: an answer can change a later detector's inputs, so exactly one question
 # is asked per turn, in this order. The take lines come before any length question: the part
 # of the take they keep is what a length is judged against.
@@ -1010,7 +1016,10 @@ CONFLICT_PRIORITY = (
     CONFLICT_LENGTH_VS_NATURAL,
     CONFLICT_UNCLEAR_WORD,
     CONFLICT_TEXT_DESIGN,
+    CONFLICT_INTRO_LOOK,
 )
+# Asked once, never at approval: unanswered, the look Kria would draw anyway stands.
+_OPTIONAL_LOOK_KINDS = frozenset({CONFLICT_TEXT_DESIGN, CONFLICT_INTRO_LOOK})
 
 OPT_EXTEND = "extend"
 OPT_FEWER = "fewer"
@@ -1061,6 +1070,9 @@ class ChoiceCapability:
     # KRI-1582: the creator's own messages, which the design default reads exactly as the
     # research writer does ("alt yazı" anywhere in her request means a running guide).
     creator_request: str = ""
+    # KRI-1660: the chat this draft belongs to. The intro looks are seeded from it, so every turn
+    # offers the same ones; ``None`` (the approval backstop) asks no intro look.
+    thread_id: object = None
 
 
 @dataclass(frozen=True)
@@ -2176,6 +2188,133 @@ def _text_design(
         # The research ask's own id: the brief keeps it while the ask is reworded (an answer
         # tap reaches the brief extractor as a message), so the pick is not asked again.
         input_digest=_digest(CONFLICT_TEXT_DESIGN, requirement.id),
+    )
+
+
+# ── Which intro look (KRI-1660) ───────────────────────────────────────────────
+
+# The names "Try intro styles" gives the same looks in the app (`IntroStyles.swift`).
+_INTRO_LOOK_NAMES: dict[str, tuple[str, str]] = {
+    "grotesk_hand": ("Bold + handwritten", "Kalın + el yazısı"),
+    "serif_italic": ("Serif + italic", "Serif + italik"),
+    "grotesk_loop": ("Bold + loop script", "Kalın + kıvrımlı yazı"),
+    "script_serif": ("Serif + script", "Serif + zarif yazı"),
+    "young_serif": ("Soft serif", "Yumuşak serif"),
+    "grotesk_pen": ("Bold + marker", "Kalın + kalem"),
+}
+
+
+def intro_look_answer(
+    strategy: Mapping[str, Any] | None, *, seed: str
+) -> tuple[str, dict[str, Any]] | None:
+    """The look she picked for her title, as ``(option, detail)`` (``intro_look_fit.PLAIN`` for
+    "Just the title"), or ``None``: unanswered, or answered for another title."""
+
+    data = strategy or {}
+    digest = _digest(CONFLICT_INTRO_LOOK, data.get("opening_title"), seed)
+    rows = data.get("choice_answers")
+    for row in rows if isinstance(rows, list) else ():
+        if (
+            isinstance(row, Mapping)
+            and row.get("kind") == CONFLICT_INTRO_LOOK
+            and row.get("input_digest") == digest
+            and isinstance(row.get("option"), str)
+        ):
+            detail = row.get("detail")
+            return row["option"], dict(detail) if isinstance(detail, Mapping) else {}
+    return None
+
+
+@dataclass(frozen=True)
+class IntroLookOffer:
+    """What the intro-look question offers, read once for the question and its previews."""
+
+    title: str
+    seed: str
+    language: str | None
+    policy: dict[str, Any] | None  # `asked_text_policy`: the plain title is styled under it
+    looks: tuple[Any, ...]  # `intro_look_fit.IntroLook`, at least two
+
+
+def intro_look_offer(
+    strategy: Mapping[str, Any],
+    media_snapshot: Mapping[str, Any] | None,
+    cap: ChoiceCapability,
+) -> IntroLookOffer | None:
+    """The looks to offer for her title, or ``None`` where none is asked: off a phone Talking
+    edit, where the worker would not draw the pick (`intro_scene_pick.intro_look_applies`), or
+    with fewer than two looks fitted. Never raises."""
+
+    if cap.creator_id is None or cap.thread_id is None:
+        return None
+    from app.kria.brief_checks import defers_caption_words_to_phone_render  # noqa: PLC0415
+
+    if strategy.get("edit_format") != "subtitled" or not defers_caption_words_to_phone_render(
+        creator_id=cap.creator_id,
+        edit_format="subtitled",
+        audio_strategy=strategy.get("audio_strategy"),
+        clip_paths=(media_snapshot or {}).get("clip_paths") or (),
+    ):
+        return None
+    from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
+    from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
+    from app.services.phone_text_styling import asked_text_policy  # noqa: PLC0415
+
+    title = strategy.get("opening_title")
+    try:
+        policy = asked_text_policy(
+            dict(strategy), cap.creator_request, client_protocol=cap.client_protocol
+        )
+        if not pick.intro_look_applies(
+            user_id=cap.creator_id,
+            title=title,
+            policy=policy,
+            strategy=strategy,
+            client_protocol=cap.client_protocol,
+        ):
+            return None
+        assert isinstance(title, str)
+        seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
+        language = pick.language_of(title, current_reply_language())
+        looks = fit.fitted_intro_looks(title, seed, language, pick.excluded_font_families(policy))
+    except Exception:  # noqa: BLE001 - an intro look never holds up the turn
+        log.exception("kria_intro_look_ask_failed")
+        return None
+    if len(looks) < 2:
+        return None
+    return IntroLookOffer(title=title, seed=seed, language=language, policy=policy, looks=looks)
+
+
+def _intro_look(
+    strategy: Mapping[str, Any],
+    brief: Any,
+    rows: list[Any],
+    cap: ChoiceCapability,
+    *,
+    snapshot: Mapping[str, Any] | None = None,
+) -> UnresolvedChoice | None:
+    """Which intro look her title opens with: asked once, before the first render. Each option
+    is a look fitted to her title (`intro_look_offer`), the last one her plain title. None is
+    recommended: unanswered, the title is today's."""
+
+    offer = intro_look_offer(strategy, snapshot, cap)
+    if offer is None:
+        return None
+    from app.pipeline.intro_look_fit import PLAIN  # noqa: PLC0415
+
+    return UnresolvedChoice(
+        kind=CONFLICT_INTRO_LOOK,
+        conflict_id=CONFLICT_INTRO_LOOK,
+        field_path="intro_look",
+        requirement_ids=(),
+        intro=say(en="Your video opens with your title.", tr="Videon başlığınla açılıyor."),
+        reason=say(en="Which look should it have?", tr="Hangi görünümde olsun?"),
+        options=(
+            *(_option(look.key, label=_INTRO_LOOK_NAMES[look.key]) for look in offer.looks),
+            _option(PLAIN, label=("Just the title", "Sadece başlık")),
+        ),
+        input_digest=_digest(CONFLICT_INTRO_LOOK, offer.title, offer.seed),
+        answer_detail={look.key: look.detail() for look in offer.looks},
     )
 
 
@@ -4639,6 +4778,7 @@ def collect_conflicts(
         functools.partial(_length_vs_natural, snapshot=media_snapshot),
         functools.partial(_unclear_word, snapshot=media_snapshot, clip_paths=clip_paths),
         functools.partial(_text_design, clip_paths=clip_paths),
+        functools.partial(_intro_look, snapshot=media_snapshot),
     ):
         result = detector(data, brief, rows, cap)
         if isinstance(result, list):
@@ -4674,8 +4814,8 @@ def open_conflicts(
     return [
         c
         for c in collect_conflicts(strategy, brief, media_snapshot, capability)
-        # An unanswered text design is the agent's default, never a reason to hold approval.
-        if (c.kind != CONFLICT_TEXT_DESIGN and c.conflict_id not in answered)
+        # An unanswered text design or intro look is a default, never a reason to hold approval.
+        if (c.kind not in _OPTIONAL_LOOK_KINDS and c.conflict_id not in answered)
         or (
             c.kind == CONFLICT_UNCLEAR_WORD
             and not any(
@@ -5417,10 +5557,10 @@ _WAITING_KINDS = _TIMING_KINDS | {CONFLICT_HOLDS_VS_LENGTH}
 
 
 def _ask_limit(choice: UnresolvedChoice) -> int:
-    """How many times this conflict may be asked: once for a length or a text design (left
-    unanswered, its default stands), else the question and one re-ask."""
+    """How many times this conflict may be asked: once for a length, a text design or an intro
+    look (left unanswered, its default stands), else the question and one re-ask."""
 
-    return 1 if choice.kind in _TIMING_KINDS | {CONFLICT_TEXT_DESIGN} else MAX_ASKS_PER_QUESTION
+    return 1 if choice.kind in _TIMING_KINDS | _OPTIONAL_LOOK_KINDS else MAX_ASKS_PER_QUESTION
 
 
 def _reask_after_refusal(
