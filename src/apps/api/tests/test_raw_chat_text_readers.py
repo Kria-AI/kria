@@ -212,8 +212,11 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
         "plan_time",
         "KRI-1582: the text design question's recommended option reads the request for a "
         "subtitle ask before approval; the answer is pinned in choice_answers and the render "
-        "reads the snapshot's text_design, never the request",
-        frozenset({"ChoiceCapability", "_text_design"}),
+        "reads the snapshot's text_design, never the request. KRI-1660: the intro look offer reads "
+        "the request only to see whether she asked for a title look (then no look is offered); "
+        "her tap is pinned in choice_answers and dispatch reads the pinned policy, never the "
+        "request",
+        frozenset({"ChoiceCapability", "_text_design", "intro_look_offer"}),
     ),
     "services/clip_intent_resolution.py": ("plan_time", "clip-intent resolution", None),
     "services/creator_sessions.py": ("plan_time", "compiles the active plan", None),

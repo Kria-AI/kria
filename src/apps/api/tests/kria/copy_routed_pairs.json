@@ -3130,6 +3130,56 @@
    "app/agents/editor_ops_v2/background.py",
    "Where no photo or video is behind you, I left your own video as it is.",
    "Arkanda fotoğraf ya da video olmayan yerlerde kendi videonu olduğu gibi bıraktım."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + handwritten",
+   "Kalın + el yazısı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + loop script",
+   "Kalın + kıvrımlı yazı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + marker",
+   "Kalın + kalem"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Just the title",
+   "Sadece başlık"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Serif + italic",
+   "Serif + italik"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Serif + script",
+   "Serif + zarif yazı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Soft serif",
+   "Yumuşak serif"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Which look should it have?",
+   "Hangi görünümde olsun?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your video opens with your title.",
+   "Videon başlığınla açılıyor."
+  ],
+  [
+   "app/kria/intro_look_ask.py",
+   "Your intro look didn't fit this take, so I kept a plain title.",
+   "Seçtiğin giriş görünümü bu çekime sığmadı, bu yüzden başlığı sade bıraktım."
   ]
  ],
  "retired": [

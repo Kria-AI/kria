@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.35.0] - 2026-11-29
+
+### Changed
+- perf(text): a shaped line's width is measured once and kept (KRI-1669) (#2574) <!-- release-pr: 2574 -->
+
+## [0.91.34.0] - 2026-11-29
+
+### Changed
+- docs(ci): failure-log row for #2567 and three notes (#2573) <!-- release-pr: 2573 -->
+
+## [0.91.33.0] - 2026-11-29
+
+### Added
+- feat(kria): ask which intro look a Talking video opens with (KRI-1660) (#2569) <!-- release-pr: 2569 -->
+
+## [0.91.32.0] - 2026-11-29
+
+### Changed
+- ci(select): the API runner's own files select the API suite, not a Mac (KRI-1667) (#2570) <!-- release-pr: 2570 -->
+
+## [0.91.31.0] - 2026-11-29
+
+### Changed
+- fix(ios): keep photo holds free of video source clocks on Save (KRI-1651) (#2568) <!-- release-pr: 2568 -->
+
+## [0.91.30.0] - 2026-11-29
+
+### Changed
+- ci(api): tests get pyproject's 30 s limit; 60 listed tests and 4 files keep 60 s (KRI-1664) (#2565) <!-- release-pr: 2565 -->
+
+## [0.91.29.0] - 2026-11-29
+
+### Changed
+- test(ios): the editor chrome test lists the rail's five tools (KRI-1663) (#2567) <!-- release-pr: 2567 -->
+
 ## [0.91.28.0] - 2026-11-29
 
 ### Changed

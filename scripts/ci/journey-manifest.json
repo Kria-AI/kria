@@ -4198,6 +4198,18 @@
       ]
     },
     {
+      "id": "kri-1660-intro-look-ask",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py",
+      "paths": [
+        "src/apps/api/app/pipeline/intro_look_fit.py",
+        "src/apps/api/app/kria/intro_look_ask.py",
+        "src/apps/api/tests/pipeline/test_intro_look_fit.py",
+        "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
+        "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py"
+      ]
+    },
+    {
       "id": "kri-1633-intro-styles-api",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_intro_styles.py tests/pipeline/test_intro_styles_ios_fixture.py tests/pipeline/test_intro_scene_pick.py tests/services/test_intro_styles_contract.py tests/services/test_intro_styles_edit_ops.py tests/routes/test_intro_styles_e2e.py",

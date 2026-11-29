@@ -2282,6 +2282,16 @@
     "Removed the dim from {who}": "Abdunkelung von {who} entfernt",
     "Continuing without the sourced facts.": "Ich mache ohne die belegten Fakten weiter.",
     "Kept {kept} of {total} sourced facts.": "{kept} von {total} belegten Fakten behalten.",
-    "You chose to continue without the sourced facts.": "Du hast entschieden, ohne die belegten Fakten weiterzumachen."
+    "You chose to continue without the sourced facts.": "Du hast entschieden, ohne die belegten Fakten weiterzumachen.",
+    "Bold + handwritten": "Fett + Handschrift",
+    "Bold + loop script": "Fett + Schleifenschrift",
+    "Bold + marker": "Fett + Marker",
+    "Just the title": "Nur der Titel",
+    "Serif + italic": "Serif + Kursiv",
+    "Serif + script": "Serif + Schreibschrift",
+    "Soft serif": "Weiche Serif",
+    "Which look should it have?": "Welchen Look soll er haben?",
+    "Your video opens with your title.": "Dein Video beginnt mit deinem Titel.",
+    "Your intro look didn't fit this take, so I kept a plain title.": "Dein Intro-Look hat nicht zu dieser Aufnahme gepasst, deshalb habe ich einen schlichten Titel behalten."
   }
 }

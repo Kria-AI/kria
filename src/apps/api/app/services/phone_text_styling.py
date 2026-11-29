@@ -98,20 +98,29 @@ def approval_text_policy(strategy: dict) -> dict | None:
     branch the worker never takes. The creator's saved direction is left out: it only
     narrows the fonts the role-scoped pass picks after the plan.
     """
+    from app.services.client_protocol import current_client_protocol
+
+    return asked_text_policy(strategy, "", client_protocol=current_client_protocol())
+
+
+def asked_text_policy(strategy: dict, request: str, *, client_protocol: int | None) -> dict | None:
+    """What `stamp_phone_text_style` will pin from a draft's own inputs: her words for this video
+    (``request``, which can ask for a title look) and the approving build's informative-text
+    stamp. KRI-1660 asks an intro look only where the pinned policy will let the worker draw it.
+    The creator's saved direction is left out (see `approval_text_policy`)."""
     from app.config import settings
 
     if not settings.phone_text_styling_enabled:
         return None
     from app.pipeline.informative_text import stamp_policy
-    from app.services.client_protocol import current_client_protocol
 
     return stamp_policy(
         {
             "version": PHONE_TEXT_STYLE_VERSION,
             "preferences": {"all_text": {}},
-            "requested": requested_style(strategy or {}, ""),
+            "requested": requested_style(strategy or {}, request),
         },
-        client_protocol=current_client_protocol(),
+        client_protocol=client_protocol,
     )
 
 

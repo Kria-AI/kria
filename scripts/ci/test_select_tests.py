@@ -579,6 +579,126 @@ class RootPathTests(unittest.TestCase):
         self.assertLessEqual({"api", "ios", "ios_ui"}, ci.affected(".gitignore"))
 
 
+class ApiRunnerPathTests(unittest.TestCase):
+    """KRI-1667: the API shard runner's own files used to select every suite
+    and a Mac, as unknown CI paths do. They select the API suite only.
+
+    Written before the rule. The ways the narrower selection could let a PR
+    break something it no longer runs:
+
+    1. A job other than the API suite runs one of the files: a workflow step,
+       a composite action, or a script the iPhone lane calls.
+    2. The iPhone build or its tests read one, so it needs a Mac.
+    3. A sibling that merely shares the leading characters (the lint runner,
+       the apt installer, the selector) is narrowed with them.
+    4. A runner unit test is edited and no job runs it.
+    5. CI_MAC_SELECTION=full no longer restores the old selection
+       (GitDiffTests.test_the_rollback_variable_also_undoes_the_api_runner_narrowing).
+    6. The runner changes and the API shards are not selected.
+    """
+
+    RUNNER = (
+        "scripts/ci/api-tests.py",
+        "scripts/ci/api-expected-skips.json",
+        "scripts/ci/api-test-timings.json",
+        "scripts/ci/api-test-timings.py",
+        "scripts/ci/api-times.py",
+    )
+    RUNNER_TESTS = (
+        "scripts/ci/test_api_tests.py",
+        "scripts/ci/test_api_test_timings.py",
+        "scripts/ci/test_api_times.py",
+    )
+
+    def test_the_runners_files_exist_and_select_the_api_suite_and_no_mac(self):
+        for path in self.RUNNER:
+            with self.subTest(path=path):
+                self.assertTrue((REPO / path).is_file(), "the rule names a file that is gone")
+                self.assertEqual(ci.affected(path), {"api"})
+                self.assertFalse(ci.native_input(path))
+
+    def test_siblings_keep_selecting_everything(self):
+        for path in (
+            "scripts/ci/api-lint.py",
+            "scripts/ci/api-tests.py.bak",
+            "scripts/ci/api-tests-extra.py",
+            "scripts/ci/apt-install.sh",
+            "scripts/ci/select-tests.py",
+            "scripts/ci/journey-manifest.json",
+            "scripts/ci/new-tool.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(ci.affected(path), set(ci.SUITES))
+
+    def test_the_runners_unit_tests_select_no_suite_because_every_pr_runs_them(self):
+        for path in self.RUNNER_TESTS:
+            with self.subTest(path=path):
+                self.assertTrue((REPO / path).is_file())
+                self.assertEqual(ci.affected(path), set())
+        # The job that runs scripts/ci/test_*.py has no `needs` and no `if`.
+        selftests = workflow_jobs((WORKFLOWS / "ci.yml").read_text())["ci-selftests"]
+        self.assertIsNone(job_key(selftests, "if"))
+        self.assertIsNone(job_key(selftests, "needs"))
+        self.assertIn("unittest discover -s scripts/ci -p 'test_*.py'", selftests)
+
+    def test_only_jobs_the_api_selection_starts_run_the_runner(self):
+        named = re.compile(r"scripts/ci/(api-tests\.py|api-expected-skips\.json|api-test-timings\.(?:json|py)|api-times\.py)")
+        github = REPO / ".github"
+        found = set()
+        for path in sorted(
+            [*github.glob("workflows/*.yml"), *github.glob("actions/*/action.yml")]
+        ):
+            text = path.read_text()
+            jobs = workflow_jobs(text) if "\njobs:\n" in text else {"": text}
+            for name, job in jobs.items():
+                for line in job.splitlines():
+                    if line.strip().startswith("#"):
+                        continue
+                    if named.search(line):
+                        found.add((path.name, name, job_key(job, "if")))
+        self.assertEqual(
+            found,
+            {
+                ("ci.yml", "creator-contract-replay", "needs.changes.outputs.api == 'true'"),
+                ("ci.yml", "test-api-suite", "needs.changes.outputs.api == 'true'"),
+            },
+            "A job outside the API selection now runs the API runner or reads its "
+            "files. Select that job's suite for them in affected().",
+        )
+
+    def test_no_iphone_script_and_no_other_ci_script_reads_them(self):
+        named = re.compile(r"api-tests\.py|api-expected-skips|api-test-timings|api-times\.py")
+        readers = set()
+        for folder, patterns in (("scripts/ci", ("*.py", "*.sh")), ("scripts/ios", ("*",))):
+            for pattern in patterns:
+                for path in sorted((REPO / folder).glob(pattern)):
+                    if not path.is_file() or path.name.startswith("test_"):
+                        continue
+                    try:
+                        text = path.read_text()
+                    except UnicodeDecodeError:
+                        continue
+                    if named.search(text):
+                        readers.add(path.relative_to(REPO).as_posix())
+        self.assertEqual(
+            readers,
+            {
+                "scripts/ci/api-tests.py",
+                "scripts/ci/api-test-timings.py",
+                "scripts/ci/api-times.py",
+                # These rules.
+                "scripts/ci/select-tests.py",
+            },
+        )
+        swift = subprocess.run(
+            ["git", "grep", "-l", "-I", "-E", named.pattern, "--", "src/apps/ios"],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(swift.returncode, 1, swift.stdout + swift.stderr)
+
+
 class JourneyApiTestsTests(unittest.TestCase):
     def test_every_journey_api_test_also_runs_in_the_api_shards(self):
         """Narrowing which journeys run (KRI-1541) may only drop a test's second
@@ -2224,6 +2344,39 @@ class GitDiffTests(GitRepoCase):
                 )
                 self.assertEqual(outputs["ios_native"], "false")
                 self.assertEqual(outputs["native_validation"], "false")
+
+    def test_the_api_runners_files_select_the_api_suite_and_no_mac(self):
+        """KRI-1667: each of these selected every suite and a Mac before."""
+        for path in ("scripts/ci/api-tests.py", "scripts/ci/api-expected-skips.json"):
+            with self.subTest(path=path):
+                lines, _ = self.run_selector(self.change_only(path))
+                outputs = dict(line.split("=", 1) for line in lines)
+                self.assertEqual(
+                    {suite: outputs[suite] for suite in ALL},
+                    {
+                        "api": "true",
+                        "ios": "false",
+                        "ios_ui": "false",
+                        "shared_motion": "false",
+                    },
+                )
+                self.assertEqual(outputs["ios_native"], "false")
+                self.assertEqual(outputs["native_validation"], "false")
+
+    def test_a_runner_unit_test_edit_starts_no_suite(self):
+        lines, _ = self.run_selector(self.change_only("scripts/ci/test_api_tests.py"))
+        outputs = dict(line.split("=", 1) for line in lines)
+        self.assertEqual({outputs[suite] for suite in ALL}, {"false"})
+        self.assertEqual(outputs["native_validation"], "false")
+
+    def test_the_rollback_variable_also_undoes_the_api_runner_narrowing(self):
+        for path in ("scripts/ci/api-tests.py", "scripts/ci/test_api_tests.py"):
+            with self.subTest(path=path):
+                head = self.change_only(path)
+                lines, _ = self.run_selector(head, CI_MAC_SELECTION="full")
+                outputs = dict(line.split("=", 1) for line in lines)
+                self.assertEqual({outputs[suite] for suite in ALL}, {"true"})
+                self.assertEqual(outputs["native_validation"], "true")
 
     def test_a_pr_template_edit_starts_no_suite(self):
         self.write(".github/PULL_REQUEST_TEMPLATE.md", "- [ ] new checkbox")

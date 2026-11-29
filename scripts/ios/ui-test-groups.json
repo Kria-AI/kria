@@ -20,6 +20,7 @@
     "FootageSourcesUITests": "creation",
     "GamedayAddClipUITests": "editor",
     "GeneratedMediaUITests": "creation",
+    "IntroLookAskUITests": "creation",
     "IntroStylesUITests": "editor",
     "LongApprovalCardUITests": "creation",
     "MomentOrderUITests": "creation",

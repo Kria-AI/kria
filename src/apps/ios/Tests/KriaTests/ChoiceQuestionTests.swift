@@ -131,6 +131,15 @@ final class ChoiceQuestionTests: XCTestCase {
         XCTAssertEqual(DesignStripLayout.tileWidth(stripWidth: 0, count: 3), 108, "before the strip is measured")
     }
 
+    /// KRI-1660: the intro look's three looks and "Just the title" all sit in the card at every width, so skipping is one
+    /// tap with no scroll.
+    func testFourIntroLooksFitTheCardAtEveryWidth() {
+        for stripWidth in stride(from: 300.0, through: 420.0, by: 5.0) {
+            let tile = DesignStripLayout.tileWidth(stripWidth: stripWidth, count: 4, allInView: true)
+            XCTAssertLessThanOrEqual(4 * tile + 3 * DesignStripLayout.gap, stripWidth + 0.001, "four tiles clip at \(stripWidth)")
+        }
+    }
+
     func testPrimaryNamesTheSelectedStyleStartingFromTheRecommendedOne() {
         let q = styled(["Editorial", "Clean", "Bold"], recommended: 1)
         var pick = DesignPick(q)
