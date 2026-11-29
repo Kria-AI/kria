@@ -227,8 +227,16 @@ struct ChatMessageRow: View {
 
     /// With the script card shown, the reply text drops the script it ends with (the card holds it).
     private var shownContent: String {
-        guard voiceoverScriptMode != nil, let script = message.voiceoverScript else { return message.displayedContent }
-        return script.reply(from: message.displayedContent)
+        var content = message.displayedContent
+        if choiceAsk != nil, let question = message.choiceQuestion {
+            let footer = question.options.map(\.label).joined(separator: " · ")
+            content = content.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces) != footer }
+                .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if voiceoverScriptMode != nil, let script = message.voiceoverScript {
+            content = script.reply(from: content)
+        }
+        return content
     }
 
     private static let userBubbleShape = UnevenRoundedRectangle(
@@ -332,11 +340,19 @@ struct ChatMessageRow: View {
                         .id("\(script.scriptID)-\(script.revision)")
                 }
                 if !message.receipts.isEmpty {
-                    RequirementChipsView(
-                        receipts: message.receipts, requirements: requirements, titlesReady: briefSettled,
-                        alsoChanged: message.usesReplyLead ? message.alsoChanged : [],
-                        showsReasons: message.usesReplyLead, correct: onCorrectGuess
-                    )
+                    let review = message.isAuthoritativeReview && !message.usesReplyLead
+                    let receipts = review
+                        ? ReviewReceiptPresentation.rowsNotAlreadyExplained(message.receipts, requirements: requirements, prose: shownContent)
+                        : message.receipts
+                    let guesses = message.receipts.flatMap(\.inferredLabels)
+                    if !receipts.isEmpty || !guesses.isEmpty {
+                        RequirementChipsView(
+                            receipts: receipts, requirements: requirements, titlesReady: briefSettled,
+                            alsoChanged: message.usesReplyLead ? message.alsoChanged : [],
+                            showsReasons: message.usesReplyLead || review, alwaysShowTitles: review,
+                            hideNeutralUncheckedReason: review, correct: onCorrectGuess, inferredLabels: guesses
+                        )
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1351,8 +1367,9 @@ struct ChatComposer: View {
     var canSendWithoutText = false
     var blocksSubmission = false
     var placeholder = String(localized: "Tell Kria what you want…")
-    /// The question the creator is answering in their own words. Shown as a capsule above the field.
+    /// The message ID for the open question, not a second copy of its text.
     var answering: String? = nil
+    var showAnsweringQuestion: () -> Void = {}
     var cancelAnswering: () -> Void = {}
     var isFocused: FocusState<Bool>.Binding
     /// KRI-742: pass a controller (only when the server advertises `voice_dictation`) to show the mic.
@@ -1376,7 +1393,7 @@ struct ChatComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let answering { answeringCapsule(answering) }
+            if answering != nil { answeringCapsule }
             field
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -1384,15 +1401,17 @@ struct ChatComposer: View {
         .onDisappear { dictation?.cancel() }
     }
 
-    /// Just the question, with no prefix. It grows with the whole question (never cut off) and stays at least 44pt.
-    private func answeringCapsule(_ question: String) -> some View {
+    private var answeringCapsule: some View {
         HStack(alignment: .center, spacing: 0) {
-            Text(question)
-                .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 16).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: showAnsweringQuestion) {
+                Label("View question", systemImage: "arrow.up")
+                    .kriaType(.label).foregroundStyle(KriaColor.ink)
+                    .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-answering-question")
             Button(action: cancelAnswering) {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(KriaColor.ink)
                     .frame(width: 44, height: 44).contentShape(Rectangle())

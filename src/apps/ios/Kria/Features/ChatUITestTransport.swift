@@ -602,7 +602,7 @@ final class CreationChatFixture: @unchecked Sendable {
             // KRIA_CHAT_CHOICE_QUESTION: "1" = server advertises choice_questions; "refuse-first" = the same, and the first
             // answer is refused; "legacy" = it still sends the
             // choice_question payload but does not advertise the capability (old-server text fallback).
-            if ["1", "refuse-first"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
+            if ["1", "refuse-first", "creative-copy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
             if HeldDraftReplayFixture.isEnabled || DesignPickerUITestFixture.isEnabled { capabilities["choice_questions"] = true }
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
             // A server that still advertises the removed place-hint capability: the app must ignore it.
@@ -1420,6 +1420,22 @@ final class CreationChatFixture: @unchecked Sendable {
                                payload: ["turn_id": turnID, "turn_value": "question",
                                          "options": ["About 1 second", "About 0.8 seconds", "About 0.5 seconds"]])
                     }
+                case "review-no-lead":
+                    let reviewReceipts: [[String: Any]] = [
+                        ["requirement_id": "req-hook", "status": "partial", "verification": "unchecked",
+                         "reason": "I can't verify this one automatically yet."],
+                        ["requirement_id": "req-crowd", "status": "partial", "verification": "unchecked",
+                         "reason": "I can't verify this one automatically yet."],
+                        ["requirement_id": "req-skyline", "status": "met", "verification": "checked",
+                         "reason": "Checked in the video."],
+                    ]
+                    append("draft_applied", text: "Have a look at these in the video:\n- Must visit night out spot in London",
+                           payload: ["turn_id": turnID, "reply_lead": "Have a look at these in the video.",
+                                     "changes": ["title"], "requirement_receipts": Array(reviewReceipts.prefix(1))])
+                    append("assistant_review",
+                           text: "- Done: Keep the London skyline shot (Checked in the video)\nHave a look at these in the video:\n- Must visit night out spot in London\n- Keep the crowd noise low",
+                           payload: ["turn_id": turnID, "turn_value": "review",
+                                     "requirement_receipts": reviewReceipts])
                 default:
                     let single = replyFixture == "receipt-single"
                     // An older server (or a review turn): the same receipts with no `reply_lead` / `also_changed`.
@@ -1607,7 +1623,29 @@ final class CreationChatFixture: @unchecked Sendable {
                     ])
                 }
             } else if runtime == 2, ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"] != nil {
-                if let selection = body["choice_selection"] as? [String: Any] {
+                if ["creative-copy", "creative-copy-legacy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) {
+                    if let selection = body["choice_selection"] as? [String: Any] {
+                        append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")]")
+                    } else if (body["message"] as? String ?? "").hasPrefix("A midnight") {
+                        append("assistant_response", text: "Got it. typed[\(body["message"] ?? "")]")
+                    } else {
+                        for index in 1...8 {
+                            append("assistant_response", text: "Planning note \(index): your original montage is ready to edit. The footage and its sound are unchanged.")
+                        }
+                        append("assistant_response", text: "Do you have an idea, or would you like me to write one?\nI have an idea · Generate one · Skip it", payload: [
+                            "turn_id": turnID, "turn_value": "question",
+                            "choice_question": [
+                                "version": 1, "question_id": "creative-copy-q", "conflict": "creative_copy",
+                                "kind": "creative_copy_authorship", "creative_target": "opening_title", "allow_free_text": true,
+                                "options": [
+                                    ["key": "write_my_own", "label": "I have an idea", "recommended": false],
+                                    ["key": "generate", "label": "Generate one", "recommended": false],
+                                    ["key": "cancel", "label": "Skip it", "recommended": false],
+                                ],
+                            ] as [String: Any],
+                        ])
+                    }
+                } else if let selection = body["choice_selection"] as? [String: Any] {
                     // Echo what the server received so the UI test can pin the structured payload.
                     choiceAccepted += 1
                     append("assistant_response", text: "Got it. choice[\(selection["option_key"] ?? "")] question[\(selection["question_id"] ?? "")] accepted[\(choiceAccepted)]")
@@ -2053,7 +2091,15 @@ final class CreationChatFixture: @unchecked Sendable {
     }
 
     private static func fixtureBrief(threadID: String) -> [String: Any] {
-        ["thread_id": threadID, "version": 1,
+        if ProcessInfo.processInfo.environment["KRIA_CHAT_REPLY_FIXTURE"] == "review-no-lead" {
+            return ["thread_id": threadID, "version": 1,
+                    "requirements": [
+                        ["id": "req-hook", "kind": "text", "description": "Must visit night out spot in London"],
+                        ["id": "req-crowd", "kind": "audio", "description": "Keep the crowd noise low"],
+                        ["id": "req-skyline", "kind": "select", "description": "Keep the London skyline shot"],
+                    ]]
+        }
+        return ["thread_id": threadID, "version": 1,
          "requirements": [
             ["id": "req-labels", "kind": "text", "scope": "per_clip", "description": "Label each clip with its place", "status": "met"],
             ["id": "req-length", "kind": "duration", "scope": "per_clip", "description": "Make the clips about 0.8 seconds", "status": "met"],

@@ -47184,6 +47184,22 @@
         }
       }
     },
+    "View question" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Frage ansehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soruyu gör"
+          }
+        }
+      }
+    },
     "Visual" : {
       "comment" : "Fallback name for a photo or video in the pool",
       "localizations" : {
