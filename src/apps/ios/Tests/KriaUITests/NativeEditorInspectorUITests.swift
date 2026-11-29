@@ -330,6 +330,85 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-preview-fallback"].exists)
     }
 
+    func testStandalonePhotoHoldDragSaveAndReopen() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-photo-hold",
+            "-ui-testing-editor-photo-hold-reset", "-ui-testing-editor-live-preview",
+            "-ui-testing-editor-document-snapshot"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        func rows() throws -> [[String: Any]] {
+            let snapshot = app.descendants(matching: .any)["native-editor-test-document"].firstMatch
+            XCTAssertTrue(snapshot.waitForExistence(timeout: 10))
+            let data = try XCTUnwrap((snapshot.value as? String)?.data(using: .utf8))
+            let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let payload = try XCTUnwrap(root["editor_payload"] as? [String: Any])
+            let sections = try XCTUnwrap(payload["sections"] as? [String: Any])
+            return try XCTUnwrap(sections["timeline_slots"] as? [[String: Any]])
+        }
+        func duration(_ row: [String: Any]) throws -> Double {
+            try XCTUnwrap(row["duration_s"] as? Double)
+        }
+        let before = try rows()
+        XCTAssertEqual(before.count, 3)
+        XCTAssertEqual(before[0]["source_kind"] as? String, "image")
+        XCTAssertEqual(before[1]["media_kind"] as? String, "image")
+        let first = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.tap()
+        let range = app.buttons["native-editor-clip-range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertFalse(range.isEnabled, "A photo has no source range; its timeline handles change the hold")
+        let trailing = app.descendants(matching: .any)["native-editor-trim-trailing"].firstMatch
+        XCTAssertTrue(trailing.waitForExistence(timeout: 5))
+        dragHandle(trailing, by: 36)
+        let extended = try rows()
+        XCTAssertGreaterThan(try duration(extended[0]), try duration(before[0]) + 0.2)
+        XCTAssertEqual(try duration(extended[1]), try duration(before[1]), accuracy: 0.001)
+        XCTAssertEqual(try duration(extended[2]), try duration(before[2]), accuracy: 0.001)
+        XCTAssertEqual(extended[0]["in_s"] as? Double, 0)
+        XCTAssertNil(extended[0]["source_end_s"] as? Double)
+        XCTAssertNil(extended[0]["playback_rate"] as? Double)
+
+        let undo = app.buttons["native-editor-undo"]
+        XCTAssertTrue(undo.isEnabled)
+        undo.tap()
+        XCTAssertEqual(try duration(rows()[0]), try duration(before[0]), accuracy: 0.001)
+        app.buttons["native-editor-redo"].tap()
+        XCTAssertEqual(try duration(rows()[0]), try duration(extended[0]), accuracy: 0.001)
+
+        let second = app.descendants(matching: .any)["native-editor-clip-2"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        second.tap()
+        XCTAssertFalse(range.isEnabled)
+        XCTAssertTrue(trailing.waitForExistence(timeout: 5))
+        dragHandle(trailing, by: 36)
+        let both = try rows()
+        XCTAssertEqual(try duration(both[0]), try duration(extended[0]), accuracy: 0.001)
+        XCTAssertGreaterThan(try duration(both[1]), try duration(before[1]) + 0.2)
+        XCTAssertEqual(try duration(both[2]), try duration(before[2]), accuracy: 0.001)
+        XCTAssertEqual(both[1]["in_s"] as? Double, 0)
+
+        let save = app.buttons["native-editor-save"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@ AND isEnabled == false", "Saved"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 40), .completed)
+        let receipt = try rows()
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "-ui-testing-editor-photo-hold-reset" }
+        app.launch()
+        let reopened = try rows()
+        XCTAssertEqual(reopened.count, 3)
+        XCTAssertEqual(reopened.map { $0["media_id"] as? String }, before.map { $0["media_id"] as? String })
+        for index in reopened.indices {
+            XCTAssertEqual(try duration(reopened[index]), try duration(receipt[index]), accuracy: 0.001)
+            XCTAssertEqual(reopened[index]["in_s"] as? Double, before[index]["in_s"] as? Double)
+        }
+        XCTAssertFalse(app.buttons["native-editor-save"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-preview-fallback"].exists)
+    }
+
     func testSplitPanelTrimCutDuplicateAndUndoKeepPeersExact() throws {
         let (app, original) = try launchTwoPanelAcceptance()
         let editedID = try XCTUnwrap(original.rows[0]["slot_id"] as? String)

@@ -13,6 +13,7 @@ from app.agents._schemas.text_animation_phases import (  # noqa: E402
 )
 from app.kria.portable_camera import CameraPulse  # noqa: E402
 from app.services.editor_limits import (  # noqa: E402
+    EDITOR_MAX_TIMELINE_S,
     EDITOR_MIN_CLIP_S,
     MOTION_FPS,
     PLAYBACK_RATE_MAX,
@@ -87,6 +88,8 @@ public enum EditorLimits {{
     public static let outputFPS = {MOTION_FPS}
     /// Shortest an editor clip window may be.
     public static let minClipSeconds: Double = {EDITOR_MIN_CLIP_S!r}
+    /// Maximum authored timeline length accepted by Save.
+    public static let maxTimelineSeconds: Double = {EDITOR_MAX_TIMELINE_S!r}
     /// Source seconds per output second a clip may play at.
     public static let playbackRate: ClosedRange<Double> = {rate}
 }}

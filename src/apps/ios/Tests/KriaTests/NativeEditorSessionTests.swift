@@ -3241,6 +3241,20 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(inserted.raw["media_kind"], .string("image"))
         session.undo(); XCTAssertEqual(session.document.clips.count, before)
         session.redo(); XCTAssertEqual(session.document.clips.count, before + 1)
+        let clip = try XCTUnwrap(session.timelineClips.last)
+        XCTAssertTrue(session.beginTrim(clipID: clip.id, edge: .trailing))
+        session.updateTrim(by: 2.25)
+        session.endTrim()
+        let extended = try XCTUnwrap(session.document.clips.last)
+        XCTAssertEqual(extended.durationS ?? 0, 5.25, accuracy: 1e-9)
+        XCTAssertEqual(extended.inS, 0)
+        XCTAssertNil(extended.raw["source_end_s"])
+        XCTAssertNil(extended.raw["playback_rate"])
+        XCTAssertEqual(extended.raw["editor_source_placement_id"], .string(placement.id.uuidString))
+        session.undo()
+        XCTAssertEqual(session.document.clips.last?.durationS, 3)
+        session.redo()
+        XCTAssertEqual(session.document.clips.last?.durationS, 5.25)
     }
 
     func testAdmittedSplitPanelPhotoIsAnImageWithoutFootageLengthAndCompilesWhenExtended() async throws {
