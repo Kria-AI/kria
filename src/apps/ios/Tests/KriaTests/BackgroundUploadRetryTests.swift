@@ -426,6 +426,51 @@ import UIKit
         XCTAssertEqual(remaining.first?.state, .retryLater, "left completely untouched, including its state")
     }
 
+    func testRecentInterruptedPhotoPreparationsResumeOnFirstOpen() async throws {
+        let key = "kria.test.preparing.\(UUID().uuidString)"
+        let projectID = UUID()
+        let projectDirectory = BackgroundUploadCoordinator.projectDirectory(projectID)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            UserDefaults.standard.removeObject(forKey: key)
+            UserDefaults.standard.removeObject(forKey: "\(key).preparing")
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: projectDirectory.root)
+        }
+
+        let states: [PreparationState] = [.preparing, .expired, .interrupted, .retryLater]
+        var entries: [PreparingUpload] = []
+        for (index, state) in states.enumerated() {
+            let staged = folder.appending(path: "clip-\(index).mov")
+            try await writeTestVideo(staged)
+            entries.append(PreparingUpload(id: UUID(), projectID: projectID, localFilePath: staged.path,
+                filename: staged.lastPathComponent, source: .photos, purpose: .analysisProxy,
+                role: .clip, itemID: nil, state: state, launchToken: UUID()))
+        }
+        UserDefaults.standard.set(try JSONEncoder().encode(entries), forKey: "\(key).preparing")
+        let configuration = UploadRetryProtocol.configuration()
+        let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+        let coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion())
+        UploadRetryProtocol.handler = { transport in
+            guard transport.request.httpMethod != "PUT" else { return }
+            let mediaID = "analysis-proxy-\(UUID().uuidString).mp4"
+            transport.finish(200, Data(#"[{"media_id":"\#(mediaID)","upload_url":"https://uploads.test/put","gcs_path":"users/u/clip.mp4","content_type":"video/mp4","upload_headers":{}}]"#.utf8))
+        }
+
+        let tasks = coordinator.recoverInterruptedPreparations()
+        XCTAssertEqual(coordinator.reservedCount(projectID: projectID, role: .clip), 3)
+        XCTAssertTrue(coordinator.recoverInterruptedPreparations().isEmpty, "opening again must not start duplicates")
+        for task in tasks { await task.value }
+
+        let expected = Set(entries.prefix(3).map(\.id))
+        XCTAssertEqual(Set(coordinator.records.map(\.id)), expected, "freshly interrupted clips must immediately reach the transfer queue")
+        XCTAssertEqual(coordinator.records.count, expected.count)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: entries[3].localFilePath), "explicit transient-failure backoff still applies")
+        for record in coordinator.records { await coordinator.cancel(recordID: record.id) }
+    }
+
     /// KRI-114 P0-4: when the staged file is already gone, there's genuinely
     /// nothing to resume from — this is the only case that still falls back to
     /// the old "choose the file again" messaging, and the orphaned entry is
@@ -722,6 +767,7 @@ import UIKit
         let unwrappedStaged = try XCTUnwrap(staged)
         XCTAssertEqual(unwrappedStaged.state, .expired)
         XCTAssertTrue(FileManager.default.fileExists(atPath: unwrappedStaged.localFilePath), "expiration must never delete the staged copy")
+        XCTAssertEqual(activity.endCount, 1, "iOS requires ending the assertion on expiration, not once the pending reservation returns")
 
         try XCTUnwrap(held).finish(500, Data())
         _ = await enqueueTask.value
@@ -2099,14 +2145,14 @@ extension BackgroundUploadRetryTests {
         XCTAssertEqual(BackgroundUploadCoordinator.reservedCount(projectID: project, role: .clip, inFlight: inFlight, records: [], selections: [:]), 1)
     }
 
-    private func interruptedReplacement(status: Int = 500, heartbeatAge: TimeInterval = 120, missing: Bool = false) throws
+    private func interruptedReplacement(status: Int = 500, heartbeatAge: TimeInterval = 120, missing: Bool = false, state: PreparationState = .preparing) throws
         -> (coordinator: BackgroundUploadCoordinator, entry: PreparingUpload, server: Server, cleanup: () -> Void) {
         let key = "kria.test.rerecord-preparing.\(UUID().uuidString)"
         let staged = FileManager.default.temporaryDirectory.appending(path: "staged-\(UUID().uuidString).mp4")
         if !missing { try Data([1, 2, 3]).write(to: staged) }
         let entry = PreparingUpload(id: UUID(), projectID: projectID, localFilePath: staged.path, filename: "take.mp4",
                                     source: .files, purpose: .cloudRenderSource, role: .clip, itemID: nil,
-                                    replacesMediaID: oldClip, lastHeartbeatAt: Date().addingTimeInterval(-heartbeatAge), launchToken: UUID())
+                                    replacesMediaID: oldClip, state: state, lastHeartbeatAt: Date().addingTimeInterval(-heartbeatAge), launchToken: UUID())
         UserDefaults.standard.set(try JSONEncoder().encode([entry]), forKey: "\(key).preparing")
         let server = Server()
         UploadRetryProtocol.handler = { transport in
@@ -2153,7 +2199,7 @@ extension BackgroundUploadRetryTests {
     }
 
     func testRelaunchedReplacementInBackoffStillLocksTheOldTake() async throws {
-        let fixture = try interruptedReplacement(heartbeatAge: 0)
+        let fixture = try interruptedReplacement(heartbeatAge: 0, state: .retryLater)
         defer { fixture.cleanup() }
         XCTAssertTrue(fixture.coordinator.recoverInterruptedPreparations().isEmpty)
         XCTAssertEqual(fixture.coordinator.inFlight[fixture.entry.id]?.replacesMediaID, oldClip)
