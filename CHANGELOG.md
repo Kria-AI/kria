@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.48.0] - 2026-11-29
+
+### Changed
+- feat(ios): one Clip panel replaces the Adjust and Transition sheets (KRI-1665) (#2583) <!-- release-pr: 2583 -->
+
 ## [0.91.47.0] - 2026-11-29
 
 ### Changed
