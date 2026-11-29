@@ -32,6 +32,9 @@ from app.services.speech_cleanup_identity import (
 # voice before planning (late_word_realign.py, speech_cleanup_analysis._late_words_realigned).
 # v11 (KRI-1512): a word's head stretched back over the pause before it is trimmed to the pause
 # end, and the late-word move also takes a run whose first word starts on the voice.
+# v12 (KRI-1627): a pair of stamps stretched into one pause is trimmed to its edges.
+# v13 (KRI-1626): a stuttered repeat's first copy may be cut as a one-word retake
+# (speech_repeat.py), and such a cut is dropped unless the re-listen heard it clean.
 #
 # Two cohorts key off different things, and a bump moves only one of them. The
 # mixed-gap shadow/apply bucket below is salted with a FIXED literal over an
@@ -40,7 +43,7 @@ from app.services.speech_cleanup_identity import (
 # current_detector_policy() and therefore this constant - bumping it re-rolls
 # preflight membership (measured: 1979 of 2000 synthetic sources change
 # bucket), so a canary comparison must not be carried across the deploy.
-DETECTOR_VERSION = "mixed-gap-v12-stretched-pairs"
+DETECTOR_VERSION = "mixed-gap-v13-repeats"
 _MAX_ASR_SPANS = 128
 _MAX_SILENCE_SPANS = 128
 _MAX_LEXICAL_SPANS = 32

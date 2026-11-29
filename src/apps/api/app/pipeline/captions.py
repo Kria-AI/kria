@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any
 
 from app.pipeline.ass_utils import format_ass_time, sanitize_ass_text
 from app.pipeline.transcribe import Transcript, Word
+from app.text_fold import same_word
 
 # A word ends a sentence when its text ends in terminal punctuation, allowing a
 # trailing closing quote/bracket ("...better!" or "...over."). Used to start a new
@@ -248,6 +250,31 @@ def _split_sentence_by_budget(sentence: list[Word], budget: CueBudget) -> list[l
         gap = max(0.0, float(sentence[j].start_s) - float(sentence[j - 1].end_s))
         return max(0.0, 0.6 - 0.6 * min(gap / 0.5, 1.0))
 
+    # KRI-1626: a word said twice ("son, son kısımlarındayız") reads as a caption typo when one
+    # copy ends a caption and the other starts the next, and whisper's comma and the stutter's
+    # pause make that the cheapest break. Never break there while another split exists.
+    doubled = frozenset(j for j in range(1, n) if same_word(texts[j - 1], texts[j]))
+    if doubled:
+        groups = _budget_groups(n, budget, chars, fits, break_cost, no_break=doubled)
+        if groups is not None:
+            return [sentence[i:j] for i, j in groups]
+    groups = _budget_groups(n, budget, chars, fits, break_cost, no_break=frozenset())
+    if groups is None:  # unreachable: one word per group always fits
+        return [[w] for w in sentence]
+    return [sentence[i:j] for i, j in groups]
+
+
+def _budget_groups(
+    n: int,
+    budget: CueBudget,
+    chars: Callable[[int, int], int],
+    fits: Callable[[int, int], bool],
+    break_cost: Callable[[int], float],
+    *,
+    no_break: frozenset[int],
+) -> list[tuple[int, int]] | None:
+    """The cheapest fewest-group split of ``n`` words as ``(start, end)`` index pairs, never
+    ending a group at an index in ``no_break``; None when no such split fits."""
     total_chars = chars(0, n)
     inf = float("inf")
     for k in range(2, n + 1):
@@ -258,6 +285,8 @@ def _split_sentence_by_budget(sentence: list[Word], budget: CueBudget) -> list[l
         best[0][0] = 0.0
         for g in range(1, k + 1):
             for j in range(g, n + 1):
+                if j < n and j in no_break:
+                    continue
                 for i in range(g - 1, j):
                     if best[g - 1][i] == inf or not fits(i, j):
                         continue
@@ -275,8 +304,8 @@ def _split_sentence_by_budget(sentence: list[Word], budget: CueBudget) -> list[l
             for g in range(k, 0, -1):
                 cuts.append((back[g][j], j))
                 j = back[g][j]
-            return [sentence[i:j] for i, j in reversed(cuts)]
-    return [[w] for w in sentence]  # unreachable: k == n always fits
+            return cuts[::-1]
+    return None
 
 
 def build_plain_cues(
