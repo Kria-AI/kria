@@ -64,6 +64,9 @@ enum NativeEditorUITestFixtures {
     }
 
     static func fixture(arguments: [String]) -> Fixture {
+        if arguments.contains("-ui-testing-editor-montage-layout") {
+            return Fixture(shape: .reorderClips, draft: montageLayout)
+        }
         if arguments.contains("-ui-testing-editor-split-mixed-media") {
             var value = splitScreenControls
             value.clips = Array(value.clips.prefix(1))
@@ -1037,6 +1040,77 @@ enum NativeEditorUITestFixtures {
         }
         return value
     }()
+
+    /// Three plain, adjacent 3 s sources give each approved montage layout a
+    /// valid 1.5 s opening window. The split mixed-media hook replaces the
+    /// second source with a cached still through the normal resolver path.
+    static var montageLayout: EditorDraft {
+        let clips = [
+            clip(1700, start: 0, duration: 3, sourceDuration: 20),
+            clip(1701, start: 3, duration: 3, sourceDuration: 20),
+            clip(1702, start: 6, duration: 3, sourceDuration: 20),
+        ]
+        var value = draft(clips: clips, text: [], captions: false, music: false,
+                          sections: ["timeline_slots": slots(for: clips)], rootExtras: [
+                            "render_destination": .string("device"),
+                            "editor_timeline_mode": .string("authored"),
+                            "editor_capabilities": .object([
+                                "timeline": .bool(true),
+                                "split_screen": .object(["editable": .bool(true)]),
+                                "montage_layouts": .object(["editable": .bool(true)]),
+                            ]),
+                          ])
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-persistence-reset") {
+            UserDefaults.standard.removeObject(forKey: savedSplitControlsTimelineKey)
+        }
+        if let data = UserDefaults.standard.data(forKey: savedSplitControlsTimelineKey),
+           let saved = try? JSONDecoder().decode([String: JSONValue].self, from: data) {
+            var snapshot = value.serverSnapshot["editor_payload"]?.objectValue ?? [:]
+            var sections = snapshot["sections"]?.objectValue ?? [:]
+            for (key, lane) in saved { sections[key] = lane }
+            snapshot["sections"] = .object(sections)
+            value.serverSnapshot["editor_payload"] = .object(snapshot)
+        }
+        var document = EditorDocument(snapshot: value.serverSnapshot)
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-mixed-media"), document.clips.indices.contains(1) {
+            document.clips[1].raw["media_kind"] = .string("image")
+            value.serverSnapshot = document.encodeSnapshot()
+        }
+        let projection = NativeEditorInteraction.timelineProjection(
+            slots: document.clips, carousel: document.carouselMoment, splitSections: document.splitScreenSections)
+        value.clips = projection.baseClipWindows.map { window in
+            let slot = document.clips[window.sourceIndex]
+            let clipID = slot.id.flatMap(UUID.init(uuidString:)) ?? id(1700 + window.sourceIndex)
+            return EditorClip(id: clipID, assetID: id(2700 + window.sourceIndex), sourceClipIndex: slot.clipIndex,
+                              start: window.start, end: window.end, trimIn: slot.inS,
+                              trimOut: slot.raw["source_end_s"]?.numberValue ?? slot.inS + (slot.durationS ?? 0),
+                              sourceDuration: slot.raw["source_duration_s"]?.numberValue,
+                              muted: slot.raw["muted"] == .bool(true), slotID: slot.id)
+        }
+        return value
+    }
+
+    /// This mirrors the server's `user_timeline.montage_layout_suggestion`
+    /// shape. A launch argument selects a single accepted creative treatment.
+    static var montageLayoutVariant: [String: JSONValue] {
+        let arguments = ProcessInfo.processInfo.arguments
+        let layout: String
+        if arguments.contains("-ui-testing-editor-montage-postcards") {
+            layout = "postcards"
+        } else if arguments.contains("-ui-testing-editor-montage-contact-sheet") {
+            layout = "contact_sheet_reveal"
+        } else {
+            layout = "three_way_split"
+        }
+        return ["user_timeline": .object(["montage_layout_suggestion": .object([
+            "layout": .string(layout),
+            "is_advisory": .bool(true),
+            "anchor_slot_id": .string("slot-1700"),
+            "source_slot_ids": .array([.string("slot-1700"), .string("slot-1701"), .string("slot-1702")]),
+            "start_s": .number(0),
+            "duration_s": .number(1.5),
+        ])])]
+    }
 
     static var splitSpeaker: EditorDraft { makeSplitSpeaker(restoringSavedState: true) }
 

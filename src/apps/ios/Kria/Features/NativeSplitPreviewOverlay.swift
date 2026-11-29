@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import KriaMediaEngine
 
 /// The panel a tap picked while the session has no selection of its own for it (an empty panel). It is valid only
 /// while the session selection is still the one it had right after the tap.
@@ -62,12 +63,12 @@ struct NativeSplitPreviewOverlay: View {
     private func content(context: NativeSplitContext, size: CGSize) -> some View {
         let section = context.section
         let shown = NativeSplitPanelLayout.normalizedActive(context.activePanels, count: section.panelCount)
-        let rects = NativeSplitPanelLayout.panelRects(weights: section.panelWeights, gutter: section.gutter, active: shown)
-        let ys = NativeSplitPanelLayout.dividerYs(weights: section.panelWeights, gutter: section.gutter, active: shown)
+        let panels = Self.panelRects(in: size, context: context, at: session.currentTime)
+        let ys = section.presentation == nil
+            ? NativeSplitPanelLayout.dividerYs(weights: section.panelWeights, gutter: section.gutter, active: shown) : []
         let selected = Self.selectedPanel(session: session, context: context, pick: pick)
         return ZStack(alignment: .topLeading) {
-            ForEach(Array(zip(shown, rects)), id: \.0) { index, unit in
-                let rect = Self.pixelRect(unit, in: size)
+            ForEach(panels, id: \.0) { index, rect in
                 ZStack {
                     Rectangle().fill(KriaColor.sky.opacity(selected == index ? 0.42 : 0))
                         .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: selected)
@@ -98,20 +99,34 @@ struct NativeSplitPreviewOverlay: View {
     }
 
     /// The drawn panel under a canvas point, or nil in a gutter, a panel that has ended, or outside the canvas.
-    static func panel(at point: CGPoint, in size: CGSize, context: NativeSplitContext) -> Int? {
+    static func panel(at point: CGPoint, in size: CGSize, context: NativeSplitContext, time: Double? = nil) -> Int? {
+        let panels = panelRects(in: size, context: context, at: time ?? context.sectionStart)
+        return panels.last { $0.1.contains(point) }?.0
+    }
+
+    private static func panelRects(in size: CGSize, context: NativeSplitContext, at time: Double) -> [(Int, CGRect)] {
         let section = context.section
+        if let presentation = section.presentation {
+            let canvas = CGRect(origin: .zero, size: size)
+            let rendered = SplitScreenSection(id: section.id, start: context.sectionStart,
+                end: context.sectionStart + section.durationS, panelWeights: section.panelWeights,
+                gutter: section.gutter, backgroundColor: section.backgroundColor, presentation: presentation,
+                revealPanel: section.revealPanel, panelOffsets: section.panelOffsets)
+            return (0..<section.panelCount).compactMap { panel in
+                rendered.panelRect(index: panel, at: time, canvas: canvas).map { rect in
+                    (panel, CGRect(x: rect.minX, y: size.height - rect.maxY, width: rect.width, height: rect.height))
+                }
+            }
+        }
         let shown = NativeSplitPanelLayout.normalizedActive(context.activePanels, count: section.panelCount)
         let rects = NativeSplitPanelLayout.panelRects(weights: section.panelWeights, gutter: section.gutter, active: shown)
-        return zip(shown, rects).first { pixelRect($0.1, in: size).contains(point) }?.0
+        return zip(shown, rects).map { ($0.0, pixelRect($0.1, in: size)) }
     }
 
     static func selectedPanel(session: NativeEditorSession, context: NativeSplitContext, pick: NativeSplitPanelPick?) -> Int? {
         if let pick, pick.sectionID == context.sectionID, pick.selection == session.selection,
            context.emptyPanels.contains(pick.panel) { return pick.panel }
-        guard let selection = session.selection, selection.kind == .clip,
-              let slot = session.document.clips.first(where: { $0.id == selection.id }),
-              slot.splitSectionID == context.sectionID else { return nil }
-        return slot.splitPanelIndex
+        return session.selectedSplitPanel(in: context.sectionID)
     }
 
     /// Selects a panel through the session and remembers it locally, so an empty panel still shows as chosen.

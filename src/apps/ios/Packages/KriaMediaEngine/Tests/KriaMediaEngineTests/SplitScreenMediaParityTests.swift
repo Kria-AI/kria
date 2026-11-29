@@ -109,6 +109,63 @@ final class SplitScreenMediaParityTests: XCTestCase {
         }
     }
 
+    @MainActor func testPostcardsRenderWhiteCardsWithStaggeredIndependentPanels() async throws {
+        let directory = try artifacts()
+        var urls: [String: URL] = [:]
+        for (id, tone) in [("red", color(1, 0, 0)), ("green", color(0, 1, 0)), ("blue", color(0, 0, 1))] {
+            urls[id] = try await SolidVideoFixture.make(directory: directory, name: id, color: tone, seconds: 3)
+        }
+        var recipe = try makeRecipe(urls, [
+            [.init(id: "top", sourceAssetID: "red", sourceDuration: 3, splitScreen: .init(sectionID: "s", panelIndex: 0))],
+            [.init(id: "middle", sourceAssetID: "green", sourceDuration: 3, splitScreen: .init(sectionID: "s", panelIndex: 1))],
+            [.init(id: "bottom", sourceAssetID: "blue", sourceDuration: 3, splitScreen: .init(sectionID: "s", panelIndex: 2))],
+        ], end: 3)
+        recipe.splitScreenSections = [.init(id: "s", start: 0, end: 3, panelWeights: [1, 1, 1],
+                                             presentation: .postcards, panelOffsets: [.init(x: 0, y: 0), .init(x: 0, y: 0), .init(x: 0, y: 0)])]
+        try recipe.validate()
+        let preview = try await AVPlayerPreviewComposer().makePreview(recipe: recipe, assetURLs: urls)
+        let output = try await export(recipe, urls, directory, "postcards")
+        for frames in [generator(preview), AVAssetImageGenerator(asset: AVURLAsset(url: output))] {
+            try await assertPixel(frames, time: 1, x: 1, y: 1, expected: [255, 255, 255])
+            try await assertPixel(frames, time: 1, y: 117, expected: [255, 0, 0])
+            try await assertPixel(frames, time: 1, y: 80, expected: [0, 255, 0])
+            let bottom = try await pixel(frames, time: 1, x: 48, y: 43)
+            XCTAssertGreaterThan(Int(bottom[2]), Int(bottom[0]), "Bottom postcard must remain visibly blue")
+            XCTAssertGreaterThan(Int(bottom[2]), Int(bottom[1]), "Bottom postcard must remain visibly blue")
+        }
+    }
+
+    @MainActor func testContactSheetRevealsChosenPanelAtFinalThirdWithoutChangingAudio() async throws {
+        let directory = try artifacts()
+        let frequencies = [431.0, 719.0, 997.0]
+        var urls: [String: URL] = [:]
+        for index in 0..<3 {
+            let colors = [color(1, 0, 0), color(0, 1, 0), color(0, 0, 1)]
+            urls["v\(index)"] = try await SolidVideoFixture.make(directory: directory, name: "contact-\(index)", color: colors[index], seconds: 3,
+                                                                      audioFrequency: frequencies[index])
+        }
+        var recipe = try makeRecipe(urls, (0..<3).map { index in
+            [.init(id: "panel-\(index)", sourceAssetID: "v\(index)", sourceDuration: 3, splitScreen: .init(sectionID: "s", panelIndex: index))]
+        }, end: 3)
+        recipe.splitScreenSections = [.init(id: "s", start: 0, end: 3, panelWeights: [1, 1, 1],
+                                             presentation: .contactSheetReveal, revealPanel: 1)]
+        try recipe.validate()
+        let preview = try await AVPlayerPreviewComposer().makePreview(recipe: recipe, assetURLs: urls)
+        let output = try await export(recipe, urls, directory, "contact-sheet")
+        for frames in [generator(preview), AVAssetImageGenerator(asset: AVURLAsset(url: output))] {
+            try await assertPixel(frames, time: 1, x: 2, y: 80, expected: [16, 16, 16])
+            try await assertPixel(frames, time: 1, y: 80, expected: [0, 255, 0])
+            try await assertPixel(frames, time: 2.5, x: 2, y: 80, expected: [0, 255, 0])
+        }
+        let source = try await decode(AVURLAsset(url: urls["v1"]!), nil)
+        for (asset, mix) in [(preview.playerItem.asset, preview.playerItem.audioMix), (AVURLAsset(url: output) as AVAsset, nil)] {
+            let pcm = try await decode(asset, mix)
+            for time in [0.5, 2.5] {
+                XCTAssertEqual(try amplitude(pcm, time, 719), try amplitude(source, time, 719) * 0.4, accuracy: 0.015)
+            }
+        }
+    }
+
     func artifacts() throws -> URL {
         let root = ProcessInfo.processInfo.environment["KRIA_SPLIT_SCREEN_ARTIFACTS"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
         let directory = root.appendingPathComponent(UUID().uuidString)

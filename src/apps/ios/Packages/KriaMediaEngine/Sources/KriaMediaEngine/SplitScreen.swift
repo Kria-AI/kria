@@ -45,6 +45,35 @@ public struct SplitScreenBlank: Codable, Equatable, Sendable, Identifiable {
     }
 }
 
+/// An additive treatment for a three-panel split section. `nil` preserves the legacy stacked-panel rendering.
+public enum SplitScreenPresentation: String, Codable, Equatable, Sendable {
+    case postcards
+    case contactSheetReveal
+}
+
+/// A postcard card's normalized displacement from its default position. The offset is measured in canvas units.
+public struct SplitScreenPanelOffset: Codable, Equatable, Sendable {
+    public var x: Double
+    public var y: Double
+
+    public init(x: Double, y: Double) {
+        self.x = x
+        self.y = y
+    }
+
+    private enum CodingKeys: String, CodingKey { case x, y }
+
+    public init(from decoder: Decoder) throws {
+        try rejectUnknownAssetFields(decoder, allowed: ["x", "y"])
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        x = try c.decode(Double.self, forKey: .x)
+        y = try c.decode(Double.self, forKey: .y)
+        guard x.isFinite, y.isFinite, (-0.25...0.25).contains(x), (-0.25...0.25).contains(y) else {
+            throw RecipeError.invalidTimeline
+        }
+    }
+}
+
 public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
     public var id: String
     public var start: Double
@@ -56,16 +85,24 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
     public var collapseEmptyPanels: Bool
     /// Protocol 51. Flat-colour blocks drawn in a panel; empty for every section without one.
     public var blanks: [SplitScreenBlank]
+    /// An optional three-panel montage treatment. `nil` is the legacy stacked-panel layout.
+    public var presentation: SplitScreenPresentation?
+    /// The contact-sheet panel that fills the canvas during the last third of its section.
+    public var revealPanel: Int?
+    /// Optional normalized per-panel postcard displacements. Present only for `.postcards`.
+    public var panelOffsets: [SplitScreenPanelOffset]?
 
     public init(id: String, start: Double, end: Double, panelWeights: [Double], gutter: Double = 0, backgroundColor: String = "#000000",
-                collapseEmptyPanels: Bool = false, blanks: [SplitScreenBlank] = []) {
+                collapseEmptyPanels: Bool = false, blanks: [SplitScreenBlank] = [], presentation: SplitScreenPresentation? = nil,
+                revealPanel: Int? = nil, panelOffsets: [SplitScreenPanelOffset]? = nil) {
         self.id = id; self.start = start; self.end = end; self.panelWeights = panelWeights
         self.gutter = gutter; self.backgroundColor = backgroundColor; self.collapseEmptyPanels = collapseEmptyPanels; self.blanks = blanks
+        self.presentation = presentation; self.revealPanel = revealPanel; self.panelOffsets = panelOffsets
     }
 
-    private enum CodingKeys: String, CodingKey { case id, start, end, panelWeights, gutter, backgroundColor, collapseEmptyPanels, blanks }
+    private enum CodingKeys: String, CodingKey { case id, start, end, panelWeights, gutter, backgroundColor, collapseEmptyPanels, blanks, presentation, revealPanel, panelOffsets }
     public init(from decoder: Decoder) throws {
-        try rejectUnknownAssetFields(decoder, allowed: ["id", "start", "end", "panelWeights", "gutter", "backgroundColor", "collapseEmptyPanels", "blanks"])
+        try rejectUnknownAssetFields(decoder, allowed: ["id", "start", "end", "panelWeights", "gutter", "backgroundColor", "collapseEmptyPanels", "blanks", "presentation", "revealPanel", "panelOffsets"])
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         start = try c.decode(Double.self, forKey: .start)
@@ -75,6 +112,9 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
         backgroundColor = try c.decode(String.self, forKey: .backgroundColor)
         collapseEmptyPanels = try c.decodeIfPresent(Bool.self, forKey: .collapseEmptyPanels) ?? false
         blanks = try c.decodeIfPresent([SplitScreenBlank].self, forKey: .blanks) ?? []
+        presentation = try c.decodeIfPresent(SplitScreenPresentation.self, forKey: .presentation)
+        revealPanel = try c.decodeIfPresent(Int.self, forKey: .revealPanel)
+        panelOffsets = try c.decodeIfPresent([SplitScreenPanelOffset].self, forKey: .panelOffsets)
     }
     /// A fixed-layout section keeps the bytes it had before collapse existed.
     public func encode(to encoder: Encoder) throws {
@@ -84,6 +124,9 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
         try c.encode(backgroundColor, forKey: .backgroundColor)
         if collapseEmptyPanels { try c.encode(true, forKey: .collapseEmptyPanels) }
         if !blanks.isEmpty { try c.encode(blanks, forKey: .blanks) }
+        try c.encodeIfPresent(presentation, forKey: .presentation)
+        try c.encodeIfPresent(revealPanel, forKey: .revealPanel)
+        try c.encodeIfPresent(panelOffsets, forKey: .panelOffsets)
     }
 
     public func validate() throws {
@@ -105,6 +148,17 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
             for other in blanks[..<index] where other.panelIndex == blank.panelIndex
                 && other.start < blank.end - 0.000_001 && blank.start < other.end - 0.000_001 { throw RecipeError.invalidTimeline }
         }
+        switch presentation {
+        case nil:
+            guard revealPanel == nil, panelOffsets == nil else { throw RecipeError.invalidTimeline }
+        case .postcards:
+            guard panelWeights.count == 3, !collapseEmptyPanels, blanks.isEmpty, revealPanel == nil,
+                  panelOffsets == nil || panelOffsets?.count == 3,
+                  panelOffsets?.allSatisfy({ $0.x.isFinite && $0.y.isFinite && (-0.25...0.25).contains($0.x) && (-0.25...0.25).contains($0.y) }) != false else { throw RecipeError.invalidTimeline }
+        case .contactSheetReveal:
+            guard panelWeights.count == 3, !collapseEmptyPanels, blanks.isEmpty,
+                  let revealPanel, (0...2).contains(revealPanel), panelOffsets == nil else { throw RecipeError.invalidTimeline }
+        }
     }
 
     /// `activePanels` nil lays out every panel. Otherwise only the listed panels share the canvas, with gutters
@@ -119,6 +173,50 @@ public struct SplitScreenSection: Codable, Equatable, Sendable, Identifiable {
         let top = available * (above.reduce(0) { $0 + panelWeights[$1] } / total) + gap * Double(above.count)
         return CGRect(x: canvas.minX, y: canvas.maxY - top - height, width: canvas.width, height: height)
     }
+
+    /// The visible panel frame for editor hit testing and renderer placement. Contact-sheet panels disappear during
+    /// the final third except `revealPanel`, which becomes the full canvas. A `nil` presentation exactly follows
+    /// the legacy fixed panel geometry.
+    public func panelRect(index: Int, at time: Double, canvas: CGRect) -> CGRect? {
+        guard panelWeights.indices.contains(index) else { return nil }
+        switch presentation {
+        case nil:
+            return panelRect(index: index, canvas: canvas)
+        case .postcards:
+            return postcardPlacement(index: index, canvas: canvas).contentRect
+        case .contactSheetReveal:
+            let revealStart = end - (end - start) / 3
+            guard time >= revealStart else { return contactSheetRect(index: index, canvas: canvas) }
+            return index == revealPanel ? canvas : nil
+        }
+    }
+
+    fileprivate func postcardPlacement(index: Int, canvas: CGRect) -> PostcardPlacement {
+        let cardSize = CGSize(width: canvas.width * 0.76, height: canvas.height * 0.31)
+        let centers = [CGPoint(x: 0.43, y: 0.73), CGPoint(x: 0.57, y: 0.50), CGPoint(x: 0.45, y: 0.27)]
+        let rotations = [-6.0, 2.5, -4.5]
+        let offset = panelOffsets?[index] ?? .init(x: 0, y: 0)
+        let center = CGPoint(x: canvas.minX + canvas.width * (centers[index].x + offset.x),
+                             y: canvas.minY + canvas.height * (centers[index].y + offset.y))
+        let cardRect = CGRect(x: center.x - cardSize.width / 2, y: center.y - cardSize.height / 2,
+                              width: cardSize.width, height: cardSize.height)
+        let border = max(2, min(canvas.width, canvas.height) * 0.012)
+        return .init(contentRect: cardRect.insetBy(dx: border, dy: border), cardRect: cardRect, rotationDegrees: rotations[index])
+    }
+
+    fileprivate func contactSheetRect(index: Int, canvas: CGRect) -> CGRect {
+        let inset = canvas.width * 0.12
+        let content = CGRect(x: canvas.minX + inset, y: canvas.minY, width: canvas.width - inset * 2, height: canvas.height)
+        return panelRect(index: index, canvas: content)
+    }
+
+    var renderedBackgroundColor: String {
+        switch presentation {
+        case .postcards: return "#FFFFFF"
+        case .contactSheetReveal: return "#101010"
+        case nil: return backgroundColor
+        }
+    }
 }
 
 /// One stretch of a clip's window drawn at one place: inside `viewport`, or across the canvas when nil.
@@ -126,6 +224,13 @@ struct PanelPlacement: Equatable {
     let start: Double
     let end: Double
     let viewport: CGRect?
+    var postcard: PostcardPlacement? = nil
+}
+
+struct PostcardPlacement: Equatable {
+    let contentRect: CGRect
+    let cardRect: CGRect
+    let rotationDegrees: Double
 }
 
 extension EditRecipe {
@@ -141,6 +246,23 @@ extension EditRecipe {
     func panelPlacements(membership: SplitScreenMembership, start: Double, end: Double, canvas: CGRect) -> [PanelPlacement] {
         guard let section = splitScreenSections.first(where: { $0.id == membership.sectionID }) else {
             return [.init(start: start, end: end, viewport: nil)]
+        }
+        if section.presentation == .postcards {
+            let card = section.postcardPlacement(index: membership.panelIndex, canvas: canvas)
+            return [.init(start: start, end: end, viewport: card.contentRect, postcard: card)]
+        }
+        if section.presentation == .contactSheetReveal {
+            let revealStart = section.end - (section.end - section.start) / 3
+            let contactEnd = min(end, revealStart)
+            var placements: [PanelPlacement] = []
+            if start < contactEnd {
+                placements.append(.init(start: start, end: contactEnd,
+                                        viewport: section.contactSheetRect(index: membership.panelIndex, canvas: canvas)))
+            }
+            if end > revealStart, membership.panelIndex == section.revealPanel {
+                placements.append(.init(start: max(start, revealStart), end: end, viewport: nil))
+            }
+            return placements
         }
         guard section.collapseEmptyPanels else {
             return [.init(start: start, end: end, viewport: section.panelRect(index: membership.panelIndex, canvas: canvas))]
@@ -197,6 +319,15 @@ extension EditRecipe {
         for section in sections {
             let members = tracks.flatMap(\.clips).filter { $0.splitScreen?.sectionID == section.id }
             guard !members.isEmpty else { throw RecipeError.invalidTimeline }
+            if section.presentation == .contactSheetReveal, let revealPanel = section.revealPanel {
+                let revealStart = section.end - (section.end - section.start) / 3
+                let selected = members.filter { $0.splitScreen?.panelIndex == revealPanel }.sorted { $0.timelineStart < $1.timelineStart }
+                var covered = revealStart
+                for clip in selected where clip.timelineStart <= covered + 0.000_001 {
+                    covered = max(covered, clip.timelineStart + clip.duration)
+                }
+                guard covered >= section.end - 0.000_001 else { throw RecipeError.invalidTimeline }
+            }
             for panel in section.panelWeights.indices {
                 let clips = members.filter { $0.splitScreen?.panelIndex == panel }.sorted { $0.timelineStart < $1.timelineStart }
                 for (a, b) in zip(clips, clips.dropFirst()) where a.timelineStart + a.duration > b.timelineStart + 0.000_001 {

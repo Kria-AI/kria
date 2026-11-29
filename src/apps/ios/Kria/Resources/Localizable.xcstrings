@@ -720,7 +720,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@ – %@"
+            "value" : "%@ ile %@ arası"
           }
         }
       }
@@ -11761,6 +11761,22 @@
         }
       }
     },
+    "Contact sheet reveal" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontaktbogen mit Enthüllung"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kontak baskı geçişi"
+          }
+        }
+      }
+    },
     "Contact support" : {
       "localizations" : {
         "de" : {
@@ -16493,6 +16509,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizlemede gösterilen video dışa aktarılıyor."
+          }
+        }
+      }
+    },
+    "Extend section" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abschnitt verlängern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bölümü uzat"
           }
         }
       }
@@ -23760,6 +23792,70 @@
         }
       }
     },
+    "Move postcard down" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postkarte nach unten bewegen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartpostalı aşağı taşı"
+          }
+        }
+      }
+    },
+    "Move postcard left" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postkarte nach links bewegen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartpostalı sola taşı"
+          }
+        }
+      }
+    },
+    "Move postcard right" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postkarte nach rechts bewegen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartpostalı sağa taşı"
+          }
+        }
+      }
+    },
+    "Move postcard up" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postkarte nach oben bewegen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartpostalı yukarı taşı"
+          }
+        }
+      }
+    },
     "Move right" : {
       "localizations" : {
         "de" : {
@@ -28708,6 +28804,22 @@
         }
       }
     },
+    "Postcards" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Postkarten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kartpostallar"
+          }
+        }
+      }
+    },
     "Posts you like" : {
       "localizations" : {
         "de" : {
@@ -29377,6 +29489,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizleme boyutu"
+          }
+        }
+      }
+    },
+    "Preview suggestion" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschlag ansehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öneriyi önizle"
           }
         }
       }
@@ -32905,6 +33033,22 @@
         }
       }
     },
+    "Reveal selected panel" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gewähltes Feld im Vollbild zeigen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seçili paneli tam ekranda göster"
+          }
+        }
+      }
+    },
     "Review" : {
       "comment" : "Kind of story: product or place review",
       "localizations" : {
@@ -35038,6 +35182,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir klibi kısalt veya başka bir yer seç."
+          }
+        }
+      }
+    },
+    "Shorten section" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abschnitt kürzen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bölümü kısalt"
           }
         }
       }
@@ -40166,6 +40326,22 @@
         }
       }
     },
+    "The edit changed. Close this suggestion and try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Schnitt hat sich geändert. Schließe den Vorschlag und versuche es erneut."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Düzenleme değişti. Öneriyi kapatıp yeniden dene."
+          }
+        }
+      }
+    },
     "The editable preview couldn’t play on this iPhone, so the finished video is shown. Retry to rebuild it." : {
       "localizations" : {
         "de" : {
@@ -40674,6 +40850,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Diğeri hazır."
+          }
+        }
+      }
+    },
+    "The panel needs footage through the end of the reveal." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Feld braucht bis zum Ende der Enthüllung Bildmaterial."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Panelde geçişin sonuna kadar görüntü olmalı."
           }
         }
       }
@@ -43177,6 +43369,22 @@
         }
       }
     },
+    "This suggestion could not be previewed. Your edit is unchanged." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Vorschau war nicht verfügbar. Dein Schnitt bleibt unverändert."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu öneri önizlenemedi. Düzenlemen değişmedi."
+          }
+        }
+      }
+    },
     "This take has no sound." : {
       "localizations" : {
         "de" : {
@@ -43845,6 +44053,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld sn düşündü"
+          }
+        }
+      }
+    },
+    "Three-way split" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dreifach geteilt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üçlü bölünmüş ekran"
           }
         }
       }

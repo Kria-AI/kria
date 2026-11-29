@@ -1,0 +1,36 @@
+# Native creative montage layouts
+
+Related foundation: [KRI-1231, editable split-screen video](https://linear.app/kria/issue/KRI-1231/build-editable-split-screen-videos). This is a new feature, not a replay of a production incident.
+
+## Acceptance
+
+- A guided-story montage offers one short, footage-grounded idea: three stacked bands, white staggered postcards, or a dark contact sheet whose chosen cell goes full screen for the final third. The contact-sheet reveal is a cut, not a zoom animation.
+- The card is advisory. Preview uses the project's native composition and plays only the proposed interval. Dismiss does not create an edit or an Undo step. Apply creates one ordinary undoable edit.
+- The first track remains the original anchor. Referenced side-panel footage is silent; unrelated clips and absolute-time audio and overlay lanes keep their clocks. The layout uses normal editor slots, not a baked insert.
+- The panel controls expose selection and order, postcard position and reveal choice. The ordinary Split member tools remain available. The start stays pinned; the end can borrow or return time to the adjacent anchor tail only when all three panel windows can still be sourced.
+- Save preserves the presentation with the section and member slots. Older clients cannot read or overwrite the new wire presentations; a non-styled three-way split keeps the existing recipe shape.
+
+## Reproduce locally
+
+From the API directory, use the test environment and run:
+
+```sh
+pytest -q tests/services/test_montage_layout_suggestions.py tests/kria/test_creative_montage_layouts.py tests/kria/test_editor_capability_parity.py tests/kria/test_split_screen.py tests/kria/test_split_blank_panel.py
+```
+
+The negative cases are real route/contract refusals: an ungrounded or incompatible occurrence does not earn a suggestion, an unrevealable panel cannot be committed, and a protocol-65 client without the new feature token cannot read or overwrite a saved creative presentation. The file `tests/services/test_montage_layout_suggestions.py` is relative to the API directory.
+
+From the repository root, export synthetic panels via the real native compositor:
+
+```sh
+mkdir -p /tmp/kria-montage-layouts
+KRIA_SPLIT_SCREEN_ARTIFACTS=/tmp/kria-montage-layouts swift test --package-path src/apps/ios/Packages/KriaMediaEngine --filter SplitScreenMediaParityTests
+```
+
+Inspect `postcards.mp4`, `contact-sheet.mp4` and `marked-crops-audio.mp4` in their run subdirectories. The test compares actual frames, not only recipe metadata, and samples audio. These are disposable synthetic clips, not rendered consumer footage.
+
+On an iPhone simulator, generate the Xcode project and run the `NativeMontageLayoutProposalTests` and `NativeMontageLayoutUITests` suites. The UI fixture keeps all work on-device; its Save receipt uses the fixture persistence adapter. The separate API tests exercise real commit preparation and timeline readback. It is not an end-to-end networked client test.
+
+## Exposure
+
+No production project, live model call, or deployment is needed for this evidence. The new presentations require the existing native parity allowlist, as well as a protocol-65 client explicitly advertising `montageLayouts`. No setting change is part of this patch. Physical hardware, live-traffic recommendation quality, and a signed client-to-server round trip are outside the local evidence.

@@ -109,17 +109,25 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
     /// Phone protocol 47. When a panel's clips end, the panels still playing grow to fill the screen. A section
     /// lasts until its longest member ends. False keeps every panel's place for the whole section.
     var collapseEmptyPanels: Bool
+    /// `nil` keeps the legacy stacked-band rendering and its exact wire bytes.
+    var presentation: SplitScreenPresentation?
+    /// The panel that becomes full screen in a contact-sheet reveal.
+    var revealPanel: Int?
+    /// Per-panel postcard displacement. Only postcards may have these offsets.
+    var panelOffsets: [SplitScreenPanelOffset]?
 
     init(id: String, durationS: Double, panelCount: Int, panelWeights: [Double]? = nil, gutter: Double = 0, backgroundColor: String = "#000000",
-         collapseEmptyPanels: Bool = false) {
+         collapseEmptyPanels: Bool = false, presentation: SplitScreenPresentation? = nil, revealPanel: Int? = nil,
+         panelOffsets: [SplitScreenPanelOffset]? = nil) {
         self.id = id; self.durationS = durationS; self.panelCount = panelCount
         self.panelWeights = panelWeights ?? Array(repeating: 1, count: panelCount)
         self.gutter = gutter; self.backgroundColor = backgroundColor.uppercased()
         self.collapseEmptyPanels = collapseEmptyPanels
+        self.presentation = presentation; self.revealPanel = revealPanel; self.panelOffsets = panelOffsets
     }
 
     init?(json: JSONValue) {
-        guard let o = json.objectValue, Set(o.keys).isSubset(of: ["id", "duration_s", "panel_count", "panel_weights", "gutter", "background_color", "collapse_empty_panels"]), let id = o["id"]?.stringValue,
+        guard let o = json.objectValue, Set(o.keys).isSubset(of: ["id", "duration_s", "panel_count", "panel_weights", "gutter", "background_color", "collapse_empty_panels", "presentation", "reveal_panel", "panel_offsets"]), let id = o["id"]?.stringValue,
               let duration = o["duration_s"]?.numberValue, let count = o["panel_count"]?.numberValue,
               count == 2 || count == 3 else { return nil }
         let weights: [Double]?
@@ -128,12 +136,37 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
             guard numbers.count == values.count else { return nil }
             weights = numbers
         } else { guard o["panel_weights"] == nil else { return nil }; weights = nil }
+        let presentation: SplitScreenPresentation?
+        if let raw = o["presentation"]?.stringValue {
+            switch raw {
+            case "postcards": presentation = .postcards
+            case "contact_sheet_reveal": presentation = .contactSheetReveal
+            default: return nil
+            }
+        } else { guard o["presentation"] == nil else { return nil }; presentation = nil }
+        let revealPanel: Int?
+        if let value = o["reveal_panel"]?.numberValue {
+            guard value.isFinite, value.rounded() == value else { return nil }
+            revealPanel = Int(value)
+        } else { guard o["reveal_panel"] == nil else { return nil }; revealPanel = nil }
+        let panelOffsets: [SplitScreenPanelOffset]?
+        if case .array(let values)? = o["panel_offsets"] {
+            let offsets = values.compactMap { value -> SplitScreenPanelOffset? in
+                guard let object = value.objectValue, Set(object.keys) == Set(["x", "y"]),
+                      let x = object["x"]?.numberValue, let y = object["y"]?.numberValue else { return nil }
+                let offset = SplitScreenPanelOffset(x: x, y: y)
+                return Self.isValid(offset) ? offset : nil
+            }
+            guard offsets.count == values.count else { return nil }
+            panelOffsets = offsets
+        } else { guard o["panel_offsets"] == nil else { return nil }; panelOffsets = nil }
         guard o["gutter"] == nil || o["gutter"]?.numberValue != nil,
               o["background_color"] == nil || o["background_color"]?.stringValue != nil,
               o["collapse_empty_panels"] == nil || o["collapse_empty_panels"]?.boolValue != nil else { return nil }
         self.init(id: id, durationS: duration, panelCount: Int(count), panelWeights: weights,
                   gutter: o["gutter"]?.numberValue ?? 0, backgroundColor: o["background_color"]?.stringValue ?? "#000000",
-                  collapseEmptyPanels: o["collapse_empty_panels"]?.boolValue ?? false)
+                  collapseEmptyPanels: o["collapse_empty_panels"]?.boolValue ?? false, presentation: presentation,
+                  revealPanel: revealPanel, panelOffsets: panelOffsets)
         guard isValid else { return nil }
     }
 
@@ -143,12 +176,43 @@ struct EditorSplitScreenSection: Equatable, Sendable, Identifiable {
         && panelWeights.allSatisfy { $0.isFinite && $0 > 0 } && panelWeights.reduce(0, +).isFinite
         && gutter.isFinite && (0...0.1).contains(gutter)
         && EditorSpeakerBackground.isStrictHexColor(backgroundColor)
+        && creativePresentationIsValid
+    }
+
+    private var creativePresentationIsValid: Bool {
+        switch presentation {
+        case nil:
+            return revealPanel == nil && panelOffsets == nil
+        case .postcards:
+            return panelCount == 3 && !collapseEmptyPanels && revealPanel == nil
+                && panelOffsets?.count == 3 && panelOffsets?.allSatisfy(Self.isValid) == true
+        case .contactSheetReveal:
+            return panelCount == 3 && !collapseEmptyPanels && panelOffsets == nil
+                && (0..<3).contains(revealPanel ?? -1)
+        }
+    }
+
+    private static func isValid(_ offset: SplitScreenPanelOffset) -> Bool {
+        offset.x.isFinite && offset.y.isFinite
+            && (-0.25...0.25).contains(offset.x) && (-0.25...0.25).contains(offset.y)
     }
 
     var json: JSONValue {
         var object: [String: JSONValue] = ["id": .string(id), "duration_s": .number(durationS), "panel_count": .number(Double(panelCount)),
                                            "panel_weights": .array(panelWeights.map(JSONValue.number)), "gutter": .number(gutter), "background_color": .string(backgroundColor)]
         if collapseEmptyPanels { object["collapse_empty_panels"] = .bool(true) }
+        if let presentation {
+            let wirePresentation: String
+            switch presentation {
+            case .postcards: wirePresentation = "postcards"
+            case .contactSheetReveal: wirePresentation = "contact_sheet_reveal"
+            }
+            object["presentation"] = .string(wirePresentation)
+        }
+        if let revealPanel { object["reveal_panel"] = .number(Double(revealPanel)) }
+        if let panelOffsets {
+            object["panel_offsets"] = .array(panelOffsets.map { .object(["x": .number($0.x), "y": .number($0.y)]) })
+        }
         return .object(object)
     }
 }
@@ -221,10 +285,22 @@ extension EditorDocument {
             previous = id
         }
         for section in splitScreenSections {
+            let sectionMembers = clips.filter { !$0.removed && $0.splitSectionID == section.id }
             // A section of only blanks has nothing to play.
-            guard clips.contains(where: { !$0.removed && !$0.isBlank && $0.splitSectionID == section.id }) else { return false }
+            guard sectionMembers.contains(where: { !$0.isBlank }) else { return false }
+            if section.presentation != nil {
+                guard !sectionMembers.contains(where: \.isBlank),
+                      Set(sectionMembers.compactMap(\.splitPanelIndex)) == [0, 1, 2] else { return false }
+            }
+            if section.presentation == .contactSheetReveal {
+                guard sectionMembers.contains(where: {
+                    $0.splitPanelIndex == section.revealPanel
+                        && $0.splitOffsetS <= section.durationS * (2 / 3) + 0.000001
+                        && $0.splitOffsetS + ($0.durationS ?? 0) >= section.durationS - 0.000001
+                }) else { return false }
+            }
             for panel in 0..<section.panelCount {
-                let members = clips.filter { !$0.removed && $0.splitSectionID == section.id && $0.splitPanelIndex == panel }.sorted { $0.splitOffsetS < $1.splitOffsetS }
+                let members = sectionMembers.filter { $0.splitPanelIndex == panel }.sorted { $0.splitOffsetS < $1.splitOffsetS }
                 for i in members.indices {
                     for j in 0..<i {
                         let left = members[j], right = members[i]

@@ -235,6 +235,19 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("patch_slots",),
         fields=("source_audio_volume",),
     ),
+    "montage_advisory_preview": _g(
+        "not_an_edit",
+        "buildMontageLayoutPreview canResizeMontageEnd selectedSplitPanel",
+        reason="Detached preview and editor UI queries leave the document untouched.",
+    ),
+    "montage_advisory_apply": _g(
+        "agent_unsupported",
+        "applyMontageLayout resizeMontageEnd setMontageRevealPanel shiftMontagePostcard",
+        reason=(
+            "Creative layouts require a native preview and the person's Apply. "
+            "Chat split ops do not carry offsets, reveal targets, or a preserved anchor tail."
+        ),
+    ),
     "split_screen_create": _g("agent_ops", "createSplitScreen", ("create_split_screen",)),
     "split_screen_layout": _g(
         "agent_ops",

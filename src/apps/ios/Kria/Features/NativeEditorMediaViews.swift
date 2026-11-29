@@ -560,7 +560,7 @@ struct NativeVideoPreview: View {
             lastTapPoint = nil
             // Inside a split section a tap on a panel selects it. Only a tap outside every panel falls through.
             if !session.isPlaying, let context = session.splitContextAtPlayhead,
-               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context) {
+               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context, time: session.currentTime) {
                 NativeSplitPreviewOverlay.choose(panel: panel, context: context, session: session, pick: $splitPanelPick)
                 return
             }
