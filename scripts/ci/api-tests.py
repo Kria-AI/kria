@@ -210,31 +210,40 @@ def pytest_command(selected: list[Path], workers: int | None = None) -> list[str
 
 
 def slow_test_problems(api_root: Path, selected: list[Path], slow_list: Path) -> list[str]:
-    """Listed slow tests of this shard that did not run with the list's limit.
+    """Listed slow tests and files of this shard that did not run with the list's limit.
 
     Read from the recorder's rows, so it is what pytest-timeout was given, not
-    what the list says. A listed test in a file another shard runs is that
-    shard's to prove. An unreadable list is a problem, never an empty list.
+    what the list says. A listed test must have run with exactly the limit. A
+    file listed whole must have run, and every test in it with the limit or a
+    longer one of its own. What another shard runs is that shard's to prove. An
+    unreadable list is a problem, never an empty list.
     """
     try:
         doc = json.loads(slow_list.read_text())
         limit = float(doc["limit_seconds"])
         listed = {str(nodeid) for nodeid in dict(doc["tests"])}
+        whole = {str(name) for name in dict(doc["files"])}
     except (OSError, ValueError, KeyError, TypeError) as error:
-        return [f"cannot read {slow_list.name}: {error}"]
+        return [f"cannot read {slow_list.name}: {error!r}"]
     files = {path.as_posix() for path in selected}
-    mine = sorted(nodeid for nodeid in listed if nodeid.split("::", 1)[0] in files)
     ran: dict[str, object] = {}
+    in_whole: dict[str, dict[str, object]] = {name: {} for name in whole & files}
     for path in sorted((api_root / TIMES).glob("*.jsonl")):
         for line in path.read_text().splitlines():
             try:
                 row = json.loads(line)
             except ValueError:
                 continue
-            if row.get("kind") == "test" and row.get("nodeid") in listed:
-                ran[row["nodeid"]] = row.get("timeout")
+            if row.get("kind") != "test":
+                continue
+            nodeid = str(row.get("nodeid"))
+            if nodeid in listed:
+                ran[nodeid] = row.get("timeout")
+            name = nodeid.split("::", 1)[0]
+            if name in in_whole:
+                in_whole[name][nodeid] = row.get("timeout")
     problems = []
-    for nodeid in mine:
+    for nodeid in sorted(n for n in listed if n.split("::", 1)[0] in files):
         if nodeid not in ran:
             problems.append(
                 f"{nodeid} is in {slow_list.name} and did not run: renamed or removed? "
@@ -245,13 +254,22 @@ def slow_test_problems(api_root: Path, selected: list[Path], slow_list: Path) ->
                 f"{nodeid} is in {slow_list.name} and ran with a limit of "
                 f"{ran[nodeid]} s, not {limit:g} s"
             )
+    for name, tests in sorted(in_whole.items()):
+        if not tests:
+            problems.append(f"{name} is in {slow_list.name} and no test of it ran: delete its line")
+        for nodeid, given in sorted(tests.items()):
+            if not isinstance(given, (int, float)) or given < limit:
+                problems.append(
+                    f"{nodeid} is in a file {slow_list.name} lists whole and ran with a "
+                    f"limit of {given} s, under {limit:g} s"
+                )
     return problems
 
 
 def check_slow_tests(api_root: Path, selected: list[Path]) -> int:
     problems = slow_test_problems(api_root, selected, api_root / SLOW_TESTS)
     if not problems:
-        print("Time limits: every listed slow test of this shard ran with the list's limit.")
+        print("Time limits: every listed slow test and file of this shard ran with the list's limit.")
         return 0
     print(f"::error::{len(problems)} problem(s) with {SLOW_TESTS}.")
     for problem in problems:

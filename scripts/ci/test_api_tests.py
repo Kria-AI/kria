@@ -44,7 +44,9 @@ Ways the weight-packed shards can go wrong, written before the packing (KRI-1544
     or a test listed in tests/slow_tests.json ran without the list's limit
     (the plugin was dropped, the test was renamed and its line is stale), or
     did not run at all, and the shard is green; or the list is unreadable and
-    read as empty; or a listed test of another shard is reported missing here.
+    read as empty; or a listed test of another shard is reported missing here;
+    or a file listed whole (a shared fixture's cost moves between its tests) ran
+    a test under the run's shorter limit, or ran no test at all.
 """
 
 import contextlib
@@ -452,10 +454,43 @@ class ApiTestShardTests(unittest.TestCase):
         options = pyproject.split("[tool.pytest.ini_options]\n", 1)[1].split("\n[", 1)[0]
         self.assertIn("\ntimeout = 30\n", "\n" + options)
 
-    def slow_list(self, tests, limit=60):
+    def slow_list(self, tests, limit=60, files=None):
         path = self.api_root / "slow_tests.json"
-        path.write_text(json.dumps({"limit_seconds": limit, "tests": tests}))
+        path.write_text(
+            json.dumps({"limit_seconds": limit, "files": files or {}, "tests": tests})
+        )
         return path
+
+    def test_a_file_listed_whole_must_have_run_and_every_test_in_it_with_the_limit_or_more(self):
+        listed = self.slow_list({}, files={"tests/test_a.py": 20.0})
+        selected = [Path("tests/test_a.py"), Path("tests/test_b.py")]
+        self.write_test_rows(
+            [
+                ("tests/test_a.py::test_one", 60.0),
+                ("tests/test_a.py::test_own_longer_limit", 300.0),
+                ("tests/test_b.py::test_quick", 30.0),
+            ]
+        )
+        self.assertEqual(api_tests.slow_test_problems(self.api_root, selected, listed), [])
+
+        self.write_test_rows(
+            [("tests/test_a.py::test_one", 60.0), ("tests/test_a.py::test_two", 30.0)]
+        )
+        found = api_tests.slow_test_problems(self.api_root, selected, listed)
+        self.assertEqual(len(found), 1)
+        self.assertIn("tests/test_a.py::test_two", found[0])
+        self.assertIn("30", found[0])
+
+        self.write_test_rows([("tests/test_b.py::test_quick", 30.0)])
+        found = api_tests.slow_test_problems(self.api_root, selected, listed)
+        self.assertEqual(len(found), 1)
+        self.assertIn("tests/test_a.py", found[0])
+        self.assertIn("no test", found[0])
+
+        # another shard's file
+        self.assertEqual(
+            api_tests.slow_test_problems(self.api_root, [Path("tests/test_b.py")], listed), []
+        )
 
     def write_test_rows(self, rows):
         directory = self.api_root / api_tests.TIMES
@@ -493,7 +528,12 @@ class ApiTestShardTests(unittest.TestCase):
 
     def test_an_unreadable_slow_list_is_a_problem_not_an_empty_list(self):
         path = self.api_root / "slow_tests.json"
-        for text in ("", "not json", json.dumps({"tests": ["tests/test_a.py::test_slow"]})):
+        for text in (
+            "",
+            "not json",
+            json.dumps({"tests": ["tests/test_a.py::test_slow"]}),
+            json.dumps({"limit_seconds": 60, "tests": {}}),  # no `files`
+        ):
             path.write_text(text)
             found = api_tests.slow_test_problems(self.api_root, [Path("tests/test_a.py")], path)
             self.assertEqual(len(found), 1, text)

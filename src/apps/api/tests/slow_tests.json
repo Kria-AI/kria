@@ -2,6 +2,13 @@
   "why": "Tests that keep a 60 s limit while every other test gets pyproject.toml's 30 s (KRI-1664). Shrink only: make a test faster and delete its line. tests/_slow_tests.py applies it; scripts/ci/api-tests.py fails a shard whose listed test did not run with this limit.",
   "measured": "Slowest wall time in seconds over 16 green CI runs, 2026-11-26 to 2026-11-29, hosted ubuntu-latest, four xdist workers. Listed when over 12 s: hosted CPUs differ by up to 2.8 times on one test.",
   "limit_seconds": 60,
+  "files_why": "Every test in these files keeps the limit. Each has a module- or session-scoped fixture whose one-off cost lands on whichever test a worker runs first, so the slow test changes from run to run. The number is the slowest setup seen; listed when that plus the file's slowest test body is over 12 s.",
+  "files": {
+    "tests/kria/test_source_length_registration_e2e.py": 11.0,
+    "tests/pipeline/test_intro_scene.py": 28.5,
+    "tests/signals/test_audio_quality.py": 7.8,
+    "tests/signals/test_near_dup_store_postgres.py": 12.2
+  },
   "tests": {
     "tests/agents/test_model_registry_sentinel.py::test_only_the_registry_names_non_gemini_models": 17.3,
     "tests/agents/test_prompt_vocab_drift.py::test_no_partial_hand_lists_of_a_registered_vocabulary": 13.8,
@@ -43,10 +50,6 @@
     "tests/pipeline/test_guided_story_ffmpeg.py::test_real_ffmpeg_mixed_story_has_text_audio_and_exact_receipt[True-portrait-False-4]": 23.9,
     "tests/pipeline/test_guided_story_ffmpeg.py::test_real_ffmpeg_mixed_story_has_text_audio_and_exact_receipt[True-portrait-False-6]": 22.0,
     "tests/pipeline/test_guided_story_ffmpeg.py::test_real_ffmpeg_mixed_story_has_text_audio_and_exact_receipt[True-portrait-True-6]": 12.8,
-    "tests/pipeline/test_intro_scene.py::test_issued_menu_sweep_renders_clean_or_declines": 28.9,
-    "tests/pipeline/test_intro_scene.py::test_props_sweep_renders_clean_or_declines": 21.9,
-    "tests/pipeline/test_intro_scene.py::test_render_check_lists_what_it_could_not_render": 28.5,
-    "tests/pipeline/test_intro_scene.py::test_render_check_passes_every_expressible_reference_in_both_languages": 22.0,
     "tests/pipeline/test_intro_styles.py::test_every_look_is_clear_of_her_saved_face_and_the_captions_on_screen[tall]": 12.8,
     "tests/pipeline/test_overlay_verify.py::test_fixtures_render_unclipped[kri885_886_unbreakable_and_off_centre.json]": 15.3,
     "tests/pipeline/test_phone_text_fit_never_fails.py::test_caption_placement_does_not_starve_the_rows_styled_after_it[40]": 54.8,
@@ -60,8 +63,6 @@
     "tests/routes/test_lock_order.py::test_row_locks_follow_the_canonical_order": 26.5,
     "tests/routes/test_slide_post_ai_legacy_pending_postgres.py::test_started_fake_provider_then_legacy_fault_never_replays_and_original_token_completes": 18.6,
     "tests/services/test_device_render_contract.py::test_recipe_digest_is_stable_across_worker_hash_seeds": 15.9,
-    "tests/signals/test_near_dup_store_postgres.py::test_backfill_writes_signals_beside_understanding_and_a_rerun_is_a_noop": 12.8,
-    "tests/signals/test_near_dup_store_postgres.py::test_object_replaced_while_measuring_is_not_stored": 12.2,
     "tests/tasks/test_kria_pinned_r5_ci_wiring.py::test_x3_the_freshness_result_does_not_depend_on_the_harness_running_first": 33.4,
     "tests/test_job_status_vocabulary.py::test_no_new_hand_copied_status_lists": 17.7,
     "tests/test_poster_durability_invariant.py::test_every_poster_write_call_site_threads_job_id": 20.1,
