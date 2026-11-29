@@ -1392,6 +1392,15 @@ def _shaped_paragraph(
     return paragraph
 
 
+# Widths of shaped lines already measured, by (typeface id, size, letter spacing,
+# text). Caption placement asks for the same line again for every position it
+# tries: 365,251 shapings for 5,762 distinct lines in one 40-cue video (KRI-1669).
+# Skia never reuses a typeface id, so a typeface loaded again gets its own
+# entries. Emptied when full, so a long-lived worker holds a few megabytes at most.
+_SHAPED_LINE_WIDTHS: dict[tuple[int, float, float, str], float] = {}
+_SHAPED_LINE_WIDTHS_MAX = 50_000
+
+
 def _measure_line(
     font: skia.Font,
     text: str,
@@ -1402,8 +1411,16 @@ def _measure_line(
     """Line width under the spaced advance model. spacing_px == 0 keeps the
     kerned single-call measure — byte-identical to the pre-T11 renderer."""
     if shape_text:
-        paragraph = _shaped_paragraph(text, font, spacing_px, skia.Paint(AntiAlias=True))
-        return float(paragraph.LongestLine)
+        # Everything _shaped_paragraph reads; the paint does not change a width.
+        key = (font.refTypeface().uniqueID(), font.getSize(), float(spacing_px), text)
+        width = _SHAPED_LINE_WIDTHS.get(key)
+        if width is None:
+            paragraph = _shaped_paragraph(text, font, spacing_px, skia.Paint(AntiAlias=True))
+            width = float(paragraph.LongestLine)
+            if len(_SHAPED_LINE_WIDTHS) >= _SHAPED_LINE_WIDTHS_MAX:
+                _SHAPED_LINE_WIDTHS.clear()
+            _SHAPED_LINE_WIDTHS[key] = width
+        return width
     if spacing_px == 0.0 or len(text) <= 1:
         return font.measureText(text)
     return sum(font.measureText(ch) for ch in text) + spacing_px * (len(text) - 1)
