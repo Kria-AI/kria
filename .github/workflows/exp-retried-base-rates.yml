@@ -1,0 +1,49 @@
+name: exp-retried-base-rates
+on:
+  push:
+    branches: [codex/exp-retried-base-rates]
+permissions:
+  contents: read
+jobs:
+  run:
+    name: ${{ matrix.label }}
+    runs-on: macos-15
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: creation-a
+            tests: CreationUITests/testLibraryPickerReturnsToChatByDoneAndBySinglePick CreationUITests/testEditorAIActivityCompletingLifecycleCapture CreationUITests/testReceiptChipsAndGuessedNamesStartACorrection
+          - label: creation-b
+            tests: CreationUITests/testCleanUpSpeechApprovalShowsTheRenderStageAndKeepsTheConversationInView CreationUITests/testSubmittedMessageAppearsWhileSendPreflightIsStillWaiting SplitScreenAcceptanceUITests/testUnequalSwapUsesAvailableRoomAndUndoesInOneStep
+          - label: split-and-design
+            tests: SplitFlowGapsUITests/testSplitImportsFromTheUploadGallery DesignPickerUITests/testFourDesignsRenderOnThePhoneThePickRendersAndHerHeadingColourSticks
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+      - run: brew install xcodegen
+      - name: Project and the nightly's simulator choice (newest iOS, first iPhone)
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          bash scripts/ios/generate-project.sh
+          SIM=$(xcrun simctl list devices available -j | /usr/bin/python3 -c '
+          import json, sys
+          payload = json.load(sys.stdin)
+          for runtime, devices in reversed(list(payload.get("devices", {}).items())):
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+                      print(device["udid"]); sys.stderr.write("simulator: %s on %s\n" % (device["name"], runtime)); raise SystemExit(0)
+          raise SystemExit("no iPhone simulator")
+          ')
+          echo "SIM=$SIM" >> "$GITHUB_ENV"
+          xcrun simctl boot "$SIM" || true
+          xcrun simctl bootstatus "$SIM" -b || true
+          xcrun simctl spawn "$SIM" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+      - name: 12 passes, each test alone (${{ matrix.label }})
+        run: bash scripts/exp-base-rates.sh 12 ${{ matrix.tests }}
