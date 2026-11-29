@@ -37,7 +37,6 @@ struct SlidePostTextPanel: View {
 
     private var configuration: NativeTextPanelConfiguration {
         var value = NativeTextPanelConfiguration()
-        value.hidesTiming = true
         value.hidesAnimation = true
         value.doneIdentifier = "slidepost-done"
         value.contentIdentifier = "slidepost-text-field"
