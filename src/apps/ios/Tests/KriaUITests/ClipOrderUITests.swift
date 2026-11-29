@@ -123,7 +123,12 @@ final class ClipOrderUITests: XCTestCase {
         let handleBefore = handle.frame
         let sheetBefore = sheet.frame
         let began = Date()
-        from.press(forDuration: 0.4, thenDragTo: from.withOffset(CGVector(dx: 0, dy: CGFloat(rows) * 72)))
+        let target = from.withOffset(CGVector(dx: 0, dy: CGFloat(rows) * 72))
+        if ProcessInfo.processInfo.environment["KRIA_EXP_SETTLE"] == "2" {
+            from.press(forDuration: 0.4, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.6)
+        } else {
+            from.press(forDuration: 0.4, thenDragTo: target)
+        }
         let returned = Date().timeIntervalSince(began)
         let handleAfter = handle.frame
         let sheetAfter = sheet.frame

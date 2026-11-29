@@ -14,10 +14,10 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - label: as-shipped
-            settle: "0"
-          - label: wait-until-still
-            settle: "1"
+          - label: slow-and-hold-a
+            settle: "2"
+          - label: slow-and-hold-b
+            settle: "2"
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
