@@ -1396,9 +1396,10 @@ def _shaped_paragraph(
 # text). Caption placement asks for the same line again for every position it
 # tries: 365,251 shapings for 5,762 distinct lines in one 40-cue video (KRI-1669).
 # Skia never reuses a typeface id, so a typeface loaded again gets its own
-# entries. Emptied when full, so a long-lived worker holds a few megabytes at most.
+# entries. Emptied when full: at the limit a process holds about 4.5 MB (13.9 MB
+# measured at 50,000 entries of that video's lines), nearly three such videos.
 _SHAPED_LINE_WIDTHS: dict[tuple[int, float, float, str], float] = {}
-_SHAPED_LINE_WIDTHS_MAX = 50_000
+_SHAPED_LINE_WIDTHS_MAX = 16_384
 
 
 def _measure_line(
