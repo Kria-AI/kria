@@ -192,13 +192,21 @@ def _coerce_set_background_color(
         return None
     if (
         isinstance(section, dict)
-        and (section.get("fill_hidden") is True or _snapshot_colour_hidden(section))
+        and (
+            section.get("fill_hidden") is True
+            # KRI-1659: the same when the fill is a colour that pictures hide. An earlier op of
+            # this reply may have uncovered it (a picture taken away), so then the handler
+            # decides on the lane that op left.
+            or (
+                _snapshot_colour_hidden(section)
+                and not getattr(state, "background_lane_touched", False)
+            )
+        )
         and not getattr(state, "background_removed", False)
     ):
         # KRI-1658: a colour is the fill, and on a lane made of bars nothing shows the fill.
         # Ask instead of changing what nobody sees. `remove_background` earlier in the same
         # reply ("replace them all") leaves nothing over the colour, so then it applies.
-        # KRI-1659: the same when the fill is a colour that pictures hide.
         state.selector_clarification = say(en=FILL_HIDDEN_QUESTION, tr=FILL_HIDDEN_QUESTION_TR)
         return None
     return {"op": name, "color": color}
@@ -501,10 +509,14 @@ def _coerce_set_section_layout(name: str, payload: dict, snapshot: dict, state: 
             state.invalid_value()
             return None
         out["start_s"], out["end_s"] = round(start, 3), round(end, 3)
-    if (
-        layout != "own"
-        and section.get("fill_hidden") is True
-        and _only_own_rows(section)
+    if layout == "own":
+        # `own` can take pictures away, so a later op of this reply is judged by its handler.
+        # Another layout only writes layout rows: a second one in the same reply is still
+        # judged on the snapshot, whichever comes first.
+        state.background_lane_touched = True
+    elif (
+        section.get("fill_hidden") is True
+        and _editor_gaps_lane(section)
         and not getattr(state, "background_lane_touched", False)
     ):
         # KRI-1659: on a lane the editor made of bars a stretch with no picture is her own video
@@ -661,7 +673,7 @@ SPECS: list[OpSpec] = [
         required=frozenset({"speaker_layout"}),
         fields=frozenset({"speaker_layout", "section_numbers", "start_s", "end_s", "preset"}),
         family=frozenset({"speaker_sections"}),
-        coerce=_touches_lane(_coerce_set_section_layout),
+        coerce=_coerce_set_section_layout,
     ),
     OpSpec(
         name="remove_background_window",
@@ -1490,11 +1502,14 @@ def _snapshot_colour_hidden(section: dict) -> bool:
 
 
 # KRI-1659: `set_section_layout` on a lane made of bars.
-def _only_own_rows(document: dict) -> bool:
-    """True when every layout row is ``own``: on a lane made of bars those are the editor's gaps
-    between the pictures, not a place a planner or chat put her (the same reading as
-    `_op_set_speaker_frame`)."""
-    return all(row.get("layout") == "own" for row in _rows(document, "layout_windows"))
+def _editor_gaps_lane(document: dict) -> bool:
+    """True when a lane made of bars reads as the editor's: it has a picture and every layout row
+    is ``own``, so those rows are the gaps between the pictures, not a place a planner or chat
+    put her (the same reading as `_op_set_speaker_frame`). A lane with no picture at all is not
+    one (the editor removes the background with its last bar): there chat hid her own fill."""
+    return bool(_rows(document, "windows")) and all(
+        row.get("layout") == "own" for row in _rows(document, "layout_windows")
+    )
 
 
 def _span_parts(spans: list[Span], windows: list[Span]) -> tuple[list[Span], list[Span]]:
@@ -1503,9 +1518,10 @@ def _span_parts(spans: list[Span], windows: list[Span]) -> tuple[list[Span], lis
     spans = _merged_spans(spans)
     bare = _subtract_spans(windows, spans)
     shown = _subtract_spans(bare, spans)
+    floor = MIN_LAYOUT_S - 1e-9  # as `_merge_layouts`: 0.7 - 0.2 is a hair under a half
     return (
-        [part for part in shown if part[1] - part[0] >= MIN_LAYOUT_S],
-        [part for part in bare if part[1] - part[0] >= MIN_LAYOUT_S],
+        [part for part in shown if part[1] - part[0] >= floor],
+        [part for part in bare if part[1] - part[0] >= floor],
     )
 
 
@@ -1696,7 +1712,7 @@ def _op_set_section_layout(state: Any, op: dict[str, Any]) -> None:
         else:
             joined.append((start, end))
     bars_duration = _bars_duration(state, working)
-    if bars_duration is not None and layout == "own":
+    if bars_duration is not None and layout == "own" and _rows(working, "windows"):
         # KRI-1659: on a lane made of bars her own take replaces the pictures on that stretch
         # (a window left under an `own` row is invisible, and the editor's next bar edit would
         # uncover it); with no picture left the background goes, as removing the last bar does.
@@ -1715,14 +1731,14 @@ def _op_set_section_layout(state: Any, op: dict[str, Any]) -> None:
         state.summary = f"Put you full screen {where}"
         return
     partly = False
-    if bars_duration is not None and layout != "own" and _only_own_rows(working):
+    if bars_duration is not None and layout != "own" and _editor_gaps_lane(working):
         # KRI-1659: the lane's only layout rows are the editor's gaps, so a stretch with no
         # picture is her own video on purpose and the hidden fill is not a picture to draw her
         # over. The layout goes where a picture shows; a stretch with none is refused in words.
-        shown, bare = _span_parts(joined, _window_spans(working))
+        shown, _ = _span_parts(joined, _window_spans(working))
         if not shown:
             raise KriaEditorOpError(NO_PICTURE_THERE)
-        joined, partly = shown, bool(bare)
+        joined, partly = shown, shown != joined
     new = _layout_row(0.0, 0.0, layout, op.get("preset"))
     new = {k: v for k, v in new.items() if k not in ("start_s", "end_s")}
     current = _copy_layouts(working.get("layout_windows")) if isinstance(working, dict) else []

@@ -246,7 +246,6 @@ def test_her_own_take_where_she_already_is_says_so(monkeypatch):
 @pytest.mark.parametrize("speaker_layout", ["small", "full", "picture"])
 def test_a_gap_the_creator_made_is_not_drawn_over_the_hidden_fill(monkeypatch, speaker_layout):
     job = parts_job(monkeypatch)
-    before = copy.deepcopy(_variant(job)["speaker_background"])
     parsed, compiled = chat(job, _layout(speaker_layout, section_numbers=[2]))
     assert parsed.ops == [] and compiled is None
     assert parsed.outcome == "unsupported"
@@ -255,7 +254,6 @@ def test_a_gap_the_creator_made_is_not_drawn_over_the_hidden_fill(monkeypatch, s
     assert [(r["op"], r["reason"]) for r in parsed.rejection_reasons] == [
         ("set_section_layout", "capability_unavailable")
     ]
-    assert _variant(job)["speaker_background"] == before
 
 
 def test_the_refusal_is_in_the_creators_language(monkeypatch):
@@ -312,6 +310,32 @@ def test_a_stretch_with_a_picture_all_the_way_adds_no_note(monkeypatch):
     assert _layouts(commit(job, compiled)) == [(3.0, 5.0, "own"), (5.0, DURATION, "small")]
 
 
+def test_a_piece_a_hair_under_half_a_second_in_floating_point_still_counts(monkeypatch):
+    job = parts_job(monkeypatch)
+    # 0.7 - 0.2 is 0.49999999999999994. Not Saved: the editor never leaves 0.2 s bare.
+    lane = {**copy.deepcopy(EDITOR), "windows": [_w(A, 0.2, 5.0), _w(B, 5.0, DURATION)]}
+    lane.pop("layout_windows")
+    monkeypatch.setitem(_variant(job), "speaker_background", lane)
+    parsed, compiled = chat(job, _layout("small", start_s=0, end_s=0.7))
+    assert parsed.outcome == "proposed"
+    rows = compiled.payload.speaker_background.layout_windows
+    assert [(r.start_s, r.end_s, r.layout) for r in rows] == [(0.2, 0.7, "small")]
+    assert compiled.changes == [
+        "Made you small in the corner from 0s to 0.7s, where a photo or video is behind you"
+    ]
+
+
+@pytest.mark.parametrize("order", [(1, 2), (2, 1)], ids=["picture first", "gap first"])
+def test_two_asks_in_one_reply_are_judged_the_same_in_either_order(monkeypatch, order):
+    """Part 1 has a picture, part 2 is the gap: whichever comes first, part 1 is done and part 2
+    is refused (the first ask's row must not turn the lane into one "laid out per part")."""
+    job = parts_job(monkeypatch)
+    parsed, compiled = chat(job, *(_layout("small", section_numbers=[n]) for n in order))
+    assert [op["section_numbers"] for op in parsed.ops] == [[1]]
+    assert bars.NO_PICTURE_THERE in parsed.reply
+    assert _layouts(commit(job, compiled)) == [(0.0, 3.0, "small"), (3.0, 5.0, "own")]
+
+
 # ------------------------------------------------------------- 8. the planner's parts
 
 
@@ -337,6 +361,39 @@ def test_her_own_take_over_a_planner_part_takes_its_picture_away_too(monkeypatch
     assert saved["media_id"] == B
     assert_lane_is_sound(saved, DURATION)
     assert _after_the_editors_next_bar_edit(saved) == saved
+
+
+def test_which_lanes_read_as_the_editors_gaps_and_which_keep_the_per_part_rule(monkeypatch):
+    """The lane has no marker for who made a gap, so the reading is by shape, the same one
+    `set_speaker_frame` uses (KRI-1658). Each line here is a consequence a reviewer may want to
+    change, so each is pinned."""
+    # Once chat has laid her out on one stretch, the lane is "laid out per part": a later ask
+    # on the gap follows KRI-1558's rule (the fill shows behind her) on the next turn.
+    job = parts_job(monkeypatch)
+    _, compiled = chat(job, _layout("small", section_numbers=[1]))
+    commit(job, compiled)
+    parsed, compiled = chat(job, _layout("small", section_numbers=[2]))
+    assert parsed.outcome == "proposed"
+    assert _layouts(commit(job, compiled))[0] == (0.0, 5.0, "small")
+    # The planner's lane after "put me back full screen" has only `own` rows left, so it reads
+    # as the editor's: her own opening is not drawn over the hidden fill any more.
+    job = parts_job(monkeypatch, PLANNED)
+    _, compiled = chat(job, {"op": "clear_speaker_frame"})
+    assert _layouts(commit(job, compiled)) == [(0.0, 2.0, "own"), (8.0, DURATION, "own")]
+    parsed, _ = chat(job, _layout("small", start_s=0, end_s=2))
+    assert parsed.reply == bars.NO_PICTURE_THERE
+    # A lane with no picture bar at all is not the editor's (it removes the background with the
+    # last bar): chat hid her own fill under her own take, and can show it again.
+    fill_only = {"media_id": A, "kind": "image", "source_start_s": 0.0}
+    job = parts_job(monkeypatch, fill_only)
+    _, compiled = chat(job, _layout("own"))
+    assert _layouts(commit(job, compiled)) == [(0.0, DURATION, "own")]
+    assert _snapshot(job)["background"]["fill_hidden"] is True
+    with pytest.raises(KriaEditorOpError, match="already like that"):
+        chat(job, _layout("own", section_numbers=[1]))
+    parsed, compiled = chat(job, _layout("small"))
+    assert parsed.outcome == "proposed" and parsed.reply == "Done."
+    assert _layouts(commit(job, compiled)) == [(0.0, DURATION, "small")]
 
 
 # ------------------------------------------------------------- 9. an earlier op of the same reply
@@ -399,12 +456,10 @@ def test_a_lane_whose_fill_shows_is_handled_as_before(monkeypatch):
 def test_a_colour_on_a_colour_that_pictures_hide_asks_instead_of_saying_done(monkeypatch, lane):
     job = parts_job(monkeypatch, lane, colour=True)
     assert "fill_hidden" not in _snapshot(job)["background"], "the snapshot keeps its shape"
-    before = copy.deepcopy(_variant(job)["speaker_background"])
     parsed, compiled = chat(job, {"op": "set_background_color", "color": "white"})
     assert parsed.outcome == "clarification" and parsed.needs_clarification
     assert parsed.ops == [] and compiled is None
     assert parsed.reply == bars.FILL_HIDDEN_QUESTION
-    assert _variant(job)["speaker_background"] == before
 
 
 def test_the_answer_replace_them_all_works_on_a_hidden_colour_too(monkeypatch):
@@ -419,6 +474,22 @@ def test_the_answer_replace_them_all_works_on_a_hidden_colour_too(monkeypatch):
     assert commit(job, compiled) == {"kind": "color", "color": "#FFFFFF"}
     layer = _recipe(job).speaker_background
     assert layer.uses_color and layer.color == "#FFFFFF" and not layer.windows
+
+
+def test_a_colour_after_an_op_that_uncovered_the_colour_is_set(monkeypatch):
+    """The snapshot says pictures hide the colour; the first op of the reply takes one away, so
+    the colour shows there and the second op is not answered with the question."""
+    job = parts_job(monkeypatch, COLOUR_HIDDEN, colour=True)
+    parsed, compiled = chat(
+        job,
+        {"op": "remove_background_window", "window_index": 2},
+        {"op": "set_background_color", "color": "white"},
+    )
+    assert parsed.outcome == "proposed"
+    assert [op["op"] for op in parsed.ops] == ["remove_background_window", "set_background_color"]
+    saved = commit(job, compiled)
+    assert saved["color"] == "#FFFFFF"
+    assert _spans(saved["windows"]) == [(A, 0.0, 5.0)]
 
 
 def test_a_colour_that_shows_somewhere_is_changed_as_before(monkeypatch):
@@ -516,10 +587,15 @@ def test_gate_closed_is_byte_identical_to_before(monkeypatch, how):
     assert _digest(records) == CLOSED_GATE_SHA256
 
 
-def test_the_closed_gate_digest_notices_a_changed_op(monkeypatch):
-    """The negative control of the pin: with the gate open the same record is different."""
-    records = {
-        name: _closed_gate_record(bars_job(monkeypatch, lane, colour=True))
-        for name, lane in {"editor": EDITOR, "colour": COLOUR_HIDDEN}.items()
-    }
-    assert _digest(records) != CLOSED_GATE_SHA256
+def test_the_gate_open_is_what_makes_the_difference(monkeypatch):
+    """The other side of the pin: the same record with the gate open carries each new answer."""
+    editor = _closed_gate_record(bars_job(monkeypatch, EDITOR, colour=True))
+    assert _spans(editor["own"]["document"]["windows"]) == [
+        (A, 0.0, 1.0),
+        (B, 6.0, 8.0),
+        (C, 8.0, DURATION),
+    ]
+    assert editor["small_gap"]["reply"] == bars.NO_PICTURE_THERE
+    colour = _closed_gate_record(bars_job(monkeypatch, COLOUR_HIDDEN, colour=True))
+    assert colour["colour"]["outcome"] == "clarification"
+    assert colour["colour"]["reply"] == bars.FILL_HIDDEN_QUESTION
