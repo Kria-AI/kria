@@ -12,8 +12,11 @@ Ways this could go wrong, written before the code, and the guard for each:
 
 Every route:
 R1 the ask reads one title and the stamp or the answer another (a montage title can come from the
-   brief): one `look_target` for the question, the answer and the stamp; the writer draws her look
-   only on the title it was picked for (the stamp's seed).
+   brief): one `look_target` for the question, the answer and the stamp, her words as the route
+   draws them (spaces collapsed, never cut); the writer draws her look only on the title it was
+   picked for (the stamp's seed).
+R3 the variant's legibility receipt describes the plain title the look replaced: it names the
+   look's lines, measured on her frames.
 R2 the tile is not what the render draws: the question's previews are version 2 on every option.
 
 Narrated (a recorded voiceover; `phone_narrated_plan`):
@@ -30,6 +33,7 @@ Lip-sync song montage (its own planner, then the same guided writer, the same ca
 L1 her pick never reaches the lip-sync render, or the song planner's typography drops it: the
    pair's faces on the title rows, EN and TR.
 L2 "Just the title": the variant and the recipe equal the control's.
+L3 a montage to her song (the unified planner on her song) is asked and drawn like a montage.
 
 Montage (the unified planner, then the guided writer):
 M1 her pick never reaches the render: the pair's faces on the variant's ``guided-title`` rows, the
@@ -153,6 +157,14 @@ ROUTES = {
         "song_sync": "lipsync",
         "request": "Make a lip-sync video to my song",
         "media": "analysis-proxy-ios-sing.mp4",
+    },
+    # Her song under a montage: the unified planner, so the montage route.
+    "song": {
+        "edit_format": "montage",
+        "audio_strategy": "user_song",
+        "song_sync": "background",
+        "request": "Make a montage to my song",
+        "media": "analysis-proxy-ios-dance.mp4",
     },
 }
 
@@ -388,7 +400,9 @@ _PINS = (
 # -- the narrated writer -----------------------------------------------------------------------
 
 
-def _narrated(monkeypatch, plan: dict, candidates: dict, owner, faces=()) -> SimpleNamespace:
+def _narrated(
+    monkeypatch, plan: dict, candidates: dict, owner, faces=(), frames=()
+) -> SimpleNamespace:
     """The real narrated writer over the dispatched pins, the take's ``faces`` sampled where
     the phone draws them."""
     from app.services import phone_text_styling as styling
@@ -405,7 +419,9 @@ def _narrated(monkeypatch, plan: dict, candidates: dict, owner, faces=()) -> Sim
         **pins[PHONE_TEXT_STYLE_FIELD],
         "_environment_sampled": True,
         "_face_boxes": list(faces),
-        "_background_frames": [],
+        "_background_frames": [
+            {"start_s": 0.0, "end_s": 60.0, "pixels": pixels} for pixels in frames
+        ],
     }
     job.assembly_plan = {**job.assembly_plan, **pins}
     job.all_candidates = {
@@ -647,7 +663,16 @@ def test_the_voiceover_video_says_when_her_look_fit_nowhere(monkeypatch, arm):
 # -- the montage writers -----------------------------------------------------------------------
 
 
-def _montage(monkeypatch, harness, plan: dict, candidates: dict, owner, faces=()) -> object:  # noqa: F811
+def _montage(
+    monkeypatch,
+    harness,  # noqa: F811
+    plan: dict,
+    candidates: dict,
+    owner,
+    faces=(),
+    frames=(),
+    title=None,
+) -> object:
     """The real unified planner and guided writer over the dispatched pins, ``faces`` (canvas
     space) sampled on her clips."""
     from app.pipeline import phone_guided_text_placement as placement
@@ -658,14 +683,24 @@ def _montage(monkeypatch, harness, plan: dict, candidates: dict, owner, faces=()
     job, _snapshot, session, _bindings, _plain = harness()
     session.get = lambda *_a, **_k: SimpleNamespace(user_id=owner)
     regions = [ProtectedRegion(0.0, 60.0, NormalizedBox(*box), kind="face") for box in faces]
+    moment = SimpleNamespace(output_start_s=0.0, output_end_s=60.0, source_crop=None)
+
+    def sampler_for(*_a, observe_frames=None, **_k):
+        def sample(*_b):
+            if observe_frames is not None:
+                observe_frames("proxy.mp4", [(moment, 0.5)])
+            return regions, {}
+
+        return sample
+
+    monkeypatch.setattr(placement, "build_phone_face_sampler", sampler_for)
     monkeypatch.setattr(
-        placement, "build_phone_face_sampler", lambda *_a, **_k: lambda *_b: (regions, {})
+        background, "sample_background", lambda *_a, **_k: frames[0] if frames else None
     )
-    monkeypatch.setattr(background, "sample_background", lambda *_a, **_k: None)
     monkeypatch.setattr(styling, "select_fonts", lambda *_a, **_k: {})
     pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
     job.assembly_plan = {**job.assembly_plan, **pins}
-    title = candidates["creator_strategy"]["opening_title"]
+    title = title or candidates["creator_strategy"]["opening_title"]
     job.all_candidates["creator_strategy"] = {
         **job.all_candidates["creator_strategy"],
         "opening_title": title,
@@ -805,8 +840,11 @@ def song_harness(monkeypatch):
     return _song_harness.__wrapped__(monkeypatch)
 
 
-def _lipsync(monkeypatch, song_harness, plan: dict, candidates: dict, owner) -> object:
-    """The real lip-sync planner and guided writer over the dispatched pins."""
+def _lipsync(
+    monkeypatch, song_harness, plan: dict, candidates: dict, owner, sync="lipsync"
+) -> object:
+    """The real song planner (lip-sync, or ``sync="background"``: the unified planner on her
+    song) and guided writer over the dispatched pins."""
     from contextlib import contextmanager
     from unittest.mock import Mock
 
@@ -817,7 +855,7 @@ def _lipsync(monkeypatch, song_harness, plan: dict, candidates: dict, owner) -> 
 
     title = candidates["creator_strategy"]["opening_title"]
     job, _snapshot, _bindings = song_harness(
-        sync="lipsync",
+        sync=sync,
         rows=[confident("clip-a", 10), confident("clip-b", 28), confident("clip-c", 46)],
         strategy_extra={"opening_title": title},
     )
@@ -842,18 +880,23 @@ def _lipsync(monkeypatch, song_harness, plan: dict, candidates: dict, owner) -> 
     return job
 
 
-@pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
-def test_her_tapped_look_opens_the_lip_sync_video(monkeypatch, song_harness, title):
-    user_id, thread_id, item_id, item = _seed("lipsync")
-    chat = _run(_chat(monkeypatch, "lipsync", user_id, thread_id, item, title, pick_key=0))
+@pytest.mark.parametrize(
+    ("route", "title"),
+    [("lipsync", EN), ("lipsync", TR), ("song", EN)],
+    ids=["lipsync-en", "lipsync-tr", "background-song-en"],
+)
+def test_her_tapped_look_opens_the_song_video(monkeypatch, song_harness, route, title):
+    sync = ROUTES[route]["song_sync"]
+    user_id, thread_id, item_id, item = _seed(route)
+    chat = _run(_chat(monkeypatch, route, user_id, thread_id, item, title, pick_key=0))
     question = chat["asked"]
     assert question["kind"] == CONFLICT_INTRO_LOOK
     picked = [o for o in question["options"] if o["key"] != fit.PLAIN][0]["key"]
-    plan, candidates, owner = _dispatch("lipsync", item_id, thread_id, chat["strategy"])
+    plan, candidates, owner = _dispatch(route, item_id, thread_id, chat["strategy"])
     assert plan[pick.INTRO_SCENE_ASK_FIELD]["look"] == picked
 
-    job = _lipsync(monkeypatch, song_harness, plan, candidates, owner)
-    assert job.assembly_plan["guided_story_execution_plan"]["user_song"]["mode"] == "lipsync"
+    job = _lipsync(monkeypatch, song_harness, plan, candidates, owner, sync)
+    assert job.assembly_plan["guided_story_execution_plan"]["user_song"]["mode"] == sync
     rows, _layers = _montage_title(job)
     pair = scene_mod.FONT_PAIRS[picked]
     assert len(rows) >= 2, "the look was drawn, not today's single row"
@@ -880,7 +923,7 @@ def test_just_the_title_is_today_s_lip_sync_video(monkeypatch, song_harness):
 _LOOK_KEYS = ("font_family", "size_px", "x_frac", "y_frac", "alignment", "max_width_frac", "color")
 
 
-@pytest.mark.parametrize("route", ["narrated", "montage", "lipsync"])
+@pytest.mark.parametrize("route", ["narrated", "montage", "lipsync", "song"])
 def test_the_just_the_title_tile_is_the_title_the_render_draws(
     monkeypatch,
     harness,  # noqa: F811
@@ -903,8 +946,66 @@ def test_the_just_the_title_tile_is_the_title_the_render_draws(
         "narrated": lambda: _narrated(monkeypatch, plan, candidates, owner),
         "montage": lambda: _montage(monkeypatch, harness, plan, candidates, owner),
         "lipsync": lambda: _lipsync(monkeypatch, song_harness, plan, candidates, owner),
+        "song": lambda: _lipsync(monkeypatch, song_harness, plan, candidates, owner, "background"),
     }[route]()
     variant = job.assembly_plan["variants"][0]
     rows = variant.get("narrated_title_text_elements") or variant["text_elements"]
     [title] = [row for row in rows if row["id"] in ("narrated-title", "guided-title")]
     assert {key: tile.get(key) for key in _LOOK_KEYS} == {key: title.get(key) for key in _LOOK_KEYS}
+
+
+# -- R1, R3: her words as drawn, and the receipt of what is drawn ------------------------------
+
+# A light top half over a dark bottom (the 108 x 192 grey analysis grid).
+_LIGHT_TOP = bytes([235] * (108 * 96) + [30] * (108 * 96))
+
+
+def test_a_title_she_typed_with_two_spaces_still_gets_her_look(monkeypatch):
+    spaced = EN.replace(" design ", "  design ")
+    user_id, thread_id, item_id, item = _seed("narrated")
+    chat = _run(_chat(monkeypatch, "narrated", user_id, thread_id, item, spaced, pick_key=0))
+    assert chat["asked"]["kind"] == CONFLICT_INTRO_LOOK
+    plan, candidates, owner = _dispatch("narrated", item_id, thread_id, chat["strategy"])
+    rows, _layers = _narrated_title(_narrated(monkeypatch, plan, candidates, owner))
+    assert len(rows) >= 2 and " ".join(row["text"] for row in rows) == EN
+
+
+def test_a_title_longer_than_the_voiceover_title_draws_is_not_asked(monkeypatch):
+    user_id, thread_id, _item_id, item = _seed("narrated")
+    long_title = " ".join([EN] * 3)
+    assert len(long_title) > 80
+    chat = _run(_chat(monkeypatch, "narrated", user_id, thread_id, item, long_title, pick_key=0))
+    assert chat["asked"] is None or chat["asked"].get("kind") != CONFLICT_INTRO_LOOK
+
+
+def test_another_title_at_render_keeps_its_plain_look(monkeypatch, harness):  # noqa: F811
+    """Her look was picked for one title; the planner draws another of the same length: the look
+    is not drawn on words she never saw it on, and nothing claims it did not fit."""
+    user_id, thread_id, item_id, item = _seed("montage")
+    chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0))
+    plan, candidates, owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
+    # Without her confirmed words in the contract, whose repair would put them back.
+    plan = {key: value for key, value in plan.items() if key != CONTRACT_FIELD}
+    other = "my morning routine in six steps"
+    assert len(other.split()) == len(EN.split())
+    job = _montage(monkeypatch, harness, plan, candidates, owner, title=other)
+    rows, _layers = _montage_title(job)
+    assert [row["text"] for row in rows] == [other]
+    assert pick.INTRO_LOOK_FIT_FIELD not in job.assembly_plan["variants"][0]
+
+
+@pytest.mark.parametrize("route", ["narrated", "montage"])
+def test_the_legibility_receipt_is_her_look_s(monkeypatch, harness, route):  # noqa: F811
+    user_id, thread_id, item_id, item = _seed(route)
+    chat = _run(_chat(monkeypatch, route, user_id, thread_id, item, EN, pick_key=0))
+    plan, candidates, owner = _dispatch(route, item_id, thread_id, chat["strategy"])
+    if route == "narrated":
+        job = _narrated(monkeypatch, plan, candidates, owner, frames=[_LIGHT_TOP])
+        rows, _layers = _narrated_title(job)
+    else:
+        job = _montage(monkeypatch, harness, plan, candidates, owner, frames=[_LIGHT_TOP])
+        rows, _layers = _montage_title(job)
+    assert len(rows) >= 2
+    receipt = job.assembly_plan["variants"][0]["title_legibility"]
+    assert [line["id"] for line in receipt["lines"]] == [row["id"] for row in rows]
+    assert all(line["contrast"] is not None for line in receipt["lines"]), "measured on her frames"

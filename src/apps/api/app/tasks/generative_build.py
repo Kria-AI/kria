@@ -20640,12 +20640,18 @@ def _creator_look_hook(
         return None, receipt
     with _sync_session() as db:
         owner = getattr(db.get(Job, uuid.UUID(job_id)), "user_id", None)
-    answers: dict[str, list[dict] | None] = {}
+    # Per plain row: the look's rows and the legibility receipt they were drawn with.
+    answers: dict[str, tuple[list[dict] | None, Any]] = {}
 
     def hook(row: dict) -> list[dict] | None:
+        from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
+
         key = json.dumps(row, sort_keys=True, default=str)
         if key in answers:
-            return answers[key]
+            # Building the plain row again re-registered ITS receipt; the look is what is drawn.
+            rows, legible = answers[key]
+            register_title_legibility(legible)
+            return rows
         from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
         from app.kria.recipes import Canvas  # noqa: PLC0415
         from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
@@ -20683,7 +20689,8 @@ def _creator_look_hook(
         if fitted is not None:
             receipt.clear()
             receipt.update(fitted)
-        answers[key] = rows
+        legible = (current_phone_text_policy() or {}).get("_title_legibility_receipt")
+        answers[key] = (rows, legible if rows else None)
         return rows
 
     return hook, receipt

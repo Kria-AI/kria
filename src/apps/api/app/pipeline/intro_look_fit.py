@@ -50,6 +50,8 @@ ROUTE_FAMILIES: dict[str, str] = {
 }
 # No speaker is known before the render on these: the looks are fitted on no face.
 FACELESS = frozenset({"narrated", "montage"})
+# Past this a montage planner cuts the title it draws (the guided snapshot's ``title``).
+_MONTAGE_TITLE_MAX_CHARS = 100
 
 
 def look_seed(thread_id: object, user_id: object, title: str) -> str:
@@ -104,7 +106,15 @@ def look_target(
         if vote_orientation((media or {}).get("clip_assignments")) == "landscape":
             return None
     title = _route_title(route, strategy, brief)
-    if not title:
+    if not isinstance(title, str):
+        return None
+    from app.pipeline.phone_narrated_plan import _TITLE_MAX_CHARS  # noqa: PLC0415
+
+    # The words exactly as the route draws them, never cut: the writer reads her look's seed from
+    # them, so a look picked for words it would not draw would never be drawn.
+    title = " ".join(title.split())
+    limit = _TITLE_MAX_CHARS if route == "narrated" else _MONTAGE_TITLE_MAX_CHARS
+    if not title or len(title) > limit:
         return None
     return LookTarget(route, ROUTE_FAMILIES[route], title)
 
@@ -116,10 +126,9 @@ def _route_title(route: str, strategy: Mapping[str, Any], brief: Any) -> str | N
     if route == "narrated":
         from app.pipeline.phone_narrated_plan import narrated_title_entrance  # noqa: PLC0415
 
-        title = strategy.get("opening_title")
         if narrated_title_entrance(strategy, requirements) is not None:
             return None
-        return title if isinstance(title, str) else None
+        return strategy.get("opening_title")
     from app.kria.brief_route import fold_text  # noqa: PLC0415
     from app.pipeline.unified_montage import brief_view, montage_title  # noqa: PLC0415
 
