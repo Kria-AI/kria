@@ -415,9 +415,8 @@ final class NativeCaptionVisualUITests: XCTestCase {
     // KRI-167: with the capability open (on device), the clip's "Transition" button reconnects the
     // per-clip picker, and the Visuals tab keeps the Transitions category (the deliberate device
     // exception in NativeVisualPanel.availableCategories; every other category is device-hidden).
-    // The picker itself (clamping, wire-contract validation) is covered by NativeEditorInspectorTests;
-    // this proves the routing. NativeSelectedClipInspector sits in an unidentified Form whose scroll
-    // offset this harness can't drive deterministically, so the clip half stops at the sheet opening.
+    // The setter (clamping, wire-contract validation) is covered by NativeEditorInspectorTests;
+    // this proves the routing: Transition opens the Clip panel on its Transition tab.
     func testTransitionControlsAreReachableWhenCapabilityOpen() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes", "-ui-testing-editor-device"]
@@ -430,10 +429,17 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(transitionButton.isHittable)
         transitionButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Clip"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native-editor-inspector-done"].exists)
-        app.buttons["native-editor-inspector-done"].tap()
-        XCTAssertFalse(app.navigationBars["Clip"].exists)
+        let panel = app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native-editor-clip-tab-Transition"].isSelected, "the Transition button opens the Transition tab")
+        let crossfade = app.buttons["native-editor-clip-transition-crossfade"]
+        XCTAssertTrue(crossfade.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.sliders["native-editor-clip-transition-length"].exists, "a cut has no length")
+        crossfade.tap()
+        XCTAssertTrue(crossfade.isSelected)
+        XCTAssertTrue(app.sliders["native-editor-clip-transition-length"].waitForExistence(timeout: 5))
+        app.buttons["native-editor-clip-done"].tap()
+        XCTAssertFalse(panel.exists)
         // The rest of the editor stays usable once the sheet closes.
         XCTAssertTrue(app.buttons["native-editor-adjust"].waitForExistence(timeout: 5))
 

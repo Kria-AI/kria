@@ -9563,11 +9563,33 @@ enum EditorOpenIntent { case warm, open }
     func toggleClipAudio(clipID: String) {
         guard canEditClipAudio, canEditOriginalAudio, let target = clipSlotIndex(clipID) else { return }
         let turningOn = !isClipAudioOn(clipID: clipID)
+        let gain: Double? = turningOn && (document.clips[target].raw["source_audio_volume"]?.numberValue ?? 0) <= 0 ? 1 : nil
+        writeClipSound(target: target, turningOn: turningOn, gain: gain)
+    }
+
+    /// How loud the clip's own sound is: its gain while it is heard, 0 while it is off. Derived from the same state as
+    /// `isClipAudioOn`, so the Volume slider and the renderer cannot disagree.
+    func clipVolume(clipID: String) -> Double {
+        guard isClipAudioOn(clipID: clipID), let index = clipSlotIndex(clipID) else { return 0 }
+        return document.clips[index].raw["source_audio_volume"]?.numberValue ?? 1
+    }
+
+    /// The Clip panel's Volume slider: 0 is off. Raising a silent clip makes it heard exactly as `toggleClipAudio` does
+    /// (clears `muted`, and solos the clip when the whole video's sound is off); lowering to 0 only writes the gain.
+    func setClipVolume(clipID: String, volume: Double) {
+        guard canEditClipAudio, volume.isFinite, (0...2).contains(volume), let target = clipSlotIndex(clipID) else { return }
+        guard volume > 0, !isClipAudioOn(clipID: clipID) else {
+            transactDocument(section: .timeline) { $0.clips[target].raw["source_audio_volume"] = .number(volume) }
+            return
+        }
+        guard canEditOriginalAudio else { return }
+        writeClipSound(target: target, turningOn: true, gain: volume)
+    }
+
+    private func writeClipSound(target: Int, turningOn: Bool, gain: Double?) {
         let levelIsOff = originalAudioLevel <= 0
         transactDocument(sections: [.timeline, .mix]) { doc in
-            if turningOn, (doc.clips[target].raw["source_audio_volume"]?.numberValue ?? 0) <= 0 {
-                doc.clips[target].raw["source_audio_volume"] = .number(1)
-            }
+            if let gain { doc.clips[target].raw["source_audio_volume"] = .number(gain) }
             if turningOn && levelIsOff {
                 doc.mix["original_level"] = .number(1)
                 for index in doc.clips.indices where !doc.clips[index].removed {
@@ -13360,21 +13382,6 @@ extension NativeEditorSession {
                 value.clips[index].raw["split_offset_s"] = .number(b.splitOffsetS)
                 value.clips[other].raw["split_offset_s"] = .number(b.splitOffsetS + (a.durationS ?? 0) + gap)
             }
-        }
-    }
-}
-
-extension NativeEditorSession {
-    var selectedClipSourceVolume: Double {
-        guard let selection, let index = clipSlotIndex(selection.id) else { return 1 }
-        return document.clips[index].raw["source_audio_volume"]?.numberValue ?? 1
-    }
-
-    func setSelectedClipSourceVolume(_ volume: Double) {
-        guard canEditClipAudio, volume.isFinite, (0...2).contains(volume), let selection,
-              let index = clipSlotIndex(selection.id) else { return }
-        transactDocument(section: .timeline) { value in
-            value.clips[index].raw["source_audio_volume"] = .number(volume)
         }
     }
 }

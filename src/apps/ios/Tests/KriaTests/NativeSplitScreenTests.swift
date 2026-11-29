@@ -285,8 +285,7 @@ extension NativeSplitScreenTests {
         session.toggleClipAudio(clipID: id)
         XCTAssertTrue(session.isClipAudioOn(clipID: id))
         XCTAssertEqual(session.document.clips[0].raw["source_audio_volume"], .number(1))
-        session.select(.init(kind: .clip, id: id), seekToStart: false)
-        session.setSelectedClipSourceVolume(0.4)
+        session.setClipVolume(clipID: id, volume: 0.4)
         session.toggleClipAudio(clipID: id)
         session.toggleClipAudio(clipID: id)
         XCTAssertEqual(session.document.clips[0].raw["source_audio_volume"], .number(0.4))
@@ -1415,5 +1414,147 @@ extension NativeSplitScreenTests {
             XCTAssertFalse(session.canUndo)
             XCTAssertFalse(session.canRedo)
         }
+    }
+}
+
+/// KRI-1665: the Clip panel's Sound tab is one Volume slider (0 = off), replacing the on/off toggle and the "Source volume"
+/// slider. Failure modes, written before the setter:
+///  1. a muted clip raised from 0 must come back audible (clear `muted`), not stay silent under a non-zero gain;
+///  2. the whole video's original level is 0 (a song video): raising one clip raises the level and solos that clip (the
+///     toggle's behaviour, shared code), in one undo step;
+///  3. narration present and `source_audio_volume` missing/null: the clip reads 0 (off) and raising writes an explicit gain;
+///  4. a narrated clip lowered to 0 reads off without touching `muted` or the whole-video level;
+///  5. a drag is many setter calls inside one transaction and must be one undo step; undo then redo restores each end state;
+///  6. what the slider reads is what the renderer plays (compiled recipe volume), also after a save/reload round trip;
+///  7. a chat edit of the same clip arrives as a new document: the reading derives from the document alone;
+///  8. locked (`clips.audio` closed), or the level is 0 and `original_audio` is closed (the clip could not be heard), or a
+///     non-finite / out-of-range value: no write, not dirty; the same value again is not dirty either.
+extension NativeSplitScreenTests {
+    private static let audioCaps: [String: EditorCapability] = [
+        "timeline": .init(editable: true), "original_audio": .init(editable: true), "clips.audio": .init(editable: true)]
+
+    @MainActor
+    func testClipVolumeReadingAndWritesMatchWhatPlaysAcrossAudioStates() throws {
+        let fingerprint = AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)
+        let footage = ResolvedEditorSource(clipIndex: 0, mediaID: "footage", asset: MediaAsset(id: "footage", relativePath: "footage.mp4", fingerprint: fingerprint, duration: 4), url: URL(fileURLWithPath: "/footage.mp4"))
+        let narration = ResolvedEditorSource(clipIndex: -1, mediaID: "voice", asset: MediaAsset(id: "voice", relativePath: "voice.m4a", fingerprint: fingerprint, duration: 2), url: URL(fileURLWithPath: "/voice.m4a"))
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        for narrated in [false, true] {
+            for muted in [nil, false, true] as [Bool?] {
+                for initial in [nil, .null, .number(0), .number(0.4)] as [JSONValue?] {
+                    for target in [0.0, 0.4, 1.5] {
+                        var raw: [String: JSONValue] = [:]
+                        raw["muted"] = muted.map { .bool($0) }
+                        raw["source_audio_volume"] = initial
+                        let document = EditorDocument(clips: [.init(id: "source", clipIndex: 0, inS: 0, durationS: 2, raw: raw)],
+                            mix: ["original_level": .number(1)], capabilities: Self.audioCaps)
+                        let session = NativeEditorSession()
+                        session.replaceDocumentForTesting(document)
+                        session.configureClipAudioForTesting(variant: narrated ? ["resolved_archetype": .string("narrated")] : [:],
+                            pinnedNarrationPresent: nil, resolvedNarration: narrated ? narration : nil)
+                        let label = "narrated=\(narrated) muted=\(String(describing: muted)) initial=\(String(describing: initial)) target=\(target)"
+                        let before = session.isClipAudioOn(clipID: "source") ? (initial?.numberValue ?? 1) : 0
+                        XCTAssertEqual(session.clipVolume(clipID: "source"), before, label)
+
+                        session.setClipVolume(clipID: "source", volume: target)
+                        XCTAssertEqual(session.clipVolume(clipID: "source"), target, label)
+                        XCTAssertEqual(session.isClipAudioOn(clipID: "source"), target > 0, label)
+                        if target > 0, before == 0 { XCTAssertNotEqual(session.document.clips[0].raw["muted"], .bool(true), label) }
+                        if target == 0 { XCTAssertEqual(session.document.clips[0].raw["muted"], raw["muted"], "lowering to 0 leaves muted alone: \(label)") }
+                        XCTAssertEqual(session.originalAudioLevel, 1, label)
+
+                        // Save/reload round trip: the renderer plays exactly what the slider read.
+                        let reopened = EditorDocument(snapshot: session.document.encodeSnapshot())
+                        let recipe = try compiler.compile(document: reopened, clips: session.timelineClips, items: [], sources: [0: footage],
+                            audioSources: narrated ? ["narration": narration] : [:]).recipe
+                        XCTAssertEqual(recipe.tracks.first(where: { $0.kind == .video })?.clips.first?.volume, target, label)
+
+                        session.undo()
+                        XCTAssertEqual(session.document, document, "one undo restores the document: \(label)")
+                        XCTAssertEqual(session.clipVolume(clipID: "source"), before, label)
+                        session.redo()
+                        XCTAssertEqual(session.clipVolume(clipID: "source"), target, label)
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testRaisingOneClipWhileTheWholeVideoIsOffSolosItInOneUndoStep() {
+        let clips: [EditorTimelineSlot] = ["a", "b", "c"].enumerated().map { .init(id: $1, clipIndex: $0, inS: 0, durationS: 2) }
+        let document = EditorDocument(clips: clips, mix: ["original_level": .number(0)], capabilities: Self.audioCaps)
+        let session = NativeEditorSession()
+        session.replaceDocumentForTesting(document)
+        XCTAssertEqual(session.clipVolume(clipID: "b"), 0, "the whole video is off, so every clip reads off")
+
+        session.setClipVolume(clipID: "b", volume: 0.6)
+        XCTAssertEqual(session.originalAudioLevel, 1)
+        XCTAssertEqual(session.clipVolume(clipID: "b"), 0.6)
+        XCTAssertEqual(session.clipVolume(clipID: "a"), 0)
+        XCTAssertEqual(session.clipVolume(clipID: "c"), 0)
+        XCTAssertEqual(session.document.clips.map { $0.raw["muted"] }, [.bool(true), .bool(false), .bool(true)])
+
+        session.setClipVolume(clipID: "b", volume: 0)
+        XCTAssertEqual(session.clipVolume(clipID: "b"), 0)
+        XCTAssertEqual(session.originalAudioLevel, 1, "lowering to 0 does not switch the whole video off again")
+        XCTAssertEqual(session.clipVolume(clipID: "a"), 0, "the other clips stay muted")
+
+        session.undo()
+        session.undo()
+        XCTAssertEqual(session.document, document, "raising, then lowering, is two undo steps; each one a single step")
+    }
+
+    @MainActor
+    func testADragIsOneUndoStepAndAChatEditOfTheSameClipIsReadFromTheDocument() {
+        let document = EditorDocument(clips: [.init(id: "a", clipIndex: 0, inS: 0, durationS: 2, raw: ["muted": .bool(true), "source_audio_volume": .number(0)])],
+            mix: ["original_level": .number(1)], capabilities: Self.audioCaps)
+        let session = NativeEditorSession()
+        session.replaceDocumentForTesting(document)
+        session.beginTransaction()
+        for volume in [0.05, 0.4, 1.2, 0.9] { session.setClipVolume(clipID: "a", volume: volume) }
+        session.endTransaction()
+        XCTAssertEqual(session.clipVolume(clipID: "a"), 0.9)
+        XCTAssertEqual(session.undoDepthForTesting, 1, "the whole drag is one undo step")
+        session.undo()
+        XCTAssertEqual(session.document, document)
+
+        var chatEdited = document
+        chatEdited.clips[0].raw["muted"] = .bool(false)
+        chatEdited.clips[0].raw["source_audio_volume"] = .number(1.7)
+        session.replaceDocumentForTesting(chatEdited)
+        XCTAssertEqual(session.clipVolume(clipID: "a"), 1.7)
+    }
+
+    @MainActor
+    func testClipVolumeRefusesLockedAndInvalidWritesAndIgnoresRepeats() {
+        func session(_ document: EditorDocument) -> NativeEditorSession {
+            let value = NativeEditorSession()
+            value.replaceDocumentForTesting(document)
+            return value
+        }
+        let clip = EditorTimelineSlot(id: "a", clipIndex: 0, inS: 0, durationS: 2, raw: ["source_audio_volume": .number(0.5)])
+        let open = EditorDocument(clips: [clip], mix: ["original_level": .number(1)], capabilities: Self.audioCaps)
+
+        var locked = open
+        locked.capabilities["clips.audio"] = .init(editable: false)
+        let lockedSession = session(locked)
+        lockedSession.setClipVolume(clipID: "a", volume: 1)
+        XCTAssertEqual(lockedSession.document, locked)
+
+        var silentVideo = open
+        silentVideo.mix["original_level"] = .number(0)
+        silentVideo.capabilities["original_audio"] = .init(editable: false)
+        let silentSession = session(silentVideo)
+        silentSession.setClipVolume(clipID: "a", volume: 1)
+        XCTAssertEqual(silentSession.document, silentVideo, "a clip that could not be heard is not written as audible")
+        XCTAssertFalse(silentSession.hasUnsavedChanges)
+
+        let normal = session(open)
+        for invalid in [Double.nan, .infinity, -0.1, 2.1] { normal.setClipVolume(clipID: "a", volume: invalid) }
+        normal.setClipVolume(clipID: "a", volume: 0.5)
+        XCTAssertEqual(normal.document, open)
+        XCTAssertFalse(normal.hasUnsavedChanges)
+        XCTAssertFalse(normal.canUndo)
     }
 }

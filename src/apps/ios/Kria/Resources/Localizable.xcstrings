@@ -15266,6 +15266,24 @@
         }
       }
     },
+    "Duplicate" : {
+      "comment" : "Clip panel tile: add a copy of the clip after it",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duplizieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çoğalt"
+          }
+        }
+      }
+    },
     "Duplicate clip" : {
       "localizations" : {
         "de" : {
@@ -21854,6 +21872,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sol"
+          }
+        }
+      }
+    },
+    "Length" : {
+      "comment" : "Clip panel: how long the transition between two clips lasts",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Länge"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Uzunluk"
           }
         }
       }
@@ -32783,6 +32819,24 @@
         }
       }
     },
+    "Reset to 1×" : {
+      "comment" : "Clip panel: put the playback speed back to normal",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf 1× zurücksetzen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1×'e sıfırla"
+          }
+        }
+      }
+    },
     "Reset to Kria’s order" : {
       "localizations" : {
         "de" : {
@@ -37090,6 +37144,24 @@
         }
       }
     },
+    "Sound" : {
+      "comment" : "Tab title in the Clip panel: the clip's own sound",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ton"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ses"
+          }
+        }
+      }
+    },
     "Sound effect" : {
       "localizations" : {
         "de" : {
@@ -37600,6 +37672,24 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Böl"
+          }
+        }
+      }
+    },
+    "Split here" : {
+      "comment" : "Clip panel tile: cut the clip in two at the playhead",
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier teilen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Burada böl"
           }
         }
       }
