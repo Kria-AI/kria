@@ -40,6 +40,11 @@ Ways the weight-packed shards can go wrong, written before the packing (KRI-1544
     the environment while the already-imported app is on another database
     (tests/test_ci_times_recorder.py), or pytest's own exit code is lost when
     the proof passes.
+20. The time limit (KRI-1664): the runner widens pyproject.toml's 30 s again;
+    or a test listed in tests/slow_tests.json ran without the list's limit
+    (the plugin was dropped, the test was renamed and its line is stale), or
+    did not run at all, and the shard is green; or the list is unreadable and
+    read as empty; or a listed test of another shard is reported missing here.
 """
 
 import contextlib
@@ -254,7 +259,7 @@ class ApiTestShardTests(unittest.TestCase):
         self.assertEqual(env, {"PATH": "/bin", "NOVA_CI_TIMES_DIR": api_tests.TIMES})
         repo = SCRIPT.parents[2]
         conftest = (repo / "src/apps/api/tests/conftest.py").read_text()
-        self.assertIn('pytest_plugins = ("tests._ci_times",)\n', conftest)
+        self.assertIn('pytest_plugins = ("tests._ci_times", "tests._slow_tests")\n', conftest)
         workflow = (repo / ".github/workflows/ci.yml").read_text()
         upload = re.search(
             r"^      - name: Keep per-test times by phase\n(?:^ {8,}[^\n]*\n)+",
@@ -375,10 +380,7 @@ class ApiTestShardTests(unittest.TestCase):
         self.assertIn(f"--junitxml={api_tests.JUNIT}", command)
         workflow = (SCRIPT.parents[2] / ".github/workflows/ci.yml").read_text()
         self.assertIn(f"path: src/apps/api/{api_tests.JUNIT}\n", workflow)
-        self.assertEqual(
-            command[command.index("-n") : command.index("-n") + 3],
-            ["-n", "auto", "--timeout=60"],
-        )
+        self.assertEqual(command[command.index("-n") : command.index("-n") + 2], ["-n", "auto"])
 
     def test_without_the_switch_the_run_is_the_one_it_was(self):
         for value in (None, "0", "on"):
@@ -397,11 +399,9 @@ class ApiTestShardTests(unittest.TestCase):
             api_tests.worker_database_command(4)[1:], ["-m", "tests._worker_database", "4"]
         )
         command = api_tests.pytest_command(api_tests.shard_files(self.api_root, 0), 4)
-        self.assertEqual(
-            command[command.index("-n") : command.index("-n") + 3], ["-n", "4", "--timeout=60"]
-        )
+        self.assertEqual(command[command.index("-n") : command.index("-n") + 2], ["-n", "4"])
 
-    def run_main(self, environ, statuses, problems=()):
+    def run_main(self, environ, statuses, problems=(), slow=()):
         calls = []
         proof = problems if callable(problems) else (lambda *arguments: list(problems))
 
@@ -415,6 +415,7 @@ class ApiTestShardTests(unittest.TestCase):
             mock.patch.dict(api_tests.os.environ, environ, clear=True),
             mock.patch.object(api_tests, "check_skips", lambda api_root: 0),
             mock.patch.object(api_tests, "worker_database_problems", proof),
+            mock.patch.object(api_tests, "slow_test_problems", lambda *arguments: list(slow)),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
@@ -441,6 +442,82 @@ class ApiTestShardTests(unittest.TestCase):
         self.assertEqual([call[0][0] for call in calls], ["pytest"])
         self.assertNotIn(api_tests.WORKER_DB_COPIED_FROM, calls[0][1])
         self.assertEqual(calls[0][0][calls[0][0].index("-n") + 1], "auto")
+
+    # 20. the time limit
+
+    def test_the_runner_leaves_the_limit_to_pyproject_which_says_30_seconds(self):
+        command = api_tests.pytest_command(api_tests.shard_files(self.api_root, 0))
+        self.assertEqual([a for a in command if "timeout" in a], [])
+        pyproject = (REAL_API_ROOT / "pyproject.toml").read_text()
+        options = pyproject.split("[tool.pytest.ini_options]\n", 1)[1].split("\n[", 1)[0]
+        self.assertIn("\ntimeout = 30\n", "\n" + options)
+
+    def slow_list(self, tests, limit=60):
+        path = self.api_root / "slow_tests.json"
+        path.write_text(json.dumps({"limit_seconds": limit, "tests": tests}))
+        return path
+
+    def write_test_rows(self, rows):
+        directory = self.api_root / api_tests.TIMES
+        directory.mkdir(parents=True, exist_ok=True)
+        lines = [
+            json.dumps({"kind": "test", "nodeid": nodeid, "timeout": limit, "worker": "gw0"})
+            for nodeid, limit in rows
+        ]
+        (directory / "gw0.jsonl").write_text("\n".join(lines) + "\n")
+
+    def test_a_listed_test_that_ran_with_the_lists_limit_is_no_problem(self):
+        listed = self.slow_list({"tests/test_a.py::test_slow": 20.0})
+        self.write_test_rows([("tests/test_a.py::test_slow", 60.0), ("tests/test_a.py::test_quick", 30.0)])
+        selected = [Path("tests/test_a.py")]
+        self.assertEqual(api_tests.slow_test_problems(self.api_root, selected, listed), [])
+
+    def test_a_listed_test_that_left_no_record_or_ran_with_another_limit_is_named(self):
+        listed = self.slow_list(
+            {"tests/test_a.py::test_gone": 20.0, "tests/test_a.py::test_unmarked": 15.0}
+        )
+        self.write_test_rows([("tests/test_a.py::test_unmarked", 30.0)])
+        found = api_tests.slow_test_problems(self.api_root, [Path("tests/test_a.py")], listed)
+        self.assertEqual(len(found), 2)
+        self.assertIn("tests/test_a.py::test_gone", found[0])
+        self.assertIn("did not run", found[0])
+        self.assertIn("tests/test_a.py::test_unmarked", found[1])
+        self.assertIn("30", found[1])
+
+    def test_a_listed_test_of_another_shard_is_not_this_shards_problem(self):
+        listed = self.slow_list({"tests/test_elsewhere.py::test_slow": 20.0})
+        self.write_test_rows([("tests/test_a.py::test_quick", 30.0)])
+        self.assertEqual(
+            api_tests.slow_test_problems(self.api_root, [Path("tests/test_a.py")], listed), []
+        )
+
+    def test_an_unreadable_slow_list_is_a_problem_not_an_empty_list(self):
+        path = self.api_root / "slow_tests.json"
+        for text in ("", "not json", json.dumps({"tests": ["tests/test_a.py::test_slow"]})):
+            path.write_text(text)
+            found = api_tests.slow_test_problems(self.api_root, [Path("tests/test_a.py")], path)
+            self.assertEqual(len(found), 1, text)
+            self.assertIn("slow_tests.json", found[0])
+        found = api_tests.slow_test_problems(
+            self.api_root, [Path("tests/test_a.py")], self.api_root / "absent.json"
+        )
+        self.assertEqual(len(found), 1)
+
+    def test_a_slow_list_problem_fails_a_shard_whose_tests_passed_and_keeps_pytests_code(self):
+        status, _calls = self.run_main({}, [0], slow=["tests/test_a.py::test_gone did not run"])
+        self.assertEqual(status, 1)
+        status, _calls = self.run_main({}, [5], slow=["tests/test_a.py::test_gone did not run"])
+        self.assertEqual(status, 5)
+        status, _calls = self.run_main({}, [0])
+        self.assertEqual(status, 0)
+
+    def test_the_real_list_is_where_the_runner_and_the_suite_both_read_it(self):
+        self.assertEqual(api_tests.SLOW_TESTS, "tests/slow_tests.json")
+        doc = json.loads((REAL_API_ROOT / api_tests.SLOW_TESTS).read_text())
+        self.assertEqual(doc["limit_seconds"], 60)
+        self.assertTrue(doc["tests"])
+        conftest = (REAL_API_ROOT / "tests/conftest.py").read_text()
+        self.assertIn('"tests._slow_tests"', conftest)
 
     def test_the_workflow_and_conftest_carry_their_half_of_the_switch(self):
         repo = SCRIPT.parents[2]

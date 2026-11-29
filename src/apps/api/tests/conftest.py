@@ -25,7 +25,7 @@ if (
     )
 
 # Per-test timing rows for CI; does nothing unless NOVA_CI_TIMES_DIR is set.
-pytest_plugins = ("tests._ci_times",)
+pytest_plugins = ("tests._ci_times", "tests._slow_tests")
 
 os.environ.setdefault("STORAGE_BUCKET", "nova-test")
 os.environ.setdefault("STORAGE_PROVIDER", "gcs")
