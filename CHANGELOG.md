@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.47.0] - 2026-11-29
+
+### Changed
+- fix(ios): restore NativeSfxFormat.clock, main stopped compiling after #2581 and #2576 (KRI-1665) (#2589) <!-- release-pr: 2589 -->
+
 ## [0.91.46.0] - 2026-11-29
 
 ### Changed
