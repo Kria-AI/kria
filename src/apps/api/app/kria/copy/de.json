@@ -2289,6 +2289,17 @@
     "Soft serif": "Weiche Serif",
     "Which look should it have?": "Welchen Look soll er haben?",
     "Your video opens with your title.": "Dein Video beginnt mit deinem Titel.",
-    "Your intro look didn't fit this take, so I kept a plain title.": "Dein Intro-Look hat nicht zu dieser Aufnahme gepasst, deshalb habe ich einen schlichten Titel behalten."
+    "Your intro look didn't fit this take, so I kept a plain title.": "Dein Intro-Look hat nicht zu dieser Aufnahme gepasst, deshalb habe ich einen schlichten Titel behalten.",
+    "I can't fit the requested photo timing over the video.": "Ich kann die Fotos nicht für die gewünschte Dauer über dem Video einblenden.",
+    "I can't move these photos over the videos in this editor. Your edit is unchanged.": "Ich kann diese Fotos in diesem Editor nicht über die Videos legen. Dein Schnitt bleibt unverändert.",
+    "I can't put the photos over the video in this edit.": "Ich kann die Fotos in diesem Schnitt nicht über das Video legen.",
+    "I prepared the photos as overlays on the existing videos.": "Ich habe die Fotos als Overlays auf den vorhandenen Videos vorbereitet.",
+    "Some selected photos are not ready.": "Einige der ausgewählten Fotos sind noch nicht bereit.",
+    "The edit doesn't place every selected photo in the requested layer.": "Nicht alle ausgewählten Fotos liegen im Schnitt auf der gewünschten Ebene.",
+    "The photos will play as separate clips.": "Die Fotos werden als separate Clips gezeigt.",
+    "The photos will play on top of the videos, not as separate clips.": "Die Fotos werden über den Videos eingeblendet, nicht als separate Clips.",
+    "There are no selected photos to place.": "Es sind keine Fotos zum Platzieren ausgewählt.",
+    "There are no separate photo clips left to move onto the videos.": "Es gibt keine separaten Foto-Clips mehr, die ich über die Videos legen kann.",
+    "There isn't enough video to show all the photos on top.": "Es gibt nicht genug Videomaterial, um alle Fotos darüber einzublenden."
   }
 }
