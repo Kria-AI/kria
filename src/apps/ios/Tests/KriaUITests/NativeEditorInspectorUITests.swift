@@ -2732,9 +2732,9 @@ final class NativeEditorInspectorUITests: XCTestCase {
 
         app.buttons["native-editor-sfx-add-sound"].tap()
         XCTAssertTrue(app.buttons["native-editor-sfx-library-back"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add at'")).firstMatch.exists, "no playhead readout")
         attachShot("sfx-2-library", app)
         let search = app.textFields["native-editor-sfx-search"]
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add at'")).firstMatch.exists, "no playhead readout")
         search.tap()
         search.typeText("zzzz\n")
         XCTAssertTrue(app.buttons["native-editor-sfx-clear-search"].waitForExistence(timeout: 3))
@@ -2752,9 +2752,9 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: -80, dy: 0)))
         XCTAssertTrue(app.buttons["native-editor-sfx-trim-reset"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'kept'")).firstMatch.exists, "no kept-length readout")
         attachShot("sfx-4-trim", app)
         app.buttons["native-editor-sfx-trim-reset"].tap()
-        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'kept'")).firstMatch.exists, "no kept-length readout")
         app.buttons["native-editor-sfx-trim-back"].tap()
 
         app.buttons["native-editor-remove-sfx"].tap()
