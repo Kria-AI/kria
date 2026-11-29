@@ -43,8 +43,19 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(NSDictionary(dictionary: after.mix), NSDictionary(dictionary: before.mix), file: file, line: line)
     }
 
+    /// Opens the selected clip's Clip panel from the context strip, on "Edit" or the named tab ("Speed", "Transition", "Sound").
+    private func openClipPanel(_ tab: String? = nil, in app: XCUIApplication) {
+        app.buttons["native-editor-adjust"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch.waitForExistence(timeout: 5))
+        if let tab { app.buttons["native-editor-clip-tab-\(tab)"].tap() }
+    }
+
+    private func closeClipPanel(in app: XCUIApplication) {
+        app.buttons["native-editor-clip-done"].tap()
+    }
+
     private func revealSplitControl(_ control: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<10 where !control.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        for _ in 0..<10 where !control.isHittable { app.scrollViews["native-editor-clip-scroll"].swipeUp() }
         XCTAssertTrue(control.waitForExistence(timeout: 5))
         XCTAssertTrue(control.isHittable)
         XCTAssertTrue(control.isEnabled)
@@ -75,7 +86,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         source.tap()
     }
 
-    /// Replace footage in the Adjust sheet of the selected split member, choosing footage already in the edit.
+    /// Replace footage in the Clip panel of the selected split member, choosing footage already in the edit.
     private func replaceFootage(withSource label: String, in app: XCUIApplication) {
         let replace = app.buttons["native-editor-split-replace"]
         revealSplitControl(replace, in: app)
@@ -451,11 +462,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: clip.frame.width / 2, dy: 0)),
             withVelocity: 20, thenHoldForDuration: 0.3)
         XCTAssertTrue(clip.isSelected, "Seeking with the playhead must retain the clip selected for cutting")
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let cut = app.buttons["native-editor-split-cut"]
         revealSplitControl(cut, in: app)
         cut.tap()
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let divided = try splitSnapshot(app)
         XCTAssertEqual(divided.rows.count, 4)
         let pieces = divided.rows.filter { $0["split_panel_index"] as? Int == 0 }
@@ -481,11 +492,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(NSArray(array: enlarged.rows), NSArray(array: divided.rows), "Zoom must not edit either cut piece or its peer")
         XCTAssertEqual(NSArray(array: enlarged.sections), NSArray(array: divided.sections))
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let duplicate = app.buttons["native-editor-split-duplicate"]
         revealSplitControl(duplicate, in: app)
         duplicate.tap()
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let duplicated = try splitSnapshot(app)
         XCTAssertEqual(duplicated.rows.count, 5)
         let copies = duplicated.rows.filter { $0["split_panel_index"] as? Int == 0 }
@@ -515,11 +526,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let (app, original) = try launchTwoPanelAcceptance()
         let editedID = try XCTUnwrap(original.rows[1]["slot_id"] as? String)
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel("Speed", in: app)
         let speed = app.sliders["native-editor-playback-rate"]
         revealSplitControl(speed, in: app)
         dragSplitSlider(speed, toNormalizedPosition: 1, in: app)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let retimed = try splitSnapshot(app)
         let fast = try retimed.row(editedID)
         let rate = try XCTUnwrap(fast["playback_rate"] as? Double)
@@ -527,7 +538,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(fast["duration_s"] as? Double), 4 / rate, accuracy: 0.001)
         try assertSplitPeers(original, unchangedIn: retimed, excluding: [editedID])
 
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let crop = app.buttons["native-editor-footage-crop"]
         revealSplitControl(crop, in: app)
         crop.tap()
@@ -545,8 +556,8 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertTrue(cropImage.exists)
         XCTAssertTrue(cropEditor.frame.contains(cropImage.frame))
         cropImage.pinch(withScale: 2, velocity: 1)
-        app.buttons["native-editor-crop-done"].tap()
         app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let cropped = try splitSnapshot(app)
         let croppedRow = try cropped.row(editedID)
         let rectangle = try XCTUnwrap(croppedRow["source_crop"] as? [String: Double])
@@ -558,11 +569,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(croppedRow["duration_s"] as? Double, fast["duration_s"] as? Double)
         try assertSplitPeers(original, unchangedIn: cropped, excluding: [editedID])
 
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel("Sound", in: app)
         let volume = app.sliders["native-editor-clip-source-volume"]
         revealSplitControl(volume, in: app)
         dragSplitSlider(volume, toNormalizedPosition: 0.2, in: app)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let quieter = try splitSnapshot(app)
         let quietRow = try quieter.row(editedID)
         let gain = try XCTUnwrap(quietRow["source_audio_volume"] as? Double)
@@ -589,7 +600,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         // the home indicator. Keep the complete track inside the inspector first.
         let safeBottom = app.frame.maxY - 60
         for _ in 0..<6 where slider.frame.maxY > safeBottom {
-            let form = app.collectionViews.firstMatch
+            let form = app.scrollViews["native-editor-clip-scroll"]
             let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.65))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)))
         }
@@ -658,13 +669,13 @@ final class NativeEditorInspectorUITests: XCTestCase {
         fillEmptyPanel("Bottom", withFootage: "Clip 1", in: app)
         app.buttons["native-editor-split-done"].tap()
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         replaceFootage(withSource: "Clip 2", in: app)
-        let photoSpeed = app.staticTexts["Photos do not have playback speed."]
-        for _ in 0..<5 where !photoSpeed.isHittable { app.swipeUp() }
-        XCTAssertTrue(photoSpeed.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["native-editor-footage-crop"].exists)
-        app.buttons["native-editor-inspector-done"].tap()
+        app.buttons["native-editor-clip-tab-Speed"].tap()
+        let photoSpeed = app.staticTexts["Photos do not have playback speed."]
+        XCTAssertTrue(photoSpeed.waitForExistence(timeout: 10))
+        closeClipPanel(in: app)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Video top panel and unused photo replacement below"
         attachment.lifetime = .keepAlways
@@ -678,34 +689,33 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20))
         clip.tap()
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let duplicate = app.buttons["native-editor-split-duplicate"]
-        for _ in 0..<5 where !duplicate.isHittable { app.swipeUp() }
+        revealSplitControl(duplicate, in: app)
         XCTAssertTrue(duplicate.isHittable)
         XCTAssertTrue(app.buttons["native-editor-split-cut"].exists)
         XCTAssertTrue(app.buttons["native-editor-split-replace"].exists)
-        XCTAssertFalse(app.buttons["native-editor-split-create-2"].exists, "Split lives only in the tool rail, never in Adjust")
+        XCTAssertFalse(app.buttons["native-editor-split-create-2"].exists, "Split lives only in the tool rail, never in the Clip panel")
         XCTAssertFalse(app.buttons["native-editor-split-create-3"].exists)
         duplicate.tap()
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let timeline = app.descendants(matching: .any)["native-editor-timeline-content"].firstMatch
         XCTAssertTrue((timeline.value as? String)?.contains("of 0:10.0") == true)
     }
 
-    func testSplitToolCreatesFillsAndLaysOutThreePanels() {
+    func testSplitToolCreatesFillsAndLaysOutThreePanels() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-split-screen"]
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-split-screen", "-ui-testing-editor-document-snapshot"]
         app.launch()
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20))
         clip.tap()
         // Adjust carries no split creation or layout controls; the tool rail is the one way in.
-        app.buttons["native-editor-adjust"].tap()
-        XCTAssertTrue(app.buttons["native-editor-inspector-done"].waitForExistence(timeout: 5))
+        openClipPanel(in: app)
         XCTAssertFalse(app.buttons["native-editor-split-create-2"].exists)
         XCTAssertFalse(app.segmentedControls["native-editor-split-count"].exists)
         XCTAssertFalse(app.sliders["native-editor-split-gutter"].exists)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         createSplit(panels: 2, in: app)
         fillEmptyPanel("Bottom", withFootage: "Clip 1", in: app)
         let count = app.segmentedControls["native-editor-split-count"]
@@ -725,16 +735,13 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["native-editor-split-remove"].exists)
         app.buttons["native-editor-split-done"].tap()
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let crop = app.buttons["native-editor-footage-crop"]
-        for _ in 0..<5 where !crop.isHittable { app.swipeUp() }
-        XCTAssertTrue(crop.isHittable)
+        revealSplitControl(crop, in: app)
         replaceFootage(withSource: "Clip 2", in: app)
-        let source = app.descendants(matching: .any)["native-editor-split-source"].firstMatch
-        let replaced = NSPredicate { _, _ in source.label == "Footage, Clip 2" }
-        expectation(for: replaced, evaluatedWith: source)
-        waitForExpectations(timeout: 5)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
+        let panelRows = try splitSnapshot(app).rows.filter { $0["split_panel_index"] as? Int == 1 }
+        XCTAssertEqual(panelRows.compactMap { $0["clip_index"] as? Int }, [1], "the bottom panel now plays Clip 2")
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Three independently editable split-screen panels"
         attachment.lifetime = .keepAlways
@@ -2134,6 +2141,38 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(audio.value as? String, "Off", "tapping Audio mutes this clip")
         audio.tap()
         XCTAssertEqual(audio.value as? String, "On", "and tapping again brings it back")
+    }
+
+    /// The Clip panel's Volume slider (0 = off) on a video whose camera sound is off for the whole video: raising one clip
+    /// hears that clip, raises the whole video's level, and one Undo puts both back.
+    func testClipPanelVolumeHearsTheClipAndRaisesTheWholeVideoInOneUndoStep() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes", "-ui-testing-editor-user-song-lipsync"]
+        app.launch()
+        let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+        XCTAssertTrue(clip.waitForExistence(timeout: 8))
+        clip.tap()
+        let audio = app.buttons["native-editor-clip-audio"]
+        XCTAssertTrue(audio.waitForExistence(timeout: 4))
+        XCTAssertEqual(audio.value as? String, "Off", "the song plays alone until the creator turns a clip up")
+
+        openClipPanel("Sound", in: app)
+        let volume = app.sliders["native-editor-clip-source-volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 4))
+        XCTAssertEqual(volume.value as? String, "0 percent")
+        volume.adjust(toNormalizedSliderPosition: 0.5)
+        let raised = Int((volume.value as? String)?.components(separatedBy: " ").first ?? "") ?? 0
+        XCTAssertGreaterThan(raised, 0, "the slider moved off 0")
+        closeClipPanel(in: app)
+        XCTAssertEqual(audio.value as? String, "On")
+        app.buttons["native-editor-tool-sounds"].tap()
+        XCTAssertEqual(app.sliders["native-editor-original-audio-volume"].value as? String, "100%", "the whole video's camera sound came up with the clip")
+        app.buttons["native-editor-sounds-done"].tap()
+
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertEqual(audio.value as? String, "Off", "one Undo takes the clip and the whole video's level back together")
+        app.buttons["native-editor-tool-sounds"].tap()
+        XCTAssertEqual(app.sliders["native-editor-original-audio-volume"].value as? String, "0%")
     }
 
     func testSongReferenceBarKeepsTimelineAndToolsOnScreen() {

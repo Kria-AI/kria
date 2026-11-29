@@ -60,7 +60,7 @@ final class SpeakerFrameDirectManipulationUITests: XCTestCase {
         XCTAssertTrue(clip.isSelected)
         full.buttons["native-editor-adjust"].tap()
         let position = full.buttons["native-editor-clip-speaker-position"]
-        for _ in 0..<6 where !position.isHittable { full.swipeUp() }
+        for _ in 0..<6 where !position.isHittable { full.scrollViews["native-editor-clip-scroll"].swipeUp() }
         XCTAssertTrue(position.isHittable)
         position.tap()
         let reset = full.buttons["native-editor-speaker-use-default"]
