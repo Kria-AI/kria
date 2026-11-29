@@ -7,8 +7,6 @@ enum NativeTextPanelTab: String, CaseIterable { case edit = "Edit text", style =
 /// What a host changes about the real Text panel. The defaults ARE the video editor's panel, so the
 /// native path passes nothing. Slide posts hide the timeline-only controls and keep their own test ids.
 struct NativeTextPanelConfiguration {
-    /// Start/End fields under the text box (video timeline only).
-    var hidesTiming = false
     /// The Animation tab (video text animations only).
     var hidesAnimation = false
     var doneIdentifier = "native-editor-text-inspector-done"
@@ -147,19 +145,6 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                         .frame(height: compactTyping ? TextEditBar.fieldHeight(lines: boxLines) : nil)
                         .padding(compactTyping ? 0 : 8)
                         .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 10))
-                        if configuration.hidesTiming {
-                            EmptyView()
-                        } else if usesAccessibilityLayout {
-                            VStack(spacing: 8) {
-                                timingField(String(localized: "Start", comment: "Text timing field: when the text appears"), isStart: true)
-                                timingField(String(localized: "End", comment: "Text timing field: when the text disappears"), isStart: false)
-                            }
-                        } else {
-                            HStack {
-                                timingField(String(localized: "Start", comment: "Text timing field: when the text appears"), isStart: true)
-                                timingField(String(localized: "End", comment: "Text timing field: when the text disappears"), isStart: false)
-                            }
-                        }
                     case .style: styleControls
                     case .animation: animationControls
                     }
@@ -218,26 +203,6 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
         // The video editor's box wraps and grows instead of scrolling sideways (KRI-508).
         value.wrapsLines = configuration.onTypingChange != nil
         return value
-    }
-
-    private func timingField(_ title: String, isStart: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(String(localized: "\(title) (seconds)")).font(KriaFont.body(12))
-            TextField(title, value: Binding(
-                get: {
-                    guard let item else { return 0 }
-                    return session.timelineProjection.projectBaseTime(isStart ? item.startS : item.endS)
-                },
-                set: { value in
-                    let base = session.timelineProjection.unprojectOutputTime(value)
-                    session.updateTextTiming(id: id, startS: isStart ? base : nil, endS: isStart ? nil : base)
-                }
-            ), format: .number.precision(.fractionLength(0...2)))
-            .keyboardType(.decimalPad)
-            .padding(10)
-            .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityIdentifier("native-editor-text-time-" + (isStart ? "start" : "end"))
-        }
     }
 
     private var styleControls: some View {
@@ -552,7 +517,7 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
     private var animationControls: some View {
         NativeAnimationPhasePicker(
             session: session, clock: previewClock, phases: phases, identifierPrefix: "native-editor-text-animation",
-            speedNote: String(localized: "Changes motion speed. Text timing stays the same."), usesAccessibilityLayout: usesAccessibilityLayout,
+            usesAccessibilityLayout: usesAccessibilityLayout,
             onEffect: { session.setTextPhase(id: id, phase: $0, effect: $1) },
             onSpeed: { session.setTextAnimationSpeed(id: id, speed: $0) }
         )

@@ -2295,12 +2295,12 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-text-panel"].exists)
         text.tap()
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-text-panel"].waitForExistence(timeout: 3))
-        // KRI-508: the second tap opens Edit text with the keyboard up; Start/End sit under the box.
+        // KRI-508: the second tap opens Edit text with the keyboard up. Timing is edited on the timeline, not here.
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-text-content"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["native-editor-text-timing"].exists, "there is no Timing button")
-        XCTAssertTrue(app.textFields["native-editor-text-time-start"].exists)
-        XCTAssertTrue(app.textFields["native-editor-text-time-end"].exists)
+        XCTAssertFalse(app.textFields["native-editor-text-time-start"].exists, "the timeline owns Start")
+        XCTAssertFalse(app.textFields["native-editor-text-time-end"].exists, "the timeline owns End")
         XCTAssertTrue(app.buttons["native-editor-text-inspector-done"].exists)
     }
 
