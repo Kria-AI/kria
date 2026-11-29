@@ -647,6 +647,8 @@ class Look:
     zone: str
     ink: str
     entrance: str
+    # The `pick_candidates` entry this look was compiled from, with the entrance it is drawn with.
+    candidate: dict[str, Any] = field(default_factory=dict)
 
 
 def _non_pen_entrance(menu: scene_mod.IntroMenu, pair: str, seed: str) -> str:
@@ -734,6 +736,7 @@ def fit_looks(
                     zone,
                     ink,
                     entrance,
+                    {**candidate, "entrance": entrance},
                 )
                 refusal = accept(look) if accept else None
                 if refusal:
