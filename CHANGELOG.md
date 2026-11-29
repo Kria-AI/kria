@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.42.0] - 2026-11-29
+
+### Changed
+- Fix Gemini 3.5 Flash-Lite pricing and metering provenance (KRI-1661) (#2561) <!-- release-pr: 2561 -->
+
 ## [0.91.41.0] - 2026-11-29
 
 ### Changed
