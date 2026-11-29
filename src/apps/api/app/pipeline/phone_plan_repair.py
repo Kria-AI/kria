@@ -138,7 +138,7 @@ def _repair_unqualified_fonts(plan, exc: PhoneFontUnqualified) -> tuple[Any, lis
     if refaced:
         notes.append(
             say(
-                en="Changed a text font to {font} so it renders on your iPhone",
+                en="Changed a text font to {font} so it shows on your iPhone",
                 tr="Bir yazının yazı tipini iPhone'unda görünsün diye {font} yaptım",
                 font=default_family,
             )

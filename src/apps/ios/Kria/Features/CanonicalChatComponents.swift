@@ -914,7 +914,7 @@ struct RenderingStage: View {
                 RenderStep(
                     icon: nil,
                     isActive: true,
-                    title: isPreparing ? String(localized: "Preparing your footage and edit") : String(localized: "Rendering final video"),
+                    title: isPreparing ? String(localized: "Preparing your footage and edit") : String(localized: "Finishing your video"),
                     detail: preparationDetail
                 )
             }

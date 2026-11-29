@@ -1293,7 +1293,7 @@ async def test_an_unreadable_brief_update_is_not_called_a_context_limit(
         monkeypatch, BriefUpdate(operation="remove", target_requirement_id="r9", expected_version=2)
     )
 
-    assert str(result.plan.response).startswith("I couldn't reliably read every requested change.")
+    assert str(result.plan.response).startswith("I couldn't make out every change you asked for.")
     assert "exceeds the context" not in str(result.plan.response)
     assert result.brief_coverage["reason"] == "request_extraction_failed"
     assert result.brief_coverage["cause"]["error"] == "target requirement is missing or superseded"
@@ -1331,7 +1331,7 @@ async def test_bound_rendered_extraction_failure_recovers_without_creation_or_ed
         user_message="Add a new title “Lisbon”. Animate it",
     )
     assert result.plan.mode == "respond" and result.plan.turn_value == "question"
-    assert "couldn't reliably read" in result.plan.response
+    assert "couldn't make out every change" in result.plan.response
     assert result.plan.intents == []
     assert result.brief_updates == () and result.brief_expected_version == prior.version
     assert runs == []

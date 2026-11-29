@@ -1074,7 +1074,7 @@ async def test_mute_a_second_tap_on_the_applied_card_changes_nothing(world, monk
     applied = h.counts(seeded)
     second, publish = await h.tap(seeded, "mute_clip")
     assert not publish and second.status == "completed"
-    assert "same message as the draft waiting" in last_reply(seeded.thread_id)
+    assert "its draft is waiting for you" in last_reply(seeded.thread_id)
     assert h.counts(seeded) == applied
     async with h.AsyncSessionLocal() as db:
         await undo_draft(

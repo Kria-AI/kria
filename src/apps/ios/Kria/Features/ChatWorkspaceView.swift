@@ -1338,7 +1338,7 @@ private struct CreationWorkspaceView: View {
             defer { isStoppingRender = false }
             func hideStop() {
                 stopUnavailableJobID = feed.jobID
-                stopMessage = String(localized: "This render can’t be stopped any more.")
+                stopMessage = String(localized: "This video can’t be stopped any more.")
             }
             do {
                 _ = try await stopRenderRequest(turnID: turnID)
@@ -1357,11 +1357,11 @@ private struct CreationWorkspaceView: View {
                     } catch let retry as APIError where retry.isConflict {
                         hideStop()
                     } catch {
-                        failure = ChatFailure(String(localized: "Kria couldn’t stop the render."), error: error)
+                        failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
                     }
                 }
             } catch {
-                failure = ChatFailure(String(localized: "Kria couldn’t stop the render."), error: error)
+                failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
             }
         }
     }
@@ -3223,7 +3223,7 @@ private struct CreationWorkspaceView: View {
                 await refreshNow()
                 guard sendReceipt != nil else { return }
                 failure = ChatFailure(
-                    String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely."),
+                    String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."),
                     cause: RequestFailureCause(error)
                 )
             }
@@ -3332,7 +3332,7 @@ private struct CreationWorkspaceView: View {
             }
             await refreshNow()
             guard sendReceipt != nil else { return }
-            failure = ChatFailure(String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely."), error: error)
+            failure = ChatFailure(String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."), error: error)
             return
         }
         // A poll may already have acknowledged this identity while POST was returning.
@@ -3916,7 +3916,7 @@ private struct CreationWorkspaceView: View {
     private func applyApproval(_ fetched: ApprovalSnapshot) {
         approval = fetched.status == "pending" && fetched.expiresAt > .now ? fetched : nil
         approvalNotice = fetched.status == "expired" || fetched.expiresAt <= .now
-            ? String(localized: "This approval expired. Send a message to request an updated direction.") : nil
+            ? String(localized: "This plan timed out. Send a message and Kria will prepare a new one.") : nil
     }
 
     private func synchronizeApproval() async throws {
@@ -3964,7 +3964,7 @@ private struct CreationWorkspaceView: View {
         // Silent no-op only for a double tap (`isActing`); every other refusal
         // tells the creator why, so "Create this video" never appears dead.
         if approval.expiresAt <= .now {
-            failure = ChatFailure(String(localized: "This approval expired. Ask for the edit again."))
+            failure = ChatFailure(String(localized: "This plan timed out. Ask for the edit again."))
             return
         }
         if pendingUploadCount > 0 {
@@ -4542,7 +4542,7 @@ func clearChatRefreshRecoveryMessage(_ failure: inout ChatFailure?) {
         String(localized: "Saved, but the conversation couldn’t refresh."),
         String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
         String(localized: "Kria couldn’t confirm that message."),
-        String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely.")
+        String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice.")
     ]
     if recoveryPrefixes.contains(where: current.hasPrefix) {
         failure = nil

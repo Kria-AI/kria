@@ -79,13 +79,9 @@ def _summary(plan: KriaTurnPlan) -> str:
 
 def test_review_summary_fallback_english_unchanged_and_turkish() -> None:
     action = ReviewDecision(kind="review_decision", decision="approve", summary="")
-    assert (
-        planner.adapt_creator_action(action).response == "The current cut is ready for your review."
-    )
+    assert planner.adapt_creator_action(action).response == "Your current video is ready to watch."
     with reply_language_for("tr"):
-        assert (
-            planner.adapt_creator_action(action).response == "Şu anki kesim incelemen için hazır."
-        )
+        assert planner.adapt_creator_action(action).response == "Şu anki videon izlemen için hazır."
         # A model-written summary is never replaced.
         written = ReviewDecision(kind="review_decision", decision="approve", summary="Hazır!")
         assert planner.adapt_creator_action(written).response == "Hazır!"
@@ -94,12 +90,12 @@ def test_review_summary_fallback_english_unchanged_and_turkish() -> None:
 def test_strategy_summary_fallback_english_unchanged_and_turkish() -> None:
     assert (
         _summary(planner.adapt_creator_action(_strategy_action()))
-        == "I shaped a focused draft around the strongest available footage."
+        == "I made a draft from your strongest clips."
     )
     with reply_language_for("tr"):
         assert (
             _summary(planner.adapt_creator_action(_strategy_action()))
-            == "Elindeki en güçlü çekimlerle odaklı bir taslak hazırladım."
+            == "En güçlü kliplerinden bir taslak hazırladım."
         )
 
 
@@ -156,8 +152,9 @@ def test_clip_intent_pending_reply_asks_for_devam() -> None:
 
 def test_clip_intent_failure_and_question_fallbacks() -> None:
     failed = planner._clip_intent_resolution_plan(question=None, status="provider_unavailable")
-    assert failed.response == (
-        "I couldn't reliably match that request to your clips. Please try again shortly."
+    assert (
+        failed.response
+        == "I couldn't match that request to your clips just now. Try again in a moment."
     )
     asked = planner._clip_intent_resolution_plan(question=None, status="needs_creator")
     assert asked.response == "Which clips should I use for that part?"
@@ -166,9 +163,7 @@ def test_clip_intent_failure_and_question_fallbacks() -> None:
         asked = planner._clip_intent_resolution_plan(question=None, status="needs_creator")
         # A resolver-written question is kept as is.
         given = planner._clip_intent_resolution_plan(question="Hangi klip?", status="needs_creator")
-    assert failed.response == (
-        "Bu isteği kliplerinle güvenilir şekilde eşleştiremedim. Birazdan tekrar dene."
-    )
+    assert failed.response == "Bu isteği şu an kliplerinle eşleştiremedim. Birazdan tekrar dene."
     assert asked.response == "Bu bölüm için hangi klipleri kullanayım?"
     assert given.response == "Hangi klip?"
 
@@ -240,7 +235,7 @@ def test_too_many_editor_ops_reply() -> None:
 
 
 def test_phone_staged_reply_english_and_turkish() -> None:
-    canned = "I prepared this edit for the editor to validate and stage."
+    canned = "I prepared this edit. The editor will check it and apply it."
     assert planner._phone_editor_reply(canned) == (
         "Updated your edit — it's in the editor now. Save when you're happy with it."
     )
@@ -318,8 +313,8 @@ async def test_unsupported_refusal_carries_the_redo_offer_in_the_chat_language(
     plan = await _revision(monkeypatch, _copilot_reply("unsupported", "No can do."))
     assert plan.response == "No can do." + planner._REDO_OFFER
     assert planner._REDO_OFFER == (
-        ' If you want a fresh version built from your whole request, reply "redo" and I\'ll '
-        "render it again."
+        " If you'd like me to start over from your whole request, reply \"redo\" and I'll make "
+        "a new video."
     )
     with reply_language_for("tr"):
         plan = await _revision(monkeypatch, _copilot_reply("unsupported", "Bunu yapamam."))
@@ -372,8 +367,8 @@ async def test_speech_cut_needs_save_reply(monkeypatch: pytest.MonkeyPatch) -> N
     [
         (
             "render_in_flight",
-            "Your edit is still rendering — give it a moment, then ask again.",
-            "Düzenlemen hâlâ hazırlanıyor",
+            "Your video is still being made. Give it a moment, then ask again.",
+            "Videon hâlâ hazırlanıyor",
         ),
         (
             "editor_state_stale",
@@ -423,23 +418,23 @@ def test_localized_editor_state_reply() -> None:
     [
         (
             "request_extraction_failed",
-            "I couldn't reliably read every requested change.",
-            "İstediğin her değişikliği güvenilir şekilde okuyamadım.",
+            "I couldn't make out every change you asked for.",
+            "İstediğin değişikliklerin hepsini anlayamadım.",
         ),
         (
             "planning_batches_disagree",
-            "The separate parts of your brief produced conflicting plans.",
-            "İsteğinin ayrı bölümleri birbiriyle çelişen planlar çıkardı.",
+            "Different parts of your request led to plans that don't fit together.",
+            "İsteğinin farklı bölümleri birbiriyle uyuşmayan planlar çıkardı.",
         ),
         (
             "clip_planner_context_limit",
-            "Your complete brief exceeds the clip planner's 12,000-character limit.",
-            "Tüm isteğin, klip planlayıcının 12.000 karakterlik sınırını aşıyor.",
+            "Your whole request is over the 12,000-character limit.",
+            "İsteğinin tamamı 12.000 karakter sınırını aşıyor.",
         ),
         (
             "context_limit",
-            "Your complete request exceeds the context this planning step can safely read.",
-            "Tüm isteğin, bu planlama adımının güvenle okuyabileceği sınırı aşıyor.",
+            "Your whole request is longer than I can read in one go.",
+            "İsteğinin tamamı, tek seferde okuyabileceğimden uzun.",
         ),
     ],
 )
@@ -605,14 +600,15 @@ async def test_clips_changed_while_planning_reply(monkeypatch: pytest.MonkeyPatc
 
     changed = await run()
     assert changed.plan.response == (
-        "Your clips changed while I was planning. Your draft is unchanged; "
-        "please ask again using the current clips."
+        "Your clips changed while I was planning. Your draft hasn't changed. Ask again and I'll "
+        "use the clips you have now."
     )
     snapshots = iter([{"a": 1}, {"a": 2}])
     with reply_language_for("tr"):
         changed = await run()
     assert changed.plan.response == (
-        "Ben planlarken kliplerin değişti. Taslağın değişmedi; lütfen güncel kliplerle tekrar iste."
+        "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, şimdiki kliplerini "
+        "kullanayım."
     )
 
 

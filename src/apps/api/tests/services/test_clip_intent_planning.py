@@ -124,7 +124,7 @@ async def test_planner_schema_failure_requests_clarification_without_partial_can
 
     assert result.requested_intents == []
     assert result.resolution.needs_creator
-    assert "restate" in (result.resolution.question or "").lower()
+    assert "tell me again" in (result.resolution.question or "").lower()
     assert len(client.invocations) == 2
     resolver.assert_not_called()
 

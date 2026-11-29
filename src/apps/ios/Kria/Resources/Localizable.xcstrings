@@ -17203,6 +17203,22 @@
         }
       }
     },
+    "Finishing your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Video wird fertiggestellt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videon tamamlanıyor"
+          }
+        }
+      }
+    },
     "First cut" : {
       "localizations" : {
         "de" : {
@@ -20081,18 +20097,18 @@
         }
       }
     },
-    "Kria couldn’t confirm that message. Retry message checks the same submission safely." : {
+    "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kria konnte diese Nachricht nicht bestätigen. „Nachricht erneut senden“ prüft dieselbe Sendung sicher."
+            "value" : "Kria konnte nicht bestätigen, dass deine Nachricht angekommen ist. Tipp auf „Nachricht erneut senden“, um das zu prüfen. Sie wird nicht doppelt gesendet."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kria bu mesajı doğrulayamadı. “Mesajı tekrar dene” aynı gönderimi güvenle kontrol eder."
+            "value" : "Kria mesajının ulaştığını doğrulayamadı. Kontrol etmek için “Mesajı tekrar dene”ye dokun. Mesajın iki kez gönderilmez."
           }
         }
       }
@@ -20268,7 +20284,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kria klipların hazırlayamadı. Yönün ve çekimlerin hâlâ kayıtlı."
+            "value" : "Kria kliplerini hazırlayamadı. Yönün ve çekimlerin hâlâ kayıtlı."
           }
         }
       }
@@ -20433,7 +20449,7 @@
         }
       }
     },
-    "Kria couldn’t stop the render." : {
+    "Kria couldn’t stop the video." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -21248,6 +21264,22 @@
         }
       }
     },
+    "Kria will make a new video from your clips and what you asked for. Nothing starts until you approve." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria macht aus deinen Clips und deinen Wünschen ein neues Video. Es startet erst, wenn du freigibst."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria, kliplerinden ve istediklerinden yeni bir video yapacak. Sen onaylamadan hiçbir şey başlamaz."
+          }
+        }
+      }
+    },
     "Kria will use the latest approved version." : {
       "localizations" : {
         "de" : {
@@ -21276,22 +21308,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria hazır olan fotoğrafları ve videoları kullanacak."
-          }
-        }
-      }
-    },
-    "Kria will use your footage and direction to make a new cut. Rendering starts only after you approve." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria nutzt dein Material und deine Richtung für einen neuen Schnitt. Das Erstellen startet erst nach deiner Freigabe."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria yeni bir video için çekimlerini ve yönünü kullanacak. Oluşturma ancak sen onayladıktan sonra başlar."
           }
         }
       }
@@ -25619,7 +25635,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Yalnızca bu konu aranır. Klipların ve yönün gizli kalır."
+            "value" : "Yalnızca bu konu aranır. Kliplerin ve yönün gizli kalır."
           }
         }
       }
@@ -29023,7 +29039,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Klipların hazırlanıyor…"
+            "value" : "Kliplerin hazırlanıyor…"
           }
         }
       }
@@ -31875,22 +31891,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Oluşturma başarısız oldu. Kaydedilmiş düzenlemelerin hâlâ burada."
-          }
-        }
-      }
-    },
-    "Rendering final video" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Finales Video wird erstellt"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Son video oluşturuluyor"
           }
         }
       }
@@ -37712,6 +37712,22 @@
         }
       }
     },
+    "Stop making the video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erstellung stoppen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oluşturmayı durdur"
+          }
+        }
+      }
+    },
     "Stop preview" : {
       "localizations" : {
         "de" : {
@@ -37776,22 +37792,6 @@
         }
       }
     },
-    "Stop the render" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Erstellung stoppen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oluşturmayı durdur"
-          }
-        }
-      }
-    },
     "Stop waiting" : {
       "localizations" : {
         "de" : {
@@ -37808,18 +37808,18 @@
         }
       }
     },
-    "Stopping the render" : {
+    "Stopping the video" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erstellung wird gestoppt"
+            "value" : "Video wird gestoppt"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oluşturma durduruluyor"
+            "value" : "Video durduruluyor"
           }
         }
       }
@@ -41366,38 +41366,6 @@
         }
       }
     },
-    "This approval expired. Ask for the edit again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diese Freigabe ist abgelaufen. Bitte den Edit erneut an."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu onayın süresi doldu. Düzenlemeyi yeniden iste."
-          }
-        }
-      }
-    },
-    "This approval expired. Send a message to request an updated direction." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Diese Freigabe ist abgelaufen. Schick eine Nachricht, um eine neue Richtung anzufordern."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu onayın süresi doldu. Güncel bir yön istemek için mesaj gönder."
-          }
-        }
-      }
-    },
     "This audio file couldn’t be opened. Choose another file." : {
       "localizations" : {
         "de" : {
@@ -42777,6 +42745,38 @@
         }
       }
     },
+    "This plan timed out. Ask for the edit again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Plan ist abgelaufen. Frag den Edit noch einmal an."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu planın süresi doldu. Düzenlemeyi yeniden iste."
+          }
+        }
+      }
+    },
+    "This plan timed out. Send a message and Kria will prepare a new one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Plan ist abgelaufen. Schick eine Nachricht, dann bereitet Kria einen neuen vor."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu planın süresi doldu. Mesaj gönder, Kria yenisini hazırlasın."
+          }
+        }
+      }
+    },
     "This post also changed elsewhere." : {
       "localizations" : {
         "de" : {
@@ -42997,22 +42997,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu kayıt oynatılamadı. Başka bir dosya seç."
-          }
-        }
-      }
-    },
-    "This render can’t be stopped any more." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Das Erstellen lässt sich nicht mehr stoppen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bu oluşturma artık durdurulamaz."
           }
         }
       }
@@ -43413,6 +43397,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu videoda zaten bir şarkı var. Başka birini kullanmak için önce onu kaldır."
+          }
+        }
+      }
+    },
+    "This video can’t be stopped any more." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Video lässt sich nicht mehr stoppen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu video artık durdurulamaz."
           }
         }
       }
@@ -49618,7 +49618,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Değişiklikların kaydedildi ama bu iPhone’un tamamladığı dosya doğrulanamadı. Yeniden oluşturmak için tekrar dene. Kria asıl sonucu kontrol etmeye devam edecek."
+            "value" : "Değişikliklerin kaydedildi ama bu iPhone’un tamamladığı dosya doğrulanamadı. Yeniden oluşturmak için tekrar dene. Kria asıl sonucu kontrol etmeye devam edecek."
           }
         }
       }
@@ -49634,7 +49634,7 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Değişiklikların kaydedildi. Bu iPhone oluşturmanın bitip bitmediğini doğrulayamadı. Yeni bir yerel deneme için tekrar dene ya da Kria asıl sonucu kontrol ederken bekle."
+            "value" : "Değişikliklerin kaydedildi. Bu iPhone oluşturmanın bitip bitmediğini doğrulayamadı. Yeni bir yerel deneme için tekrar dene ya da Kria asıl sonucu kontrol ederken bekle."
           }
         }
       }

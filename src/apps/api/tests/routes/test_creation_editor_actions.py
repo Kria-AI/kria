@@ -294,7 +294,7 @@ async def test_long_valid_thread_message_gets_visible_response_without_model(con
     await actions.execute_visual_removal(db, thread, body, user)
     actions.run_copilot_turn.assert_not_awaited()
     assert routes._append.await_args.kwargs["event_type"] == "assistant_response"
-    assert "shorten" in routes._append.await_args.kwargs["content"]
+    assert "Shorten" in routes._append.await_args.kwargs["content"]
     db.commit.assert_awaited_once()
 
 
@@ -321,7 +321,7 @@ async def test_no_ops_never_forwards_compound_success_claim(context, outcome):
     assert "Nothing was changed" in reply
     assert "Removed the uploaded visuals" not in reply
     if outcome == "clarification":
-        assert "Which uploaded image or video" in reply
+        assert "Which uploaded photos or videos" in reply
 
 
 @pytest.mark.asyncio
@@ -413,7 +413,7 @@ async def test_copilot_edit_message_too_long_never_calls_model(copilot_edit_cont
 
     assert result == {"thread": ctx.thread}
     run.assert_not_awaited()
-    assert "shorten" in routes._append.await_args.kwargs["content"]
+    assert "Shorten" in routes._append.await_args.kwargs["content"]
 
 
 @pytest.mark.asyncio
@@ -647,7 +647,7 @@ async def test_copilot_edit_internal_rejections_stay_generic(copilot_edit_contex
 
     assert result == {"thread": ctx.thread}
     kwargs = routes._append.await_args.kwargs
-    assert kwargs["content"] == "I couldn't safely apply that change. Nothing was changed."
+    assert kwargs["content"] == "I couldn't make that change. Nothing was changed."
     assert kwargs["payload"]["rejection"] == "Text changed before this edit could be drafted"
 
 
@@ -749,7 +749,7 @@ async def test_rejected_only_gets_deterministic_reply(copilot_edit_context, monk
     response = SimpleNamespace(
         ops=[],
         outcome="failed",
-        reply="I couldn't build a valid draft change for that request. Try again.",
+        reply="I couldn't turn that request into a change to your draft. Try again.",
         rejection_reasons=[{"op": "set_text_size", "reason": "invalid_value", "detail": "size"}],
         unmet_requests=[{"request": "order clips by time filmed", "reason": "no capture times"}],
     )
@@ -806,8 +806,8 @@ async def test_commit_rejection_still_lists_unmet_parts(copilot_edit_context, mo
 
     reply, _ = _reply_and_payload()
     assert reply == (
-        "I couldn't safely apply that change. Nothing was changed. "
-        "Not done: label each clip (no place data)."
+        "I couldn't make that change. Nothing was changed. Not done: label each clip (no place "
+        "data)."
     )
 
 

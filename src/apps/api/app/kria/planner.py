@@ -1445,15 +1445,15 @@ def adapt_creator_action(
             turn_value="review",
             response=action.summary
             or say(
-                en="The current cut is ready for your review.",
-                tr="Şu anki kesim incelemen için hazır.",
+                en="Your current video is ready to watch.",
+                tr="Şu anki videon izlemen için hazır.",
             ),
         )
     summary = action.summary.strip() or action.strategy.rationale.strip()
     if not summary:
         summary = say(
-            en="I shaped a focused draft around the strongest available footage.",
-            tr="Elindeki en güçlü çekimlerle odaklı bir taslak hazırladım.",
+            en="I made a draft from your strongest clips.",
+            tr="En güçlü kliplerinden bir taslak hazırladım.",
         )
     server_owned_intents = (
         server_clip_intents is not None or server_resolved_clip_intents is not None
@@ -1710,13 +1710,8 @@ def _clip_intent_resolution_plan(
             _clip_intent_pending_reply()
             if status == "pending"
             else say(
-                en=(
-                    "I couldn't reliably match that request to your clips. "
-                    "Please try again shortly."
-                ),
-                tr=(
-                    "Bu isteği kliplerinle güvenilir şekilde eşleştiremedim. Birazdan tekrar dene."
-                ),
+                en=("I couldn't match that request to your clips just now. Try again in a moment."),
+                tr="Bu isteği şu an kliplerinle eşleştiremedim. Birazdan tekrar dene.",
             )
         ),
         diagnostics=_safe_diagnostics(status, diagnostics),
@@ -3071,11 +3066,17 @@ async def _load_editor_target(
 # act on. A bare refusal is a dead end, so it carries the way out: replying with the
 # quoted word re-plans the next turn (`_accepts_redo_offer`).
 _REDO_OFFER = (
-    ' If you want a fresh version built from your whole request, reply "redo" and I\'ll '
-    "render it again."
+    " If you'd like me to start over from your whole request, reply \"redo\" and I'll make a "
+    "new video."
 )
 _REDO_OFFER_TR = (
     ' Tüm isteğinden yeni bir sürüm istersen "yeniden yap" yaz, videoyu tekrar oluşturayım.'
+)
+# The English offer as chats got it before KRI-1601 reworded it: a creator who answers "redo" to
+# a reply sent before the deploy is still answering our question.
+_REDO_OFFER_BEFORE_KRI_1601 = (
+    ' If you want a fresh version built from your whole request, reply "redo" and I\'ll '
+    "render it again."
 )
 
 
@@ -3090,6 +3091,7 @@ def _redo_offer_words() -> dict[str, str]:
 
     offers = {
         _REDO_OFFER,
+        _REDO_OFFER_BEFORE_KRI_1601,
         _REDO_OFFER_TR,
         *(translate(language, _REDO_OFFER) for language in CATALOG_REPLY_LANGUAGES),
     }
@@ -3129,7 +3131,7 @@ async def _accepts_redo_offer(db: AsyncSession, thread_id: uuid.UUID, message: s
     return bool(rows) and any(offer in str(rows[0]) for offer in offers)
 
 
-_WEB_PROPOSED_REPLY = "I prepared this edit for the editor to validate and stage."
+_WEB_PROPOSED_REPLY = "I prepared this edit. The editor will check it and apply it."
 # The Turkish canned line `routes/_copilot._honest_outcome` writes for a Turkish turn;
 # `tests/kria/test_kri520_planner_copy.py` pins that the two stay in step.
 _WEB_PROPOSED_REPLY_TR = "Bu düzenlemeyi hazırladım, editör kontrol edip uygulayacak."
@@ -3533,13 +3535,12 @@ async def _load_creator_inputs(
                     diagnostics=outcome_diagnostics("recovery", REQUEST_TOO_LONG),
                     response=say(
                         en=(
-                            "Your edit instructions are too long for me to match safely. "
-                            "Please start a new request with the key clip directions."
+                            "Your instructions are too long for me to match to your clips. Send "
+                            "a new request with just the key points for each clip."
                         ),
                         tr=(
-                            "Düzenleme talimatların, kliplerle güvenle eşleştirmem için çok "
-                            "uzun. Lütfen önemli klip yönlendirmelerini içeren yeni bir istek "
-                            "başlat."
+                            "Talimatların, kliplerle eşleştirebilmem için çok uzun. Her klip "
+                            "için yalnızca önemli noktaları içeren yeni bir istek gönder."
                         ),
                     ),
                 ),
@@ -6692,16 +6693,16 @@ def _request_recovery(
     log.info("kria_request_recovery", stage="planning", reason=reason, requirement_ids=ids)
     detail = {
         "request_extraction_failed": say(
-            en="I couldn't reliably read every requested change.",
-            tr="İstediğin her değişikliği güvenilir şekilde okuyamadım.",
+            en="I couldn't make out every change you asked for.",
+            tr="İstediğin değişikliklerin hepsini anlayamadım.",
         ),
         "planning_batches_disagree": say(
-            en="The separate parts of your brief produced conflicting plans.",
-            tr="İsteğinin ayrı bölümleri birbiriyle çelişen planlar çıkardı.",
+            en="Different parts of your request led to plans that don't fit together.",
+            tr="İsteğinin farklı bölümleri birbiriyle uyuşmayan planlar çıkardı.",
         ),
         "clip_planner_context_limit": say(
-            en="Your complete brief exceeds the clip planner's 12,000-character limit.",
-            tr="Tüm isteğin, klip planlayıcının 12.000 karakterlik sınırını aşıyor.",
+            en="Your whole request is over the 12,000-character limit.",
+            tr="İsteğinin tamamı 12.000 karakter sınırını aşıyor.",
         ),
         # KRI-523: the planner itself failed (not the reading of the request), so say so.
         "creator_planning_failed": say(
@@ -6720,8 +6721,8 @@ def _request_recovery(
     }.get(
         reason,
         say(
-            en="Your complete request exceeds the context this planning step can safely read.",
-            tr="Tüm isteğin, bu planlama adımının güvenle okuyabileceği sınırı aşıyor.",
+            en="Your whole request is longer than I can read in one go.",
+            tr="İsteğinin tamamı, tek seferde okuyabileceğimden uzun.",
         ),
     )
     follow_up = (
@@ -6967,12 +6968,8 @@ _EDITOR_TARGET_RECOVERY_REPLY_TR = (
 )
 
 
-_EDITOR_TARGET_IN_FLIGHT_REPLY = (
-    "Your edit is still rendering \u2014 give it a moment, then ask again."
-)
-_EDITOR_TARGET_IN_FLIGHT_REPLY_TR = (
-    "Düzenlemen hâlâ hazırlanıyor, biraz bekle ve sonra tekrar iste."
-)
+_EDITOR_TARGET_IN_FLIGHT_REPLY = "Your video is still being made. Give it a moment, then ask again."
+_EDITOR_TARGET_IN_FLIGHT_REPLY_TR = "Videon hâlâ hazırlanıyor. Biraz bekle, sonra tekrar iste."
 
 
 def _state_kw(editor_state: Any) -> dict[str, Any]:
@@ -7013,14 +7010,12 @@ def _editor_target_miss_guarded() -> bool:
 def _failed_correction_alternative() -> str:
     alternative = say(
         en=(
-            "I can't apply this whole correction with the saved draft's supported editor tools. "
-            "Nothing was changed. Ask for a single text or style change, or ask for a new "
-            "version using your saved request."
+            "I can't make that whole correction on your saved draft. Nothing was changed. Ask "
+            "for one text or style change, or ask me for a new version from your saved request."
         ),
         tr=(
-            "Bu düzeltmenin tamamını kayıtlı taslağın desteklediği düzenleme araçlarıyla "
-            "uygulayamıyorum. Hiçbir şey değişmedi. Tek bir yazı veya stil değişikliği iste "
-            "ya da kayıtlı isteğinden yeni bir sürüm iste."
+            "Bu düzeltmenin tamamını kayıtlı taslağında yapamıyorum. Hiçbir şey değişmedi. Tek "
+            "bir yazı ya da stil değişikliği iste ya da kayıtlı isteğinden yeni bir sürüm iste."
         ),
     )
     return alternative + _redo_offer()
@@ -7040,27 +7035,27 @@ def _editor_target_recovery(manifest: object) -> PlannedKriaTurn:
                 response=(
                     say(
                         en=(
-                            "The previous render's outcome is still unknown. Refresh the project "
-                            "to check it before starting another render. "
-                            "Your saved draft is unchanged."
+                            "I don't know yet whether your last video finished. Refresh the "
+                            "project to check before you start another one. Your saved draft "
+                            "hasn't changed."
                         ),
                         tr=(
-                            "Önceki videonun sonucu hâlâ bilinmiyor. Başka bir video başlatmadan "
-                            "önce sonucu kontrol etmek için projeyi yenile. "
-                            "Kayıtlı taslağın değişmedi."
+                            "Son videonun bitip bitmediğini henüz bilmiyorum. Başka bir video "
+                            "başlatmadan önce projeyi yenileyip kontrol et. Kayıtlı taslağın "
+                            "değişmedi."
                         ),
                     )
                     if miss == "render_outcome_unknown"
                     else say(
                         en=(
-                            "There isn't a current editable draft for this failed render. "
-                            "Your saved request is unchanged. No new render was started. "
-                            "Ask for a new version using your saved request."
+                            "There's no draft I can edit for the video that failed. Your saved "
+                            "request hasn't changed and I didn't start a new video. Ask me for "
+                            "a new version from your saved request."
                         ),
                         tr=(
-                            "Bu başarısız video için güncel, düzenlenebilir bir taslak yok. "
-                            "Kayıtlı isteğin değişmedi. Yeni bir video başlatılmadı. "
-                            "Kayıtlı isteğinden yeni bir sürüm iste."
+                            "Başarısız olan video için düzenleyebileceğim bir taslak yok. "
+                            "Kayıtlı isteğin değişmedi ve yeni bir video başlatmadım. Kayıtlı "
+                            "isteğinden yeni bir sürüm iste."
                         ),
                     )
                     + _redo_offer()
@@ -7609,12 +7604,12 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
                 diagnostics=outcome_diagnostics("recovery", MEDIA_CHANGED_DURING_PLANNING),
                 response=say(
                     en=(
-                        "Your clips changed while I was planning. Your draft is unchanged; "
-                        "please ask again using the current clips."
+                        "Your clips changed while I was planning. Your draft hasn't changed. "
+                        "Ask again and I'll use the clips you have now."
                     ),
                     tr=(
-                        "Ben planlarken kliplerin değişti. Taslağın değişmedi; lütfen "
-                        "güncel kliplerle tekrar iste."
+                        "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, "
+                        "şimdiki kliplerini kullanayım."
                     ),
                 ),
             ),
@@ -8558,13 +8553,12 @@ async def _plan_scoped_turn(
             return _reply(
                 say(
                     en=(
-                        "I need to clarify the requested changes before offering this render. "
-                        "Your saved edit is unchanged."
+                        "I need to be clear on what you want changed before I offer this video. "
+                        "Your saved edit hasn't changed."
                     ),
                     tr=(
-                        "Bu oluşturmayı sunmadan önce istenen değişiklikleri "
-                        "netleştirmem gerekiyor. "
-                        "Kayıtlı düzenlemen değişmedi."
+                        "Bu videoyu önermeden önce neyi değiştirmek istediğini netleştirmem "
+                        "gerekiyor. Kayıtlı düzenlemen değişmedi."
                     ),
                 )
             )
@@ -9193,14 +9187,8 @@ async def _plan_live_turn(
                 turn_value="question",
                 diagnostics=outcome_diagnostics("blocked", "no_clips"),
                 response=say(
-                    en=(
-                        "Add at least one clip and I can shape the edit around what is "
-                        "actually there."
-                    ),
-                    tr=(
-                        "En az bir klip ekle, düzenlemeyi gerçekten elindekilere göre "
-                        "şekillendireyim."
-                    ),
+                    en="Add at least one clip and I'll plan the edit around it.",
+                    tr="En az bir klip ekle, düzenlemeyi ona göre planlayayım.",
                 ),
             ),
             manifest_hash=manifest.manifest_hash,
@@ -9263,7 +9251,7 @@ async def _plan_live_turn(
                         turn_value="question",
                         response=clarification
                         or say(
-                            en="What would you like me to revise?",
+                            en="What would you like me to change?",
                             tr="Neyi değiştirmemi istersin?",
                         ),
                     ),

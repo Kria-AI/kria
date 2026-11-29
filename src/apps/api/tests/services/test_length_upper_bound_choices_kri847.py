@@ -129,7 +129,7 @@ def test_guard_an_exact_card_keeps_its_wording():
     ]
 
     assert "at most" not in card.reason
-    assert "cannot make a 10-second edit" in card.reason
+    assert "can't make a 10-second edit" in card.reason
 
 
 def test_footage_shorter_than_the_ceiling_asks_nothing():
@@ -297,7 +297,7 @@ def test_the_hold_coverage_message_words_a_ceiling_in_turkish():
 def test_guard_the_hold_coverage_message_for_an_exact_length_is_unchanged():
     card = _coverage_choice(None)
 
-    assert card.reason.startswith("The requested 4 seconds cannot include these clips")
+    assert card.reason.startswith("The 4 seconds you asked for can't fit these clips")
 
 
 def test_waiving_a_strict_cap_to_the_available_source_also_drops_the_bound():

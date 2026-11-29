@@ -150,7 +150,7 @@ def test_a_rejection_with_no_question_shows_a_reason_that_offers_no_retry() -> N
     assert "Try generating" not in card.content
     assert "Text composition" not in card.content
     assert "I can't do that with the text tool" not in card.content
-    assert "ask for a new version" in card.content
+    assert "ask me for a new version" in card.content
     # Nothing was written for the creator, so nothing is stamped and error_detail stays the
     # code's own sentence, never the exception's text.
     assert fields.creator_detail is None
