@@ -99,13 +99,17 @@ final class ClipOrderUITests: XCTestCase {
     }
 
     /// Drags a row of the sheet's list by its reorder handle to the row `rows` places away.
+    ///
+    /// Slowly, and held before letting go (KRI-1604): at the default speed the row stayed put in 5 of 96 drags on
+    /// CI, and in 0 of 94 like this. Which half matters, the pace or the hold, was not measured.
     private func drag(_ app: XCUIApplication, row id: String, by rows: Int) {
         let row = element(app, "clip-order-row-\(id)")
         XCTAssertTrue(row.waitForExistence(timeout: 10), id)
         let handle = app.buttons["Reorder " + element(app, "clip-order-thumb-\(id)").label]
         XCTAssertTrue(handle.waitForExistence(timeout: 10), "the row's reorder handle")
         let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        from.press(forDuration: 0.4, thenDragTo: from.withOffset(CGVector(dx: 0, dy: CGFloat(rows) * 72)))
+        from.press(forDuration: 0.4, thenDragTo: from.withOffset(CGVector(dx: 0, dy: CGFloat(rows) * 72)),
+                   withVelocity: .slow, thenHoldForDuration: 0.6)
     }
 
     private func openSheet(_ app: XCUIApplication) {
