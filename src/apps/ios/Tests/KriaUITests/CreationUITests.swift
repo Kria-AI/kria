@@ -894,8 +894,19 @@ final class CreationUITests: XCTestCase {
             XCTAssertTrue(tile.waitForExistence(timeout: 20))
             if !tile.isHittable { app.swipeUp() }
             tile.tap()
-            XCTAssertTrue(eventually { count.label.hasPrefix("\(index + 1) of") }, count.label)
+            let expected = "\(index + 1) of"
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+                tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
         }
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        capture("Eight synthetic clips selected")
         app.buttons["photos-picker-done"].tap()
         XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10))
 
@@ -910,6 +921,7 @@ final class CreationUITests: XCTestCase {
         }
         XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
         XCTAssertEqual(ready.label, "3 clips ready")
+        capture("Three ready and five failed")
         XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
 
         let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-media-"))
@@ -933,6 +945,8 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(all.count, 8)
         XCTAssertTrue(all.allSatisfy { $0.hasPrefix("chat-media-analysis-proxy-") }, "The phone must upload analysis proxies")
         XCTAssertTrue(first.isSubset(of: all), "Retry must keep the original three receipt IDs")
+        _ = reveal(ready, timeout: 15)
+        capture("Eight unique clips ready after Retry")
     }
 
     /// KRI-1351: fifteen videos picked through the composer's +, then a long prompt typed and sent with the keyboard
