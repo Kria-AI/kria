@@ -680,7 +680,7 @@ struct FootageStage: View {
                          ? String(localized: "Choose the photos and videos for your post. You can mix both.")
                          : format == .talkingToCamera
                          ? FootageStageCopy.talkingBody(maximumClipCount: maximumClipCount)
-                         : String(localized: "Record new clips or upload the moments you want me to work with."))
+                         : String(localized: "Choose the clips you want Kria to work with."))
                         .kriaType(.body).foregroundStyle(KriaColor.mutedInk)
                 }
             }

@@ -10438,6 +10438,22 @@
         }
       }
     },
+    "Choose photos or videos from Photos or Files." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle Fotos oder Videos aus „Fotos“ oder „Dateien“."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoğraflar veya Dosyalar'dan fotoğraf ya da video seç."
+          }
+        }
+      }
+    },
     "Choose saved uploads" : {
       "localizations" : {
         "de" : {
@@ -10486,6 +10502,38 @@
         }
       }
     },
+    "Choose the matching original photo or video from Files." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle das passende Originalfoto oder -video aus „Dateien“."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyalar’dan eşleşen orijinal fotoğrafı veya videoyu seç."
+          }
+        }
+      }
+    },
+    "Choose the matching original photo or video from Files. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle das passende Originalfoto oder -video aus „Dateien“. %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyalar’dan eşleşen orijinal fotoğrafı veya videoyu seç. %@"
+          }
+        }
+      }
+    },
     "Choose the matching originals from Photos. They stay on your iPhone." : {
       "localizations" : {
         "de" : {
@@ -10530,6 +10578,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Orijinal, değiştirilmemiş videoyu seç. Bu seçim kayıtlı çekimlerle eşleşmedi."
+          }
+        }
+      }
+    },
+    "Choose the photos and videos for your montage." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle die Fotos und Videos für deine Montage aus."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Montajında kullanacağın fotoğrafları ve videoları seç."
           }
         }
       }
@@ -21279,6 +21343,22 @@
         }
       }
     },
+    "Kria uploads full-quality overlays to use in this project." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria lädt Overlays in voller Qualität für dieses Projekt hoch."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria bu projede kullanmak üzere katmanları tam kalitede yükler."
+          }
+        }
+      }
+    },
     "Kria uploads small copies to look at. Full-quality videos stay on your iPhone." : {
       "localizations" : {
         "de" : {
@@ -21291,6 +21371,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria incelemek için küçük kopyalar yükler. Tam kalitedeki videolar iPhone'unda kalır."
+          }
+        }
+      }
+    },
+    "Kria uploads smaller copies of your videos and full-quality photos. Your original videos stay on this iPhone." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria lädt kleinere Kopien deiner Videos und Fotos in voller Qualität hoch. Deine Originalvideos bleiben auf diesem iPhone."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria videolarının küçük kopyalarını ve fotoğraflarını tam kalitede yükler. Orijinal videolar bu iPhone’da kalır."
           }
         }
       }
@@ -27779,6 +27875,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflar ve ekran görüntüleri."
+          }
+        }
+      }
+    },
+    "Photos and videos" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos und Videos"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoğraf ve video"
           }
         }
       }
@@ -36603,6 +36715,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bazı katmanlar senin dikkatini bekliyor"
+          }
+        }
+      }
+    },
+    "Some picks didn’t fit. This edit has separate limits for photos and videos." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Einige ausgewählte Dateien konnten nicht hinzugefügt werden. Für Fotos und Videos gelten getrennte Limits."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bazı seçimler eklenemedi. Bu düzenlemede fotoğraf ve video sınırları ayrıdır."
           }
         }
       }
