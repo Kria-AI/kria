@@ -2531,6 +2531,23 @@ class Settings(BaseSettings):
         "set SPEECH_CLEANUP_STRETCHED_PAIRS_ENABLED=false --app nova-video` + api and worker "
         "restart.",
     )
+    speech_cleanup_repeat_cut_enabled: bool = Field(
+        default=False,
+        description="Speech-cleanup stuttered-repeat cut (KRI-1626, Cusco T1). A creator who "
+        'says a word, hesitates and says it again ("…artık son, … son kısımlarındayız") '
+        "restarts nothing the retake agent sees, so both copies stayed in and the captions "
+        "showed the word twice. On: the preflight analysis cuts the FIRST copy and the "
+        "hesitation as a one-word retake (app/pipeline/speech_repeat.py): same word twice, "
+        "exactly two copies, a silent pause of 0.4-3 s between them, mid-sentence, the kept "
+        "copy carrying straight on, a voice in each copy and none between, never a number, a "
+        "filler or a word people double on purpose; the cut is re-listened and dropped unless "
+        "the kept copy and both neighbours are still heard. Needs RETAKE_CUT_ENABLED, "
+        "SPEECH_CLEANUP_RETAKES_ENABLED and SPEECH_CLEANUP_FILLER_CHECK_ENABLED (the re-listen). "
+        "Default off: it removes a spoken word. Part of the source policy fingerprint, so a "
+        "flip re-analyzes and asks consent again. `fly secrets set "
+        "SPEECH_CLEANUP_REPEAT_CUT_ENABLED=true --app nova-video` + api and worker restart; "
+        "the same secret `=false` is the kill switch (renders already pinned keep their cuts).",
+    )
 
     speech_cleanup_aligner_model_dir: str = Field(
         default="/opt/models/wav2vec2-base-960h",

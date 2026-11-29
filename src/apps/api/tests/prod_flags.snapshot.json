@@ -1611,6 +1611,10 @@
       "source": "default",
       "value": 0
     },
+    "speech_cleanup_repeat_cut_enabled": {
+      "source": "default",
+      "value": false
+    },
     "speech_cleanup_retakes_enabled": {
       "source": "runbook:chat-speech-cleanup-rollout",
       "value": true
