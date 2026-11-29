@@ -1009,3 +1009,50 @@ def test_the_legibility_receipt_is_her_look_s(monkeypatch, harness, route):  # n
     receipt = job.assembly_plan["variants"][0]["title_legibility"]
     assert [line["id"] for line in receipt["lines"]] == [row["id"] for row in rows]
     assert all(line["contrast"] is not None for line in receipt["lines"]), "measured on her frames"
+
+
+# -- R4: an intro look never fails a dispatch or a render ----------------------------------------
+
+
+def test_a_target_that_raises_still_dispatches_with_no_stamp(monkeypatch):
+    user_id, thread_id, item_id, item = _seed("narrated")
+    chat = _run(_chat(monkeypatch, "narrated", user_id, thread_id, item, EN, pick_key=0))
+
+    def broken(**_kwargs):
+        raise RuntimeError("route table unreadable")
+
+    monkeypatch.setattr(fit, "look_target", broken)
+    plan, _candidates, _owner = _dispatch("narrated", item_id, thread_id, chat["strategy"])
+    assert pick.INTRO_SCENE_ASK_FIELD not in plan
+
+
+def test_with_no_intro_look_answer_the_dispatch_resolves_no_route(monkeypatch):
+    user_id, thread_id, item_id, item = _seed("montage")
+    monkeypatch.setattr(settings, "intro_look_ask_min_client_protocol", 999)
+    chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=None))
+    monkeypatch.setattr(settings, "intro_look_ask_min_client_protocol", INTRO_STYLES_PROTOCOL)
+    calls: list = []
+    monkeypatch.setattr(fit, "look_target", lambda **kwargs: calls.append(kwargs))
+    plan, _candidates, _owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
+    assert pick.INTRO_SCENE_ASK_FIELD not in plan and calls == []
+
+
+@pytest.mark.parametrize(
+    ("route", "where"),
+    [("narrated", "_text_boxes"), ("montage", "_text_boxes"), ("montage", "_creator_look_hook")],
+)
+def test_a_look_that_raises_keeps_the_plain_title(monkeypatch, harness, route, where):  # noqa: F811
+    user_id, thread_id, item_id, item = _seed(route)
+    chat = _run(_chat(monkeypatch, route, user_id, thread_id, item, EN, pick_key=0))
+    plan, candidates, owner = _dispatch(route, item_id, thread_id, chat["strategy"])
+    assert plan[pick.INTRO_SCENE_ASK_FIELD]["source"] == "creator"
+
+    def broken(*_a, **_k):
+        raise RuntimeError("a box that cannot be measured")
+
+    monkeypatch.setattr(gb, where, broken)
+    if route == "narrated":
+        rows, _layers = _narrated_title(_narrated(monkeypatch, plan, candidates, owner))
+    else:
+        rows, _layers = _montage_title(_montage(monkeypatch, harness, plan, candidates, owner))
+    assert [row["text"] for row in rows] == [EN], "today's title, and the video is made"

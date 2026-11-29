@@ -247,7 +247,6 @@ def intro_look_applies(
     `draw_creator_look`), so a look she is asked for is a look the worker draws. ``title`` must
     be one plain line: a stack she typed keeps her own lines. Off Talking, a title entrance or a
     typed hold in the plan is the route's own look for the title, which hers would replace."""
-    from app.config import settings  # noqa: PLC0415
     from app.pipeline import informative_text  # noqa: PLC0415
     from app.pipeline.intro_look_fit import ROUTE_FAMILIES  # noqa: PLC0415
     from app.pipeline.phone_title_look import split_title_lines  # noqa: PLC0415
@@ -259,16 +258,26 @@ def intro_look_applies(
             route == "talking"
             or (not plan.get("title_animation") and plan.get("opening_title_duration_s") is None)
         )
-        and settings.intro_scene_for(user_id)
-        and settings.title_look_enabled
-        and client_protocol is not None
-        and client_protocol >= settings.intro_look_ask_min_client_protocol
+        and intro_look_open(user_id, client_protocol)
         and isinstance(title, str)
         and title.strip()
         and split_title_lines(title) is None
         and informative_text.shapes_enabled(policy)
         and not has_text_ask(policy)
         and not title_logo_asked(strategy)
+    )
+
+
+def intro_look_open(user_id: object, client_protocol: int | None) -> bool:
+    """The switches of `intro_look_applies` alone: the account, the title look and the build. Read
+    first so a closed feature never resolves a route or a title."""
+    from app.config import settings  # noqa: PLC0415
+
+    return bool(
+        settings.intro_scene_for(user_id)
+        and settings.title_look_enabled
+        and client_protocol is not None
+        and client_protocol >= settings.intro_look_ask_min_client_protocol
     )
 
 
@@ -346,7 +355,7 @@ def stamp_creator_intro_look(job: Any) -> bool:
     stamp nothing, so the render is today's. True when her answer decided the intro."""
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline.phone_title_look import TITLE_LOOK_ASK_FIELD  # noqa: PLC0415
-    from app.services.choice_questions import intro_look_answer  # noqa: PLC0415
+    from app.services.choice_questions import CONFLICT_INTRO_LOOK, intro_look_answer  # noqa: PLC0415
     from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
     from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
     from app.services.render_shape import shape_from_all_candidates  # noqa: PLC0415
@@ -356,15 +365,26 @@ def stamp_creator_intro_look(job: Any) -> bool:
     strategy = candidates.get("creator_strategy")
     binding = current.get("creator_brief_binding")
     thread_id = binding.get("thread_id") if isinstance(binding, Mapping) else None
-    if not thread_id or not isinstance(strategy, Mapping):
+    answers = strategy.get("choice_answers") if isinstance(strategy, Mapping) else None
+    if not thread_id or not any(
+        isinstance(row, Mapping) and row.get("kind") == CONFLICT_INTRO_LOOK
+        for row in (answers if isinstance(answers, list) else ())
+    ):
         return False
     user_id = getattr(job, "user_id", None)
-    target = fit.look_target(
-        creator_id=user_id,
-        strategy=strategy,
-        brief=_bound_brief(binding),
-        media=binding.get("media_snapshot"),
-    )
+    protocol = stamped_client_protocol(candidates.get("creator_client_protocol"))
+    if not intro_look_open(user_id, protocol):
+        return True
+    try:
+        target = fit.look_target(
+            creator_id=user_id,
+            strategy=strategy,
+            brief=_bound_brief(binding),
+            media=binding.get("media_snapshot"),
+        )
+    except Exception as exc:  # noqa: BLE001 - an intro look never fails a dispatch
+        log.warning("intro_look.target_failed", error=str(exc)[:200])
+        return True
     if target is None:
         return False
     seed = fit.look_seed(thread_id, user_id, target.title)
@@ -385,7 +405,7 @@ def stamp_creator_intro_look(job: Any) -> bool:
             title=target.title,
             policy=current.get(PHONE_TEXT_STYLE_FIELD),
             strategy=strategy,
-            client_protocol=stamped_client_protocol(candidates.get("creator_client_protocol")),
+            client_protocol=protocol,
         )
     ):
         return True

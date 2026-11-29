@@ -2251,11 +2251,16 @@ def intro_look_offer(
     the pick (`intro_scene_pick.intro_look_applies`), or with fewer than two looks fitted. Never
     raises."""
 
-    if cap.creator_id is None or cap.thread_id is None:
-        return None
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
     from app.services.phone_text_styling import asked_text_policy  # noqa: PLC0415
+
+    if (
+        cap.creator_id is None
+        or cap.thread_id is None
+        or not pick.intro_look_open(cap.creator_id, cap.client_protocol)
+    ):
+        return None
 
     try:
         target = fit.look_target(

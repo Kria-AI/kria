@@ -20593,23 +20593,31 @@ def _guided_creator_look(
     stack she already has)."""
     from app.pipeline.title_family import title_family_of  # noqa: PLC0415
 
-    rows = list(raw_plan.get("text_elements") or [])
-    family = [i for i, row in enumerate(rows) if title_family_of(row.get("id")) == "guided-title"]
-    if raw_plan.get("output_orientation") == "landscape" or len(family) != 1:
+    try:
+        rows = list(raw_plan.get("text_elements") or [])
+        family = [
+            i for i, row in enumerate(rows) if title_family_of(row.get("id")) == "guided-title"
+        ]
+        if raw_plan.get("output_orientation") == "landscape" or len(family) != 1:
+            return raw_plan, {}
+        [index] = family
+        lanes = ("text_elements", "context_label_text_elements", "narration_label_text_elements")
+        others = [
+            row for lane in lanes for row in raw_plan.get(lane) or [] if row is not rows[index]
+        ]
+        hook, receipt = _creator_look_hook(
+            job_id,
+            snapshot,
+            route="montage",
+            timeline_s=float(raw_plan["resolved_duration_s"]),
+            language=None,
+            shown_rows=others,
+            faces=(current_phone_text_policy() or {}).get("_guided_face_boxes") or [],
+        )
+        look = hook(copy.deepcopy(rows[index])) if hook is not None else None
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_look.guided_failed", job_id=job_id, error=str(exc)[:200])
         return raw_plan, {}
-    [index] = family
-    lanes = ("text_elements", "context_label_text_elements", "narration_label_text_elements")
-    others = [row for lane in lanes for row in raw_plan.get(lane) or [] if row is not rows[index]]
-    hook, receipt = _creator_look_hook(
-        job_id,
-        snapshot,
-        route="montage",
-        timeline_s=float(raw_plan["resolved_duration_s"]),
-        language=None,
-        shown_rows=others,
-        faces=(current_phone_text_policy() or {}).get("_guided_face_boxes") or [],
-    )
-    look = hook(copy.deepcopy(rows[index])) if hook is not None else None
     if not look:
         return raw_plan, receipt
     return {**raw_plan, "text_elements": [*rows[:index], *look, *rows[index + 1 :]]}, receipt
@@ -20638,12 +20646,23 @@ def _creator_look_hook(
     receipt: dict[str, Any] = {}
     if ask is None or ask.get("source") != "creator":
         return None, receipt
-    with _sync_session() as db:
-        owner = getattr(db.get(Job, uuid.UUID(job_id)), "user_id", None)
+    try:
+        with _sync_session() as db:
+            owner = getattr(db.get(Job, uuid.UUID(job_id)), "user_id", None)
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_look.owner_failed", job_id=job_id, error=str(exc)[:200])
+        return None, receipt
     # Per plain row: the look's rows and the legibility receipt they were drawn with.
     answers: dict[str, tuple[list[dict] | None, Any]] = {}
 
     def hook(row: dict) -> list[dict] | None:
+        try:
+            return answer(row)
+        except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+            log.warning("intro_look.hook_failed", job_id=job_id, error=str(exc)[:200])
+            return None
+
+    def answer(row: dict) -> list[dict] | None:
         from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
 
         key = json.dumps(row, sort_keys=True, default=str)
