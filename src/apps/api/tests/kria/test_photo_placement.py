@@ -6,9 +6,16 @@ def _style(description: str, facts: dict | None = None) -> BriefUpdate:
     return BriefUpdate(kind="style", scope="global", description=description, facts=facts or {})
 
 
-def test_explicit_overlay_request_survives_an_unstructured_model_response():
+def test_photo_placement_is_only_authorized_by_the_model_fact():
     request = "Put the photos on top of the videos, never between them."
-    brief = apply_updates(None, [_style(request)], source_turn_id="1", creator_text=request)
+    untyped = apply_updates(None, [_style(request)], source_turn_id="1", creator_text=request)
+    assert photo_placement_of(untyped) is None
+    brief = apply_updates(
+        None,
+        [_style("Layer placement", {"photo_placement": "overlay"})],
+        source_turn_id="1",
+        creator_text=request,
+    )
     assert photo_placement_of(brief) == "overlay"
     assert len([req for req in brief.live() if req.facts.get("photo_placement")]) == 1
 
@@ -26,7 +33,10 @@ def test_deliberate_sequential_photos_replace_overlay_requirement():
     brief = apply_updates(None, [first], source_turn_id="1", creator_text=first.description)
     correction = "Actually, put the photos between the videos instead."
     corrected = apply_updates(
-        brief, [_style(correction)], source_turn_id="2", creator_text=correction
+        brief,
+        [_style(correction, {"photo_placement": "sequence"})],
+        source_turn_id="2",
+        creator_text=correction,
     )
     assert photo_placement_of(corrected) == "sequence"
     assert sum("photo_placement" in req.facts for req in corrected.live()) == 1
@@ -36,7 +46,12 @@ def test_turkish_overlay_request_and_negative_control():
     request = "Fotoğrafları videoların üstüne koy, aralarına koyma."
     assert (
         photo_placement_of(
-            apply_updates(None, [_style(request)], source_turn_id="1", creator_text=request)
+            apply_updates(
+                None,
+                [_style(request, {"photo_placement": "overlay"})],
+                source_turn_id="1",
+                creator_text=request,
+            )
         )
         == "overlay"
     )
@@ -68,7 +83,10 @@ def test_render_receipt_rejects_sequential_photo_with_matching_identity():
 
     request = "Put the photos on top of the videos, never between them."
     requirement = apply_updates(
-        None, [_style(request)], source_turn_id="1", creator_text=request
+        None,
+        [_style(request, {"photo_placement": "overlay"})],
+        source_turn_id="1",
+        creator_text=request,
     ).live()[0]
     record = {
         "clip_ids": ["video"],
@@ -130,7 +148,10 @@ def test_rendered_sequence_preference_is_checked_independently():
 
     request = "Put the photos between the videos."
     requirement = apply_updates(
-        None, [_style(request)], source_turn_id="1", creator_text=request
+        None,
+        [_style(request, {"photo_placement": "sequence"})],
+        source_turn_id="1",
+        creator_text=request,
     ).live()[0]
     record = {
         "clip_ids": ["first", "photo", "last"],
@@ -180,7 +201,10 @@ def test_scoped_photo_placement_does_not_route_to_creation_when_edit_lanes_unava
 
     request = "Put the photos on top of the videos."
     updates = apply_updates(
-        None, [_style(request)], source_turn_id="1", creator_text=request
+        None,
+        [_style(request, {"photo_placement": "overlay"})],
+        source_turn_id="1",
+        creator_text=request,
     ).live()
     shape = CurrentPlanShape(has_render=True, can_edit_text=False, can_edit_timeline=False)
     assert route_requirements(updates, shape, message=request) == "editor_ops"
@@ -197,7 +221,10 @@ def test_draft_does_not_promise_overlay_when_native_lane_is_closed(monkeypatch):
 
     request = "Put the photos on top of the videos."
     requirement = apply_updates(
-        None, [_style(request)], source_turn_id="1", creator_text=request
+        None,
+        [_style(request, {"photo_placement": "overlay"})],
+        source_turn_id="1",
+        creator_text=request,
     ).live()[0]
     strategy = {"edit_format": "montage", "audio_strategy": "original_audio"}
     _enable_guided(monkeypatch)
@@ -300,3 +327,22 @@ def test_timed_photo_card_contract_keeps_omit_distinct_from_clear():
             model(phone_timed_cards=[card] * 101)
         with pytest.raises(ValidationError):
             model(phone_timed_cards=["not a card"])
+
+
+def test_direct_editor_model_only_sees_the_conversion_operation_when_offered():
+    from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
+
+    snapshot = {
+        "editor_ops_version": 2,
+        "allowed_op_families": ["timed_overlay"],
+        "timed_overlay_repair": {"convertible_images": 3, "existing_cards": 2},
+    }
+    agent = EditCopilotAgent(None)
+    open_prompt = agent.render_prompt(EditCopilotInput(utterance="Edit", variant_snapshot=snapshot))
+    assert "convert_sequential_photos_to_overlays" in open_prompt
+    assert "convertible_images=3" in open_prompt and "existing_cards=2" in open_prompt
+
+    closed = {**snapshot, "allowed_op_families": []}
+    closed_prompt = agent.render_prompt(EditCopilotInput(utterance="Edit", variant_snapshot=closed))
+    assert "convert_sequential_photos_to_overlays" not in closed_prompt
+    assert "convertible_images=3" not in closed_prompt

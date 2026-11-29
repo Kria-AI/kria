@@ -64,7 +64,9 @@ def mixed_guided_photos(monkeypatch):
     return job, variant, revision
 
 
-async def _photo_chat_turn(monkeypatch, mixed, message, model_ops, *, snapshot=None):
+async def _photo_chat_turn(
+    monkeypatch, mixed, message, model_ops, *, snapshot=None, photo_placement=None
+):
     from app.routes import _copilot
 
     job, variant, _ = mixed
@@ -81,6 +83,7 @@ async def _photo_chat_turn(monkeypatch, mixed, message, model_ops, *, snapshot=N
         ),
         job_id=job.id,
         compile_check=editor_compile_check(job, variant),
+        **({"photo_placement": photo_placement} if photo_placement is not None else {}),
     )
 
 
@@ -486,11 +489,47 @@ async def test_overlay_placement_shared_chat_saves_and_reopens_actual_native_rec
     )
     variant = job.assembly_plan["variants"][0]
     before_recipe = device_status(job, "guided_story").request.recipe
+    request = "Put the photos on top of the videos, never between them."
+    mixed = (job, variant, revision)
+    raw_only = await _photo_chat_turn(monkeypatch, mixed, request, [])
+    assert not raw_only.ops
+    assert raw_only.outcome != "proposed"
+    direct_model_op = await _photo_chat_turn(
+        monkeypatch, mixed, request, [{"op": "convert_sequential_photos_to_overlays"}]
+    )
+    assert direct_model_op.outcome == "proposed"
+
+    from app.agents._schemas.brief_extractor import BriefExtractionInput
+    from app.agents.brief_extractor import BriefExtractorAgent
+    from app.kria.brief import apply_updates
+    from app.kria.photo_placement import photo_placement_of
+
+    extracted = BriefExtractorAgent(None).parse(
+        json.dumps(
+            {
+                "brief_updates": [
+                    {
+                        "kind": "style",
+                        "scope": "global",
+                        "description": "Layer placement",
+                        "facts": {"photo_placement": "overlay"},
+                    }
+                ],
+                "request_scope": "edit",
+            }
+        ),
+        BriefExtractionInput(
+            user_message=request, require_request_scope=True, photo_placement_open=True
+        ),
+    )
+    assert extracted.request_scope == "edit"
+    brief = apply_updates(None, extracted.brief_updates, creator_text=request, source_turn_id="1")
     response = await _photo_chat_turn(
         monkeypatch,
         (job, variant, revision),
-        "Put the photos on top of the videos, never between them.",
+        request,
         [],
+        photo_placement=photo_placement_of(brief),
     )
     assert response.outcome == "proposed"
     assert response.ops == [{"op": "convert_sequential_photos_to_overlays"}]

@@ -35,6 +35,7 @@ from app.agents.edit_copilot import (
     EditCopilotOutput,
 )
 from app.kria.brief_route import loose_text
+from app.kria.photo_placement import PhotoPlacement
 from app.kria.reply_language import current_reply_language, say
 from app.services.copilot_limits import COPILOT_SNAPSHOT_MAX_BYTES
 from app.services.creator_model_comparison import configure_creator_agent
@@ -431,6 +432,7 @@ async def run_copilot_turn(
     compile_check: CompileCheck | None = None,
     text_design: str | None = None,
     preview_only: bool = False,
+    photo_placement: PhotoPlacement | None = None,
 ) -> CopilotTurnResponse:
     """Run one stateless edit-copilot turn.
 
@@ -455,6 +457,7 @@ async def run_copilot_turn(
         variant_snapshot=body.snapshot,
         original_request=body.original_request,
         preview_only=preview_only,
+        photo_placement=photo_placement,
         # KRI-520: bound per Kria turn; None (unchanged prompt) everywhere else.
         reply_language=current_reply_language(),
     )

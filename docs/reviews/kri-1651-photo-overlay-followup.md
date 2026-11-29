@@ -22,7 +22,7 @@ Offline fixture evidence, with scripted model transport and no paid calls:
 | Main Creator parse → brief → worker → native recipe, pinned non-fullscreen cards over the base | `tests/tasks/test_phone_timed_cards_dispatch.py::test_unified_photo_overlay_pins_every_requested_image_as_a_nonfullscreen_card` passed |
 | Receipt rejects identical photo in wrong lane, wrong photo identity, wrong time, or fullscreen cover; accepts deliberate sequence only when sequence is requested | `tests/kria/test_photo_placement.py` |
 | EN/TR, revised choice, unknown or named photo, closed lane, no fit, existing card intervals | `tests/kria/test_photo_placement.py` |
-| Shared editor chat with empty scripted operations → scoped proposal → real native recipe commit → save geometry → reopen; main video and audio unchanged; source URL signed for pinned generation | `tests/services/test_photo_timeline_duration.py::test_overlay_placement_shared_chat_saves_and_reopens_actual_native_recipe` (initial red: no_effect rather than proposed; passed after correction) |
+| Shared editor chat with a model-authored typed brief plus empty scripted copilot operations → scoped proposal → real native recipe commit → save geometry → reopen; direct model op also succeeds, but words alone authorize nothing; main video and audio unchanged; source URL signed for pinned generation | `tests/services/test_photo_timeline_duration.py::test_overlay_placement_shared_chat_saves_and_reopens_actual_native_recipe` (red control: words alone previously mutated the requested placement; structured authorization now required) |
 
 Run from the repository worktree:
 ```sh
@@ -51,11 +51,11 @@ Use an available iPhone simulator destination rather than changing real devices 
 
 ## Failure modes for KRI-1651
 
-- Explicit placement lost from an unstructured brief -> typed policy retained | covered by test_explicit_overlay_request_survives_an_unstructured_model_response
+- Explicit placement without typed model fact -> no mutation or invented requirement; model-authored fact retained | covered by test_photo_placement_is_only_authorized_by_the_model_fact
 - Requested photo is a primary cut, wrong source or fullscreen cover -> receipt not met | covered by test_render_receipt_rejects_sequential_photo_with_matching_identity
 - Intentional photo sequence -> keep serial photo moments | covered by test_explicit_photo_sequence_stays_on_the_primary_timeline_and_records_no_overlay_ids
 - No room or closed lane -> no false approval, no implicit recreate | covered by test_photo_window_scheduler_refuses_when_no_safe_room and test_draft_does_not_promise_overlay_when_native_lane_is_closed
-- Scoped editor request receives no operations -> corrective proposal with pinned image, unchanged video and music | covered by test_overlay_placement_shared_chat_saves_and_reopens_actual_native_recipe
+- Scoped editor request has a model-authored placement fact but receives no copilot operations -> corrective proposal with pinned image, unchanged video and music | covered by test_overlay_placement_shared_chat_saves_and_reopens_actual_native_recipe
 - Overlay editor persistence or compositor flattens to a serial cut -> separate lane, dirty section and real preview/export pixels | covered by testTimedPhotoCardsStaySeparateFromGenericOverlaysAcrossSaveAndReopen and testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport
 
 ## Scope and remaining gaps
@@ -65,7 +65,7 @@ KRI-1651 follow-up; separate from #2576 creative layout and KRI-1653 generated v
 
 ## Hosted contract and rollout-closed repair
 
-The first PR CI run on `b6fe70e031` exposed three local red controls: the insert-clips and speaker-opening flag-off prompt byte guards, and the generated runtime contract snapshot. The new placement paragraph had changed the shared base prompt irrespective of capability; it now appears only on a guided montage without recorded voiceover whose resolved manifest offers the existing timed-card lane. Both Main Creator and the narrow editor brief extractor use that same decision. The disabled shared prompt bytes, including all frozen hashes, are unchanged from main. Explicit closed-lane requests still use the existing typed fallback and refusal path.
+The first PR CI run on `b6fe70e031` exposed three local red controls: the insert-clips and speaker-opening flag-off prompt byte guards, and the generated runtime contract snapshot. The new placement paragraph had changed the shared base prompt irrespective of capability; it now appears only on a guided montage without recorded voiceover whose resolved manifest offers the existing timed-card lane. Both Main Creator and the narrow editor brief extractor use that same decision. The disabled shared prompt bytes, including all frozen hashes, are unchanged from main. Model-authored closed-lane requirements still receive an honest refusal; wording alone does not mint placement.
 
 The generated contract now adds only the optional, maximum-100-row `phone_timed_cards` lane to the editor Save and inherited turn-state contracts. The checked runtime tools JSON, generated TypeScript type and native OpenAPI projections were generated together and independently diffed; the separate mobile fixture did not change. This is a generated shared contract update, not a web-editor feature. The schema test distinguishes omitted (no mutation) from empty (clear), validates row shape and the cap, while the earlier shared-chat compiler test proves the actual pinned-source Save and reopen.
 
@@ -78,3 +78,18 @@ STORAGE_BUCKET=nova-test DATABASE_URL="$(cat ../../../.dev/test-db-url)" .venv/b
 ```
 
 After generating the native OpenAPI projection, the local iPhone simulator run was repeated with the exact independently owned #2588 patch (`33d9cb0093ae0b650a11ca0bf54a0042daa7ae10`) applied temporarily to the worktree. All four overlay and sequential-photo tests passed (0 failures); the attached synthetic export was 1080x1920 H.264 with non-silent AAC. Result bundle: `.dev/photo-overlay-ios-exact-clock.xcresult`. The exact patch was reversed after the run and is not in this PR. The clean branch still depends on that fix being on its build base.
+
+
+## Second hosted guard repair
+
+CI at `0c979f7346` reported the KRI-667 meaning-from-words guard, untranslated copy provenance and Turkish catalog drift, a locally defined frame-rate constant, and incomplete Save-lane coverage and acknowledgement fixtures. Removed the semantic regex path entirely; the model now owns the typed placement fact and rebuild/edit scope. A single current typed placement can produce the native editor conversion even if the copilot omitted its operation; a direct editor conversation must emit the structured conversion operation. A family-gated copilot fragment teaches that operation and reads the snapshot's offered counts. Gate-closed prompts do not include it.
+
+Red controls: the same untyped creator wording previously minted a brief fact and moved the photos; both tests now reject the untyped path. The direct editor prompt test originally failed because the offer count was not presented to the model. The synthetic shared-chat test parses a model-authored brief fact, exercises both the direct model op and typed repair, and compiles, Saves, reopens and changes geometry only on that pinned layer. No guard baselines were changed to exempt semantic regexes. The editor prompt version intentionally bumps for the new gated fragment; scoped replay fixtures retain their recorded payloads and update only version metadata.
+
+The scheduler and timing tolerances now use the shared editor clock (`MOTION_FPS`, `FRAME_S`). New copy uses literal `say()` catalog calls, recorded in the routed-pair provenance fixture and generated catalog. The named route-core Save test exercises capability, create, preserve-on-omission, update, reopen and explicit clear, while preserving the primary video, music and text. The two existing acknowledgement tests now include the new unmodified lane as false. This test is not an authenticated HTTP Save.
+
+Local focused checks: 344 tests passed (KRI-667, shared frame-rate, copilot parser and scope, actual Save lane, typed brief/recipe replay), and 624 passed (previous flag-off/contract guards, free prompt replays, and unified montage planner). No paid or production calls.
+
+Repeated all four native tests after the structured-intent repair, again with exact #2588 applied temporarily and reversed. Four passed, zero failed. The attached 1080x1920 synthetic MP4 still shows the red photo over the visible blue base with non-silent AAC; result bundle `.dev/photo-overlay-ios-structured-clock.xcresult`. No dependency files are part of the PR.
+
+All three hosted copy guards passed locally, including the git-history creator-contract replay and Turkish generated-catalog and runtime `say()` checks. The 11 new English/Turkish literals are harvested and registered in the actual routed-pair list; the German catalog does not yet contain these new entries and follows its existing English-fallback policy.

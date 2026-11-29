@@ -660,6 +660,7 @@ OWNER_SUITE = {
     "landscapeFit": ("test_phone_render_shape_editor.py", "landscape_fit"),
     "soundEffects": ("test_phone_guided_sfx.py", "sound_effects"),
     "mediaOverlays": ("test_phone_subtitled_editor_commit.py", "media_overlays"),
+    "phoneTimedCards": ("test_editor_commit.py", "phone_timed_cards"),
     "visualBlocks": ("test_phone_authored_editor_media.py", "visual_blocks"),
     "motionScenes": ("test_phone_voiceover_editor_lanes.py", "motion_scenes"),
     "cameraEffects": ("test_phone_editor_media.py", "camera_effects"),

@@ -135,7 +135,14 @@ def test_unified_photo_overlay_pins_every_requested_image_as_a_nonfullscreen_car
                         "rationale": "Use the clips as the base.",
                     },
                 },
-                "brief_updates": [{"kind": "style", "scope": "global", "description": request}],
+                "brief_updates": [
+                    {
+                        "kind": "style",
+                        "scope": "global",
+                        "description": request,
+                        "facts": {"photo_placement": "overlay"},
+                    }
+                ],
             }
         ),
         MainCreatorInput(user_message=request, capability_manifest=manifest, brief_enabled=True),

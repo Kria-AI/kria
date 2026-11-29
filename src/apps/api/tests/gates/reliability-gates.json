@@ -5103,12 +5103,13 @@
         "tests/kria/test_photo_placement.py",
         "tests/pipeline/test_unified_montage.py",
         "tests/tasks/test_phone_timed_cards_dispatch.py",
-        "tests/services/test_photo_timeline_duration.py"
+        "tests/services/test_photo_timeline_duration.py",
+        "tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe"
       ],
       "harness": "real_compiler",
       "kill_switch": "phone_timed_cards_enabled",
       "evidence": {
-        "offline_replay": "Synthetic provider output, brief binding, montage plan, guided phone recipe and shared editor chat/commit. Wrong placement, wrong identity and closed capability controls.",
+        "offline_replay": "Synthetic model-authored brief facts and editor ops, brief binding, montage plan, guided phone recipe and shared chat/commit. Words alone never authorize placement; wrong placement, wrong identity and closed capability controls. Named Save test covers update, omission and clear.",
         "live_model": "Not run; the request prohibits paid calls.",
         "native_output": "Both timed-card edit/reopen and preview/export pixel tests passed on the initial base. Four synthetic tests passed again with the generated native contract and exact independent #2588 formatter patch applied temporarily; that patch was reversed. Clean-head native CI pending.",
         "production": "Not deployed."

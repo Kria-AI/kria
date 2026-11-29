@@ -53,7 +53,7 @@ from app.kria.brief_route import fold_text, loose_text, wants_filming_time_text
 from app.kria.compose_with_ops import compose_unmet_with_ops
 from app.kria.duplicate_send import is_duplicate_answer
 from app.kria.order_replacement import OrderReplacementProof
-from app.kria.photo_placement import bind_photo_placement_updates, requirement_photo_placement
+from app.kria.photo_placement import requirement_photo_placement
 from app.kria.removed_messages import is_removed, removed_turn_ids_sync
 from app.kria.reply_language import detect_chat_language
 from app.kria.select_asks import withdrawn_photo_asks
@@ -814,7 +814,7 @@ def apply_updates(
     word wins over an earlier waiver and a retry changes nothing.
     """
     prior = prior or CreativeBrief()
-    updates = bind_photo_placement_updates(list(updates), creator_text)
+    updates = list(updates)
     live_by_id = {req.id: req for req in prior.live()}
     known_ids = {req.id for req in prior.requirements}
     if any(

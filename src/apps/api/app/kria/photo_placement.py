@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import math
-import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
-from app.text_fold import loose_text
+from app.services.editor_limits import MOTION_FPS
 
 if TYPE_CHECKING:
     from app.agents._schemas.creator_agent import ResolvedCreatorManifest
@@ -14,53 +13,6 @@ if TYPE_CHECKING:
 
 PhotoPlacement = Literal["overlay", "sequence"]
 PHOTO_PLACEMENT_FACT = "photo_placement"
-
-_PHOTOS = r"(?:photos|pictures|images|stills|fotograflar\w*|resimler\w*)"
-_VIDEOS = r"(?:videos?|clips?|footage|videolar\w*|klipler\w*)"
-_OVERLAY = re.compile(
-    rf"\b{_PHOTOS}\b\s+(?:(?:should|must)\s+)?(?:go\s+|appear\s+|be\s+)?"
-    rf"(?:on top of|over|overlaid on|as overlays over)\s+(?:(?:the|my)\s+)?{_VIDEOS}\b"
-    rf"|\b(?:overlay|superimpose)\s+(?:(?:the|my|all)\s+)*{_PHOTOS}\s+"
-    rf"(?:on|over)\s+(?:(?:the|my)\s+)?{_VIDEOS}\b"
-    rf"|\b{_PHOTOS}\s+{_VIDEOS}\s+(?:ustune|uzerine)\b"
-)
-_SEQUENCE = re.compile(
-    rf"\b{_PHOTOS}\b\s+(?:(?:should|must)\s+)?(?:go\s+|appear\s+|be\s+)?"
-    rf"(?:in\s+)?between\s+(?:(?:the|my)\s+)?{_VIDEOS}\b"
-    rf"|\b{_PHOTOS}\s+{_VIDEOS}\s+(?:arasina|aralarina)\b"
-)
-_NEGATED = re.compile(r"\b(?:not|never|don't|do not|dont|no longer)\b[^,.!?;]*$")
-_NEGATED_TR = re.compile(r"\b(?:koyma|ekleme|gosterme|olmasin)\b")
-_QUOTED = re.compile(r"""[“"][^”"]*[”"]|(?<!\w)'[^']+'(?!\w)""")
-_EXPLICIT_REBUILD = re.compile(
-    r"\b(?:redo|remake|recreate|rebuild|regenerate)\s+(?:the\s+|my\s+)?"
-    r"(?:whole\s+|entire\s+)?(?:video|edit|montage)\b"
-    r"|\b(?:start|make)(?:\s+it)?\s+(?:over|from scratch)\b"
-    r"|\b(?:bastan|sifirdan)\s+(?:yap|olustur|hazirla)\w*"
-)
-
-
-def recognize_photo_placement(text: str | None) -> PhotoPlacement | None:
-    """Recognize a global photo placement instruction, not a named asset or timed card."""
-    folded = loose_text(_QUOTED.sub("", text or ""))
-    positives: list[tuple[int, PhotoPlacement]] = []
-    for pattern, mode in ((_OVERLAY, "overlay"), (_SEQUENCE, "sequence")):
-        for match in pattern.finditer(folded):
-            before = folded[max(0, match.start() - 35) : match.start()]
-            after = re.split(r"[,.;!?]", folded[match.end() :], maxsplit=1)[0]
-            if (
-                not _NEGATED.search(before)
-                and not _NEGATED_TR.match(after.strip())
-                and not re.search(r"\b(?:some|a few|certain|bazi)\s+$", before)
-            ):
-                positives.append((match.start(), mode))
-    return max(positives)[1] if positives else None
-
-
-def scoped_photo_placement(text: str | None) -> bool:
-    return bool(
-        recognize_photo_placement(text) and not _EXPLICIT_REBUILD.search(loose_text(text or ""))
-    )
 
 
 def requirement_photo_placement(
@@ -80,38 +32,6 @@ def photo_placement_of(brief: CreativeBrief | None) -> PhotoPlacement | None:
         if placement is not None:
             return placement
     return None
-
-
-def bind_photo_placement_updates(
-    updates: list[BriefUpdate], creator_text: str | None
-) -> list[BriefUpdate]:
-    """Recover explicit placement when the model repeats it but omits the typed fact."""
-    placement = recognize_photo_placement(creator_text)
-    if placement is None:
-        return updates
-    from app.kria.brief import _MAX_DESCRIPTION_CHARS, BriefUpdate
-
-    for index, update in enumerate(updates):
-        if update.operation == "remove":
-            continue
-        if PHOTO_PLACEMENT_FACT in update.facts or (
-            update.kind == "style"
-            and update.scope == "global"
-            and recognize_photo_placement(update.description) is not None
-        ):
-            updates[index] = update.model_copy(
-                update={"facts": {**update.facts, PHOTO_PLACEMENT_FACT: placement}}
-            )
-            return updates
-    return [
-        *updates,
-        BriefUpdate(
-            kind="style",
-            scope="global",
-            description=(creator_text or "")[:_MAX_DESCRIPTION_CHARS],
-            facts={PHOTO_PLACEMENT_FACT: placement},
-        ),
-    ]
 
 
 @dataclass(frozen=True)
@@ -236,7 +156,6 @@ def rendered_photo_placement(
 
 PHOTO_DEFAULT_HOLD_FRAMES = 36
 PHOTO_MIN_HOLD_FRAMES = 9
-PHOTO_FPS = 30
 
 
 def photo_overlay_hold_of(brief: CreativeBrief | None) -> float | None:
@@ -263,8 +182,8 @@ def schedule_photo_windows(
     """Allocate whole frame intervals over video, excluding other cards."""
     free: list[tuple[int, int]] = []
     for start, end in sorted(video_windows):
-        left = math.ceil(start * PHOTO_FPS - 1e-6)
-        right = math.floor(end * PHOTO_FPS + 1e-6)
+        left = math.ceil(start * MOTION_FPS - 1e-6)
+        right = math.floor(end * MOTION_FPS + 1e-6)
         if left >= right:
             continue
         if free and left <= free[-1][1]:
@@ -272,8 +191,8 @@ def schedule_photo_windows(
         else:
             free.append((left, right))
     for start, end in occupied:
-        left = math.floor(start * PHOTO_FPS + 1e-6)
-        right = math.ceil(end * PHOTO_FPS - 1e-6)
+        left = math.floor(start * MOTION_FPS + 1e-6)
+        right = math.ceil(end * MOTION_FPS - 1e-6)
         remaining = []
         for a, b in free:
             if right <= a or left >= b:
@@ -285,7 +204,7 @@ def schedule_photo_windows(
                     remaining.append((right, b))
         free = remaining
     fixed = [
-        (media_id, max(1, round(seconds * PHOTO_FPS)) if seconds is not None else None)
+        (media_id, max(1, round(seconds * MOTION_FPS)) if seconds is not None else None)
         for media_id, seconds in requests
     ]
     for default in range(PHOTO_DEFAULT_HOLD_FRAMES, PHOTO_MIN_HOLD_FRAMES - 1, -1):
@@ -300,7 +219,7 @@ def schedule_photo_windows(
                     cursor = free[index][0]
             if index == len(free):
                 break
-            result[media_id] = (cursor / PHOTO_FPS, (cursor + frames) / PHOTO_FPS)
+            result[media_id] = (cursor / MOTION_FPS, (cursor + frames) / MOTION_FPS)
             cursor += frames
         if len(result) == len(fixed):
             return result

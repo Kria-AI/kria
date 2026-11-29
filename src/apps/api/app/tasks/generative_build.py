@@ -4905,6 +4905,7 @@ def _phone_timed_card_lane(
         from app.kria.photo_placement import schedule_photo_windows  # noqa: PLC0415
         from app.pipeline.phone_subtitled_lanes import SubtitledOverlayCard  # noqa: PLC0415
         from app.pipeline.phone_timed_cards import CARD_SCALE, CARD_SPOTS  # noqa: PLC0415
+        from app.services.editor_limits import FRAME_S  # noqa: PLC0415
 
         existing_ids = {card.media_id for card in cards if card.kind == "image"}
         explicit_ids = {str(row.get("visual_id", "")).removeprefix("asset-") for row in rows}
@@ -4914,7 +4915,7 @@ def _phone_timed_card_lane(
             hold_s = float(pin["hold_s"]) if "hold_s" in pin else None
             if media_id in existing_ids:
                 if hold_s is not None and not any(
-                    card.media_id == media_id and abs(card.end_s - card.start_s - hold_s) < 1 / 30
+                    card.media_id == media_id and abs(card.end_s - card.start_s - hold_s) < FRAME_S
                     for card in cards
                 ):
                     raise ValueError("Two requested timings for a photo overlay conflict.")

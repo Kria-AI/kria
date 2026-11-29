@@ -146,9 +146,8 @@ from app.kria.narration_notes import (
 from app.kria.order_replacement import OrderReplacementProof
 from app.kria.paid_call_scope import paid_call_request_id
 from app.kria.photo_placement import (
-    bind_photo_placement_updates,
     photo_placement_of,
-    scoped_photo_placement,
+    requirement_photo_placement,
 )
 from app.kria.removed_messages import is_removed, removed_turn_ids
 from app.kria.reply_language import (
@@ -3182,6 +3181,12 @@ async def _plan_editor_revision(
 ) -> KriaTurnPlan | None:
     if requirements is None:
         requirements = _turn_requirements.get()
+    placement_asks = [
+        placement
+        for req in requirements
+        if (placement := requirement_photo_placement(req)) is not None
+    ]
+    single_placement = placement_asks[0] if len(requirements) == 1 and placement_asks else None
     try:
         target = await _load_editor_target(
             db, thread_id=thread_id, item=item, **_state_kw(editor_state)
@@ -3234,6 +3239,7 @@ async def _plan_editor_revision(
         compile_check=target.compile_check,
         text_design=None if preview_only else _chat_text_design(target, user_message),
         **({"preview_only": True} if preview_only else {}),
+        **({"photo_placement": single_placement} if single_placement is not None else {}),
     )
     ops = [] if preview_only else list(response.ops or [])
     if title_answer is not None:
@@ -3330,7 +3336,7 @@ async def _plan_editor_revision(
         not preview_only
         and response.outcome in {"unsupported", "no_effect"}
         and is_overlay_display_ask(user_message)
-        and not scoped_photo_placement(user_message)
+        and not placement_asks
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a
@@ -3357,7 +3363,7 @@ async def _plan_editor_revision(
         if (
             not preview_only
             and response.outcome == "unsupported"
-            and not scoped_photo_placement(user_message)
+            and not placement_asks
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
         ):
@@ -9282,8 +9288,6 @@ async def _plan_live_turn(
                 if batch is not None:
                     pre_extracted_retrieved_ids.extend(batch.requirement_ids)
             semantic_request_scope, clarification = _extraction_request_scope(extraction_outputs)
-            if semantic_request_scope == "rebuild" and scoped_photo_placement(user_message):
-                semantic_request_scope = "edit"
             # A retry that cannot be distinguished from a remake must not mutate
             # the ledger or fall through to an editor/default rebuild decision.
             if semantic_request_scope == "clarify":
@@ -9325,15 +9329,8 @@ async def _plan_live_turn(
             }
             # KRI-776: the creator's own moment numbers ride on the brief, whatever the
             # extractor's paraphrase kept.
-            pre_extracted_updates = tuple(
-                bind_photo_placement_updates(
-                    list(
-                        carry_moment_ask(
-                            prior_brief, tuple(unique_extracted.values()), user_message
-                        )
-                    ),
-                    user_message,
-                )
+            pre_extracted_updates = carry_moment_ask(
+                prior_brief, tuple(unique_extracted.values()), user_message
             )
             extracted_delegation = _declares_delegation(extraction_outputs, pre_extracted_updates)
             extracted_read_ids = extraction_inputs.delegation_read_ids
@@ -9674,12 +9671,7 @@ async def _plan_live_turn(
     }
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
-    updates = tuple(
-        bind_photo_placement_updates(
-            list(carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)),
-            user_message,
-        )
-    )
+    updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
     updates = await _with_approved_copy(
         db,
         thread_id=thread_id,
@@ -9999,23 +9991,12 @@ async def extract_deferred_brief(
         _adopt_read_language(output)
         _note_starts_fresh(output)
     scope, _clarification = _extraction_request_scope(extraction_outputs)
-    if scope == "rebuild" and scoped_photo_placement(user_message):
-        scope = "edit"
     if scope in {"clarify", "preview"}:
         return (), None
-    updates = tuple(
-        bind_photo_placement_updates(
-            list(
-                carry_moment_ask(
-                    prior_brief,
-                    tuple(
-                        update for output in extraction_outputs for update in output.brief_updates
-                    ),
-                    user_message,
-                )
-            ),
-            user_message,
-        )
+    updates = carry_moment_ask(
+        prior_brief,
+        tuple(update for output in extraction_outputs for update in output.brief_updates),
+        user_message,
     )
     effective = apply_updates(prior_brief, updates, source_turn_id=None, creator_text=user_message)
     fresh = new_requirements(prior_brief, effective)

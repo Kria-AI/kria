@@ -3165,6 +3165,61 @@
    "app/kria/intro_look_ask.py",
    "Your intro look didn't fit this take, so I kept a plain title.",
    "Seçtiğin giriş görünümü bu çekime sığmadı, bu yüzden başlığı sade bıraktım."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There are no selected photos to place.",
+   "Yerleştirilecek seçili fotoğraf yok."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There isn't enough video to show all the photos on top.",
+   "Tüm fotoğrafları üzerinde gösterecek kadar video yok."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Some selected photos are not ready.",
+   "Bazı seçili fotoğraflar hazır değil."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I can't fit the requested photo timing over the video.",
+   "İstediğin fotoğraf süresini videonun üzerine sığdıramıyorum."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I can't put the photos over the video in this edit.",
+   "Bu düzenlemede fotoğrafları videonun üzerine yerleştiremiyorum."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The photos will play on top of the videos, not as separate clips.",
+   "Fotoğraflar ayrı klip olarak değil, videoların üzerinde görünecek."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The photos will play as separate clips.",
+   "Fotoğraflar ayrı klipler olarak görünecek."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The edit doesn't place every selected photo in the requested layer.",
+   "Düzenleme seçilen her fotoğrafı istediğin katmana yerleştirmiyor."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I can't move these photos over the videos in this editor. Your edit is unchanged.",
+   "Bu editörde fotoğrafları videoların üzerine taşıyamıyorum. Düzenlemen değişmedi."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "There are no separate photo clips left to move onto the videos.",
+   "Videoların üzerine taşınacak ayrı fotoğraf klibi kalmadı."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I prepared the photos as overlays on the existing videos.",
+   "Fotoğrafları mevcut videoların üzerine katman olarak hazırladım."
   ]
  ],
  "retired": [

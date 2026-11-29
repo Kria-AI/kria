@@ -270,6 +270,7 @@ def _photo_overlay_preflight_problem(
     from app.agents._schemas.reaction_beats import TimedCard  # noqa: PLC0415
     from app.kria.photo_placement import schedule_photo_windows  # noqa: PLC0415
     from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
+    from app.services.editor_limits import FRAME_S  # noqa: PLC0415
     from app.services.phone_rollout import phone_timed_cards_supported  # noqa: PLC0415
 
     if not phone_timed_cards_supported():
@@ -324,7 +325,7 @@ def _photo_overlay_preflight_problem(
         if pin["manifest_id"] in already_placed:
             if (
                 requested is not None
-                and abs(already_placed[pin["manifest_id"]] - requested) >= 1 / 30
+                and abs(already_placed[pin["manifest_id"]] - requested) >= FRAME_S
             ):
                 return "photo_timing_unavailable"
         else:
