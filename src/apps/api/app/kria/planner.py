@@ -216,6 +216,7 @@ from app.schemas.user_song import (
 from app.services import clip_order_card, clip_order_ledger
 from app.services.anchor_exclusions import withdraw_excluded_anchors
 from app.services.choice_questions import (
+    CONFLICT_INTRO_LOOK,
     CONFLICT_ORDER_VS_GROUP,
     CONFLICT_TEXT_DESIGN,
     CONTENT_KEY,
@@ -8059,20 +8060,21 @@ async def _gate_unresolved_choices(
         if settings.informative_text_designs_enabled
         else None
     ) or _creator_messages(events)
+    capability = ChoiceCapability(
+        max_duration_s=_edit_cap_s(strategy),
+        creator_id=creator_id,
+        voice_route=settings.voice_behind_footage_enabled,
+        speech_occurrence=settings.speech_occurrence_question_enabled,
+        client_protocol=planned.client_protocol,
+        creator_request=creator_request,
+        thread_id=thread_id,
+    )
     resolution = resolve_choices(
         strategy,
         answered_brief(brief, strategy),
         enriched_snapshot,
         events,
-        ChoiceCapability(
-            max_duration_s=_edit_cap_s(strategy),
-            creator_id=creator_id,
-            voice_route=settings.voice_behind_footage_enabled,
-            speech_occurrence=settings.speech_occurrence_question_enabled,
-            client_protocol=planned.client_protocol,
-            creator_request=creator_request,
-            thread_id=thread_id,
-        ),
+        capability,
     )
     if resolution.question is not None:
         if resolution.question.kind == "title_text":
@@ -8113,6 +8115,15 @@ async def _gate_unresolved_choices(
                 brief=brief,
                 media_snapshot=enriched_snapshot,
                 client_protocol=planned.client_protocol,
+            )
+        elif candidate.kind == CONFLICT_INTRO_LOOK:
+            from app.kria.intro_look_ask import with_intro_previews  # noqa: PLC0415
+
+            question = with_intro_previews(
+                question,
+                strategy=resolution.strategy,
+                media_snapshot=enriched_snapshot,
+                capability=capability,
             )
         if frozen_music is not None:
             question["length_context"] = {

@@ -1,0 +1,133 @@
+"""KRI-1660: the intro-look question's previews, drawn on the creator's iPhone.
+
+Each look's tile is that look's own placed rows (`intro_look_fit`), compiled for the phone the
+way the render draws them (`intro_styles.preview_layers`, the editor's "Try intro styles" tiles
+use the same), over a frame early in her speaker take. "Just the title" shows today's plain
+title. The wire shape is the text design picker's (`text_design_ask`): ``choice_question``
+version 2 with a ``preview`` on every option, for a build that draws them. Previews are all or
+nothing, and past ``MAX_PREVIEWS_BYTES`` the question goes out as text-only cards.
+
+The known gap: there is no face band before the render, so the tiles sit on the typical speaker
+and her real face can move the look to another zone at render, or keep the plain title.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import structlog
+
+log = structlog.get_logger()
+
+
+def _speaker_frame(media_snapshot: Mapping[str, Any] | None, time_s: float) -> dict | None:
+    """Her speaker take (the first clip whose understanding has her talking to camera, else her
+    first clip), at the second the still shows: the title opens the take."""
+    from app.kria.text_design_ask import _frame  # noqa: PLC0415
+    from app.services.choice_questions import _row_duration_s  # noqa: PLC0415
+    from app.services.clip_understanding import clip_record  # noqa: PLC0415
+
+    for row in (media_snapshot or {}).get("clip_assignments") or []:
+        if not isinstance(row, Mapping) or not row.get("media_id"):
+            continue
+        if str(row.get("kind") or "video") == "image":
+            continue
+        record = clip_record(row.get("analysis"), kind="video")
+        if record.speech.to_camera or record.people.speaks_to_camera:
+            duration = _row_duration_s(row)
+            at_s = min(time_s, duration / 2) if duration else time_s
+            return {"media_id": str(row["media_id"]), "media_kind": "video", "at_s": round(at_s, 3)}
+    frame = _frame(media_snapshot)
+    if frame is None or frame["media_kind"] == "image":
+        return frame
+    return {**frame, "at_s": round(time_s, 3)}
+
+
+def _plain_rows(offer: Any) -> list[dict[str, Any]]:
+    """Today's plain Talking title for her words, styled under the draft's text policy and placed
+    on the same typical speaker as the looks."""
+    from app.pipeline import intro_scene as scene_mod  # noqa: PLC0415
+    from app.pipeline import intro_styles as styles  # noqa: PLC0415
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.phone_title_look import _HOLD_S  # noqa: PLC0415
+    from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
+
+    title = styles.Title(
+        rows=(),
+        words=offer.title,
+        start_s=0.0,
+        end_s=float(_HOLD_S),
+        language=offer.language,
+        is_intro_stack=False,
+        intro_key=None,
+    )
+    evidence = styles.Evidence(
+        face=scene_mod.__getattr__("TYPICAL_FACE"),
+        face_source="typical",
+        zones=styles._TOP_BAND_ZONES,
+    )
+    return styles.plain_title_rows(
+        title,
+        route="talking",
+        variant={},
+        assembly={PHONE_TEXT_STYLE_FIELD: offer.policy or {}},
+        evidence=evidence,
+        canvas=PORTRAIT,
+        timeline_duration_s=float(_HOLD_S),
+    )
+
+
+def _preview(rows: Sequence[Mapping[str, Any]], media_snapshot: Any) -> dict[str, Any]:
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.intro_styles import preview_layers  # noqa: PLC0415
+
+    time_s, layers, fonts = preview_layers(rows, canvas=PORTRAIT)
+    frame = _speaker_frame(media_snapshot, time_s)
+    if frame is None:
+        raise ValueError("no clip to draw over")
+    return {**frame, "time_s": time_s, "text_layers": layers, "fonts": fonts}
+
+
+def with_intro_previews(
+    question: Mapping[str, Any],
+    *,
+    strategy: Mapping[str, Any],
+    media_snapshot: Mapping[str, Any] | None,
+    capability: Any,
+) -> dict[str, Any]:
+    """``question`` as version 2 with a preview on every option, "Just the title" included.
+    ``strategy`` and ``capability`` are what the question was asked from, so the looks are the
+    ones the collector offered. Anything that cannot be previewed leaves the text-only question,
+    which every build answers the same way."""
+    from app.kria.text_design_ask import MAX_PREVIEWS_BYTES, PREVIEW_VERSION  # noqa: PLC0415
+    from app.pipeline.intro_look_fit import PLAIN  # noqa: PLC0415
+    from app.services.choice_questions import intro_look_offer  # noqa: PLC0415
+    from app.services.client_protocol import INTRO_STYLES_PROTOCOL  # noqa: PLC0415
+
+    plain = dict(question)
+    protocol = getattr(capability, "client_protocol", None)
+    if protocol is None or protocol < INTRO_STYLES_PROTOCOL:  # the first build with these fonts
+        return plain
+    try:
+        offer = intro_look_offer(strategy, media_snapshot, capability)
+        if offer is None:
+            return plain
+        rows = {look.key: look.rows for look in offer.looks}
+        upgraded = copy.deepcopy(plain)
+        for option in upgraded.get("options") or []:
+            key = str(option["key"])
+            option["preview"] = _preview(
+                _plain_rows(offer) if key == PLAIN else rows[key], media_snapshot
+            )
+    except Exception:  # noqa: BLE001
+        log.exception("kria_intro_look_preview_failed")
+        return plain
+    size = len(json.dumps(upgraded["options"], separators=(",", ":")).encode("utf-8"))
+    if size > MAX_PREVIEWS_BYTES:
+        log.warning("kria_intro_look_preview_too_large", bytes=size)
+        return plain
+    upgraded["version"] = PREVIEW_VERSION
+    return upgraded

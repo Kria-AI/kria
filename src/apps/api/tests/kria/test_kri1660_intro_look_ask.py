@@ -174,6 +174,86 @@ async def test_a_talking_draft_is_asked_with_plain_last_and_none_recommended(
     assert plain == ("Sadece başlık" if language == "tr" else "Just the title")
 
 
+def _layer_text(preview: dict) -> str:
+    return " ".join(run["text"] for layer in preview["text_layers"] for run in layer["runs"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("title", "language"), [(EN, None), (TR, "tr")], ids=["en", "tr"])
+async def test_every_tile_draws_her_title_over_her_speaker_take(
+    monkeypatch, looks_on, title, language
+):
+    snapshot = {
+        "clip_assignments": [
+            {"media_id": "broll", "kind": "video", "duration_s": 6.0},
+            {
+                "media_id": "take",
+                "kind": "video",
+                "duration_s": 12.0,
+                "analysis": {"understanding": {"people": {"speaks_to_camera": True}}},
+            },
+        ],
+        "clip_paths": ["users/u/analysis-proxy-broll.mp4", "users/u/analysis-proxy-take.mp4"],
+    }
+    question = _question(
+        await _gate(monkeypatch, opening_title=title, language=language, snapshot=snapshot)
+    )
+    assert question["version"] == 2
+    seed = fit.look_seed(THREAD, CREATOR, title)
+    looks = {look.key: look for look in fit.fitted_intro_looks(title, seed, language)}
+
+    def capitals(word: str) -> str:
+        return word.replace("i", "İ").upper() if language == "tr" else word.upper()
+
+    for option in question["options"]:
+        preview = option["preview"]
+        assert preview["media_id"] == "take" and preview["media_kind"] == "video"
+        assert 0 < preview["at_s"] <= 6.0
+        drawn = _layer_text(preview).split()
+        assert len(drawn) == len(title.split())
+        for shown, word in zip(drawn, title.split(), strict=True):
+            assert shown in (word, capitals(word)), (option["key"], shown, word)
+        fonts = {run["font_asset_id"] for layer in preview["text_layers"] for run in layer["runs"]}
+        assert fonts <= set(preview["fonts"])
+        if option["key"] != fit.PLAIN:
+            from app.pipeline.canvas import PORTRAIT
+            from app.pipeline.intro_styles import preview_layers
+
+            assert (preview["time_s"], preview["text_layers"]) == preview_layers(
+                looks[option["key"]].rows, canvas=PORTRAIT
+            )[:2]
+
+
+@pytest.mark.asyncio
+async def test_an_older_build_gets_text_cards(monkeypatch, looks_on):
+    monkeypatch.setattr(settings, "intro_look_ask_min_client_protocol", INTRO_STYLES_PROTOCOL - 1)
+    question = _question(await _gate(monkeypatch, protocol=INTRO_STYLES_PROTOCOL - 1))
+    assert question["version"] == 1
+    assert not any("preview" in option for option in question["options"])
+
+
+@pytest.mark.asyncio
+async def test_previews_past_the_cap_go_out_as_text_cards(monkeypatch, looks_on):
+    from app.kria import text_design_ask
+
+    monkeypatch.setattr(text_design_ask, "MAX_PREVIEWS_BYTES", 1024)
+    capped = _question(await _gate(monkeypatch))
+    assert capped["version"] == 1 and len(capped["options"]) == fit.MAX_LOOKS + 1
+
+
+@pytest.mark.asyncio
+async def test_a_preview_that_fails_keeps_every_option_as_text(monkeypatch, looks_on):
+    from app.kria import intro_look_ask
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no plain title")
+
+    monkeypatch.setattr(intro_look_ask, "_plain_rows", broken)
+    question = _question(await _gate(monkeypatch))
+    assert question["version"] == 1
+    assert not any("preview" in option for option in question["options"])
+
+
 @pytest.mark.asyncio
 async def test_two_turns_offer_the_same_looks(monkeypatch, looks_on):
     first = _question(await _gate(monkeypatch))

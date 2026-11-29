@@ -1330,36 +1330,46 @@ def preview_for(
 ) -> dict[str, Any] | None:
     """The option's own placed rows compiled for the phone, exactly as the render would draw them
     (no restyle), over her clip under the title (F17). ``None`` when anything fails."""
-    from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
-    from app.pipeline.generative_overlays import build_overlays_from_text_elements  # noqa: PLC0415
-    from app.pipeline.portable_text_layout import compile_text_overlay  # noqa: PLC0415
-
     try:
-        _start, end = title_window(rows)
-        last_entrance = max(float(r["start_s"]) for r in rows)  # KRI-1618: a late accent line
-        time_s = round(
-            last_entrance + min(_PREVIEW_AFTER_ENTRANCE_S, _PREVIEW_SHARE * (end - last_entrance)),
-            3,
-        )
+        time_s, layers, fonts = preview_layers(rows, canvas=canvas)
         frame = _frame_under(frame_source, variant_id, time_s)
         if frame is None:
             return None
-        overlays = build_overlays_from_text_elements(
-            [TextElement.model_validate(dict(r)) for r in rows],
-            video_duration_s=max(end, 0.1),
-            independent_box_alignment=True,
-        )
-        layers: list[dict] = []
-        fonts: dict[str, str] = {}
-        for index, overlay in enumerate(overlays):
-            layer, font = compile_text_overlay(overlay, layer_id=f"preview-{index}", canvas=canvas)
-            layers.append(layer.model_dump(mode="json", exclude_none=True))
-            if font is not None:
-                fonts[font.id] = font.catalog_id
         return {**frame, "time_s": time_s, "text_layers": layers, "fonts": fonts}
     except Exception as exc:  # noqa: BLE001 - previews are all or nothing
         log.warning("intro_styles.preview_failed", error=str(exc)[:200])
         return None
+
+
+def preview_layers(
+    rows: Sequence[Mapping[str, Any]], *, canvas: Any
+) -> tuple[float, list[dict], dict[str, str]]:
+    """``(time_s, text_layers, fonts)``: the second of the rows' own clock a still shows (just
+    after the last line has come in) and the rows compiled for the phone as the render draws
+    them. Raises on rows that cannot be compiled."""
+    from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
+    from app.pipeline.generative_overlays import build_overlays_from_text_elements  # noqa: PLC0415
+    from app.pipeline.portable_text_layout import compile_text_overlay  # noqa: PLC0415
+
+    _start, end = title_window(rows)
+    last_entrance = max(float(r["start_s"]) for r in rows)  # KRI-1618: a late accent line
+    time_s = round(
+        last_entrance + min(_PREVIEW_AFTER_ENTRANCE_S, _PREVIEW_SHARE * (end - last_entrance)),
+        3,
+    )
+    overlays = build_overlays_from_text_elements(
+        [TextElement.model_validate(dict(r)) for r in rows],
+        video_duration_s=max(end, 0.1),
+        independent_box_alignment=True,
+    )
+    layers: list[dict] = []
+    fonts: dict[str, str] = {}
+    for index, overlay in enumerate(overlays):
+        layer, font = compile_text_overlay(overlay, layer_id=f"preview-{index}", canvas=canvas)
+        layers.append(layer.model_dump(mode="json", exclude_none=True))
+        if font is not None:
+            fonts[font.id] = font.catalog_id
+    return time_s, layers, fonts
 
 
 # --- the offer ----------------------------------------------------------------------------------
