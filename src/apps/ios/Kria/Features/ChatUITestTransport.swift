@@ -52,6 +52,13 @@ enum ChatUITestTransport {
     }
 
     static func api() -> KriaAPI {
+        if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_SAVED_RELINK"] == "1" {
+            Task { @MainActor in
+                let file = FileManager.default.temporaryDirectory.appending(path: "wrong-original-\(UUID().uuidString).png")
+                try? Data([1, 2, 3]).write(to: file)
+                SavedUploadsView.debugRelinkFile = file
+            }
+        }
         if ProcessInfo.processInfo.environment["KRIA_GENERATED_MEDIA"] == "1" {
             URLProtocol.registerClass(GeneratedMediaImageFixtureProtocol.self)
         }
@@ -252,6 +259,7 @@ final class CreationChatFixture: @unchecked Sendable {
     private var slideGenerationTargets: [String: String] = [:]
     private var generatedMediaOperations: [String: [String: Any]] = [:]
     private var generatedMediaAssets: [String: [[String: Any]]] = [:]
+    private var rejectedMontagePhotoReservations: Set<String> = []
     private var generatedMediaPostCount = 0
     private var generatedMediaLookupCount = 0
     private var rejectedGeneratedMediaEvent: String?
@@ -864,6 +872,18 @@ final class CreationChatFixture: @unchecked Sendable {
             return response(operation)
         }
         let montageMediaAudit = ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] == "1"
+        if montageMediaAudit, path == "/me/media-assets", request.httpMethod == "GET" {
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_MONTAGE_SAVED_RELINK"] == "1" {
+                let photo: [String: Any] = [
+                    "id": "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "kind": "image", "status": "ready",
+                    "original_declared_sha256": String(repeating: "a", count: 64), "original_byte_count": 3,
+                    "original_availability": "cloud_backed", "metadata_json": ["filename": "Original fixture photo.png"],
+                    "sources": [], "usage": [], "storage_warnings": [],
+                ]
+                return response(["assets": [photo], "active_count": 1, "limit": 500])
+            }
+            return response(["assets": [], "active_count": 0, "limit": 500])
+        }
         if montageMediaAudit, Self.uploadsLand, parts.first == "plan-items", parts.count == 4,
            parts[2] == "assets", parts[3] == "upload-urls", request.httpMethod == "POST" {
             if (body["files"] as? [[String: Any]])?.first?["filename"] as? String == nil {
@@ -877,7 +897,9 @@ final class CreationChatFixture: @unchecked Sendable {
             guard let id = body["reservation_id"] as? String, let name = body["source_filename"] as? String else {
                 return response(["detail": "Fixture needs a reservation and filename"], status: 422)
             }
-            if name.hasSuffix("audit-fail.png") { return response(["detail": "Fixture rejected photo"], status: 422) }
+            if name.hasSuffix("audit-fail.png"), rejectedMontagePhotoReservations.insert(id).inserted {
+                return response(["detail": "Fixture rejected photo once"], status: 422)
+            }
             let visual = ["id": id, "kind": "image", "status": "ready", "source_filename": name]
             generatedMediaAssets[parts[1], default: []].append(visual)
             return response(visual)

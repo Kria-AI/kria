@@ -718,6 +718,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private var canAttachMedia: Bool { attachBlockedReason == nil }
+    private var canRecordFootage: Bool { canAttachMedia && selectedFormat == .talkingToCamera }
 
     private var rerecordFacts: RerecordPhase.Facts {
         let swapping = uploadRecords.contains { $0.projectID == project.id && $0.replacesMediaID != nil && $0.uploadFailed != true }
@@ -2552,9 +2553,8 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// What the composer's + offers (Paper S3.05): Record and Upload for every format, and the optional script and
-    /// voiceover rows only where they mean something. Every row opens Add media on the place it names; at the most
-    /// clips Record and Upload give way to the limit notice and Manage clips.
+    /// The composer's + offers Upload for every format, video recording and script for Talk to Camera,
+    /// and a separate voiceover action for narrated edits.
     private var attachMenu: ChatAttachMenu {
         let takesPhotos = selectedFormat?.usesVisualPool == true
         var replaceOffered = false
@@ -2565,7 +2565,7 @@ private struct CreationWorkspaceView: View {
             offersSaved: capabilities?.mediaLibrary == true,
             takesPhotos: takesPhotos,
             room: room,
-            record: takesPhotos ? nil : { openAttachments(launch: .record, origin: .composerTray) },
+            record: selectedFormat == .talkingToCamera ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
             upload: { openAttachments(launch: .source($0), origin: .composerTray) },
             addScript: selectedFormat == .talkingToCamera ? { openAttachments(launch: .recordWithScript) } : nil,
             addVoiceover: selectedFormat == .narrated ? { openAttachments(launch: .voiceover) } : nil,
@@ -2626,7 +2626,7 @@ private struct CreationWorkspaceView: View {
                     previewVersion: previewVersion,
                     progress: uploadProgress,
                     addFootage: { openAttachments(launch: .chooseSource) },
-                    recordFootage: canAttachMedia ? { openAttachments(launch: .record) } : nil,
+                    recordFootage: canRecordFootage ? { openAttachments(launch: .record) } : nil,
                     manageFootage: { openAttachments() },
                     isBusy: isSending || isActing || isThinking,
                     failures: uploadFailures.filter { $0.projectID == project.id },
@@ -2646,7 +2646,7 @@ private struct CreationWorkspaceView: View {
         case .direction:
             if let approval {
                 DirectionStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     approval: approval,
                     speechCleanup: approval.retryOfExecutionID == nil ? fullThread?.speechCleanup : nil,
@@ -2667,7 +2667,7 @@ private struct CreationWorkspaceView: View {
                 .id("approval-\(approval.id)")
             } else if let thread = fullThread {
                 CreationConfirmationStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,
@@ -2759,7 +2759,7 @@ private struct CreationWorkspaceView: View {
             }
             if failedWorkspacePresentation == .legacyCreationConfirmation, let thread = fullThread {
                 CreationConfirmationStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,

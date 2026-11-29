@@ -333,7 +333,7 @@ final class SongOrderUITests: XCTestCase {
         let attach = on.buttons["chat-attach"]
         XCTAssertTrue(attach.waitForExistence(timeout: 10))
         attach.tap()
-        XCTAssertTrue(on.buttons["attach-record"].waitForExistence(timeout: 5), "the composer + opens the tray")
+        XCTAssertTrue(on.buttons["attach-upload"].waitForExistence(timeout: 5), "the composer + opens the tray")
         let addSong = on.buttons["attach-song"]
         XCTAssertTrue(addSong.exists, "the tray offers Add song where the server advertises it")
         addSong.tap()
@@ -355,7 +355,7 @@ final class SongOrderUITests: XCTestCase {
 
         let off = launch(songOrder: nil, media: false)
         off.buttons["chat-attach"].tap()
-        XCTAssertTrue(off.buttons["attach-record"].waitForExistence(timeout: 5))
+        XCTAssertTrue(off.buttons["attach-upload"].waitForExistence(timeout: 5))
         XCTAssertFalse(off.buttons["attach-song"].exists, "without media.song the tray has no Add song row")
         off.buttons["chat-attach"].tap()
         // Footage stage Upload opens Add media; close the "Upload from" list over it, then step on from footage.

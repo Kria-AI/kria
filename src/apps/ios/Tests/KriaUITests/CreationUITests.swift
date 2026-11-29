@@ -618,7 +618,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(prompt.waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Open projects"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.textFields["Message Kria"].waitForExistence(timeout: 3))
-        // + is always there. Before a video format is chosen it opens the tray with Record and Upload greyed out
+        // + is always there. Before a video format is chosen it opens the tray with Upload greyed out
         // and says why, instead of opening Add media.
         let plus = app.buttons["Attach footage"]
         XCTAssertTrue(plus.exists)
@@ -627,7 +627,7 @@ final class CreationUITests: XCTestCase {
         let reason = app.staticTexts["attach-tray-reason"]
         XCTAssertTrue(reason.waitForExistence(timeout: 5))
         XCTAssertEqual(reason.label, "Choose a video format first.")
-        XCTAssertFalse(app.buttons["attach-record"].isEnabled)
+        XCTAssertFalse(app.buttons["attach-record"].exists)
         XCTAssertFalse(app.buttons["attach-upload"].isEnabled)
         app.buttons["attach-upload"].tap()
         XCTAssertFalse(app.buttons["upload-source-photos"].exists, "a greyed-out Upload does not open the sources")
@@ -715,8 +715,8 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), app.debugDescription)
         XCTAssertTrue(tile2.exists)
         let count = app.staticTexts["gallery-count"]
-        // The gallery leads with a Record cell and a Files switch; Add stays disabled until something is picked.
-        XCTAssertTrue(app.buttons["gallery-record"].exists)
+        // The montage gallery has a Files switch; Add stays disabled until something is picked.
+        XCTAssertFalse(app.buttons["gallery-record"].exists)
         XCTAssertTrue(app.buttons["gallery-files"].exists)
         XCTAssertFalse(app.buttons["photos-picker-done"].isEnabled)
         // Slide across three tiles: all selected, numbered in touch order.
@@ -823,7 +823,8 @@ final class CreationUITests: XCTestCase {
         let plus = app.buttons["chat-attach"]
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
         plus.tap()
-        XCTAssertTrue(app.buttons["attach-record"].waitForExistence(timeout: 5), "the tray leads with Record")
+        XCTAssertTrue(app.buttons["attach-upload"].waitForExistence(timeout: 5), "the montage tray offers Upload")
+        XCTAssertFalse(app.buttons["attach-record"].exists)
         let upload = app.buttons["attach-upload"]
         XCTAssertTrue(upload.exists)
         XCTAssertFalse(app.buttons["upload-source-photos"].exists, "Photos only appears once Upload is chosen")

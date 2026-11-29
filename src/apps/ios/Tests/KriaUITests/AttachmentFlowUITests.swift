@@ -12,6 +12,7 @@ final class AttachmentFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Add footage"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Photos play as clips in your montage."].exists)
         XCTAssertTrue(app.staticTexts["Photos and videos"].exists)
+        XCTAssertFalse(app.buttons["source-record"].exists)
         capture(app, "01-add-footage")
         app.buttons["attachment-next"].tap()
         XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 10))
@@ -26,6 +27,49 @@ final class AttachmentFlowUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 10))
         app.buttons["attachment-close"].tap()
         XCTAssertTrue(attach.waitForExistence(timeout: 10))
+    }
+
+    func testMontageSavedUploadsEmptyStateOffersPhotosWithoutReuseCopy() {
+        let app = openMontageSavedUploads()
+        XCTAssertTrue(app.staticTexts["No saved uploads yet"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Choose photos or videos from Photos or Files."].exists)
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "will appear here for reuse")).firstMatch.exists)
+        let photos = app.buttons["Choose from Photos"]
+        XCTAssertTrue(photos.exists)
+        capture(app, "06-montage-saved-uploads-empty")
+        app.buttons["saved-uploads-cancel"].tap()
+        XCTAssertTrue(app.buttons["montage-footage-upload"].waitForExistence(timeout: 10))
+    }
+
+    func testMontageSavedPhotoRelinkNamesTheOriginalPhotoOrVideo() {
+        let app = openMontageSavedUploads(brokenSavedPhoto: true)
+        let photo = app.buttons["saved-upload-tile-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 10)); photo.tap()
+        let error = app.staticTexts["saved-uploads-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertTrue(error.label.hasPrefix("Choose the matching original photo or video from Files."))
+        XCTAssertFalse(error.label.contains("match the original video"))
+        XCTAssertTrue((photo.value as? String)?.hasPrefix("Not selected") == true)
+    }
+
+    func testMontageKeepsTheNoticeForAnUnreadableFileWithoutAnUploadRow() {
+        let app = openMontageMediaSheets(unreadableFile: true)
+        app.buttons["attachment-back"].tap()
+        let footage = app.scrollViews["attachment-step-footage"]
+        let notice = footage.staticTexts["Selected item: This file couldn’t be read. Try Files or choose it again."]
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        XCTAssertFalse(footage.buttons["Retry"].exists)
+        footage.buttons["Dismiss"].tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+    }
+
+    private func openMontageSavedUploads(brokenSavedPhoto: Bool = false) -> XCUIApplication {
+        let app = openMontageMediaSheets(brokenSavedPhoto: brokenSavedPhoto)
+        app.buttons["attachment-back"].tap()
+        app.buttons["montage-footage-upload"].tap()
+        let saved = app.buttons["saved-uploads-open"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 10)); saved.tap()
+        return app
     }
 
     func testMixedMontageFootageConfirmsOnceAndKeepsSuccessfulPicksInOrder() {
@@ -50,6 +94,7 @@ final class AttachmentFlowUITests: XCTestCase {
             app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "gallery-tile-", label))
         }
         openPhotos()
+        XCTAssertFalse(app.buttons["gallery-record"].exists)
         let photo = tiles("Photo").firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 10)); photo.tap()
         cancel.tap()
@@ -72,8 +117,17 @@ final class AttachmentFlowUITests: XCTestCase {
         XCTAssertTrue(addedVideo.firstMatch.waitForExistence(timeout: 25))
         XCTAssertEqual(addedVideo.count, 1)
         XCTAssertLessThan(photoRow.frame.minY, addedVideo.firstMatch.frame.minY)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "audit-fail.png:")).firstMatch.waitForExistence(timeout: 20))
+        let footage = app.scrollViews["attachment-step-footage"]
+        let failed = footage.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Upload failed")).firstMatch
+        XCTAssertTrue(failed.waitForExistence(timeout: 20))
+        XCTAssertFalse(footage.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "audit-fail.png:")).firstMatch.exists)
+        XCTAssertFalse(footage.buttons["Retry attach"].exists)
         capture(app, "05-mixed-footage-after-add")
+        XCTAssertEqual(footage.buttons.matching(identifier: "Retry").count, 1)
+        footage.buttons["Retry"].tap()
+        XCTAssertTrue(app.buttons["Remove audit-fail.png"].waitForExistence(timeout: 15))
+        XCTAssertFalse(failed.exists)
+        XCTAssertFalse(app.staticTexts["Kria couldn’t complete that request."].exists)
         app.buttons["attachment-next"].tap()
         XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 10))
         app.buttons["attachment-back"].tap()
@@ -90,7 +144,7 @@ final class AttachmentFlowUITests: XCTestCase {
         XCTAssertFalse(app.buttons["upload-source-photos"].exists)
     }
 
-    private func openMontageMediaSheets(mixedImport: Bool = false, attachedSong: Bool = true) -> XCUIApplication {
+    private func openMontageMediaSheets(mixedImport: Bool = false, attachedSong: Bool = true, brokenSavedPhoto: Bool = false, unreadableFile: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"] + (mixedImport ? ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos", "-ui-testing-mixed-montage-photos"] : [])
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
@@ -101,6 +155,8 @@ final class AttachmentFlowUITests: XCTestCase {
         else { app.launchEnvironment["KRIA_CHAT_SONG_ORDER"] = "list" }
         app.launchEnvironment["KRIA_GENERATED_MEDIA"] = "1"
         app.launchEnvironment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] = "1"
+        if brokenSavedPhoto { app.launchEnvironment["KRIA_CHAT_MONTAGE_SAVED_RELINK"] = "1" }
+        if unreadableFile { app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "1" }
         if mixedImport {
             app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
             app.launchEnvironment["KRIA_CHAT_MONTAGE_MAX_CLIPS"] = "2"
@@ -118,6 +174,7 @@ final class AttachmentFlowUITests: XCTestCase {
         app.chooseFormat("montage")
         let attach = app.buttons["chat-attach"]
         XCTAssertTrue(attach.waitForExistence(timeout: 10)); attach.tap()
+        XCTAssertFalse(app.buttons["attach-record"].exists)
         let song = app.buttons["attach-song"]
         XCTAssertTrue(song.waitForExistence(timeout: 10)); song.tap()
         XCTAssertTrue(app.buttons[attachedSong ? "song-continue" : "song-skip"].waitForExistence(timeout: 10))

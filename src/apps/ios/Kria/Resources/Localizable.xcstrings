@@ -10332,6 +10332,22 @@
         }
       }
     },
+    "Choose photos or videos from Photos or Files." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle Fotos oder Videos aus „Fotos“ oder „Dateien“."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotoğraflar veya Dosyalar'dan fotoğraf ya da video seç."
+          }
+        }
+      }
+    },
     "Choose saved uploads" : {
       "localizations" : {
         "de" : {
@@ -10376,6 +10392,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu videoyu bu iPhone’da kullanmak için Dosyalar’dan eşleşen tam kalite orijinali seç."
+          }
+        }
+      }
+    },
+    "Choose the matching original photo or video from Files." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle das passende Originalfoto oder -video aus „Dateien“."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyalar’dan eşleşen orijinal fotoğrafı veya videoyu seç."
+          }
+        }
+      }
+    },
+    "Choose the matching original photo or video from Files. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wähle das passende Originalfoto oder -video aus „Dateien“. %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dosyalar’dan eşleşen orijinal fotoğrafı veya videoyu seç. %@"
           }
         }
       }

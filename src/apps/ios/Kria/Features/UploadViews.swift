@@ -209,6 +209,12 @@ struct FootagePickerView: View {
         uploads.failures.filter { $0.projectID == projectID && matchesRole($0.role) }
     }
 
+    private var separateFailures: [UploadFailure] {
+        guard montagePhotos != nil else { return failures }
+        let shownAsFailed = Set(pendingRecords.filter { $0.uploadFailed == true }.map(\.id))
+        return failures.filter { $0.cause != .uploadFailed || !shownAsFailed.contains($0.id) }
+    }
+
     /// Chosen clips that have no upload record yet (still importing or waiting for a slot), oldest first.
     private var preparingUploads: [(id: UUID, filename: String?)] {
         let recorded = Set(uploads.records.map(\.id))
@@ -242,7 +248,7 @@ struct FootagePickerView: View {
             ForEach(pendingRecords) { pendingUploadRow($0) }
             // A failed clip is reported next to the ones that worked. One shared line can't do that:
             // with uploads overlapping, a later clip's success would erase an earlier clip's failure.
-            ForEach(failures) { failure in
+            ForEach(separateFailures) { failure in
                 KriaNoticeCard(tone: .failure, title: "\(BackgroundUploadCoordinator.displayFilename(failure.filename)): \(failure.message)",
                                link: KriaNoticeAction(title: String(localized: "Dismiss")) { uploads.dismissFailure(id: failure.id) })
             }
@@ -252,6 +258,12 @@ struct FootagePickerView: View {
 
     private var pendingRecords: [UploadRecoveryRecord] {
         uploads.records.filter { $0.projectID == projectID && matchesRole($0.role) }
+    }
+
+    private func clearMatchingLegacyError(for id: UUID) {
+        guard montagePhotos != nil, let failure = failures.first(where: { $0.id == id }),
+              uploads.lastError == failure.message else { return }
+        uploads.clearLastError()
     }
 
     private func pendingUploadRow(_ record: UploadRecoveryRecord) -> some View {
@@ -264,14 +276,18 @@ struct FootagePickerView: View {
             KriaMediaRow(
                 name: BackgroundUploadCoordinator.displayFilename(record.filename), status: status,
                 trailing: .remove(label: uploaded ? String(localized: "Remove") : String(localized: "Cancel")) {
+                    clearMatchingLegacyError(for: record.id)
                     Task { await uploads.cancel(recordID: record.id) }
                 },
-                onRetry: failed ? { Task { await uploads.retryUpload(recordID: record.id) } } : nil,
+                onRetry: failed ? {
+                    clearMatchingLegacyError(for: record.id)
+                    Task { await uploads.retryUpload(recordID: record.id) }
+                } : nil,
                 onFill: true
             ) {
                 CreationRecordThumbnail(recordID: record.id, version: uploads.previewVersion)
             }
-            if uploaded {
+            if uploaded, !(montagePhotos != nil && failed) {
                 Button("Retry attach") { Task { await uploads.retryAttachment(recordID: record.id) } }
                     .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
             }

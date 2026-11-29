@@ -66,6 +66,11 @@ struct SavedUploadsView: View {
     private var totalCapacity: Int { capacity + (montagePhotoCapacity ?? 0) }
     private var budget: Int { max(1, min(selectionBudget ?? totalCapacity, totalCapacity + added.count)) }
     private var searchIdentity: String { "\(query)|\(kind)|\(reload)" }
+    private var emptyMessage: String {
+        montagePhotoCapacity != nil
+            ? String(localized: "Choose photos or videos from Photos or Files.")
+            : String(localized: "Add media to a post from Photos or Files. Your uploads will appear here for reuse.")
+    }
 
     var body: some View {
         NavigationStack {
@@ -130,13 +135,13 @@ struct SavedUploadsView: View {
                 Group {
                     if query.isEmpty, let onChoosePhotos {
                         KriaEmptyState(title: String(localized: "No saved uploads yet"),
-                                       message: String(localized: "Add media to a post from Photos or Files. Your uploads will appear here for reuse."),
+                                       message: emptyMessage,
                                        action: String(localized: "Choose from Photos"), actionRole: .secondary, titleStyle: .heading, onAction: onChoosePhotos)
                     } else {
                         ContentUnavailableView(
                             query.isEmpty ? String(localized: "No saved uploads yet") : String(localized: "No matching uploads"),
                             systemImage: "square.stack",
-                            description: Text(query.isEmpty ? String(localized: "Add media to a post from Photos or Files. Your uploads will appear here for reuse.") : String(localized: "Try another filename."))
+                            description: Text(query.isEmpty ? emptyMessage : String(localized: "Try another filename."))
                         )
                     }
                 }
@@ -280,7 +285,16 @@ struct SavedUploadsView: View {
             localIDs.insert(asset.id)
             error = nil; notice = nil
             if tileState(updated) == .selectable, !selected.contains(updated.id), selected.count < budget { selected.append(updated.id) }
-        } catch { self.error = String(localized: "This file must match the original video. \(error.localizedDescription)"); loadFailed = false }
+        } catch {
+            if montagePhotoCapacity == nil {
+                self.error = String(localized: "This file must match the original video. \(error.localizedDescription)")
+            } else if error is SavedMediaError {
+                self.error = String(localized: "Choose the matching original photo or video from Files.")
+            } else {
+                self.error = String(localized: "Choose the matching original photo or video from Files. \(error.localizedDescription)")
+            }
+            loadFailed = false
+        }
     }
 
     private func replace(_ updated: SavedMediaAsset) {

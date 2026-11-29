@@ -18,3 +18,9 @@ An account-free fixture opened the actual native creation sheet from the compose
 - `NativeInstantAddTests/testOrderedMixedBatchKeepsSuccessfulPicksAndSavesInSelectionOrder`: The separate native editor timeline append round-trip still saved its successful mixed picks in order.
 
 The numbered screenshot packet and Xcode result bundles contain only fixture data and are separate from the repository. The order shown in Add Footage is device-local; the change does not set the generated montage's final cut order. Physical-device, VoiceOver, large Dynamic Type, iCloud file providers, and signed-in Saved uploads were not verified in this run. No production project, render, or rollout was exercised.
+
+## Review follow-up
+
+- Mixed Add Footage → Saved uploads has a short photo/video empty-state message and keeps the Photos action. A mismatched original still blocks relink and now refers to the original photo or video, not just video. Other Saved uploads screens retain their copy.
+- An upload failure with an item row stays on that row, with one Retry action. A failure before an upload row exists still has its own notice.
+- Montage does not offer the video camera in the creation stage, composer tray, Add Footage, or its gallery. Talk to Camera retains video recording. Narrated voiceover is unchanged.

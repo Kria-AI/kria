@@ -518,7 +518,7 @@ struct AttachmentSheet: View {
             ? MontagePhotoIntake(maximum: maximum(for: .visual), attached: existing(for: .visual),
                                  attachedIDs: attachedMediaIDs(for: .visual), limit: mediaLimit(for: .visual))
             : nil
-        let record: (() -> Void)? = auth.localStorageIdentity == nil ? nil : { openCamera(withScript: false) }
+        let record: (() -> Void)? = isTalkingToCamera && auth.localStorageIdentity != nil ? { openCamera(withScript: false) } : nil
         return FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximumClipCount,
                                  attachedClipCount: existing(for: .clip), attachedMediaIDs: attachedMediaIDs(for: .clip),
                                  role: .clip, itemID: itemID, limit: mediaLimit(for: .clip), destination: uploadDestination(for: .clip),
