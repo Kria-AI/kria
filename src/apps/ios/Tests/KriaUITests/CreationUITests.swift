@@ -2097,6 +2097,31 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["requirement-also-changed"].exists, "the prose already says what else changed")
     }
 
+    /// A render-ready review keeps its complete prose when it has no short lead. Its rows only
+    /// supplement facts that prose did not name, so an unchecked hook never appears twice.
+    func testRenderReviewShowsEachCheckedAndUncheckedFactOnce() {
+        let app = launchReplyFixture("review-no-lead")
+        let review = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Kria: - Done: Keep the London skyline shot"))
+        XCTAssertTrue(review.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "Kria: Have a look at these in the video.")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["I can't verify this one automatically yet."].exists)
+        for request in ["Must visit night out spot in London", "Keep the crowd noise low", "Keep the London skyline shot"] {
+            XCTAssertEqual(
+                app.descendants(matching: .any).matching(
+                    NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "requirement-chip-", request)
+                ).count,
+                0,
+                "The review prose names \(request) once."
+            )
+            XCTAssertEqual(
+                app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Kria:", request)).count,
+                1,
+                "The substantive review retains \(request)."
+            )
+        }
+        attachScreenshot(app, "render-review-deduplicated")
+    }
+
     // MARK: one reply, two questions (KRI-802)
 
     private func launchQuestionBatchFixture() -> XCUIApplication {
@@ -2182,6 +2207,58 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
         return app
+    }
+
+    func testCreativeCopyQuestionShowsOneQuestionAndCompactReturnLink() {
+        let app = launchChoiceQuestionFixture(capability: "creative-copy")
+        let card = app.descendants(matching: .any)["choice-card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        let prompt = "Do you have an idea, or would you like me to write one?"
+        let prose = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Kria: " + prompt)).firstMatch
+        XCTAssertEqual(prose.label, "Kria: " + prompt, "the options belong to the card, not a second prose list")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", prompt)).count, 1, "the question appears as a single visible text row")
+        for key in ["write_my_own", "generate", "cancel"] {
+            XCTAssertEqual(app.buttons.matching(identifier: "choice-option-\(key)").count, 1)
+        }
+        let jump = app.buttons["chat-answering-question"]
+        XCTAssertTrue(jump.exists, "the composer offers a compact return to the active question")
+        XCTAssertLessThanOrEqual(app.descendants(matching: .any)["chat-answering"].frame.height, 52)
+        attachScreenshot(app, "creative-copy-question-once")
+
+        let generate = app.buttons["choice-option-generate"]
+        let conversation = app.descendants(matching: .any)["Conversation history"].firstMatch
+        conversation.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
+        XCTAssertTrue(jump.exists, "the return link stays available when reading earlier messages")
+        XCTAssertFalse(generate.isHittable, "the question was actually scrolled away")
+        jump.tap()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: generate)], timeout: 5) == .completed)
+        scrollIntoView(app.buttons["answer-type-my-own"], in: app)
+        app.buttons["answer-type-my-own"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["You: Type my own"].exists)
+        let composer = app.textFields["Message Kria"].exists ? app.textFields["Message Kria"] : app.textViews["Message Kria"]
+        composer.typeText("A midnight snack worth trying")
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "typed[A midnight snack worth trying]")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["chat-answering-question"].exists)
+    }
+
+    func testCreativeCopyWithoutChoiceCapabilityKeepsTextOptions() {
+        let app = launchChoiceQuestionFixture(capability: "creative-copy-legacy")
+        let fallback = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "I have an idea · Generate one · Skip it")).firstMatch
+        XCTAssertTrue(fallback.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.descendants(matching: .any)["choice-card"].exists)
+    }
+
+    func testCreativeCopyOptionStillSendsOneStructuredAnswer() {
+        let app = launchChoiceQuestionFixture(capability: "creative-copy")
+        let button = app.buttons["choice-option-generate"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        button.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "choice[generate]")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["choice-card-answered"].exists)
+        XCTAssertFalse(app.buttons["choice-option-generate"].exists)
     }
 
     func testChoiceQuestionShowsRecommendedOptionAndSendsStructuredAnswerOnce() {
