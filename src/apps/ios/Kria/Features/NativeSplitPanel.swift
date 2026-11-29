@@ -82,7 +82,9 @@ struct NativeSplitPanel: View {
                 HStack {
                     Text("Section timing").kriaType(.label)
                     Spacer()
-                    Text("\(NativeSfxFormat.clock(context.sectionStart)) to \(NativeSfxFormat.clock(context.sectionStart + section.durationS))")
+                    let start = nativeTimecode(context.sectionStart, padMinutes: false)
+                    let end = nativeTimecode(context.sectionStart + section.durationS, padMinutes: false)
+                    Text("\(start) to \(end)")
                         .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                         .accessibilityIdentifier("native-montage-section-range")
                 }

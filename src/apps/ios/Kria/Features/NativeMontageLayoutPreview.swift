@@ -73,7 +73,9 @@ struct NativeMontageLayoutPreviewSheet: View {
         NavigationStack {
             VStack(spacing: 16) {
                 Text("Preview suggestion").kriaType(.heading)
-                Text("\(NativeSfxFormat.clock(proposal.startS)) to \(NativeSfxFormat.clock(proposal.startS + proposal.durationS))")
+                let start = nativeTimecode(proposal.startS, padMinutes: false)
+                let end = nativeTimecode(proposal.startS + proposal.durationS, padMinutes: false)
+                Text("\(start) to \(end)")
                     .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                     .accessibilityIdentifier("native-montage-preview-range")
                 ZStack {

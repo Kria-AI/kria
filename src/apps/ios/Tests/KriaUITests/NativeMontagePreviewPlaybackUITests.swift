@@ -26,6 +26,9 @@ final class NativeMontagePreviewPlaybackUITests: XCTestCase {
 
         let before = try document(app)
         openSuggestion(in: app)
+        let range = app.staticTexts["native-montage-preview-range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertEqual(range.label, "0:03.0 to 0:04.5")
 
         let video = app.descendants(matching: .any)["native-montage-preview-video"].firstMatch
         XCTAssertTrue(video.waitForExistence(timeout: 15), "The candidate must render through the native AVPlayerLayer surface")

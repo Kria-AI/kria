@@ -154,6 +154,9 @@ final class NativeMontageLayoutUITests: XCTestCase {
 
     private func adjustBothBoundaries(in app: XCUIApplication) throws {
         let before = try document(app)
+        let range = app.staticTexts["native-montage-section-range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertEqual(range.label, "0:00.0 to 0:01.5")
         XCTAssertFalse(app.buttons["native-montage-start-earlier"].isEnabled, "Don't borrow an unrelated clip")
         let later = app.buttons["native-montage-start-later"]
         XCTAssertTrue(later.isEnabled)
@@ -176,6 +179,7 @@ final class NativeMontageLayoutUITests: XCTestCase {
         XCTAssertTrue(laterEnd.isEnabled)
         laterEnd.tap()
         let changed = try document(app)
+        XCTAssertEqual(range.label, "0:00.2 to 0:01.7")
         XCTAssertEqual(try XCTUnwrap(try section(in: changed)["duration_s"] as? Double), 1.5, accuracy: 0.001)
         let changedSlots = try slots(in: changed)
         let tail = changedSlots[4]

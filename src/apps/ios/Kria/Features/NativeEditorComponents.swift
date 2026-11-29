@@ -936,9 +936,9 @@ struct NativeEditorUnavailableView: View {
     }
 }
 
-func nativeTimecode(_ seconds: TimeInterval) -> String {
+func nativeTimecode(_ seconds: TimeInterval, padMinutes: Bool = true) -> String {
     let safe = max(seconds, 0)
     let minutes = Int(safe) / 60
     let remainder = safe - Double(minutes * 60)
-    return String(format: "%02d:%04.1f", minutes, remainder)
+    return String(format: padMinutes ? "%02d:%04.1f" : "%d:%04.1f", minutes, remainder)
 }
