@@ -2675,7 +2675,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.launch()
 
         let cases: [(timelineID: String, inspectorID: String)] = [
-            ("native-editor-timeline-music-00000000-0000-4000-8000-000000000350", "native-editor-selected-music-track"),
+            ("native-editor-timeline-music-00000000-0000-4000-8000-000000000350", "native-editor-music-alignment"),
             ("native-editor-timeline-sound_effect-sfx-1", "native-editor-sfx-volume"),
             ("native-editor-timeline-media_overlay-overlay-1", "native-editor-visuals-panel"),
             ("native-editor-timeline-carousel-carousel-1", "native-editor-selected-carousel-position"),
@@ -2705,12 +2705,130 @@ final class NativeEditorInspectorUITests: XCTestCase {
             switch value.inspectorID {
             case "native-editor-visuals-panel": doneID = "native-editor-visuals-done"
             case "native-editor-sfx-volume": doneID = "native-editor-sounds-done"
+            case "native-editor-music-alignment": doneID = "native-editor-music-done"
+            case "native-editor-selected-carousel-position": doneID = "native-editor-carousel-done"
             default: doneID = "native-editor-inspector-done"
             }
             let done = app.buttons[doneID]
             XCTAssertTrue(done.exists)
             done.tap()
         }
+    }
+
+    private let musicLaneID = "native-editor-timeline-music-00000000-0000-4000-8000-000000000350"
+    private let carouselLaneID = "native-editor-timeline-carousel-carousel-1"
+
+    private func launchAllLanes() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-preview"].firstMatch.waitForExistence(timeout: 8))
+        return app
+    }
+
+    private func panel(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    /// Controls-only Music (KRI-1665). Ways this breaks: the lane opens the stock sheet again; the Track ID field or its
+    /// "Use track" button comes back; alignment, Music start, Music or Your clips' sound write one field and read another,
+    /// so a re-opened panel shows the old value; Done leaves the lane selected behind a closed panel.
+    func testMusicLaneOpensItsOwnPanelAndKeepsWhatWasSet() {
+        let app = launchAllLanes()
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5), "the music lane opens its own bottom panel")
+        XCTAssertFalse(app.buttons["native-editor-inspector-done"].exists, "not the stock sheet")
+        XCTAssertFalse(app.textFields["native-editor-selected-music-track"].exists, "no Track ID field")
+        XCTAssertFalse(app.buttons["Use track"].exists)
+        attachShot("music-panel", app)
+
+        let preserve = app.buttons["Preserve Cuts"], resync = app.buttons["Resync Beats"]
+        XCTAssertTrue(preserve.waitForExistence(timeout: 3))
+        XCTAssertTrue(preserve.isSelected, "the saved alignment is lit")
+        resync.tap()
+        XCTAssertTrue(resync.isSelected)
+        XCTAssertFalse(preserve.isSelected)
+
+        let music = app.sliders["native-editor-selected-music-volume"]
+        XCTAssertEqual(music.value as? String, "72%", "the slider shows the level the save carries")
+        music.adjust(toNormalizedSliderPosition: 0.3)
+        let musicLevel = music.value as? String
+        XCTAssertNotEqual(musicLevel, "72%")
+        let clips = app.sliders["native-editor-original-mix"]
+        XCTAssertTrue(clips.exists, "Your clips' sound")
+        clips.adjust(toNormalizedSliderPosition: 0.5)
+        let clipsLevel = clips.value as? String
+        let start = app.sliders["native-editor-selected-music-start"]
+        start.adjust(toNormalizedSliderPosition: 0.5)
+        let startValue = start.value as? String
+        XCTAssertNotEqual(startValue, "00:00.0", "Music start moved")
+
+        app.buttons["native-editor-music-done"].tap()
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "Done closes the panel")
+        XCTAssertTrue(app.buttons["native-editor-save"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "the changes are unsaved edits")
+
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Resync Beats"].isSelected, "alignment is what was set")
+        XCTAssertEqual(app.sliders["native-editor-selected-music-volume"].value as? String, musicLevel)
+        XCTAssertEqual(app.sliders["native-editor-original-mix"].value as? String, clipsLevel)
+        XCTAssertEqual(app.sliders["native-editor-selected-music-start"].value as? String, startValue)
+    }
+
+    /// Removing from the panel's header is one undo step, closes the panel and leaves nothing selected.
+    func testRemovingMusicFromItsPanelIsOneUndoStep() {
+        let app = launchAllLanes()
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5))
+        app.buttons["native-editor-selected-music-remove"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)[musicLaneID].waitForExistence(timeout: 2), "the lane is gone")
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "and its panel with it")
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)[musicLaneID].waitForExistence(timeout: 3), "one Undo brings the music back")
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "nothing stays selected behind it")
+    }
+
+    /// Controls-only Carousel (KRI-1665): the moment is Intro / Middle / Outro and nothing else.
+    func testCarouselMomentOpensItsOwnPanelWithAPositionControl() {
+        let app = launchAllLanes()
+        tapTimelineElement(carouselLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-carousel-panel", in: app).waitForExistence(timeout: 5), "the moment opens its own bottom panel")
+        XCTAssertFalse(app.buttons["native-editor-inspector-done"].exists, "not the stock sheet")
+        for gone in ["Kind", "Moment", "In", "Out"] { XCTAssertFalse(app.staticTexts[gone].exists, "\(gone) is gone") }
+        attachShot("carousel-panel", app)
+        let intro = app.buttons["Intro"]
+        XCTAssertTrue(intro.waitForExistence(timeout: 3))
+        intro.tap()
+        XCTAssertTrue(intro.isSelected)
+        XCTAssertFalse(app.buttons["Outro"].isSelected)
+        app.buttons["native-editor-carousel-done"].tap()
+        XCTAssertFalse(panel("native-editor-carousel-panel", in: app).exists)
+        XCTAssertTrue(app.buttons["native-editor-save"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "the position is an unsaved edit")
+
+        tapTimelineElement(carouselLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-carousel-panel", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Intro"].isSelected, "the position is what was set")
+
+        app.buttons["native-editor-selected-carousel-remove"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)[carouselLaneID].waitForExistence(timeout: 2))
+        XCTAssertFalse(panel("native-editor-carousel-panel", in: app).exists)
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)[carouselLaneID].waitForExistence(timeout: 3), "one Undo brings the moment back")
+    }
+
+    /// The panel covers the timeline, so another lane is reached after Done; it opens its own panel and never stacks one.
+    func testAnotherLaneOpensItsOwnPanelAfterDone() {
+        let app = launchAllLanes()
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5))
+        app.buttons["native-editor-music-done"].tap()
+        tapTimelineElement(carouselLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-carousel-panel", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "one panel at a time")
+        XCTAssertFalse(app.buttons["native-editor-inspector-done"].exists)
     }
 
     /// KRI-288: Effects home → library → add → edit sound → trim → use full sound → remove → home.
