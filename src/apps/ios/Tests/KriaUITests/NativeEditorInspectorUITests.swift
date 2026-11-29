@@ -2030,6 +2030,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let slider = app.sliders["native-editor-original-audio-volume"]
         XCTAssertTrue(slider.waitForExistence(timeout: 4), "Sounds carries an Original audio control")
         XCTAssertEqual(slider.value as? String, "0%", "the song plays alone until the creator turns the camera up")
+        assertTouchTarget(slider.frame.height, "the Original audio slider keeps a 44pt touch target")
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-original-audio-note"].firstMatch.exists, "an editable control needs no note")
         // Scroll the control into the panel's reachable area if the song controls pushed it down.
         let scroll = app.scrollViews["native-editor-sounds-scroll"]
