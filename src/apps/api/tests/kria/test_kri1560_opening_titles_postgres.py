@@ -34,6 +34,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.agents._schemas.creator_agent import AskUser
+from app.agents.main_creator import CreativeCopyDecision, MainCreatorOutput
 from app.agents.opening_title import OpeningTitleAgent
 from app.config import settings
 from app.database import sync_session
@@ -45,6 +47,7 @@ from app.kria.runtime import submit_turn
 from app.models import (
     CreationThread,
     CreationThreadEvent,
+    CreatorAgentExecution,
     CreatorAgentSession,
     CreatorEditDraft,
     Job,
@@ -339,6 +342,206 @@ async def test_her_answer_ends_with_exactly_what_she_chose(monkeypatch):
             ),
         )
     assert accepted.turn_id
+
+
+@pytest.mark.asyncio
+async def test_selected_title_on_a_finished_montage_stages_only_the_title_lane(monkeypatch):
+    """A title choice is an editor change, never permission to rebuild the montage.
+
+    The check reaches the real creator entry point through ``submit_turn`` and
+    ``run_kria_turn``. It preserves the rendered timeline and audio payload,
+    creates no render approval, and trips if either planning model runs after the
+    creator chooses an offered title.
+    """
+    case = _seed()
+    real_brief = planner.load_latest_brief
+    agents = _agents(monkeypatch, case, MODEL_ANSWER)
+    with sync_session() as db:
+        item = db.get(PlanItem, case.item_id)
+        before = copy.deepcopy(db.get(Job, item.current_job_id).assembly_plan)
+
+    _accepted, asked = await _run(case, TITLES["tr"]["message"])
+
+    assert asked["status"] == "completed", asked
+    _message, question = _question(case.thread_id)
+    selected = next(option for option in question["options"] if option["key"] == "title_1")
+    # The title question persisted the initial title request. Its answer applies
+    # against that real brief version, rather than the no-brief test double used
+    # to isolate the first question.
+    monkeypatch.setattr(planner, "load_latest_brief", real_brief)
+    async with session_factory() as db:
+        expected = (await db.get(CreationThread, case.thread_id)).revision
+        accepted, _ = await submit_turn(
+            db,
+            thread_id=case.thread_id,
+            creator_id=case.user_id,
+            body=SubmitTurnBody(
+                message=selected["label"],
+                client_event_id=str(uuid.uuid4()),
+                expected_thread_revision=expected,
+                choice_selection={"question_id": question["question_id"], "option_key": "title_1"},
+            ),
+        )
+    result = await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+
+    assert result["status"] == "completed", result
+    agents.copilot.assert_not_called()
+    agents.creator.assert_not_called()
+    with sync_session() as db:
+        item = db.get(PlanItem, case.item_id)
+        assert db.get(Job, item.current_job_id).assembly_plan == before
+        drafts = (
+            db.execute(select(CreatorEditDraft).where(CreatorEditDraft.thread_id == case.thread_id))
+            .scalars()
+            .all()
+        )
+        assert len(drafts) == 1
+        payload = dict(drafts[0].snapshot_json or {}).get("editor_payload") or {}
+    assert payload.get("title") == selected["label"]
+    assert payload.get("timeline_slots") is None
+    assert payload.get("mix") is None
+    assert not [row for row in _events(case.thread_id) if row[1] == "approval_requested"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("compound", "custom_wording", "answer"),
+    [
+        (False, True, "Yes"),
+        (True, True, "Keep the title only"),
+        (False, False, "Use this wording"),
+    ],
+    ids=["custom-yes", "compound-title-only", "generated-wording"],
+)
+async def test_generated_then_custom_title_confirmation_edits_the_existing_montage_in_place(
+    monkeypatch,
+    compound,
+    custom_wording,
+    answer,
+):
+    """The exact selected words survive negotiation without a new montage or extra text."""
+    case = _seed()
+    real_brief = planner.load_latest_brief
+    agents = _agents(monkeypatch, case, MODEL_ANSWER)
+    monkeypatch.setattr(settings, "kria_opening_title_options_enabled", False)
+    custom = "A midnight plate worth crossing town for"
+    suggested = "City lights, late bites"
+    ask = "Add a title and text" if compound else "Add a title"
+    calls: list[str] = []
+
+    async def extractor(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        updates = [BriefUpdate(kind="text", scope="title", description="add a title")]
+        if compound:
+            updates.append(BriefUpdate(kind="text", scope="global", description="add text"))
+        return SimpleNamespace(brief_updates=updates, request_scope="edit", clarification=None)
+
+    monkeypatch.setattr(planner, "_call_brief_extractor", extractor)
+
+    async def main_creator(inputs, **_kwargs):  # noqa: ANN001, ANN003, ANN202
+        calls.append(inputs.agent_input.user_message)
+        message = inputs.agent_input.user_message
+        if message == "Generate one":
+            decision = CreativeCopyDecision(
+                target="opening_title",
+                status="candidate",
+                proposed_text=suggested,
+                source_evidence="Generate one",
+            )
+        elif message == custom:
+            decision = CreativeCopyDecision(
+                target="opening_title",
+                status="creator_supplied",
+                proposed_text=custom,
+                source_evidence=custom,
+            )
+        else:
+            raise AssertionError(f"unexpected Main Creator turn: {message}")
+        return MainCreatorOutput(
+            action=AskUser(kind="ask_user", question="Confirm the title.", reason_code="title"),
+            creative_decision=decision,
+        )
+
+    monkeypatch.setattr(planner, "_call_main_creator", main_creator)
+    with sync_session() as db:
+        item = db.get(PlanItem, case.item_id)
+        job = db.get(Job, item.current_job_id)
+        assembly = copy.deepcopy(job.assembly_plan)
+        label = {
+            "id": "clip-label-existing",
+            "text": "Existing location label",
+            "role": "label",
+            "start_s": 4.0,
+            "end_s": 6.0,
+            "font_family": "Inter",
+            "size_px": 48,
+            "color": "#FFFFFF",
+            "effect": "static",
+            "alignment": "center",
+            "position": "bottom",
+        }
+        assembly["variants"][0]["text_elements"] = [label]
+        job.assembly_plan = assembly
+        before = copy.deepcopy(assembly)
+        db.commit()
+
+    _accepted, first = await _run(case, ask)
+    assert first["status"] == "completed", first
+    _message, authorship = _question(case.thread_id)
+    assert authorship["kind"] == "creative_copy_authorship"
+    monkeypatch.setattr(planner, "load_latest_brief", real_brief)
+
+    _accepted, generated = await _run(case, "Generate one")
+    assert generated["status"] == "completed", generated
+    _message, generated_question = _question(case.thread_id)
+    assert generated_question["kind"] == "creative_copy_wording"
+
+    assert "yes" not in next(
+        option for option in generated_question["options"] if option["key"] == "approve"
+    ).get("aliases", []), "generic model wording still requires explicit approval"
+    assert _no_draft(case.thread_id)
+
+    if custom_wording:
+        _accepted, confirmed = await _run(case, custom)
+        assert confirmed["status"] == "completed", confirmed
+        _message, confirmation = _question(case.thread_id)
+        assert confirmation["kind"] == "creative_copy_wording"
+        assert confirmation["candidate"] == custom
+        assert "yes" in next(
+            option for option in confirmation["options"] if option["key"] == "approve"
+        ).get("aliases", [])
+        assert _no_draft(case.thread_id)
+    accepted, applied = await _run(case, answer)
+    assert applied["status"] == "completed", applied
+    assert calls == (["Generate one", custom] if custom_wording else ["Generate one"])
+    agents.copilot.assert_not_called()
+    agents.creator.assert_not_called()
+    with sync_session() as db:
+        item = db.get(PlanItem, case.item_id)
+        assert db.get(Job, item.current_job_id).assembly_plan == before
+        [draft] = (
+            db.execute(select(CreatorEditDraft).where(CreatorEditDraft.thread_id == case.thread_id))
+            .scalars()
+            .all()
+        )
+        payload = dict(draft.snapshot_json or {}).get("editor_payload") or {}
+        tools = (
+            db.execute(
+                select(CreatorAgentExecution.tool_name).where(
+                    CreatorAgentExecution.turn_id == accepted.turn_id
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert list(tools) == ["draft.apply_editor_ops"]
+    assert payload.get("title") == (custom if custom_wording else suggested)
+    assert payload.get("timeline_slots") is None and payload.get("mix") is None
+    assert payload.get("text_elements") in (None, [label]), (
+        "existing text is not replaced or extended"
+    )
+    assert not [
+        row for row in _events(case.thread_id) if row[1] in {"approval_requested", "render_queued"}
+    ]
 
 
 @pytest.mark.asyncio

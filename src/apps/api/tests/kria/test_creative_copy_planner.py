@@ -11,7 +11,11 @@ from app.agents._schemas.creator_agent import CreativeStrategy, ProposeStrategy
 from app.agents.main_creator import CreativeCopyDecision
 from app.kria import planner
 from app.kria.planner import PlannedKriaTurn
-from app.services.creative_copy_decisions import media_digest
+from app.services.creative_copy_decisions import (
+    authorship_question,
+    media_digest,
+    wording_question,
+)
 
 pytestmark = pytest.mark.journey("kri-586-hook-copy")
 
@@ -120,6 +124,57 @@ def test_creator_supplied_does_not_become_generated_question() -> None:
         )
         is None
     )
+
+
+def test_generated_wording_keeps_the_original_editor_title_request() -> None:
+    """A generated wording round cannot lose the existing-edit origin or scope.
+
+    The actual confirmation card is a newer ``creative_copy_wording`` question,
+    so the durable fold must still find the original title request behind it.
+    """
+    digest = "synthetic-title-digest"
+    original = authorship_question(target="opening_title", dependency_digest=digest)
+    context = {
+        "ask": "Add a title and text",
+        "other_requirement_ids": ["caption-request"],
+        "more_asks": True,
+    }
+    original["editor_title_request"] = context
+    wording = wording_question(
+        target="opening_title",
+        candidate="A late supper worth the trip",
+        dependency_digest=digest,
+    )
+    events = [
+        ("assistant", {"choice_question": original}),
+        (
+            "user",
+            {
+                "choice_selection": {
+                    "question_id": original["question_id"],
+                    "option_key": "generate",
+                }
+            },
+        ),
+        ("assistant", {"choice_question": wording}),
+        (
+            "user",
+            {
+                "choice_selection": {
+                    "question_id": wording["question_id"],
+                    "option_key": "approve",
+                }
+            },
+        ),
+    ]
+
+    answer = planner._title_answer_in(events, digest=digest)
+
+    assert answer is not None
+    assert answer.state.approved == "A late supper worth the trip"
+    assert answer.ask == "Add a title and text"
+    assert answer.editor_request == context
+    assert answer.title_only is False
 
 
 def _planned_strategy() -> PlannedKriaTurn:
