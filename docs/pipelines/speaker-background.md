@@ -436,7 +436,9 @@ the reply's earlier ops left it. On any other lane, and with the gate closed, ev
 | `retime_background_window` | The span the window gave up shows her own take, the span it now covers loses its `own` row. A gap under half a second is taken up by the neighbouring window; a move that would only leave such a gap is refused in words. |
 | `remove_background_window` | The freed span shows her own take, even over a planner `small`, `full` or `picture` row inside it. Removing the last picture removes the background. |
 | `set_speaker_frame` | When every layout row is `own` (the editor's gaps) the rows stay, so the gaps keep her own take. A lane that also lays her out per part is still replaced whole by the one corner (KRI-1558). |
-| `set_background_color` | The fill is hidden, so the op answers with a question (a clarification, no change): should the colour replace all the pictures? `remove_background` followed by `set_background_color` in one reply is that answer. A colour on one stretch is placed in the editor (chat has no playhead). |
+| `set_background_color` | The fill is hidden, so the op answers with a question (a clarification, no change): should the colour replace all the pictures? `remove_background` followed by `set_background_color` in one reply is that answer. A colour on one stretch is placed in the editor (chat has no playhead). KRI-1659: the same question when the fill is a colour that windows (and `own` rows between them) hide; a colour that shows anywhere for half a second is changed as before. |
+| `set_section_layout` with `own` (KRI-1659) | Her own take replaces the pictures on that stretch, as removing a bar does (`own_over`): a window is trimmed, cut in two (both pieces keep its `source_start_s`) or removed, and a leftover under half a second goes with it. A window left under an `own` row would be invisible and the editor's next bar edit would uncover it. With no picture left the background goes. This also holds on the planner's lane, so "no picture after the intro" removes those pictures instead of hiding them. |
+| `set_section_layout` with `small`, `full`, `picture` (KRI-1659) | On a lane whose layout rows are all `own` (the editor's gaps, the same reading as `set_speaker_frame`) the layout goes only where a window shows; a stretch with no window is refused in words (`NO_PICTURE_THERE`, EN/TR/DE), and a stretch that is part gap is applied to the rest with a note. The iPhone editor does the same: its speaker controls do not re-frame a gap (`speakerControlSection`). A lane that already lays her out per part (the planner's or chat's `small`, `full`, `picture` rows) keeps KRI-1558's rule, so "make me smaller in part 1" over her own opening still shows the fill behind her. |
 
 The snapshot's `background` section says `"fill_hidden": true` for such a lane and the prompt prints `fill_hidden: yes`, so
 the model does not call the placeholder in `current` her background.
@@ -445,8 +447,11 @@ Parity: `tests/fixtures/background_bars.json` is generated from the server port
 (`tests/agents/test_background_bars_parity.py`, which also checks every answer against the invariants independently and has
 a negative control) and `BackgroundBarsParityTests` runs the Swift helpers on the same cases. End to end through the real
 parser and Save: `tests/routes/test_background_bars_chat_ops.py`, including the closed-gate record pinned to its hash on
-`main` before the change. Not covered here: `set_section_layout` on a lane made of bars (it can still put `own` over a
-window, or `small` over a gap with no picture).
+`main` before the change, and `tests/routes/test_section_layout_bars_chat_ops.py` (KRI-1659, its own closed-gate pin; no
+ported helper changed, so the shared fixture did not). The reply does not call a moved hidden fill "a new picture"
+(`kria_editor_ops_diff._hidden_fill_swap`). Not covered: `own` over a window on a lane whose fill shows (a colour, or a
+fill with a tail) still leaves the window under the `own` row, the same boundary the five ops above have; a colour fill
+with no window at all under `own` rows still takes a colour silently.
 
 ## Rollback
 
