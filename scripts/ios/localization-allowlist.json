@@ -207,6 +207,7 @@
   "Features/NativeEditorSession.swift\tbundled fonts": 2,
   "Features/NativeEditorSession.swift\tclips=\\(document.clips.count);previewClips=\\(count);text=\\(texts);current=\\(hasSourcePreview);saved=\\(gamedayFixtureSaved);state=\\(String(describing: sourcePreviewState));generation=\\(document.revision.baseGeneration);saveState=\\(String(describing: saveState));dirty=\\(hasUnsavedChanges)": 1,
   "Features/NativeEditorView.swift\tYour story": 2,
+  "Features/NativeMontageLayoutPreview.swift\treplay_seek_s=\\(String(format: \"%.3f\", replaySeekS))": 1,
   "Features/NativeResearchSourcesView.swift\t<meta http-equiv=\\\"Content-Security-Policy\\\" content=\\\"\\(policy)\\\"><meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1\\\">": 1,
   "Features/NativeResearchSourcesView.swift\tdefault-src 'none'; style-src 'unsafe-inline'; img-src data: https://www.gstatic.com https://www.google.com; base-uri 'none'; form-action 'none'; frame-src 'none'": 1,
   "Features/ObjectMarkCard.swift\t\\(mediaID)@\\(Int((time * 10).rounded()))": 1,
