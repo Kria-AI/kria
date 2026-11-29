@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.38.0] - 2026-11-29
+
+### Changed
+- feat(ios): Music, Carousel and Background bar open Kria panels (KRI-1665) (#2579) <!-- release-pr: 2579 -->
+
 ## [0.91.37.0] - 2026-11-29
 
 ### Added
