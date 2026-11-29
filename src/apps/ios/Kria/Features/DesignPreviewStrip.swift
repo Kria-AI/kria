@@ -118,6 +118,7 @@ enum DesignPreviewRenderer {
 enum DesignStripLayout {
     static let gap: CGFloat = 2
     static let wrap: CGFloat = 6
+    static let labelInset: CGFloat = 2
     static let stillWidth: CGFloat = 96
     static let tileOuterWidth = stillWidth + 2 * wrap
 
@@ -129,6 +130,14 @@ enum DesignStripLayout {
     static func tileWidth(stripWidth: CGFloat, count: Int, allInView: Bool = false) -> CGFloat {
         guard count >= 1, allInView || count <= 3, stripWidth > 0 else { return tileOuterWidth }
         return min(tileOuterWidth, floor((stripWidth - gap * CGFloat(count - 1)) / CGFloat(count)))
+    }
+
+    /// The names' scale at which the widest word of any name fits a tile of `tileWidth` on one line, so a narrowed
+    /// tile never breaks a word in two; 1 when it fits, and never below 0.75 to stay legible.
+    static func labelScale(widestWord: CGFloat, tileWidth: CGFloat) -> CGFloat {
+        let room = tileWidth - 2 * wrap - labelInset
+        guard widestWord > room, room > 0 else { return 1 }
+        return max(0.75, room / widestWord)
     }
 }
 
@@ -205,6 +214,7 @@ struct DesignPreviewStrip: View {
 
     @State private var pick: DesignPick
     @State private var stripWidth: CGFloat = 0
+    @State private var widestWord: CGFloat = 0
 
     init(question: ChoiceQuestion, projectID: UUID?, isSending: Bool, isLocked: Bool = false,
          typeMyOwn: (() -> Void)? = nil, submit: @escaping (ChoiceQuestion.Option, String) -> Void) {
@@ -263,6 +273,7 @@ struct DesignPreviewStrip: View {
             HStack(alignment: .top, spacing: DesignStripLayout.gap) {
                 ForEach(question.options) { option in
                     DesignPreviewTile(option: option, projectID: projectID, width: width,
+                                      labelScale: DesignStripLayout.labelScale(widestWord: widestWord, tileWidth: width),
                                       isSelected: pick.selected == option.key, opacity: isLocked ? 0.4 : pick.opacity(of: option.key)) {
                         pick.select(option.key)
                         if question.tileAnswers, let key = pick.send() { send(key) }
@@ -273,7 +284,21 @@ struct DesignPreviewStrip: View {
         }
         .padding(.horizontal, -DesignStripLayout.wrap)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
+        .background(alignment: .topLeading) { words }
         .accessibilityIdentifier("design-preview-strip")
+    }
+
+    /// Every word of every name on its own line at the selected weight, unseen: its width is the widest word.
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(Set(question.options.flatMap { $0.label.split(separator: " ").map(String.init) })), id: \.self) {
+                Text($0).kriaType(.label).fontWeight(.semibold)
+            }
+        }
+        .fixedSize()
+        .hidden()
+        .accessibilityHidden(true)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { widestWord = $0 }
     }
 
     private func send(_ key: String) {
@@ -340,6 +365,7 @@ private struct DesignPreviewTile: View {
     let option: ChoiceQuestion.Option
     let projectID: UUID?
     let width: CGFloat
+    let labelScale: CGFloat
     let isSelected: Bool
     let opacity: Double
     let select: () -> Void
@@ -364,11 +390,11 @@ private struct DesignPreviewTile: View {
                                 .padding(6)
                         }
                     }
-                Text(option.label).kriaType(.label).fontWeight(isSelected ? .semibold : .medium)
+                Text(option.label).kriaType(.label, scale: labelScale).fontWeight(isSelected ? .semibold : .medium)
                     .foregroundStyle(KriaColor.ink)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 2)
+                    .padding(.leading, DesignStripLayout.labelInset)
             }
             .padding(DesignStripLayout.wrap)
             .frame(width: width, alignment: .topLeading)

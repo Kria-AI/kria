@@ -70,8 +70,10 @@ enum KriaType: CaseIterable {
         }
     }
 
-    var font: Font {
-        let base = Font.custom("Inter", size: size, relativeTo: textStyle).weight(weight)
+    var font: Font { font(scaled: 1) }
+
+    func font(scaled scale: CGFloat) -> Font {
+        let base = Font.custom("Inter", size: size * scale, relativeTo: textStyle).weight(weight)
         return self == .display ? base.monospacedDigit() : base
     }
 
@@ -80,8 +82,9 @@ enum KriaType: CaseIterable {
 }
 
 extension View {
-    /// Applies a `KriaType` token: font, tracking and line height.
-    func kriaType(_ type: KriaType) -> some View {
-        font(type.font).tracking(type.tracking).lineSpacing(type.lineSpacing)
+    /// Applies a `KriaType` token: font, tracking and line height. `scale` shrinks the font for text that must fit a
+    /// fixed width, such as a narrowed tile's name.
+    func kriaType(_ type: KriaType, scale: CGFloat = 1) -> some View {
+        font(type.font(scaled: scale)).tracking(type.tracking).lineSpacing(type.lineSpacing)
     }
 }
