@@ -1302,9 +1302,6 @@ private struct NativeKriaInspector: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("A considered next move")
                     .font(KriaFont.headline(29))
-                Text("Kria keeps proposals reversible. Pick one to make a small, visible change, then decide whether to save.")
-                    .font(KriaFont.body(15))
-                    .foregroundStyle(KriaColor.zinc)
                 NativeProposalCard(title: String(localized: "Give the story a starting point"), detail: String(localized: "Add a clean text hook to the opening frame."), actionTitle: String(localized: "Add hook")) {
                     session.addText()
                 }
