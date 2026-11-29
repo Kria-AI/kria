@@ -80,11 +80,12 @@ struct NativeLabeledSlider<Session: NativeTransactionControlling>: View {
     let identifier: String
     let layout: Layout
     let usesAccessibilityLayout: Bool
+    let onEditingChanged: ((Bool) -> Void)?
 
     init(
         session: Session, title: String, accessibilityName: String, value: Binding<Double>, in range: ClosedRange<Double>,
         step: Double? = nil, valueText: String, accessibilityValue: String, identifier: String,
-        layout: Layout = .stacked, usesAccessibilityLayout: Bool = false
+        layout: Layout = .stacked, usesAccessibilityLayout: Bool = false, onEditingChanged: ((Bool) -> Void)? = nil
     ) {
         self.session = session
         self.title = title
@@ -97,6 +98,7 @@ struct NativeLabeledSlider<Session: NativeTransactionControlling>: View {
         self.identifier = identifier
         self.layout = layout
         self.usesAccessibilityLayout = usesAccessibilityLayout
+        self.onEditingChanged = onEditingChanged
     }
 
     var body: some View {
@@ -113,7 +115,7 @@ struct NativeLabeledSlider<Session: NativeTransactionControlling>: View {
             get: { value },
             set: { next in value = step.map { (next / $0).rounded() * $0 } ?? next }
         )
-        return NativeEditorSlider(session: session, value: quantized, in: range) { Text(title) }
+        return NativeEditorSlider(session: session, value: quantized, in: range, onEditingChanged: onEditingChanged) { Text(title) }
             .frame(minHeight: 44)
             .accessibilityLabel(accessibilityName)
             .accessibilityValue(accessibilityValue)
