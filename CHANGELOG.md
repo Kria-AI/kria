@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.47.0] - 2026-11-29
+
+### Changed
+- fix(ios): restore NativeSfxFormat.clock, main stopped compiling after #2581 and #2576 (KRI-1665) (#2589) <!-- release-pr: 2589 -->
+
+## [0.91.46.0] - 2026-11-29
+
+### Changed
+- Allow montage photo duration extension in iPhone editor (KRI-1662) (#2564) <!-- release-pr: 2564 -->
+
+## [0.91.45.0] - 2026-11-29
+
+### Changed
+- feat(ios): unify montage footage intake and tidy media sheets (#2571) <!-- release-pr: 2571 -->
+
+## [0.91.44.0] - 2026-11-29
+
+### Changed
+- feat(kria): voice rules for the planner's creator-facing text (KRI-1601) (#2566) <!-- release-pr: 2566 -->
+
+## [0.91.43.0] - 2026-11-29
+
+### Changed
+- Fix duplicate title questions and first-cut reviews on iPhone (KRI-1560) (#2575) <!-- release-pr: 2575 -->
+
+## [0.91.42.0] - 2026-11-29
+
+### Changed
+- Fix Gemini 3.5 Flash-Lite pricing and metering provenance (KRI-1661) (#2561) <!-- release-pr: 2561 -->
+
 ## [0.91.41.0] - 2026-11-29
 
 ### Changed

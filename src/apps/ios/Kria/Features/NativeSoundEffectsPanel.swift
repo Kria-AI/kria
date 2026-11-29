@@ -4,6 +4,10 @@ import SwiftUI
 /// home → library (add) → edit sound (selected SFX) → trim.
 /// "Edit sound" is derived from the selected sound effect so timeline taps land on it.
 enum NativeSfxFormat {
+    static func clock(_ seconds: Double) -> String {
+        let total = max(0, seconds)
+        return String(format: "%d:%04.1f", Int(total) / 60, total.truncatingRemainder(dividingBy: 60))
+    }
     static func seconds(_ value: Double) -> String { String(localized: "\(value, format: .number.precision(.fractionLength(1)))s") }
 }
 
