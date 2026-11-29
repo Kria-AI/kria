@@ -275,7 +275,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["Camera FX"].tap()
         app.buttons.containing(.staticText, identifier: "Zoom pulse").firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Edit zoom pulse"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Intensity"].exists)
+        XCTAssertTrue(app.sliders["native-editor-visual-intensity"].exists, "the camera effect is edited with one labelled Intensity slider")
         XCTAssertFalse(app.buttons["native-editor-visuals-tab-Animation"].exists)
         XCTAssertFalse(app.buttons["Camera FX"].exists)
         XCTAssertTrue(app.buttons["native-editor-remove-visual"].exists)
