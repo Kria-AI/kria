@@ -44,17 +44,26 @@ final class NativeMontageLayoutUITests: XCTestCase {
     func testPostcardsApplyMoveUndoRedoAndPersist() throws {
         let app = launch(.postcards, reset: true)
         applySuggestion(in: app)
+        try adjustBothBoundaries(in: app)
         let applied = try document(app)
         XCTAssertEqual(try presentation(in: applied), "postcards")
         XCTAssertEqual(try panelCount(in: applied), 3)
 
         app.buttons["native-montage-select-panel-1"].tap()
+        let nudge = app.buttons["native-montage-postcard-arrow.right"]
+        XCTAssertTrue(nudge.exists)
+        nudge.tap()
+        let repositioned = try document(app)
+        let oldOffsets = try XCTUnwrap(try section(in: applied)["panel_offsets"] as? [[String: Double]])
+        let newOffsets = try XCTUnwrap(try section(in: repositioned)["panel_offsets"] as? [[String: Double]])
+        XCTAssertEqual(try XCTUnwrap(newOffsets[1]["x"]), try XCTUnwrap(oldOffsets[1]["x"]) + 0.04, accuracy: 0.001)
+        XCTAssertEqual([newOffsets[0], newOffsets[2]], [oldOffsets[0], oldOffsets[2]])
         app.buttons["native-montage-panel-later"].tap()
         let moved = try document(app)
         XCTAssertNotEqual(try canonical(moved), try canonical(applied), "A postcard panel remains independently editable after Apply")
         closeSplitTool(in: app)
         app.buttons["native-editor-undo"].tap()
-        XCTAssertEqual(try canonical(document(app)), try canonical(applied))
+        XCTAssertEqual(try canonical(document(app)), try canonical(repositioned))
         app.buttons["native-editor-redo"].tap()
         XCTAssertEqual(try canonical(document(app)), try canonical(moved))
         try saveAndReopen(app, expected: moved, layout: .postcards)
@@ -63,6 +72,7 @@ final class NativeMontageLayoutUITests: XCTestCase {
     func testThreeWaySplitApplyMoveUndoRedoAndPersist() throws {
         let app = launch(.threeWaySplit, reset: true)
         applySuggestion(in: app)
+        try adjustBothBoundaries(in: app)
         let applied = try document(app)
         XCTAssertNil(try presentation(in: applied))
         XCTAssertEqual(try panelCount(in: applied), 3)
@@ -82,6 +92,7 @@ final class NativeMontageLayoutUITests: XCTestCase {
     func testContactSheetRevealApplyRevealUndoRedoAndPersist() throws {
         let app = launch(.contactSheet, reset: true)
         applySuggestion(in: app)
+        try adjustBothBoundaries(in: app)
         let applied = try document(app)
         XCTAssertEqual(try presentation(in: applied), "contact_sheet_reveal")
         XCTAssertEqual(try panelCount(in: applied), 3)
@@ -111,6 +122,9 @@ final class NativeMontageLayoutUITests: XCTestCase {
         ]
         if reset { app.launchArguments.append("-ui-testing-editor-split-persistence-reset") }
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
+            app.launchEnvironment["KRIA_MONTAGE_EVIDENCE"] = "1"
+        }
         app.launch()
         return app
     }
@@ -136,6 +150,33 @@ final class NativeMontageLayoutUITests: XCTestCase {
         apply.tap()
         XCTAssertTrue(app.buttons["native-montage-select-panel-0"].waitForExistence(timeout: 10),
                       "Apply opens the editable native panel controls")
+    }
+
+    private func adjustBothBoundaries(in app: XCUIApplication) throws {
+        let before = try document(app)
+        XCTAssertFalse(app.buttons["native-montage-start-earlier"].isEnabled, "Don't borrow an unrelated clip")
+        let later = app.buttons["native-montage-start-later"]
+        XCTAssertTrue(later.isEnabled)
+        later.tap()
+        let advanced = try document(app)
+        let lead = try XCTUnwrap(try slots(in: advanced).first { ($0["slot_id"] as? String)?.hasSuffix("-lead") == true })
+        XCTAssertEqual(try XCTUnwrap(lead["duration_s"] as? Double), 0.2, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(try section(in: advanced)["duration_s"] as? Double), 1.3, accuracy: 0.001)
+        XCTAssertEqual(try canonical(try slots(in: before).suffix(2).map { $0 }), try canonical(try slots(in: advanced).suffix(2).map { $0 }))
+
+        let earlier = app.buttons["native-montage-start-earlier"]
+        XCTAssertTrue(earlier.isEnabled)
+        earlier.tap()
+        XCTAssertEqual(try XCTUnwrap(try section(in: document(app))["duration_s"] as? Double), 1.5, accuracy: 0.001)
+        later.tap()
+        let laterEnd = app.buttons["native-montage-extend-section"]
+        XCTAssertTrue(laterEnd.isEnabled)
+        laterEnd.tap()
+        let changed = try document(app)
+        XCTAssertEqual(try XCTUnwrap(try section(in: changed)["duration_s"] as? Double), 1.5, accuracy: 0.001)
+        let tail = try XCTUnwrap(try slots(in: changed).first { ($0["slot_id"] as? String)?.hasSuffix("-tail") == true })
+        XCTAssertEqual(try XCTUnwrap(tail["in_s"] as? Double), 1.7, accuracy: 0.001)
+        XCTAssertEqual(try canonical(try slots(in: before).suffix(2).map { $0 }), try canonical(try slots(in: changed).suffix(2).map { $0 }))
     }
 
     private func closeSplitTool(in app: XCUIApplication) {
@@ -166,6 +207,16 @@ final class NativeMontageLayoutUITests: XCTestCase {
                            "Save/reopen preserves the authored \(key) lane")
         }
         XCTAssertFalse(reopened.buttons["native-editor-save"].isEnabled)
+        if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
+            let export = reopened.buttons["native-editor-export"]
+            export.tap()
+            let saveVideo = reopened.buttons["Save to Photos"]
+            XCTAssertTrue(saveVideo.waitForExistence(timeout: 10))
+            saveVideo.tap()
+            let exported = reopened.descendants(matching: .any)["native-editor-export-state"].firstMatch
+            let saved = NSPredicate(format: "label CONTAINS %@", "Saved to Photos")
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: saved, object: exported)], timeout: 35), .completed)
+        }
     }
 
     private func document(_ app: XCUIApplication) throws -> [String: Any] {

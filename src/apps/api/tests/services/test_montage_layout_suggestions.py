@@ -26,6 +26,7 @@ def _occurrence(
     return TimelineOccurrence(
         occurrence_id=occurrence_id,
         media_kind=kind,
+        story_topic="fixture beat",
         duration_s=duration_s,
         visual_grounded=visual_grounded,
         output_start_s=output_start_s,
@@ -192,7 +193,7 @@ def test_timeline_route_adapter_requires_trusted_observations(monkeypatch) -> No
                 "clip_index": index,
                 "duration_s": 2.0,
                 "output_start_s": float(index * 2),
-                "moment_description": f"moment {index}",
+                "moment_description": "arrival at the stadium",
             }
             for index in range(3)
         ],
@@ -227,6 +228,22 @@ def test_timeline_route_adapter_requires_trusted_observations(monkeypatch) -> No
         "is_advisory": True,
     }
 
+    # Same length, clock, media identities, and evidence, but a different story beat.
+    timeline["slots"][2]["moment_description"] = "a walk home"
+    assert (
+        generative_jobs._montage_layout_suggestion(job, variant, timeline, clip_assignments=[])
+        is None
+    )
+    timeline["slots"][2]["moment_description"] = "arrival at the stadium"
+    monkeypatch.setattr(
+        "app.services.kria_editor_ops.clip_facts_by_media_id",
+        lambda *_args: {f"media-{i}": [{"kind": "capture_time"}] for i in range(3)},
+    )
+    assert (
+        generative_jobs._montage_layout_suggestion(job, variant, timeline, clip_assignments=[])
+        is None
+    )
+
 
 def test_timeline_route_adapter_does_not_turn_planned_moments_into_evidence(monkeypatch) -> None:
     job = SimpleNamespace()
@@ -238,7 +255,7 @@ def test_timeline_route_adapter_does_not_turn_planned_moments_into_evidence(monk
                 "clip_index": index,
                 "duration_s": 2.0,
                 "output_start_s": float(index * 2),
-                "moment_description": f"moment {index}",
+                "moment_description": "arrival at the stadium",
             }
             for index in range(3)
         ],

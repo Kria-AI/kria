@@ -15284,6 +15284,22 @@
         }
       }
     },
+    "Earlier end" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Früheres Ende"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daha erken bitir"
+          }
+        }
+      }
+    },
     "Earlier plan" : {
       "localizations" : {
         "de" : {
@@ -15312,6 +15328,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önceki önizlemeler"
+          }
+        }
+      }
+    },
+    "Earlier start" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Früherer Start"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daha erken başlat"
           }
         }
       }
@@ -16525,22 +16557,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizlemede gösterilen video dışa aktarılıyor."
-          }
-        }
-      }
-    },
-    "Extend section" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abschnitt verlängern"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bölümü uzat"
           }
         }
       }
@@ -21485,6 +21501,38 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Dil"
+          }
+        }
+      }
+    },
+    "Later end" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Späteres Ende"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daha geç bitir"
+          }
+        }
+      }
+    },
+    "Later start" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Späterer Start"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daha geç başlat"
           }
         }
       }
@@ -32312,6 +32360,22 @@
         }
       }
     },
+    "Replay" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut abspielen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tekrar oynat"
+          }
+        }
+      }
+    },
     "Reply to Kria" : {
       "localizations" : {
         "de" : {
@@ -34333,6 +34397,22 @@
         }
       }
     },
+    "Section timing" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abschnittszeit"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bölüm zamanlaması"
+          }
+        }
+      }
+    },
     "Secure sign-in storage is unavailable." : {
       "localizations" : {
         "de" : {
@@ -35198,22 +35278,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir klibi kısalt veya başka bir yer seç."
-          }
-        }
-      }
-    },
-    "Shorten section" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Abschnitt kürzen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Bölümü kısalt"
           }
         }
       }

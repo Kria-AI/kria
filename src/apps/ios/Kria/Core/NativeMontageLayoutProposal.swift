@@ -131,59 +131,141 @@ struct NativeMontageLayoutCandidate: Equatable, Sendable {
     let sectionID: String
 }
 
+enum NativeMontageBoundary {
+    case start
+    case end
+
+    var flankSuffix: String { self == .start ? "lead" : "tail" }
+    var opposite: Self { self == .start ? .end : .start }
+
+    func flankIndex(first: Int, last: Int) -> Int { self == .start ? first - 1 : last + 1 }
+}
+
 extension EditorDocument {
-    /// Resizes only a proposal-built creative section by borrowing from, or
-    /// returning time to, its immediately following full-screen anchor tail.
-    /// Every unrelated timeline row keeps its output window.
-    func montageLayoutResizingEnd(sectionID: String, delta: Double, photoSlots: Set<String>) -> EditorDocument? {
-        guard delta.isFinite, abs(delta) > 0.000_001,
+    /// Exchanges footage between the layout and its own full-screen continuation, without rippling the cut.
+    func montageLayoutResizing(sectionID: String, edge: NativeMontageBoundary, delta: Double,
+                               photoSlots: Set<String>) -> EditorDocument? {
+        let tolerance = 0.000_001
+        guard delta.isFinite, abs(delta) > tolerance,
               let sectionIndex = splitScreenSections.firstIndex(where: { $0.id == sectionID }),
               splitScreenSections[sectionIndex].isCreativeMontageWindow else { return nil }
         let section = splitScreenSections[sectionIndex]
+        let resizingBy = edge == .start ? -delta : delta
+        let nextDuration = section.durationS + resizingBy
+        guard nextDuration >= EditorLimits.minClipSeconds - tolerance else { return nil }
         let members = clips.indices.filter { !clips[$0].removed && clips[$0].splitSectionID == sectionID }
         guard members.count == 3, let first = members.first, let last = members.last, last - first == 2,
-              members.allSatisfy({ clips[$0].splitOffsetS == 0 && clips[$0].durationS == section.durationS }),
-              clips.indices.contains(last + 1) else { return nil }
-        let tailIndex = last + 1
-        let tail = clips[tailIndex]
-        guard tail.id == "\(sectionID)-tail", !tail.removed, tail.splitSectionID == nil,
-              let tailDuration = tail.durationS,
-              let anchorIndex = members.first(where: { clips[$0].id?.hasPrefix("\(sectionID)-panel-") == false }),
-              clips[anchorIndex].clipIndex == tail.clipIndex else { return nil }
+              let anchorIndex = members.first(where: { clips[$0].id?.hasPrefix("\(sectionID)-panel-") == false }) else { return nil }
         let anchor = clips[anchorIndex]
-        guard anchor.raw["muted"] == tail.raw["muted"],
-              anchor.transitionAfter == tail.transitionAfter, anchor.transitionDurationS == tail.transitionDurationS else { return nil }
-        let anchorIsPhoto = anchor.id.map(photoSlots.contains) ?? false
-        guard anchorIsPhoto ? tail.inS == anchor.inS : abs(tail.inS - (anchor.inS + section.durationS)) <= 0.001 else { return nil }
-        let nextDuration = section.durationS + delta
-        let nextTailDuration = tailDuration - delta
-        guard nextDuration >= EditorLimits.minClipSeconds, nextTailDuration >= EditorLimits.minClipSeconds else { return nil }
+        func still(_ slot: EditorTimelineSlot) -> Bool { slot.id.map(photoSlots.contains) ?? false }
+        let anchorStill = still(anchor)
+        guard abs(anchor.splitOffsetS) <= tolerance, abs((anchor.durationS ?? 0) - section.durationS) <= tolerance else { return nil }
 
-        // A video side panel can extend only within a known source window.
-        // A photo can hold without consuming source time.
-        if delta > 0 {
-            for index in members where index != anchorIndex {
-                let panel = clips[index]
-                if panel.id.map(photoSlots.contains) == true { continue }
-                guard clips.contains(where: { original in
-                    !original.removed && original.splitSectionID == nil
-                        && original.clipIndex == panel.clipIndex && abs(original.inS - panel.inS) <= 0.001
-                        && (original.durationS ?? 0) >= nextDuration - 0.001
-                }) else { return nil }
-            }
+        func continuation(_ side: NativeMontageBoundary) -> (index: Int, slot: EditorTimelineSlot)? {
+            let index = side.flankIndex(first: first, last: last)
+            guard clips.indices.contains(index) else { return nil }
+            let slot = clips[index]
+            return slot.id == "\(sectionID)-\(side.flankSuffix)" ? (index, slot) : nil
+        }
+        func compatible(_ own: EditorTimelineSlot, side: NativeMontageBoundary) -> Bool {
+            guard !own.removed, own.splitSectionID == nil, own.clipIndex == anchor.clipIndex,
+                  own.raw["muted"] == anchor.raw["muted"],
+                  let length = own.durationS, length.isFinite, length > 0,
+                  own.hasSimpleMontageClock(isStill: anchorStill) else { return false }
+            if anchorStill { return abs(own.inS - anchor.inS) <= tolerance }
+            return side == .start
+                ? abs(own.inS + length - anchor.inS) <= 0.001
+                : abs(own.inS - anchor.inS - section.durationS) <= 0.001
         }
 
-        let before = NativeEditorInteraction.timelineProjection(slots: clips, carousel: carouselMoment,
-                                                                 splitSections: splitScreenSections).totalDuration
+        let own = continuation(edge)
+        if let own, !compatible(own.slot, side: edge) { return nil }
+        let opposite = continuation(edge.opposite).flatMap { compatible($0.slot, side: edge.opposite) ? $0.slot : nil }
+        let flankDuration = (own?.slot.durationS ?? 0) - resizingBy
+        guard flankDuration >= -tolerance,
+              abs(flankDuration) <= tolerance || flankDuration >= EditorLimits.minClipSeconds - tolerance else { return nil }
+
+        // Work on the old section's output clock. A panel keeps its source time at every shared output frame.
+        let begin = edge == .start ? delta : 0
+        let end = edge == .end ? nextDuration : section.durationS
         var resized = self
         resized.splitScreenSections[sectionIndex].durationS = nextDuration
-        for index in members { resized.clips[index].durationS = nextDuration }
-        resized.clips[tailIndex].durationS = nextTailDuration
-        if !anchorIsPhoto { resized.clips[tailIndex].inS = anchor.inS + nextDuration }
-        let after = NativeEditorInteraction.timelineProjection(slots: resized.clips, carousel: resized.carouselMoment,
-                                                                splitSections: resized.splitScreenSections).totalDuration
-        guard resized.splitScreenIsValid, abs(after - before) <= 0.001 else { return nil }
+        for index in members {
+            let panel = clips[index]
+            let isStill = still(panel)
+            guard panel.hasSimpleMontageClock(isStill: isStill), let duration = panel.durationS,
+                  let panelIndex = panel.splitPanelIndex else { return nil }
+            let oldBegin = panel.splitOffsetS
+            let oldEnd = oldBegin + duration
+            let panelBegin = abs(oldBegin) <= tolerance ? begin : max(oldBegin, begin)
+            let panelEnd = abs(oldEnd - section.durationS) <= tolerance ? end : min(oldEnd, end)
+            let length = panelEnd - panelBegin
+            guard length >= EditorLimits.minClipSeconds - tolerance else { return nil }
+            let inPoint = isStill ? panel.inS : panel.inS + panelBegin - oldBegin
+            if !isStill && index != anchorIndex && (panelBegin < oldBegin - tolerance || panelEnd > oldEnd + tolerance) {
+                guard inPoint >= -tolerance, clips.contains(where: { original in
+                    !original.removed && original.splitSectionID == nil && original.clipIndex == panel.clipIndex
+                        && original.hasSimpleMontageClock(isStill: false) && original.inS <= inPoint + tolerance
+                        && original.inS + (original.durationS ?? 0) >= inPoint + length - tolerance
+                }) else { return nil }
+            }
+            resized.clips[index].setMontageWindow(inPoint: inPoint, duration: length)
+            resized.clips[index].setSplitMembership(sectionID: sectionID, panelIndex: panelIndex, offset: panelBegin - begin)
+        }
+
+        if abs(flankDuration) <= tolerance {
+            if let own { resized.clips.remove(at: own.index) }
+        } else {
+            var flank = own?.slot ?? opposite ?? anchor
+            flank.id = "\(sectionID)-\(edge.flankSuffix)"
+            flank.clearSplitMembership()
+            let inPoint = anchorStill ? anchor.inS : (edge == .start ? anchor.inS + delta - flankDuration : anchor.inS + end)
+            flank.setMontageWindow(inPoint: inPoint, duration: flankDuration)
+            if let own { resized.clips[own.index] = flank }
+            else { resized.clips.insert(flank, at: edge == .start ? first : last + 1) }
+        }
+
+        guard resized.splitScreenIsValid,
+              preservesUnrelatedMontageWindows(resized, sectionID: sectionID) else { return nil }
         return resized
+    }
+
+    private func preservesUnrelatedMontageWindows(_ next: EditorDocument, sectionID: String) -> Bool {
+        func projection(_ document: EditorDocument) -> NativeEditorTimelineProjection {
+            NativeEditorInteraction.timelineProjection(slots: document.clips, carousel: document.carouselMoment,
+                                                       splitSections: document.splitScreenSections)
+        }
+        func unrelated(_ document: EditorDocument, _ clock: NativeEditorTimelineProjection) -> [NativeEditorClipWindow] {
+            clock.clipWindows.filter { window in
+                let slot = document.clips[window.sourceIndex]
+                return slot.splitSectionID != sectionID && slot.id != "\(sectionID)-lead" && slot.id != "\(sectionID)-tail"
+            }
+        }
+        let before = projection(self), after = projection(next)
+        let oldWindows = unrelated(self, before), newWindows = unrelated(next, after)
+        return abs(before.totalDuration - after.totalDuration) <= 0.001 && oldWindows.count == newWindows.count
+            && zip(oldWindows, newWindows).allSatisfy { left, right in
+                abs(left.start - right.start) <= 0.001 && abs(left.end - right.end) <= 0.001
+            }
+    }
+}
+
+private extension EditorTimelineSlot {
+    func hasSimpleMontageClock(isStill: Bool) -> Bool {
+        guard transitionAfter == "cut", transitionDurationS == nil, inS.isFinite,
+              (raw["playback_rate"]?.numberValue ?? 1) == 1,
+              raw["freeze_hold_s"]?.numberValue == nil, raw["freeze_frame_s"]?.numberValue == nil,
+              raw["native_source_span_s"]?.numberValue == nil,
+              raw["timing_mode"]?.stringValue != "rendered" else { return false }
+        guard let endpoint = raw["source_end_s"]?.numberValue else { return true }
+        return !isStill && abs(endpoint - inS - (durationS ?? 0)) <= 0.001
+    }
+
+    mutating func setMontageWindow(inPoint: Double, duration: Double) {
+        inS = inPoint
+        durationS = duration
+        durationBeats = nil
+        if raw["source_end_s"]?.numberValue != nil { raw["source_end_s"] = .number(inPoint + duration) }
     }
 }
 

@@ -5,9 +5,9 @@ Related foundation: [KRI-1231, editable split-screen video](https://linear.app/k
 ## Acceptance
 
 - A guided-story montage offers one short, footage-grounded idea: three stacked bands, white staggered postcards, or a dark contact sheet whose chosen cell goes full screen for the final third. The contact-sheet reveal is a cut, not a zoom animation.
-- The card is advisory. Preview uses the project's native composition and plays only the proposed interval. Dismiss does not create an edit or an Undo step. Apply creates one ordinary undoable edit.
+- The card is advisory. The rule looks for three nearby occurrences with the same approved story topic plus stored visual or location evidence. No model chooses the layout. Preview uses the project's native composition and plays only the proposed interval, with bounded Play, Pause, and Replay. Dismiss does not create an edit or an Undo step. Apply creates one ordinary undoable edit.
 - The first track remains the original anchor. Referenced side-panel footage is silent; unrelated clips and absolute-time audio and overlay lanes keep their clocks. The layout uses normal editor slots, not a baked insert.
-- The panel controls expose selection and order, postcard position and reveal choice. The ordinary Split member tools remain available. The start stays pinned; the end can borrow or return time to the adjacent anchor tail only when all three panel windows can still be sourced.
+- The panel controls expose selection and order, postcard position and reveal choice. The ordinary Split member tools remain available. Either boundary can return or reclaim a full-screen piece of the same anchor. A start cannot move into an unrelated preceding clip. The section controls refuse a change that would run outside a source, erase a panel edit, or move footage outside the section.
 - Save preserves the presentation with the section and member slots. Older clients cannot read or overwrite the new wire presentations; a non-styled three-way split keeps the existing recipe shape.
 
 ## Reproduce locally

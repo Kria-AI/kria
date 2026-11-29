@@ -3789,7 +3789,10 @@
         "KriaTests/NativeMontageLayoutProposalTests/testCandidateRejectsStaleOrComplexAnchorInsteadOfChangingTheTimeline",
         "KriaTests/NativeMontageLayoutProposalTests/testProposalDecoderRejectsUnknownFieldsAndSectionWireRejectsInvalidCreativeShape",
         "KriaTests/NativeMontageLayoutProposalTests/testContactSheetRevealKeepsTheAnchorPanelAcrossItsFinalThird",
-        "KriaTests/NativeMontageLayoutProposalTests/testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail"
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail",
+        "KriaTests/NativeMontageLayoutProposalTests/testBothCreativeBoundariesPreserveOutsideClockAndPanelChoices",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeStartRefusesToBorrowAnUnrelatedPrecedingClip",
+        "KriaTests/NativeMontagePanelEditingTests/testCreativePanelsKeepPeersAndOutsideTimelineThroughCropReplaceTrimAndUndo"
       ],
       "paths": [
         "src/apps/api/app/services/montage_layout_suggestions.py",
@@ -3800,6 +3803,8 @@
         "src/apps/ios/Kria/Features/NativeSplitPanel.swift",
         "src/apps/ios/Kria/Features/NativeSplitPreviewOverlay.swift",
         "src/apps/ios/Tests/KriaTests/NativeMontageLayoutProposalTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontagePanelEditingTests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontagePreviewPlaybackUITests.swift",
         "src/apps/ios/Tests/KriaUITests/NativeMontageLayoutUITests.swift"
       ]
     },

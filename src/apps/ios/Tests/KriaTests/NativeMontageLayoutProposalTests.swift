@@ -75,13 +75,50 @@ final class NativeMontageLayoutProposalTests: XCTestCase {
     func testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail() throws {
         let document = fixtureDocument()
         let candidate = try XCTUnwrap(try proposal(layout: "postcards").candidate(in: document, photoSlots: []))
-        let resized = try XCTUnwrap(candidate.document.montageLayoutResizingEnd(sectionID: candidate.sectionID, delta: 0.5, photoSlots: []))
+        let resized = try XCTUnwrap(candidate.document.montageLayoutResizing(sectionID: candidate.sectionID, edge: .end, delta: 0.5, photoSlots: []))
 
         XCTAssertEqual(totalDuration(resized), totalDuration(document), accuracy: 0.001)
         XCTAssertEqual(resized.splitScreenSections[0].durationS, 2, accuracy: 0.001)
         XCTAssertEqual(try XCTUnwrap(resized.clips[3].durationS), 1, accuracy: 0.001)
         XCTAssertEqual(resized.clips[3].inS, 2, accuracy: 0.001)
         XCTAssertEqual(resized.clips.suffix(2).map(\.id), ["b", "c"])
+    }
+
+    func testBothCreativeBoundariesPreserveOutsideClockAndPanelChoices() throws {
+        for layout in ["three_way_split", "postcards", "contact_sheet_reveal"] {
+            let candidate = try XCTUnwrap(try proposal(layout: layout).candidate(in: fixtureDocument(), photoSlots: ["b"]))
+            var seeded = candidate.document
+            let sectionID = candidate.sectionID
+            let still = "\(sectionID)-panel-1"
+            seeded.clips[0].raw["source_crop"] = .object(["x": .number(0.1), "width": .number(0.8)])
+            let originalPanel = seeded.clips[0]
+            let adjusted = try XCTUnwrap(seeded.montageLayoutResizing(sectionID: sectionID, edge: .start, delta: 0.2, photoSlots: [still]))
+            let resized = try XCTUnwrap(adjusted.montageLayoutResizing(sectionID: sectionID, edge: .end, delta: 0.3, photoSlots: [still]))
+            XCTAssertEqual(totalDuration(resized), totalDuration(seeded), accuracy: 0.000001, layout)
+            XCTAssertEqual(resized.clips.suffix(2), seeded.clips.suffix(2), layout)
+            XCTAssertEqual(resized.clips[0].inS, 0, accuracy: 0.000001, layout)
+            XCTAssertEqual(try XCTUnwrap(resized.clips[0].durationS), 0.2, accuracy: 0.000001, layout)
+            XCTAssertNil(resized.clips[0].raw["source_crop"], "Full-screen anchor retains its original crop")
+            XCTAssertEqual(resized.clips[1].raw["source_crop"], originalPanel.raw["source_crop"], layout)
+            XCTAssertEqual(resized.clips[1].inS, 0.2, accuracy: 0.000001, layout)
+            XCTAssertEqual(resized.clips[2].inS, 3, accuracy: 0.000001, "A still hold never consumes source time")
+            XCTAssertEqual(resized.clips[4].inS, 1.8, accuracy: 0.000001, layout)
+            XCTAssertEqual(resized.splitScreenSections[0].panelOffsets, seeded.splitScreenSections[0].panelOffsets, layout)
+            XCTAssertEqual(resized.splitScreenSections[0].revealPanel, seeded.splitScreenSections[0].revealPanel, layout)
+
+            let reopened = EditorDocument(snapshot: resized.encodeSnapshot())
+            let restored = try XCTUnwrap(reopened.montageLayoutResizing(sectionID: sectionID, edge: .start, delta: -0.2, photoSlots: [still]))
+            XCTAssertFalse(restored.clips.contains { $0.id == "\(sectionID)-lead" }, layout)
+            XCTAssertEqual(restored.clips[0].inS, 0, accuracy: 0.000001, layout)
+            XCTAssertEqual(try XCTUnwrap(restored.clips[0].durationS), 1.8, accuracy: 0.000001, layout)
+        }
+    }
+
+    func testCreativeStartRefusesToBorrowAnUnrelatedPrecedingClip() throws {
+        var document = fixtureDocument()
+        document.clips.insert(.init(id: "unrelated", clipIndex: 4, inS: 0, durationS: 1), at: 0)
+        let candidate = try XCTUnwrap(try proposal(start: 1).candidate(in: document, photoSlots: []))
+        XCTAssertNil(candidate.document.montageLayoutResizing(sectionID: candidate.sectionID, edge: .start, delta: -0.2, photoSlots: []))
     }
 
     private func fixtureDocument() -> EditorDocument {

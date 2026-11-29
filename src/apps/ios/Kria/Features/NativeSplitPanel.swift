@@ -78,14 +78,24 @@ struct NativeSplitPanel: View {
                     .accessibilityIdentifier("native-montage-panel-later")
             }
             .buttonStyle(.kriaTertiary)
-            HStack {
-                Button("Shorten section") { session.resizeMontageEnd(sectionID: section.id, delta: -0.2) }
-                    .disabled(!session.canResizeMontageEnd(sectionID: section.id, delta: -0.2))
-                    .accessibilityIdentifier("native-montage-shorten-section")
-                Spacer()
-                Button("Extend section") { session.resizeMontageEnd(sectionID: section.id, delta: 0.2) }
-                    .disabled(!session.canResizeMontageEnd(sectionID: section.id, delta: 0.2))
-                    .accessibilityIdentifier("native-montage-extend-section")
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Section timing").kriaType(.label)
+                    Spacer()
+                    Text("\(NativeSfxFormat.clock(context.sectionStart)) to \(NativeSfxFormat.clock(context.sectionStart + section.durationS))")
+                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("native-montage-section-range")
+                }
+                HStack {
+                    montageBoundaryButton("Earlier start", section: section.id, edge: .start, delta: -0.2, id: "native-montage-start-earlier")
+                    Spacer()
+                    montageBoundaryButton("Later start", section: section.id, edge: .start, delta: 0.2, id: "native-montage-start-later")
+                }
+                HStack {
+                    montageBoundaryButton("Earlier end", section: section.id, edge: .end, delta: -0.2, id: "native-montage-shorten-section")
+                    Spacer()
+                    montageBoundaryButton("Later end", section: section.id, edge: .end, delta: 0.2, id: "native-montage-extend-section")
+                }
             }
             .buttonStyle(.kriaTertiary)
             if section.presentation == .contactSheetReveal {
@@ -104,12 +114,20 @@ struct NativeSplitPanel: View {
         }
     }
 
+    private func montageBoundaryButton(_ title: LocalizedStringKey, section: String, edge: NativeMontageBoundary,
+                                       delta: Double, id: String) -> some View {
+        Button(title) { session.resizeMontageBoundary(sectionID: section, edge: edge, delta: delta) }
+            .disabled(!session.canResizeMontageBoundary(sectionID: section, edge: edge, delta: delta))
+            .accessibilityIdentifier(id)
+    }
+
     private func postcardNudge(_ icon: String, label: String, section: String, panel: Int, x: Double, y: Double) -> some View {
         Button { session.shiftMontagePostcard(sectionID: section, panel: panel, x: x, y: y) } label: {
             Image(systemName: icon).frame(maxWidth: .infinity)
         }
         .buttonStyle(.kriaIcon)
         .accessibilityLabel(label)
+        .accessibilityIdentifier("native-montage-postcard-\(icon)")
     }
 
     var body: some View {

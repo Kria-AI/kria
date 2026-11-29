@@ -8,6 +8,38 @@ struct NativeMontageLayoutPreview {
     let composition: LivePreviewComposition
 }
 
+#if DEBUG
+/// Test-only evidence from the same AVPlayer that renders the advisory composition.
+/// It is deliberately a small state model instead of separate booleans, so a test can
+/// prove both the clock advance and the contact-sheet transition without changing the edit.
+private struct NativeMontagePreviewPlaybackState {
+    enum Phase: String { case layout, contactSheet, reveal }
+
+    private(set) var timeS = 0.0
+    private(set) var observed: [Phase] = []
+    private(set) var replaySeekS: Double?
+
+    mutating func observe(timeS: Double, proposal: NativeMontageLayoutProposal) {
+        self.timeS = timeS
+        let phase: Phase
+        if proposal.layout == .contactSheetReveal {
+            phase = timeS - proposal.startS >= proposal.durationS * (2.0 / 3.0) ? .reveal : .contactSheet
+        } else {
+            phase = .layout
+        }
+        if observed.last != phase { observed.append(phase) }
+    }
+
+    var accessibilityValue: String {
+        var values = ["time_s=\(String(format: "%.3f", timeS))", "phases=\(observed.map(\.rawValue).joined(separator: ","))"]
+        if let replaySeekS { values.append("replay_seek_s=\(String(format: "%.3f", replaySeekS))") }
+        return values.joined(separator: ";")
+    }
+
+    mutating func recordReplaySeek(_ timeS: Double) { replaySeekS = timeS }
+}
+#endif
+
 extension EditorSplitScreenSection {
     var isCreativeMontageWindow: Bool { presentation != nil || id.hasPrefix("montage-layout-") }
 }
@@ -29,6 +61,13 @@ struct NativeMontageLayoutPreviewSheet: View {
     @State private var preview: NativeMontageLayoutPreview?
     @State private var player: AVPlayer?
     @State private var failure: String?
+    @State private var isPlaying = false
+    @State private var reachedEnd = false
+    @State private var endObserver: NSObjectProtocol?
+#if DEBUG
+    @State private var playbackState = NativeMontagePreviewPlaybackState()
+    @State private var playbackObserver: Any?
+#endif
 
     var body: some View {
         NavigationStack {
@@ -40,7 +79,9 @@ struct NativeMontageLayoutPreviewSheet: View {
                 ZStack {
                     Color.black
                     if let player {
-                        VideoPlayer(player: player)
+                        SlidePostVideoSurface(player: player, gravity: .resizeAspect)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Preview suggestion")
                             .accessibilityIdentifier("native-montage-preview-video")
                     } else if failure == nil {
                         ProgressView().tint(.white)
@@ -49,6 +90,22 @@ struct NativeMontageLayoutPreviewSheet: View {
                 .aspectRatio(9.0 / 16.0, contentMode: .fit)
                 .frame(maxHeight: 400)
                 .clipShape(RoundedRectangle(cornerRadius: 20))
+#if DEBUG
+                .overlay(alignment: .topLeading) {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("native-montage-preview-playback")
+                        .accessibilityValue(playbackState.accessibilityValue)
+                }
+#endif
+                Button(action: togglePlayback) {
+                    Label(isPlaying ? String(localized: "Pause preview") : reachedEnd ? String(localized: "Replay") : String(localized: "Play preview"),
+                          systemImage: isPlaying ? "pause.fill" : "play.fill")
+                }
+                .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                .disabled(player == nil || failure != nil)
+                .accessibilityIdentifier("native-montage-preview-playback-toggle")
                 if let failure {
                     Text(failure).kriaType(.caption).foregroundStyle(KriaColor.failureText)
                         .accessibilityIdentifier("native-montage-preview-error")
@@ -87,13 +144,99 @@ struct NativeMontageLayoutPreviewSheet: View {
                 try Task.checkCancellation()
                 preview = result
                 player = playback
-                playback.play()
+                installEndObserver(on: playback)
+#if DEBUG
+                installPlaybackObserver(on: playback)
+#endif
+                playback.playImmediately(atRate: previewPlaybackRate)
+                isPlaying = true
+                reachedEnd = false
             } catch is CancellationError {
                 return
             } catch {
                 failure = String(localized: "This suggestion could not be previewed. Your edit is unchanged.")
             }
         }
-        .onDisappear { player?.pause() }
+        .onDisappear {
+            player?.pause()
+            removeEndObserver()
+#if DEBUG
+            removePlaybackObserver()
+#endif
+            player = nil
+        }
     }
+
+    private var previewPlaybackRate: Float {
+#if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["UI_TEST_MONTAGE_PREVIEW_PLAYBACK_RATE"],
+           let value = Float(raw), value > 0, value <= 1 {
+            return value
+        }
+#endif
+        return 1
+    }
+
+    private func togglePlayback() {
+        guard let player else { return }
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+            return
+        }
+        let end = proposal.startS + proposal.durationS
+        if player.currentTime().seconds >= end - 1.0 / 60.0 {
+            Task { @MainActor in
+                await player.seek(to: CMTime(seconds: proposal.startS, preferredTimescale: 60_000),
+                                  toleranceBefore: .zero, toleranceAfter: .zero)
+                guard self.player === player else { return }
+#if DEBUG
+                playbackState.recordReplaySeek(player.currentTime().seconds)
+#endif
+                player.playImmediately(atRate: previewPlaybackRate)
+                isPlaying = true
+                reachedEnd = false
+            }
+            return
+        }
+        player.playImmediately(atRate: previewPlaybackRate)
+        isPlaying = true
+        reachedEnd = false
+    }
+
+    private func installEndObserver(on player: AVPlayer) {
+        removeEndObserver()
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: player.currentItem, queue: .main
+        ) { _ in
+            Task { @MainActor in
+                isPlaying = false
+                reachedEnd = true
+            }
+        }
+    }
+
+    private func removeEndObserver() {
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+    }
+
+#if DEBUG
+    private func installPlaybackObserver(on player: AVPlayer) {
+        removePlaybackObserver()
+        playbackState.observe(timeS: proposal.startS, proposal: proposal)
+        playbackObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 1.0 / 30.0, preferredTimescale: 600), queue: .main
+        ) { time in
+            Task { @MainActor in
+                playbackState.observe(timeS: time.seconds, proposal: proposal)
+            }
+        }
+    }
+
+    private func removePlaybackObserver() {
+        if let playbackObserver, let player { player.removeTimeObserver(playbackObserver) }
+        playbackObserver = nil
+    }
+#endif
 }

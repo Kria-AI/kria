@@ -15747,12 +15747,12 @@ def _montage_layout_suggestion(
     execution = assembly.get("guided_story_execution_plan") or {}
     story_moments = execution.get("story_timeline") or variant.get("story_timeline") or []
     topics = {
-        (moment.get("moment_id"), moment.get("media_id"))
+        (moment["moment_id"], moment["media_id"]): topic
         for moment in story_moments
         if isinstance(moment, dict)
-        and nonblank_str(moment.get("topic"))
         and isinstance(moment.get("moment_id"), str)
         and isinstance(moment.get("media_id"), str)
+        and (topic := nonblank_str(moment.get("topic")))
     }
     occurrences: list[TimelineOccurrence] = []
     previous_was_cut = True
@@ -15804,21 +15804,27 @@ def _montage_layout_suggestion(
             or start < 0
         ):
             continue
-        # Bind the story moment to both the exact occurrence and its asset.
-        # The current guided projection does not copy the topic into each slot.
-        in_story = bool(nonblank_str(slot.get("moment_description"))) or any(
-            (identity, media_id) in topics
-            for identity in (slot_id, slot.get("parent_segment_id"))
-            if isinstance(identity, str)
+        # Canonical story moments bind both the occurrence and its media.
+        # Legacy native timelines may instead carry the approved title on the row.
+        story_topic = next(
+            (
+                topics[(identity, media_id)]
+                for identity in (slot_id, slot.get("parent_segment_id"))
+                if isinstance(identity, str) and (identity, media_id) in topics
+            ),
+            nonblank_str(slot.get("moment_description")),
         )
-        visual_grounded = in_story and bool(
-            facts_by_media.get(media_id) or seen_by_media.get(media_id)
+        if not story_topic:
+            continue
+        visual_grounded = bool(seen_by_media.get(media_id)) or any(
+            fact.get("kind") in {"landmark", "place"} for fact in facts_by_media.get(media_id, [])
         )
         occurrences.append(
             TimelineOccurrence(
                 occurrence_id=slot_id,
                 media_id=media_id,
                 media_kind=kind,
+                story_topic=" ".join(story_topic.casefold().split()),
                 duration_s=float(duration),
                 output_start_s=float(start),
                 visual_grounded=visual_grounded,

@@ -1093,6 +1093,16 @@ enum NativeEditorUITestFixtures {
         return value
     }
 
+    static func montageEvidenceFile(_ suffix: String) -> URL? {
+        guard ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1",
+              ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout"),
+              let style = ["postcards", "three-way", "contact-sheet"].first(where: {
+                  ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-\($0)")
+              }),
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        return documents.appendingPathComponent("montage-\(style)-\(suffix)")
+    }
+
     /// This mirrors the server's `user_timeline.montage_layout_suggestion`
     /// shape. A launch argument selects a single accepted creative treatment.
     static var montageLayoutVariant: [String: JSONValue] {
@@ -1105,12 +1115,14 @@ enum NativeEditorUITestFixtures {
         } else {
             layout = "three_way_split"
         }
+        let later = arguments.contains("-ui-testing-editor-montage-later-preview")
+        let sourceIDs = later ? ["slot-1701", "slot-1700", "slot-1702"] : ["slot-1700", "slot-1701", "slot-1702"]
         return ["user_timeline": .object(["montage_layout_suggestion": .object([
             "layout": .string(layout),
             "is_advisory": .bool(true),
-            "anchor_slot_id": .string("slot-1700"),
-            "source_slot_ids": .array([.string("slot-1700"), .string("slot-1701"), .string("slot-1702")]),
-            "start_s": .number(0),
+            "anchor_slot_id": .string(sourceIDs[0]),
+            "source_slot_ids": .array(sourceIDs.map(JSONValue.string)),
+            "start_s": .number(later ? 3 : 0),
             "duration_s": .number(1.5),
         ])])]
     }
@@ -1519,6 +1531,9 @@ enum NativeEditorUITestCommitTransport {
                     stream.open(); defer { stream.close() }
                     var buffer = [UInt8](repeating: 0, count: 4096)
                     while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
+                }
+                if let receipt = NativeEditorUITestFixtures.montageEvidenceFile("native-commit.json") {
+                    try? data.write(to: receipt, options: .atomic)
                 }
                 let fields = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
                 if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays"),

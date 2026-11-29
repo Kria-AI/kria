@@ -2322,6 +2322,9 @@ enum EditorOpenIntent { case warm, open }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-delayed-source") { loadState = .loading }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout") {
             previewVariant = NativeEditorUITestFixtures.montageLayoutVariant
+            if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
+                jobID = draft.projectID
+            }
         }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-song-reference") {
             previewVariant = NativeEditorUITestFixtures.songReferenceVariant
@@ -12905,18 +12908,27 @@ extension NativeEditorSession {
         clip.splitSectionID == sectionID && clip.splitOffsetS >= duration - minimumClipDuration + 0.000001
     }
 
-    private func montageEndCandidate(sectionID: String, delta: Double) -> EditorDocument? {
+    private func montageBoundaryCandidate(sectionID: String, edge: NativeMontageBoundary, delta: Double) -> EditorDocument? {
         let photos = Set(document.clips.filter(isStillSlot).compactMap(\.id))
-        return document.montageLayoutResizingEnd(sectionID: sectionID, delta: delta, photoSlots: photos)
+        return document.montageLayoutResizing(sectionID: sectionID, edge: edge, delta: delta, photoSlots: photos)
     }
 
-    func canResizeMontageEnd(sectionID: String, delta: Double) -> Bool {
-        canEditSplitScreen && montageEndCandidate(sectionID: sectionID, delta: delta) != nil
+    func canResizeMontageBoundary(sectionID: String, edge: NativeMontageBoundary, delta: Double) -> Bool {
+        canEditSplitScreen && montageBoundaryCandidate(sectionID: sectionID, edge: edge, delta: delta) != nil
     }
 
-    func resizeMontageEnd(sectionID: String, delta: Double) {
-        guard canEditSplitScreen, let next = montageEndCandidate(sectionID: sectionID, delta: delta) else { return }
-        transactDocument(sections: [.timeline], rebasesSplitLanes: false, rebasesGuidedLabels: false) { $0 = next }
+    func resizeMontageBoundary(sectionID: String, edge: NativeMontageBoundary, delta: Double) {
+        guard canEditSplitScreen, let next = montageBoundaryCandidate(sectionID: sectionID, edge: edge, delta: delta),
+              let window = next.splitScreenSections.first(where: { $0.id == sectionID }),
+              let member = timelineProjection.clipWindows.first(where: {
+                  document.clips[$0.sourceIndex].splitSectionID == sectionID
+              }) else { return }
+        let originalStart = member.start - document.clips[member.sourceIndex].splitOffsetS
+        let start = originalStart + (edge == .start ? delta : 0)
+        guard transactDocument(sections: [.timeline], rebasesSplitLanes: false, rebasesGuidedLabels: false, { $0 = next }) else { return }
+        if currentTime < start || currentTime >= start + window.durationS {
+            seek(to: max(0, start + 1 / 30.0))
+        }
     }
 
     func setSplitScreenDuration(_ duration: Double) {
@@ -12924,7 +12936,7 @@ extension NativeEditorSession {
               let id = selectedSplitScreenSectionID,
               let index = document.splitScreenSections.firstIndex(where: { $0.id == id }) else { return }
         if document.splitScreenSections[index].isCreativeMontageWindow {
-            resizeMontageEnd(sectionID: id, delta: duration - document.splitScreenSections[index].durationS)
+            resizeMontageBoundary(sectionID: id, edge: .end, delta: duration - document.splitScreenSections[index].durationS)
             return
         }
         guard document.clips.contains(where: { !$0.isBlank && $0.splitSectionID == id && $0.splitOffsetS <= duration - minimumClipDuration + 0.000001 }) else {

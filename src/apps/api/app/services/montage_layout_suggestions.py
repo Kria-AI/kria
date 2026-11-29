@@ -22,6 +22,7 @@ class TimelineOccurrence(BaseModel):
     occurrence_id: str = Field(min_length=1, max_length=128)
     media_id: str | None = None
     media_kind: Literal["image", "video"]
+    story_topic: str = Field(min_length=1)
     duration_s: float = Field(gt=0.0)
     output_start_s: float = Field(ge=0.0)
     visual_grounded: bool = False
@@ -77,6 +78,8 @@ def recommend_montage_layout(
         seen_media = {anchor.media_id} if anchor.media_id is not None else set()
         for occurrence in eligible[index + 1 :]:
             if occurrence.output_start_s > anchor.output_start_s + _LOCAL_STORY_WINDOW_S:
+                break
+            if occurrence.story_topic != anchor.story_topic:
                 break
             if occurrence.occurrence_id in seen_slots or occurrence.media_id in seen_media:
                 continue
