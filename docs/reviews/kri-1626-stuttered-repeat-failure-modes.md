@@ -90,6 +90,8 @@ words found in the repo's recorded transcripts); end to end in
     the cut is dropped. A cut that could not be re-listened (no transcriber, over
     `RELISTEN_MAX_CUTS`, ffmpeg fault) is dropped too: fail closed, unlike a filler cut (replay
     controls "the kept copy is not heard", "the word before is not heard", "cannot re-listen").
+    The kept copy is always judged, however long its stamp; a refused cut gives back everything
+    it had merged in except the voiceless hesitation, and leaves no `diagnostics.repeats` entry.
 11. **Quiet speech in the "pause"** (a word whisper missed between the copies): any voiced run
     in the pause refuses the pair (`r11`, replay control "voice in the pause").
 12. **A long break between the copies** (the speaker stopped, then started a new thought with
@@ -174,5 +176,7 @@ before it is turned on.
 - Row wrapping inside one caption is done by the text layout; when both copies are in one
   caption they are on screen together, on one row or two.
 - The cloud 14-word splitter (`_split_sentence_groups`) is untouched (frozen cloud path).
+- `split_cues_by_words` (a creator asks for one or two words per caption) chunks by position and
+  can still put the copies in two captions: with one word per caption there is no other way.
 - The zero-length third "son" (5.96–5.96, before "hikayeyle") is whisper's stamp; not this
   ticket.

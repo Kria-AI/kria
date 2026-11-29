@@ -253,7 +253,15 @@ def _split_sentence_by_budget(sentence: list[Word], budget: CueBudget) -> list[l
     # KRI-1626: a word said twice ("son, son kısımlarındayız") reads as a caption typo when one
     # copy ends a caption and the other starts the next, and whisper's comma and the stutter's
     # pause make that the cheapest break. Never break there while another split exists.
-    doubled = frozenset(j for j in range(1, n) if same_word(texts[j - 1], texts[j]))
+    # A punctuation-only token whisper emits on its own ("son" "," "son") is shown glued to the
+    # word before it, so the copies are compared across it.
+    spoken = [j for j in range(n) if not _PURE_PUNCT_RE.match(texts[j])]
+    doubled = frozenset(
+        cut
+        for prev, j in zip(spoken, spoken[1:], strict=False)
+        if same_word(texts[prev], texts[j])
+        for cut in range(prev + 1, j + 1)
+    )
     if doubled:
         groups = _budget_groups(n, budget, chars, fits, break_cost, no_break=doubled)
         if groups is not None:

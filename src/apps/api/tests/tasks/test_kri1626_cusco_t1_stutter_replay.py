@@ -331,6 +331,7 @@ def test_10_a_cut_the_relisten_does_not_hear_clean_is_refused(monkeypatch, lose,
     assert _said(result) == SAID
     [dropped] = result.diagnostics["filler_check"]["relisten"]["dropped"]
     assert dropped["lost"] == lost
+    assert "repeats" not in result.diagnostics  # an entry there is a cut that happened
     assert result.public_receipt.category_counts.retakes == 0
     assert not _splits_a_doubled_word(_captions(result))  # part 2 still holds
 
@@ -344,6 +345,7 @@ def test_10_a_cut_that_cannot_be_relistened_is_refused(monkeypatch):
     assert [reason for *_span, reason in removed] == ["silence"] * 4
     assert _overlap(*FIRST_SON, removed) == 0.0
     assert _said(result) == SAID
+    assert "repeats" not in result.diagnostics
     assert result.diagnostics["filler_check"]["relisten"]["dropped"] == [
         {
             "start_s": pytest.approx(3.76),
@@ -393,3 +395,74 @@ def test_when_the_repeat_stays_the_caption_never_breaks_between_the_copies(monke
         assert "Coricancha'nın artık" in captions
         for text in captions:
             assert len(text) <= PHONE_CUE_BUDGET.max_chars
+
+
+# ------------------------------------------------------------------ the re-listen itself
+
+
+def _plan_and_words(kept_end_s: float = 4.98, filler: bool = False):
+    """The planner's cut for the stutter, hand-built: the retake cut (optionally merged with a
+    filler cut right before it) and the words it was planned from."""
+    from app.pipeline.silence_cut import CutPlan, Removal
+    from app.pipeline.speech_cleanup_analysis import SpeechCleanupTimedWord
+
+    rows = [
+        ("Coricancha'nın", 1.46, 3.00),
+        ("um" if filler else "işte", 3.00, 3.40),
+        ("artık", 3.40, 3.76),
+        ("son,", 3.76, 4.13),
+        ("son", 4.792, kept_end_s),
+        ("kısımlarındayız", kept_end_s, kept_end_s + 0.62),
+    ]
+    words = tuple(SpeechCleanupTimedWord(text=t, start_s=a, end_s=b) for t, a, b in rows)
+    start = 2.88 if filler else 3.76
+    removed = [Removal(start_s=start, end_s=4.672, reason="filler_lexical" if filler else "retake")]
+    plan = CutPlan(
+        keep_segments=[(0.0, start), (4.672, 10.0)],
+        removed=removed,
+        time_saved_s=4.672 - start,
+    )
+    return plan, words
+
+
+def _relisten(monkeypatch, plan, words, heard):
+    monkeypatch.setattr(analysis, "_window_words", lambda *_a, **_k: heard)
+    return analysis._relistened_plan(
+        plan,
+        words,
+        audio_path="take.wav",
+        duration_s=10.0,
+        language="tr",
+        transcribe=lambda *_a, **_k: None,
+        retake_spans=((3, 3),),
+        must_verify=((3, 3),),
+    )
+
+
+def test_10_a_long_kept_copy_is_still_judged(monkeypatch):
+    """A kept copy whose middle lies more than RELISTEN_JUDGE_S past the cut was never judged:
+    the cut passed although the re-listen did not hear the word at all."""
+    plan, words = _plan_and_words(kept_end_s=6.0)
+    unheard = [("coricanchanın", 0.3), ("işte", 0.9), ("artık", 1.3), ("kısımlarındayız", 3.2)]
+    refused, report = _relisten(monkeypatch, plan, words, unheard)
+    assert report["dropped"][0]["lost"] == ["son"]
+    assert all(r.reason == "silence" for r in refused.removed)
+    heard = [*unheard[:3], ("son", 2.1), unheard[3]]
+    kept, report = _relisten(monkeypatch, plan, words, heard)
+    assert report["dropped"] == [] and kept.removed == plan.removed
+
+
+def test_10_a_refused_cut_gives_back_everything_but_the_hesitation(monkeypatch):
+    """The repeat cut merged with the filler cut before it and the re-listen lost a word: which
+    part lost it is unknown, so only the voiceless hesitation between the copies stays cut."""
+    plan, words = _plan_and_words(filler=True)
+    lost_artik = [("coricanchanın", 0.3), ("son", 1.6), ("kısımlarındayız", 2.0)]
+    refused, report = _relisten(monkeypatch, plan, words, lost_artik)
+    assert report["dropped"][0]["lost"] == ["artık"]
+    [left] = refused.removed
+    assert left.reason == "silence"
+    assert (left.start_s, left.end_s) == pytest.approx((4.13 + 0.125, 4.792 - 0.125))
+    assert refused.keep_segments == [
+        (0.0, pytest.approx(4.255)),
+        (pytest.approx(4.667), 10.0),
+    ]

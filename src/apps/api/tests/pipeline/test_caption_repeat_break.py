@@ -165,3 +165,18 @@ def test_the_resplit_of_a_finished_sentence_keeps_the_pair_together():
     texts = [c["text"] for c in split_cues_by_budget([cue], PHONE_CUE_BUDGET)]
     assert " ".join(texts) == cue["text"]
     assert not _breaks_a_pair(texts)
+
+
+def test_a_punctuation_token_of_its_own_between_the_copies_does_not_hide_them():
+    """whisper sometimes emits the comma as its own token ("son" "," "son"); it is shown glued
+    to the word before it, so the pair is still a pair."""
+    rows = []
+    for w in T1["words"]:
+        if w["text"] == "son,":
+            rows.append({**w, "text": "son"})
+            rows.append({"text": ",", "start_s": w["end_s"], "end_s": w["end_s"]})
+        else:
+            rows.append(w)
+    texts = _texts(_words(rows))
+    assert "son, son kısımlarındayız şimdi, son" in texts
+    assert not _breaks_a_pair(texts)
