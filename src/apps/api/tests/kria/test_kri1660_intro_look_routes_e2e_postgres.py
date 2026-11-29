@@ -26,6 +26,11 @@ N3 "Just the title", unanswered, an older title's answer: no stamp, and the whol
 N4 asked where the writer would not draw it (a title entrance, a typed hold): not asked.
 N5 a look that fits nowhere on her footage: the plain title, and the finished render says so.
 
+Lip-sync song montage (its own planner, then the same guided writer, the same call site):
+L1 her pick never reaches the lip-sync render, or the song planner's typography drops it: the
+   pair's faces on the title rows, EN and TR.
+L2 "Just the title": the variant and the recipe equal the control's.
+
 Montage (the unified planner, then the guided writer):
 M1 her pick never reaches the render: the pair's faces on the variant's ``guided-title`` rows, the
    recipe draws those rows, EN and TR.
@@ -75,6 +80,7 @@ from app.tasks import generative_build as gb
 from app.tasks.content_plan_build import dispatch_item_render_for
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 from tests.tasks.test_unified_montage_dispatch import harness  # noqa: F401 - pytest fixture
+from tests.tasks.test_user_song_montage_job import harness as _song_harness
 
 _database_name = make_url(settings.database_url).database or ""
 if not _database_name.endswith("_test"):
@@ -117,6 +123,8 @@ def _flags(monkeypatch):
             *settings.phone_render_verified_features,
             "textDesigns",
             "narrationAudio",
+            "musicBed",
+            "audioMix",
         ],
     }.items():
         monkeypatch.setattr(settings, key, value)
@@ -139,6 +147,13 @@ ROUTES = {
         "request": "Make a montage from my day",
         "media": "analysis-proxy-ios-day.mp4",
     },
+    "lipsync": {
+        "edit_format": "montage",
+        "audio_strategy": "user_song",
+        "song_sync": "lipsync",
+        "request": "Make a lip-sync video to my song",
+        "media": "analysis-proxy-ios-sing.mp4",
+    },
 }
 
 
@@ -152,6 +167,7 @@ def _draft(route: str, title: str, **extra: object) -> dict:
         rationale="Her clips with her voice.",
         opening_title=title,
         selected_media_ids=[shape["media"]],
+        **({"song_sync": shape["song_sync"]} if "song_sync" in shape else {}),
         **extra,
     ).model_dump(mode="json", exclude_none=True)
 
@@ -281,6 +297,11 @@ def _seed(route: str):
                 },
             }
         ]
+        if shape["audio_strategy"] == "user_song":
+            item.song_gcs_path = f"users/{user_id}/creation-threads/{thread_id}/song.m4a"
+            item.song_generation = 7
+            item.song_duration_s = 120.0
+            item.audio_mode = "song"
         if shape["audio_strategy"] == "voiceover":
             item.voiceover_gcs_path = f"voiceover-uploads/direct/{user_id}/{thread_item}/v.m4a"
             item.voiceover_generation = "9"
@@ -288,12 +309,22 @@ def _seed(route: str):
             item.audio_mode = "voiceover"
         db.commit()
         snapshot = SimpleNamespace(
-            clip_gcs_paths=list(item.clip_gcs_paths),
-            clip_assignments=copy.deepcopy(item.clip_assignments),
-            voiceover_gcs_path=item.voiceover_gcs_path,
-            voiceover_generation=item.voiceover_generation,
-            voiceover_duration_s=item.voiceover_duration_s,
-            id=item.id,
+            **{
+                key: copy.deepcopy(getattr(item, key))
+                for key in (
+                    "id",
+                    "clip_gcs_paths",
+                    "clip_assignments",
+                    "voiceover_gcs_path",
+                    "voiceover_generation",
+                    "voiceover_duration_s",
+                    "song_gcs_path",
+                    "song_generation",
+                    "song_duration_s",
+                    "song_analysis",
+                    "song_alignment",
+                )
+            }
         )
     return user_id, thread_id, thread_item, snapshot
 
@@ -302,20 +333,13 @@ def _dispatch(route: str, item_id, thread_id, strategy: dict, *, protocol=INTRO_
     request = ROUTES[route]["request"]
     answers = strategy.get("choice_answers") or []
     with sync_session() as db:
-        row = db.get(PlanItem, item_id)
-        item = SimpleNamespace(
-            clip_gcs_paths=list(row.clip_gcs_paths),
-            clip_assignments=list(row.clip_assignments),
-            voiceover_gcs_path=row.voiceover_gcs_path,
-            voiceover_generation=row.voiceover_generation,
-            voiceover_duration_s=row.voiceover_duration_s,
-        )
+        media = snapshot_media(db.get(PlanItem, item_id))
     binding = BriefBinding.create(
         thread_id,
         CreativeBrief(version=1),
         latest_message=request,
         full_creator_request=request,
-        media_snapshot=snapshot_media(item),
+        media_snapshot=media,
         choice_answers=answers,
     ).model_dump(mode="json")
     draft = {k: v for k, v in strategy.items() if k != "choice_answers"}
@@ -771,3 +795,81 @@ def test_a_montage_title_the_planner_animates_or_a_landscape_montage_is_not_aske
         proxy["width"], proxy["height"] = 1920, 1080
     chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0, **extra))
     assert chat["asked"] is None or chat["asked"].get("kind") != CONFLICT_INTRO_LOOK
+
+
+# -- the lip-sync writer -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def song_harness(monkeypatch):
+    return _song_harness.__wrapped__(monkeypatch)
+
+
+def _lipsync(monkeypatch, song_harness, plan: dict, candidates: dict, owner) -> object:
+    """The real lip-sync planner and guided writer over the dispatched pins."""
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
+    from app.pipeline import phone_guided_text_placement as placement
+    from app.pipeline import phone_text_background as background
+    from app.services import phone_text_styling as styling
+    from tests.pipeline.user_song_helpers import confident
+
+    title = candidates["creator_strategy"]["opening_title"]
+    job, _snapshot, _bindings = song_harness(
+        sync="lipsync",
+        rows=[confident("clip-a", 10), confident("clip-b", 28), confident("clip-c", 46)],
+        strategy_extra={"opening_title": title},
+    )
+    session = Mock()
+    session.get = lambda *_a, **_k: SimpleNamespace(user_id=owner)
+
+    @contextmanager
+    def sessions():
+        yield session
+
+    monkeypatch.setattr(gb, "_sync_session", sessions)
+    monkeypatch.setattr(
+        placement, "build_phone_face_sampler", lambda *_a, **_k: lambda *_b: ([], {})
+    )
+    monkeypatch.setattr(background, "sample_background", lambda *_a, **_k: None)
+    monkeypatch.setattr(styling, "select_fonts", lambda *_a, **_k: {})
+    pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
+    job.assembly_plan = {**job.assembly_plan, **pins}
+    job.all_candidates["creator_client_protocol"] = INTRO_STYLES_PROTOCOL
+    gb._run_generative_job(str(job.id))
+    assert job.status == "awaiting_device", job.error_detail
+    return job
+
+
+@pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
+def test_her_tapped_look_opens_the_lip_sync_video(monkeypatch, song_harness, title):
+    user_id, thread_id, item_id, item = _seed("lipsync")
+    chat = _run(_chat(monkeypatch, "lipsync", user_id, thread_id, item, title, pick_key=0))
+    question = chat["asked"]
+    assert question["kind"] == CONFLICT_INTRO_LOOK
+    picked = [o for o in question["options"] if o["key"] != fit.PLAIN][0]["key"]
+    plan, candidates, owner = _dispatch("lipsync", item_id, thread_id, chat["strategy"])
+    assert plan[pick.INTRO_SCENE_ASK_FIELD]["look"] == picked
+
+    job = _lipsync(monkeypatch, song_harness, plan, candidates, owner)
+    assert job.assembly_plan["guided_story_execution_plan"]["user_song"]["mode"] == "lipsync"
+    rows, _layers = _montage_title(job)
+    pair = scene_mod.FONT_PAIRS[picked]
+    assert len(rows) >= 2, "the look was drawn, not today's single row"
+    assert {row["font_family"] for row in rows} <= {pair.solid.family, pair.accent.family}
+    assert " ".join(row["text"] for row in rows) == title
+
+
+def test_just_the_title_is_today_s_lip_sync_video(monkeypatch, song_harness):
+    user_id, thread_id, item_id, item = _seed("lipsync")
+    chat = _run(_chat(monkeypatch, "lipsync", user_id, thread_id, item, EN, pick_key=fit.PLAIN))
+    plan, candidates, owner = _dispatch("lipsync", item_id, thread_id, chat["strategy"])
+    assert pick.INTRO_SCENE_ASK_FIELD not in plan
+    control_plan, control_candidates, control_owner = _control(monkeypatch, "lipsync", EN)
+    video = _video(_lipsync(monkeypatch, song_harness, plan, candidates, owner), "guided_story")
+    control = _video(
+        _lipsync(monkeypatch, song_harness, control_plan, control_candidates, control_owner),
+        "guided_story",
+    )
+    assert video == control

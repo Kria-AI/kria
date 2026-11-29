@@ -45,6 +45,8 @@ ROUTE_FAMILIES: dict[str, str] = {
     "talking_head": "talking",
     "narrated": "narrated",
     "unified_montage": "montage",
+    # A lip-sync song montage is planned apart and drawn by the same guided writer.
+    "lipsync_song": "montage",
 }
 # No speaker is known before the render on these: the looks are fitted on no face.
 FACELESS = frozenset({"narrated", "montage"})
@@ -124,7 +126,15 @@ def _route_title(route: str, strategy: Mapping[str, Any], brief: Any) -> str | N
     view = brief_view(brief)
     if view.title_animation or view.text_animation:
         return None
-    title = montage_title(strategy, brief)
+    if route == "lipsync_song":
+        from app.pipeline.lipsync_montage import planned_title_entrance  # noqa: PLC0415
+        from app.pipeline.unified_montage import _title  # noqa: PLC0415
+
+        if planned_title_entrance(strategy, requirements) is not None:
+            return None
+        title = _title(strategy, view)[0]  # `plan_lipsync_montage` prints no labels
+    else:
+        title = montage_title(strategy, brief)
     if title is None or view.curved_title or fold_text(title) in view.curved_texts:
         return None
     return title
