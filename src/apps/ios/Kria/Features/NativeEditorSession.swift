@@ -964,7 +964,7 @@ enum EditorOpenIntent { case warm, open }
                 doc.clips[kept.index].inS = kept.inS
                 doc.clips[kept.index].durationS = kept.durationS
                 doc.clips[kept.index].durationBeats = nil
-                if doc.clips[kept.index].raw["source_end_s"] != nil {
+                if doc.clips[kept.index].raw["source_end_s"]?.numberValue != nil {
                     let rate = Self.explicitPlaybackRate(doc.clips[kept.index])
                     doc.clips[kept.index].raw["source_end_s"] = .number(kept.inS + kept.durationS * rate)
                 }
@@ -5919,7 +5919,7 @@ enum EditorOpenIntent { case warm, open }
         slot.inS = abs(resized.start - slot.inS) < 1e-9 ? slot.inS : resized.start
         slot.durationS = abs(resized.length - currentDuration) < 1e-9 && slot.durationS != nil
             ? slot.durationS : max(minimumClipDuration, resized.length)
-        if !still, slot.raw["source_end_s"] != nil {
+        if !still, slot.raw["source_end_s"]?.numberValue != nil {
             slot.raw["source_end_s"] = .number(resized.start + resized.length * rate)
         }
         // A blank has no source window to move.
@@ -10372,7 +10372,7 @@ enum EditorOpenIntent { case warm, open }
             slot.inS = max(0, window.start)
             if moved { slot.raw["source_start_locked"] = .bool(true) }
             if resized { slot.durationS = max(minimumClipDuration, window.length); slot.durationBeats = nil }
-            if slot.raw["source_end_s"] != nil {
+            if slot.raw["source_end_s"]?.numberValue != nil {
                 slot.raw["source_end_s"] = .number(KriaSourceWindowGeometry.sourceEnd(window, rate: rate))
             }
         }
@@ -11010,7 +11010,7 @@ enum EditorOpenIntent { case warm, open }
             captionMeta?.removeValue(forKey: "y_frac")
         }
         return EditorCommitRequest(
-            timelineSlots: array("timeline_slots", .timeline),
+            timelineSlots: array("timeline_slots", .timeline).map(committedTimelineSlots),
             splitScreenSections: submittedSections.contains(.timeline) && (value["split_screen_sections"] != nil || !document.splitScreenSections.isEmpty || !cleanDocument.splitScreenSections.isEmpty) ? document.splitScreenSections.map(\.json) : nil,
             // A guided timeline commit always carries the rebased label lane, like the server's
             // copilot path: the server then treats text as authored and skips its own
@@ -11047,6 +11047,28 @@ enum EditorOpenIntent { case warm, open }
             deletions: document.deletions.isEmpty ? nil : document.deletions,
             baseGeneration: baseGeneration
         )
+    }
+
+    /// Older builds could leave video clock fields on a still in an unsaved edit. Save the
+    /// photo's output hold rather than resending that invalid clock. Video windows remain exact.
+    private func committedTimelineSlots(_ rows: [JSONValue]) -> [JSONValue] {
+        guard rendersOnDevice else { return rows }
+        return rows.map { row in
+            guard var raw = row.objectValue, raw["removed"]?.boolValue != true,
+                  let indexValue = raw["clip_index"]?.numberValue, let index = Int(exactly: indexValue), index >= 0 else { return row }
+            let kind = raw["source_kind"]?.stringValue ?? raw["media_kind"]?.stringValue ?? raw["kind"]?.stringValue
+            let still = resolvedSources?[index].map { isStill($0.url) } ?? (kind == "image")
+            guard still else { return row }
+            for key in ["source_end_s", "freeze_frame_s", "freeze_hold_s"] where raw[key]?.numberValue != nil {
+                raw[key] = .null
+            }
+            if let rate = raw["playback_rate"]?.numberValue, rate != 1 { raw["playback_rate"] = .null }
+            if let id = raw["slot_id"]?.stringValue, let previous = cleanDocument.clips.first(where: { $0.id == id }), previous.clipIndex != index {
+                // A source replacement keeps its occurrence ID: omitted fields would inherit the old video clock.
+                for key in ["playback_rate", "freeze_frame_s", "freeze_hold_s"] { raw[key] = .null }
+            }
+            return .object(raw)
+        }
     }
 
     /// A guided edit has no catalog-music level to set (the server refuses a `music_level` there), so
@@ -12718,7 +12740,7 @@ extension NativeEditorSession {
         }
         var slot = slot
         slot.durationS = length; slot.durationBeats = nil
-        if slot.raw["source_end_s"] != nil { slot.raw["source_end_s"] = .number(slot.inS + length * explicitPlaybackRate(slot)) }
+        if slot.raw["source_end_s"]?.numberValue != nil { slot.raw["source_end_s"] = .number(slot.inS + length * explicitPlaybackRate(slot)) }
         return slot
     }
 
@@ -12819,7 +12841,7 @@ extension NativeEditorSession {
         } else {
             piece.inS = slot.inS + a * rate
             piece.durationS = b - a
-            if early, slot.raw["source_end_s"] != nil { piece.raw["source_end_s"] = .number(slot.inS + b * rate) }
+            if early, slot.raw["source_end_s"]?.numberValue != nil { piece.raw["source_end_s"] = .number(slot.inS + b * rate) }
         }
         piece.durationBeats = nil
         if late, !still { piece.raw["source_start_locked"] = .bool(true) }
@@ -12865,7 +12887,7 @@ extension NativeEditorSession {
         let measured = resolvedSources?[clipIndex]?.asset.duration
             ?? template.flatMap { Self.number($0.raw["source_duration_s"] ?? $0.raw["source_duration"]) }
         let isPhoto = resolvedSources?[clipIndex].map { isStill($0.url) }
-            ?? ((template?.raw["media_kind"]?.stringValue ?? template?.raw["kind"]?.stringValue) == "image")
+            ?? ((template?.raw["source_kind"]?.stringValue ?? template?.raw["media_kind"]?.stringValue ?? template?.raw["kind"]?.stringValue) == "image")
         return (template, measured, isPhoto)
     }
 
@@ -12885,7 +12907,7 @@ extension NativeEditorSession {
             slot.clipIndex = clipIndex; slot.inS = 0
             if let placementID { slot.raw["editor_source_placement_id"] = .string(placementID) }
             slot.raw["speaker_subject"] = .bool(preservesSpeaker)
-            for key in ["asset_id", "media_id", "media_kind", "kind", "source_duration_s", "source_duration", "source_end_s", "native_source_span_s", "native_composite_source", "freeze_frame_s", "freeze_hold_s"] { slot.raw.removeValue(forKey: key) }
+            for key in ["asset_id", "media_id", "media_kind", "source_kind", "kind", "source_duration_s", "source_duration", "source_end_s", "native_source_span_s", "native_composite_source", "freeze_frame_s", "freeze_hold_s"] { slot.raw.removeValue(forKey: key) }
             if let template {
                 for key in ["asset_id", "media_id", "media_kind"] { slot.raw[key] = template.raw[key] }
             }
@@ -13011,7 +13033,7 @@ extension NativeEditorSession {
                 if !still { longer.inS = slot.inS - grown * rate; longer.raw["source_start_locked"] = .bool(true) }
                 run[index].start -= grown
             } else {
-                if slot.raw["source_end_s"] != nil { longer.raw["source_end_s"] = .number(sourceEnd + grown * rate) }
+                if slot.raw["source_end_s"]?.numberValue != nil { longer.raw["source_end_s"] = .number(sourceEnd + grown * rate) }
                 run[index].end += grown
             }
             run[index].slot = longer

@@ -220,6 +220,45 @@ def has_text_ask(policy: Mapping[str, Any] | None) -> bool:
     )
 
 
+def title_logo_asked(strategy: Mapping[str, Any] | None) -> bool:
+    """She asked for a logo above the opening title: a reaction beat anchored to it."""
+    beats = strategy.get("reaction_beats") if isinstance(strategy, Mapping) else None
+    return isinstance(beats, list) and any(
+        isinstance(beat, dict) and beat.get("anchor") == "title" for beat in beats
+    )
+
+
+def intro_look_applies(
+    *,
+    user_id: object,
+    title: object,
+    policy: Mapping[str, Any] | None,
+    strategy: Mapping[str, Any] | None,
+    client_protocol: int | None,
+) -> bool:
+    """KRI-1660: may the creator's own intro look be drawn on this Talking edit? The one gate the
+    chat ask (with the draft's `asked_text_policy`) and the dispatch stamp (with the pinned
+    policy) both read; the worker's own checks (`_intro_scene_title_rows`) are a subset, so a look
+    she is asked for is a look the worker draws. ``title`` must be one plain line: a stack she
+    typed keeps her own lines."""
+    from app.config import settings  # noqa: PLC0415
+    from app.pipeline import informative_text  # noqa: PLC0415
+    from app.pipeline.phone_title_look import split_title_lines  # noqa: PLC0415
+
+    return bool(
+        settings.intro_scene_for(user_id)
+        and settings.title_look_enabled
+        and client_protocol is not None
+        and client_protocol >= settings.intro_look_ask_min_client_protocol
+        and isinstance(title, str)
+        and title.strip()
+        and split_title_lines(title) is None
+        and informative_text.shapes_enabled(policy)
+        and not has_text_ask(policy)
+        and not title_logo_asked(strategy)
+    )
+
+
 def excluded_font_families(policy: Mapping[str, Any] | None) -> frozenset[str]:
     """Every font family she excluded (saved preferences or this request, `all_text` or
     `title`). They never block an intro; they only remove the font pairs that use them."""
@@ -273,11 +312,69 @@ def stamp_intro_scene(job: Any, *, session: Any = None) -> None:
     (`INTRO_SCENE_MODEL_ENABLED`, off): with the switch off no job gets a scene applied unless the
     creator picks one from "Try intro styles" (`pipeline/intro_styles`). A job stamped under the
     old rule is still drawn by the worker; anything True under the new `has_text_ask` was True
-    under the old one, so those re-render byte-identically."""
+    under the old one, so those re-render byte-identically.
+
+    KRI-1660: the look she picked in the chat comes first (`stamp_creator_intro_look`); once she
+    has answered, "Just the title" included, the model arm never picks for her."""
     from app.config import settings  # noqa: PLC0415
 
+    if stamp_creator_intro_look(job):
+        return
     if settings.intro_scene_model_enabled:
         stamp_seeded_intro_scene(job, session=session)
+
+
+def stamp_creator_intro_look(job: Any) -> bool:
+    """KRI-1660: pin the intro look she tapped in the chat, read from the approved answers
+    (``creator_strategy.choice_answers``, put back from the binding at dispatch). The stamp is
+    that one look (`intro_look_fit.creator_stamp`), written only when the gate still holds for
+    the pinned text policy and the approving build, the canvas is portrait, and the job is a
+    fresh generation. "Just the title", an unanswered question and an answer for another title
+    stamp nothing, so the render is today's. True when her answer decided the intro."""
+    from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
+    from app.pipeline.phone_title_look import TITLE_LOOK_ASK_FIELD  # noqa: PLC0415
+    from app.services.choice_questions import intro_look_answer  # noqa: PLC0415
+    from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
+    from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
+    from app.services.render_shape import shape_from_all_candidates  # noqa: PLC0415
+
+    current = dict(job.assembly_plan or {})
+    candidates = getattr(job, "all_candidates", None) or {}
+    strategy = candidates.get("creator_strategy")
+    binding = current.get("creator_brief_binding")
+    thread_id = binding.get("thread_id") if isinstance(binding, Mapping) else None
+    title = strategy.get("opening_title") if isinstance(strategy, Mapping) else None
+    if not thread_id or not isinstance(title, str):
+        return False
+    seed = fit.look_seed(thread_id, getattr(job, "user_id", None), title)
+    answer = intro_look_answer(strategy, seed=seed)
+    if answer is None:
+        return False
+    option, detail = answer
+    if (
+        option == fit.PLAIN
+        or INTRO_SCENE_ASK_FIELD in current
+        or TITLE_LOOK_ASK_FIELD in current
+        or current.get("variants")
+        or current.get("_device_render_v1")
+        or strategy.get("edit_format") != "subtitled"
+        or (shape_from_all_candidates(candidates) or {}).get("output_orientation") == "landscape"
+        or not intro_look_applies(
+            user_id=getattr(job, "user_id", None),
+            title=title,
+            policy=current.get(PHONE_TEXT_STYLE_FIELD),
+            strategy=strategy,
+            client_protocol=stamped_client_protocol(candidates.get("creator_client_protocol")),
+        )
+    ):
+        return True
+    stamp = fit.creator_stamp(title, seed, option, detail)
+    if stamp is None:
+        log.warning("intro_look.answer_unreadable", option=option)
+        return True
+    current[INTRO_SCENE_ASK_FIELD] = stamp
+    job.assembly_plan = current
+    return True
 
 
 def stamp_seeded_intro_scene(job: Any, *, session: Any = None) -> None:

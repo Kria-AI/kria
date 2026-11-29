@@ -16001,11 +16001,9 @@ def _place_title_logo_beats(
 
 def _asks_title_logo(all_candidates: Mapping[str, Any]) -> bool:
     """She asked for a logo above the opening title (a beat anchored to it), with the look on."""
-    if not settings.title_look_enabled:
-        return False
-    strategy = all_candidates.get("creator_strategy")
-    beats = strategy.get("reaction_beats") if isinstance(strategy, Mapping) else None
-    return isinstance(beats, list) and any(_is_title_anchored(beat) for beat in beats)
+    from app.pipeline.intro_scene_pick import title_logo_asked  # noqa: PLC0415
+
+    return settings.title_look_enabled and title_logo_asked(all_candidates.get("creator_strategy"))
 
 
 def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any) -> list[dict]:

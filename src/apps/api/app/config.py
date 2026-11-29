@@ -872,6 +872,11 @@ class Settings(BaseSettings):
     # `intro_styles` editor capability is sent, and the route answers, only at or above it;
     # INTRO_STYLES_MIN_CLIENT_PROTOCOL=999 removes the entry for every build.
     intro_styles_min_client_protocol: int = 57
+    # KRI-1660: the chat asks which intro look she wants before a Talking video is made
+    # (`choice_questions._intro_look`), on the two flags above. Asked only from a build at or above
+    # this protocol, the first that draws intro looks; INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL=999 stops
+    # the ask and its stamp and leaves "Try intro styles" as it is.
+    intro_look_ask_min_client_protocol: int = 57
     # KRI-1613: the kill switch for an intro scene's own sound (one library sound on its line
     # entrances, written as `introsfx-*` rows of the Talking sound-effect lane). Also needs that
     # lane's gate (`sfx_capability.subtitled_sfx_limit`). Read on every render: off, a scene is

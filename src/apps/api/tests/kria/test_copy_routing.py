@@ -919,6 +919,23 @@ EXPECTED: dict[str, dict[str, Any]] = {
     },
     "choice questions sweep": {
         "en": {
+            "intro_look": [
+                [
+                    "Your video opens with your title.",
+                    "Which look should it have?",
+                    "Your video opens with your title. Which look should it have?\n1. Soft serif\n2. Serif + script\n3. Bold + marker\n4. Just the title\nTap an option, or tell me in your own words.",
+                    "Soft serif",
+                    "",
+                    "Serif + script",
+                    "",
+                    "Bold + marker",
+                    "",
+                    "Just the title",
+                    "",
+                    'Your video opens with your title. Unfortunately which look should it have? The most I can do is: Soft serif. Reply "Soft serif" to go with that, or change your request.',
+                ],
+                [[], [], [], []],
+            ],
             "text_design": [
                 [
                     "I'll add the sourced facts as on-screen text.",
@@ -2418,6 +2435,23 @@ EXPECTED: dict[str, dict[str, Any]] = {
             ],
         },
         "tr": {
+            "intro_look": [
+                [
+                    "Videon başlığınla açılıyor.",
+                    "Hangi görünümde olsun?",
+                    "Videon başlığınla açılıyor. Hangi görünümde olsun?\n1. Yumuşak serif\n2. Serif + zarif yazı\n3. Kalın + kalem\n4. Sadece başlık\nBir seçeneğe dokun ya da kendi sözlerinle anlat.",
+                    "Yumuşak serif",
+                    "",
+                    "Serif + zarif yazı",
+                    "",
+                    "Kalın + kalem",
+                    "",
+                    "Sadece başlık",
+                    "",
+                    'Videon başlığınla açılıyor. Maalesef hangi görünümde olsun? Yapabileceğim en fazla şu: Yumuşak serif. Bunu istiyorsan "Yumuşak serif" yaz ya da isteğini değiştir.',
+                ],
+                [["Soft serif"], ["Serif + script"], ["Bold + marker"], ["Just the title"]],
+            ],
             "text_design": [
                 [
                     "Kaynaklı bilgileri ekrana yazı olarak ekleyeceğim.",
