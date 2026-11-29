@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.39.0] - 2026-11-29
+
+### Changed
+- feat(ios): Sounds, Visuals and Reorder show only controls (KRI-1665) (#2581) <!-- release-pr: 2581 -->
+
 ## [0.91.38.0] - 2026-11-29
 
 ### Changed
