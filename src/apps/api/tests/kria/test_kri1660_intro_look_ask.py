@@ -415,14 +415,18 @@ async def test_a_fit_that_throws_asks_nothing_and_the_turn_goes_on(monkeypatch, 
 
 # -- the iOS UI fixture is what the server sends -----------------------------------------------
 
-_IOS_FIXTURE = Path(__file__).resolve().parents[3] / "ios/Tests/Fixtures/KRI1660IntroLook.json"
+_IOS_FIXTURES = Path(__file__).resolve().parents[3] / "ios/Tests/Fixtures"
+_IOS_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLook.json"
+# KRI-1660 all products: the same card for a montage, whose tiles sit over her first clip.
+_IOS_MONTAGE_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLookMontage.json"
+_MONTAGE = {"edit_format": "montage", "audio_strategy": "licensed_music"}
 
 
-def _ios_fixture(monkeypatch: pytest.MonkeyPatch) -> dict:
+def _ios_fixture(monkeypatch: pytest.MonkeyPatch, **draft: object) -> dict:
     """What `IntroLookAskUITests` serves through `DesignPickerUITestFixture`, all from the server's
     own code: the intro-look question as the collector and previews build it for the app's
-    fixture project (one fixture clip on the phone, an English chat), its plain text, and each
-    option's title rows."""
+    fixture project (one fixture clip on the phone, an English chat, ``draft`` over the Talking
+    draft), its plain text, and each option's title rows."""
     from app.kria.intro_look_ask import _plain_rows, with_intro_previews
     from app.services.choice_questions import (
         build_choice_question,
@@ -442,7 +446,7 @@ def _ios_fixture(monkeypatch: pytest.MonkeyPatch) -> dict:
         creator_request=_REQUEST,
         thread_id="fixture-thread",
     )
-    strategy = _planned(INTRO_STYLES_PROTOCOL).plan.intents[0].arguments["strategy"]
+    strategy = _planned(INTRO_STYLES_PROTOCOL, **draft).plan.intents[0].arguments["strategy"]
     monkeypatch.setattr(settings, "intro_scene_user_ids", ["fixture-creator"])
     with reply_language_for("en"):
         [choice] = [
@@ -494,19 +498,24 @@ def _shape(fixture: dict) -> dict:
     }
 
 
-def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, looks_on):
-    fresh = _ios_fixture(monkeypatch)
+@pytest.mark.parametrize(
+    ("path", "draft"),
+    [(_IOS_FIXTURE, {}), (_IOS_MONTAGE_FIXTURE, _MONTAGE)],
+    ids=["talking", "montage"],
+)
+def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, looks_on, path, draft):
+    fresh = _ios_fixture(monkeypatch, **draft)
     keys = [option["key"] for option in fresh["question"]["options"]]
     assert fresh["question"]["version"] == 2 and keys[-1] == fit.PLAIN
-    if _IOS_FIXTURE.exists() and not _regenerate():
-        stored = json.loads(_IOS_FIXTURE.read_text())
+    if path.exists() and not _regenerate():
+        stored = json.loads(path.read_text())
         assert _shape(stored) == _shape(fresh), (
             "regenerate: KRI1660_REGENERATE=1 pytest tests/kria/test_kri1660_intro_look_ask.py"
         )
         return
-    _IOS_FIXTURE.write_text(json.dumps(fresh, indent=1, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(fresh, indent=1, ensure_ascii=False) + "\n")
     if not _regenerate():
-        pytest.fail(f"wrote {_IOS_FIXTURE}; commit it")
+        pytest.fail(f"wrote {path}; commit it")
 
 
 def _regenerate() -> bool:
