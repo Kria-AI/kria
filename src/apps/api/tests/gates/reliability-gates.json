@@ -782,7 +782,7 @@
       "neighbours_covered": [
         "length ask on a longer take",
         "audio ending before picture",
-        "Talking take at 7:01 and 10:00, plus over-cap refusal",
+        "Talking take at 7:11 and 10:00, plus over-cap refusal",
         "four speaking takes with measured proxy/native EOF drift"
       ],
       "neighbours_gap": [
