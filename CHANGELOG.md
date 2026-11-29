@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.27.0] - 2026-11-29
+
+### Changed
+- feat(kria): one placement decision per passage for first-draft cards (KRI-1556 A1) (#2553) <!-- release-pr: 2553 -->
+
 ## [0.91.26.0] - 2026-11-29
 
 ### Fixed
