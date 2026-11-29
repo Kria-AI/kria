@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.32.0] - 2026-11-29
+
+### Changed
+- ci(select): the API runner's own files select the API suite, not a Mac (KRI-1667) (#2570) <!-- release-pr: 2570 -->
+
 ## [0.91.31.0] - 2026-11-29
 
 ### Changed
