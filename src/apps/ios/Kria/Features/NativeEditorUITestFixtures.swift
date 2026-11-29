@@ -266,6 +266,10 @@ enum NativeEditorUITestFixtures {
         let sectionsOn = barsOn || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-sections")
         let windowsOn = sectionsOn || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-windows")
         if windowsOn { caps["speaker_background_windows"] = .object(["editable": .bool(true)]) }
+        // `-ui-testing-editor-speaker-background-opening` (with the windows gate) also opens `speaker_full_opening` and starts
+        // the lane with a full-screen opening, the strategy's "Full screen" chip in the Background panel.
+        let openingOn = windowsOn && ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-opening")
+        if openingOn { caps["speaker_full_opening"] = .object(["editable": .bool(true)]) }
         if sectionsOn { caps["speaker_sections"] = .object(["editable": .bool(true)]) }
         // Qendresa item 18: the Aim and Zoom controls (`background_focus`) open with the windows gate or on their own.
         if windowsOn || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-focus") {
@@ -283,6 +287,10 @@ enum NativeEditorUITestFixtures {
             lane = seededSpeakerFrame
         } else if windowsOn {
             lane = seededSpeakerBackgroundWindows
+        }
+        if openingOn, case .object(var fields)? = lane {
+            fields["full_screen_windows"] = .array([.object(["start_s": .number(0), "end_s": .number(2)])])
+            lane = .object(fields)
         }
         if let lane {
             var payload = value.serverSnapshot["editor_payload"]?.objectValue ?? [:]

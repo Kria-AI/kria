@@ -7,10 +7,10 @@ import XCTest
 final class BackgroundBarsUITests: XCTestCase {
     private let windowKind = "speaker_background_window"
 
-    private func launch(reset: Bool) -> XCUIApplication {
+    private func launch(reset: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-speaker-background", "-ui-testing-editor-speaker-background-bars"]
-            + (reset ? ["-ui-testing-editor-speaker-background-reset"] : [])
+            + (reset ? ["-ui-testing-editor-speaker-background-reset"] : []) + extra
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-preview"].firstMatch.waitForExistence(timeout: 20))
@@ -82,6 +82,24 @@ final class BackgroundBarsUITests: XCTestCase {
         attach(app, "The Background tool")
         app.swipeUp()
         attach(app, "The Background tool, scrolled")
+    }
+
+    /// Controls-only Background panel (KRI-1665). Ways this breaks: the chip is missing while the edit has a full-screen opening;
+    /// the cross does nothing (or leaves the chip); the explanatory lines under the speaker presets come back.
+    func testTheFullScreenOpeningIsAChipAndItsCrossTakesItAway() {
+        let app = launch(reset: true, extra: ["-ui-testing-editor-speaker-background-opening"])
+        app.buttons["native-editor-tool-background"].tap()
+        let chip = app.descendants(matching: .any)["background.fullScreenOpening"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "an edit that opens full screen shows the chip")
+        XCTAssertTrue(app.staticTexts["Full screen"].exists, "the chip reads Full screen")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-background-speaker-custom"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-background-speaker-hint"].exists)
+        attach(app, "The Background tool with a Full screen chip")
+        let remove = app.buttons["background.fullScreenOpening.remove"]
+        XCTAssertTrue(remove.isHittable)
+        remove.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: chip)
+        waitForExpectations(timeout: 5)
     }
 
     func testTrimmingTheBarShortensItAndTheFreedSpanSavesAsHerOwnTake() {
