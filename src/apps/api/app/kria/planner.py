@@ -64,6 +64,7 @@ from app.agents.main_creator import (
     MainCreatorAgent,
     MainCreatorInput,
     MainCreatorOutput,
+    photo_placement_taught,
 )
 from app.agents.story_sequencer import (
     StorySequencerAgent,
@@ -3837,6 +3838,9 @@ async def _call_brief_extractor(
         current_brief=prior_brief,
         require_request_scope=True,
         insert_clips_open=_insert_clips_open(inputs),
+        photo_placement_open=photo_placement_taught(
+            getattr(inputs.agent_input, "capability_manifest", None)
+        ),
         # KRI-1360: the same "Change my request" marker the Main Creator input carries.
         changes_request=getattr(inputs.agent_input, "changes_request", False),
         # Context for the model's `conversation_language`; never an order.

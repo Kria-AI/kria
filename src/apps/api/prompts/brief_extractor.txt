@@ -19,9 +19,8 @@ ${preview_scope_choice}or `clarify` when the latest instruction cannot distingui
 
 Classify the latest instruction semantically. ${preview_scope_instruction}A retry of a specific title, caption,
 animation, clip, or other rendered element is an `edit` even if it says “try again”.
-Converting photos between standalone cuts and overlays on top of video is an `edit`, not a
-rebuild, unless explicitly asked to remake the whole video. Use `rebuild` only when the latest
-instruction affirmatively asks to remake the whole video. A bare retry inherits an unambiguous rendered-element request from
+Use `rebuild` only when the latest instruction affirmatively asks to remake the
+whole video. A bare retry inherits an unambiguous rendered-element request from
 the supplied context; with no such context, use `clarify`. Making the video or its text
 shorter, faster or tighter ("make the text faster", "make the video shorter", "show each text
 shorter") is an `edit`. "Revert to the old version" or "go back to the previous one" keeps

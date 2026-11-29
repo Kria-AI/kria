@@ -242,3 +242,61 @@ def test_photo_window_scheduler_refuses_when_no_safe_room():
 
     with pytest.raises(ValueError, match="photo"):
         schedule_photo_windows([("p1", 1.5), ("p2", None)], video_windows=[(0, 1)])
+
+
+def test_photo_placement_teaching_is_only_sent_to_supported_montage_prompts(monkeypatch):
+    from app.agents._schemas.brief_extractor import BriefExtractionInput
+    from app.agents.brief_extractor import BriefExtractorAgent
+    from app.agents.main_creator import MainCreatorAgent, MainCreatorInput
+    from tests.services.test_creator_capabilities import (
+        _enable_guided,
+        _enable_timed_cards,
+        _timed_manifest,
+    )
+
+    def verify(manifest, *, offered):
+        main_input = MainCreatorInput(
+            user_message="Make this edit.", capability_manifest=manifest, brief_enabled=True
+        )
+        prompt = MainCreatorAgent(None).render_prompt(main_input)
+        assert ('"photo_placement": "overlay"' in prompt) is offered
+        from app.agents.main_creator import photo_placement_taught
+
+        assert photo_placement_taught(manifest) is offered
+        narrow = BriefExtractorAgent(None).render_prompt(
+            BriefExtractionInput(
+                user_message="Change the photos.",
+                require_request_scope=True,
+                photo_placement_open=photo_placement_taught(manifest),
+            )
+        )
+        for rendered in (prompt, narrow):
+            assert ('"photo_placement": "overlay"' in rendered) is offered
+            assert ('"photo_placement": "sequence"' in rendered) is offered
+        assert ("Converting photos between standalone cuts" in narrow) is offered
+
+    _enable_guided(monkeypatch)
+    monkeypatch.setattr("app.config.settings.phone_timed_cards_enabled", False)
+    verify(_timed_manifest(monkeypatch), offered=False)
+    _enable_timed_cards(monkeypatch)
+    verify(_timed_manifest(monkeypatch), offered=True)
+    verify(_timed_manifest(monkeypatch, "subtitled"), offered=False)
+    verify(_timed_manifest(monkeypatch, has_voiceover=True), offered=False)
+
+
+def test_timed_photo_card_contract_keeps_omit_distinct_from_clear():
+    import pytest
+    from pydantic import ValidationError
+
+    from app.kria.api_schemas import EditorStateLanes
+    from app.routes.generative_jobs import EditorCommitRequest
+
+    card = {"id": "photo-1", "media_id": "image-1", "start_s": 1.0, "end_s": 2.0}
+    for model in (EditorCommitRequest, EditorStateLanes):
+        assert model().phone_timed_cards is None
+        assert model(phone_timed_cards=[]).phone_timed_cards == []
+        assert model(phone_timed_cards=[card]).phone_timed_cards == [card]
+        with pytest.raises(ValidationError):
+            model(phone_timed_cards=[card] * 101)
+        with pytest.raises(ValidationError):
+            model(phone_timed_cards=["not a card"])

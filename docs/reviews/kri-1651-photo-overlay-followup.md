@@ -61,3 +61,20 @@ Use an available iPhone simulator destination rather than changing real devices 
 ## Scope and remaining gaps
 
 KRI-1651 follow-up; separate from #2576 creative layout and KRI-1653 generated visual sets. Uses the existing verified phone timed-card lane and source binding; no rollout, cloud renderer change, live model, or production work. Room is finite: the planner refuses when selected photos will not fit over video rather than inventing new footage. Broader user-specific phrasing, voiceover/non-unified montage creation, physical iPhone Save against a running server, and production rollout remain unverified. Review must not treat a passing receipt or a single red/blue export as evidence about the original customer's footage.
+
+
+## Hosted contract and rollout-closed repair
+
+The first PR CI run on `b6fe70e031` exposed three local red controls: the insert-clips and speaker-opening flag-off prompt byte guards, and the generated runtime contract snapshot. The new placement paragraph had changed the shared base prompt irrespective of capability; it now appears only on a guided montage without recorded voiceover whose resolved manifest offers the existing timed-card lane. Both Main Creator and the narrow editor brief extractor use that same decision. The disabled shared prompt bytes, including all frozen hashes, are unchanged from main. Explicit closed-lane requests still use the existing typed fallback and refusal path.
+
+The generated contract now adds only the optional, maximum-100-row `phone_timed_cards` lane to the editor Save and inherited turn-state contracts. The checked runtime tools JSON, generated TypeScript type and native OpenAPI projections were generated together and independently diffed; the separate mobile fixture did not change. This is a generated shared contract update, not a web-editor feature. The schema test distinguishes omitted (no mutation) from empty (clear), validates row shape and the cap, while the earlier shared-chat compiler test proves the actual pinned-source Save and reopen.
+
+Reproduced the exact three hosted failures before changing code; the new prompt gating test also failed with the instruction appearing when the lane was closed. The focused suite (both unchanged flag-off guards and adjacent tests) passed 181 tests. The final run including free Main Creator, editor, and prompt vocabulary replays passed 564 tests; `app.cli.kria_contracts --check` verified all generated projections.
+
+```sh
+bash scripts/check-api.sh test tests/kria/test_insert_clip_planner.py tests/kria/test_speaker_background_chat.py tests/kria/test_golden_replay.py tests/kria/test_photo_placement.py tests/agents/test_main_creator_user_song.py tests/agents/test_brief_extractor.py tests/tasks/test_phone_timed_cards_dispatch.py tests/evals/test_main_creator_evals.py tests/evals/test_edit_copilot_evals.py tests/agents/test_prompt_vocab_drift.py -q
+cd src/apps/api
+STORAGE_BUCKET=nova-test DATABASE_URL="$(cat ../../../.dev/test-db-url)" .venv/bin/python -m app.cli.kria_contracts --check
+```
+
+After generating the native OpenAPI projection, the local iPhone simulator run was repeated with the exact independently owned #2588 patch (`33d9cb0093ae0b650a11ca0bf54a0042daa7ae10`) applied temporarily to the worktree. All four overlay and sequential-photo tests passed (0 failures); the attached synthetic export was 1080x1920 H.264 with non-silent AAC. Result bundle: `.dev/photo-overlay-ios-exact-clock.xcresult`. The exact patch was reversed after the run and is not in this PR. The clean branch still depends on that fix being on its build base.
