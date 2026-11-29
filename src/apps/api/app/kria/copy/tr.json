@@ -1708,6 +1708,7 @@
     "Your Visuals change was saved, but rendering could not start. Retry the render to update the exported video.": "Görsel değişikliğin kaydedildi ama video hazırlanmaya başlayamadı. Dışa aktarılan videoyu güncellemek için yeniden dene.",
     "Your Visuals play full screen, but spread evenly across the talk, not timed to the word you said": "Görsellerin tam ekran çıkıyor ama konuşmaya eşit aralıklarla dağılıyor, söylediğin kelimeye göre zamanlanmıyor",
     "Your approved render is in progress. Your draft is saved.": "Onayladığın video hazırlanıyor. Taslağın kaydedildi.",
+    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç.",
     "Your brief says \"{said}\" and the photos you timed take {clean_seconds_held} seconds.": "İsteğinde \"{said}\" yazıyor ve süre verdiğin fotoğraflar {clean_seconds_held} saniye tutuyor.",
     "Your brief says \"{said}\" and this edit uses {count} clips.": "İsteğinde \"{said}\" yazıyor ama bu düzenlemede {count} klip var.",
     "Your brief says \"{said}\" and your voice runs {voice_s} seconds.": "İsteğinde \"{said}\" yazıyor ve sesin {voice_s} saniye sürüyor.",

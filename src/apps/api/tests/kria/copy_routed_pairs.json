@@ -3105,6 +3105,11 @@
    "app/agents/edit_copilot.py",
    "That photo duration is outside the supported range. I left the edit unchanged.",
    "Bu fotoğraf süresi desteklenen aralığın dışında. Düzenlemeyi değiştirmedim."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
+   "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
   ]
  ],
  "retired": [
