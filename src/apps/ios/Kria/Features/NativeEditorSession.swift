@@ -13387,21 +13387,6 @@ extension NativeEditorSession {
 }
 
 extension NativeEditorSession {
-    var selectedClipSourceVolume: Double {
-        guard let selection, let index = clipSlotIndex(selection.id) else { return 1 }
-        return document.clips[index].raw["source_audio_volume"]?.numberValue ?? 1
-    }
-
-    func setSelectedClipSourceVolume(_ volume: Double) {
-        guard canEditClipAudio, volume.isFinite, (0...2).contains(volume), let selection,
-              let index = clipSlotIndex(selection.id) else { return }
-        transactDocument(section: .timeline) { value in
-            value.clips[index].raw["source_audio_volume"] = .number(volume)
-        }
-    }
-}
-
-extension NativeEditorSession {
     /// The speaker's preview objects. Whole-edit unless clips are framed one by one (split screen, a clip's own frame, or
     /// KRI-1558 a cut take). Listed when the speaker is drawn small anywhere in its span; where it is drawn at a given time
     /// is `speakerFrameRect(for:at:)` (the list does not follow the playhead).
