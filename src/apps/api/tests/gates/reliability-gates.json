@@ -740,7 +740,8 @@
         "KRI-467",
         "KRI-470",
         "KRI-980",
-        "KRI-981"
+        "KRI-981",
+        "KRI-1554"
       ],
       "symptom": "A Talking chat with a length + cleanup ask was refused ('draft unchanged... simpler version?'); then a 40 s length was pinned on a 68 s take and preflight failed on 66.13 s audio.",
       "boundary": "contract",
@@ -752,14 +753,23 @@
       "paths": [
         "src/apps/api/app/kria/brief_checks.py",
         "src/apps/api/app/services/creator_render_contract.py",
-        "src/apps/api/app/tasks/speech_cleanup_analysis.py"
+        "src/apps/api/app/tasks/speech_cleanup_analysis.py",
+        "src/apps/api/app/services/source_length_policy.py",
+        "src/apps/api/app/services/active_narration_source.py",
+        "src/apps/api/app/pipeline/phone_subtitled_plan.py",
+        "src/apps/api/app/pipeline/speech_cleanup_apply.py"
       ],
       "regression_tests": [
         "tests/kria/test_brief_talking_receipts.py",
         "tests/kria/test_runtime_talking_first_draft.py",
         "tests/services/test_creator_render_contract.py",
         "tests/tasks/test_speech_cleanup_analysis.py",
-        "tests/kria/test_talking_receipts_kri980_981_748.py"
+        "tests/kria/test_talking_receipts_kri980_981_748.py",
+        "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_keep_speech_on_the_native_clock",
+        "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_refuse_a_native_clock_outside_registration_tolerance",
+        "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_long_talking_recipe_keeps_the_last_spoken_word",
+        "tests/kria/test_source_length_registration_e2e.py",
+        "tests/services/test_active_narration_source.py"
       ],
       "harness": "real_contract",
       "kill_switch": null,
@@ -771,7 +781,9 @@
       },
       "neighbours_covered": [
         "length ask on a longer take",
-        "audio ending before picture"
+        "audio ending before picture",
+        "Talking take at 7:11 and 10:00, plus over-cap refusal",
+        "four speaking takes with measured proxy/native EOF drift"
       ],
       "neighbours_gap": [
         "deploy rollback by a stale workflow re-run is a deploy-process gap, not a test gap"
@@ -2111,6 +2123,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_actual_export_completion.py",
         "tests/routes/test_actual_export_publication.py",
         "tests/kria/test_runtime_phone_v2.py"
@@ -2166,6 +2181,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/routes/test_actual_export_publication.py"
       ],
       "harness": "real_pipeline",
@@ -2211,6 +2229,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_admin_export_verification.py",
         "tests/routes/test_actual_export_publication.py"
       ],
@@ -2257,6 +2278,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_admin_export_verification.py",
         "tests/routes/test_actual_export_publication.py"
       ],
@@ -2302,6 +2326,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_admin_export_verification.py",
         "tests/routes/test_actual_export_publication.py",
         "tests/cli/test_replay_export_verdicts.py"
@@ -2538,6 +2565,9 @@
         "tests/integration/test_camera_roll_pilot_cli.py",
         "tests/integration/test_camera_roll_retrieval_eval_cli.py",
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_actual_export_completion.py",
         "tests/routes/test_actual_export_publication.py"
       ],
@@ -5075,6 +5105,54 @@
       "neighbours_gap": [
         "A refusal reply built outside the stamped sites and the central conflict-question markers still counts as a success until it is stamped; the editor-capacity, length-waiting, editor copilot (unsupported, stale, failed, no-op), editor-target and clips-changed-while-planning replies are stamped at their site and covered by the codes test, not by a replay of each",
         "A failure cleared by a worker re-enqueue or an in-place variant re-render (the same attempt run again) is not logged; neither is a turn failure cleared by a self-healed render_dispatch_outcome_unknown (the video was delivered) or an export the server repaired automatically (see repair_history on the device record) or a phone failure while an accepted video exists"
+      ],
+      "red_control": "not_applicable"
+    },
+    {
+      "id": "kri-1651-montage-photo-overlays",
+      "tickets": [
+        "KRI-1651"
+      ],
+      "symptom": "An explicit photo overlay request became sequential full-frame photo cuts, and correction in edit chat could not act on the photos.",
+      "boundary": "compiler",
+      "status": "open_pr",
+      "owner": "KRI-1651",
+      "journey": "kri-1651-montage-photo-timeline",
+      "paths": [
+        "src/apps/api/app/kria/photo_placement.py",
+        "src/apps/api/app/pipeline/unified_montage.py",
+        "src/apps/api/app/services/phone_montage_preflight.py",
+        "src/apps/api/app/tasks/generative_build.py",
+        "src/apps/api/app/agents/editor_ops_v2/timed_overlays.py",
+        "src/apps/api/app/services/kria_editor_ops.py",
+        "src/apps/api/app/routes/generative_jobs.py",
+        "src/apps/ios/Kria/Core/NativeEditorDocument.swift",
+        "src/apps/ios/Kria/Features/NativeEditorSession.swift"
+      ],
+      "regression_tests": [
+        "tests/kria/test_photo_placement.py",
+        "tests/pipeline/test_unified_montage.py",
+        "tests/tasks/test_phone_timed_cards_dispatch.py",
+        "tests/services/test_photo_timeline_duration.py",
+        "tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe"
+      ],
+      "harness": "real_compiler",
+      "kill_switch": "phone_timed_cards_enabled",
+      "evidence": {
+        "offline_replay": "Synthetic model-authored brief facts and editor ops, brief binding, montage plan, guided phone recipe and shared chat/commit. Words alone never authorize placement; wrong placement, wrong identity and closed capability controls. Named Save test covers update, omission and clear.",
+        "live_model": "Not run; the request prohibits paid calls.",
+        "native_output": "Both timed-card edit/reopen and preview/export pixel tests passed on the initial base. Four synthetic tests passed again with the generated native contract and exact independent #2588 formatter patch applied temporarily; that patch was reversed. Clean-head native CI pending.",
+        "production": "Not deployed."
+      },
+      "neighbours_covered": [
+        "explicit sequential photo cuts and no placement request",
+        "English and Turkish overlay asks",
+        "closed capability, insufficient base time, existing card intervals",
+        "scoped editor correction and card geometry Save"
+      ],
+      "neighbours_gap": [
+        "authenticated iPhone UI Save through a running backend",
+        "live provider interpretation and rollout"
       ],
       "red_control": "not_applicable"
     }

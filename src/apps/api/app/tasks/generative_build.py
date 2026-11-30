@@ -109,7 +109,7 @@ from app.pipeline.look_presets import (
     normalize_look_preset,
 )
 from app.pipeline.phone_talking_inserts import PHONE_INSERT_CLIPS_FIELD
-from app.pipeline.phone_title_look import title_look_text
+from app.pipeline.phone_title_look import intro_plain_text, title_look_text
 from app.pipeline.speech_cleanup_apply import (
     PREFLIGHT_JOB_CONTRACT_FIELD,
     PREFLIGHT_JOB_CONTRACT_VALUE,
@@ -119,6 +119,7 @@ from app.pipeline.speech_cleanup_apply import (
     apply_speech_cleanup_to_audio,
     hydrate_job_speech_cleanup_snapshot,
 )
+from app.pipeline.title_family import title_window
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S, NarrationTrack
 from app.schemas.montage_preset import (
     DEFAULT_MONTAGE_PRESET,
@@ -4802,6 +4803,8 @@ def _phone_timed_card_lane(
     bindings: tuple,
     clip_windows: dict[str, tuple[float, float]],
     timeline_end: float,
+    photo_overlay_pins: tuple[dict[str, str], ...] = (),
+    video_windows: tuple[tuple[float, float], ...] = (),
 ) -> tuple[tuple, tuple, dict] | None:
     """Ground the confirmed strategy's exact-timed small cards (``timed_cards``) for one
     phone writer -> ``(cards, visuals, receipt)`` or ``None`` when the strategy has none.
@@ -4829,9 +4832,11 @@ def _phone_timed_card_lane(
 
     raw = strategy.get("timed_cards") if isinstance(strategy, dict) else None
     rows = [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
-    if not rows:
+    if not rows and not photo_overlay_pins:
         return None
     if not phone_timed_cards_supported():
+        if photo_overlay_pins:
+            raise ValueError("This iPhone edit cannot draw requested photo overlays.")
         return (
             (),
             (),
@@ -4857,6 +4862,10 @@ def _phone_timed_card_lane(
     try:
         assets_by_id = _index_pool_assets(_load_ready_pool_assets(_sync_session, job_id=job_id))
         pins: dict[str, tuple[str, str, str]] = {}
+        for pin in photo_overlay_pins:
+            if pin.get("kind") != "image":
+                continue
+            pins[pin["media_id"]] = ("image", pin["gcs_path"], pin["generation"])
         for row in rows:
             visual_id = row.get("visual_id")
             if not isinstance(visual_id, str):
@@ -4874,7 +4883,9 @@ def _phone_timed_card_lane(
             kind = "video" if asset.get("kind") == "video" else "image"
             if kind == "video" and not videos_allowed:
                 continue
-            pins[str(asset["id"])] = (kind, asset["gcs_path"], str(asset["gcs_generation"]))
+            pins.setdefault(
+                str(asset["id"]), (kind, asset["gcs_path"], str(asset["gcs_generation"]))
+            )
         if pins:
             visuals = bind_phone_visual_assets(_sync_session, job_id=job_id, pins=pins)
     except OperationalError:
@@ -4889,9 +4900,72 @@ def _phone_timed_card_lane(
         visuals=visuals,
         videos_allowed=videos_allowed,
     )
-    referenced = {card.media_id for card in grounded.cards}
+    cards = list(grounded.cards)
+    if photo_overlay_pins:
+        from app.kria.photo_placement import schedule_photo_windows  # noqa: PLC0415
+        from app.pipeline.phone_subtitled_lanes import SubtitledOverlayCard  # noqa: PLC0415
+        from app.pipeline.phone_timed_cards import CARD_SCALE, CARD_SPOTS  # noqa: PLC0415
+        from app.services.editor_limits import FRAME_S  # noqa: PLC0415
+
+        existing_ids = {card.media_id for card in cards if card.kind == "image"}
+        explicit_ids = {str(row.get("visual_id", "")).removeprefix("asset-") for row in rows}
+        pending = []
+        for pin in photo_overlay_pins:
+            media_id = pin["media_id"]
+            hold_s = float(pin["hold_s"]) if "hold_s" in pin else None
+            if media_id in existing_ids:
+                if hold_s is not None and not any(
+                    card.media_id == media_id and abs(card.end_s - card.start_s - hold_s) < FRAME_S
+                    for card in cards
+                ):
+                    raise ValueError("Two requested timings for a photo overlay conflict.")
+            elif media_id in explicit_ids:
+                raise ValueError("A requested photo overlay's exact timing could not be placed.")
+            else:
+                pending.append((media_id, hold_s))
+        windows = schedule_photo_windows(
+            pending,
+            video_windows=video_windows or tuple(clip_windows.values()),
+            occupied=[(card.start_s, card.end_s) for card in cards],
+        )
+        by_media = {visual.media_id: visual for visual in visuals}
+        for index, (media_id, (start, end)) in enumerate(windows.items()):
+            if (visual := by_media.get(media_id)) is None:
+                raise ValueError("An approved photo overlay source is no longer available.")
+            card_id = f"photo_{index}_{media_id[:8]}"
+            x, y = CARD_SPOTS[0]
+            cards.append(
+                SubtitledOverlayCard(
+                    id=f"timed-{card_id}",
+                    media_id=media_id,
+                    gcs_path=visual.gcs_path,
+                    generation=visual.generation,
+                    start_s=start,
+                    end_s=end,
+                    kind="image",
+                    scale=CARD_SCALE,
+                    x_frac=x,
+                    y_frac=y,
+                    fade=False,
+                )
+            )
+            grounded.receipt["placed"].append(
+                {
+                    "card_id": card_id,
+                    "media_id": media_id,
+                    "visual_id": f"asset-{media_id}",
+                    "anchor": "photo_placement",
+                    "at_s": start,
+                    "end_s": end,
+                    "hold_s": end - start,
+                    "kind": "image",
+                    "x_frac": x,
+                    "y_frac": y,
+                }
+            )
+    referenced = {card.media_id for card in cards}
     return (
-        grounded.cards,
+        tuple(cards),
         tuple(visual for visual in visuals if visual.media_id in referenced),
         grounded.receipt,
     )
@@ -4942,6 +5016,86 @@ def _merge_visual_bindings(primary: tuple, extra: tuple) -> tuple:
     """``primary`` plus every ``extra`` visual it does not already pin (by media id)."""
     seen = {visual.media_id for visual in primary}
     return tuple(primary) + tuple(v for v in extra if v.media_id not in seen)
+
+
+def _photo_overlay_pins(snapshot: Mapping[str, Any]) -> tuple[dict[str, str], ...]:
+    """Exact image pins from the unified plan, or no special overlay contract."""
+    record = snapshot.get("unified_montage")
+    if not isinstance(record, Mapping) or record.get("photo_placement") != "overlay":
+        return ()
+    rows = record.get("photo_overlay_pins")
+    if not isinstance(rows, list):
+        raise ValueError("photo overlay plan is missing its exact asset pins")
+    pins = tuple(dict(row) for row in rows if isinstance(row, Mapping))
+    if len(pins) != len(record.get("photo_overlay_ids") or ()):
+        raise ValueError("photo overlay plan has unreadable asset pins")
+    return pins
+
+
+def _approved_visual_manifest_ids(snapshot: Mapping[str, Any]) -> frozenset[str] | None:
+    binding = snapshot.get("creator_brief_binding")
+    media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+    rows = media.get("visuals") if isinstance(media, Mapping) else None
+    if not isinstance(rows, list):
+        return None
+    return frozenset(
+        str(row.get("media_id")) for row in rows if isinstance(row, Mapping) and row.get("media_id")
+    )
+
+
+def _photo_base_video_windows(recipe: Any) -> tuple[tuple[float, float], ...]:
+    manifest = {
+        asset.id
+        for asset in recipe.asset_manifest.assets
+        if asset.kind == "original"
+        or (asset.kind == "visual" and getattr(asset, "media_kind", None) == "video")
+    }
+    track = next((track for track in recipe.tracks if track.id == "story"), None)
+    return tuple(
+        (
+            float(clip.timeline_start),
+            float(clip.timeline_start)
+            + float(clip.source_duration) / float(clip.rate)
+            + float(clip.hold_duration or 0),
+        )
+        for clip in (track.clips if track else ())
+        if clip.source_asset_id in manifest
+    )
+
+
+def _validate_photo_overlay_recipe(recipe: Any, pins: tuple[dict[str, str], ...]) -> None:
+    """Fail closed unless every requested photo is a PiP over real primary video."""
+    if not pins:
+        return
+    overlay_track = next(
+        (track for track in recipe.tracks if track.id == "subtitled-overlays"), None
+    )
+    primary = next((track for track in recipe.tracks if track.id == "story"), None)
+    if overlay_track is None or primary is None:
+        raise ValueError("photo overlays are missing from the compiled phone recipe")
+    primary_ids = {clip.source_asset_id for clip in primary.clips}
+    video_windows = sorted(_photo_base_video_windows(recipe))
+    for pin in pins:
+        asset_id = f"visual-{pin['media_id']}"
+        if asset_id in primary_ids:
+            raise ValueError("requested photo was placed on the primary video track")
+        card = next(
+            (clip for clip in overlay_track.clips if clip.source_asset_id == asset_id), None
+        )
+        placement = getattr(card, "visual_placement", None) if card is not None else None
+        if card is None or placement is None or float(placement.width_fraction) >= 1.0:
+            raise ValueError("requested photo did not compile as a non-fullscreen overlay")
+        cursor, card_end = float(placement.window_start), float(placement.window_end)
+        for start, end in video_windows:
+            if end <= cursor:
+                continue
+            if start > cursor + 1e-6:
+                break
+            cursor = max(cursor, end)
+            if cursor >= card_end - 1e-6:
+                break
+        if cursor < card_end - 1e-6:
+            raise ValueError("requested photo is not fully over original video")
 
 
 @phone_text_generation
@@ -5055,6 +5209,10 @@ def _run_phone_guided_job(
         if placed != raw_plan["text_elements"]:
             raw_plan["text_elements"] = placed
             plan = GuidedStoryExecutionPlan.model_validate(raw_plan)
+    # KRI-1660: after both passes above, which restyle and move the plain title row by row.
+    looked, intro_look_receipt = _guided_creator_look(job_id, snapshot, raw_plan)
+    if looked is not raw_plan:
+        raw_plan, plan = looked, GuidedStoryExecutionPlan.model_validate(looked)
     if plan.narration is not None:
         # "Clean up speech": a required_v1 Job plays exactly the cleaned
         # derivative its immutable preflight snapshot consented to, never the
@@ -5157,12 +5315,15 @@ def _run_phone_guided_job(
     # plan is compiled once more with the lane. The grounding never fails the job.
     timed_cards: tuple = ()
     timed_receipt: dict | None = None
+    photo_overlay_pins = _photo_overlay_pins(snapshot)
     timed_lane = _phone_timed_card_lane(
         job_id,
         strategy=creator_strategy,
         bindings=bindings,
         clip_windows=_phone_clip_windows(recipe, video_track_id="story", bindings=bindings),
         timeline_end=recipe.duration,
+        photo_overlay_pins=photo_overlay_pins,
+        video_windows=_photo_base_video_windows(recipe),
     )
     if timed_lane is not None:
         timed_cards, card_visuals, timed_receipt = timed_lane
@@ -5343,6 +5504,7 @@ def _run_phone_guided_job(
             toggle_changed = True
             toggle_receipt = toggle_record(toggle_lane, candidate, recipe, bindings)
             break
+    _validate_photo_overlay_recipe(recipe, photo_overlay_pins)
     validate_phone_pilot_recipe(recipe, allow_editor_media=bool(timed_cards))
     repair_notes = _phone_repair_notes(
         (
@@ -5433,6 +5595,10 @@ def _run_phone_guided_job(
                 "ok": False,
             }
         ]
+        if intro_look_receipt:
+            from app.pipeline.intro_scene_pick import INTRO_LOOK_FIT_FIELD  # noqa: PLC0415
+
+            current["variants"][0][INTRO_LOOK_FIT_FIELD] = dict(intro_look_receipt)
         if guided_protected_receipt is not None:
             from app.kria.protected_targets import (  # noqa: PLC0415
                 PROTECTED_TEXT_FIELD,
@@ -5947,8 +6113,20 @@ def _phone_montage_voice_words(job_id: str, voiceover_gcs_path: Any) -> list[dic
     ask whose gate is open. The content-hash transcript cache serves a re-render; any failure
     reads as "no timed words", which the chooser reports as ``no_timed_evidence``.
     """
+    return _phone_montage_voice_transcript(job_id, voiceover_gcs_path)[0]
+
+
+def _phone_montage_voice_transcript(
+    job_id: str, voiceover_gcs_path: Any, *, verbatim_prompt: str | None = None
+) -> tuple[list[dict], str | None]:
+    """``_phone_montage_voice_words`` plus the language whisper heard (``None`` when unknown).
+
+    KRI-1598: ``verbatim_prompt`` seeds whisper with the creator's sound-cue words, as the
+    Voiceover worker does, so a name comes back spelled the way the cue is written; it is part of
+    the transcript cache key. ``None`` keeps the call exactly as the general ask makes it.
+    """
     if not voiceover_gcs_path:
-        return []
+        return [], None
     try:
         from app.pipeline.transcribe import transcribe_whisper_cached  # noqa: PLC0415
         from app.storage import download_to_file  # noqa: PLC0415
@@ -5956,14 +6134,58 @@ def _phone_montage_voice_words(job_id: str, voiceover_gcs_path: Any) -> list[dic
         with tempfile.TemporaryDirectory() as tmpdir:
             local = os.path.join(tmpdir, "montage_voiceover")
             download_to_file(str(voiceover_gcs_path), local)
-            transcript = transcribe_whisper_cached(local)
+            transcript = (
+                transcribe_whisper_cached(local, verbatim_prompt=verbatim_prompt)
+                if verbatim_prompt
+                else transcribe_whisper_cached(local)
+            )
         return [
             {"text": word.text, "start_s": word.start_s, "end_s": word.end_s}
             for word in transcript.words
-        ]
+        ], (getattr(transcript, "language", None) or None)
     except Exception as exc:  # noqa: BLE001 - optional effects never fail the render
         log.warning("phone_montage_sfx.transcribe_failed", job_id=job_id, error=str(exc)[:200])
-        return []
+        return [], None
+
+
+def _montage_sound_cue_beats(strategy: Mapping[str, Any]) -> list[dict]:
+    """KRI-1598: the strategy's reaction beats as the voiceover montage plays them -- sound only.
+
+    The repair already took every picture off (`creator_capabilities._repair_sound_only_beats`);
+    this keeps the worker to the same contract for a stored or hand-written strategy: a beat
+    without a sound, or anchored to the title, is not a cue, and a picture field is dropped."""
+    raw = strategy.get("reaction_beats")
+    beats: list[dict] = []
+    for beat in raw if isinstance(raw, list) else []:
+        if not isinstance(beat, Mapping) or not beat.get("sound") or beat.get("anchor") == "title":
+            continue
+        beats.append(
+            {
+                key: value
+                for key, value in beat.items()
+                if key not in ("visual_id", "visual_role", "display_mode", "following_clip_id")
+            }
+        )
+    return beats
+
+
+def _montage_voice_end_s(recipe: Any) -> float:
+    """Where the recorded voice stops playing on the montage clock (KRI-1598).
+
+    The compiler caps the narration clip to the decided window (`phone_voiceover_montage_plan`,
+    ``narration-voice`` on the ``narration`` track), which can be shorter than the recording, so
+    a word after this point is never heard in the video."""
+    end = float(recipe.duration)
+    for track in recipe.tracks:
+        if track.id != "narration":
+            continue
+        ends = [
+            float(clip.timeline_start) + float(clip.source_duration) / float(clip.rate or 1.0)
+            for clip in track.clips
+        ]
+        if ends:
+            end = min(end, max(ends))
+    return end
 
 
 def _no_sound_effects_asked(snapshot: Any) -> bool:
@@ -5978,6 +6200,86 @@ def _no_sound_effects_asked(snapshot: Any) -> bool:
     except (ValueError, TypeError, AttributeError):
         return False
     return asks_no_sound_effects(brief)
+
+
+def _intro_scene_sound_open(snapshot: Any) -> bool:
+    """KRI-1613: may an intro scene's own sound play on this render? Its kill switch, the Talking
+    sound-effect lane the chooser writes to (`subtitled_sfx_limit`), and no live "no sound
+    effects" in her brief."""
+    from app.services.sfx_capability import subtitled_sfx_limit  # noqa: PLC0415
+
+    return bool(
+        settings.intro_scene_sound_enabled
+        and subtitled_sfx_limit() is None
+        and not _no_sound_effects_asked(snapshot)
+    )
+
+
+def _intro_sound_catalog_id(slug: str) -> str | None:
+    """The library row the seed script published for ``slug`` (`services.sfx_library`)."""
+    from app.services.sfx_library import library_effect_id  # noqa: PLC0415
+
+    with _sync_session() as db:
+        return library_effect_id(db, slug)
+
+
+def _with_intro_scene_sounds(lanes: Any, title_rows: list[dict], *, snapshot: Any) -> Any:
+    """KRI-1613: ``lanes`` plus the sounds the intro scene's title lines declare
+    (`title_family.intro_sound_cues`), each an ``introsfx-<line id>`` row on its line's entrance.
+    ``title_rows`` and ``lanes`` are on the cut timeline. A cue is skipped, never failing the
+    render, when a gate is closed, another lane sound sits within `MIN_SPACING_S` of it (hers
+    wins), or the library cannot serve it; the ``intro_scene_sound`` trace event says which."""
+    from app.pipeline.phone_subtitled_lanes import (  # noqa: PLC0415
+        PhoneSubtitledLanes,
+        SubtitledSoundEffect,
+    )
+    from app.pipeline.title_family import intro_sound_cues  # noqa: PLC0415
+    from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+    from app.services.sfx_autoplace import MIN_SPACING_S  # noqa: PLC0415
+
+    cues = intro_sound_cues(title_rows)
+    if not cues:
+        return lanes
+    base = lanes if lanes is not None else PhoneSubtitledLanes()
+    taken = [float(row.request.at_s) for row in base.sound_effects]
+    sound_open = _intro_scene_sound_open(snapshot)
+    placed: list[Any] = []
+    receipt: list[dict] = []
+    for cue in cues:
+        reason: str | None = None
+        if not sound_open:
+            reason = "gate_closed"
+        elif any(abs(cue.at_s - at) < MIN_SPACING_S for at in taken):
+            reason = "taken"
+        else:
+            try:
+                catalog_id = _intro_sound_catalog_id(cue.sound)
+                if catalog_id is None:
+                    reason = "catalog_missing"
+                else:
+                    request = SubtitledSoundEffect(id=cue.id, catalog_id=catalog_id, at_s=cue.at_s)
+                    placed.append(_resolve_phone_sound_effect(request))
+            except OperationalError:
+                raise  # transient DB -> Celery autoretry, as every lane resolve
+            except Exception as exc:  # noqa: BLE001 - an intro sound never fails the render
+                reason = f"unplayable: {type(exc).__name__}"
+        receipt.append(
+            {"id": cue.id, "sound": cue.sound, "at_s": cue.at_s}
+            | ({"skipped": reason} if reason else {})
+        )
+    try:
+        record_pipeline_event("phone", "intro_scene_sound", {"cues": receipt})
+    except Exception:  # noqa: BLE001 - observability only
+        pass
+    if not placed:
+        return lanes
+    return base.model_copy(
+        update={
+            "sound_effects": sorted(
+                [*base.sound_effects, *placed], key=lambda row: row.request.at_s
+            )
+        }
+    )
 
 
 def _guided_sfx_ask_unserved_receipt(plan: Any, strategy: Any, snapshot: Any) -> dict | None:
@@ -6650,15 +6952,50 @@ def _run_phone_voiceover_montage_job(
                 )
                 timed_cards = ()
 
+    # KRI-1598: the creator's named sound cues ("a whoosh when I say Barcelona"), sound only.
+    # The voice plays from the first frame, so its words are on the montage clock up to where the
+    # compiler caps it; the cue sounds join the KRI-281 sound-effect lane below. Never fails the
+    # job: every miss lands on `phone_beat_receipt`.
+    beat_receipt: dict | None = None
+    beat_sfx: list = []
+    cue_words: list[dict] | None = None
+    sound_beats = _montage_sound_cue_beats(raw_creator_strategy)
+    if sound_beats:
+        from app.services.phone_reaction_grounding import (  # noqa: PLC0415
+            trigger_vocabulary_prompt,
+        )
+        from app.services.phone_rollout import (  # noqa: PLC0415
+            phone_voiceover_montage_sound_cues_supported,
+        )
+
+        if phone_voiceover_montage_sound_cues_supported(require_client=False):
+            heard, spoken_language = _phone_montage_voice_transcript(
+                job_id,
+                decision.extras.get("voiceover_gcs_path"),
+                verbatim_prompt=trigger_vocabulary_prompt(sound_beats, None),
+            )
+            voice_end_s = _montage_voice_end_s(recipe)
+            cue_words = [word for word in heard if float(word["end_s"]) <= voice_end_s]
+            cue_lanes, _cue_visuals, beat_receipt = _phone_narrated_reaction_lanes(
+                job_id,
+                beats=sound_beats,
+                closing=None,
+                words=cue_words,
+                duration_s=float(recipe.duration),
+                language=spoken_language or language,
+                requirements=_phone_brief_live_requirements(snapshot),
+            )
+            beat_sfx = list(cue_lanes.sound_effects) if cue_lanes is not None else []
+        else:
+            log.info("phone_montage_sound_cues.gate_closed", job_id=job_id)
+
     # KRI-1561: a general "add sound effects where they fit" ask. The recorded voice plays from
     # the first frame, so its words are on the montage clock; the effects join the KRI-281 lane
-    # beside any timed cards, and a recipe the compiler refuses keeps its pre-effects shape.
+    # beside any timed cards (and the named cues, whose moments it leaves alone), and a recipe
+    # the compiler refuses keeps its pre-effects shape.
     sfx_choice_receipt: dict | None = None
+    chosen_sfx: list = []
     if raw_creator_strategy.get("sfx_ask"):
-        from app.pipeline.phone_narrated_plan import (  # noqa: PLC0415
-            replace_editor_lanes as _replace_lanes,
-        )
-        from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes  # noqa: PLC0415
         from app.services.sfx_capability import voiceover_sfx_limit  # noqa: PLC0415
         from app.services.sfx_chooser import SfxLimit  # noqa: PLC0415
 
@@ -6666,35 +7003,59 @@ def _run_phone_voiceover_montage_job(
         sfx_limit = (
             SfxLimit.creator_said_no if _no_sound_effects_asked(snapshot) else voiceover_sfx_limit()
         )
+        if sfx_limit is not None:
+            ask_words: list[dict] = []
+        elif cue_words is not None:
+            ask_words = cue_words  # KRI-1598: the voice is transcribed once
+        else:
+            ask_words = _phone_montage_voice_words(
+                job_id, decision.extras.get("voiceover_gcs_path")
+            )
         chosen_sfx, sfx_choice_receipt = _phone_choose_sound_effects(
             job_id,
             strategy=raw_creator_strategy,
             snapshot=snapshot,
             limit=sfx_limit,
-            words=(
-                _phone_montage_voice_words(job_id, decision.extras.get("voiceover_gcs_path"))
-                if sfx_limit is None
-                else []
-            ),
+            words=ask_words,
             duration_s=float(recipe.duration),
-            taken_at_s=[],
+            taken_at_s=[float(row.request.at_s) for row in beat_sfx],
             lane_drops=[],
         )
-        if chosen_sfx:
-            try:
-                recipe = _replace_lanes(
-                    recipe,
-                    lanes=PhoneSubtitledLanes(overlays=list(timed_cards), sound_effects=chosen_sfx),
-                    visuals=timed_visuals,
-                    video_track_id="montage",
-                )
-            except (UnsupportedPhonePlan, ValueError) as exc:
+    sound_rows = [*beat_sfx, *chosen_sfx]
+    if beat_sfx and chosen_sfx:
+        sound_rows.sort(key=lambda row: row.request.at_s)
+    if sound_rows:
+        from app.pipeline.phone_narrated_plan import (  # noqa: PLC0415
+            replace_editor_lanes as _replace_lanes,
+        )
+        from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes  # noqa: PLC0415
+
+        try:
+            recipe = _replace_lanes(
+                recipe,
+                lanes=PhoneSubtitledLanes(overlays=list(timed_cards), sound_effects=sound_rows),
+                visuals=timed_visuals,
+                video_track_id="montage",
+            )
+        except (UnsupportedPhonePlan, ValueError) as exc:
+            log.warning("phone_montage_sfx.compile_dropped", job_id=job_id, error=str(exc))
+            if chosen_sfx:
                 from app.services.phone_sfx_choice import demote_receipt  # noqa: PLC0415
 
-                log.warning("phone_montage_sfx.compile_dropped", job_id=job_id, error=str(exc))
                 sfx_choice_receipt = demote_receipt(
                     sfx_choice_receipt, [row.request.id for row in chosen_sfx]
                 )
+            if beat_receipt is not None and beat_sfx:
+                beat_receipt = _demote_beat_receipt(
+                    beat_receipt,
+                    sfx_ids=frozenset(row.request.id for row in beat_sfx),
+                    reason="compile_dropped",
+                )
+    if beat_receipt is not None:
+        try:
+            _record_phone_beat_events(variant_id=spec["variant_id"], receipt=beat_receipt)
+        except Exception:  # noqa: BLE001 - observability only
+            pass
     validate_phone_pilot_recipe(recipe, allow_editor_media=bool(timed_cards))
     request = make_device_request(
         job_id=uuid.UUID(job_id), variant_id=spec["variant_id"], revision=1, recipe=recipe
@@ -6767,6 +7128,9 @@ def _run_phone_voiceover_montage_job(
                 new_entry[TIMED_CARDS_FIELD] = timed_card_rows(timed_cards)
         if sfx_choice_receipt is not None:
             new_entry["phone_sfx_choice_receipt"] = sfx_choice_receipt
+        if beat_receipt is not None:
+            # KRI-1598: where each named sound cue landed (montage clock), or why not.
+            new_entry["phone_beat_receipt"] = beat_receipt
         if existing_index is not None:
             variants[existing_index] = new_entry
         else:
@@ -8063,6 +8427,23 @@ def _run_phone_unified_montage_job(
     visuals = _load_unified_montage_visuals(
         job_id, selected=selected_visual_ids(strategy if isinstance(strategy, dict) else None)
     )
+    approved_visuals = _approved_visual_manifest_ids(snapshot)
+    if approved_visuals is not None and view.photo_placement == "overlay":
+        available_visuals = {visual.ref_id for visual in visuals}
+        visuals = [visual for visual in visuals if visual.ref_id in approved_visuals]
+        if view.photo_placement == "overlay":
+            binding = snapshot.get("creator_brief_binding")
+            media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+            approved_images = {
+                str(row.get("media_id"))
+                for row in (media.get("visuals") or [])
+                if isinstance(row, Mapping) and row.get("kind") == "image"
+            }
+            selected = selected_visual_ids(strategy if isinstance(strategy, dict) else None)
+            required = approved_images if selected is None else approved_images & set(selected)
+            missing = required - available_visuals
+            if missing:
+                raise UnsupportedPhonePlan("an approved photo overlay is no longer available")
     drawable = phone_drawable_visual_kinds()
     for visual in visuals:
         if visual.kind not in drawable:
@@ -9173,10 +9554,13 @@ def _resolve_strategy_background(
     keep_segments: list[tuple[float, float]] | None = None,
     take_s: float | None = None,
     creator_client_protocol: int | None = None,
+    creator_client_features: object = (),
     title_end_s: float | None = None,
     layout_out: dict[str, Any] | None = None,
     entries_out: list[dict[str, Any]] | None = None,
     rhythm_out: dict[str, Any] | None = None,
+    source_take_s: float | None = None,
+    sections_out: list[dict[str, Any]] | None = None,
 ) -> tuple[Any, frozenset[str]]:
     """The ``SubtitledBackground`` lane the approved strategy names, and the pool spellings
     that stay out of every mid-talk placement (KRI-1117).
@@ -9216,6 +9600,16 @@ def _resolve_strategy_background(
     "phrase": <spoken_phrase or None>, "media_id": <pool row id, or None when it did not
     resolve>}`` so the lane receipt can name an asked recording the compiled windows never show
     (`_unshown_background_entries`).
+
+    KRI-1558: when the approving build can draw the speaker per section
+    (`speaker_sections_planned_for`) and the strategy puts pictures behind her without naming a
+    pace, the take is cut into sections (`talking_sections`, on the ORIGINAL take clock from the
+    kept words; ``source_take_s`` is the uncut take's length) and `arrange_layouts` gives each a
+    layout: one window per section that shows a picture (spanning it), a layout window for every
+    section, and NO global ``speaker_frame``. The phrase / cadence layout is not run then (its
+    anchors are not offered to the list labels). Given ``sections_out``, the sections are appended
+    as `TalkingSection.as_dict` rows. Nothing arranged (one section, no picture, gate closed, a
+    named pace): exactly today's layout.
     """
     import app.services.phone_overlay_grounding as pool_mod  # noqa: PLC0415
     from app.pipeline.phone_subtitled_lanes import (  # noqa: PLC0415
@@ -9224,6 +9618,7 @@ def _resolve_strategy_background(
         SubtitledBackgroundFocus,
         SubtitledBackgroundWindow,
         SubtitledFullScreenWindow,
+        SubtitledLayoutWindow,
         SubtitledSpeakerFrame,
         strip_unsupported_background,
     )
@@ -9353,6 +9748,19 @@ def _resolve_strategy_background(
                     ),
                 )
 
+    # KRI-1558: the speaker's layout per section, when the approving build can draw it.
+    arranged, sections = _speaker_section_layout(
+        request,
+        entry_rows=entry_rows,
+        fill_row=fill_row,
+        words=words,
+        keep_segments=keep_segments,
+        take_s=take_s,
+        source_take_s=source_take_s,
+        creator_client_protocol=creator_client_protocol,
+        creator_client_features=creator_client_features,
+    )
+
     # Qendresa item 18: what the creator named for the recordings (None while nothing is named).
     named_focus: SubtitledBackgroundFocus | None = None
     if request.get("focus") is not None or request.get("focus_zoom") is not None:
@@ -9362,7 +9770,16 @@ def _resolve_strategy_background(
             named_focus = SubtitledBackgroundFocus(x=named_x, zoom=named_zoom)
 
     windows: list[SubtitledBackgroundWindow] = []
-    if entry_rows:
+    layout_windows: tuple[SubtitledLayoutWindow, ...] = ()
+    if arranged:
+        windows, layout_windows = _section_lane_windows(
+            arranged, entry_rows=entry_rows, fill_row=fill_row, fill_start=fill_start
+        )
+        if named_focus is not None:
+            windows = [window.model_copy(update={"focus": named_focus}) for window in windows]
+        if sections_out is not None:
+            sections_out.extend(section.as_dict() for section in sections)
+    elif entry_rows:
         by_index = {index: (entry, row) for index, entry, row in entry_rows}
         layout = sequence_mod.lay_out(
             [
@@ -9452,7 +9869,7 @@ def _resolve_strategy_background(
     frame_preset = request.get("speaker_frame")
     frame = (
         SubtitledSpeakerFrame(**SPEAKER_FRAME_PRESETS[frame_preset])
-        if frame_preset in SPEAKER_FRAME_PRESETS
+        if frame_preset in SPEAKER_FRAME_PRESETS and not layout_windows
         else None
     )
     try:
@@ -9463,6 +9880,7 @@ def _resolve_strategy_background(
                 windows=tuple(windows),
                 speaker_frame=frame,
                 full_screen_windows=full_screen_windows,
+                layout_windows=layout_windows,
             )
         else:
             background = SubtitledBackground(
@@ -9474,6 +9892,7 @@ def _resolve_strategy_background(
                 windows=tuple(windows),
                 speaker_frame=frame,
                 full_screen_windows=full_screen_windows,
+                layout_windows=layout_windows,
                 **({"focus": named_focus} if named_focus is not None else {}),
             )
     except ValueError as exc:
@@ -9500,6 +9919,112 @@ def _resolve_strategy_background(
             else _pool_media_keys(request["media_id"]) | _pool_media_keys(str(fill_row["id"]))
         )
     return kept, reserved
+
+
+def _speaker_section_layout(
+    request: Mapping[str, Any],
+    *,
+    entry_rows: Sequence[tuple[int, dict, dict]],
+    fill_row: Mapping[str, Any] | None,
+    words: Sequence[Mapping[str, Any]] | None,
+    keep_segments: Sequence[tuple[float, float]] | None,
+    take_s: float | None,
+    source_take_s: float | None,
+    creator_client_protocol: int | None,
+    creator_client_features: object = (),
+) -> tuple[list[Any], list[Any]]:
+    """KRI-1558: ``(arranged, sections)`` for a strategy background, or ``([], [])``.
+
+    Arranged only when the approving build can draw the speaker per section
+    (`phone_rollout.speaker_sections_planned_for`), the creator named no pace for the pictures
+    (``cadence_s``: a named pace is kept, KRI-1494) and the strategy puts at least one picture
+    behind her: the sequence's pool rows in strategy order (each once), else the fill picture.
+    The sections are cut from the KEPT words on the ORIGINAL take clock (the lane's clock), over
+    the uncut take (``source_take_s``; without it the last kept second or the kept take)."""
+    from app.services.phone_rollout import speaker_sections_planned_for  # noqa: PLC0415
+
+    if request.get("cadence_s") is not None or not speaker_sections_planned_for(
+        creator_client_protocol, creator_client_features
+    ):
+        return [], []
+    pictures: list[str] = []
+    for _index, _entry, row in entry_rows:
+        if str(row["id"]) not in pictures:
+            pictures.append(str(row["id"]))
+    if not pictures and fill_row is not None:
+        pictures.append(str(fill_row["id"]))
+    if not pictures:
+        return [], []
+    from app.pipeline.talking_sections import (  # noqa: PLC0415
+        arrange_layouts,
+        talking_sections,
+    )
+
+    keep = [(float(a), float(b)) for a, b in keep_segments or ()]
+    clock_s = (
+        float(source_take_s)
+        if source_take_s is not None
+        else max(float(take_s or 0.0), max((b for _a, b in keep), default=0.0))
+    )
+
+    def kept(word: Mapping[str, Any]) -> bool:
+        if not keep:
+            return True
+        middle = (float(word.get("start_s") or 0.0) + float(word.get("end_s") or 0.0)) / 2
+        return any(a - 1e-6 <= middle < b + 1e-6 for a, b in keep)
+
+    sections = talking_sections([w for w in words or () if kept(w)], clock_s)
+    arranged = arrange_layouts(sections, pictures)
+    return (arranged, sections) if arranged else ([], [])
+
+
+def _section_lane_windows(
+    arranged: Sequence[Any],
+    *,
+    entry_rows: Sequence[tuple[int, dict, dict]],
+    fill_row: Mapping[str, Any] | None,
+    fill_start: float,
+) -> tuple[list[Any], tuple[Any, ...]]:
+    """KRI-1558: the lane windows (one per arranged section showing a picture, spanning it) and
+    layout windows (one per section) of an arrangement, on the ORIGINAL take clock. A video
+    window plays from the start the strategy gave its first entry (the fill's for the fill)."""
+    from app.pipeline.phone_subtitled_lanes import (  # noqa: PLC0415
+        SubtitledBackgroundWindow,
+        SubtitledLayoutWindow,
+        SubtitledSpeakerFrame,
+    )
+
+    rows: dict[str, tuple[float, Mapping[str, Any]]] = {}
+    for _index, entry, row in entry_rows:
+        rows.setdefault(str(row["id"]), (float(entry.get("source_start_s") or 0.0), row))
+    if fill_row is not None:
+        rows.setdefault(str(fill_row["id"]), (float(fill_start or 0.0), fill_row))
+    windows: list[Any] = []
+    layouts: list[Any] = []
+    for placed in arranged:
+        if placed.media_id is not None and placed.media_id in rows:
+            start, row = rows[placed.media_id]
+            windows.append(
+                SubtitledBackgroundWindow(
+                    media_id=str(row["id"]),
+                    gcs_path=str(row["gcs_path"]),
+                    generation=str(row["gcs_generation"]),
+                    kind=row["kind"],
+                    source_start_s=start if row["kind"] == "video" else 0.0,
+                    start_s=placed.start_s,
+                    end_s=placed.end_s,
+                )
+            )
+        frame = SPEAKER_FRAME_PRESETS.get(placed.preset or "") if placed.layout == "small" else None
+        layouts.append(
+            SubtitledLayoutWindow(
+                start_s=placed.start_s,
+                end_s=placed.end_s,
+                layout=placed.layout,
+                speaker_frame=SubtitledSpeakerFrame(**frame) if frame is not None else None,
+            )
+        )
+    return windows, tuple(layouts)
 
 
 def _background_take_s(keep_segments: list[tuple[float, float]] | None, full_s: float) -> float:
@@ -10256,6 +10781,9 @@ def _run_phone_subtitled_job(
             talking_title_duration_s = float(_raw_hold)
     title_rows: list[dict] = []
     title_receipt: dict[str, Any] | None = None
+    # KRI-1612: the model's intro-scene answer asked for in this run, pinned on the job at the
+    # end (`pin_model_pick`); ``None`` when nothing new was asked.
+    intro_model_pin: dict[str, Any] | None = None
     # KRI-514: the creator's closing text ("a 'MY PICK' badge"), a second row on
     # the same lane over the ending. Read only while its rollout is on, so the
     # flag-off recipe and variant stay byte-identical.
@@ -10776,7 +11304,12 @@ def _run_phone_subtitled_job(
                 return sounding
 
             probe = probe_video(clip_path)
-            if exceeds(float(probe.duration_s), "talking_clip"):
+            from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
+
+            if exceeds(float(binding.original.duration_s), "talking_clip") or (
+                float(probe.duration_s)
+                > max_duration_s("talking_clip") + PROXY_ORIGINAL_DURATION_TOLERANCE_S
+            ):
                 raise UnsupportedPhonePlan(
                     f"subtitled clips are capped at {limit_phrase(max_duration_s('talking_clip'))} "
                     "-- trim the clip and re-upload"
@@ -11183,6 +11716,33 @@ def _run_phone_subtitled_job(
                     )
                 ),
             )
+            if cleanup_cut_plan is not None:
+                cleanup_cut_plan = _native_talking_cut(
+                    cleanup_cut_plan, float(probe.duration_s), float(binding.original.duration_s)
+                )
+            if cut_plan is not None:
+                cut_plan = _native_talking_cut(
+                    cut_plan, float(probe.duration_s), float(binding.original.duration_s)
+                )
+            for extra_id, extra_binding in zip(
+                extra_speaker_ids, extra_speaker_bindings, strict=True
+            ):
+                if extra_id in extra_take_plans:
+                    extra_take_plans[extra_id] = _native_talking_cut(
+                        extra_take_plans[extra_id],
+                        float(probe_map[clip_id_to_local[extra_id]].duration_s),
+                        float(extra_binding.original.duration_s),
+                    )
+
+            if speech_cleanup_outcome_context is not None and cleanup_cut_plan is not None:
+                applied_cleanup = (cleanup_cut_plan, *extra_take_plans.values())
+                speech_cleanup_outcome_context["output_removal_count"] = sum(
+                    _merged_removal_count(plan.removed) for plan in applied_cleanup
+                )
+                speech_cleanup_outcome_context["output_removed_ms"] = max(
+                    0, int(round(sum(_cleanup_removed_s(plan) for plan in applied_cleanup) * 1000))
+                )
+
             # True when the plan is the start/end cut alone (cleanup off): captions remap
             # through it, but it is never reported as a speech-cleanup outcome.
             opening_cut_only = cleanup_cut_plan is None and cut_plan is not None
@@ -11821,7 +12381,15 @@ def _run_phone_subtitled_job(
                 caption_look=protected_caption_look,
                 **text_canvas,
             )
+            title_scene_plan: Mapping[str, Any] | None = snapshot
             if talking_title_text:
+                title_scene_plan, intro_model_pin = _intro_scene_model_plan(
+                    snapshot,
+                    talking_title_text,
+                    job_id=job_id,
+                    reserve_logo=beats_enabled and _asks_title_logo(all_candidates),
+                    spoken_language=str(all_candidates.get("language") or "") or None,
+                )
 
                 def _place_title(
                     look_caption_avoid: Any, *, logo_below_band: bool = False
@@ -11837,10 +12405,11 @@ def _run_phone_subtitled_job(
                         position_x=speaker_position_x or 0.0,
                         protected=protected_plan,
                         caption_avoid=protected_caption_avoid,
-                        title_look_plan=snapshot,
+                        title_look_plan=title_scene_plan,
                         reserve_logo=beats_enabled and _asks_title_logo(all_candidates),
                         look_caption_avoid=look_caption_avoid,
                         logo_below_band=logo_below_band,
+                        spoken_language=str(all_candidates.get("language") or "") or None,
                         **text_canvas,
                     )
 
@@ -12430,6 +12999,8 @@ def _run_phone_subtitled_job(
                 # Qendresa case 5: every asked recording, so the receipt names one never shown.
                 background_entries: list[dict[str, Any]] = []
                 background_rhythm: dict[str, Any] = {}
+                # KRI-1558: the take's sections when the background is laid out per section.
+                background_sections: list[dict[str, Any]] = []
                 background_request = _strategy_background_request(all_candidates)
                 if background_request is not None:
                     if ending_lane_only:
@@ -12458,6 +13029,10 @@ def _run_phone_subtitled_job(
                                 creator_client_protocol=_stamped_protocol(
                                     all_candidates.get("creator_client_protocol")
                                 ),
+                                creator_client_features=all_candidates.get(
+                                    "creator_client_features"
+                                )
+                                or (),
                                 title_end_s=(
                                     max(float(row["end_s"]) for row in title_rows)
                                     if title_rows
@@ -12466,6 +13041,8 @@ def _run_phone_subtitled_job(
                                 layout_out=list_label_layout if list_label_asks else None,
                                 entries_out=background_entries,
                                 rhythm_out=background_rhythm,
+                                source_take_s=float(probe.duration_s),
+                                sections_out=background_sections,
                             )
                         )
 
@@ -12798,6 +13375,11 @@ def _run_phone_subtitled_job(
                                 | background_reserved,
                                 video_supported=video_overlays_enabled,
                                 spoken_language=overlay_spoken_lang,
+                                **(
+                                    {"creator_request": _creator_request_text(all_candidates)}
+                                    if settings.passage_placement_enabled
+                                    else {}
+                                ),
                                 **(
                                     {
                                         "layout": overlay_layout,
@@ -13174,6 +13756,10 @@ def _run_phone_subtitled_job(
                                 reason="speech_cleanup_cut",
                             )
 
+                # KRI-1613: the intro scene's own sound sits on its title's entrances, which are
+                # cut-timeline times; before the chooser, so a chosen effect keeps clear of it.
+                lanes = _with_intro_scene_sounds(lanes, title_rows, snapshot=snapshot)
+
                 # KRI-1561: a general "add sound effects where they fit" ask. The chooser works
                 # on the CUT timeline, so it runs once the lanes above are final and sits beside
                 # any named cue's sound (a named cue always keeps its own slot).
@@ -13338,6 +13924,10 @@ def _run_phone_subtitled_job(
                         ),
                         # KRI-1484: where her recordings play behind her (cut time).
                         backdrop_spans=_list_label_backdrop_spans(lanes, talking_timeline_s),
+                        # KRI-1558: how she is drawn per section (cut time, like the rows).
+                        layout_windows=_lane_layout_spans(
+                            lanes.background if lanes is not None else None
+                        ),
                         protected=protected_plan,
                         **text_canvas,
                     )
@@ -13502,6 +14092,7 @@ def _run_phone_subtitled_job(
                         or _bg.uses_color
                         or _bg.uses_full_screen
                         or _bg.uses_focus
+                        or _bg.uses_layouts
                     ):
                         lane_receipt["background"] = {
                             # KRI-1173: a plain colour names itself; a media fill adds no key.
@@ -13517,6 +14108,20 @@ def _run_phone_subtitled_job(
                                 None,
                             ),
                         }
+                        _small_part = next(
+                            (w for w in _bg.layout_windows if w.layout == "small"), None
+                        )
+                        if _small_part is not None and _small_part.speaker_frame is not None:
+                            # KRI-1558: small in a corner in some parts (layout per section);
+                            # the review says so instead of "you stay full size".
+                            lane_receipt["background"]["speaker_frame_in_parts"] = next(
+                                (
+                                    name
+                                    for name, preset in SPEAKER_FRAME_PRESETS.items()
+                                    if _small_part.speaker_frame.model_dump() == preset
+                                ),
+                                None,
+                            )
                         if _bg.windows:
                             # KRI-1177: the windows cycle the sequence, so the review counts the
                             # distinct photos / videos behind the speaker, not the windows.
@@ -13872,6 +14477,12 @@ def _run_phone_subtitled_job(
             if not ending_lane_only:
                 new_entry["overlay_transcript"] = raw_words
             new_entry["phone_lane_receipt"] = lane_receipt
+            if background_sections and getattr(
+                getattr(recipe, "speaker_background", None), "uses_layouts", False
+            ):
+                # KRI-1558: the sections the speaker's layout follows (ORIGINAL take clock), only
+                # when the compiled recipe really draws them, so chat and checks can name them.
+                new_entry["speaker_sections"] = background_sections
         if ending_receipt is not None:
             new_entry[PHONE_ENDING_CLIP_FIELD] = ending_receipt
         if insert_receipt is not None:
@@ -14066,9 +14677,6 @@ def _run_phone_subtitled_job(
                                     }
                                     for row in _phone_cut_summary(
                                         extra_take_plans[extra_id],
-                                        probe_s=float(
-                                            probe_map[clip_id_to_local[extra_id]].duration_s
-                                        ),
                                         original_s=float(extra_binding.original.duration_s),
                                     )["removed"]
                                 ],
@@ -14134,7 +14742,6 @@ def _run_phone_subtitled_job(
             # played and exported the whole take under captions timed for the cut.
             new_entry["silence_cut"] = _phone_cut_summary(
                 cut_plan,
-                probe_s=float(probe.duration_s),
                 original_s=float(binding.original.duration_s),
             )
         if tight_pauses_report is not None:
@@ -14174,6 +14781,10 @@ def _run_phone_subtitled_job(
             # Private receipts the editor recompiles from; each row keeps
             # gcs_path so pool deletion still sees the photo/video as referenced.
             current[PHONE_VISUALS_FIELD] = visual_rows
+        # KRI-1612: pin the model's intro-scene answer so a re-render draws the same scene.
+        from app.pipeline.intro_scene_pick import pin_model_pick  # noqa: PLC0415
+
+        current = pin_model_pick(current, intro_model_pin)
         job.assembly_plan = current
         from app.pipeline.phone_initial_split_screen import compile_initial_split_screen
 
@@ -14195,7 +14806,9 @@ def _run_phone_subtitled_job(
             "captions": list(cues or []),
             **(
                 {
-                    "title": title_look_text(title_rows) or title_rows[0]["text"],
+                    "title": intro_plain_text(title_rows)
+                    or title_look_text(title_rows)
+                    or title_rows[0]["text"],
                     "title_bar_id": title_rows[0].get("id"),
                 }
                 if title_rows
@@ -14205,23 +14818,11 @@ def _run_phone_subtitled_job(
     )
 
 
-def _phone_cut_summary(cut_plan: CutPlan, *, probe_s: float, original_s: float) -> dict[str, Any]:
-    """The persisted ``silence_cut`` of a phone Talking cut, the record the editor rebuilds the
-    take from (KRI-965).
-
-    The cut is planned on the probed analysis proxy, but the editor plays the original, which
-    can be a hair longer (T1: 26.934 s vs 26.933 s). A removal that runs to the proxy's end
-    runs to the original's end too, or the editor keeps a sliver of the take's last moment after
-    an end cut. Readers clamp each span to the source they play, so it never overshoots."""
+def _phone_cut_summary(cut_plan: CutPlan, *, original_s: float) -> dict[str, Any]:
+    """Persist the native-clock cut the editor rebuilds from."""
     from app.pipeline.silence_cut import plan_summary  # noqa: PLC0415
 
-    summary = plan_summary(cut_plan, original_duration_s=probe_s)
-    take_end_s = round(probe_s, 3)
-    if original_s > probe_s:
-        for row in summary["removed"]:
-            if row["end_s"] >= take_end_s:
-                row["end_s"] = round(original_s, 3)
-    return summary
+    return plan_summary(cut_plan, original_duration_s=original_s)
 
 
 def _phone_speech_cut_asks(snapshot: dict) -> tuple:
@@ -14641,7 +15242,12 @@ def _phone_tight_pause_cut(
             else {}
         )
         new_plan, report = apply_tight_pauses(
-            cut_plan, clip_path, list(words), duration_s, **take_kwargs
+            cut_plan,
+            clip_path,
+            list(words),
+            duration_s,
+            relative_noise=settings.tight_pause_relative_floor_enabled,
+            **take_kwargs,
         )
         receipt = report.to_variant()
     except Exception as exc:  # noqa: BLE001 - the consented plan stands
@@ -14732,9 +15338,17 @@ def _measure_take_join_gaps(
     One row per pair of neighbours: ``gap_s`` = the tail the first still plays + the lead-in the
     next still plays (``None`` when either take's audio could not be measured). An uncut take
     (``plan`` None) plays whole."""
-    from app.pipeline.tight_pause_cut import measure_silence_spans  # noqa: PLC0415
+    from app.pipeline.tight_pause_cut import measure_take_silences  # noqa: PLC0415
 
-    spans = [measure_silence_spans(path, duration_s=duration) for _plan, path, duration in takes]
+    # KRI-1524: a take recorded hot is measured against its own floor (0.0 s otherwise).
+    spans = [
+        measure_take_silences(
+            path,
+            duration_s=duration,
+            relative_noise=settings.tight_pause_relative_floor_enabled,
+        )
+        for _plan, path, duration in takes
+    ]
     rows: list[dict[str, Any]] = []
     for index in range(len(takes) - 1):
         left, right = spans[index], spans[index + 1]
@@ -14745,6 +15359,38 @@ def _measure_take_join_gaps(
             gap = round(tail + lead, 3)
         rows.append({"after_take": index, "gap_s": gap})
     return rows
+
+
+def _native_talking_cut(plan: CutPlan, proxy_s: float, native_s: float) -> CutPlan:
+    """Map only the proxy's EOF onto the bound original before deriving the edit timeline."""
+    from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
+
+    if not math.isclose(proxy_s, native_s, rel_tol=0, abs_tol=PROXY_ORIGINAL_DURATION_TOLERANCE_S):
+        raise SpeechCleanupFailure("snapshot_mismatch", "native source duration changed")
+    if proxy_s == native_s:
+        return plan
+
+    def native_end(start: float, end: float) -> float:
+        if not (0 <= start < end <= proxy_s + 1e-6):
+            raise SpeechCleanupFailure("apply_failed", "invalid proxy speech range")
+        if math.isclose(end, proxy_s, rel_tol=0, abs_tol=1e-6):
+            return native_s
+        return min(end, native_s)
+
+    kept = [(start, native_end(start, end)) for start, end in plan.keep_segments]
+    if any(end <= start for start, end in kept):
+        raise SpeechCleanupFailure("snapshot_mismatch", "native source ends before kept speech")
+    removed = [
+        replace(removal, end_s=native_end(removal.start_s, removal.end_s))
+        for removal in plan.removed
+    ]
+    removed = [removal for removal in removed if removal.end_s > removal.start_s]
+    return replace(
+        plan,
+        keep_segments=kept,
+        removed=removed,
+        time_saved_s=max(0.0, native_s - sum(end - start for start, end in kept)),
+    )
 
 
 def _phone_extra_take_plans(
@@ -14865,6 +15511,9 @@ def _trim_take_joins(
         return replace(plan, keep_segments=keep, removed=removed, time_saved_s=saved)
 
     for index, (_plan, path, duration_s) in enumerate(takes):
+        # Unchanged by KRI-1524: this trim cuts by measured spans with no voice guard, so a take
+        # recorded loud keeps the old (deaf, so trim-nothing) measure here; only the guarded
+        # tight / long pass cuts it.
         spans = measure_silence_spans(path, duration_s=duration_s)
         if not spans:
             continue
@@ -14945,7 +15594,12 @@ def _phone_long_pause_cut(
         from app.pipeline.tight_pause_cut import apply_tight_pauses  # noqa: PLC0415
 
         new_plan, report = apply_tight_pauses(
-            cut_plan, clip_path, list(words), duration_s, min_pause_s=MAX_PAUSE_S
+            cut_plan,
+            clip_path,
+            list(words),
+            duration_s,
+            min_pause_s=MAX_PAUSE_S,
+            relative_noise=settings.tight_pause_relative_floor_enabled,
         )
         receipt = report.to_variant()
     except Exception as exc:  # noqa: BLE001 - the consented plan stands
@@ -15205,7 +15859,7 @@ def _title_on_resolved_captions(
         avoid = _title_look_caption_avoid(
             cues, caption_style=caption_style, canvas=canvas, look=look
         )
-        window = (float(title_rows[0]["start_s"]), float(title_rows[0]["end_s"]))
+        window = title_window(title_rows)
         if [box.as_dict() for box in avoid(window)] == list(title_receipt["caption_boxes"]):
             return title_rows, title_receipt
         return place(avoid)
@@ -15250,7 +15904,7 @@ def _move_captions_off_title(
                 NormalizedBox(**{k: float(f[k]) for k in NormalizedBox.__annotations__})
                 for f in title_receipt.get("face_boxes") or []
             ],
-            window=(float(title_rows[0]["start_s"]), float(title_rows[0]["end_s"])),
+            window=title_window(title_rows),
             base_look=framed_compile.get("caption_look"),
         )
     except Exception as exc:  # noqa: BLE001 - the captions stay put; the log says why
@@ -15577,11 +16231,9 @@ def _place_title_logo_beats(
 
 def _asks_title_logo(all_candidates: Mapping[str, Any]) -> bool:
     """She asked for a logo above the opening title (a beat anchored to it), with the look on."""
-    if not settings.title_look_enabled:
-        return False
-    strategy = all_candidates.get("creator_strategy")
-    beats = strategy.get("reaction_beats") if isinstance(strategy, Mapping) else None
-    return isinstance(beats, list) and any(_is_title_anchored(beat) for beat in beats)
+    from app.pipeline.intro_scene_pick import title_logo_asked  # noqa: PLC0415
+
+    return settings.title_look_enabled and title_logo_asked(all_candidates.get("creator_strategy"))
 
 
 def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any) -> list[dict]:
@@ -15616,6 +16268,7 @@ def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any
     styled = [row if is_title_look_row(row) else restyled[row["id"]] for row in rows]
     # Q1 run 4: nothing measured the pixels under the final title block; outline a line the
     # footage swallows (`TITLE_LEGIBILITY_ENABLED`). Off or unmeasured: the rows as they were.
+    from app.pipeline.intro_scene_pick import intro_ink_pass  # noqa: PLC0415
     from app.pipeline.phone_subtitled_plan import _STORY_CANVAS  # noqa: PLC0415
     from app.pipeline.phone_title_legibility import title_legibility_pass  # noqa: PLC0415
     from app.services.phone_text_styling import (  # noqa: PLC0415
@@ -15623,10 +16276,13 @@ def _style_rows_keeping_title_look(rows: list[dict], *, job_id: str, canvas: Any
         register_title_legibility,
     )
 
+    title_canvas = canvas if canvas is not None else _STORY_CANVAS
+    # KRI-1611: an intro scene takes the one ink of its pinned order that reads on the take.
+    styled = intro_ink_pass(styled, generation_title_frames(), canvas=title_canvas)
     styled, legibility_receipt = title_legibility_pass(
         styled,
         generation_title_frames(),
-        canvas=canvas if canvas is not None else _STORY_CANVAS,
+        canvas=title_canvas,
     )
     register_title_legibility(legibility_receipt)
     return styled
@@ -15972,6 +16628,7 @@ def _phone_talking_title_rows(
     reserve_logo: bool = False,
     look_caption_avoid: Any = None,
     logo_below_band: bool = False,
+    spoken_language: str | None = None,
 ) -> tuple[list[dict], dict[str, Any] | None]:
     """The phone Talking edit's opening title row (KRI-467), placed off the
     speaker's face, plus its placement receipt; ``([], None)`` when the title
@@ -15998,6 +16655,26 @@ def _phone_talking_title_rows(
     from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
 
     timeline_s = sum(max(0.0, end - start) for start, end in keep_segments)
+    scene_title = _intro_scene_title_rows(
+        opening_title,
+        duration_s=duration_s,
+        timeline_s=timeline_s,
+        binding=binding,
+        clip_path=clip_path,
+        keep_segments=keep_segments,
+        landscape_fit=landscape_fit,
+        position_x=position_x,
+        protected=protected,
+        caption_avoid=caption_avoid,
+        canvas=canvas,
+        title_look_plan=title_look_plan,
+        reserve_logo=reserve_logo,
+        look_caption_avoid=look_caption_avoid,
+        logo_below_band=logo_below_band,
+        spoken_language=spoken_language,
+    )
+    if scene_title is not None:
+        return scene_title
     rows: list[dict] | None = None
     position: str | None = None
     if settings.title_look_enabled:
@@ -16034,7 +16711,7 @@ def _phone_talking_title_rows(
             return [], None
         rows = [row]
     display_width, display_height = display_dims(binding.original)
-    window = (float(rows[0]["start_s"]), float(rows[0]["end_s"]))
+    window = title_window(rows)
     common = {
         "clip_path": clip_path,
         "keep_segments": keep_segments,
@@ -16083,6 +16760,148 @@ def _phone_talking_title_rows(
     return placed_rows, receipt
 
 
+def _intro_scene_model_plan(
+    snapshot: Mapping[str, Any] | None,
+    title: str,
+    *,
+    job_id: str,
+    reserve_logo: bool,
+    spoken_language: str | None,
+) -> tuple[Mapping[str, Any] | None, dict[str, Any] | None]:
+    """KRI-1612: ``(plan the title is placed with, new model answer to pin)``. Asks the intro-scene
+    agent once, here, before the title is placed (placement can run twice per render). Not asked
+    when the model arm was not stamped, an answer is already pinned, or the scene would not apply
+    (a logo above the title, a pinned text rule). Never raises: the plan is returned unchanged."""
+    try:
+        from app.pipeline.intro_scene_pick import (  # noqa: PLC0415
+            has_text_ask,
+            language_of,
+            resolve_for_render,
+        )
+        from app.services.phone_text_styling import generation_title_frames  # noqa: PLC0415
+        from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+        policy = current_phone_text_policy() or {}
+        plan, pin = resolve_for_render(
+            snapshot,
+            title,
+            applies=settings.title_look_enabled and not reserve_logo and not has_text_ask(policy),
+            language=language_of(title, spoken_language),
+            footage_notes=str(policy.get("_footage_mood") or ""),
+            frames=generation_title_frames(),
+            job_id=job_id,
+        )
+        if pin is not None:
+            try:
+                record_pipeline_event("phone", "intro_scene_model", dict(pin))
+            except Exception:  # noqa: BLE001 - observability only
+                pass
+        return plan, pin
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_scene.model_plan_failed", error=str(exc)[:200])
+        return snapshot, None
+
+
+def _intro_scene_title_rows(
+    opening_title: str,
+    *,
+    duration_s: float | None,
+    timeline_s: float,
+    binding: Any,
+    clip_path: str | None,
+    keep_segments: list[tuple[float, float]],
+    landscape_fit: str,
+    position_x: float,
+    protected: Any,
+    caption_avoid: Any,
+    canvas: Any,
+    title_look_plan: Mapping[str, Any] | None,
+    reserve_logo: bool,
+    look_caption_avoid: Any,
+    logo_below_band: bool,
+    spoken_language: str | None,
+) -> tuple[list[dict], dict[str, Any] | None] | None:
+    """KRI-1611: the stamped intro scene (`intro_scene_pick`) as the opening title's rows, placed
+    with the real `place_title_look` and used only when that receipt is clean. ``None`` (today's
+    rows, byte-identical) when the job carries no stamp, she asked for a logo above the title,
+    a text rule is pinned, or no stamped candidate fits this footage. Read from the stamp, never
+    the flag; the same call serves the re-placement after the captions are cleared."""
+    from app.pipeline.intro_scene_pick import (  # noqa: PLC0415
+        ask_for_fit,
+        fit_intro_scene,
+        has_text_ask,
+        language_of,
+        pinned_intro_scene,
+    )
+
+    ask = pinned_intro_scene(title_look_plan)
+    if ask is None or reserve_logo or not settings.title_look_enabled:
+        return None
+    if has_text_ask(current_phone_text_policy() or {}):
+        return None
+    # KRI-1612: the seeded stamp as it is, or the model arm's one pinned scene (a decline, a
+    # failed or missing answer: today's rows).
+    ask, arm_info = ask_for_fit(ask)
+    if ask is None:
+        try:
+            from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+            record_pipeline_event("phone", "intro_scene", {"reason": "model_no_scene", **arm_info})
+        except Exception:  # noqa: BLE001 - observability only
+            pass
+        return None
+    try:
+        from app.pipeline.phone_recipe_shared import display_dims, fit_transform  # noqa: PLC0415
+        from app.pipeline.phone_subtitled_plan import _STORY_CANVAS  # noqa: PLC0415
+        from app.pipeline.phone_title_look import place_title_look  # noqa: PLC0415
+        from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+        canvas = canvas if canvas is not None else _STORY_CANVAS
+        display_width, display_height = display_dims(binding.original)
+        scale = fit_transform(display_width, display_height, canvas, landscape_fit).scale
+
+        def place(rows: list[dict], position: str | None) -> tuple[list[dict], dict[str, Any]]:
+            window = title_window(rows)
+            common = {
+                "clip_path": clip_path,
+                "keep_segments": keep_segments,
+                "display_width": display_width,
+                "display_height": display_height,
+                "canvas": canvas,
+                "scale": scale,
+                "position_x": position_x,
+                "avoid": caption_avoid(window) if caption_avoid else (),
+                **_protected_placement_kwargs(protected),
+            }
+            if not caption_avoid and look_caption_avoid:
+                common["avoid"] = look_caption_avoid(window)
+            return place_title_look(
+                rows, position=position, logo_below_band=logo_below_band, **common
+            )
+
+        rows, receipt, info = fit_intro_scene(
+            ask,
+            opening_title,
+            canvas=canvas,
+            timeline_duration_s=timeline_s,
+            duration_s=duration_s,
+            language=language_of(opening_title, spoken_language),
+            place=place,
+            sound=_intro_scene_sound_open(title_look_plan),
+        )
+        info = {**info, **arm_info}
+        try:
+            record_pipeline_event("phone", "intro_scene", info)
+        except Exception:  # noqa: BLE001 - observability only
+            pass
+        if rows is None or receipt is None:
+            return None
+        return rows, {**receipt, "intro_scene": info.get("chosen")}
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_scene.title_failed", error=str(exc)[:200])
+        return None
+
+
 def _phone_saved_title_rule() -> dict:
     """Her saved text rules for the title (the phone text policy's preferences, pinned at
     dispatch). Never the strategy's font/colour knobs: under the policy those can be a face
@@ -16107,16 +16926,47 @@ def _closing_speaker_frame_kwargs(
     before) without a frame, or with ``SPEAKER_FRAME_CAPTION_FACES_ENABLED`` off."""
     background = lanes.background if lanes is not None else None
     frame = background.speaker_frame if background is not None else None
-    if frame is None or not settings.speaker_frame_caption_faces_enabled:
+    layouts = _lane_layout_spans(background)
+    if (frame is None and not layouts) or not settings.speaker_frame_caption_faces_enabled:
         return {}
     return {
-        "speaker_frame": (frame.width_fraction, frame.x_fraction, frame.y_fraction),
+        "speaker_frame": (
+            (frame.width_fraction, frame.x_fraction, frame.y_fraction)
+            if frame is not None
+            else None
+        ),
         "full_screen_windows": tuple(
             (float(span.start_s), float(span.end_s)) for span in background.full_screen_windows
         ),
+        # KRI-1558: how she is drawn per section (only while the lane has layouts).
+        **({"layout_windows": layouts} if layouts else {}),
         "shown_rows": list(shown_rows),
         "cards": _phone_list_label_card_boxes(lanes, visuals, canvas),
     }
+
+
+def _lane_layout_spans(background: Any) -> tuple[tuple[float, float, str, Any], ...]:
+    """KRI-1558: a lane background's layout windows as text placement reads them
+    (`phone_subtitled_title.LayoutSpan`: start, end, layout, the ``small`` frame's
+    ``(width, x, y)``), on the lane's clock. Empty without a background or layouts."""
+    spans = getattr(background, "layout_windows", None) or ()
+    return tuple(
+        (
+            float(span.start_s),
+            float(span.end_s),
+            str(span.layout),
+            (
+                (
+                    span.speaker_frame.width_fraction,
+                    span.speaker_frame.x_fraction,
+                    span.speaker_frame.y_fraction,
+                )
+                if span.speaker_frame is not None
+                else None
+            ),
+        )
+        for span in spans
+    )
 
 
 def _captions_touch_ending(
@@ -16320,6 +17170,7 @@ def _phone_talking_closing_rows(
     full_screen_windows: tuple[tuple[float, float], ...] = (),
     shown_rows: Sequence[Mapping[str, Any]] = (),
     cards: Sequence[tuple[float, float, Any]] = (),
+    layout_windows: tuple[tuple[float, float, str, Any], ...] = (),
 ) -> tuple[list[dict], dict[str, Any] | None, list[dict]]:
     """The phone Talking edit's closing text row (KRI-514) plus its placement
     receipt and its drawings (item 14's arrow; ``[]`` for the tag); ``([], None, [])``
@@ -16332,7 +17183,9 @@ def _phone_talking_closing_rows(
     KRI-1482: ``speaker_frame`` / ``full_screen_windows`` (`_closing_speaker_frame_kwargs`)
     say where the matted speaker is drawn, so the ending keeps off her face and her cut-out
     in the corner, and off the ``shown_rows`` (other text) and ``cards`` (start, end, box) on
-    screen with it. Without a frame the placement is exactly what it was."""
+    screen with it. Without a frame the placement is exactly what it was. KRI-1558:
+    ``layout_windows`` (`_lane_layout_spans`) say how she is drawn per section, read the same
+    way (a corner section's frame, her full-frame face, or no face under a picture)."""
     from app.pipeline.phone_recipe_shared import display_dims, fit_transform  # noqa: PLC0415
     from app.pipeline.phone_subtitled_plan import _STORY_CANVAS  # noqa: PLC0415
 
@@ -16373,7 +17226,7 @@ def _phone_talking_closing_rows(
         )
         # KRI-1482: with her in a corner frame, what else is on screen during the ending.
         on_screen: list[Any] = []
-        if speaker_frame is not None:
+        if speaker_frame is not None or layout_windows:
             from app.pipeline.phone_subtitled_title import _measure_title_box  # noqa: PLC0415
 
             on_screen = [
@@ -16383,9 +17236,11 @@ def _phone_talking_closing_rows(
             ] + [box for a, b, box in cards if float(a) < end_s and float(b) > start_s]
         frame_kwargs: dict[str, Any] = (
             {"speaker_frame": speaker_frame, "full_screen_windows": full_screen_windows}
-            if speaker_frame is not None
+            if speaker_frame is not None or layout_windows
             else {}
         )
+        if layout_windows:
+            frame_kwargs["layout_windows"] = layout_windows
         if cta and not insert_in_ending and not keeps_off_object:
             from app.pipeline.phone_cta_ending import build_cta_ending  # noqa: PLC0415
             from app.pipeline.phone_cta_text import cta_ending_parts  # noqa: PLC0415
@@ -17076,9 +17931,11 @@ def _phone_spoken_text_placer(
     canvas: Any,
     speaker_frame: tuple[float, float, float] | None = None,
     full_screen_windows: tuple[tuple[float, float], ...] = (),
+    layout_windows: tuple[tuple[float, float, str, Any], ...] = (),
 ) -> Any:
     """``place(row, avoid)`` for a KRI-707 spoken-text row: off the speaker's face where it is
-    drawn (``speaker_frame`` / ``full_screen_windows`` once the lanes know them, KRI-1284) and
+    drawn (``speaker_frame`` / ``full_screen_windows`` / KRI-1558 ``layout_windows`` once the
+    lanes know them, KRI-1284) and
     clear of ``avoid``. ``binding`` / ``clip_path`` / ``keep_segments`` are the first speaker's,
     so a row past its span (a KRI-719 extra speaker) protects the fallback face."""
     from app.pipeline.phone_recipe_shared import display_dims, fit_transform  # noqa: PLC0415
@@ -17111,6 +17968,7 @@ def _phone_spoken_text_placer(
             picture_band=band if float(row["start_s"]) < speaker_span_s else None,
             **({"speaker_frame": speaker_frame} if speaker_frame is not None else {}),
             **({"full_screen_windows": full_screen_windows} if full_screen_windows else {}),
+            **({"layout_windows": layout_windows} if layout_windows else {}),
             **_protected_placement_kwargs(protected),
         )
 
@@ -17143,7 +18001,8 @@ def _phone_spoken_list_on_lanes(
 
     background = lanes.background if lanes is not None else None
     frame = background.speaker_frame if background is not None else None
-    if not rows or receipt is None or frame is None:
+    layouts = _lane_layout_spans(background)
+    if not rows or receipt is None or (frame is None and not layouts):
         return rows, receipt
     if not any((row.get("source_params") or {}).get("list_label_look") for row in rows):
         return rows, receipt
@@ -17156,10 +18015,15 @@ def _phone_spoken_list_on_lanes(
         position_x=position_x,
         protected=protected,
         canvas=canvas,
-        speaker_frame=(frame.width_fraction, frame.x_fraction, frame.y_fraction),
+        speaker_frame=(
+            (frame.width_fraction, frame.x_fraction, frame.y_fraction)
+            if frame is not None
+            else None
+        ),
         full_screen_windows=tuple(
             (float(span.start_s), float(span.end_s)) for span in background.full_screen_windows
         ),
+        layout_windows=layouts,
     )
     rows, receipt = share_list_spot(
         rows,
@@ -17279,6 +18143,7 @@ def _phone_talking_list_label_rows(
     phrases: Any = None,
     full_screen_windows: tuple[tuple[float, float], ...] = (),
     backdrop_spans: tuple[tuple[float, float], ...] = (),
+    layout_windows: tuple[tuple[float, float, str, Any], ...] = (),
 ) -> tuple[list[dict], dict[str, Any] | None]:
     """Item 19: one text row per numbered list label that has its moment, plus the receipt.
 
@@ -17291,8 +18156,9 @@ def _phone_talking_list_label_rows(
     of the cards on screen. ``speaker_frame`` maps the sampled face to where the matted speaker
     is drawn, so a label stays off the corner face. ``full_screen_windows`` (Qendresa item 16, the
     cut timeline like the rows) are where she is drawn full-frame instead: a label's time inside
-    one keeps off her full-frame face. The receipt keeps every ask that is a list item; ``None``
-    when none is."""
+    one keeps off her full-frame face. KRI-1558: ``layout_windows`` (`_lane_layout_spans`, same
+    clock) say how she is drawn per section. The receipt keeps every ask that is a list item;
+    ``None`` when none is."""
     from app.pipeline.phone_list_labels import list_label_rows  # noqa: PLC0415
     from app.pipeline.phone_recipe_shared import display_dims, fit_transform  # noqa: PLC0415
     from app.pipeline.phone_spoken_text import _text_boxes, caption_boxes  # noqa: PLC0415
@@ -17330,6 +18196,7 @@ def _phone_talking_list_label_rows(
             avoid=avoid,
             speaker_frame=speaker_frame,
             **({"full_screen_windows": full_screen_windows} if full_screen_windows else {}),
+            **({"layout_windows": layout_windows} if layout_windows else {}),
             **_protected_placement_kwargs(protected),
         )
 
@@ -17390,6 +18257,22 @@ def _list_label_backdrop_spans(lanes: Any, timeline_s: float) -> tuple[tuple[flo
     lane, without a speaker frame (a picture behind her full-size cut-out keeps today's label),
     or with a plain colour fill and no windows."""
     background = lanes.background if lanes is not None else None
+    layouts = getattr(background, "layout_windows", None) or ()
+    if layouts:
+        # KRI-1558: where a section shows her small over a picture, or the picture alone.
+        spans = [
+            (float(w.start_s), float(w.end_s)) for w in layouts if w.layout in ("small", "picture")
+        ]
+        for cut in sorted(
+            (float(w.start_s), float(w.end_s)) for w in background.full_screen_windows
+        ):
+            spans = [
+                part
+                for start, end in spans
+                for part in ((start, min(end, cut[0])), (max(start, cut[1]), end))
+                if part[1] - part[0] > 1e-6
+            ]
+        return tuple(spans)
     if background is None or background.speaker_frame is None:
         return ()
     if background.kind in ("image", "video"):
@@ -19427,8 +20310,10 @@ def _run_phone_narrated_job(
                                 )
                                 if repeated
                                 else say(
-                                    en="I couldn't safely place {words} on the recorded words. "
-                                    "Check the phrase or choose a different moment.",
+                                    en=(
+                                        "I couldn't place {words} on the words you say. Check "
+                                        "the phrase or choose a different moment."
+                                    ),
                                     tr="{words} yazısını kayıttaki sözlere yerleştiremedim. "
                                     "Sözü kontrol et ya da başka bir an seç.",
                                     words=words,
@@ -19546,6 +20431,15 @@ def _run_phone_narrated_job(
                             )
                         }
                     )
+            # KRI-1660: the intro look she picked in the chat, drawn in the plain title's place.
+            intro_look, intro_look_receipt = _creator_look_hook(
+                job_id,
+                snapshot,
+                route="narrated",
+                timeline_s=float(voiceover_duration_s),
+                language=spoken_lang,
+                shown_rows=spoken_rows,
+            )
             while True:
                 try:
                     recipe = compile_phone_narrated_plan(
@@ -19560,6 +20454,7 @@ def _run_phone_narrated_job(
                         duck_footage_bed="audioDucking" in settings.phone_render_verified_features,
                         opening_title=opening_title,
                         opening_title_end_s=opening_title_end_s,
+                        intro_look=intro_look,
                         lanes=lanes,
                         visuals=visuals,
                         source_audio_media_ids=source_audio_ids,
@@ -19701,6 +20596,16 @@ def _run_phone_narrated_job(
     request = make_device_request(
         job_id=uuid.UUID(job_id), variant_id=variant_id, revision=1, recipe=recipe
     )
+    # KRI-455: the editor preview draws text from the variant, not the pinned recipe, so keep
+    # the title element the recipe was compiled from. Built before the job's row lock: her
+    # intro look (KRI-1660) may fit and trace it here.
+    title_elements = narrated_title_text_elements(
+        recipe,
+        opening_title,
+        end_s=opening_title_end_s,
+        entrance=title_entrance,
+        intro_look=intro_look,
+    )
 
     with _sync_session() as db:
         entry = _lock_owned_entry_job(db, job_id)
@@ -19753,13 +20658,12 @@ def _run_phone_narrated_job(
         }
         if caption_translation_receipt is not None:
             new_entry["caption_translation"] = caption_translation_receipt  # KRI-1501
-        # KRI-455: the editor preview draws text from the variant, not the
-        # pinned recipe, so keep the title element the recipe was compiled from.
-        title_elements = narrated_title_text_elements(
-            recipe, opening_title, end_s=opening_title_end_s, entrance=title_entrance
-        )
         if title_elements or spoken_rows:
             new_entry["narrated_title_text_elements"] = title_elements + spoken_rows
+        if intro_look_receipt:
+            from app.pipeline.intro_scene_pick import INTRO_LOOK_FIT_FIELD  # noqa: PLC0415
+
+            new_entry[INTRO_LOOK_FIT_FIELD] = dict(intro_look_receipt)
         if spoken_receipt is not None:
             new_entry["spoken_text_placement"] = spoken_receipt
         if source_audio_ids is not None:
@@ -19865,6 +20769,176 @@ def _run_phone_narrated_job(
         recipe,
         lambda: _narrated_block_facts(recipe, opening_title, opening_title_end_s, cues),
     )
+
+
+def _text_boxes(
+    rows: Sequence[Mapping[str, Any]], start_s: float, end_s: float, *, canvas: Canvas = PORTRAIT
+) -> list[Any]:
+    """The boxes (`NormalizedBox`) of ``rows`` on screen during ``[start_s, end_s)``: styled
+    rows are measured, a registered box (``{"box": (l, t, r, b), ...}``) is read as it is."""
+    from app.pipeline.phone_text_style import animation_box, measure_box  # noqa: PLC0415
+    from app.pipeline.render_geometry import NormalizedBox  # noqa: PLC0415
+
+    boxes = []
+    for row in rows:
+        if row.get("removed") or not (
+            float(row.get("start_s") or 0.0) < end_s and start_s < float(row.get("end_s") or 0.0)
+        ):
+            continue
+        box = row["box"] if "box" in row else animation_box(row, measure_box(row, canvas), canvas)
+        boxes.append(NormalizedBox(*(float(edge) for edge in box)))
+    return boxes
+
+
+def _sampled_faces(faces: Sequence[Any]) -> list[Any]:
+    """This generation's sampled faces (canvas space) as the regions a title placement avoids."""
+    from app.pipeline.render_geometry import NormalizedBox, ProtectedRegion  # noqa: PLC0415
+
+    regions = []
+    for face in faces:
+        box, start, end = (
+            (face["box"], face.get("start_s", 0.0), face.get("end_s", 1e6))
+            if isinstance(face, Mapping)
+            else (face, 0.0, 1e6)
+        )
+        regions.append(
+            ProtectedRegion(float(start), float(end), NormalizedBox(*map(float, box)), kind="face")
+        )
+    return regions
+
+
+def _guided_creator_look(
+    job_id: str, snapshot: Mapping[str, Any], raw_plan: dict
+) -> tuple[dict, dict[str, Any]]:
+    """KRI-1660: ``raw_plan`` with the intro look she picked in the chat in place of its one
+    plain ``guided-title`` row, and the fit receipt. Unchanged without a creator stamp, on a
+    plan that draws no plain title (her words as a pin or a label, a
+    stack she already has)."""
+    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
+
+    try:
+        rows = list(raw_plan.get("text_elements") or [])
+        family = [
+            i for i, row in enumerate(rows) if title_family_of(row.get("id")) == "guided-title"
+        ]
+        if len(family) != 1:
+            return raw_plan, {}
+        [index] = family
+        lanes = ("text_elements", "context_label_text_elements", "narration_label_text_elements")
+        others = [
+            row for lane in lanes for row in raw_plan.get(lane) or [] if row is not rows[index]
+        ]
+        hook, receipt = _creator_look_hook(
+            job_id,
+            snapshot,
+            route="montage",
+            canvas=canvas_for_orientation(raw_plan.get("output_orientation")),
+            timeline_s=float(raw_plan["resolved_duration_s"]),
+            language=None,
+            shown_rows=others,
+            faces=(current_phone_text_policy() or {}).get("_guided_face_boxes") or [],
+        )
+        look = hook(copy.deepcopy(rows[index])) if hook is not None else None
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_look.guided_failed", job_id=job_id, error=str(exc)[:200])
+        return raw_plan, {}
+    if not look:
+        return raw_plan, receipt
+    return {**raw_plan, "text_elements": [*rows[:index], *look, *rows[index + 1 :]]}, receipt
+
+
+def _creator_look_hook(
+    job_id: str,
+    snapshot: Mapping[str, Any],
+    *,
+    route: str,
+    timeline_s: float,
+    language: str | None,
+    canvas: Canvas = PORTRAIT,
+    shown_rows: Sequence[Mapping[str, Any]] = (),
+    faces: Sequence[Any] | None = None,
+) -> tuple[Any, dict[str, Any]]:
+    """KRI-1660: for a route that builds its title inside its compiler, ``(hook, receipt)``:
+    ``hook(title_row)`` answers the rows of the look she picked in the chat for that styled
+    plain title (`draw_creator_look`), clear of the sampled faces, the captions and
+    ``shown_rows``; ``None`` keeps the plain title. ``faces`` are the sampled faces where the
+    phone draws them (default: this generation's). The compiler and the variant row ask for the
+    same title, so each answer is kept. ``receipt`` fills in once the look was fitted. Without a
+    creator stamp the hook is ``None`` and the route is untouched."""
+    from app.pipeline.intro_scene_pick import draw_creator_look, pinned_intro_scene  # noqa: PLC0415
+
+    ask = pinned_intro_scene(snapshot)
+    receipt: dict[str, Any] = {}
+    if ask is None or ask.get("source") != "creator":
+        return None, receipt
+    try:
+        with _sync_session() as db:
+            owner = getattr(db.get(Job, uuid.UUID(job_id)), "user_id", None)
+    except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+        log.warning("intro_look.owner_failed", job_id=job_id, error=str(exc)[:200])
+        return None, receipt
+    # Per plain row: the look's rows and the legibility receipt they were drawn with.
+    answers: dict[str, tuple[list[dict] | None, Any]] = {}
+
+    def hook(row: dict) -> list[dict] | None:
+        try:
+            return answer(row)
+        except Exception as exc:  # noqa: BLE001 - a styled intro never blocks a render
+            log.warning("intro_look.hook_failed", job_id=job_id, error=str(exc)[:200])
+            return None
+
+    def answer(row: dict) -> list[dict] | None:
+        from app.services.phone_text_styling import register_title_legibility  # noqa: PLC0415
+
+        key = json.dumps(row, sort_keys=True, default=str)
+        if key in answers:
+            # Building the plain row again re-registered ITS receipt; the look is what is drawn.
+            rows, legible = answers[key]
+            register_title_legibility(legible)
+            return rows
+        from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
+        from app.kria.recipes import Canvas as RecipeCanvas  # noqa: PLC0415
+        from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
+        from app.pipeline.phone_narrated_plan import _compile_title_layers  # noqa: PLC0415
+        from app.services.phone_text_styling import (  # noqa: PLC0415
+            generation_face_boxes,
+            generation_title_frames,
+        )
+
+        policy = current_phone_text_policy() or {}
+        start, end = float(row["start_s"]), float(row["end_s"])
+        rows, fitted = draw_creator_look(
+            snapshot,
+            [row],
+            route=route,
+            user_id=owner,
+            canvas=canvas,
+            timeline_duration_s=timeline_s,
+            language=language,
+            faces=_sampled_faces(generation_face_boxes() if faces is None else faces),
+            avoid=_text_boxes(
+                [*shown_rows, *(policy.get("_caption_boxes") or [])], start, end, canvas=canvas
+            ),
+            frames=generation_title_frames(),
+            policy=policy,
+        )
+        if rows:
+            try:
+                _compile_title_layers(
+                    [TextElement.model_validate(line) for line in rows],
+                    canvas=RecipeCanvas(width=canvas.width, height=canvas.height),
+                    timeline_duration_s=timeline_s,
+                )
+            except UnsupportedPhonePlan:
+                rows, fitted = None, {"intro_scene": None, "reason": "compile_refused"}
+        if fitted is not None:
+            receipt.clear()
+            receipt.update(fitted)
+        legible = (current_phone_text_policy() or {}).get("_title_legibility_receipt")
+        answers[key] = (rows, legible if rows else None)
+        return rows
+
+    return hook, receipt
 
 
 def _narrated_block_facts(
@@ -38637,14 +39711,11 @@ def _render_subtitled_variant(
 
         with _stage_timer("asset_probe"):
             probe = probe_video(clip_path)
-        # The Talking clip limit (`source_length_policy`) is also sized to the CAPTION-TASK
-        # budget, not just whisper's 25MB (~13 min): every Apply/re-transcribe re-encodes the
-        # full clip at preset=fast inside a soft_time_limit=600 task (~realtime on the 4-vCPU
-        # worker). A longer clip renders once, then every caption edit times out forever. Fail
-        # fast with an actionable reason.
-        if exceeds(float(probe.duration_s), "talking_clip"):
+        # Cloud caption edits re-encode inside a fixed task budget; native exports do not.
+        if exceeds(float(probe.duration_s), "cloud_talking_clip"):
             raise ValueError(
-                f"subtitled clips are capped at {limit_phrase(max_duration_s('talking_clip'))} "
+                f"subtitled clips are capped at "
+                f"{limit_phrase(max_duration_s('cloud_talking_clip'))} "
                 "— trim the clip and re-upload"
             )
         if active_snapshot is not None:

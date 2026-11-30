@@ -80,6 +80,7 @@ from app.kria.portable_speaker_background import (
     SpeakerBackgroundWindow,
     SpeakerFrame,
     SpeakerFullScreenWindow,
+    SpeakerLayoutWindow,
 )
 from app.kria.portable_text import TextInk
 from app.kria.portable_visual import AudioMuteWindow, VisualCanvasFill, VisualMediaPlacement
@@ -479,7 +480,7 @@ def compile_phone_subtitled_plan(
       - zero or more than one binding.
       - a non-video source (no probed width/height).
       - a clip over the Talking clip limit (`source_length_policy`,
-        ``talking_clip``), the same row the cloud render reads.
+        ``talking_clip``).
       - any `lanes` content that cannot compile -- raised as
         `app.pipeline.phone_subtitled_lanes.SubtitledLaneError`, a
         `UnsupportedPhonePlan` subclass naming the failing lane so a caller
@@ -1077,9 +1078,9 @@ def _validated_inserts(
     """``inserts`` in take order, or `UnsupportedPhonePlan` naming what cannot be played.
 
     Only what the engine cannot play is refused: too many, a clip that plays twice or is not a
-    video or is over five minutes, a point outside the take. A point at the very start or end of
-    the take, next to another insert or at the same instant as one is played as asked (clips
-    at one instant play one after the other, in the order given). A point within
+    video or exceeds the Talking source limit, a point outside the take. A point at the very
+    start or end of the take, next to another insert or at the same instant as one is played
+    as asked (clips at one instant play one after the other, in the order given). A point within
     `_MIN_SPEAKER_PIECE_S` of a cut seam in the take moves onto the seam: the other way it would
     leave a speaker clip of a few milliseconds beside the insert."""
     if not inserts:
@@ -1286,6 +1287,29 @@ def _compile_background(
         if end - start < MIN_BACKGROUND_WINDOW_S - 1e-9:
             continue
         full_screen.append(SpeakerFullScreenWindow(start=start, end=end))
+    # KRI-1558: the layout spans pin nothing either; clipped to the edit the same way.
+    layouts: list[SpeakerLayoutWindow] = []
+    for span in background.layout_windows:
+        start = span.start_s
+        end = span.end_s
+        if timeline_duration_s is not None:
+            if start >= timeline_duration_s - 1e-6:
+                continue
+            end = min(end, timeline_duration_s)
+        if end - start < MIN_BACKGROUND_WINDOW_S - 1e-9:
+            continue
+        layouts.append(
+            SpeakerLayoutWindow(
+                start=start,
+                end=end,
+                layout=span.layout,
+                frame=(
+                    SpeakerFrame(**span.speaker_frame.model_dump())
+                    if span.speaker_frame is not None
+                    else None
+                ),
+            )
+        )
     frame = background.speaker_frame
     fill: dict[str, Any] = (
         {"media_kind": "color", "color": background.color}
@@ -1297,6 +1321,7 @@ def _compile_background(
         source_start=background.source_start_s if background.kind == "video" else 0.0,
         windows=windows or None,
         full_screen_windows=full_screen or None,
+        layout_windows=layouts or None,
         focus=fill_focus,
         speaker_frame=(
             SpeakerFrame(

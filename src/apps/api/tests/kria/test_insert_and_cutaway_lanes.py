@@ -108,11 +108,16 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # Re-pinned for KRI-1561 PR 5b (the general sound-effect section also names what each clip shows,
 # taught for a montage with no voiceover); replacing that one section with its previous text
 # reproduces the values before it, for all four prompts.
+# Re-pinned for KRI-1523 (these several-clip Talking manifests are taught the typed
+# `selected_media_ids` select fact, `CHOSEN_VIDEOS_BRIEF_SENTENCE`); masking that one sentence
+# reproduces the values before it: 5df476e6 / 6e96cdb6 / 3ffcb200 / f40fa3c9.
+# KRI-1651: removing the new six-line per-photo/overlay duration paragraph restores all four
+# previous digests; the insert/cutaway lane gates are unchanged.
 MAIN_PROMPT_SHA = {
-    "neither": "5df476e68bfa87c214bb88fbc8ea5f1ca06f666be72803f9d5ce08f2a1e0e2f7",
-    (True, True): "6e96cdb69cae787deeac795d7a40281f93417419c4a4dc69c09b5bcac5c82cbe",
-    (True, False): "3ffcb2009f72cce3e3df09b8d2956b3bc57bd0ea04a840f16011b4f4801192d9",
-    (False, True): "f40fa3c94192871eadc445224a98622a703921387aff00ef10288ee41459aba4",
+    "neither": "cd507b79d0ab681d35cbb6ccc273ee47bd1c8dea95a52e55e9361f4eff3784a5",
+    (True, True): "79401a5b7ae232334b1491e05669f2189bf69db83580865fafcd6355cb3200fc",
+    (True, False): "542737f38d7e9391b758b4e0f6e4a0570bc081be7c6805d1222755987070bc42",
+    (False, True): "753af38f184c5638fd1784898b3a95c39f34d3e298432a5301944f898dbeddd9",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

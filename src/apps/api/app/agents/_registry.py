@@ -52,9 +52,15 @@ _REGISTRATIONS: tuple[tuple[str, str, str], ...] = (
         "OverlayFormatMatcherAgent",
     ),
     ("nova.compose.intro_writer", "app.agents.intro_writer", "IntroTextWriterAgent"),
+    # KRI-1612: composes a Talking edit's intro scene from server-issued option ids, or declines
+    # (behind INTRO_SCENE_MODEL_ENABLED; failure-isolated: today's title rows).
+    ("nova.compose.intro_scene", "app.agents.intro_scene_designer", "IntroSceneDesignerAgent"),
     # KRI-1171: frame review of a finished generation against the creator's request. Sent
     # through the bounded image transport, never the dispatcher; see app/agents/intent_review.py.
     ("nova.kria.intent_review", "app.agents.intent_review", "IntentReviewAgent"),
+    # KRI-1593: ranks the clips nobody placed into a story order; `services/story_order.py`
+    # decides what may move and whether the ranking is used.
+    ("nova.kria.story_sequencer", "app.agents.story_sequencer", "StorySequencerAgent"),
     (
         "nova.compose.visual_treatment_planner",
         "app.agents.visual_treatment_planner",
@@ -159,6 +165,8 @@ _REGISTRATIONS: tuple[tuple[str, str, str], ...] = (
         "app.agents.speech_excerpt_planner",
         "SpeechExcerptPlannerAgent",
     ),
+    # KRI-1555: which passages of one spoken take a video keeps (not wired to a render yet).
+    ("nova.plan.passage_selector", "app.agents.passage_selector", "PassageSelectorAgent"),
     # KRI-189: best-guess landmark for a clip from frames + place (provenance: inferred).
     ("nova.video.landmark_guess", "app.agents.landmark_guess", "LandmarkGuessAgent"),
     # KRI-756 + AI suggestion blocks: pick which improvement cards to offer; the server builds

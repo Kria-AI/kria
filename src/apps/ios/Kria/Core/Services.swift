@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -333,6 +333,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func editorCommit(itemID: String, variantID: String, request: EditorCommitRequest) async throws -> EditorCommitResponse
     /// KRI-1501: translates the given caption cues for the translated-line track. Persists nothing.
     func captionTranslation(itemID: String, variantID: String, request: CaptionTranslationRequest) async throws -> CaptionTranslationResponse
+    /// KRI-1633: the fitted intro looks for a video's title. Persists nothing; the picked rows ride the ordinary Save.
+    func introStyles(itemID: String, variantID: String, request: IntroStylesRequest) async throws -> IntroStylesResponse
     func undoDraft(threadID: UUID, expectedRevision: Int) async throws -> DraftSnapshot
     /// Live plan & review (contract v2): `GET creation-threads/{id}/plan`.
     func planSnapshot(threadID: UUID) async throws -> PlanSnapshot
@@ -426,6 +428,10 @@ struct DictationTranscriptResponse: Decodable, Equatable, Sendable {
 
 extension KriaAPIClient {
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan { throw APIError.unsupported }
+    func openOverlaySet(threadID: UUID, setID: String) async throws -> OverlaySet { throw APIError.unsupported }
+    func composeOverlaySet(threadID: UUID, setID: String, mode: OverlaySet.Mode, prompts: [String]) async throws -> OverlaySet { throw APIError.unsupported }
+    func planOverlaySet(threadID: UUID, setID: String, body: OverlayPlanRequest) async throws { throw APIError.unsupported }
+    func generateOverlay(threadID: UUID, setID: String, overlayID: String) async throws -> OverlaySet { throw APIError.unsupported }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation { throw APIError.unsupported }
 
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript { throw APIError.unsupported }
@@ -539,7 +545,7 @@ extension KriaAPIClient {
 
     func submitTurn(threadID: UUID, request: SubmitTurnRequest) async throws -> TurnAccepted {
         // A conformer that only knows the field-by-field overloads would drop the order and report success.
-        guard request.clipOrderOps == nil else { throw APIError.unsupported }
+        guard request.clipOrderOps == nil, request.researchSelection == nil else { throw APIError.unsupported }
         return try await submitTurn(threadID: threadID, message: request.message, expectedRevision: request.expectedThreadRevision, clientEventID: request.clientEventID, editorState: request.editorState, clipSelection: request.clipSelection, songOrder: request.songOrder, choiceSelection: request.choiceSelection, songRange: request.songRange, suggestion: request.suggestion, protectedRegion: request.protectedRegion, momentOrder: request.momentOrder)
     }
     func submitTurn(threadID: UUID, message: String, expectedRevision: Int, clientEventID: String) async throws -> TurnAccepted {
@@ -618,6 +624,11 @@ extension KriaAPIClient {
     }
 
     func captionTranslation(itemID: String, variantID: String, request: CaptionTranslationRequest) async throws -> CaptionTranslationResponse {
+        _ = itemID; _ = variantID; _ = request
+        throw APIError.unsupported
+    }
+
+    func introStyles(itemID: String, variantID: String, request: IntroStylesRequest) async throws -> IntroStylesResponse {
         _ = itemID; _ = variantID; _ = request
         throw APIError.unsupported
     }
@@ -1129,6 +1140,8 @@ struct EditorCommitRequest: Codable, Sendable {
     var landscapeFit: String?
     var soundEffects: [JSONValue]?
     var mediaOverlays: [JSONValue]?
+    /// Device-guided uploaded-photo cards. Nil leaves the card lane untouched.
+    var phoneTimedCards: [JSONValue]?
     var visualBlocks: [JSONValue]?
     var motionScenes: [JSONValue]?
     var motionRuntimeHash: String?
@@ -1148,14 +1161,14 @@ struct EditorCommitRequest: Codable, Sendable {
     var deletions: [EditorDeletion]?
     var baseGeneration: String
 
-    init(timelineSlots: [JSONValue]? = nil, splitScreenSections: [JSONValue]? = nil, textElements: [JSONValue]? = nil, captionCues: [JSONValue]? = nil, captionMeta: [String: JSONValue]? = nil, mix: [String: JSONValue]? = nil, musicTrackID: String? = nil, removeMusic: Bool = false, musicWindow: EditorCommitMusicWindow? = nil, backgroundMusic: EditorCommitBackgroundMusic? = nil, userSong: EditorCommitUserSong? = nil, lyrics: EditorCommitLyrics? = nil, orientation: String? = nil, landscapeFit: String? = nil, soundEffects: [JSONValue]? = nil, mediaOverlays: [JSONValue]? = nil, visualBlocks: [JSONValue]? = nil, motionScenes: [JSONValue]? = nil, motionRuntimeHash: String? = nil, cameraEffects: [JSONValue]? = nil, drawings: [JSONValue]? = nil, carouselMoment: EditorCarouselMomentPatch = .omitted, speakerBackground: EditorSpeakerBackgroundPatch = .omitted, title: String? = nil, acceptedSuggestionIDs: [String]? = nil, copilotReceiptIDs: [UUID] = [], guidedRevision: [String: JSONValue]? = nil, guidedRevisionNumber: Int? = nil, retryGuidedRevision: Bool = false, editorStateVersion: Int? = nil, deletions: [EditorDeletion]? = nil, baseGeneration: String) {
-        self.splitScreenSections = splitScreenSections; self.timelineSlots = timelineSlots; self.textElements = textElements; self.captionCues = captionCues; self.captionMeta = captionMeta; self.mix = mix; self.musicTrackID = musicTrackID; self.removeMusic = removeMusic; self.musicWindow = musicWindow; self.backgroundMusic = backgroundMusic; self.userSong = userSong; self.lyrics = lyrics; self.orientation = orientation; self.landscapeFit = landscapeFit; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.motionRuntimeHash = motionRuntimeHash; self.cameraEffects = cameraEffects; self.drawings = drawings; self.carouselMoment = carouselMoment; self.speakerBackground = speakerBackground; self.title = title; self.acceptedSuggestionIDs = acceptedSuggestionIDs; self.copilotReceiptIDs = copilotReceiptIDs; self.guidedRevision = guidedRevision; self.guidedRevisionNumber = guidedRevisionNumber; self.retryGuidedRevision = retryGuidedRevision; self.editorStateVersion = editorStateVersion; self.deletions = deletions; self.baseGeneration = baseGeneration
+    init(timelineSlots: [JSONValue]? = nil, splitScreenSections: [JSONValue]? = nil, textElements: [JSONValue]? = nil, captionCues: [JSONValue]? = nil, captionMeta: [String: JSONValue]? = nil, mix: [String: JSONValue]? = nil, musicTrackID: String? = nil, removeMusic: Bool = false, musicWindow: EditorCommitMusicWindow? = nil, backgroundMusic: EditorCommitBackgroundMusic? = nil, userSong: EditorCommitUserSong? = nil, lyrics: EditorCommitLyrics? = nil, orientation: String? = nil, landscapeFit: String? = nil, soundEffects: [JSONValue]? = nil, mediaOverlays: [JSONValue]? = nil, phoneTimedCards: [JSONValue]? = nil, visualBlocks: [JSONValue]? = nil, motionScenes: [JSONValue]? = nil, motionRuntimeHash: String? = nil, cameraEffects: [JSONValue]? = nil, drawings: [JSONValue]? = nil, carouselMoment: EditorCarouselMomentPatch = .omitted, speakerBackground: EditorSpeakerBackgroundPatch = .omitted, title: String? = nil, acceptedSuggestionIDs: [String]? = nil, copilotReceiptIDs: [UUID] = [], guidedRevision: [String: JSONValue]? = nil, guidedRevisionNumber: Int? = nil, retryGuidedRevision: Bool = false, editorStateVersion: Int? = nil, deletions: [EditorDeletion]? = nil, baseGeneration: String) {
+        self.splitScreenSections = splitScreenSections; self.timelineSlots = timelineSlots; self.textElements = textElements; self.captionCues = captionCues; self.captionMeta = captionMeta; self.mix = mix; self.musicTrackID = musicTrackID; self.removeMusic = removeMusic; self.musicWindow = musicWindow; self.backgroundMusic = backgroundMusic; self.userSong = userSong; self.lyrics = lyrics; self.orientation = orientation; self.landscapeFit = landscapeFit; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.phoneTimedCards = phoneTimedCards; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.motionRuntimeHash = motionRuntimeHash; self.cameraEffects = cameraEffects; self.drawings = drawings; self.carouselMoment = carouselMoment; self.speakerBackground = speakerBackground; self.title = title; self.acceptedSuggestionIDs = acceptedSuggestionIDs; self.copilotReceiptIDs = copilotReceiptIDs; self.guidedRevision = guidedRevision; self.guidedRevisionNumber = guidedRevisionNumber; self.retryGuidedRevision = retryGuidedRevision; self.editorStateVersion = editorStateVersion; self.deletions = deletions; self.baseGeneration = baseGeneration
     }
 
-    private enum CodingKeys: String, CodingKey { case splitScreenSections = "split_screen_sections"; case timelineSlots = "timeline_slots"; case textElements = "text_elements"; case captionCues = "caption_cues"; case captionMeta = "caption_meta"; case mix; case musicTrackID = "music_track_id"; case removeMusic = "remove_music"; case musicWindow = "music_window"; case backgroundMusic = "background_music"; case userSong = "user_song"; case lyrics; case orientation; case landscapeFit = "landscape_fit"; case soundEffects = "sound_effects"; case mediaOverlays = "media_overlays"; case visualBlocks = "visual_blocks"; case motionScenes = "motion_scenes"; case motionRuntimeHash = "motion_runtime_hash"; case cameraEffects = "camera_effects"; case drawings; case carouselMoment = "carousel_moment"; case speakerBackground = "speaker_background"; case title; case acceptedSuggestionIDs = "accepted_suggestion_ids"; case copilotReceiptIDs = "copilot_receipt_ids"; case guidedRevision = "guided_revision"; case guidedRevisionNumber = "guided_revision_number"; case retryGuidedRevision = "retry_guided_revision"; case editorStateVersion = "editor_state_version"; case deletions; case baseGeneration = "base_generation" }
+    private enum CodingKeys: String, CodingKey { case splitScreenSections = "split_screen_sections"; case timelineSlots = "timeline_slots"; case textElements = "text_elements"; case captionCues = "caption_cues"; case captionMeta = "caption_meta"; case mix; case musicTrackID = "music_track_id"; case removeMusic = "remove_music"; case musicWindow = "music_window"; case backgroundMusic = "background_music"; case userSong = "user_song"; case lyrics; case orientation; case landscapeFit = "landscape_fit"; case soundEffects = "sound_effects"; case mediaOverlays = "media_overlays"; case phoneTimedCards = "phone_timed_cards"; case visualBlocks = "visual_blocks"; case motionScenes = "motion_scenes"; case motionRuntimeHash = "motion_runtime_hash"; case cameraEffects = "camera_effects"; case drawings; case carouselMoment = "carousel_moment"; case speakerBackground = "speaker_background"; case title; case acceptedSuggestionIDs = "accepted_suggestion_ids"; case copilotReceiptIDs = "copilot_receipt_ids"; case guidedRevision = "guided_revision"; case guidedRevisionNumber = "guided_revision_number"; case retryGuidedRevision = "retry_guided_revision"; case editorStateVersion = "editor_state_version"; case deletions; case baseGeneration = "base_generation" }
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encodeIfPresent(splitScreenSections, forKey: .splitScreenSections); try c.encodeIfPresent(timelineSlots, forKey: .timelineSlots); try c.encodeIfPresent(textElements, forKey: .textElements); try c.encodeIfPresent(captionCues, forKey: .captionCues); try c.encodeIfPresent(captionMeta, forKey: .captionMeta); try c.encodeIfPresent(mix, forKey: .mix); try c.encodeIfPresent(musicTrackID, forKey: .musicTrackID); try c.encode(removeMusic, forKey: .removeMusic); try c.encodeIfPresent(musicWindow, forKey: .musicWindow); try c.encodeIfPresent(backgroundMusic, forKey: .backgroundMusic); try c.encodeIfPresent(userSong, forKey: .userSong); try c.encodeIfPresent(lyrics, forKey: .lyrics); try c.encodeIfPresent(orientation, forKey: .orientation); try c.encodeIfPresent(landscapeFit, forKey: .landscapeFit); try c.encodeIfPresent(soundEffects, forKey: .soundEffects); try c.encodeIfPresent(mediaOverlays, forKey: .mediaOverlays); try c.encodeIfPresent(visualBlocks, forKey: .visualBlocks); try c.encodeIfPresent(motionScenes, forKey: .motionScenes); try c.encodeIfPresent(motionRuntimeHash, forKey: .motionRuntimeHash); try c.encodeIfPresent(cameraEffects, forKey: .cameraEffects); try c.encodeIfPresent(drawings, forKey: .drawings)
+        try c.encodeIfPresent(splitScreenSections, forKey: .splitScreenSections); try c.encodeIfPresent(timelineSlots, forKey: .timelineSlots); try c.encodeIfPresent(textElements, forKey: .textElements); try c.encodeIfPresent(captionCues, forKey: .captionCues); try c.encodeIfPresent(captionMeta, forKey: .captionMeta); try c.encodeIfPresent(mix, forKey: .mix); try c.encodeIfPresent(musicTrackID, forKey: .musicTrackID); try c.encode(removeMusic, forKey: .removeMusic); try c.encodeIfPresent(musicWindow, forKey: .musicWindow); try c.encodeIfPresent(backgroundMusic, forKey: .backgroundMusic); try c.encodeIfPresent(userSong, forKey: .userSong); try c.encodeIfPresent(lyrics, forKey: .lyrics); try c.encodeIfPresent(orientation, forKey: .orientation); try c.encodeIfPresent(landscapeFit, forKey: .landscapeFit); try c.encodeIfPresent(soundEffects, forKey: .soundEffects); try c.encodeIfPresent(mediaOverlays, forKey: .mediaOverlays); try c.encodeIfPresent(phoneTimedCards, forKey: .phoneTimedCards); try c.encodeIfPresent(visualBlocks, forKey: .visualBlocks); try c.encodeIfPresent(motionScenes, forKey: .motionScenes); try c.encodeIfPresent(motionRuntimeHash, forKey: .motionRuntimeHash); try c.encodeIfPresent(cameraEffects, forKey: .cameraEffects); try c.encodeIfPresent(drawings, forKey: .drawings)
         switch carouselMoment { case .omitted: break; case .remove: try c.encodeNil(forKey: .carouselMoment); case let .replace(value): try c.encode(value, forKey: .carouselMoment) }
         switch speakerBackground { case .omitted: break; case .remove: try c.encodeNil(forKey: .speakerBackground); case let .replace(value): try c.encode(value, forKey: .speakerBackground) }
         try c.encodeIfPresent(title, forKey: .title)
@@ -1163,12 +1176,12 @@ struct EditorCommitRequest: Codable, Sendable {
     }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        splitScreenSections = try c.decodeIfPresent([JSONValue].self, forKey: .splitScreenSections); timelineSlots = try c.decodeIfPresent([JSONValue].self, forKey: .timelineSlots); textElements = try c.decodeIfPresent([JSONValue].self, forKey: .textElements); captionCues = try c.decodeIfPresent([JSONValue].self, forKey: .captionCues); captionMeta = try c.decodeIfPresent([String: JSONValue].self, forKey: .captionMeta); mix = try c.decodeIfPresent([String: JSONValue].self, forKey: .mix); musicTrackID = try c.decodeIfPresent(String.self, forKey: .musicTrackID); removeMusic = try c.decodeIfPresent(Bool.self, forKey: .removeMusic) ?? false; musicWindow = try c.decodeIfPresent(EditorCommitMusicWindow.self, forKey: .musicWindow); backgroundMusic = try c.decodeIfPresent(EditorCommitBackgroundMusic.self, forKey: .backgroundMusic); userSong = try c.decodeIfPresent(EditorCommitUserSong.self, forKey: .userSong); lyrics = try c.decodeIfPresent(EditorCommitLyrics.self, forKey: .lyrics); orientation = try c.decodeIfPresent(String.self, forKey: .orientation); landscapeFit = try c.decodeIfPresent(String.self, forKey: .landscapeFit); soundEffects = try c.decodeIfPresent([JSONValue].self, forKey: .soundEffects); mediaOverlays = try c.decodeIfPresent([JSONValue].self, forKey: .mediaOverlays); visualBlocks = try c.decodeIfPresent([JSONValue].self, forKey: .visualBlocks); motionScenes = try c.decodeIfPresent([JSONValue].self, forKey: .motionScenes); motionRuntimeHash = try c.decodeIfPresent(String.self, forKey: .motionRuntimeHash); cameraEffects = try c.decodeIfPresent([JSONValue].self, forKey: .cameraEffects); drawings = try c.decodeIfPresent([JSONValue].self, forKey: .drawings); if !c.contains(.carouselMoment) { carouselMoment = .omitted } else if try c.decodeNil(forKey: .carouselMoment) { carouselMoment = .remove } else { carouselMoment = .replace(try c.decode([String: JSONValue].self, forKey: .carouselMoment)) }; if !c.contains(.speakerBackground) { speakerBackground = .omitted } else if try c.decodeNil(forKey: .speakerBackground) { speakerBackground = .remove } else { speakerBackground = .replace(try c.decode([String: JSONValue].self, forKey: .speakerBackground)) }; title = try c.decodeIfPresent(String.self, forKey: .title); acceptedSuggestionIDs = try c.decodeIfPresent([String].self, forKey: .acceptedSuggestionIDs); copilotReceiptIDs = try c.decodeIfPresent([UUID].self, forKey: .copilotReceiptIDs) ?? []; guidedRevision = try c.decodeIfPresent([String: JSONValue].self, forKey: .guidedRevision); guidedRevisionNumber = try c.decodeIfPresent(Int.self, forKey: .guidedRevisionNumber); retryGuidedRevision = try c.decodeIfPresent(Bool.self, forKey: .retryGuidedRevision) ?? false; editorStateVersion = try c.decodeIfPresent(Int.self, forKey: .editorStateVersion); deletions = try c.decodeIfPresent([EditorDeletion].self, forKey: .deletions); baseGeneration = try c.decodeIfPresent(String.self, forKey: .baseGeneration) ?? ""
+        splitScreenSections = try c.decodeIfPresent([JSONValue].self, forKey: .splitScreenSections); timelineSlots = try c.decodeIfPresent([JSONValue].self, forKey: .timelineSlots); textElements = try c.decodeIfPresent([JSONValue].self, forKey: .textElements); captionCues = try c.decodeIfPresent([JSONValue].self, forKey: .captionCues); captionMeta = try c.decodeIfPresent([String: JSONValue].self, forKey: .captionMeta); mix = try c.decodeIfPresent([String: JSONValue].self, forKey: .mix); musicTrackID = try c.decodeIfPresent(String.self, forKey: .musicTrackID); removeMusic = try c.decodeIfPresent(Bool.self, forKey: .removeMusic) ?? false; musicWindow = try c.decodeIfPresent(EditorCommitMusicWindow.self, forKey: .musicWindow); backgroundMusic = try c.decodeIfPresent(EditorCommitBackgroundMusic.self, forKey: .backgroundMusic); userSong = try c.decodeIfPresent(EditorCommitUserSong.self, forKey: .userSong); lyrics = try c.decodeIfPresent(EditorCommitLyrics.self, forKey: .lyrics); orientation = try c.decodeIfPresent(String.self, forKey: .orientation); landscapeFit = try c.decodeIfPresent(String.self, forKey: .landscapeFit); soundEffects = try c.decodeIfPresent([JSONValue].self, forKey: .soundEffects); mediaOverlays = try c.decodeIfPresent([JSONValue].self, forKey: .mediaOverlays); phoneTimedCards = try c.decodeIfPresent([JSONValue].self, forKey: .phoneTimedCards); visualBlocks = try c.decodeIfPresent([JSONValue].self, forKey: .visualBlocks); motionScenes = try c.decodeIfPresent([JSONValue].self, forKey: .motionScenes); motionRuntimeHash = try c.decodeIfPresent(String.self, forKey: .motionRuntimeHash); cameraEffects = try c.decodeIfPresent([JSONValue].self, forKey: .cameraEffects); drawings = try c.decodeIfPresent([JSONValue].self, forKey: .drawings); if !c.contains(.carouselMoment) { carouselMoment = .omitted } else if try c.decodeNil(forKey: .carouselMoment) { carouselMoment = .remove } else { carouselMoment = .replace(try c.decode([String: JSONValue].self, forKey: .carouselMoment)) }; if !c.contains(.speakerBackground) { speakerBackground = .omitted } else if try c.decodeNil(forKey: .speakerBackground) { speakerBackground = .remove } else { speakerBackground = .replace(try c.decode([String: JSONValue].self, forKey: .speakerBackground)) }; title = try c.decodeIfPresent(String.self, forKey: .title); acceptedSuggestionIDs = try c.decodeIfPresent([String].self, forKey: .acceptedSuggestionIDs); copilotReceiptIDs = try c.decodeIfPresent([UUID].self, forKey: .copilotReceiptIDs) ?? []; guidedRevision = try c.decodeIfPresent([String: JSONValue].self, forKey: .guidedRevision); guidedRevisionNumber = try c.decodeIfPresent(Int.self, forKey: .guidedRevisionNumber); retryGuidedRevision = try c.decodeIfPresent(Bool.self, forKey: .retryGuidedRevision) ?? false; editorStateVersion = try c.decodeIfPresent(Int.self, forKey: .editorStateVersion); deletions = try c.decodeIfPresent([EditorDeletion].self, forKey: .deletions); baseGeneration = try c.decodeIfPresent(String.self, forKey: .baseGeneration) ?? ""
     }
 }
 
 struct EditorCommitSections: Codable, Sendable, Equatable {
-    var textElements: Bool; var captionMeta: Bool; var timeline: Bool; var mix: Bool; var captionCues: Bool; var music: Bool; var backgroundMusic: Bool; var lyrics: Bool; var orientation: Bool; var landscapeFit: Bool; var soundEffects: Bool; var mediaOverlays: Bool; var visualBlocks: Bool; var motionScenes: Bool; var cameraEffects: Bool; var carouselMoment: Bool; var title: Bool
+    var textElements: Bool; var captionMeta: Bool; var timeline: Bool; var mix: Bool; var captionCues: Bool; var music: Bool; var backgroundMusic: Bool; var lyrics: Bool; var orientation: Bool; var landscapeFit: Bool; var soundEffects: Bool; var mediaOverlays: Bool; var phoneTimedCards: Bool = false; var visualBlocks: Bool; var motionScenes: Bool; var cameraEffects: Bool; var carouselMoment: Bool; var title: Bool
     /// KRI-428: echoed by servers that know the user_song section; absent = false.
     var userSong: Bool = false
     /// KRI-589: echoed by servers that know the drawings section; absent = false.
@@ -1176,8 +1189,8 @@ struct EditorCommitSections: Codable, Sendable, Equatable {
     /// KRI-1118: echoed by servers that know the speaker_background section; absent = false.
     var speakerBackground: Bool = false
     init(textElements: Bool, captionMeta: Bool, timeline: Bool, mix: Bool, captionCues: Bool = false, music: Bool = false, backgroundMusic: Bool = false, lyrics: Bool = false, orientation: Bool = false, landscapeFit: Bool = false, soundEffects: Bool = false, mediaOverlays: Bool = false, visualBlocks: Bool = false, motionScenes: Bool = false, cameraEffects: Bool = false, carouselMoment: Bool = false, title: Bool = false) { self.textElements = textElements; self.captionMeta = captionMeta; self.timeline = timeline; self.mix = mix; self.captionCues = captionCues; self.music = music; self.backgroundMusic = backgroundMusic; self.lyrics = lyrics; self.orientation = orientation; self.landscapeFit = landscapeFit; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.cameraEffects = cameraEffects; self.carouselMoment = carouselMoment; self.title = title }
-    private enum CodingKeys: String, CodingKey { case textElements = "text_elements"; case captionMeta = "caption_meta"; case timeline, mix; case captionCues = "caption_cues"; case music; case backgroundMusic = "background_music"; case lyrics, orientation; case landscapeFit = "landscape_fit"; case soundEffects = "sound_effects"; case mediaOverlays = "media_overlays"; case visualBlocks = "visual_blocks"; case motionScenes = "motion_scenes"; case cameraEffects = "camera_effects"; case carouselMoment = "carousel_moment"; case title; case userSong = "user_song"; case drawings; case speakerBackground = "speaker_background" }
-    init(from decoder: Decoder) throws { let c = try decoder.container(keyedBy: CodingKeys.self); userSong = try c.decodeIfPresent(Bool.self, forKey: .userSong) ?? false; drawings = try c.decodeIfPresent(Bool.self, forKey: .drawings) ?? false; speakerBackground = try c.decodeIfPresent(Bool.self, forKey: .speakerBackground) ?? false; textElements = try c.decodeIfPresent(Bool.self, forKey: .textElements) ?? false; captionMeta = try c.decodeIfPresent(Bool.self, forKey: .captionMeta) ?? false; timeline = try c.decodeIfPresent(Bool.self, forKey: .timeline) ?? false; mix = try c.decodeIfPresent(Bool.self, forKey: .mix) ?? false; captionCues = try c.decodeIfPresent(Bool.self, forKey: .captionCues) ?? false; music = try c.decodeIfPresent(Bool.self, forKey: .music) ?? false; backgroundMusic = try c.decodeIfPresent(Bool.self, forKey: .backgroundMusic) ?? false; lyrics = try c.decodeIfPresent(Bool.self, forKey: .lyrics) ?? false; orientation = try c.decodeIfPresent(Bool.self, forKey: .orientation) ?? false; landscapeFit = try c.decodeIfPresent(Bool.self, forKey: .landscapeFit) ?? false; soundEffects = try c.decodeIfPresent(Bool.self, forKey: .soundEffects) ?? false; mediaOverlays = try c.decodeIfPresent(Bool.self, forKey: .mediaOverlays) ?? false; visualBlocks = try c.decodeIfPresent(Bool.self, forKey: .visualBlocks) ?? false; motionScenes = try c.decodeIfPresent(Bool.self, forKey: .motionScenes) ?? false; cameraEffects = try c.decodeIfPresent(Bool.self, forKey: .cameraEffects) ?? false; carouselMoment = try c.decodeIfPresent(Bool.self, forKey: .carouselMoment) ?? false; title = try c.decodeIfPresent(Bool.self, forKey: .title) ?? false }
+    private enum CodingKeys: String, CodingKey { case textElements = "text_elements"; case captionMeta = "caption_meta"; case timeline, mix; case captionCues = "caption_cues"; case music; case backgroundMusic = "background_music"; case lyrics, orientation; case landscapeFit = "landscape_fit"; case soundEffects = "sound_effects"; case mediaOverlays = "media_overlays"; case phoneTimedCards = "phone_timed_cards"; case visualBlocks = "visual_blocks"; case motionScenes = "motion_scenes"; case cameraEffects = "camera_effects"; case carouselMoment = "carousel_moment"; case title; case userSong = "user_song"; case drawings; case speakerBackground = "speaker_background" }
+    init(from decoder: Decoder) throws { let c = try decoder.container(keyedBy: CodingKeys.self); userSong = try c.decodeIfPresent(Bool.self, forKey: .userSong) ?? false; drawings = try c.decodeIfPresent(Bool.self, forKey: .drawings) ?? false; speakerBackground = try c.decodeIfPresent(Bool.self, forKey: .speakerBackground) ?? false; phoneTimedCards = try c.decodeIfPresent(Bool.self, forKey: .phoneTimedCards) ?? false; textElements = try c.decodeIfPresent(Bool.self, forKey: .textElements) ?? false; captionMeta = try c.decodeIfPresent(Bool.self, forKey: .captionMeta) ?? false; timeline = try c.decodeIfPresent(Bool.self, forKey: .timeline) ?? false; mix = try c.decodeIfPresent(Bool.self, forKey: .mix) ?? false; captionCues = try c.decodeIfPresent(Bool.self, forKey: .captionCues) ?? false; music = try c.decodeIfPresent(Bool.self, forKey: .music) ?? false; backgroundMusic = try c.decodeIfPresent(Bool.self, forKey: .backgroundMusic) ?? false; lyrics = try c.decodeIfPresent(Bool.self, forKey: .lyrics) ?? false; orientation = try c.decodeIfPresent(Bool.self, forKey: .orientation) ?? false; landscapeFit = try c.decodeIfPresent(Bool.self, forKey: .landscapeFit) ?? false; soundEffects = try c.decodeIfPresent(Bool.self, forKey: .soundEffects) ?? false; mediaOverlays = try c.decodeIfPresent(Bool.self, forKey: .mediaOverlays) ?? false; visualBlocks = try c.decodeIfPresent(Bool.self, forKey: .visualBlocks) ?? false; motionScenes = try c.decodeIfPresent(Bool.self, forKey: .motionScenes) ?? false; cameraEffects = try c.decodeIfPresent(Bool.self, forKey: .cameraEffects) ?? false; carouselMoment = try c.decodeIfPresent(Bool.self, forKey: .carouselMoment) ?? false; title = try c.decodeIfPresent(Bool.self, forKey: .title) ?? false }
 }
 struct EditorCommitResponse: Codable, Sendable {
     let ok: Bool
@@ -1453,8 +1466,29 @@ enum KriaClientProtocolContract {
     /// 56 (KRI-1582): reads `choice_question` version 2, whose options may carry a `preview` (text layers drawn over a frame
     /// of the creator's own clip). The server sends the informative text design picker with previews only to this protocol;
     /// a 55 build gets the same question as text-only cards.
-    static let version = 56
+    /// 58: draws a clip's `dim` (`TimelineClip.dim`, the `clipDim` capability) in the preview and the export, and keeps a
+    /// row's `dim` on Save. The server offers `editor_capabilities.clips.dim` only to this protocol (and only with `clipDim`
+    /// verified) and answers 426 `client_update_required` (`clip_dim`) to an older build that polls a dimmed recipe.
+    /// 59 (KRI-1558): draws the speaker's layout per section (`speaker_background.layout_windows`, needs `speakerSections`)
+    /// and plays a take split with nothing removed as one shot: no declick at the join and the cut-out keeps its state
+    /// across it. The server plans layouts per topic only for this protocol.
+    /// 62 (KRI-1615): reads an intro-styles option's `cards` and applies a card look as her photos on the media-overlay
+    /// lane with its title rows. The server sends card looks only to this protocol (`INTRO_CARDS_PROTOCOL`).
+    /// 63 (KRI-1616): reads an intro-styles card on a sticker slot (`sticker_N`, her own transparent image) and draws it with
+    /// its alpha in the tile and the live preview. The server sends sticker looks only to this protocol.
+    /// 64 (KRI-1616): reads intro cards and preview boxes that hang past the frame edge, lets her drag a card's centre past
+    /// the frame within `VisualMediaPlacement.edgeBleedKeepOnCanvas`, and the engine draws such a placement. The server sends
+    /// bleed looks, keeps a bled centre on Save and serves a bled recipe (else 426) only to this protocol.
+    /// 65: native montage presentations keep their section and editable source members through Save and export.
+    /// 66: intro-look previews draw the landscape output canvas.
+    static let version = 66
     static let header = "X-Kria-Client-Protocol"
+    /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
+    /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
+    /// that names them, on top of the protocol number.
+    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue]
+    static let featuresHeader = "X-Kria-Client-Features"
+    static var featuresValue: String { features.joined(separator: ",") }
 }
 
 /// Process-wide: every `KriaAPI` instance (AuthModel, AppModel, the library
@@ -1489,6 +1523,7 @@ private actor MobileSessionRefreshCoordinator {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.setValue(String(KriaClientProtocolContract.version), forHTTPHeaderField: KriaClientProtocolContract.header)
+            request.setValue(KriaClientProtocolContract.featuresValue, forHTTPHeaderField: KriaClientProtocolContract.featuresHeader)
             request.httpBody = try JSONEncoder().encode(["refresh_token": current.refreshToken])
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
@@ -1645,6 +1680,23 @@ struct KriaAPI: KriaAPIClient {
     func project(threadID: UUID) async throws -> CreationThread { try await request(path: "creation-threads/\(threadID.uuidString)", method: "GET", query: [URLQueryItem(name: "projection", value: "full")], bodyData: nil, decode: CreationThread.self) }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan {
         try await request(path: "plan-items/\(itemID)/overlay-plan", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
+    }
+    func openOverlaySet(threadID: UUID, setID: String) async throws -> OverlaySet {
+        try await overlaySetRequest(threadID: threadID, path: "", body: ["set_id": .string(setID)])
+    }
+    func composeOverlaySet(threadID: UUID, setID: String, mode: OverlaySet.Mode, prompts: [String]) async throws -> OverlaySet {
+        try await overlaySetRequest(threadID: threadID, path: "/\(setID)/compose", body: ["mode": .string(mode.rawValue), "prompts": .array(prompts.map(JSONValue.string))])
+    }
+    func planOverlaySet(threadID: UUID, setID: String, body: OverlayPlanRequest) async throws {
+        let _: JSONValue = try await request(path: "creation-threads/\(threadID.uuidString)/overlay-sets/\(setID)/plan", method: "POST", bodyData: JSONEncoder().encode(body), decode: JSONValue.self, timeoutInterval: 120)
+    }
+    func generateOverlay(threadID: UUID, setID: String, overlayID: String) async throws -> OverlaySet {
+        try await overlaySetRequest(threadID: threadID, path: "/\(setID)/overlays/\(overlayID)/generate", body: nil, timeout: 180)
+    }
+    private func overlaySetRequest(threadID: UUID, path: String, body: [String: JSONValue]?, timeout: TimeInterval = 60) async throws -> OverlaySet {
+        let payload: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/overlay-sets" + path, method: "POST", bodyData: JSONEncoder().encode(body ?? [:]), decode: [String: JSONValue].self, timeoutInterval: timeout)
+        guard let set = OverlaySet.parse(payload) else { throw APIError.invalidResponse }
+        return set
     }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation {
         try await request(path: "plan-items/\(itemID)/generated-media/by-event/\(clientEventID)", method: "GET", bodyData: nil, decode: GeneratedMediaOperation.self)
@@ -1861,6 +1913,10 @@ struct KriaAPI: KriaAPIClient {
         try await request(path: "plan-items/\(itemID)/variants/\(variantID)/caption-translation", method: "POST",
                           bodyData: try JSONEncoder().encode(translation), decode: CaptionTranslationResponse.self)
     }
+    func introStyles(itemID: String, variantID: String, request styles: IntroStylesRequest) async throws -> IntroStylesResponse {
+        try await request(path: "plan-items/\(itemID)/variants/\(variantID)/intro-styles", method: "POST",
+                          bodyData: try JSONEncoder().encode(styles), decode: IntroStylesResponse.self)
+    }
     func registerEditorSource(_ target: EditorSourceRegistrationTarget, sourceID: String) async throws -> EditorSourceRegistrationResponse {
         struct Body: Encodable {
             let clientImportID: UUID
@@ -2039,6 +2095,7 @@ struct KriaAPI: KriaAPIClient {
         if let acceptLanguage = Self.acceptLanguage() { request.setValue(acceptLanguage, forHTTPHeaderField: "Accept-Language") }
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         request.setValue(String(KriaClientProtocolContract.version), forHTTPHeaderField: KriaClientProtocolContract.header)
+        request.setValue(KriaClientProtocolContract.featuresValue, forHTTPHeaderField: KriaClientProtocolContract.featuresHeader)
         var storedSession = requiresAuth ? try tokenStore.read() : nil
         try validateNotificationOwner(expectedOwner, session: storedSession)
         // A token that is about to expire (or already has) is refreshed BEFORE the request, instead of the request
@@ -2369,6 +2426,7 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
             "TIMELINE_TILT_WITH_LOOK": String(localized: "A clip with a colour look can’t be tilted. Remove the look or reset the tilt, then save again. Your edits are still here."),
             "clip_backdrop_media_not_in_pool": String(localized: "That photo or video isn’t in this video’s Visuals any more. Choose another background or reset the tilt, then save again. Your edits are still here."),
             "clip_backdrop_media_unavailable": String(localized: "A photo or video behind a clip isn’t available right now. Choose another background or reset the tilt, then save again. Your edits are still here."),
+            "clip_dim_unavailable": String(localized: "Dim isn’t available right now. Remove the dim on that clip and save again. Your edits are still here."),
             "clip_tilt_unavailable": String(localized: "Tilt isn’t available right now. Reset the tilt on that clip and save again. Your edits are still here."),
             "clip_tilt_zoom_unavailable": String(localized: "Zoom isn’t available right now. Set the zoom back to 1x on that clip and save again. Your edits are still here."),
             "transitions_disabled": String(localized: "Transitions aren’t available right now. Set the clip to a cut and save again. Your edits are still here."),
@@ -2399,6 +2457,9 @@ enum EditorSaveError: Error, LocalizedError, Equatable, Sendable {
             "speaker_background_windows_disabled": String(localized: "Timed backgrounds aren’t available right now. Remove them and save again. Your edits are still here."),
             "speaker_full_opening_disabled": String(localized: "Starting full screen isn’t available right now. Remove it and save again. Your edits are still here."),
             "speaker_full_opening_invalid": String(localized: "The full-screen opening doesn’t fit this video. Remove it and save again. Your edits are still here."),
+            // KRI-1558: the speaker's layout per part of the talk.
+            "speaker_sections_disabled": String(localized: "Changing where you are part by part isn’t available right now. Put yourself in one place for the whole video and save again. Your edits are still here."),
+            "speaker_sections_invalid": String(localized: "The parts where you change place overlap or one is too short. Give each at least half a second without overlap, then save again. Your edits are still here."),
             "background_focus_disabled": String(localized: "Aiming the background isn’t available for this video yet. Your edits are still here."),
             "background_focus_invalid": String(localized: "That background aim isn’t valid. Pick left, centre or right and a zoom between 0.3x and 3x, then save again. Your edits are still here."),
             "speaker_background_window_invalid": String(localized: "The timed backgrounds overlap or one is too short. Give each at least half a second without overlap, then save again. Your edits are still here."),
@@ -2649,9 +2710,11 @@ struct SubmitTurnRequest: Encodable, Sendable {
     let message: String; let clientEventID: String; let expectedThreadRevision: Int; var editorState: EditorStateRequest? = nil; var clipSelection: ClipSelectionSubmission? = nil; var songOrder: SongOrderSubmission? = nil; var choiceSelection: ChoiceSelectionSubmission? = nil; var songRange: SongRangeAnswer? = nil; var suggestion: SuggestionTap? = nil; var protectedRegion: ProtectedRegionAnswer? = nil; var momentOrder: MomentOrderAnswer? = nil
     /// KRI-1591: the creator's whole clip order from the order card. A turn that carries it makes no model call.
     var clipOrderOps: ClipOrderOps? = nil
+    /// CA-6: the sourced facts the creator kept on a research draft. A turn that carries it makes no model call.
+    var researchSelection: ResearchSelectionAnswer? = nil
     var frozenBody: Data? = nil
     var outcomeContext: RequestOutcomeContext? = nil
-    enum CodingKeys: String, CodingKey { case message; case clientEventID = "client_event_id"; case expectedThreadRevision = "expected_thread_revision"; case editorState = "editor_state"; case clipSelection = "clip_selection"; case songOrder = "song_order"; case choiceSelection = "choice_selection"; case songRange = "song_range"; case suggestion; case protectedRegion = "protected_region"; case momentOrder = "moment_order"; case clipOrderOps = "clip_order_ops"; case outcomeContext = "outcome_context" }
+    enum CodingKeys: String, CodingKey { case message; case clientEventID = "client_event_id"; case expectedThreadRevision = "expected_thread_revision"; case editorState = "editor_state"; case clipSelection = "clip_selection"; case songOrder = "song_order"; case choiceSelection = "choice_selection"; case songRange = "song_range"; case suggestion; case protectedRegion = "protected_region"; case momentOrder = "moment_order"; case clipOrderOps = "clip_order_ops"; case researchSelection = "research_selection"; case outcomeContext = "outcome_context" }
     func encode(to encoder: Encoder) throws {
         if let frozenBody {
             try JSONDecoder().decode(JSONValue.self, from: frozenBody).encode(to: encoder)
@@ -2669,6 +2732,7 @@ struct SubmitTurnRequest: Encodable, Sendable {
         try c.encodeIfPresent(protectedRegion, forKey: .protectedRegion)
         try c.encodeIfPresent(momentOrder, forKey: .momentOrder)
         try c.encodeIfPresent(clipOrderOps, forKey: .clipOrderOps)
+        try c.encodeIfPresent(researchSelection, forKey: .researchSelection)
         try c.encodeIfPresent(outcomeContext, forKey: .outcomeContext)
     }
 }
@@ -3386,7 +3450,7 @@ extension DraftSnapshot {
         ("background_music", .backgroundMusic, ["background_music"]), ("lyrics", .lyrics, ["lyrics"]),
         ("orientation", .orientation, ["orientation"]), ("landscape_fit", .landscapeFit, ["landscape_fit"]),
         ("sound_effects", .soundEffects, ["sound_effects"]),
-        ("media_overlays", .mediaOverlays, ["media_overlays"]), ("visual_blocks", .visualBlocks, ["visual_blocks"]),
+        ("media_overlays", .mediaOverlays, ["media_overlays"]), ("phone_timed_cards", .phoneTimedCards, ["phone_timed_cards"]), ("visual_blocks", .visualBlocks, ["visual_blocks"]),
         ("motion_scenes", .motionScenes, ["motion_scenes", "motion_runtime_hash"]),
         ("camera_effects", .cameraEffects, ["camera_effects"]),
         ("drawings", .drawings, ["drawings"]),

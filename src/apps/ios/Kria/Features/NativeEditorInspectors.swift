@@ -1,3 +1,4 @@
+import KriaMediaEngine
 import SwiftUI
 
 // Shared with NativeVisualPanel's whole-video transition picker -- one label
@@ -70,7 +71,8 @@ struct NativeSelectionInspector: View {
     var body: some View {
         switch selection.kind {
         case .clip:
-            NativeSelectedClipInspector(selection: selection, session: session)
+            // A clip opens its own bottom panel from the context strip (`NativeClipPanel`).
+            EmptyView()
         case .text:
             NativeSelectedTextInspector(selection: selection, session: session)
         case .captionCue:
@@ -78,76 +80,14 @@ struct NativeSelectionInspector: View {
         case .captionTranslation:
             // KRI-1501: the translated line opens its own bottom panel (`NativeCaptionTranslationPanel`).
             Form { Section { Text("Drag the translated line on the video to move it. Pinch to resize.").foregroundStyle(KriaColor.zinc) } }
-        case .music:
-            NativeSelectedMusicInspector(selection: selection, session: session)
-        case .soundEffect, .mediaOverlay, .visualBlock, .motionScene, .cameraEffect, .carousel, .drawing:
+        case .soundEffect, .mediaOverlay, .visualBlock, .motionScene, .cameraEffect, .drawing:
             NativeSelectedEffectInspector(selection: selection, session: session)
-        case .speakerBackgroundWindow:
-            NativeSelectedBackgroundWindowInspector(selection: selection, session: session)
+        case .music, .carousel, .speakerBackgroundWindow:
+            // Each opens its own bottom panel from the timeline (`NativeMusicPanel`, `NativeCarouselPanel`, `NativeBackgroundBarPanel`).
+            EmptyView()
         case .speaker:
             // The speaker opens its own bottom panel (`NativeSpeakerPanel`); this sheet is only a fallback.
             Form { Section { Text("Drag yourself on the video to move. Pinch to resize.").foregroundStyle(KriaColor.zinc) } }
-        }
-    }
-}
-
-/// KRI-1162: one timed Talk-to-camera background picked on the BACKGROUND lane. Its span is edited by dragging the
-/// block, so the times here are read-only text; the Background tool owns picking and ordering.
-private struct NativeSelectedBackgroundWindowInspector: View {
-    let selection: EditorSelection
-    @ObservedObject var session: NativeEditorSession
-    @Environment(\.dismiss) private var dismiss
-
-    private var window: EditorSpeakerBackgroundWindow? { session.speakerBackgroundWindows.first { $0.localID == selection.id } }
-
-    private func name(_ window: EditorSpeakerBackgroundWindow) -> String {
-        session.visualLibrary.first { $0.id == window.mediaID }?.sourceFilename ?? (window.kind == .video ? String(localized: "Video") : String(localized: "Photo"))
-    }
-
-    private func timeRow(_ title: String, seconds: Double, id: String) -> some View {
-        HStack {
-            Text(title)
-            Spacer()
-            Text(nativeTimecode(seconds))
-                .foregroundStyle(KriaColor.zinc)
-                .accessibilityValue(String(format: "%.3f", seconds))
-                .accessibilityIdentifier(id)
-        }
-    }
-
-    var body: some View {
-        Form {
-            if let window {
-                Section("Background") {
-                    LabeledContent("Shows", value: name(window))
-                    LabeledContent("Kind", value: window.kind == .video ? String(localized: "Video") : String(localized: "Photo"))
-                    timeRow("Starts", seconds: window.startS, id: "native-editor-selected-\(selection.kind.rawValue)-start")
-                    timeRow("Ends", seconds: window.endS, id: "native-editor-selected-\(selection.kind.rawValue)-end")
-                }
-                if let index = session.speakerBackgroundWindows.firstIndex(where: { $0.localID == selection.id }),
-                   session.canEditSpeakerBackgroundFocus || session.speakerBackgroundWindows[index].focus != nil {
-                    // Qendresa item 18: aim this window's picture at its text (read-only while the server does not open it).
-                    Section { NativeBackgroundAimControls(session: session, windowIndex: index) }
-                }
-                Section {
-                    Button("Open Background tool") {
-                        dismiss()
-                        session.requestBackgroundTool()
-                    }
-                    .accessibilityIdentifier("native-editor-selected-background-open-tool")
-                    Button("Remove", role: .destructive) {
-                        _ = session.removeSpeakerBackgroundWindow(id: selection.id)
-                        dismiss()
-                    }
-                    .disabled(!session.canEditSpeakerBackgroundWindows)
-                    .accessibilityIdentifier("native-editor-selected-background-remove")
-                }
-                if !session.canEditSpeakerBackgroundWindows {
-                    Section { Label("Timed backgrounds are locked for this render.", systemImage: "lock") }
-                }
-            } else {
-                Section { Text("This background is no longer in the edit.").foregroundStyle(KriaColor.zinc) }
-            }
         }
     }
 }
@@ -170,13 +110,14 @@ struct NativeDocumentInspector: View {
             if let background = session.document.backgroundMusic {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(background.trackID ?? String(localized: "Background music"), systemImage: background.muted ? "speaker.slash" : "waveform")
-                    NativeEditorSlider(session: session, value: $backgroundLevel, in: -40...0, step: 0.5) { Text("Background music level") }
-                        .onChange(of: backgroundLevel) { _, value in session.setBackgroundMusicLevel(value) }
-                        .accessibilityIdentifier("native-editor-background-music-level")
-                    LabeledContent(
-                        "Level",
-                        value: String(localized: "\(backgroundLevel, format: .number.precision(.fractionLength(1))) dB")
+                    NativeLabeledSlider(
+                        session: session, title: String(localized: "Background music level"), accessibilityName: String(localized: "Background music level"),
+                        value: $backgroundLevel, in: -40...0, step: 0.5,
+                        valueText: String(localized: "\(backgroundLevel, format: .number.precision(.fractionLength(1))) dB"),
+                        accessibilityValue: String(localized: "\(backgroundLevel, format: .number.precision(.fractionLength(1))) decibels"),
+                        identifier: "native-editor-background-music-level"
                     )
+                    .onChange(of: backgroundLevel) { _, value in session.setBackgroundMusicLevel(value) }
                 }
                 .padding(12)
                 .background(KriaColor.softZinc)
@@ -186,22 +127,12 @@ struct NativeDocumentInspector: View {
                 Text("No background music lane")
                         .foregroundStyle(KriaColor.zinc)
             }
-            LabeledContent("Title", value: session.document.title ?? String(localized: "Untitled"))
-            // KRI-306: the video shape is a real control now, gated by the server's
-            // `orientation` / `landscape_fit` capabilities. A server that advertises
-            // neither keeps the old read-only line.
+            // KRI-306: the video shape is a real control, gated by the server's `orientation` / `landscape_fit` capabilities.
             if session.hasVideoShapeCapability {
                 NativeVideoShapeSection(session: session)
-            } else {
-                LabeledContent("Orientation", value: NativeVideoShape.orientationLabel(session.document.orientation))
             }
-            LabeledContent("Lyrics", value: session.document.lyrics == nil ? String(localized: "None", comment: "No lyrics") : String(localized: "Available", comment: "Lyrics are available"))
             if !canEditBackground {
                 nativeLockedNote(session: session, keys: ["background_music"], fallback: String(localized: "Background music is locked for this render."))
-            }
-            nativeLockedNoteIfNeeded(session: session, keys: ["title", "lyrics"], fallback: String(localized: "Title and lyrics are read-only in this native pass."))
-            if !session.hasVideoShapeCapability {
-                nativeLockedNoteIfNeeded(session: session, keys: ["orientation"], fallback: String(localized: "Orientation is read-only in this native pass."))
             }
         }
         .onAppear { backgroundLevel = session.document.backgroundMusic?.gainDB ?? 0 }
@@ -369,7 +300,7 @@ struct NativeEffectBrowserInspector: View {
         kinds.flatMap { kind in
             switch kind {
             case .soundEffect: return ["sfx", "sound_effects"]
-            case .mediaOverlay: return ["overlays", "media_overlays"]
+            case .mediaOverlay: return ["overlays", "media_overlays", "timed_overlay"]
             case .visualBlock: return ["visual_blocks"]
             case .motionScene: return ["motion_scenes"]
             case .cameraEffect: return ["camera_effects"]
@@ -420,7 +351,7 @@ struct NativeEffectBrowserInspector: View {
     private func browserItemName(_ item: NativeEditorTimelineItem) -> String {
         switch item.kind {
         case .soundEffect: return session.document.soundEffects.first(where: { $0.id == item.id })?.kind ?? String(localized: "Sound effect")
-        case .mediaOverlay: return session.document.mediaOverlays.first(where: { $0.id == item.id })?.kind ?? String(localized: "Media overlay")
+        case .mediaOverlay: return session.mediaOverlay(id: item.id)?.kind ?? String(localized: "Media overlay")
         case .visualBlock: return session.document.visualBlocks.first(where: { $0.id == item.id })?.kind ?? String(localized: "Visual block")
         case .motionScene: return session.document.motionScenes.first(where: { $0.id == item.id })?.preset ?? String(localized: "Motion scene")
         case .cameraEffect:
@@ -429,137 +360,6 @@ struct NativeEffectBrowserInspector: View {
         case .carousel: return String(localized: "Carousel moment")
         default: return item.kind.rawValue
         }
-    }
-}
-
-private struct NativeSelectedClipInspector: View {
-    let selection: EditorSelection
-    @ObservedObject var session: NativeEditorSession
-
-    private var clip: EditorClip? {
-        guard let id = UUID(uuidString: selection.id) else { return nil }
-        return session.draft.clips.first(where: { $0.id == id })
-    }
-    private var slot: EditorTimelineSlot? {
-        guard let slotID = clip?.slotID else { return nil }
-        return session.document.clips.first(where: { $0.id == slotID })
-    }
-    // Informational only: mirrors the server/timeline overlap math
-    // (NativeEditorInteraction.transitionOverlap) so a creator setting a
-    // duration that's longer than a short neighboring clip can fit sees why
-    // the render won't match what the slider says, instead of discovering it
-    // only after Save.
-    private var effectiveOverlapCaption: String? {
-        guard transition != "cut", let slot,
-              let leftDuration = slot.durationS,
-              let index = session.document.clips.firstIndex(where: { $0.id == slot.id }),
-              index + 1 < session.document.clips.count,
-              let rightDuration = session.document.clips[index + 1].durationS
-        else { return nil }
-        var probe = slot
-        probe.transitionAfter = transition
-        probe.transitionDurationS = transitionDuration
-        let overlap = NativeEditorInteraction.transitionOverlap(left: probe, leftDuration: leftDuration, rightDuration: rightDuration)
-        if overlap <= 0 { return String(localized: "This clip is too short for a transition here — it will render as a cut.") }
-        if overlap + 0.005 < transitionDuration { return String(localized: "Shortened to \(overlap, format: .number.precision(.fractionLength(2)))s to fit this clip.") }
-        return nil
-    }
-    @State private var showRange = false
-    @State private var look = "none"
-    @State private var transition = "cut"
-    @State private var transitionDuration = 0.1
-
-    var body: some View {
-        Form {
-            Section("Clip") {
-                if let clip {
-                    LabeledContent("In", value: nativeTimecode(clip.start))
-                    LabeledContent("Out", value: nativeTimecode(clip.end))
-                    LabeledContent("Duration", value: nativeTimecode(clip.end - clip.start))
-                    LabeledContent("Source", value: nativeTimecode(clip.trimIn) + " – " + nativeTimecode(clip.trimOut))
-                } else {
-                    Text("This clip is no longer in the timeline.")
-                }
-            }
-            Section("Order and source window") {
-                // A phone Talking edit keeps its timeline closed and opens only Range, so ordering stays off
-                // while Range below decides for itself.
-                Group {
-                    Button("Move earlier") { session.moveSelected(by: -0.1) }
-                    Button("Move later") { session.moveSelected(by: 0.1) }
-                }
-                .disabled(!session.canEditTimeline || !session.canEdit(.timeline))
-                if clip != nil {
-                    let blocked = session.sourceWindowBlockedReason(for: selection)
-                    Button { showRange = true } label: {
-                        HStack {
-                            Label("Range…", systemImage: "arrow.left.and.right.square")
-                            Spacer()
-                            if let clip { Text(nativeTimecode(clip.trimIn) + " – " + nativeTimecode(clip.trimOut)).foregroundStyle(.secondary) }
-                        }
-                    }
-                    .disabled(blocked != nil)
-                    .accessibilityIdentifier("native-editor-selected-clip-range")
-                    if let blocked { Text(blocked).font(.footnote).foregroundStyle(.secondary) }
-                }
-            }
-            NativeFootagePanel(session: session, selection: selection)
-                .disabled(!session.canEdit(.timeline))
-            Section("Look and transition") {
-                if !session.rendersOnDevice {
-                    Picker("Look", selection: $look) {
-                        ForEach(NativeEditorWireContract.lookPresets, id: \.self) { value in
-                            Text(nativeEditorWireLabel(value)).tag(value)
-                        }
-                    }
-                    .onChange(of: look) { _, value in session.setClipLookPreset(clipID: selection.id, preset: value) }
-                } else if let slot, (slot.lookPreset ?? "none") != "none" || slot.lookAdjustments?.isEmpty == false {
-                    // The phone renderer can't save a look yet (see the footage
-                    // panel's note); clear one saved earlier so Save works again.
-                    Button("Reset look") {
-                        session.beginTransaction()
-                        session.setClipLookPreset(clipID: selection.id, preset: "none")
-                        session.setClipLookAdjustments(clipID: selection.id, adjustments: nil)
-                        session.endTransaction()
-                        look = "none"
-                    }
-                }
-                Picker("Transition", selection: $transition) {
-                    ForEach(NativeEditorWireContract.transitions, id: \.self) { value in
-                        Text(nativeEditorWireLabel(value)).tag(value)
-                    }
-                }
-                .accessibilityIdentifier("native-editor-clip-transition-picker")
-                .onChange(of: transition) { _, value in session.setClipTransition(clipID: selection.id, transition: value, durationS: transitionDuration) }
-                if transition != "cut" {
-                    NativeEditorSlider(session: session, value: $transitionDuration, in: 0.1...0.3, step: 0.05) { Text("Transition duration") }
-                        .onChange(of: transitionDuration) { _, value in session.setClipTransition(clipID: selection.id, transition: transition, durationS: value) }
-                }
-                if let caption = effectiveOverlapCaption {
-                    Text(caption).font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                        .accessibilityIdentifier("native-editor-clip-transition-caption")
-                }
-            }
-            NativeClipAudioSection(clipID: selection.id, session: session)
-            if !session.canEditTimeline {
-                Section {
-                    Label(session.sourceWindowBlockedReason(for: selection) == nil
-                          ? String(localized: "Only Range can change in this render.") : String(localized: "Clip edits are locked for this render."), systemImage: "lock")
-                }
-            }
-            Section {
-                Button("Delete clip", role: .destructive) {
-                    _ = session.deleteSelection(selection)
-                }
-                .accessibilityIdentifier("native-editor-selected-clip-delete")
-            }
-        }
-        .onAppear {
-            look = NativeEditorWireContract.lookPresets.contains(slot?.lookPreset ?? "") ? slot?.lookPreset ?? "none" : "none"
-            transition = slot?.transitionAfter ?? "cut"
-            transitionDuration = min(max(0.1, slot?.transitionDurationS ?? 0.1), 0.3)
-        }
-        .sheet(isPresented: $showRange) { NativeSourceWindowSheet(session: session, selection: selection) }
     }
 }
 
@@ -825,75 +625,6 @@ private struct NativeSelectedCaptionInspector: View {
     }
 }
 
-private struct NativeSelectedMusicInspector: View {
-    let selection: EditorSelection
-    @ObservedObject var session: NativeEditorSession
-    @State private var volume = 0.75
-    @State private var originalVolume = 1.0
-    @State private var start = 0.0
-    @State private var alignment = "preserve_cuts"
-    @State private var trackID = ""
-
-    private var music: EditorMusic? {
-        guard session.document.music?.trackID == selection.id else { return nil }
-        return session.document.music
-    }
-
-    var body: some View {
-        Form {
-            Section("Music") {
-                TextField("Track ID", text: $trackID)
-                    .accessibilityIdentifier("native-editor-selected-music-track")
-                Button("Use track") { session.setMusic(trackID: trackID, startS: start, alignment: alignment) }
-                    .disabled(!session.canEditMix || trackID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                if let music { LabeledContent("Starts", value: nativeTimecode(music.startS)) }
-                NativeEditorSlider(session: session, value: $start, in: 0...max(session.duration, 0.1), step: 0.1) { Text("Music start") }
-                    .onChange(of: start) { _, value in session.setMusicWindow(startS: value) }
-                Picker("Alignment", selection: $alignment) {
-                    ForEach(NativeEditorWireContract.musicAlignments, id: \.self) { value in
-                        Text(nativeEditorWireLabel(value)).tag(value)
-                    }
-                }
-                .onChange(of: alignment) { _, value in session.setMusicWindow(alignment: value) }
-                HStack {
-                    Image(systemName: "speaker.wave.2")
-                    NativeEditorSlider(session: session, value: $volume, in: 0...1) { Text("Music volume") }
-                        .onChange(of: volume) { _, value in session.setMusicVolume(value) }
-                    Text("\(Int(volume * 100))%")
-                        .font(.system(.caption, design: .monospaced))
-                        .frame(width: 42, alignment: .trailing)
-                }
-                .accessibilityIdentifier("native-editor-selected-music-volume")
-                .disabled(!session.canEditMix)
-            }
-            .disabled(!session.canEditMix)
-            Section {
-                Button("Remove music", role: .destructive) {
-                    _ = session.deleteSelection(selection)
-                }
-                .accessibilityIdentifier("native-editor-selected-music-remove")
-            }
-            Section("Original mix") {
-                NativeEditorSlider(session: session, value: $originalVolume, in: 0...1, step: 0.01) { Text("Original audio level") }
-                    .onChange(of: originalVolume) { _, value in session.setOriginalMixLevel(value) }
-                    .accessibilityIdentifier("native-editor-original-mix")
-                LabeledContent("Original audio", value: "\(Int(originalVolume * 100))%")
-            }
-            .disabled(!session.canEditMix)
-            if !session.canEditMix {
-                Section { Label("Music level is locked for this render.", systemImage: "lock") }
-            }
-        }
-        .onAppear {
-            volume = session.draft.music?.volume ?? 0
-            originalVolume = nativeNumber(session.document.mix["original_level"]) ?? 1
-            start = music?.startS ?? 0
-            alignment = NativeEditorWireContract.musicAlignments.contains(music?.alignment ?? "") ? music?.alignment ?? "preserve_cuts" : "preserve_cuts"
-            trackID = music?.trackID ?? selection.id
-        }
-    }
-}
-
 private struct NativeSelectedEffectInspector: View {
     let selection: EditorSelection
     @ObservedObject var session: NativeEditorSession
@@ -915,15 +646,6 @@ private struct NativeSelectedEffectInspector: View {
     @State private var visualOverlayScale = 0.35
     @State private var intensity = 0.04
     @State private var easing = CameraEmphasis.pulseEasing
-    @State private var carouselPosition = "middle"
-
-    private static func positionTitle(_ value: String) -> String {
-        switch value {
-        case "intro": String(localized: "Intro", comment: "Carousel moment position")
-        case "outro": String(localized: "Outro", comment: "Carousel moment position")
-        default: String(localized: "Middle", comment: "Carousel moment position")
-        }
-    }
 
     private var title: String {
         switch selection.kind {
@@ -932,7 +654,6 @@ private struct NativeSelectedEffectInspector: View {
         case .visualBlock: return String(localized: "Visual block")
         case .motionScene: return String(localized: "Motion scene")
         case .cameraEffect: return String(localized: "Camera effect")
-        case .carousel: return String(localized: "Carousel moment")
         case .drawing: return String(localized: "Drawing")
         default: return String(localized: "Selected item")
         }
@@ -941,7 +662,7 @@ private struct NativeSelectedEffectInspector: View {
     private var record: EditorTimedEffect? {
         switch selection.kind {
         case .soundEffect: return session.document.soundEffects.first(where: { $0.id == selection.id })
-        case .mediaOverlay: return session.document.mediaOverlays.first(where: { $0.id == selection.id })
+        case .mediaOverlay: return session.mediaOverlay(id: selection.id)
         default: return nil
         }
     }
@@ -957,10 +678,6 @@ private struct NativeSelectedEffectInspector: View {
         case .motionScene: if let value = session.document.motionScenes.first(where: { $0.id == selection.id }) { return (value.startS, value.endS) }
         case .cameraEffect: if let value = session.document.cameraEffects.first(where: { $0.id == selection.id }) { return (value.startS, value.endS) }
         case .drawing: if let value = session.document.drawings.first(where: { $0.id == selection.id }) { return (value.startS, value.endS) }
-        case .carousel:
-            if nativeString(session.document.carouselMoment?["id"]) == selection.id,
-               let start = nativeNumber(session.document.carouselMoment?["start_s"]),
-               let end = nativeNumber(session.document.carouselMoment?["end_s"]) { return (start, end) }
         default: break
         }
         return nil
@@ -969,12 +686,11 @@ private struct NativeSelectedEffectInspector: View {
     private var capabilityKeys: [String] {
         switch selection.kind {
         case .soundEffect: return ["sfx", "sound_effects"]
-        case .mediaOverlay: return ["overlays", "media_overlays"]
+        case .mediaOverlay: return session.mediaOverlaySection(id: selection.id) == .phoneTimedCards ? ["timed_overlay"] : ["overlays", "media_overlays"]
         case .visualBlock: return ["visual_blocks", "lanes.visual_blocks"]
         case .motionScene: return ["motion_scenes", "lanes.motion_scenes"]
         case .cameraEffect: return ["camera_effects", "lanes.camera_effects"]
         case .drawing: return ["drawings.edit", "drawings"]
-        case .carousel: return ["carousel", "carousel_moment"]
         default: return []
         }
     }
@@ -982,12 +698,11 @@ private struct NativeSelectedEffectInspector: View {
     private var editable: Bool {
         switch selection.kind {
         case .soundEffect: return nativeEditorEditable(session, keys: ["sfx", "sound_effects"], fallback: session.canEdit(.soundEffects))
-        case .mediaOverlay: return nativeEditorEditable(session, keys: ["overlays", "media_overlays"], fallback: session.canEdit(.mediaOverlays))
+        case .mediaOverlay: return nativeEditorEditable(session, keys: capabilityKeys, fallback: session.canEdit(session.mediaOverlaySection(id: selection.id)))
         case .visualBlock: return nativeEditorEditable(session, keys: ["visual_blocks", "lanes.visual_blocks"], fallback: session.canEdit(.visualBlocks))
         case .motionScene: return nativeEditorEditable(session, keys: ["motion_scenes", "lanes.motion_scenes"], fallback: session.canEdit(.motionScenes)) && !session.isMotionSceneReadOnly(id: selection.id)
         case .cameraEffect: return nativeEditorEditable(session, keys: ["camera_effects", "lanes.camera_effects"], fallback: session.canEdit(.cameraEffects))
         case .drawing: return session.canEditDrawings
-        case .carousel: return nativeEditorEditable(session, keys: ["carousel", "carousel_moment"], fallback: session.canEdit(.carouselMoment))
         default: return false
         }
     }
@@ -997,7 +712,9 @@ private struct NativeSelectedEffectInspector: View {
         let section: EditorSection
         switch selection.kind {
         case .soundEffect: keys = ["sfx.timing", "sfx"]; section = .soundEffects
-        case .mediaOverlay: keys = ["overlays.timing", "overlays"]; section = .mediaOverlays
+        case .mediaOverlay:
+            section = session.mediaOverlaySection(id: selection.id)
+            keys = section == .phoneTimedCards ? ["timed_overlay"] : ["overlays.timing", "overlays"]
         case .visualBlock:
             guard visualBlock?.kind != "montage" else { return false }
             keys = ["visual_blocks.timing", "visual_blocks"]; section = .visualBlocks
@@ -1171,19 +888,6 @@ private struct NativeSelectedEffectInspector: View {
                 Button("Remove camera effect", role: .destructive) { _ = session.deleteSelection(selection) }
                     .accessibilityIdentifier("native-editor-selected-camera-remove")
             }
-        case .carousel:
-            Section("Carousel moment") {
-                Picker("Position", selection: $carouselPosition) {
-                    ForEach(["intro", "middle", "outro"], id: \.self) { Text(Self.positionTitle($0)).tag($0) }
-                }
-                .onChange(of: carouselPosition) { _, value in session.setCarouselMomentPosition(value) }
-                .accessibilityIdentifier("native-editor-selected-carousel-position")
-            }
-            .disabled(!editable)
-            Section {
-                Button("Remove carousel moment", role: .destructive) { _ = session.deleteSelection(selection) }
-                    .accessibilityIdentifier("native-editor-selected-carousel-remove")
-            }
         default: EmptyView()
         }
     }
@@ -1199,8 +903,6 @@ private struct NativeSelectedEffectInspector: View {
         case .cameraEffect:
             guard let value = session.document.cameraEffects.first(where: { $0.id == selection.id }) else { return nil }
             return (String(localized: "Effect"), value.effect ?? String(localized: "Default"))
-        case .carousel:
-            return (String(localized: "Moment"), nativeString(session.document.carouselMoment?["id"]) ?? selection.id)
         case .drawing:
             guard let value = session.document.drawings.first(where: { $0.id == selection.id }) else { return nil }
             return (String(localized: "Strokes"), String(value.strokes.count))
@@ -1224,7 +926,7 @@ private struct NativeSelectedEffectInspector: View {
             case .soundEffect: EmptyView() // edited in the Sounds panel (KRI-288)
             case .mediaOverlay: overlayBody
             case .visualBlock: visualBody
-            case .motionScene, .cameraEffect, .carousel: advancedBody
+            case .motionScene, .cameraEffect: advancedBody
             default: EmptyView()
             }
         }
@@ -1257,8 +959,6 @@ private struct NativeSelectedEffectInspector: View {
             let raw = session.document.cameraEffects.first(where: { $0.id == selection.id })?.raw
             intensity = nativeNumber(raw?["intensity"]) ?? 0.04
             easing = CameraEmphasis.resolve(nativeString(raw?["easing"]))
-        case .carousel:
-            carouselPosition = nativeString(session.document.carouselMoment?["position"]) ?? "middle"
         default: break
         }
     }
@@ -1284,7 +984,7 @@ private func nativeLockedNoteIfNeeded(session: NativeEditorSession, keys: [Strin
 }
 
 @MainActor
-private func nativeEditorEditable(_ session: NativeEditorSession, keys: [String], fallback: Bool) -> Bool {
+func nativeEditorEditable(_ session: NativeEditorSession, keys: [String], fallback: Bool) -> Bool {
     guard let capability = keys.compactMap({ session.document.capabilities[$0] }).first else { return fallback }
     return capability.editable && fallback
 }

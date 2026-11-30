@@ -113,6 +113,68 @@ final class RequirementChipsTests: XCTestCase {
         XCTAssertNotEqual(one.id, InferredLabel(text: "Harbor Point", mediaID: "m2", clipIndex: 4).id)
     }
 
+    func testReviewPresentationRemovesOnlyRowsAlreadyExplainedByItsProse() {
+        let done = RequirementReceiptItem(json: receipt([
+            "requirement_id": .string("hook"), "status": .string("met"),
+            "reason": .string("Checked in the video."),
+        ]))!
+        let unverified = RequirementReceiptItem(json: receipt([
+            "requirement_id": .string("music"), "status": .string("partial"),
+            "verification": .string("unchecked"),
+            "reason": .string("I can't verify this one automatically yet."),
+        ]))!
+        let requirements = [
+            "hook": CreativeBriefRequirement(id: "hook", description: "Open with the London night out hook"),
+            "music": CreativeBriefRequirement(id: "music", description: "Keep the crowd noise low"),
+        ]
+        let prose = """
+        Done: Open with the London night out hook. Checked in the video.
+        Have a look at these in the video:
+        - Keep the crowd noise low
+        """
+
+        XCTAssertEqual(
+            ReviewReceiptPresentation.rowsNotAlreadyExplained([done, unverified], requirements: requirements, prose: prose)
+                .map(\.requirementID),
+            [],
+            "A first-cut review says each shown outcome once."
+        )
+    }
+
+    func testReviewPresentationKeepsRowsThatTheProseDoesNotName() {
+        let receipt = RequirementReceiptItem(json: receipt([
+            "requirement_id": .string("ending"), "status": .string("not_possible"),
+            "reason": .string("No aerial footage is available."),
+        ]))!
+        let requirements = [
+            "ending": CreativeBriefRequirement(id: "ending", description: "End on an aerial shot"),
+        ]
+
+        XCTAssertEqual(
+            ReviewReceiptPresentation.rowsNotAlreadyExplained([receipt], requirements: requirements, prose: "Your video is ready."),
+            [receipt],
+            "A receipt omitted by short or unrelated prose remains visible."
+        )
+    }
+
+    func testReviewPresentationKeepsAReceiptWhenTheSameRequestHasAnotherOutcome() {
+        let receipt = RequirementReceiptItem(json: receipt([
+            "requirement_id": .string("title"), "status": .string("partial"),
+            "reason": .string("The title ends before the video."),
+        ]))!
+        let requirements = [
+            "title": CreativeBriefRequirement(id: "title", description: "Use the London title"),
+        ]
+
+        XCTAssertEqual(
+            ReviewReceiptPresentation.rowsNotAlreadyExplained(
+                [receipt], requirements: requirements, prose: "Done: Use the London title. Checked in the video."
+            ),
+            [receipt],
+            "A Done line cannot suppress a distinct Partly done outcome."
+        )
+    }
+
     /// The lead and "also changed" only count next to receipts, and only a plain `assistant_response`
     /// question carries reply chips; odd types never throw.
     func testReplyExtrasAreTolerantAndScopedToTheirEvents() {

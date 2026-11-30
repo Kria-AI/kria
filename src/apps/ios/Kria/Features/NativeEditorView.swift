@@ -19,6 +19,7 @@ struct NativeEditorView: View {
     @StateObject private var panelDrafts = NativeEditorPanelDrafts()
     @StateObject private var panelLifecycle = NativeEditorPanelLifecycle()
     @State private var panel: NativeEditorPanel?
+    @State private var showsClipOrder = false
     /// A timeline gap tapped: the Split tool opens its picker aimed at that panel, then clears this.
     @State private var splitAddRequest: NativeSplitAddRequest?
     /// KRI-240: the caption line open in the caption editor (plan 026 D27: the
@@ -188,11 +189,6 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
-        // KRI-1162: the BACKGROUND lane's fill strip and a window's inspector open the Background tool.
-        .onChange(of: session.backgroundToolRequest) { _, _ in
-            inspector = nil
-            changePanel(to: .background)
-        }
         // A tall panel is a per-session choice: opening a tool later must
         // never start out covering the preview.
         .onChange(of: panel == nil) { _, closed in
@@ -238,6 +234,7 @@ struct NativeEditorView: View {
                     .presentationDragIndicator(.visible)
             }
             .sheet(item: $emptyAddClip) { NativeEditorAddClipSheet(session: session, launch: $0) }
+            .sheet(isPresented: $showsClipOrder) { NativeEditorClipOrderSheet(session: session) }
             .onChange(of: deviceLocalFile) { _, file in
                 if let file { session.showDeviceOutput(file) }
             }
@@ -315,7 +312,9 @@ struct NativeEditorView: View {
                 titleVisibility: .visible
             ) {
                 Button("Save and exit") { Task { await saveAndExit() } }
-                Button("Discard changes", role: .destructive, action: leave)
+                if session.canDiscardChanges {
+                    Button("Discard changes", role: .destructive) { if session.discardChanges() { leave() } }
+                }
                 Button("Stay", role: .cancel) {}
             } message: {
                 Text("Stay in the editor to keep working, or save before leaving. Discarding loses your unsaved changes.")
@@ -698,11 +697,12 @@ struct NativeEditorView: View {
                             } else if let selection = session.selection, selection.kind == .clip {
                                 NativeEditorContextStrip(
                                     session: session,
-                                    onAdjust: { inspector = .adjust },
+                                    onAdjust: { openClipPanel(.edit) },
                                     onCrop: { inspector = .crop(selection) },
                                     onTilt: { inspector = .tilt(selection) },
+                                    onDim: { inspector = .dim(selection) },
                                     onRange: { inspector = .sourceWindow(selection) },
-                                    onTransition: { inspector = .selection(selection) }
+                                    onTransition: { openClipPanel(.transition) }
                                 )
                                     .transition(panelTransition)
                             }
@@ -743,7 +743,14 @@ struct NativeEditorView: View {
                                     .transition(panelTransition)
                             }
                             if !keyboardVisible && !lineEditing {
-                                NativeEditorToolRail(selected: panel?.tool, connected: true, showsDraw: session.canAddDrawing, showsBackground: session.canEditSpeakerBackground, showsSplit: session.canEditSplitScreen, onSelect: selectTool)
+                                NativeEditorToolRail(
+                                    selected: panel?.tool, connected: true,
+                                    showsDraw: session.canAddDrawing,
+                                    showsBackground: session.canEditSpeakerBackground,
+                                    showsSplit: session.canEditSplitScreen,
+                                    showsReorder: session.canReorderClips && session.clipOrderItems.count > 1,
+                                    onSelect: selectTool
+                                )
                             }
                         }
                         .frame(width: panelIsOpen ? max(0, area.size.width - 24) : min(328, max(0, area.size.width - 24)))
@@ -784,7 +791,10 @@ struct NativeEditorView: View {
     @ViewBuilder private func panelContent(captionEditLines: Int) -> some View {
         switch panel {
         case .textCreation:
-            NativeTextCreationPanel(session: session, onDone: textCreated, onSelectBlock: { openTextBlock($0) })
+            NativeTextCreationPanel(session: session, onDone: textCreated, onSelectBlock: { openTextBlock($0) },
+                                    onOpenIntroStyles: session.canOfferIntroStyles ? { openIntroStyles() } : nil)
+        case .introStyles:
+            NativeIntroStylesPanel(session: session, projectID: project.id) { changePanel(to: nil) }
         case .text(let id):
             // KRI-508: an existing text opens on Edit text with the keyboard up; a text just created
             // from the Text tab keeps opening on Style.
@@ -793,7 +803,8 @@ struct NativeEditorView: View {
                 id: id, session: session, initialTab: startsOnEdit ? .edit : .style,
                 configuration: NativeTextPanelConfiguration(
                     focusesContentOnAppear: startsOnEdit,
-                    onTypingChange: { setTextTypingLines($0) }
+                    onTypingChange: { setTextTypingLines($0) },
+                    onOpenIntroStyles: session.isIntroStyleTitleRow(id) ? { openIntroStyles() } : nil
                 ),
                 onDone: textEditingDone
             ).id(id)
@@ -820,6 +831,23 @@ struct NativeEditorView: View {
             NativeDrawingPanel(session: session, id: id, onDrawMore: { enterDrawMode(appendingTo: id) }, onDone: { changePanel(to: nil) }).id(id)
         case .split:
             NativeSplitPanel(session: session, addRequest: $splitAddRequest) { changePanel(to: nil) }
+        case .music:
+            NativeMusicPanel(session: session) { changePanel(to: nil) }
+        case .carousel:
+            NativeCarouselPanel(session: session) { changePanel(to: nil) }
+        case .backgroundBar(let id):
+            // The panel covers the timeline, so Done keeps the bar selected: its trim handles are what the creator closes the panel for.
+            NativeBackgroundBarPanel(session: session, barID: id) { changePanel(to: nil) }.id(id)
+        case .clip:
+            // The sheets keep the panel open underneath; `changePanel` is what clears them.
+            NativeClipPanel(session: session, tab: $panelDrafts.clipTab, onOpen: { screen, selection in
+                switch screen {
+                case .range: inspector = .sourceWindow(selection)
+                case .crop: inspector = .crop(selection)
+                case .tilt: inspector = .tilt(selection)
+                case .dim: inspector = .dim(selection)
+                }
+            }) { changePanel(to: nil) }
         case nil:
             EmptyView()
         }
@@ -844,7 +872,7 @@ struct NativeEditorView: View {
             // An empty draft returns nil and the pending-text observer closes the panel.
             if let selection = session.finishTextCreation() { textCreated(selection) }
         case .text: textEditingDone()
-        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split: changePanel(to: nil)
+        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip: changePanel(to: nil)
         case .speaker:
             if session.selection?.kind == .speaker { session.select(nil, seekToStart: false) }
             changePanel(to: nil)
@@ -878,6 +906,12 @@ struct NativeEditorView: View {
         }
     }
 
+    /// The context strip's Adjust and Transition buttons. The tab is chosen before the panel opens, so a tap while it is open switches tabs.
+    private func openClipPanel(_ tab: NativeClipTab) {
+        panelDrafts.clipTab = tab
+        changePanel(to: .clip)
+    }
+
     private func selectTool(_ tool: NativeEditorTool) {
         if panel?.tool == tool {
             changePanel(to: nil)
@@ -897,6 +931,9 @@ struct NativeEditorView: View {
         case .visuals:
             changePanel(to: .visuals)
             session.select(nil)
+        case .reorder:
+            changePanel(to: nil)
+            showsClipOrder = true
         case .background: changePanel(to: .background)
         case .sounds: changePanel(to: .sounds)
         case .split: changePanel(to: .split)
@@ -939,6 +976,16 @@ struct NativeEditorView: View {
         changePanel(to: .text(id))
     }
 
+    /// KRI-1633: "Try intro styles". Leaves the new-text draft (as opening a text row does) so the swap is its own undo step.
+    private func openIntroStyles() {
+        guard session.canOfferIntroStyles else { return }
+        session.cancelTextCreation()
+        withAnimation(shouldReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+            panelExpansion = max(panelExpansion, 0.55)
+        }
+        changePanel(to: .introStyles)
+    }
+
     /// KRI-589: opens Draw mode. Playback pauses, the panel closes, the finger canvas covers the preview and a
     /// toolbar replaces the timeline (so nothing can be scrubbed or selected underneath). "Draw more" first
     /// shows the drawing finished, so the new strokes land against what is already there.
@@ -975,6 +1022,10 @@ struct NativeEditorView: View {
         guard let selection = session.selection else {
             if case .text = panel { changePanel(to: nil) }
             if panel == .speaker { changePanel(to: nil) }
+            switch panel {
+            case .music, .carousel, .backgroundBar, .clip: changePanel(to: nil)
+            default: break
+            }
             selectedTextForActions = nil
             selectedSoundEffectForActions = nil
             return
@@ -1024,8 +1075,20 @@ struct NativeEditorView: View {
             return
         }
         selectedTextForActions = nil
-        // The Split panel selects clips itself (this clip, a panel's member); that must not close it.
-        if panel == .split, selection.kind == .clip { return }
+        if selection.kind == .music {
+            changePanel(to: .music)
+            return
+        }
+        if selection.kind == .carousel {
+            changePanel(to: .carousel)
+            return
+        }
+        if selection.kind == .speakerBackgroundWindow {
+            changePanel(to: .backgroundBar(selection.id))
+            return
+        }
+        // The Split panel selects clips itself (this clip, a panel's member), and a Clip panel's Duplicate selects the copy; neither closes it.
+        if panel == .split || panel == .clip, selection.kind == .clip { return }
         changePanel(to: nil)
         if selection.kind != .clip { inspector = .selection(selection) }
     }
@@ -1137,14 +1200,7 @@ struct NativeEditorView: View {
     }
 
     private func saveAndExit() async {
-        await session.save()
-        guard !session.hasUnsavedChanges else { return }
-        switch session.saveState {
-        case .loadFailed, .failed, .renderRetryNeeded, .deviceRenderRetryNeeded:
-            return
-        default:
-            leave()
-        }
+        if await session.saveForExit() { leave() }
     }
 }
 
@@ -1180,11 +1236,12 @@ private struct NativeEditorLoadSurface: View {
 private enum NativeEditorInspector: Identifiable {
     case tool(NativeEditorTool)
     case selection(EditorSelection)
-    case adjust
     /// KRI-44: the shared Crop editor for the selected clip.
     case crop(EditorSelection)
     /// KRI-1136: turn the selected clip to any angle and pick its corner background.
     case tilt(EditorSelection)
+    /// Darken the selected clip's picture, or every clip's.
+    case dim(EditorSelection)
     /// KRI-717: the Range picker for the selected clip's source window.
     case sourceWindow(EditorSelection)
     /// KRI-306: Vertical / Landscape and Black bars / Crop for the finished video.
@@ -1194,9 +1251,9 @@ private enum NativeEditorInspector: Identifiable {
         switch self {
         case .tool(let tool): return "tool-\(tool.rawValue)"
         case .selection(let selection): return "selection-\(selection.kind.rawValue)-\(selection.id)"
-        case .adjust: return "adjust"
         case .crop(let selection): return "crop-\(selection.kind.rawValue)-\(selection.id)"
         case .tilt(let selection): return "tilt-\(selection.kind.rawValue)-\(selection.id)"
+        case .dim(let selection): return "dim-\(selection.kind.rawValue)-\(selection.id)"
         case .sourceWindow(let selection): return "range-\(selection.kind.rawValue)-\(selection.id)"
         case .videoShape: return "video-shape"
         }
@@ -1220,9 +1277,9 @@ private enum NativeEditorInspector: Identifiable {
             case .speakerBackgroundWindow: return String(localized: "Background", comment: "Kind of timeline item")
             case .speaker: return String(localized: "You", comment: "Timeline item: the speaker in the video")
             }
-        case .adjust: return String(localized: "Adjust", comment: "Editor inspector title")
         case .crop: return String(localized: "Crop", comment: "Editor inspector title")
         case .tilt: return String(localized: "Tilt", comment: "Editor inspector title")
+        case .dim: return String(localized: "Dim", comment: "Editor inspector title: darken a clip's picture")
         case .sourceWindow: return String(localized: "Range", comment: "Editor inspector title: the part of the source clip used")
         case .videoShape: return String(localized: "Video shape")
         }
@@ -1251,9 +1308,9 @@ private struct NativeEditorInspectorView: View {
                 case .tool(.sounds): NativeSoundsInspector(session: session)
                 case .tool: NativeEditorUnavailableView(title: String(localized: "Editor"), reason: String(localized: "This tool is not available for the current render."), systemImage: "lock")
                 case .selection(let selection): NativeSelectionInspector(selection: selection, session: session)
-                case .adjust: NativeAdjustInspector(session: session)
                 case .crop(let selection): NativeCropSheet(session: session, selection: selection, embedded: true)
                 case .tilt(let selection): NativeTiltSheet(session: session, uploads: uploads, projectID: projectID, selection: selection)
+                case .dim(let selection): NativeDimSheet(session: session, selection: selection)
                 case .sourceWindow(let selection): NativeSourceWindowSheet(session: session, selection: selection, embedded: true)
                 case .videoShape: NativeVideoShapeInspector(session: session)
                 }
@@ -1280,9 +1337,6 @@ private struct NativeKriaInspector: View {
             VStack(alignment: .leading, spacing: 14) {
                 Text("A considered next move")
                     .font(KriaFont.headline(29))
-                Text("Kria keeps proposals reversible. Pick one to make a small, visible change, then decide whether to save.")
-                    .font(KriaFont.body(15))
-                    .foregroundStyle(KriaColor.zinc)
                 NativeProposalCard(title: String(localized: "Give the story a starting point"), detail: String(localized: "Add a clean text hook to the opening frame."), actionTitle: String(localized: "Add hook")) {
                     session.addText()
                 }
@@ -1470,6 +1524,7 @@ private struct NativeSoundsControls: View {
     private var volume: Binding<Double> {
         Binding(get: { session.draft.music?.volume ?? 0 }, set: { session.setMusicVolume($0) })
     }
+    private var musicPercent: Int { Int((volume.wrappedValue * 100).rounded()) }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let song = session.yourSong {
@@ -1501,20 +1556,16 @@ private struct NativeSoundsControls: View {
                 HStack(spacing: 12) {
                     Image(systemName: "music.note").frame(width: 44, height: 44)
                         .background(KriaColor.sage, in: RoundedRectangle(cornerRadius: 12))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(session.draft.music?.title ?? String(localized: "Music")).font(KriaFont.body(15).weight(.semibold))
-                        Text("Music track").font(KriaFont.body(12)).foregroundStyle(KriaColor.zinc)
-                    }
+                        .accessibilityHidden(true)
+                    Text(session.draft.music?.title ?? String(localized: "Music")).font(KriaFont.body(15).weight(.semibold))
                     Spacer(minLength: 0)
                 }
-                HStack(spacing: 12) {
-                    Text("Volume")
-                    NativeEditorSlider(session: session, value: volume, in: 0...1) { Text("Music volume") }
-                    Text("\(Int(volume.wrappedValue * 100))%")
-                        .font(.system(.caption, design: .monospaced)).frame(width: 42, alignment: .trailing)
-                }
                 .frame(minHeight: 44)
-                .accessibilityIdentifier("native-editor-music-volume")
+                NativeLabeledSlider(
+                    session: session, title: String(localized: "Music"), accessibilityName: String(localized: "Music volume"),
+                    value: volume, in: 0...1, step: 0.01, valueText: "\(musicPercent)%", accessibilityValue: "\(musicPercent)%",
+                    identifier: "native-editor-music-volume"
+                )
                 .disabled(!session.canEditMix)
             }
             if session.hasOriginalAudioControl {
@@ -1571,32 +1622,5 @@ private struct NativeStylesInspector: View {
         }
         .padding(24)
         .onAppear { selected = session.draft.text.last?.style ?? "Fraunces" }
-    }
-}
-
-private struct NativeAdjustInspector: View {
-    @ObservedObject var session: NativeEditorSession
-
-    var body: some View {
-        Form {
-            Section("Selected clip") {
-                Button("Move earlier") { session.moveSelected(by: -0.1) }
-                Button("Move later") { session.moveSelected(by: 0.1) }
-                Button("Slide source earlier") { session.slideSourceWindow(by: -0.1) }
-                Button("Slide source later") { session.slideSourceWindow(by: 0.1) }
-            }
-            .disabled(!session.canEditTimeline)
-            Section { Text("Trim handles appear in the timeline as soon as a clip is selected. These small nudge controls keep the adjustment reversible and precise.").font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc) }
-            if let selection = session.selection, selection.kind == .clip {
-                NativeFootagePanel(session: session, selection: selection)
-                    .disabled(!session.canEdit(.timeline))
-            }
-            if let clipID = session.selection?.kind == .clip ? session.selection?.id : nil {
-                NativeClipAudioSection(clipID: clipID, session: session)
-            }
-            if !session.canEditTimeline {
-                Section { Label("Clip edits are locked for this render.", systemImage: "lock") }
-            }
-        }
     }
 }

@@ -98,18 +98,18 @@ The pilot does not satisfy or remove the remaining KRI-29 release gates.
 
 How long a source may be is one table, `SOURCE_LENGTH_POLICY` in
 `src/apps/api/app/services/source_length_policy.py`: one row per format and source kind
-(library media 1800 s, Talking clip 300 s, speech-cut speaker 300 s, speech-cleanup analysis
-window 300 s, slide video 90 s, creator song 600 s). To change a limit, change its row; every
-reader follows:
+(library media 1800 s, native Talking clip 600 s, legacy cloud Talking 300 s, speech-cut speaker 300 s, speech-cleanup analysis
+window 300 s (Talking embedded speech uses its source cap), slide video 90 s, creator song 600 s).
+To change a limit, change its row; every reader follows:
 
 - `/capabilities` `formats[].max_duration_s` and the thread's `media_capabilities.*.max_duration_s`.
   The iPhone refuses a longer file when it is picked (`CreationUploadError.tooLong`, before the
   copy, proxy or upload) and the camera roll reads the library row the same way.
 - `upload-urls` refuses a proxy whose original is too long, and attach/replace refuse from the
-  probed length, so a build without the pick-time check is refused before any plan exists.
+  probed length (for Talking proxies, the verified original length), so a build without the pick-time check is refused before any plan exists.
 - The dispatch gate, the phone compilers and the workers read the same rows.
 - Speech cleanup never analyses part of a source it plays in full: a voiceover or Talking take
-  longer than the analysis window is `source_too_long`. The window limits cleanup only: a
+  longer than its own analysis window is `source_too_long`. The window limits cleanup only: a
   voiceover longer than it is still accepted at pick and registration. A talking-head spine's cut window is
   reported as `window_clamp`.
 
@@ -771,6 +771,10 @@ three extra lanes on top of the unchanged speaker clip + captions:
   `test_ios_level_test_pins_the_server_duck_gain`. Device check: enable the
   flag on the local API, render a Talking edit whose SFX lands on a word and
   one in a pause, and listen on the iPhone dev build.
+  Rows the engine owns: `cmsfx-*` (a colour moment's edge, KRI-1350) and `introsfx-<line id>`
+  (an intro scene's own sound on its title line's entrance, KRI-1613, `INTRO_SCENE_SOUND_ENABLED`;
+  `docs/pipelines/intro-scene.md`). Every Save re-pins them and Range never moves them through
+  source time. Export proof: `IntroSceneSoundExportTests.swift` in KriaMediaEngine.
   Music under speech (KRI-1562): `TalkingMusicDuckLevelTests.swift` proves the
   engine duck on tones. `scripts/dev/kri1562-listening-check.sh [--takes DIR]`
   runs real talking takes (or `--synthetic` stand-ins) through the real compiler
@@ -930,6 +934,18 @@ narrated Voiceover (`_run_phone_narrated_job`). Flag `PHONE_TIMED_CARDS_ENABLED`
 - **Editor round-trip**: the grounded rows persist as `variants[i].phone_timed_cards`; a guided
   text-only Save re-attaches them (`phone_editor._compile_editor_commit`); Voiceover edits
   derive the lane from the pinned recipe like any KRI-281 lane.
+- **Photos over the videos**: a montage brief's `photo_placement: overlay` moves its
+  selected photos out of the primary sequence. The approved photo IDs are bound to their exact
+  visual receipts; the writer allocates frame-aligned card windows over the compiled video
+  clock without displacing existing timed cards. If the card lane is unavailable or the photos
+  cannot fit, approval reports the limit. An explicit `photo_placement: sequence` and requests
+  without a placement rule keep ordinary photo cuts.
+- **Guided montage editing**: the scoped chat operation
+  `convert_sequential_photos_to_overlays` removes the photo occurrences from the existing draft
+  and places their approved assets over the remaining video windows. The new
+  `phone_timed_cards` commit section replaces only that card lane; it never accepts an unbound
+  source. The iPhone still sends ordinary `media_overlays` separately. The same timed card
+  capability gates creation and editing. Save, reopen and export use the pinned card rows.
 - **Flag off**: byte-identical -- no `timed_cards` manifest key (hashes unchanged),
   `media_overlays` keeps `unsupported_on_phone`, strategies stripped with a notice, the
   worker writes a `matcher: "disabled"` receipt and no lane. Apply / rollback: `fly secrets set
@@ -1642,6 +1658,28 @@ need the KRI-297 track in `replace_editor_lanes` first. Tests:
 `test_voiceover_beat*` in `tests/tasks/test_phone_subtitled_narrated_dispatch.py`.
 Rollback: `fly secrets set PHONE_VOICEOVER_REACTION_BEATS_ENABLED=false --app
 nova-video` + `fly machine restart <id>` (api + worker + light).
+
+**Sound cues on a montage with a recorded voiceover (KRI-1598).** "A whoosh when I
+say Barcelona" on a montage-family edit with a recorded voiceover
+(`_run_phone_voiceover_montage_job`, archetype `voiceover`). Sound only: photos,
+stickers and the closing shot stay unavailable there. Gate
+`phone_rollout.phone_voiceover_montage_sound_cues_supported()` =
+`PHONE_VOICEOVER_MONTAGE_SOUND_CUES_ENABLED` (default false) + the Voiceover beats
+gate above. While it holds, the manifest adds `reaction_beats:sound_only`
+(`reaction_beats` itself stays `phone_talking_only`, so nothing reads it as "photos
+work here"), the Main Creator gets `_MONTAGE_SOUND_CUES_PROMPT_SECTION`, and the
+repair keeps each beat's sound, takes its picture off and drops picture-only beats
+and `closing_media` with one notice. The worker transcribes the voice once, seeded
+with the cue words (the general `sfx_ask` reuses those words and leaves the cues'
+moments alone), keeps only words before the compiler's voice cap (the voice plays
+from frame 0, so its clock is the montage clock), grounds the cues with
+`_phone_narrated_reaction_lanes`, and puts cue and chosen sounds in one
+`replace_editor_lanes` call beside any timed cards. A compile refusal demotes both
+receipts; `phone_beat_receipt` lands on the variant and the brief judge quotes its
+times. Tests: `tests/tasks/test_kri1598_montage_sound_cues.py`,
+`tests/services/test_kri1598_montage_sound_cues_plan.py`. Enable / rollback:
+`fly secrets set PHONE_VOICEOVER_MONTAGE_SOUND_CUES_ENABLED=true|false --app
+nova-video` + `fly machine restart <id>` (api + worker).
 
 **Chat edits the picture cards (KRI-661).** A phone Talking edit offers the `overlay`
 op family to the copilot once its draft base carries the cards
@@ -4314,6 +4352,16 @@ Simulator before/after: `scripts/ios/qendresa-card-layout-e2e.py prepare OUT --f
 passes on a misread dimmed caption) must flip, `full_speaker` stays, and the rendered-frame face
 check plus its negative control and the watermark check must hold.
 
+## Cards past the frame edge and stickers (KRI-1616)
+
+A placed card may hang past the side of the frame while a quarter of its width stays on the
+canvas (`portable_visual.EDGE_BLEED_KEEP_ON_CANVAS`, Swift `VisualMediaPlacement.edgeBleedKeepOnCanvas`;
+shared fixture `tests/fixtures/edge-bleed-bound/v1.json`). A build below
+`INTRO_EDGE_BLEED_PROTOCOL` (64) refuses a placement centred outside [0, 1], so it gets 426
+`client_update_required` `edge_bleed` for such a recipe and for a Save of such a card. Intro
+stickers are ordinary overlay stills: the export keeps their alpha and needs no capability token.
+Details, gates and parity: `docs/pipelines/intro-scene.md` ("Stickers and edge bleed").
+
 ## Talking card strip (KRI-1478)
 
 A wide (landscape) layout card is cut to its measured text column (`source_crop` on the card
@@ -4746,7 +4794,8 @@ gone and the row still saves.
 **Chat.** `patch_slots.tilt.backdrop` accepts `{"kind": "media", "asset_id": ...}` only while
 `timeline_patch_capabilities.tilt_backdrop_media` is open and only for an id in the snapshot's `tilt_backdrop_pool`
 (`clip_tilt_media.txt` teaches it, `EDIT_COPILOT_PROMPT_VERSION` `2026-11-01-v102`); an id outside the pool is refused in
-a plain sentence and never reaches the draft.
+a plain sentence and never reaches the draft. In tools mode the `patch_slots` tool's `tilt.backdrop` lists the `media`
+kind and `asset_id` only while that capability is open (`offered_tilt_parts`, shared with the parser; KRI-1648).
 
 Failure modes and what pins each: an older build decodes the recipe (426 above, `test_clip_backdrop_media.py`);
 asset not in the pool or not ready (the 422 and `test_clip_backdrop_media_save.py`); asset deleted after Save (the
@@ -4799,6 +4848,8 @@ clamped with a sentence, a relative one is clamped against each clip's own zoom 
 "fill the corners", `EDIT_COPILOT_PROMPT_VERSION` `2026-11-02-v108`), the snapshot's per-clip zoom and
 `timeline_patch_capabilities.tilt_zoom` exist only while `clips.tilt_zoom` is open, so a closed gate leaves every prompt and
 snapshot byte-identical. `{"tilt":null}` resets the zoom with the rest; `{"tilt":{"zoom":1}}` resets only the zoom.
+In tools mode the `patch_slots` tool's `tilt` lists `zoom` / `zoom_delta` only while
+`timeline_patch_capabilities.tilt_zoom` is open (`offered_tilt_parts`, shared with the parser; KRI-1648).
 
 Failure modes and what pins each: zoom after the rotation or about the wrong pivot (`ClipTiltCompositionTests.testZoom*`,
 `ClipTiltRenderTests`, pixel reads of a red marker and the corners); double application on a letterboxed clip
@@ -4808,6 +4859,50 @@ one writer dropping it (same test); zoom 1.0 changing bytes (`test_a_zoom_of_one
 (`test_clip_tilt_zoom_save.py`); the capability without flag or protocol (same file); chat zoom out of range and a look clip
 (`test_clip_tilt_zoom_ai.py`); Reset leaving the zoom (`testZoomIsStoredOnTheRowResetClearsIt...`, `NativeTiltUITests`);
 Python/Swift drift (`tests/fixtures/clip-tilt-row/v1.json`, valid, invalid and compose cases read by both).
+
+## Clip dim
+
+| Capability | Recipe field | Gate | Detail |
+|---|---|---|---|
+| `clipDim` | `dim` (`0 < dim <= 1`) on a main-track clip | `CLIP_DIM_ENABLED` (default off) + `clipDim` in `PHONE_RENDER_VERIFIED_FEATURES` + client protocol >= `CLIP_DIM_MIN_CLIENT_PROTOCOL` (`CLIP_DIM_PROTOCOL`) | `KriaMediaEngine` darkens the clip's picture on device; the server stores the row value and compiles it into the recipe; the cloud renderer has no `clipDim` |
+
+What the creator sees: a clip or photo drawn darker evenly, 0 to 100% (100% is black). Text, captions, stickers
+and drawings stay at full brightness. This is separate from a text design's scrim (`TextScrim`), which is unchanged.
+
+Wire: the editor row stores `clips[i]["dim"]`, a strength 0.01..1 in hundredths, absent when off
+(`app.kria.clip_dim`, `Kria/Core/ClipDim.swift`, shared fixture `tests/fixtures/clip-dim-row/v1.json`). Both sides
+read a value the same way: negative is refused, below 0.01 is no dim, the rest rounds half up to hundredths as
+`floor(dim * 100 + 0.5) / 100` in doubles, and above 1 is refused. A Save that
+omits `dim` keeps the stored value; an explicit null (or 0) removes it. Every phone writer that recompiles row
+fields (`phone_authored_timeline`, `phone_guided_plan` through the guided segment, `phone_voiceover_cut`) copies it
+to `TimelineClip.dim`, the voiceover timeline projects it back to the row, and a Talking lane Save carries the
+previous recipe's dims (`_with_previous_clip_dims`). An undimmed row compiles byte-identical recipes.
+
+Drawing: `RecipeVideoCompositor.dimmed` multiplies each ENCODED sRGB channel by `1 - dim` (the compositor works in
+linear light, so it converts, multiplies and converts back; a linear multiply would leave 50% at about 73%). It runs
+on the clip's picture and its tilt backdrop, before the clip's fade or transition blend and below every text layer.
+A Talking speaker's person mask and the text-behind-subject matte are both found on the undimmed picture (the text
+matte's scene is a second below-text pass with the dims removed that replays the frame's speaker matte answers).
+`LivePreviewComposition` takes a dim change in
+place, so the editor slider updates the paused preview without a rebuild.
+
+Editor: `clips.dim` in `editor_capabilities` (same edits as `clips.tilt`: device render, an authored timeline, a
+guided/montage edit with its revision, or a phone Voiceover cut), and only to a build at the protocol: a chat
+worker judges the build that sent the message. The clip strip's Dim button opens
+`NativeDimSheet` (slider, -/+ 5%, Remove, Apply to all). Save refusals: 422 `clip_dim_unavailable` for a new dim
+while the gate is closed (removing one is always allowed) and 426 `client_update_required` (`clip_dim`) for an older
+build replacing the timeline of a dimmed edit or polling a dimmed recipe.
+
+Chat: `patch_slots` `{"dim": 0.4}` or `{"dim": null}` with the usual selectors (`{"all": true}` for the whole
+edit, `slot_indexes` for one clip, EDITOR FOCUS for "this clip"), taught by `prompts/edit_copilot_ops/clip_dim.txt`
+only while `timeline_patch_capabilities.dim` is open. In tools mode the `patch_slots` tool offers `dim` (nullable)
+only while it is open too (`offered_patch_keys`, shared with the parser). Receipts read "Dimmed 3 clips 40%",
+"Removed the dim from clip 2".
+
+Rollout order: physical-iPhone preview and export check, then add `clipDim` to `PHONE_RENDER_VERIFIED_FEATURES`
+(a JSON array) and set `CLIP_DIM_ENABLED=true` (api + worker, restart), then ship the TestFlight build at the
+protocol. Rollback is `CLIP_DIM_ENABLED=false` (+ restart); pinned recipes keep their dim. Off-guard:
+`test_clip_dim_flag_off_is_byte_identical` (`tests/routes/test_clip_dim_editor_save.py`).
 
 ## Colour moments (KRI-1350)
 

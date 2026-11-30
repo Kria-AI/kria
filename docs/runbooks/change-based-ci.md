@@ -1,7 +1,10 @@
 # Change-based CI
 
 PRs targeting `main` or `dev` select whole suites from their merge-base diff.
-Every push to `main` runs full API coverage and an iOS build/unit/smoke release check.
+Every push to `main` runs full API coverage. Its iOS build/unit/smoke release
+check, and the TestFlight dispatch that follows it, start only when an iPhone or
+release input changed since the last green push run (see "When a push to `main`
+gets a Mac").
 PRs run the affected iOS build/unit phase and a focused UI subset when selected;
 the exhaustive iOS UI phase runs nightly and on manual dispatch. Web application
 tests and lint are retired; public web assets bundled into iOS remain covered
@@ -31,7 +34,7 @@ Other specialized workflows and deployment triggers retain their existing rules.
 
 The `ios_ui` output identifies UI-affecting changes and always implies
 `ios=true`; PRs run smoke and the affected UI group or changed test methods.
-When selection is broad, PRs run the smoke tripwire. Main pushes run one build/unit/smoke lane; the complete UI suite runs nightly
+When selection is broad, PRs run the smoke tripwire. Main pushes run one build/unit/smoke lane when an iPhone or release input changed; the complete UI suite runs nightly
 and on manual dispatch. See the
 [iOS runbook](ios-development.md#change-based-ci) for phase commands and cache reuse.
 
@@ -111,9 +114,29 @@ Files are packed by measured time, longest first into the lightest shard, from
 `scripts/ci/api-test-timings.json` (files of 5 s and more; any other file weighs
 0.5 s). A missing or malformed timings file only makes the shards uneven; every
 file still runs once. Each shard hands pytest its files in path order, never in
-packing order: xdist's `load` mode gives each worker a run of consecutive tests,
-which tends to keep CPU-heavy neighbours in `tests/pipeline/` on the same
-worker, one after another, without guaranteeing it.
+packing order.
+
+In CI a test file stays on one xdist worker and a worker takes the next file
+when it frees up (`--dist loadfile --no-loadscope-reorder`, KRI-1668). The
+runner prints "Hand-out: every test file of this shard ran on one worker." and
+fails the shard if a file ended up on two, or if nothing was recorded. Laptops,
+the gate runner and a plain `pytest -n` keep xdist's default `load` mode: they
+share one database.
+
+Two repository variables are the way back, with no code change:
+
+| Variable | Value | Effect |
+| --- | --- | --- |
+| `CI_API_TEST_HANDOUT` | `load` | xdist's default hand-out again (big consecutive blocks per worker) |
+| `CI_API_DB_PER_WORKER` | anything but `on` | one shared test database instead of one per worker (KRI-1637) |
+
+```sh
+gh variable set CI_API_TEST_HANDOUT --repo Kria-AI/kria --body load
+```
+
+Measure the weights in the layout they are for. Weights taken from the `load`
+layout under-weighed six files by 1.4 to 1.8 times: there they ran at the end
+of their shard with the machine to themselves (KRI-1668, round 3).
 
 To refresh the timings (a few runs' worth is enough; each shard attempts to
 upload its junit report as `api-junit-<run-id>-<shard>-<attempt>` for 3 days).
@@ -135,6 +158,22 @@ arm (runs 44651481740, 44658565495, 44664494076):
 | three packed, `load` mode | 16.2 min | 1 | slide-post delivery tests in 3 of 5 repeats (KRI-1545) |
 | three packed, `--dist loadfile` | not adopted | 5, one test at a median of 53 s | none |
 | three packed, `load` mode, KRI-1545 lock (adopted 2026-11-20) | 18.3 min | 2 | none |
+
+Measured on 2026-11-29 on a throwaway branch, each shard run once per layout on
+the same machine, nine repeats (run 46311820322, 54 jobs, all green, 55,206
+tests with identical outcomes in both layouts). `--dist loadfile` was not
+adopted on 2026-11-20 because of tests near their limit; here no test passed
+75% of its own limit in either layout.
+
+| Layout | Busiest worker, per shard (median of nine), s | Largest | Runner time, six shard steps | Tests above 60% of their limit |
+| --- | --- | --- | --- | --- |
+| six packed, `load` mode, 2026-11-21 weights (before) | 411, 435, 363, 356, 280, 326 | 435 | 2,483 to 2,742 s | 4 runs |
+| export-verification file split in four, weights from by-file runs, by file (adopted 2026-11-30) | 320, 321, 371, 348, 353, 325 | 371 | lower in 9 of 9 repeats, by 64 to 214 s | 2 runs |
+
+A single run still depends on which shard draws the slow machine (hosted
+runners differed by 1.6 times): the slowest shard's step was 12 to 26 s slower
+in 4 of the 9 repeats and 22 to 157 s faster in the other 5 (median 535 to
+486 s).
 
 Measured on 2026-11-21 on a throwaway branch, API job only, five repeats per
 arm on one commit (run 44913979019, 45 jobs, all green), with the locked
@@ -249,7 +288,7 @@ fixture bundle is downloaded and fails the leg unless `journey-offline` (and
 `journey-library`, when selected) succeeded, so the Linux journeys are no
 longer in front of the Mac queue. The stable `build-and-test` gate requires every leg and the contract
 job to pass when iOS is selected. Main uses one iOS build/unit/smoke lane and dispatches TestFlight after those checks
-pass. Full iOS regression runs nightly or on manual dispatch; full native
+pass, on pushes that changed an iPhone or release input (KRI-1547). Full iOS regression runs nightly or on manual dispatch; full native
 journeys run nightly or on manual CI dispatch. Neither regression path
 dispatches TestFlight.
 
@@ -270,7 +309,9 @@ scheduled runs hours after the time in the workflow, and the delay moves: about
 5 hours in mid-October 2026, 7 to 9 hours in mid-November. The schedules are
 therefore written early (KRI-1552): `ci.yml` at 17:23 UTC and `ios.yml` at
 18:23 UTC, which today start at about 00:00 to 02:00 and 01:30 to 03:00 UTC. The
-iOS nightly then runs for about two and a half hours. To see when they really start:
+iOS nightly then runs for about two and three quarter hours from its first Mac leg (2 h 44 min on
+2026-11-22, run 45084537019: three Mac legs at once at most, 100 to 104 UI tests verified per leg), about
+three hours from the moment GitHub starts it. To see when they really start:
 
 ```sh
 gh api "repos/{owner}/{repo}/actions/workflows/ios.yml/runs?event=schedule&per_page=7" \
@@ -564,7 +605,9 @@ What still runs for such a PR, unchanged:
 - The `journey` gate recomputes Mac selection from `ios_native`, so a Mac that
   is skipped when an input changed, or runs when none did, fails the gate.
 
-Nightly and manual `CI` runs and every push to `main` are not affected.
+Nightly and manual `CI` runs are not affected. A push to `main` has its own rule
+for the `iOS` workflow's Mac lane (see "When a push to `main` gets a Mac");
+Linux push CI is not affected.
 
 **Rollback:** set the repository variable `CI_MAC_SELECTION` to `full`
 (Settings, Variables, or `gh variable set CI_MAC_SELECTION --body full`). On
@@ -658,6 +701,84 @@ are the 26 above plus 7, each read:
 - 1 is `NativeEditorPlaybackAdmissionUITests`: an in-app playback fixture that
   never admitted its first frame on that runner. The same test passed on ten
   other Mac jobs within four hours, including the same branch.
+
+## When a push to `main` gets a Mac (KRI-1547)
+
+The `iOS` workflow's push lane (build, every unit test, the UI smoke tests, then
+the TestFlight dispatch) starts only when a path either side reads changed since
+the last green push run of `ios.yml` on `main`. It took about 37 Mac-minutes on
+every merge, and TestFlight then spent about 4 more deciding there was nothing
+to release on a third of its runs.
+
+- **Paths:** `main_push_input` in `scripts/ci/select-tests.py`, the union of
+  the PR rule's iPhone inputs (`native_input`: `IOS_NATIVE_INPUTS`, the fixture
+  files Swift tests open, CI policy and every path the selector cannot
+  classify) and TestFlight's own release inputs,
+  `scripts/ios/release_inputs.py`. TestFlight reads that same file to decide
+  whether to upload, so the two lists cannot drift. A journey-manifest edit
+  counts when a changed row is native; release-only version bumps never count.
+- **Baseline:** the commit of the newest completed, green push run of `ios.yml`
+  on `main` that is an ancestor of the pushed commit, not the parent commit. A
+  change whose own run was cancelled (a newer push replaced it while pending) or
+  failed is still in the diff of the next push, so it is never stranded. A green
+  run that skipped its Mac is a valid baseline: nothing the Mac reads changed
+  since the green run before it.
+- **TestFlight retry:** before this rule every push re-dispatched TestFlight,
+  so a failed release was retried by the next merge. Now, when the newest
+  TestFlight run on `main` ended without success, the push runs the Mac lane
+  (and so dispatches again). A TestFlight run still in progress is not a reason.
+- **Fail closed:** no green ancestor run, any API or git error, no `gh`, no
+  repository name or commit: the Mac runs. Only an explicit
+  `ios_native=false` drops the Mac leg from `ios.yml`'s matrix.
+- **Unchanged:** every suite is still selected; the Linux contract leg of
+  `ios.yml` and all of `ci.yml` run on every push. Only `ios.yml` asks for the
+  rule (`push_native_selection: true` on its `changes` job, which may read
+  Actions); `ci.yml`'s push outputs are byte-identical to before. Nightly and
+  manual runs always start the Mac.
+- **Summary line:** "iPhone inputs: unchanged since <commit> (iOS push run
+  <id>): no Mac, ..." or the reason the Mac runs.
+
+**What it costs:** the nightly becomes the only full native run on unchanged
+inputs. A pull request that changes a file the iPhone build reads but the input
+list does not know (the KRI-1534 gap) now also gets no Mac on `main`; the next
+nightly or the next iPhone change catches it, not the merge. This is why the rule
+waits for three green nightlies in a row before it ships.
+
+**Rollback:** `gh variable set CI_MAC_SELECTION --body full`, the same switch as
+the PR rule. Every push starts the Mac again from the next run; no code change.
+
+**Replay** (2026-11-06 to 11-22, run list and local git only, no paid call; selector as of 2026-11-23, after KRI-1551 classified more root paths):
+
+| | Pushes | No Mac under the rule |
+| --- | --- | --- |
+| Each push compared with its own parent (upper bound) | 358 | 123 (34%) |
+| Real queue: each run compared with the last green run before it | 352 | 30 (9%) |
+
+The real figure lies between the two. Today a push waits behind a ~40-minute
+Mac run and pending runs are replaced, so one run covers 2 to 13 commits and
+almost always contains an iPhone change. Under the rule a run with no Mac ends
+in minutes, so runs cover fewer commits. Most ranges that need a Mac touch
+`src/apps/ios/` (239 of 304 in the first replay); after that `src/apps/api/app/config.py` (131, a
+TestFlight release input that changes with every new flag), a native journey
+row (103) and unclassified root paths such as `.gitignore` and `fly.toml`.
+In the same period 20 pushes would have run the Mac because the last
+TestFlight run was red (the replay checks that first, so some of them changed
+an input too).
+
+To see what a push would decide, read-only:
+
+```sh
+GITHUB_REPOSITORY=Kria-AI/kria python3 -c 'import importlib.util as u, subprocess
+s = u.spec_from_file_location("s", "scripts/ci/select-tests.py"); m = u.module_from_spec(s); s.loader.exec_module(m)
+print(m.main_push_native(subprocess.check_output(["git", "rev-parse", "origin/main"], text=True).strip()))'
+```
+
+Guards: `MainPushMacTests` in `scripts/ci/test_select_tests.py` (its docstring
+lists the failure modes; it replays the issue's sequence on recorded run
+history: an iPhone push whose run was cancelled, then an API-only push, still
+gets the Mac; an API-only push after a green run does not) and
+`ReleaseInputTests` in `scripts/ios/tests/test_testflight_release.py` (runs the
+TestFlight gate's own shell on a scratch repository and pins its list).
 
 ## When a nightly goes red (KRI-1549)
 

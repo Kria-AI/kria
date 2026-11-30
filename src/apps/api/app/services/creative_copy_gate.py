@@ -101,7 +101,10 @@ def creative_copy_problem(
             strategy.get(target) or target not in (strategy.get("omitted_copy_targets") or [])
         ):
             return say(
-                en="You asked to leave that text out. Let's update the plan before rendering.",
+                en=(
+                    "You asked to leave that text out. Let's update the plan before I make the "
+                    "video."
+                ),
                 tr="O yazının olmamasını istedin. Videoyu oluşturmadan önce planı güncelleyelim.",
             )
     return None

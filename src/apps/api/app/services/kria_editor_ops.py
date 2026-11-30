@@ -29,6 +29,7 @@ from app.agents._schemas.text_element import (
     resolve_narrated_storyboard_rows,
 )
 from app.config import settings
+from app.kria.clip_dim import stored_row_dim
 from app.kria.clip_tilt import ClipTilt
 from app.kria.editor_head import payload_current
 from app.kria.split_screen import is_blank_row
@@ -82,12 +83,14 @@ _PORTABLE_FAMILIES = {
     "music_library",
     "overlay",
     "sfx",
+    "speaker_sections",
     "text",
     "title",
     "transition",
     "user_song",
     "video_shape",
     "visual_media",
+    "timed_overlay",
 }
 
 
@@ -173,6 +176,9 @@ def timeline_patch_capabilities(job: Any, variant: dict[str, Any]) -> dict[str, 
         if enabled("tilt_zoom", default=False):
             # KRI-1169: the Zoom slider's twin; open-only, like the backdrop above.
             fields["tilt_zoom"] = True
+    if enabled("dim", default=False):
+        # Present only while open, like `tilt`, so every other snapshot and prompt is unchanged.
+        fields["dim"] = True
     return fields
 
 
@@ -367,6 +373,10 @@ def _variant_slots(variant: dict[str, Any], job: Any = None) -> list[dict[str, A
         # job's clip paths so kind selectors and still-image rules see photos.
         paths = list((getattr(job, "all_candidates", None) or {}).get("clip_paths") or [])
         for row in rows:
+            # Authored Save persists its resolved source kind, and its source indexes
+            # are not necessarily indexes into the older clip_paths list.
+            if row.get("media_kind") is None and row.get("source_kind") in {"image", "video"}:
+                row["media_kind"] = row["source_kind"]
             index = row.get("clip_index")
             if (
                 row.get("media_kind") is None
@@ -705,6 +715,124 @@ def _is_guided_native(job: Any, variant: dict[str, Any]) -> bool:
     return _guided_v2_revision(job, variant) is not None
 
 
+def timed_overlay_repair_available(job: Any, variant: dict[str, Any]) -> bool:
+    """The existing native timed-card lane is the only safe target for this repair."""
+    if not (variant.get("render_destination") == "device" and _is_guided_native(job, variant)):
+        return False
+    from app.services.phone_rollout import phone_timed_cards_supported
+
+    return phone_timed_cards_supported()
+
+
+def convert_sequential_photos_to_timed_cards(
+    job: Any, variant: dict[str, Any], slots: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Replace still cuts with non-overlapping cards on unchanged video source windows."""
+    if not timed_overlay_repair_available(job, variant):
+        raise KriaEditorOpError("This native edit cannot safely move its sequential photos on top")
+    photos = [row for row in slots if not row.get("removed") and row.get("media_kind") == "image"]
+    if not photos:
+        raise KriaEditorOpError("There are no sequential photos left to move")
+    guided = _guided_v2_revision(job, variant) or {}
+    sources = {
+        str(row.get("media_id")): row
+        for row in guided.get("sources") or []
+        if isinstance(row, dict) and row.get("media_id") and row.get("kind") == "image"
+    }
+    from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
+
+    sources.update(
+        {
+            str(row.get("media_id")): row
+            for row in (getattr(job, "assembly_plan", {}) or {}).get(PHONE_VISUALS_FIELD, [])
+            if isinstance(row, dict) and row.get("media_id") and row.get("kind") == "image"
+        }
+    )
+    existing = [
+        dict(row) for row in variant.get("phone_timed_cards") or [] if isinstance(row, dict)
+    ]
+    output = [dict(row) for row in slots]
+    for row in output:
+        if row.get("media_kind") == "image" and not row.get("removed"):
+            row["removed"] = True
+    active = [row for row in output if not row.get("removed")]
+    windows: dict[int, tuple[float, float]] = {}
+    clock = 0.0
+    for row in active:
+        end = clock + _slot_duration(row)
+        windows[id(row)] = (clock, end)
+        clock = end
+    existing_windows: list[tuple[float, float]] = []
+    for card in existing:
+        try:
+            start, end = float(card["start_s"]), float(card["end_s"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise KriaEditorOpError(
+                "Existing overlay cards are unreadable, so this edit was left unchanged"
+            ) from exc
+        if end > clock + 1e-6:
+            raise KriaEditorOpError(
+                "Moving these photos would shorten the video below an existing overlay, "
+                "so nothing changed"
+            )
+        existing_windows.append((start, end))
+    available = [
+        {"row": row, "start": windows[id(row)][0], "end": windows[id(row)][1]} for row in active
+    ]
+    cards: list[dict[str, Any]] = []
+    for photo in photos:
+        source = sources.get(str(photo.get("media_id")))
+        if (
+            not isinstance(source, dict)
+            or not source.get("gcs_path")
+            or not source.get("generation")
+        ):
+            raise KriaEditorOpError(
+                "One photo is no longer an approved native visual, so nothing changed"
+            )
+        duration = _slot_duration(photo)
+        candidates = [row for row in available if row["end"] - row["start"] + 1e-6 >= duration]
+        if not candidates:
+            raise KriaEditorOpError(
+                "A photo does not fit over a remaining video window, so nothing changed"
+            )
+        source_index = slots.index(photo)
+        target = min(
+            candidates,
+            key=lambda row: (
+                slots.index(row["row"]) < source_index,
+                abs(slots.index(row["row"]) - source_index),
+                slots.index(row["row"]),
+            ),
+        )
+        start = float(target["start"])
+        end = start + duration
+        if any(
+            start < old_end - 1e-6 and old_start < end - 1e-6
+            for old_start, old_end in existing_windows
+        ):
+            raise KriaEditorOpError(
+                "A new photo would overlap an existing overlay, so this edit was left unchanged"
+            )
+        cards.append(
+            {
+                "id": f"timed-repaired-{photo['media_id']}",
+                "media_id": str(photo["media_id"]),
+                "gcs_path": str(source["gcs_path"]),
+                "generation": str(source["generation"]),
+                "start_s": round(start, 3),
+                "end_s": round(end, 3),
+                "x_frac": 0.74,
+                "y_frac": 0.2,
+                "scale": 0.38,
+                "fade": True,
+                "z": 0,
+            }
+        )
+        target["start"] = end
+    return output, [*existing, *cards]
+
+
 def _is_authored_phone_native(job: Any, variant: dict[str, Any]) -> bool:
     """An explicit phone timeline has the same source-window speed contract."""
     return (
@@ -1016,6 +1144,8 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
         and isinstance(variant.get("media_overlays"), list)
     ):
         families.append("overlay")
+    if timed_overlay_repair_available(job, variant):
+        families.append("timed_overlay")
     if caps.get("camera_effects") is True and not on_device:
         families.append("effect")
     if background_state(job, variant)[0]:
@@ -1024,6 +1154,8 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
             families.append("background_windows")
         if background_focus_open(job, variant):
             families.append("background_focus")
+        if background_sections_open(job, variant):
+            families.append("speaker_sections")
     if color_moments_open(job, variant) or color_moments_removal_only(job, variant):
         families.append("color_moments")
     if (
@@ -1341,6 +1473,51 @@ def background_full_opening_open(job: Any, variant: dict[str, Any]) -> bool:
     return speaker_full_opening_unavailable_reason() is None
 
 
+def background_sections_open(job: Any, variant: dict[str, Any]) -> bool:
+    """May chat lay the speaker out per section (KRI-1558)?
+
+    The windows lane is open AND the sections gate holds (flag, ``speakerSections`` verified, a
+    protocol 59 build: `speaker_sections_unavailable_reason`, same worker-side client rule). False
+    adds nothing to the snapshot or the prompt, so a closed gate is byte-identical to before.
+    """
+    if not background_windows_open(job, variant):
+        return False
+    from app.services.phone_rollout import speaker_sections_unavailable_reason  # noqa: PLC0415
+
+    return speaker_sections_unavailable_reason() is None
+
+
+def speaker_sections_for(variant: dict[str, Any]) -> list[Any]:
+    """The take's sections on the output timeline (KRI-1558): `sections_from_cues` over the
+    variant's caption words, tiling ``0..background_duration_s``. Empty when either is missing."""
+    from app.pipeline.talking_sections import sections_from_cues  # noqa: PLC0415
+
+    duration = background_duration_s(variant)
+    cues = variant.get("caption_cues")
+    if duration > 0 and isinstance(cues, list) and cues:
+        return sections_from_cues(cues, duration)
+    # No caption words (captions never made, or cleared): the sections the worker recorded.
+    from app.pipeline.talking_sections import TalkingSection  # noqa: PLC0415
+
+    stored = variant.get("speaker_sections")
+    out: list[Any] = []
+    for row in stored if isinstance(stored, list) else ():
+        try:
+            out.append(
+                TalkingSection(
+                    int(row["index"]),
+                    float(row["start_s"]),
+                    float(row["end_s"]),
+                    str(row.get("text") or ""),
+                    int(row.get("sentence_first") or 0),
+                    int(row.get("sentence_last") or 0),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            return []
+    return out
+
+
 def background_color_reason(job: Any, variant: dict[str, Any]) -> str | None:
     """Why chat may not put a plain colour behind the speaker although the lane is open, in
     words for the creator; None when the colour gate holds (KRI-1173).
@@ -1462,6 +1639,34 @@ def _background_snapshot(
         )
     if focus_open:
         section["focus_available"] = True
+    if background_sections_open(job, variant):
+        # KRI-1558: the take's sections and the speaker's layout in each, only while the sections
+        # gate is open, so every other snapshot keeps its exact shape.
+        section["sections_available"] = True
+        section["sections"] = [
+            {
+                "n": part.index,
+                "start_s": part.start_s,
+                "end_s": part.end_s,
+                "words": part.text[:90],
+            }
+            for part in speaker_sections_for(variant)
+        ]
+        layouts = current.get("layout_windows") if isinstance(current, dict) else None
+        section["layout_windows"] = [
+            {
+                "start_s": window.get("start_s"),
+                "end_s": window.get("end_s"),
+                "layout": window.get("layout"),
+                **(
+                    {"preset": background_frame_preset(window.get("speaker_frame"))}
+                    if window.get("layout") == "small"
+                    else {}
+                ),
+            }
+            for window in layouts or []
+            if isinstance(window, dict)
+        ]
     # Qendresa item 16: shown only while the speaker has a full-screen opening, so every other
     # snapshot keeps its exact shape. Read-only for the model: no op sets it.
     spans = current.get("full_screen_windows") if isinstance(current, dict) else None
@@ -1582,7 +1787,10 @@ def _text_appearance_enabled() -> bool:
 
 def _appearance_group(bar_id: str) -> str | None:
     """Selector vocabulary for "all titles" / "all labels" (edit_copilot.py)."""
-    if bar_id == "guided-title":
+    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
+
+    # KRI-1633: a picked intro style's `guided-title-line-N` rows are the same title.
+    if title_family_of(bar_id) == "guided-title":
         return "title"
     if bar_id.startswith(_CLIP_LABEL_BAR_PREFIX):
         return "label"
@@ -1943,6 +2151,10 @@ def build_editor_snapshot(
         snapshot["editor_limits"] = {"max_timeline_slots": timeline_max_slots}
     if "clip" in families:
         snapshot["timeline_patch_capabilities"] = timeline_patch_capabilities(job, variant)
+        if snapshot["timeline_patch_capabilities"].get("dim") is True:
+            for slot, row in zip(slots, slot_rows, strict=True):
+                if (dim := stored_row_dim(row.get("dim"))) is not None:
+                    slot["dim"] = dim
         if snapshot["timeline_patch_capabilities"].get("tilt") is True:
             zoom_open = snapshot["timeline_patch_capabilities"].get("tilt_zoom") is True
             for slot, row in zip(slots, slot_rows, strict=True):
@@ -2112,6 +2324,13 @@ def build_editor_snapshot(
             tilt=caps.get("media_overlay_tilt") is True,
             pool=clip_context.get("generated_overlay_pool"),
         )
+    if "timed_overlay" in snapshot["allowed_op_families"]:
+        snapshot["timed_overlay_repair"] = {
+            "convertible_images": sum(
+                1 for row in slots if row.get("media_kind") == "image" and not row.get("removed")
+            ),
+            "existing_cards": len(variant.get("phone_timed_cards") or []),
+        }
     if "video_shape" in families:
         from app.agents.editor_ops_v2.video_shape import video_shape_snapshot  # noqa: PLC0415
 
@@ -2997,6 +3216,7 @@ class _DraftState:
     music_track_id: str | None = None
     title: str | None = None
     visual_blocks: list[dict[str, Any]] | None = None
+    phone_timed_cards: list[dict[str, Any]] | None = None
     # A handler may set this to replace the generic "Op name" change summary
     # (e.g. "Rewrite 5 texts"); compile_editor_ops consumes and clears it.
     summary: str | None = None
@@ -3057,10 +3277,33 @@ def _op_remove_visual_media(state: _DraftState, op: dict[str, Any]) -> None:
     state.changed.add("visual_media")
 
 
+def _title_stack(state: _DraftState, bar: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every live line of the stacked title ``bar`` heads (KRI-1633), else just ``bar``."""
+    from app.pipeline.title_family import title_family_of, title_stack_rows  # noqa: PLC0415
+
+    if title_family_of(bar.get("id")) is None:
+        return [bar]
+    live = [
+        row
+        for row in state.text_bars
+        if id(row) not in state.removed_text_bars and not row.get("removed")
+    ]
+    return title_stack_rows(live, bar)
+
+
+def _collapse_title_stack(state: _DraftState, bar: dict[str, Any]) -> dict[str, Any]:
+    from app.services.kria_editor_ops_text import _collapse_stacked_title  # noqa: PLC0415
+
+    stack = _title_stack(state, bar)
+    return _collapse_stacked_title(state, stack)[0] if len(stack) > 1 else bar
+
+
 def _op_edit_text(state: _DraftState, op: dict[str, Any]) -> None:
     from app.services.kria_editor_ops_text import keep_authored_breaks  # noqa: PLC0415
 
     bar = state.text_bar(op.get("bar_index"))
+    # KRI-1633: new words for the title of a picked intro style replace the whole stack.
+    bar = _collapse_title_stack(state, bar)
     bar["text"] = str(op["text"])
     keep_authored_breaks(bar)
     state.changed.add("text")
@@ -3077,8 +3320,12 @@ def _op_patch_text_style(state: _DraftState, op: dict[str, Any]) -> None:
     }
     if not patch:
         raise KriaEditorOpError("No portable text style fields were supplied")
+    bars: list[dict[str, Any]] = []
     for index in indexes:
-        bar = state.text_bar(index)
+        for row in _title_stack(state, state.text_bar(index)):
+            if not any(row is seen for seen in bars):
+                bars.append(row)
+    for bar in bars:
         bar.update(patch)
         if patch.get("position") not in (None, "custom"):
             # A named position ignores x/y fractions on the burn, but the editors
@@ -3089,7 +3336,9 @@ def _op_patch_text_style(state: _DraftState, op: dict[str, Any]) -> None:
 
 
 def _op_set_text_timing(state: _DraftState, op: dict[str, Any]) -> None:
-    bar = state.text_bar(op.get("bar_index"))
+    from app.pipeline.title_family import retime_title_rows, title_window  # noqa: PLC0415
+
+    bars = _title_stack(state, state.text_bar(op.get("bar_index")))
     updates = {}
     for key in ("start_s", "end_s"):
         if key in op:
@@ -3097,9 +3346,17 @@ def _op_set_text_timing(state: _DraftState, op: dict[str, Any]) -> None:
             if not math.isfinite(value):
                 raise KriaEditorOpError("Text timing must be finite")
             updates[key] = value
-    bar.update(updates)
-    if isinstance(bar.get("id"), str):
-        state.explicit_text_ids.add(bar["id"])
+    if len(bars) > 1:
+        # KRI-1618: a stack moves as one title; a late accent line keeps its declared stagger.
+        start, end = title_window(bars)
+        retimed = retime_title_rows(bars, updates.get("start_s", start), updates.get("end_s", end))
+        updates_per_bar = [{"start_s": r["start_s"], "end_s": r["end_s"]} for r in retimed]
+    else:
+        updates_per_bar = [updates]
+    for bar, bar_updates in zip(bars, updates_per_bar, strict=True):
+        bar.update(bar_updates)
+        if isinstance(bar.get("id"), str):
+            state.explicit_text_ids.add(bar["id"])
     state.changed.add("text")
 
 
@@ -3182,7 +3439,9 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
 
 
 def _op_remove_text(state: _DraftState, op: dict[str, Any]) -> None:
-    state.removed_text_bars.add(id(state.text_bar(op.get("bar_index"))))
+    state.removed_text_bars.update(
+        id(row) for row in _title_stack(state, state.text_bar(op.get("bar_index")))
+    )
     state.text = [row for row in state.text if id(row) not in state.removed_text_bars]
     state.changed.add("text")
 
@@ -3456,6 +3715,7 @@ def _op_add_unused_sources(state: _DraftState, op: dict[str, Any]) -> None:
                 "in_s": 0.0,
                 "duration_beats": None,
                 "duration_s": 3.0 if kind == "image" else min(3.0, durations.get(index, 3.0)),
+                "media_kind": kind,
                 "removed": False,
                 "transition_after": "cut",
                 "look_preset": "none",
@@ -3468,14 +3728,15 @@ def _op_set_media_duration(state: _DraftState, op: dict[str, Any]) -> None:
     name = str(op.get("op") or "")
     selector = op.get("selector") or {}
     wanted = str(selector.get("media_kind") or "image")
-    paths = list((state.job.all_candidates or {}).get("clip_paths") or [])
     selected = [
         index
         for index, row in enumerate(state.slots)
         if not row.get("removed")
-        and int(row.get("clip_index")) < len(paths)
-        and (wanted == "all" or _path_kind(paths[int(row.get("clip_index"))]) == wanted)
+        and row.get("media_kind") in {"image", "video"}
+        and (wanted == "all" or row["media_kind"] == wanted)
     ]
+    if not selected:
+        raise KriaEditorOpError("No matching media is on this timeline")
     if name == "set_media_duration":
         for index in selected:
             state.slots[index]["duration_beats"] = None
@@ -3854,6 +4115,9 @@ def compile_editor_ops(
         media_overlays=copy.deepcopy(
             [row for row in variant.get("media_overlays") or [] if isinstance(row, dict)]
         ),
+        phone_timed_cards=copy.deepcopy(
+            [row for row in variant.get("phone_timed_cards") or [] if isinstance(row, dict)]
+        ),
     )
     state.pool_assets = dict(pool_assets or {})
     state.split_screen_sections = _variant_split_sections(variant)
@@ -4179,6 +4443,7 @@ def compile_editor_ops(
         camera_effects=state.camera_effects if "camera_effects" in changed else None,
         sound_effects=state.sound_effects if "sound_effects" in changed else None,
         media_overlays=state.media_overlays if "media_overlays" in changed else None,
+        phone_timed_cards=state.phone_timed_cards if "phone_timed_cards" in changed else None,
         user_song=EditorCommitUserSong(**state.user_song) if "user_song" in changed else None,
         **(state.video_shape if "video_shape" in changed and state.video_shape else {}),
         **background_section,

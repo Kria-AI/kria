@@ -78,6 +78,7 @@ from app.agents.overlay_format_matcher import (
     OverlayFormatMatcherOutput,
 )
 from app.agents.overlay_generation import OverlayPlanInput, OverlayPlanOutput
+from app.agents.passage_selector import PassageSelectorInput, PassageSelectorOutput
 from app.agents.platform_copy import PlatformCopyOutput
 from app.agents.retake_detector import (
     RetakeDetectorInput,
@@ -1173,6 +1174,44 @@ def check_speech_excerpt_planner(
             words = [w for w in part.casefold().split() if w]
             if words and " ".join(words[:3]) not in " ".join(spoken.split()):
                 failures.append(f"quote {part.strip()!r} is not in the clip's segments")
+    return failures
+
+
+def check_passage_selector(
+    output: PassageSelectorOutput,
+    input: PassageSelectorInput,  # noqa: A002
+) -> list[str]:
+    """Structural floor for nova.plan.passage_selector (KRI-1555).
+
+    Failure modes: a range outside the units shown; ranges that overlap (the same speech kept
+    twice); a quote that is not said inside its own range; pick mode without a passage; drop
+    mode that keeps passages.
+    """
+    failures: list[str] = []
+    units = {unit.id: unit for unit in input.units}
+    if input.mode == "pick" and not output.passages and input.window_count == 1:
+        failures.append("pick mode returned no passage")
+    if input.mode == "drop" and output.passages:
+        failures.append("drop mode returned passages")
+    previous_last = -1
+    for passage in sorted(output.passages, key=lambda p: p.first):
+        if passage.first <= previous_last:
+            failures.append(f"passage {passage.first}-{passage.last} overlaps an earlier one")
+        previous_last = max(previous_last, passage.last)
+        if passage.first not in units or passage.last not in units:
+            failures.append(f"passage {passage.first}-{passage.last} is outside the units shown")
+            continue
+        spoken = " ".join(
+            " ".join(str(units[i].text).casefold().split())
+            for i in range(passage.first, passage.last + 1)
+            if i in units
+        )
+        for part in passage.quote.replace("…", "...").split("..."):
+            words = [w for w in part.casefold().split() if w]
+            if words and " ".join(words[:3]) not in spoken:
+                failures.append(
+                    f"quote {part.strip()!r} is not in units {passage.first}-{passage.last}"
+                )
     return failures
 
 
@@ -2689,6 +2728,54 @@ def check_scene_matcher(
     return failures
 
 
+def check_intro_scene(output: Any, input: Any) -> list[str]:  # noqa: A002
+    """KRI-1612: structural checks on the intro-scene agent. Skia-free: it reads only the issued
+    ids in the input, never the compiler. A decline carries no choice; a compose uses only what
+    the server issued for this title (a split from the issued list, ids from the menu, ``pen``
+    only with a Patrick Hand pair, a sound and cue the server issued and a cue only with a
+    sound, KRI-1613)."""
+    from app.pipeline import intro_scene as scene  # noqa: PLC0415
+
+    failures: list[str] = []
+    if output.decision == "decline":
+        if any(
+            [
+                output.voices,
+                output.font_pair,
+                output.ink,
+                output.zone,
+                output.entrance,
+                output.sound,
+                output.sound_cue != "none",
+            ]
+        ):
+            failures.append("a decline carries choices")
+        return failures
+    if len(output.voices) != len(input.title_words):
+        failures.append("the split is not one voice per title word")
+    if list(output.voices) not in input.splits:
+        failures.append("the split is not one the server issued")
+    for name, issued in (
+        ("font_pair", input.font_pairs),
+        ("ink", input.inks),
+        ("zone", input.zones),
+        ("entrance", input.entrances),
+        ("sound", input.sounds),
+        ("sound_cue", input.sound_cues),
+    ):
+        if getattr(output, name) not in issued:
+            failures.append(f"{name} is not an issued id")
+    if output.sound_cue != "none" and output.sound == "none":
+        failures.append("a sound cue with no sound")
+    if (
+        output.entrance == "pen"
+        and output.font_pair in scene.FONT_PAIRS
+        and scene.FONT_PAIRS[output.font_pair].accent.family != scene.PEN_FAMILY
+    ):
+        failures.append("pen entrance with a pair whose accent is not Patrick Hand")
+    return failures
+
+
 def check_phone_typography(output: Any, input: Any) -> list[str]:  # noqa: A002
     """KRI-1584: the prompt's readability rule, which parse() does not enforce. A script or
     handwritten face only on one to three short words, and every stamped role gets a reason."""
@@ -2732,6 +2819,29 @@ def check_spoken_cue_resolver(output: Any, input: Any) -> list[str]:  # noqa: A0
         heard = " ".join(str(input.words[i].get("text") or "") for i in range(first, last + 1))
         if fold_tokens(heard) == fold_tokens(trigger_of.get(row.cue_id, "")):
             failures.append(f"{row.cue_id}: resolved to the exact words the matcher hears")
+    return failures
+
+
+def check_story_sequencer(output: Any, input: Any) -> list[str]:  # noqa: A002
+    """KRI-1593: the ranking contract, independently of parse(): a decided answer ranks every
+    open clip exactly once and never a clip the creator placed; "cannot decide" ranks nothing;
+    and the note it leaves holds no clip id (it is for the trace, and must stay that way)."""
+    failures: list[str] = []
+    open_ids = [str(clip["id"]) for clip in input.clips if clip.get("span")]
+    placed = {str(clip["id"]) for clip in input.clips if not clip.get("span")}
+    order = list(output.order)
+    if not output.decided:
+        if order:
+            failures.append("an undecided answer must rank nothing")
+        return failures
+    if len(set(order)) != len(order):
+        failures.append("order repeats a clip")
+    if placed.intersection(order):
+        failures.append("order ranks a clip the creator placed")
+    if set(order) != set(open_ids):
+        failures.append("order must rank every open clip exactly once")
+    if len(output.reason) > 240:
+        failures.append("reason is longer than the trace allows")
     return failures
 
 
@@ -3137,6 +3247,10 @@ def run_structural(
         return check_narrated_clip_alignment(output, input)
     if agent_name == "nova.compose.spoken_cue_resolver":
         return check_spoken_cue_resolver(output, input)
+    if agent_name == "nova.kria.story_sequencer":
+        return check_story_sequencer(output, input)
+    if agent_name == "nova.compose.intro_scene":
+        return check_intro_scene(output, input)
     if agent_name == "nova.compose.phone_typography":
         return check_phone_typography(output, input)
     if agent_name == "nova.compose.narrated_storyboard":
@@ -3187,6 +3301,8 @@ def run_structural(
         return check_overlay_generation(output, input)
     if agent_name == "nova.plan.speech_excerpt_planner":
         return check_speech_excerpt_planner(output, input)
+    if agent_name == "nova.plan.passage_selector":
+        return check_passage_selector(output, input)
     if agent_name == "nova.video.clip_router":
         return check_clip_router(output, input)
     if agent_name == "nova.layout.text_designer":

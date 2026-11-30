@@ -24,8 +24,9 @@ enum NativeSplitTimelineRebase {
         return result
     }
 
-    static func rebase(_ next: inout EditorDocument, from previous: EditorDocument) {
-        guard !previous.splitScreenSections.isEmpty || !next.splitScreenSections.isEmpty else { return }
+    static func rebase(_ next: inout EditorDocument, from previous: EditorDocument, includesSerialOrder: Bool = false) {
+        guard includesSerialOrder || !previous.splitScreenSections.isEmpty || !next.splitScreenSections.isEmpty else { return }
+        let serialOnly = previous.splitScreenSections.isEmpty && next.splitScreenSections.isEmpty
         let speech = previous.clips.contains { $0.id?.hasPrefix("native-phone-talking-source") == true }
         let old = units(previous), new = units(next)
         guard old != new else { return }
@@ -46,6 +47,11 @@ enum NativeSplitTimelineRebase {
         }
         func interval(_ start: Double, _ end: Double) -> (Double, Double) {
             guard end > start else { let t = point(start); return (t, t) }
+            if serialOnly {
+                guard let unit = old.last(where: { start >= $0.start && end <= $0.end }),
+                      let destination = target(unit) else { return (start, end) }
+                return (destination.start + start - unit.start, destination.start + end - unit.start)
+            }
             let parts = old.compactMap { unit -> (Double, Double)? in
                 guard unit.start < end, unit.end > start, let destination = target(unit) else { return nil }
                 return (min(destination.end, destination.start + max(0, start - unit.start)),
@@ -70,7 +76,7 @@ enum NativeSplitTimelineRebase {
     private static func remap(_ next: inout EditorDocument, speech: Bool, point: (Double) -> Double,
                               interval: (Double, Double) -> (Double, Double)) {
         func owns(_ raw: [String: JSONValue]) -> Bool { !speech || NativeSpeechTimelineProjection.ownerID(raw) == nil }
-        for i in next.captionCues.indices where !speech {
+        for i in next.captionCues.indices where !speech && !next.captionCues[i].id.hasPrefix("song-caption-") {
             let row = next.captionCues[i], span = interval(row.startS, row.endS)
             next.captionCues[i].startS = span.0; next.captionCues[i].endS = span.1
             if case .array(let words)? = row.raw["words"] {
@@ -87,6 +93,7 @@ enum NativeSplitTimelineRebase {
             next.soundEffects[i].startS = span.0; next.soundEffects[i].endS = span.1
         }
         for i in next.mediaOverlays.indices where owns(next.mediaOverlays[i].raw) { let span = interval(next.mediaOverlays[i].startS, next.mediaOverlays[i].endS); next.mediaOverlays[i].startS = span.0; next.mediaOverlays[i].endS = span.1 }
+        for i in next.phoneTimedCards.indices where owns(next.phoneTimedCards[i].raw) { let span = interval(next.phoneTimedCards[i].startS, next.phoneTimedCards[i].endS); next.phoneTimedCards[i].startS = span.0; next.phoneTimedCards[i].endS = span.1 }
         for i in next.visualBlocks.indices where owns(next.visualBlocks[i].raw) { let span = interval(next.visualBlocks[i].startS, next.visualBlocks[i].endS); next.visualBlocks[i].startS = span.0; next.visualBlocks[i].endS = span.1 }
         for i in next.motionScenes.indices where owns(next.motionScenes[i].raw) { let span = interval(next.motionScenes[i].startS, next.motionScenes[i].endS); next.motionScenes[i].startS = span.0; next.motionScenes[i].endS = span.1 }
         for i in next.cameraEffects.indices where owns(next.cameraEffects[i].raw) { let span = interval(next.cameraEffects[i].startS, next.cameraEffects[i].endS); next.cameraEffects[i].startS = span.0; next.cameraEffects[i].endS = span.1 }
@@ -104,10 +111,24 @@ enum NativeSplitTimelineRebase {
             background.windows.removeAll { !$0.isValid }
             background.fullScreenWindows.removeAll { !$0.isValid }
             background.windows.sort { $0.startS < $1.startS }; background.fullScreenWindows.sort { $0.startS < $1.startS }
+            // KRI-1558: section layouts follow their words like the full-screen windows. Two that now overlap keep the
+            // earlier one whole (the later starts where it ends); one left under half a second goes, so the lane still validates.
+            for i in background.layoutWindows.indices {
+                let span = interval(background.layoutWindows[i].startS, background.layoutWindows[i].endS)
+                background.layoutWindows[i].startS = span.0; background.layoutWindows[i].endS = span.1
+            }
+            background.layoutWindows.sort { $0.startS < $1.startS }
+            var layouts: [EditorLayoutWindow] = []
+            for var window in background.layoutWindows {
+                if let previous = layouts.last, window.startS < previous.endS { window.startS = previous.endS }
+                if window.isValid { layouts.append(window) }
+            }
+            background.layoutWindows = layouts
             next.speakerBackground = background
         }
         next.captionCues.removeAll { $0.endS <= $0.startS }
         next.mediaOverlays.removeAll { $0.endS <= $0.startS }
+        next.phoneTimedCards.removeAll { $0.endS <= $0.startS }
         next.visualBlocks.removeAll { $0.endS <= $0.startS }
         next.motionScenes.removeAll { $0.endS <= $0.startS }
         next.cameraEffects.removeAll { $0.endS <= $0.startS }

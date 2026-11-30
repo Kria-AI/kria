@@ -86,7 +86,7 @@ async def test_an_explicit_brief_length_still_asks_and_quotes_the_requirement(mo
         brief=_brief(_timing(REQUESTED_SECONDS)),
     )
     assert result.plan.choice_question["kind"] == "duration_vs_count"
-    assert 'Your brief says "Keep 3 seconds"' in result.plan.response
+    assert 'Your request says "Keep 3 seconds"' in result.plan.response
     assert "You asked for" not in result.plan.response
 
 

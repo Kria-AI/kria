@@ -188,15 +188,15 @@ struct ChatMessageRow: View {
     var clipSelectionMedia: [CreationAttachedMedia] = []
     /// KRI-694: the chat's reply language, which the clip answer is posted in.
     var clipSelectionLanguage: ClipAnswerLanguage = .english
-    /// KRI-374: how to present `message.songOrderQuestion`. nil (old server, flag off, not a question) = text only.
-    var songOrderMode: SongOrderCardMode? = nil
+    /// KRI-374: how to present `message.songOrderQuestion`. nil (old server, flag off, not the open ask) = text only.
+    var songOrder: AskCardState<String, (SongOrderSubmission, String) -> Void>? = nil
     var songOrderMedia: [CreationAttachedMedia] = []
     /// KRI-561: set when the server advertises `song_order_placements`; the order question is then the song timeline.
     var songTimeline: SongTimelineConfiguration? = nil
     var songDurationS: Double? = nil
     var projectID: UUID? = nil
-    /// KRI-282: how to present `message.choiceQuestion`. nil (old server, flag off, not a question) = text question only.
-    var choiceQuestionMode: ChoiceQuestionCardMode? = nil
+    /// KRI-282: how to present `message.choiceQuestion`. nil (old server, flag off, not the open ask) = text question only.
+    var choiceAsk: AskCardState<String, (ChoiceSelectionSubmission, String) -> Void>? = nil
     /// True for the user message whose text is the "You chose" capsule of the choice question it answered.
     var hidesAnswerEcho = false
     /// KRI-802: set when this reply asks the choice card and the clip picker together; their answers wait here and
@@ -206,10 +206,10 @@ struct ChatMessageRow: View {
     var songRangeMode: SongRangeCardMode? = nil
     /// KRI-901: how to present `message.protectedRegionQuestion`. nil (old server, not a question) = text only.
     var objectMarkMode: ObjectMarkCardMode? = nil
-    /// KRI-723: how to present `message.momentOrderQuestion`. nil (old server, not a question) = text only.
-    var momentOrderMode: MomentOrderCardMode? = nil
+    /// KRI-723: how to present `message.momentOrderQuestion`. nil (old server, not the open ask) = text only.
+    var momentOrder: AskCardState<String, (MomentOrderAnswer) -> Void>? = nil
     /// KRI-1591: the clip-order strip under this message (it reads `songOrderMedia` for thumbnails). nil = nothing.
-    var clipOrderMode: ClipOrderCardMode? = nil
+    var clipOrder: ClipOrderStripInput? = nil
     /// Tappable answers for a plain `assistant_response` question. nil = not the newest unanswered question
     /// (or no options): no chips are drawn, so history never keeps stale tappable answers.
     var replyOptionsMode: ReplyOptionsMode? = nil
@@ -218,6 +218,8 @@ struct ChatMessageRow: View {
     var voiceoverScriptMode: VoiceoverScriptCardMode? = nil
     /// "Type my own" on a choice card: hands the creator the composer for this question; nil hides the row.
     var answerOwn: (() -> Void)? = nil
+    /// KRI-1560: the pencil beside a title Kria wrote from the creator's words: hands those words to the composer.
+    var editOption: ((String) -> Void)? = nil
     /// The creator is typing their own answer, so every answer block is disabled.
     var isAnsweringOwn = false
     /// KRI-802: undoes the held choice of a reply that also asks for clips.
@@ -225,8 +227,16 @@ struct ChatMessageRow: View {
 
     /// With the script card shown, the reply text drops the script it ends with (the card holds it).
     private var shownContent: String {
-        guard voiceoverScriptMode != nil, let script = message.voiceoverScript else { return message.displayedContent }
-        return script.reply(from: message.displayedContent)
+        var content = message.displayedContent
+        if choiceAsk != nil, let question = message.choiceQuestion {
+            let footer = question.options.map(\.label).joined(separator: " · ")
+            content = content.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces) != footer }
+                .joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if voiceoverScriptMode != nil, let script = message.voiceoverScript {
+            content = script.reply(from: content)
+        }
+        return content
     }
 
     private static let userBubbleShape = UnevenRoundedRectangle(
@@ -280,8 +290,8 @@ struct ChatMessageRow: View {
                     // On the text, not the stack: a stack's label is applied to
                     // every child, which read each option chip as the question.
                     .accessibilityLabel(String(localized: "Kria: \(shownContent)"))
-                if let clipOrderMode {
-                    ClipOrderStripCard(mode: clipOrderMode, media: songOrderMedia, projectID: projectID)
+                if let clipOrder {
+                    ClipOrderStripCard(clipOrder, media: songOrderMedia, projectID: projectID)
                 }
                 if !message.options.isEmpty, let onSelectOption {
                     QuestionOptionsRow(
@@ -299,13 +309,15 @@ struct ChatMessageRow: View {
                                       language: clipSelectionLanguage, note: questionBatch?.clipsNote)
                         .id(question.questionID)
                 }
-                if let question = message.songOrderQuestion, let songOrderMode, let projectID {
+                if let question = message.songOrderQuestion, let songOrder, let projectID {
                     if let songTimeline {
-                        SongTimelineCard(question: question, media: songOrderMedia, projectID: projectID, mode: songOrderMode,
+                        SongTimelineCard(question: question, media: songOrderMedia, projectID: projectID, phase: songOrder.phase,
+                                         isBusy: songOrder.isBusy, submit: songOrder.submit,
                                          configuration: songTimeline, songDurationS: songDurationS)
                             .id(question.questionID)
                     } else {
-                        SongOrderCard(question: question, media: songOrderMedia, projectID: projectID, mode: songOrderMode)
+                        SongOrderCard(question: question, media: songOrderMedia, projectID: projectID, phase: songOrder.phase,
+                                      isBusy: songOrder.isBusy, submit: songOrder.submit)
                             .id(question.questionID)
                     }
                 }
@@ -317,8 +329,9 @@ struct ChatMessageRow: View {
                     ObjectMarkCard(question: question, projectID: projectID, mode: objectMarkMode)
                         .id(question.questionID)
                 }
-                if let question = message.momentOrderQuestion, let momentOrderMode {
-                    MomentOrderCard(question: question, projectID: projectID, language: clipSelectionLanguage, mode: momentOrderMode)
+                if let question = message.momentOrderQuestion, let momentOrder {
+                    MomentOrderCard(question: question, projectID: projectID, language: clipSelectionLanguage,
+                                    phase: momentOrder.phase, isBusy: momentOrder.isBusy, submit: momentOrder.submit)
                         .id(question.questionID)
                 }
                 if questionBatch == nil { choiceCard }
@@ -327,11 +340,19 @@ struct ChatMessageRow: View {
                         .id("\(script.scriptID)-\(script.revision)")
                 }
                 if !message.receipts.isEmpty {
-                    RequirementChipsView(
-                        receipts: message.receipts, requirements: requirements, titlesReady: briefSettled,
-                        alsoChanged: message.usesReplyLead ? message.alsoChanged : [],
-                        showsReasons: message.usesReplyLead, correct: onCorrectGuess
-                    )
+                    let review = message.isAuthoritativeReview && !message.usesReplyLead
+                    let receipts = review
+                        ? ReviewReceiptPresentation.rowsNotAlreadyExplained(message.receipts, requirements: requirements, prose: shownContent)
+                        : message.receipts
+                    let guesses = message.receipts.flatMap(\.inferredLabels)
+                    if !receipts.isEmpty || !guesses.isEmpty {
+                        RequirementChipsView(
+                            receipts: receipts, requirements: requirements, titlesReady: briefSettled,
+                            alsoChanged: message.usesReplyLead ? message.alsoChanged : [],
+                            showsReasons: message.usesReplyLead || review, alwaysShowTitles: review,
+                            hideNeutralUncheckedReason: review, correct: onCorrectGuess, inferredLabels: guesses
+                        )
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -339,12 +360,12 @@ struct ChatMessageRow: View {
     }
 
     @ViewBuilder private var choiceCard: some View {
-        if let question = message.choiceQuestion, let choiceQuestionMode {
-            ChoiceQuestionCard(question: question, mode: choiceQuestionMode,
+        if let question = message.choiceQuestion, let choiceAsk {
+            ChoiceQuestionCard(question: question, phase: choiceAsk.phase, isBusy: choiceAsk.isBusy, submit: choiceAsk.submit,
                                heldKey: questionBatch?.choice?.optionKey, note: questionBatch?.choiceNote,
                                changeHeld: questionBatch?.choice != nil ? changeHeldChoice : nil,
-                               typeMyOwn: answerOwn, isTyping: isAnsweringOwn, allowsDecide: questionBatch == nil,
-                               projectID: projectID)
+                               typeMyOwn: answerOwn, edit: editOption, isTyping: isAnsweringOwn,
+                               allowsDecide: questionBatch == nil, projectID: projectID)
                 .id(question.questionID)
         }
     }
@@ -659,7 +680,7 @@ struct FootageStage: View {
                          ? String(localized: "Choose the photos and videos for your post. You can mix both.")
                          : format == .talkingToCamera
                          ? FootageStageCopy.talkingBody(maximumClipCount: maximumClipCount)
-                         : String(localized: "Record new clips or upload the moments you want me to work with."))
+                         : String(localized: "Choose the clips you want Kria to work with."))
                         .kriaType(.body).foregroundStyle(KriaColor.mutedInk)
                 }
             }
@@ -783,6 +804,8 @@ struct DirectionStage: View {
     /// KRI-881: the draft's sourced wording and sources (`draft_applied.research_preview`). Nil (no research, an
     /// older server, or an unreadable payload) leaves the card exactly as it was.
     var researchPreview: ResearchPreview? = nil
+    /// CA-6: the pick of sourced facts above this card is not answered yet, so no approve action is offered.
+    var awaitsResearchChoice = false
     var replyLanguage: ClipAnswerLanguage = .english
     let isBusy: Bool
     var responseStartedAt: Date? = nil
@@ -833,7 +856,7 @@ struct DirectionStage: View {
                 VideoShapeCard(offer: renderShape.offer, choice: renderShape.choice, isEnabled: !isBusy)
             }
 
-            cleanupActions
+            if !awaitsResearchChoice { cleanupActions }
 
             Button(approval.retryOfExecutionID == nil ? String(localized: "Change direction") : String(localized: "Cancel retry")) { decide("deny", nil, nil) }
                 .buttonStyle(CanonicalSecondaryButtonStyle())
@@ -907,7 +930,7 @@ struct RenderingStage: View {
                 RenderStep(
                     icon: nil,
                     isActive: true,
-                    title: isPreparing ? String(localized: "Preparing your footage and edit") : String(localized: "Rendering final video"),
+                    title: isPreparing ? String(localized: "Preparing your footage and edit") : String(localized: "Finishing your video"),
                     detail: preparationDetail
                 )
             }
@@ -1344,8 +1367,9 @@ struct ChatComposer: View {
     var canSendWithoutText = false
     var blocksSubmission = false
     var placeholder = String(localized: "Tell Kria what you want…")
-    /// The question the creator is answering in their own words. Shown as a capsule above the field.
+    /// The message ID for the open question, not a second copy of its text.
     var answering: String? = nil
+    var showAnsweringQuestion: () -> Void = {}
     var cancelAnswering: () -> Void = {}
     var isFocused: FocusState<Bool>.Binding
     /// KRI-742: pass a controller (only when the server advertises `voice_dictation`) to show the mic.
@@ -1369,7 +1393,7 @@ struct ChatComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let answering { answeringCapsule(answering) }
+            if answering != nil { answeringCapsule }
             field
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -1377,15 +1401,17 @@ struct ChatComposer: View {
         .onDisappear { dictation?.cancel() }
     }
 
-    /// Just the question, with no prefix. It grows with the whole question (never cut off) and stays at least 44pt.
-    private func answeringCapsule(_ question: String) -> some View {
+    private var answeringCapsule: some View {
         HStack(alignment: .center, spacing: 0) {
-            Text(question)
-                .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, 16).padding(.vertical, 12)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: showAnsweringQuestion) {
+                Label("View question", systemImage: "arrow.up")
+                    .kriaType(.label).foregroundStyle(KriaColor.ink)
+                    .padding(.leading, 16)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("chat-answering-question")
             Button(action: cancelAnswering) {
                 Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(KriaColor.ink)
                     .frame(width: 44, height: 44).contentShape(Rectangle())

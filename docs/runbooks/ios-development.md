@@ -809,7 +809,9 @@ Both API-URL build-setting queries use the same cached DerivedData directory as
 compilation. Previously these queries resolved packages through Xcode's default,
 uncached directory before the actual cached build began.
 
-The main push gate seeds the shared cache. `ios.yml` saves the compiled build as
+The main push gate seeds the shared cache (on pushes that start a Mac, and the
+nightly's first leg; a push that changed no iPhone input leaves the previous
+seed, built from the same inputs, in place). `ios.yml` saves the compiled build as
 soon as unit tests pass, before UI execution, so this seed is available earlier.
 PR runs in `ci.yml` only restore it and never save their own: the repo cache is
 capped at 10 GB and was full, and each PR push saved ~0.9 GB that only later
@@ -1151,7 +1153,11 @@ line.
 #### Release and regression cadence (KRI-605)
 
 Main pushes allocate one Mac for build, unit tests, named unit-journey assertions,
-and the smoke UI tripwire. Only a successful main push dispatches TestFlight.
+and the smoke UI tripwire, when an iPhone or TestFlight release input changed
+since the last green push run (KRI-1547; otherwise only the Linux contract leg
+runs). Only a successful main push dispatches TestFlight.
+[Change-based CI](change-based-ci.md#when-a-push-to-main-gets-a-mac-kri-1547)
+has the rule and its rollback.
 Running release lanes are never cancelled by a newer merge; the latest pending
 commit follows. A release no longer retains three Macs for a full regression.
 
@@ -1195,6 +1201,78 @@ Photos picker permission-alert coverage and the unique inspector/undo-all tests
 remain intact. Diagnose picker failures from CI xcresult/logs before changing the
 suspected authorization race. Parallel execution on one simulator remains off:
 cloned simulators missed drawer controls in #1004.
+
+### UI tests and "the app is idle" (KRI-1604)
+
+Before each tap XCTest waits for the app to go idle, which includes "no UIKit
+animation is running". UIKit and XCTest both get that from counting the
+`animationDidStart:` and `animationDidStop:finished:` calls Core Animation
+sends to the animation group (`UIViewAnimationState`).
+
+Core Animation sometimes sends the start twice and the stop once for one
+animation. Every case seen is an animation whose layer was freed a few
+milliseconds after the animation was added, and SwiftUI frees 1 to 11 such
+layers on every keyboard move. Both starts come from QuartzCore's
+`run_animation_callbacks`. The count then never returns to zero and the next
+tap waits its full 60 s ("App animations complete notification not
+received"). Measured at about one keyboard move in 60 to 160. In the app
+nothing visible depends on that count: `keyboardDidShow` still arrives and the
+screen works.
+
+A second start is not always that defect. UIKit re-aims a sheet's running
+animations by starting them again, about 27 times per sheet, and stops each
+twice. Those layers are still there, and they must be counted as UIKit
+reports them, or the app would be called idle while the sheet still moves.
+
+`UITestAnimationStartGuard` (debug builds only) removes the wait without
+hiding anything a test checks:
+
+- It goes in when a UI test drives the app: at launch for `-ui-testing…`
+  launches, otherwise when XCTest's support code arrives in the process.
+- It notes which layer each UIKit animation was added to
+  (`CALayer addAnimation:forKey:`). A second start for an animation that has
+  not stopped **and whose layer is already freed** is not passed on. If its
+  second stop ever follows, that is dropped too, so the count cannot go below
+  zero. Every other call is passed on untouched.
+- XCTest hooks the same two methods after launch. A hook in front of the guard
+  would count the duplicate first, so the guard moves back in front when it
+  finds one.
+- It hooks a private UIKit class. If that class or a method the guard hooks is
+  gone, the app stops at launch with a message naming the guard, so a UI run
+  fails at once instead of going back to random 60 s waits.
+- Every drop is posted to the UI test bundle, whose principal class
+  (`UITestAnimationGuardLog`) prints `ANIMATION-GUARD dropped …` into the test
+  log, one line per event. `verify.sh` prints the totals per UI phase:
+  `UI idle (…): N waits of 60 s …; guard dropped M second starts on freed
+  layers, K of them got a stop later; J starts never stopped that the guard
+  did not catch`.
+- When an animation is freed with a start that was passed on and never
+  stopped, the guard did not catch that one. It prints
+  `ANIMATION-GUARD missed one …` with whether the layer was freed or still
+  there, so a 60 s wait that happens with the guard on names its animation.
+- A test that needs the app exactly as UIKit ships it launches with
+  `UI_TEST_ANIMATION_START_GUARD=off`.
+
+A 60 s wait with the guard on is a second cause, not this one: look at what
+was animating, do not add a retry. `verify.sh` raises it as a warning
+annotation and a job-summary line, the same way a test that passed only on
+retry is raised. It does not turn the run red by itself yet.
+
+The performance tests (`KriaPerfUITests`) launch with the guard off, so they
+measure the app as UIKit ships it.
+
+## Background tool: bars on the timeline (KRI-1656)
+
+On a Talk-to-camera edit every background is a bar on the BACKGROUND lane (drag, trim; Crop, Replace and Remove in its
+inspector); tapping a photo or video in the Background tool adds a bar from the playhead, and where no bar covers the video her
+own take shows. Crop replaces Aim and is stored as the existing `focus`, so it needs no protocol. The model, invariants and
+gates are in `docs/pipelines/speaker-background.md` ("Backgrounds as timeline bars").
+
+UI tests start from fixture lanes chosen by launch argument: `-ui-testing-editor-speaker-background-windows` (a photo fill
+with two windows), `-ui-testing-editor-speaker-sections` (a colour fill with four sections) and
+`-ui-testing-editor-speaker-background-bars` (one photo fill over the whole 6 s video, windows and sections gates open),
+each with `-ui-testing-editor-speaker-background-reset` to forget a kept save. A new UI test class needs an entry in
+`scripts/ios/ui-test-groups.json`.
 
 ## Native editor source assets
 

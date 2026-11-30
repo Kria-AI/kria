@@ -1030,6 +1030,9 @@ class TimelineSlotEdit(BaseModel):
     # KRI-1136: the creator's tilt of this occurrence, ``{rotation_deg, backdrop}``. Omission
     # keeps the saved tilt, an explicit null (or an upright blank value) clears it.
     tilt: dict[str, Any] | None = None
+    # How dark the phone draws this occurrence's picture (`app.kria.clip_dim`). Omission keeps
+    # the saved dim; an explicit null (or 0) removes it.
+    dim: float | None = None
     playback_rate: float | None = Field(default=None, ge=PLAYBACK_RATE_MIN, le=PLAYBACK_RATE_MAX)
     # Explicit selected source edge for source-preserving speed edits. Omission
     # retains the legacy duration * rate window contract.
@@ -1077,6 +1080,16 @@ class TimelineSlotEdit(BaseModel):
         except ValueError as exc:
             raise ValueError(f"tilt is invalid: {exc}") from exc
 
+    @field_validator("dim", mode="before")
+    @classmethod
+    def validate_dim(cls, value: object) -> float | None:
+        from app.kria.clip_dim import parse_row_dim  # noqa: PLC0415
+
+        try:
+            return parse_row_dim(value)
+        except ValueError as exc:
+            raise ValueError(f"dim is invalid: {exc}") from exc
+
     @field_validator("look_preset", mode="before")
     @classmethod
     def reject_null_look_preset(cls, value: object) -> object:
@@ -1090,6 +1103,8 @@ class TimelineSlotEdit(BaseModel):
         if self.media_kind != "blank":
             payload.pop("media_kind", None)
             payload.pop("color", None)
+        if self.dim is None:
+            payload.pop("dim", None)
         return payload
 
     @model_validator(mode="after")
@@ -1108,6 +1123,7 @@ class TimelineSlotEdit(BaseModel):
             "source_end_s",
             "source_crop",
             "tilt",
+            "dim",
             "layout",
             "speaker_subject",
             "speaker_frame_override",
@@ -1255,6 +1271,9 @@ class TimelineResponse(BaseModel):
     base_generation: str | None = None
     source_pool: list[dict[str, Any]] = Field(default_factory=list)
     tombstones: list[dict[str, Any]] = Field(default_factory=list)
+    montage_layout_suggestion: dict[str, Any] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 # ── Transactional editor commit (E2) ──────────────────────────────────────────
@@ -1347,6 +1366,28 @@ class EditorCommitSpeakerFrame(BaseModel):
     y_fraction: float = Field(ge=0.0, le=1.0, allow_inf_nan=False)
 
 
+class EditorCommitSpeakerLayoutWindow(BaseModel):
+    """One layout span of the Save section (KRI-1558): from ``start_s`` to ``end_s`` of the
+    edit's timeline the speaker is drawn with ``layout`` (``own`` her own take, ``full`` the
+    cut-out at full size, ``small`` the cut-out at ``speaker_frame``, ``picture`` the picture
+    alone). Order, overlap, the 0.5 s minimum, the count, the edit end and the frame-iff-small
+    rule are checked by `_validate_speaker_layout_windows` so they answer with their own code."""
+
+    model_config = {"extra": "forbid"}
+
+    start_s: float = Field(ge=0.0, le=1800.0, allow_inf_nan=False)
+    end_s: float = Field(ge=0.0, le=1800.0, allow_inf_nan=False)
+    layout: Literal["own", "full", "small", "picture"]
+    speaker_frame: EditorCommitSpeakerFrame | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unused(self, handler):  # noqa: ANN001, ANN202
+        data = handler(self)
+        if data.get("speaker_frame") is None:
+            data.pop("speaker_frame", None)
+        return data
+
+
 class EditorCommitSpeakerBackground(BaseModel):
     """Editor Save section for the Talk-to-camera background (KRI-1117).
 
@@ -1383,6 +1424,10 @@ class EditorCommitSpeakerBackground(BaseModel):
     full_screen_windows: list[EditorCommitSpeakerFullScreenWindow] | None = None
     # Qendresa item 18: the fill's focus (photo/video only), omitted while None.
     focus: EditorCommitBackgroundFocus | None = None
+    # KRI-1558: the speaker's layout per span of the cut timeline, omitted from the dump while
+    # unused (an old-shape Save still equals the stored document). No length bounds here:
+    # `_validate_speaker_layout_windows` answers a bad list with `speaker_sections_invalid`.
+    layout_windows: list[EditorCommitSpeakerLayoutWindow] | None = None
 
     @field_validator("color", mode="before")
     @classmethod
@@ -1411,6 +1456,8 @@ class EditorCommitSpeakerBackground(BaseModel):
             data.pop("full_screen_windows", None)
         if data.get("focus") is None:
             data.pop("focus", None)
+        if not data.get("layout_windows"):
+            data.pop("layout_windows", None)
         return data
 
 
@@ -1621,6 +1668,9 @@ class EditorCommitRequest(BaseModel):
     landscape_fit: Literal["fit", "fill"] | None = None
     sound_effects: list[dict] | None = Field(default=None, max_length=100)
     media_overlays: list[dict] | None = Field(default=None, max_length=100)
+    # Device-only guided-montage card lane. Rows are pinned native card records,
+    # never upload paths from the generic media-overlays API.
+    phone_timed_cards: list[dict] | None = Field(default=None, max_length=100)
     visual_blocks: list[VisualBlock] | None = None
     motion_scenes: list[dict] | None = None
     motion_runtime_hash: str | None = None
@@ -3269,7 +3319,7 @@ _SLIDE_POST_EDIT_ERROR = {
 _DEVICE_RENDER_UNSUPPORTED_ERROR = {
     "code": "device_render_unsupported",
     "message": (
-        "This project cannot render entirely on this iPhone. Its existing video is unchanged."
+        "This iPhone can't make every part of this project. Your existing video hasn't changed."
     ),
 }
 _CLOUD_RENDER_DISABLED_ERROR = {
@@ -4870,7 +4920,63 @@ def validate_media_overlays_for_user(
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
                 ) from exc
+            validated = _keep_edge_bleed(overlays_raw, validated, variant_context)
     return validated
+
+
+_BLEED_ROUNDING = 1e-6
+
+
+def _keep_edge_bleed(posted: list[dict], validated: list[dict], variant: dict) -> list[dict]:
+    """KRI-1616: the shared card schema clamps a centre to [0, 1] (agents, the web and cloud
+    renders keep that). A phone Talking pip card dragged past the frame keeps its centre, within
+    the renderer bound, when the sending build draws it (the request's, or the one a worker binds
+    with `bind_sending_build`). An older build posting one (a bled edit it opened) is told to
+    update instead of pulling her card back. With no sending build (the approval task) only a
+    card's stored centre is kept; a new one is clamped as before."""
+    from app.kria.portable_visual import clamp_to_edge_bleed  # noqa: PLC0415
+    from app.services.client_protocol import (  # noqa: PLC0415
+        INTRO_EDGE_BLEED_PROTOCOL,
+        in_http_request,
+    )
+    from app.services.phone_rollout import edge_bleed_client_supported  # noqa: PLC0415
+    from app.services.phone_subtitled_editor import (  # noqa: PLC0415
+        is_phone_subtitled_editor_variant,
+    )
+
+    if not is_phone_subtitled_editor_variant(variant):
+        return validated
+    draws = edge_bleed_client_supported(require_client=True)
+    stored = {
+        row.get("id"): row.get("x_frac")
+        for row in variant.get("media_overlays") or []
+        if isinstance(row, dict)
+    }
+    kept: list[dict] = []
+    for raw, card in zip(posted, validated, strict=True):
+        x = raw.get("x_frac") if isinstance(raw, dict) else None
+        if (
+            card.get("display_mode") == "fullscreen"
+            or not isinstance(x, (int, float))
+            or isinstance(x, bool)
+            or not math.isfinite(x)
+            or -_BLEED_ROUNDING <= x <= 1.0 + _BLEED_ROUNDING
+        ):
+            kept.append(card)
+        elif draws or (not in_http_request() and stored.get(card.get("id")) == x):
+            kept.append({**card, "x_frac": clamp_to_edge_bleed(float(x), float(card["scale"]))})
+        elif in_http_request():
+            raise HTTPException(
+                status_code=426,
+                detail={
+                    "code": "client_update_required",
+                    "feature": "edge_bleed",
+                    "minimum_client_protocol": INTRO_EDGE_BLEED_PROTOCOL,
+                },
+            )
+        else:
+            kept.append(card)
+    return kept
 
 
 def validate_sound_effects_for_user(
@@ -7909,8 +8015,18 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         **_device_clamped_editor_capabilities(job, variant),
         "drawings": _drawing_capabilities(job, variant),
     }
+    if (
+        variant.get("render_destination") == "device"
+        and _guided_v2_revision(job, variant) is not None
+    ):
+        from app.services.phone_rollout import phone_timed_cards_supported  # noqa: PLC0415
+
+        if phone_timed_cards_supported():
+            capabilities["timed_overlay"] = True
     from app.services.client_protocol import current_client_protocol
     from app.services.phone_rollout import (
+        montage_layouts_client_supported,
+        montage_layouts_supported,
         split_blank_planned_for,
         split_collapse_planned_for,
         split_screen_supported,
@@ -7928,6 +8044,8 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
             capabilities["split_collapse"] = True
         if split_blank_planned_for(current_client_protocol()):
             capabilities["split_blank_panel"] = True
+        if montage_layouts_supported() and montage_layouts_client_supported():
+            capabilities["montage_layouts"] = True
     if (
         variant.get("editor_timeline_mode") == "authored"
         and variant.get("render_destination") == "device"
@@ -7979,6 +8097,9 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         # Qendresa item 18: aim a background at its text, present only when ON.
         if _background_focus_capability(job, variant):
             capabilities["background_focus"] = {"editable": True}
+        # KRI-1558: the speaker's place and size per section, present only when ON.
+        if _speaker_sections_capability(job, variant):
+            capabilities["speaker_sections"] = {"editable": True}
     if _caption_animation_capability(variant, capabilities):
         capabilities["caption_animation"] = True
     if _caption_translation_capability(variant, capabilities):
@@ -8004,6 +8125,12 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         if clip_tilt_zoom_supported():
             # KRI-1169: the Zoom slider. Present only when ON, like `tilt_backdrop_media`.
             capabilities["clips"]["tilt_zoom"] = {"editable": True, "reason": None}
+    if _clip_dim_capability(job, variant, capabilities):
+        # Present only when ON, like `tilt`: every closed-gate payload keeps its exact shape.
+        capabilities["clips"] = {
+            **(capabilities.get("clips") if isinstance(capabilities.get("clips"), dict) else {}),
+            "dim": {"editable": True, "reason": None},
+        }
     range_leaf = _talking_range_capability(job, variant)
     if range_leaf is not None:
         # Present only when ON: every closed-gate payload keeps its exact shape. `timeline`
@@ -8030,6 +8157,12 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         and protocol >= CAPTION_STYLE_SCOPE_PROTOCOL
     ):
         capabilities["caption_style_scope"] = True
+    from app.pipeline.intro_styles import capability as intro_styles_capability  # noqa: PLC0415
+
+    if intro_styles_capability(job, variant, capabilities, protocol):
+        # KRI-1633: present only when ON (flag, admitted account, a build at the protocol, a
+        # route that can save a title), so every closed payload keeps its exact shape.
+        capabilities["intro_styles"] = True
     return capabilities
 
 
@@ -8092,18 +8225,34 @@ def _media_overlay_style_capability(variant: dict, capabilities: dict) -> bool:
 def _clip_tilt_capability(job: Job, variant: dict, capabilities: dict) -> bool:
     """KRI-1136: may the app tilt a clip (``editor_capabilities.clips.tilt``)?
 
-    Device renders only (the cloud has no ``clipTilt``), on the shapes whose Save recompiles
-    a row ``tilt`` into the pinned recipe (an authored timeline, a guided/montage edit with
-    its revision, a phone Voiceover cut), and only while the kill switch, the verified token
-    and the requesting build's protocol all hold. A worker (no app build to ask) is judged
-    on the first two.
+    Only on `_recompiles_clip_rows` edits (the cloud has no ``clipTilt``), and only while the
+    kill switch, the verified token and the requesting build's protocol all hold. A worker (no
+    app build to ask) is judged on the first two.
     """
     from app.services.phone_rollout import clip_tilt_supported  # noqa: PLC0415
 
+    return _recompiles_clip_rows(job, variant, capabilities) and clip_tilt_supported()
+
+
+def _clip_dim_capability(job: Job, variant: dict, capabilities: dict) -> bool:
+    """May the app dim a clip (``editor_capabilities.clips.dim``)? The same edits as a tilt
+    (the cloud has no ``clipDim``), while `clip_dim_supported` holds for the build asking: in a
+    chat worker that is the build that sent the message, so an older build is never offered a
+    dim by chat that it could not draw or Save."""
+    from app.services.phone_rollout import clip_dim_supported  # noqa: PLC0415
+
+    return _recompiles_clip_rows(job, variant, capabilities) and clip_dim_supported(
+        require_client=True
+    )
+
+
+def _recompiles_clip_rows(job: Job, variant: dict, capabilities: dict) -> bool:
+    """A device render whose Save recompiles a clip row's own fields (``tilt``, ``dim``) into
+    the pinned recipe: an authored timeline, a guided/montage edit with its revision, or a
+    phone Voiceover cut."""
     if (
         variant.get("render_destination") != "device"
         or variant.get("resolved_archetype") == "slides"
-        or not clip_tilt_supported()
     ):
         return False
     return bool(
@@ -9150,8 +9299,8 @@ def _native_editor_assets(
 
     from app.agents._schemas.sound_effect import validate_sfx_gcs_path  # noqa: PLC0415
 
-    projection = project_public_assembly_plan_with_metadata(job.assembly_plan).value
-    variants = projection.get("variants", []) if isinstance(projection, dict) else []
+    projection = project_public_assembly_plan_with_metadata(job.assembly_plan)
+    variants = projection.value.get("variants", []) if isinstance(projection.value, dict) else []
     variants = variants if isinstance(variants, list) else []
     variant = next(
         (
@@ -9222,6 +9371,51 @@ def _native_editor_assets(
                 and (card.get("source") == "phone_lane" or settings.media_overlay_alpha_enabled),
             }
         )
+    from app.services.phone_editor_sources import editor_visual_bindings  # noqa: PLC0415
+    from app.services.phone_sources import PHONE_VISUALS_FIELD, PhoneVisualBinding  # noqa: PLC0415
+
+    private_variant = _find_variant(job, variant_id) or {}
+    if (
+        variant_id not in projection.media_unavailable_variant_ids
+        and variant_id not in projection.masked_last_good_variant_ids
+        and private_variant.get("phone_timed_cards")
+    ):
+        from app import storage  # noqa: PLC0415
+
+        try:
+            bound = tuple(
+                PhoneVisualBinding.model_validate(row)
+                for row in (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD) or []
+            ) + editor_visual_bindings(private_variant)
+        except ValueError:
+            bound = ()
+        trusted = {
+            (visual.media_id, visual.gcs_path, visual.generation, visual.kind) for visual in bound
+        }
+        for card in rows(private_variant.get("phone_timed_cards")):
+            if not isinstance(card, dict) or not isinstance(card.get("id"), str):
+                continue
+            identity = (
+                card.get("media_id"),
+                card.get("gcs_path"),
+                card.get("generation"),
+                card.get("kind", "image"),
+            )
+            if identity not in trusted:
+                continue
+            try:
+                url = storage.signed_get_url_for_generation(identity[1], generation=identity[2])
+            except Exception:  # noqa: BLE001
+                continue
+            assets.append(
+                {
+                    "id": card["id"],
+                    "kind": "media_overlay",
+                    "media_id": identity[0],
+                    "source_url": url,
+                    "preserve_alpha": identity[3] == "image",
+                }
+            )
     for scene in rows(variant.get("motion_scenes")):
         if not isinstance(scene, dict):
             continue
@@ -9411,6 +9605,25 @@ def dispatch_get_timeline(
                 "code": "client_update_required",
                 "feature": "split_blank_panel",
                 "minimum_client_protocol": SPLIT_BLANK_PANEL_PROTOCOL,
+            },
+        )
+    from app.services.phone_rollout import montage_layouts_client_supported  # noqa: PLC0415
+
+    if (
+        any(
+            isinstance(section, dict) and section.get("presentation") is not None
+            for section in timeline.get("split_screen_sections") or []
+        )
+        and not montage_layouts_client_supported()
+    ):
+        from app.services.client_protocol import MONTAGE_LAYOUTS_PROTOCOL  # noqa: PLC0415
+
+        raise HTTPException(
+            status_code=426,
+            detail={
+                "code": "client_update_required",
+                "feature": "montage_layouts",
+                "minimum_client_protocol": MONTAGE_LAYOUTS_PROTOCOL,
             },
         )
     return timeline
@@ -10143,6 +10356,7 @@ def _guided_v2_slot_rows(
                 ),
                 **({"source_crop": segment["source_crop"]} if segment.get("source_crop") else {}),
                 **({"tilt": segment["tilt"]} if segment.get("tilt") else {}),
+                **({"dim": segment["dim"]} if segment.get("dim") else {}),
                 **(
                     {"playback_rate": segment["playback_rate"]}
                     if segment.get("playback_rate") is not None
@@ -11625,6 +11839,7 @@ def require_guided_story_editor_commit(
         and payload.lyrics is None
         and payload.sound_effects is None
         and payload.media_overlays is None
+        and payload.phone_timed_cards is None
         and payload.visual_blocks is None
         and payload.motion_scenes is None
         and payload.camera_effects is None
@@ -11718,6 +11933,7 @@ def prepare_editor_commit(
         _require_caption_animation_client(job, variant, payload)
         _require_caption_translation_gate(variant, payload)
         _require_clip_tilt_gates(job, variant, payload)
+        _require_clip_dim_gates(job, variant, payload)
     if variant is not None and variant.get("render_destination") == "device":
         from app.services.phone_editor import prepare_phone_editor_commit  # noqa: PLC0415
         from app.services.phone_editor_sources import editor_sources_for_variant
@@ -11880,6 +12096,51 @@ def _require_clip_tilt_gates(job: Job, variant: dict, payload: EditorCommitReque
             raise HTTPException(422, detail={"code": "clip_backdrop_media_unavailable"})
         if pinned_visual(job.assembly_plan or {}, media_id) is None:
             raise HTTPException(422, detail={"code": "clip_backdrop_media_not_in_pool"})
+
+
+def _require_clip_dim_gates(job: Job, variant: dict, payload: EditorCommitRequest) -> None:
+    """The Save-time gates of a clip dim, by the tilt's rules.
+
+    426 for an app build below ``clip_dim_min_client_protocol`` whose timeline Save lands on a
+    variant that already holds a dim: it previews the clip undimmed and cannot say the dim, so
+    replacing the timeline could silently drop it. 422 ``clip_dim_unavailable`` for a dim that
+    is new or changed while the gate is closed (keeping or removing a stored dim is allowed).
+    """
+    from app.kria.clip_dim import stored_row_dim  # noqa: PLC0415
+    from app.services.phone_rollout import (  # noqa: PLC0415
+        clip_dim_client_supported,
+        clip_dim_supported,
+    )
+
+    slots = payload.timeline_slots
+    if slots is None:
+        return
+    stored = {
+        row["slot_id"]: stored_row_dim(row.get("dim"))
+        for row in editor_deletion_timeline(job, variant)
+        if row.get("slot_id")
+    }
+    if not clip_dim_client_supported() and any(stored.values()):
+        raise HTTPException(
+            426,
+            detail={
+                "code": "client_update_required",
+                "feature": "clip_dim",
+                "minimum_client_protocol": settings.clip_dim_min_client_protocol,
+            },
+        )
+    changed = any(
+        not slot.removed
+        and "dim" in slot.model_fields_set
+        and slot.dim is not None
+        and slot.dim != stored.get(slot.slot_id)
+        for slot in slots
+    )
+    if changed and (
+        variant.get("render_destination") != "device"
+        or not clip_dim_supported(require_client=False)
+    ):
+        raise HTTPException(422, detail={"code": "clip_dim_unavailable"})
 
 
 def _tilt_media_asset(tilt: dict[str, Any] | None) -> str | None:
@@ -12225,6 +12486,18 @@ def _speaker_full_opening_capability(job: Job, variant: dict) -> bool:
     )
 
 
+def _speaker_sections_capability(job: Job, variant: dict) -> bool:
+    """KRI-1558: may the app author ``layout_windows`` (``editor_capabilities.speaker_sections``)?
+    The base capability AND the sections gate (flag, windows gate, ``speakerSections`` verified,
+    protocol >= ``speaker_sections_min_client_protocol``)."""
+    from app.services.phone_rollout import speaker_sections_supported  # noqa: PLC0415
+
+    return bool(
+        _speaker_background_capability(job, variant)
+        and speaker_sections_supported(require_client=True)
+    )
+
+
 def _background_focus_capability(job: Job, variant: dict) -> bool:
     """Qendresa item 18: may the app aim a background (``editor_capabilities.background_focus``)?
     The base capability AND the focus gate (flag, ``backgroundFocus`` verified, protocol >= 42)."""
@@ -12370,6 +12643,38 @@ def _validate_speaker_full_screen_windows(
         )
 
 
+def _validate_speaker_layout_windows(
+    requested: EditorCommitSpeakerBackground, variant: dict
+) -> None:
+    """KRI-1558: refuse layout spans the phone cannot draw. 1..40, sorted, never overlapping
+    (touching is fine), each at least 0.5 s, a ``speaker_frame`` exactly on a ``small`` span, and
+    inside the edit when its length is known. Answers ``speaker_sections_invalid``."""
+    from app.pipeline.phone_subtitled_lanes import (  # noqa: PLC0415
+        MAX_LAYOUT_WINDOWS,
+        MIN_BACKGROUND_WINDOW_S,
+    )
+
+    spans = requested.layout_windows or []
+    duration = variant.get("duration_s")
+    previous_end = 0.0
+    ok = len(spans) <= MAX_LAYOUT_WINDOWS
+    for span in spans:
+        if (
+            span.end_s - span.start_s < MIN_BACKGROUND_WINDOW_S - 1e-9
+            or span.start_s < previous_end
+            or (span.layout == "small") != (span.speaker_frame is not None)
+        ):
+            ok = False
+        if isinstance(duration, int | float) and span.end_s > duration + 1e-6:
+            ok = False
+        previous_end = span.end_s
+    if not ok:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={"code": "speaker_sections_invalid"},
+        )
+
+
 _BACKGROUND_COLOR_RE = re.compile(r"^#[0-9A-F]{6}$")
 
 
@@ -12499,6 +12804,7 @@ def _validate_speaker_background_section(
         SubtitledBackgroundFocus,
         SubtitledBackgroundWindow,
         SubtitledFullScreenWindow,
+        SubtitledLayoutWindow,
         SubtitledSpeakerFrame,
     )
     from app.services.phone_rollout import (  # noqa: PLC0415
@@ -12506,6 +12812,7 @@ def _validate_speaker_background_section(
         speaker_background_unavailable_reason,
         speaker_background_windows_unavailable_reason,
         speaker_full_opening_unavailable_reason,
+        speaker_sections_unavailable_reason,
     )
     from app.services.phone_subtitled_editor import (  # noqa: PLC0415
         pinned_visual,
@@ -12631,6 +12938,28 @@ def _validate_speaker_background_section(
             )
         if new_spans != stored_spans:
             _validate_speaker_full_screen_windows(requested, variant)
+    stored_layouts = current.get("layout_windows") if isinstance(current, dict) else None
+    new_layouts = [span.model_dump() for span in requested.layout_windows or []]
+    if new_layouts and new_layouts != stored_layouts:
+        # KRI-1558: the sections gate on top of the windows gate above. Only a Save that sets or
+        # changes the layouts needs it; one that keeps what the variant already carries (a fill
+        # change) is not refused by a gate closed since. Clearing them is never gated.
+        sections_reason = speaker_sections_unavailable_reason()
+        if sections_reason == "client_protocol_below_min":
+            raise HTTPException(
+                426,
+                detail={
+                    "code": "client_update_required",
+                    "feature": "speaker_sections",
+                    "minimum_client_protocol": settings.speaker_sections_min_client_protocol,
+                },
+            )
+        if sections_reason is not None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail={"code": "speaker_sections_disabled", "reason": sections_reason},
+            )
+        _validate_speaker_layout_windows(requested, variant)
     _validate_background_focus_change(requested, job, variant, is_color=is_color)
     auto_focus = _new_recording_focus(job, variant, assembly)
     fill: dict[str, Any]
@@ -12703,6 +13032,19 @@ def _validate_speaker_background_section(
             full_screen_windows=tuple(
                 SubtitledFullScreenWindow(start_s=span.start_s, end_s=span.end_s)
                 for span in requested.full_screen_windows or []
+            ),
+            layout_windows=tuple(
+                SubtitledLayoutWindow(
+                    start_s=span.start_s,
+                    end_s=span.end_s,
+                    layout=span.layout,
+                    speaker_frame=(
+                        SubtitledSpeakerFrame(**span.speaker_frame.model_dump())
+                        if span.speaker_frame is not None
+                        else None
+                    ),
+                )
+                for span in requested.layout_windows or []
             ),
         )
     )
@@ -12941,6 +13283,7 @@ def _prepare_editor_commit(
         and payload.landscape_fit is None
         and payload.sound_effects is None
         and payload.media_overlays is None
+        and payload.phone_timed_cards is None
         and payload.visual_blocks is None
         and payload.motion_scenes is None
         and payload.camera_effects is None
@@ -12966,6 +13309,7 @@ def _prepare_editor_commit(
     if (
         payload.accepted_suggestion_ids
         and payload.media_overlays is None
+        and payload.phone_timed_cards is None
         and payload.visual_blocks is None
     ):
         raise HTTPException(
@@ -13476,6 +13820,61 @@ def _prepare_editor_commit(
                 variant_context=variant,
             )
 
+    validated_timed_cards: list[dict] | None = None
+    if payload.phone_timed_cards is not None:
+        from app.pipeline.phone_subtitled_lanes import SubtitledOverlayCard  # noqa: PLC0415
+        from app.pipeline.phone_timed_cards import timed_card_rows  # noqa: PLC0415
+        from app.services.phone_rollout import phone_timed_cards_supported  # noqa: PLC0415
+
+        if not (
+            guided_v2
+            and variant.get("render_destination") == "device"
+            and phone_timed_cards_supported()
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Native timed overlay cards are unavailable on this edit.",
+            )
+        current = _guided_v2_revision(job, variant) or {}
+        from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
+
+        approved = {
+            (
+                str(row.get("media_id")),
+                str(row.get("gcs_path")),
+                str(row.get("generation")),
+                row.get("kind"),
+            )
+            for row in current.get("sources") or []
+            if isinstance(row, dict) and row.get("kind") in {"image", "video"}
+        }
+        approved.update(
+            (
+                str(row.get("media_id")),
+                str(row.get("gcs_path")),
+                str(row.get("generation")),
+                row.get("kind"),
+            )
+            for row in (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD, [])
+            if isinstance(row, dict) and row.get("kind") in {"image", "video"}
+        )
+        try:
+            cards = [SubtitledOverlayCard.model_validate(row) for row in payload.phone_timed_cards]
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid native timed overlay card.",
+            ) from exc
+        if len({card.id for card in cards}) != len(cards) or any(
+            (card.media_id, card.gcs_path, card.generation, card.kind) not in approved
+            for card in cards
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Native timed overlay cards must use approved image sources.",
+            )
+        validated_timed_cards = timed_card_rows(cards)
+
     validated_visual_blocks: list[dict] | None = None
     if payload.visual_blocks is not None:
         from app.agents._schemas.visual_block import (  # noqa: PLC0415
@@ -13916,6 +14315,7 @@ def _prepare_editor_commit(
         or validated_landscape_fit is not None
         or validated_sfx is not None
         or validated_overlays is not None
+        or validated_timed_cards is not None
         or validated_visual_blocks is not None
         or validated_motion_scenes is not None
         or validated_camera_effects is not None
@@ -14097,6 +14497,8 @@ def _prepare_editor_commit(
             updated["sound_effects"] = validated_sfx or None
         if validated_overlays is not None:
             updated["media_overlays"] = validated_overlays or None
+        if validated_timed_cards is not None:
+            updated["phone_timed_cards"] = validated_timed_cards
         if validated_visual_blocks is not None:
             updated["visual_blocks"] = validated_visual_blocks or None
             # Keep the old key reachable until the token-gated worker publishes
@@ -14254,6 +14656,7 @@ def _prepare_editor_commit(
             validated_sfx if validated_sfx is not None else list(variant.get("sound_effects") or [])
         ),
         "media_overlays_override": validated_overlays,
+        "phone_timed_cards_override": validated_timed_cards,
         "visual_blocks_override": validated_visual_blocks,
         "motion_scenes_override": validated_motion_scenes,
         "camera_effects_override": validated_camera_effects,
@@ -14297,6 +14700,7 @@ def _prepare_editor_commit(
             # keys off this dict to decide fast-reburn vs full-render queues.
             "sound_effects": validated_sfx is not None,
             "media_overlays": validated_overlays is not None,
+            "phone_timed_cards": validated_timed_cards is not None,
             "visual_blocks": validated_visual_blocks is not None,
             "motion_scenes": validated_motion_scenes is not None,
             "camera_effects": validated_camera_effects is not None,
@@ -15410,6 +15814,159 @@ async def edit_variant(
     return GenerativeJobResponse(job_id=str(job.id), status="rendering")
 
 
+def _montage_layout_variant_is_eligible(job: Job, variant: dict[str, Any]) -> bool:
+    return (
+        variant.get("render_destination") == "device"
+        and variant.get("resolved_archetype") == "guided_story"
+        and _editor_capabilities(job, variant).get("montage_layouts") is True
+    )
+
+
+def _montage_layout_suggestion(
+    job: Job,
+    variant: dict[str, Any],
+    timeline: dict[str, Any],
+    *,
+    clip_assignments: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Return a preview-only layout card only for grounded native montages."""
+    if (
+        not _montage_layout_variant_is_eligible(job, variant)
+        or timeline.get("editable") is False
+        or bool(timeline.get("split_screen_sections"))
+    ):
+        return None
+
+    from app.services.kria_editor_ops import (  # noqa: PLC0415
+        clip_facts_by_media_id,
+        clip_seen_by_media_id,
+    )
+    from app.services.montage_layout_suggestions import (  # noqa: PLC0415
+        MontageLayoutContext,
+        TimelineOccurrence,
+        recommend_montage_layout,
+    )
+
+    try:
+        facts_by_media = clip_facts_by_media_id(job, variant, clip_assignments)
+        seen_by_media = clip_seen_by_media_id(job, variant, clip_assignments)
+    except Exception:  # noqa: BLE001 - an advisory card must never block opening the editor
+        log.warning(
+            "montage_layout_suggestion_evidence_unavailable",
+            job_id=str(job.id),
+            variant_id=str(variant.get("variant_id") or ""),
+        )
+        return None
+    source_by_index = {
+        source.get("clip_index"): source
+        for source in timeline.get("clips") or []
+        if isinstance(source, dict) and isinstance(source.get("clip_index"), int)
+    }
+    assembly = getattr(job, "assembly_plan", None) or {}
+    execution = assembly.get("guided_story_execution_plan") or {}
+    story_moments = execution.get("story_timeline") or variant.get("story_timeline") or []
+    topics = {
+        (moment["moment_id"], moment["media_id"]): topic
+        for moment in story_moments
+        if isinstance(moment, dict)
+        and isinstance(moment.get("moment_id"), str)
+        and isinstance(moment.get("media_id"), str)
+        and (topic := nonblank_str(moment.get("topic")))
+    }
+    occurrences: list[TimelineOccurrence] = []
+    previous_was_cut = True
+    for slot in timeline.get("slots") or []:
+        if not isinstance(slot, dict) or slot.get("removed"):
+            continue
+        enters_on_cut = previous_was_cut
+        previous_was_cut = slot.get("transition_after") in {None, "cut"}
+        if (
+            not enters_on_cut
+            or not previous_was_cut
+            or slot.get("transition_duration_s") is not None
+            or slot.get("timing_mode") == "rendered"
+            or slot.get("layout") == "supporting_card"
+            or slot.get("playback_rate") not in {None, 1}
+            or any(
+                slot.get(key) is not None
+                for key in (
+                    "split_section_id",
+                    "source_end_s",
+                    "freeze_frame_s",
+                    "freeze_hold_s",
+                    "native_source_span_s",
+                )
+            )
+        ):
+            continue
+        slot_id = slot.get("slot_id")
+        clip_index = slot.get("clip_index")
+        if (
+            not isinstance(slot_id, str)
+            or not 1 <= len(slot_id) <= 128
+            or not isinstance(clip_index, int)
+        ):
+            continue
+        source = source_by_index.get(clip_index) or {}
+        media_id = source.get("media_id")
+        kind = slot.get("media_kind") or source.get("kind")
+        if not isinstance(media_id, str) or kind not in {"image", "video"}:
+            continue
+        duration = slot.get("duration_s")
+        start = slot.get("output_start_s")
+        if (
+            not isinstance(duration, (int, float))
+            or not math.isfinite(duration)
+            or duration <= 0
+            or not isinstance(start, (int, float))
+            or not math.isfinite(start)
+            or start < 0
+        ):
+            continue
+        # Canonical story moments bind both the occurrence and its media.
+        # Legacy native timelines may instead carry the approved title on the row.
+        story_topic = next(
+            (
+                topics[(identity, media_id)]
+                for identity in (slot_id, slot.get("parent_segment_id"))
+                if isinstance(identity, str) and (identity, media_id) in topics
+            ),
+            nonblank_str(slot.get("moment_description")),
+        )
+        if not story_topic:
+            continue
+        visual_grounded = bool(seen_by_media.get(media_id)) or any(
+            fact.get("kind") in {"landmark", "place"} for fact in facts_by_media.get(media_id, [])
+        )
+        occurrences.append(
+            TimelineOccurrence(
+                occurrence_id=slot_id,
+                media_id=media_id,
+                media_kind=kind,
+                story_topic=" ".join(story_topic.casefold().split()),
+                duration_s=float(duration),
+                output_start_s=float(start),
+                visual_grounded=visual_grounded,
+            )
+        )
+    recommendation = recommend_montage_layout(
+        MontageLayoutContext(
+            occurrences=occurrences,
+            story_grounded=bool(occurrences),
+            has_voiceover=bool(
+                variant.get("voiceover_gcs_path")
+                or variant.get("audio_mode") == "voiceover"
+                or variant.get("audio_strategy") == "voiceover"
+                or ((assembly.get("guided_edit") or {}).get("approved_proposal") or {}).get(
+                    "narration"
+                )
+            ),
+            has_captions=bool(variant.get("caption_cues")),
+        )
+    )
+    return recommendation.model_dump(mode="json") if recommendation is not None else None
+
+
 @router.get("/{job_id}/variants/{variant_id}/timeline", response_model=TimelineResponse)
 async def get_variant_timeline(
     job_id: str,
@@ -15449,6 +16006,19 @@ async def get_variant_timeline(
         sign_url=sign_url,
         sfx_paths=await _phone_subtitled_sfx_paths(db, job, variant or {}),
     )
+    if (
+        variant is not None
+        and job.content_plan_item_id is not None
+        and _montage_layout_variant_is_eligible(job, variant)
+    ):
+        item = await db.get(PlanItem, job.content_plan_item_id)
+        if item is not None and item.user_id == job.user_id:
+            timeline["montage_layout_suggestion"] = _montage_layout_suggestion(
+                job,
+                variant,
+                timeline,
+                clip_assignments=list(item.clip_assignments or []),
+            )
     return TimelineResponse(**timeline)
 
 

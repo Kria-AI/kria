@@ -35,6 +35,7 @@ from app.agents.edit_copilot import (
     EditCopilotOutput,
 )
 from app.kria.brief_route import loose_text
+from app.kria.photo_placement import PhotoPlacement
 from app.kria.reply_language import current_reply_language, say
 from app.services.copilot_limits import COPILOT_SNAPSHOT_MAX_BYTES
 from app.services.creator_model_comparison import configure_creator_agent
@@ -87,6 +88,8 @@ class CopilotTurnResponse(BaseModel):
     # KRI-738: tappable lengths for a "how short/long?" question. Read by the chat planner only;
     # kept out of the HTTP body so the legacy routes' JSON is unchanged.
     length_options: list[dict] = Field(default_factory=list, exclude=True)
+    # A successful informational answer, as opposed to a refused or unapplied edit.
+    advice: bool = Field(default=False, exclude=True)
 
 
 # Edit verbs a reply uses to claim the draft changed. Stem-based so past and
@@ -220,12 +223,12 @@ _TR_OVERLAY_WORD = re.compile(
     r"\b(?:overlay|gorsel|foto|resim|resm|kart|klip|klib|video|cutaway|katman)\w*"
 )
 OVERLAY_DISPLAY_LIMIT_REPLY = (
-    "Full-screen overlays on an already-rendered iPhone edit need a fresh edit "
-    "\u2014 they can't be switched on in place."
+    "Full-screen overlays on an iPhone edit that's already made need a fresh edit. They can't "
+    "be switched on in place."
 )
 _OVERLAY_DISPLAY_LIMIT_REPLY_TR = (
     "Hazır bir iPhone düzenlemesinde görselleri tam ekran yapmak için yeni bir düzenleme "
-    "gerekiyor \u2014 mevcut düzenlemede açılamıyor."
+    "gerekiyor. Mevcut düzenlemede açılamıyor."
 )
 
 
@@ -271,7 +274,7 @@ def _honest_outcome(
         if reply and not _reply_claims(output, reply):
             return outcome, reply
         canned = say(
-            en="I prepared this edit for the editor to validate and stage.",
+            en="I prepared this edit. The editor will check it and apply it.",
             tr="Bu düzenlemeyi hazırladım, editör kontrol edip uygulayacak.",
         )
         # The canned line stays first: the phone planner swaps it by prefix.
@@ -316,8 +319,8 @@ def _honest_outcome(
                 output_reply_notes=output.reply_notes,
             )
         return outcome, say(
-            en="I couldn't build a valid draft change for that request. Try again.",
-            tr="Bu istek için geçerli bir taslak değişikliği oluşturamadım. Tekrar dene.",
+            en="I couldn't turn that request into a change to your draft. Try again.",
+            tr="Bu isteği taslağında bir değişikliğe dönüştüremedim. Tekrar dene.",
         )
     if reasons and _reply_claims(output, reply, strict=True):
         # A structured rejection means nothing changed: never surface prose that
@@ -334,8 +337,8 @@ def _honest_outcome(
     if unmet:
         return outcome, unmet
     return outcome, say(
-        en="That change is already reflected in the draft.",
-        tr="Bu değişiklik taslakta zaten var.",
+        en="That's already in your draft.",
+        tr="Bu zaten taslağında var.",
     )
 
 
@@ -428,6 +431,8 @@ async def run_copilot_turn(
     timeout_override_s: float | None = 40.0,
     compile_check: CompileCheck | None = None,
     text_design: str | None = None,
+    preview_only: bool = False,
+    photo_placement: PhotoPlacement | None = None,
 ) -> CopilotTurnResponse:
     """Run one stateless edit-copilot turn.
 
@@ -451,6 +456,8 @@ async def run_copilot_turn(
         prior_turns=body.turns[:12],
         variant_snapshot=body.snapshot,
         original_request=body.original_request,
+        preview_only=preview_only,
+        photo_placement=photo_placement,
         # KRI-520: bound per Kria turn; None (unchanged prompt) everywhere else.
         reply_language=current_reply_language(),
     )
@@ -461,7 +468,7 @@ async def run_copilot_turn(
     )
 
     agent = configure_creator_agent(ChatEditCopilotAgent(default_client()), "edit_copilot")
-    agent.compile_check = compile_check
+    agent.compile_check = None if preview_only else compile_check
     request_id = _paid_request_id(body, job_id=job_id)
 
     def run_context(suffix: str = "") -> RunContext:
@@ -491,14 +498,35 @@ async def run_copilot_turn(
             detail="edit_copilot_failed",
         ) from exc
 
-    output = await _repaired(
-        agent,
-        agent_input,
-        output,
-        run_context,
-        deadline_monotonic=deadline_monotonic,
-        timeout_override_s=timeout_override_s,
-    )
+    if preview_only:
+        if (
+            output.intent not in {"describe", "clarify"}
+            or output.research_request is not None
+            or _reply_claims(output, output.reply)
+        ):
+            output = EditCopilotOutput(
+                intent="clarify",
+                ops=[],
+                confidence=1,
+                needs_clarification=True,
+                claimed_ops=[],
+                reply=say(
+                    en=(
+                        "I couldn't prepare text options this time. "
+                        "Your edit is unchanged. Try again."
+                    ),
+                    tr="Bu kez yazı seçenekleri hazırlayamadım. Düzenlemen değişmedi. Tekrar dene.",
+                ),
+            )
+    else:
+        output = await _repaired(
+            agent,
+            agent_input,
+            output,
+            run_context,
+            deadline_monotonic=deadline_monotonic,
+            timeout_override_s=timeout_override_s,
+        )
 
     if output.research_request is not None:
         from app.services.researched_text import ResearchUnavailable, run_researched_revision
@@ -574,4 +602,13 @@ async def run_copilot_turn(
         unmet_requests=output.unmet_requests,
         reply_notes=output.reply_notes,
         length_options=output.length_options if outcome == "clarification" else [],
+        advice=(
+            output.intent == "describe"
+            and outcome == "no_effect"
+            and not ops
+            and not output.rejection_reasons
+            and not output.unmet_requests
+            and output.reply.strip() == reply
+            and not _reply_claims(output, reply)
+        ),
     )

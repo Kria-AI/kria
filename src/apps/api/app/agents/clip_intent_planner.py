@@ -358,8 +358,8 @@ def salvage_question(
         pieces.append(
             _copy(
                 language,
-                en="I couldn't safely verify {named}",
-                tr="Şunları güvenle doğrulayamadım: {named}",
+                en="I couldn't confirm {named}",
+                tr="Şunları doğrulayamadım: {named}",
                 named=named,
             )
         )
@@ -389,7 +389,7 @@ def salvage_question(
     text = f"{lead}. {body}." if body else f"{lead}."
     tail = _copy(
         language,
-        en=" Please restate just those so I can add them.",
+        en=" Send me just those again and I'll add them.",
         tr=" Sadece bunları yeniden yazar mısın, ekleyeyim.",
     )
     # The ask to restate is the point of the question: shorten the list in front of it, never it.

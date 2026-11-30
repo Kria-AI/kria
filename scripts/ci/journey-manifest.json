@@ -2,6 +2,67 @@
   "schema_version": 1,
   "journeys": [
     {
+      "id": "kri-1651-montage-photo-timeline",
+      "needs_native": true,
+      "api_tests": "tests/services/test_photo_timeline_duration.py tests/services/test_kria_editor_ops.py tests/services/test_kria_editor_guided_timeline.py tests/routes/test_phone_guided_photo_order_commit.py tests/kria/test_photo_placement.py tests/pipeline/test_unified_montage.py tests/tasks/test_phone_timed_cards_dispatch.py tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe",
+      "xctests": [
+        "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
+        "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
+        "KriaUITests/NativeEditorInspectorUITests/testReorderToolbarFitsAllFiveToolsInNarrowEditor",
+        "KriaUITests/NativeEditorInspectorUITests/testStandalonePhotoHoldDragSaveAndReopen",
+        "KriaTests/NativeSplitGapTests/testStandalonePhotoHoldExtendsFromEitherEdgeWithoutChangingItsSource",
+        "KriaTests/NativeEditorSessionTests/testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo",
+        "KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo",
+        "KriaTests/RenderedOriginalClockTests/testMixedMontagePhotoQuickCutReordersReopensAndExportsSixFrames",
+        "KriaTests/NativeEditorFixtureTests/testTimedPhotoCardsStaySeparateFromGenericOverlaysAcrossSaveAndReopen",
+        "KriaTests/RenderedOriginalClockTests/testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport"
+      ],
+      "paths": [
+        "src/apps/api/app/agents/edit_copilot.py",
+        "src/apps/api/app/agents/main_creator.py",
+        "src/apps/api/app/kria/brief_checks.py",
+        "src/apps/api/app/kria/freeze_ask.py",
+        "src/apps/api/app/kria/copy/de.json",
+        "src/apps/api/app/services/creator_render_contract.py",
+        "src/apps/api/app/services/phone_editor.py",
+        "src/apps/api/app/services/kria_editor_ops.py",
+        "src/apps/api/prompts/edit_copilot.txt",
+        "src/apps/api/tests/routes/test_phone_guided_photo_order_commit.py",
+        "src/apps/api/tests/services/test_photo_timeline_duration.py",
+        "src/apps/ios/Kria/Core/NativeSplitTimelineRebase.swift",
+        "src/apps/ios/Kria/Features/ClipOrderCardView.swift",
+        "src/apps/ios/Kria/Features/CreationAttachments.swift",
+        "src/apps/ios/Kria/Features/NativeEditorComponents.swift",
+        "src/apps/ios/Kria/Features/NativeEditorIsland.swift",
+        "src/apps/ios/Kria/Features/NativeEditorView.swift",
+        "src/apps/ios/Kria/Features/NativeEditorMediaViews.swift",
+        "src/apps/ios/Kria/Features/NativeEditorInspectors.swift",
+        "src/apps/ios/Kria/Features/NativeVisualPanel.swift",
+        "src/apps/ios/Kria/Features/NativeEditorSession.swift",
+        "src/apps/ios/Kria/Features/NativeEditorUITestFixtures.swift",
+        "src/apps/ios/Tests/KriaTests/NativeEditorSessionTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeSplitGapTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/EditorLimits.generated.swift",
+        "src/apps/api/app/services/editor_limits.py",
+        "src/apps/api/scripts/generate_native_text_contract.py",
+        "src/apps/api/app/schemas/edit_proposal.py",
+        "src/apps/ios/Kria/Resources/Localizable.xcstrings",
+        "src/apps/ios/Tests/KriaTests/NativeSplitScreenRowsTests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeEditorInspectorUITests.swift",
+        "src/apps/ios/Tests/KriaTests/RenderedOriginalClockTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/RecipeVideoCompositor.swift",
+        "src/apps/api/app/agents/editor_ops_v2/__init__.py",
+        "src/apps/api/app/services/kria_editor_ops_diff.py",
+        "src/apps/api/tests/pipeline/test_unified_montage.py",
+        "src/apps/api/tests/tasks/test_phone_timed_cards_dispatch.py",
+        "src/apps/ios/Tests/KriaTests/NativeEditorFixtureTests.swift",
+        "src/apps/api/app/agents/editor_ops_v2/timed_overlays.py",
+        "src/apps/api/prompts/edit_copilot_ops/timed_overlays.txt",
+        "src/apps/api/app/kria/photo_placement.py",
+        "src/apps/api/tests/kria/test_photo_placement.py"
+      ]
+    },
+    {
       "id": "kri-1052-prompt-interval-inspection",
       "needs_native": false,
       "api_tests": "tests/services/test_prompt_moment_inspection.py tests/integration/test_prompt_moment_inspection.py tests/kria/test_prompt_moment_inspection_gate.py tests/kria/test_cabildo_named_moment_gate.py tests/kria/test_kri723_moment_authority_m2.py tests/integration/test_media_collections.py",
@@ -183,6 +244,9 @@
         "src/apps/api/app/cli/verify_device_export.py",
         "src/apps/api/app/cli/benchmark_device_export.py",
         "src/apps/api/tests/integration/test_actual_export_verification.py",
+        "src/apps/api/tests/integration/test_actual_export_frame_clock.py",
+        "src/apps/api/tests/integration/test_actual_export_titles.py",
+        "src/apps/api/tests/integration/test_actual_export_soft_proxy.py",
         "src/apps/api/tests/integration/test_actual_export_completion.py",
         "src/apps/api/tests/routes/test_actual_export_publication.py",
         "scripts/ios/phone-n2-fullscreen-e2e.py",
@@ -279,6 +343,7 @@
         "src/apps/api/tests/evals/request_following/test_system_chain.py",
         "src/apps/api/tests/evals/request_following/test_system_composition.py",
         "src/apps/api/tests/evals/request_following/test_postdeploy_title_sequence.py",
+        "src/apps/api/tests/evals/request_following/test_runner.py",
         "src/apps/ios/Kria/",
         "src/apps/ios/Packages/KriaMediaEngine/",
         "src/apps/ios/Tests/KriaTests/DeviceMontageRenderE2ETests.swift",
@@ -581,7 +646,7 @@
     {
       "id": "kri-577-reliability-gates",
       "needs_native": false,
-      "api_tests": "tests/agents/test_clip_intent_planner.py tests/agents/test_clip_request_resolver.py tests/agents/test_creator_agent_schema.py tests/agents/test_main_creator_user_song.py tests/agents/test_n2_fullscreen_contract.py tests/agents/test_narrated_clip_alignment.py tests/agents/test_thinking_budget.py tests/evals/request_following/test_approved_hook_journey.py tests/evals/test_clip_request_resolver_evals.py tests/incidents/test_incident_corpus.py tests/kria/test_approved_hook_observer_postgres.py tests/kria/test_brief_checks_narrated_alignment.py tests/kria/test_brief_marathon_receipts.py tests/kria/test_brief_montage_render_asks.py tests/kria/test_brief_provider_recovery_postgres.py tests/kria/test_brief_reaction_beats.py tests/kria/test_brief_rendered_speech_facts.py tests/kria/test_brief_talking_receipts.py tests/kria/test_chapter_list_title.py tests/kria/test_clip_answer_cache_postgres.py tests/kria/test_clip_understanding_wait_postgres.py tests/kria/test_confirmed_title_inventory_postgres.py tests/kria/test_creative_brief.py tests/kria/test_cta_ending_receipt.py tests/kria/test_draft_receipts_defer.py tests/kria/test_first_step_recovery_postgres.py tests/kria/test_kri520_planner_copy.py tests/kria/test_kri520_receipts.py tests/kria/test_kri520_reply_language.py tests/kria/test_plan_blocks.py tests/kria/test_runtime_talking_first_draft.py tests/kria/test_runtime_v2.py tests/kria/test_strategy_policy.py tests/kria/test_talking_receipts_kri980_981_748.py tests/pipeline/test_caption_language.py tests/pipeline/test_narrated_alignment.py tests/pipeline/test_phone_narrated_fullscreen.py tests/pipeline/test_phone_narrated_plan.py tests/pipeline/test_phone_subtitled_title.py tests/pipeline/test_unified_montage_closing_speech.py tests/routes/test_creator_agent_clip_intents.py tests/routes/test_phone_narrated_editor_commit.py tests/routes/test_phone_subtitled_title_editor.py tests/schemas/test_clip_intents.py tests/schemas/test_kri520_turkish_parsers.py tests/services/test_chapter_filming_order.py tests/services/test_clip_intent_planning_robustness.py tests/services/test_clip_intent_resolution.py tests/services/test_clip_intent_resolution_sharding.py tests/services/test_clip_intent_understanding_gate.py tests/services/test_contract_imports_without_skia.py tests/services/test_creator_capabilities.py tests/services/test_creator_render_contract.py tests/services/test_described_order_contract.py tests/services/test_kri520_clip_intent_copy.py tests/services/test_kri612_clip_descriptions.py tests/services/test_n2_fullscreen_grounding.py tests/services/test_phone_reaction_grounding.py tests/services/test_sfx_catalog.py tests/tasks/test_duplicate_upload_dedupe.py tests/tasks/test_kri551_cleanup_review_note.py tests/tasks/test_marathon_render_ready_review.py tests/tasks/test_montage_render_ready_review.py tests/tasks/test_n2_fullscreen_dispatch.py tests/tasks/test_narrated_alignment_receipts.py tests/tasks/test_narrated_caption_language.py tests/tasks/test_phone_cta_ending_inserts.py tests/tasks/test_phone_cta_ending_worker.py tests/tasks/test_phone_plan_blocks.py tests/tasks/test_phone_subtitled_closing_title_worker.py tests/tasks/test_phone_subtitled_narrated_dispatch.py tests/tasks/test_phone_subtitled_title_worker.py tests/tasks/test_selected_clip_dispatch.py tests/tasks/test_speech_cleanup_analysis.py tests/tasks/test_subtitled_caption_language.py tests/test_ios_text_row_look_parity.py tests/test_nova_steps.py",
+      "api_tests": "tests/agents/test_clip_intent_planner.py tests/agents/test_clip_request_resolver.py tests/agents/test_creator_agent_schema.py tests/agents/test_main_creator_user_song.py tests/agents/test_n2_fullscreen_contract.py tests/agents/test_narrated_clip_alignment.py tests/agents/test_thinking_budget.py tests/evals/request_following/test_approved_hook_journey.py tests/evals/test_clip_request_resolver_evals.py tests/incidents/test_incident_corpus.py tests/kria/test_approved_hook_observer_postgres.py tests/kria/test_brief_checks_narrated_alignment.py tests/kria/test_brief_marathon_receipts.py tests/kria/test_brief_montage_render_asks.py tests/kria/test_brief_provider_recovery_postgres.py tests/kria/test_brief_reaction_beats.py tests/kria/test_brief_rendered_speech_facts.py tests/kria/test_brief_talking_receipts.py tests/kria/test_chapter_list_title.py tests/kria/test_clip_answer_cache_postgres.py tests/kria/test_clip_understanding_wait_postgres.py tests/kria/test_confirmed_title_inventory_postgres.py tests/kria/test_creative_brief.py tests/kria/test_cta_ending_receipt.py tests/kria/test_draft_receipts_defer.py tests/kria/test_first_step_recovery_postgres.py tests/kria/test_kri520_planner_copy.py tests/kria/test_kri520_receipts.py tests/kria/test_kri520_reply_language.py tests/kria/test_plan_blocks.py tests/kria/test_runtime_talking_first_draft.py tests/kria/test_runtime_v2.py tests/kria/test_source_length_registration_e2e.py tests/kria/test_strategy_policy.py tests/kria/test_talking_receipts_kri980_981_748.py tests/pipeline/test_caption_language.py tests/pipeline/test_narrated_alignment.py tests/pipeline/test_phone_narrated_fullscreen.py tests/pipeline/test_phone_narrated_plan.py tests/pipeline/test_phone_subtitled_title.py tests/pipeline/test_unified_montage_closing_speech.py tests/routes/test_creator_agent_clip_intents.py tests/routes/test_phone_narrated_editor_commit.py tests/routes/test_phone_subtitled_title_editor.py tests/schemas/test_clip_intents.py tests/schemas/test_kri520_turkish_parsers.py tests/services/test_active_narration_source.py tests/services/test_chapter_filming_order.py tests/services/test_clip_intent_planning_robustness.py tests/services/test_clip_intent_resolution.py tests/services/test_clip_intent_resolution_sharding.py tests/services/test_clip_intent_understanding_gate.py tests/services/test_contract_imports_without_skia.py tests/services/test_creator_capabilities.py tests/services/test_creator_render_contract.py tests/services/test_described_order_contract.py tests/services/test_kri520_clip_intent_copy.py tests/services/test_kri612_clip_descriptions.py tests/services/test_n2_fullscreen_grounding.py tests/services/test_phone_reaction_grounding.py tests/services/test_sfx_catalog.py tests/tasks/test_duplicate_upload_dedupe.py tests/tasks/test_kri551_cleanup_review_note.py tests/tasks/test_marathon_render_ready_review.py tests/tasks/test_montage_render_ready_review.py tests/tasks/test_n2_fullscreen_dispatch.py tests/tasks/test_narrated_alignment_receipts.py tests/tasks/test_narrated_caption_language.py tests/tasks/test_phone_cta_ending_inserts.py tests/tasks/test_phone_cta_ending_worker.py tests/tasks/test_phone_plan_blocks.py tests/tasks/test_phone_subtitled_closing_title_worker.py tests/tasks/test_phone_subtitled_narrated_dispatch.py tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_keep_speech_on_the_native_clock tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_refuse_a_native_clock_outside_registration_tolerance tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_long_talking_recipe_keeps_the_last_spoken_word tests/tasks/test_phone_subtitled_title_worker.py tests/tasks/test_selected_clip_dispatch.py tests/tasks/test_speech_cleanup_analysis.py tests/tasks/test_subtitled_caption_language.py tests/test_ios_text_row_look_parity.py tests/test_nova_steps.py",
       "paths": [
         "src/apps/api/app/agents/_runtime.py",
         "src/apps/api/app/agents/_schemas/reaction_beats.py",
@@ -607,10 +672,12 @@
         "src/apps/api/app/pipeline/phone_narrated_plan.py",
         "src/apps/api/app/pipeline/phone_subtitled_plan.py",
         "src/apps/api/app/pipeline/phone_subtitled_title.py",
+        "src/apps/api/app/pipeline/speech_cleanup_apply.py",
         "src/apps/api/app/pipeline/unified_montage.py",
         "src/apps/api/app/routes/creator_agent.py",
         "src/apps/api/app/schemas/clip_intents.py",
         "src/apps/api/app/schemas/text_composition.py",
+        "src/apps/api/app/services/active_narration_source.py",
         "src/apps/api/app/services/clip_intent_answers.py",
         "src/apps/api/app/services/clip_intent_planning.py",
         "src/apps/api/app/services/clip_intent_resolution.py",
@@ -624,6 +691,7 @@
         "src/apps/api/app/services/phone_reaction_grounding.py",
         "src/apps/api/app/services/phone_rollout.py",
         "src/apps/api/app/services/sfx_catalog.py",
+        "src/apps/api/app/services/source_length_policy.py",
         "src/apps/api/app/tasks/content_plan_build.py",
         "src/apps/api/app/tasks/edit_proposal_build.py",
         "src/apps/api/app/tasks/generative_build.py",
@@ -713,6 +781,15 @@
       ]
     },
     {
+      "id": "kri-1517-voiceover-whole-set-review",
+      "needs_native": false,
+      "api_tests": "tests/tasks/test_kri1517_voiceover_fill_rest_review.py tests/kria/test_kri1515_montage_sentence_once.py tests/tasks/test_narrated_alignment_receipts.py",
+      "paths": [
+        "src/apps/api/tests/fixtures/narrated_alignment/kri1517_cusco_t4_moments.json",
+        "src/apps/api/tests/tasks/test_kri1517_voiceover_fill_rest_review.py"
+      ]
+    },
+    {
       "id": "kri-598-voiceover-planner",
       "needs_native": false,
       "api_tests": "tests/agents/test_n2_fullscreen_contract.py tests/kria/test_brief_marathon_receipts.py tests/pipeline/test_phone_narrated_fullscreen.py tests/routes/test_phone_narrated_editor_commit.py tests/services/test_n2_fullscreen_grounding.py tests/tasks/test_n2_fullscreen_dispatch.py",
@@ -743,6 +820,21 @@
       ]
     },
     {
+      "id": "kri-1593-story-sequencer",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_story_order.py tests/evals/test_story_sequencer_evals.py tests/kria/test_clip_order_ledger.py tests/kria/test_clip_order_card.py",
+      "paths": [
+        "src/apps/api/app/agents/story_sequencer.py",
+        "src/apps/api/app/services/story_order.py",
+        "src/apps/api/prompts/story_sequencer.txt",
+        "src/apps/api/tests/fixtures/agent_evals/story_sequencer/",
+        "src/apps/api/tests/evals/story_sequencer/",
+        "src/apps/api/tests/evals/baselines/story_sequencer/",
+        "src/apps/api/tests/evals/test_story_sequencer_evals.py",
+        "src/apps/api/tests/kria/test_story_order.py"
+      ]
+    },
+    {
       "id": "kri-961-named-phrase-near-match",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_kri961_named_phrase_near_match.py tests/tasks/test_kri961_narrated_named_phrase.py tests/tasks/test_kri842_narrated_clip_sound.py tests/tasks/test_phone_subtitled_narrated_dispatch.py tests/kria/test_de1_narrated_holds.py tests/evals/test_spoken_cue_resolver_evals.py",
@@ -767,7 +859,7 @@
     {
       "id": "kri-653-silent-take",
       "needs_native": false,
-      "api_tests": "tests/pipeline/test_silence_cut_squeezed_filler_golden.py tests/pipeline/test_speech_cleanup_filler_check_golden.py tests/pipeline/test_voice_guard_cleanup_e2e.py tests/pipeline/test_kri1017_maximo2_replay.py tests/pipeline/test_late_word_realign.py tests/tasks/test_kri1502_cusco_t2_replay.py tests/tasks/test_kri1512_cusco_t2_pauses_replay.py",
+      "api_tests": "tests/pipeline/test_silence_cut_squeezed_filler_golden.py tests/pipeline/test_speech_cleanup_filler_check_golden.py tests/pipeline/test_voice_guard_cleanup_e2e.py tests/pipeline/test_kri1017_maximo2_replay.py tests/pipeline/test_late_word_realign.py tests/tasks/test_kri1502_cusco_t2_replay.py tests/tasks/test_kri1512_cusco_t2_pauses_replay.py tests/tasks/test_kri1627_cusco_t3_pause_replay.py tests/pipeline/test_speech_repeat.py tests/tasks/test_kri1626_cusco_t1_stutter_replay.py",
       "paths": [
         "src/apps/api/app/pipeline/silence_cut.py",
         "src/apps/api/app/services/clip_speech.py",
@@ -786,7 +878,13 @@
         "src/apps/api/tests/tasks/test_kri1502_cusco_t2_replay.py",
         "src/apps/api/tests/fixtures/kri1502_cusco_t2/incident.json",
         "src/apps/api/tests/tasks/test_kri1512_cusco_t2_pauses_replay.py",
-        "src/apps/api/tests/fixtures/kri1502_cusco_t2/kri1512_pauses.json"
+        "src/apps/api/tests/fixtures/kri1502_cusco_t2/kri1512_pauses.json",
+        "src/apps/api/tests/tasks/test_kri1627_cusco_t3_pause_replay.py",
+        "src/apps/api/tests/fixtures/kri1627_cusco_t3/pause.json",
+        "src/apps/api/app/pipeline/speech_repeat.py",
+        "src/apps/api/tests/pipeline/test_speech_repeat.py",
+        "src/apps/api/tests/tasks/test_kri1626_cusco_t1_stutter_replay.py",
+        "src/apps/api/tests/fixtures/kri1626_cusco_t1/stutter.json"
       ]
     },
     {
@@ -870,11 +968,13 @@
     {
       "id": "kri-962-voiceover-tie-question",
       "needs_native": false,
-      "api_tests": "tests/kria/test_kri962_voiceover_tie_question.py tests/kria/test_kri807_unmatched_exclusion_picker.py tests/kria/test_kri692_spoken_text_is_not_a_clip_question.py",
+      "api_tests": "tests/kria/test_kri962_voiceover_tie_question.py tests/kria/test_kri807_unmatched_exclusion_picker.py tests/kria/test_kri692_spoken_text_is_not_a_clip_question.py tests/kria/test_kri1519_rest_of_clips_never_asked.py",
       "paths": [
         "src/apps/api/app/kria/clip_ties.py",
         "src/apps/api/tests/fixtures/kri962_voiceover_tie_jobs.json",
-        "src/apps/api/tests/kria/test_kri962_voiceover_tie_question.py"
+        "src/apps/api/tests/kria/test_kri962_voiceover_tie_question.py",
+        "src/apps/api/tests/fixtures/kri1519_altinin_yolu_turn.json",
+        "src/apps/api/tests/kria/test_kri1519_rest_of_clips_never_asked.py"
       ]
     },
     {
@@ -1156,8 +1256,10 @@
     {
       "id": "kri-708-caption-correction",
       "needs_native": false,
+      "api_tests": "tests/pipeline/test_kri1520_caption_rewording_replay.py tests/pipeline/test_caption_correct.py",
       "paths": [
-        "src/apps/api/app/pipeline/caption_correct.py"
+        "src/apps/api/app/pipeline/caption_correct.py",
+        "src/apps/api/tests/fixtures/kri1520_caption_rewording/incident.json"
       ]
     },
     {
@@ -1348,7 +1450,8 @@
       "paths": [
         "src/apps/api/app/pipeline/captions.py",
         "src/apps/api/app/pipeline/caption_spelling.py",
-        "src/apps/api/tests/fixtures/kri632_t1_talking_words.json"
+        "src/apps/api/tests/fixtures/kri632_t1_talking_words.json",
+        "src/apps/api/tests/pipeline/test_caption_repeat_break.py"
       ]
     },
     {
@@ -1577,7 +1680,7 @@
     {
       "id": "kri-721-approval-readiness",
       "needs_native": false,
-      "api_tests": "tests/kria/test_tahini_voiceover_hold.py tests/kria/test_approval_readiness_postgres.py tests/kria/test_automatic_strategy_fallback.py tests/kria/test_runtime_automatic_simplification.py tests/kria/test_runtime_simpler_version_loop.py tests/kria/test_render_retry_postgres.py tests/kria/test_plan_review.py tests/kria/test_natural_delegation_readiness_postgres.py tests/kria/test_kri983_lipsync_song_journey.py tests/kria/test_lev_m1_length_photo_holds_replay.py tests/kria/test_assos_request_to_recipe.py tests/kria/test_route_replays.py tests/kria/test_route_registry_flag_off.py tests/kria/test_route_lines_golden.py tests/kria/test_render_entry_pins.py tests/kria/test_lane_targets_guard.py tests/kria/test_text_animation_ask.py tests/pipeline/test_story_direction.py tests/kria/test_green3_pr1_receipts.py tests/tasks/test_green3_caption_look_worker.py tests/agents/test_green3_brief_prompt.py tests/kria/test_reply_consistency.py",
+      "api_tests": "tests/kria/test_tahini_voiceover_hold.py tests/kria/test_approval_readiness_postgres.py tests/kria/test_automatic_strategy_fallback.py tests/kria/test_runtime_automatic_simplification.py tests/kria/test_runtime_simpler_version_loop.py tests/kria/test_render_retry_postgres.py tests/kria/test_plan_review.py tests/kria/test_natural_delegation_readiness_postgres.py tests/kria/test_kri983_lipsync_song_journey.py tests/kria/test_lev_m1_length_photo_holds_replay.py tests/kria/test_assos_request_to_recipe.py tests/kria/test_route_replays.py tests/kria/test_route_registry_flag_off.py tests/kria/test_route_lines_golden.py tests/kria/test_render_entry_pins.py tests/kria/test_lane_targets_guard.py tests/kria/test_text_animation_ask.py tests/pipeline/test_story_direction.py tests/kria/test_green3_pr1_receipts.py tests/tasks/test_green3_caption_look_worker.py tests/agents/test_green3_brief_prompt.py tests/kria/test_reply_consistency.py tests/kria/test_kri1474_unasked_headsups.py",
       "paths": [
         "src/apps/api/tests/kria/test_tahini_voiceover_hold.py",
         "src/apps/api/tests/fixtures/tahini_voiceover_hold.json",
@@ -1592,6 +1695,8 @@
         "src/apps/api/tests/tasks/test_green3_caption_look_worker.py",
         "src/apps/api/tests/agents/test_green3_brief_prompt.py",
         "src/apps/api/app/kria/route_disclosure.py",
+        "src/apps/api/tests/kria/test_kri1474_unasked_headsups.py",
+        "src/apps/api/tests/kria/kri1474_unasked_headsups.json",
         "src/apps/api/app/kria/route_capabilities/",
         "src/apps/api/app/kria/animation_ask.py",
         "src/apps/api/app/pipeline/story_direction.py",
@@ -1680,6 +1785,8 @@
         "src/apps/api/tests/evals/request_following/test_kri816_historical_journey.py",
         "src/apps/api/tests/fixtures/kri816_troya_historical_journey_turn.json",
         "src/apps/api/app/kria/research_preview.py",
+        "src/apps/api/app/kria/research_selection.py",
+        "src/apps/api/tests/kria/test_research_selection.py",
         "src/apps/api/tests/evals/request_following/test_kri881_research_before_approval.py",
         "src/apps/api/app/services/phone_subtitled_editor.py",
         "src/apps/ios/Kria/Core/ResearchCitation.swift",
@@ -1932,7 +2039,7 @@
     {
       "id": "kri-729-camera-roll-recommendations",
       "needs_native": true,
-      "api_tests": "tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/integration/test_camera_roll_pilot_cli.py tests/integration/test_camera_roll_retrieval_eval_cli.py tests/integration/test_actual_export_verification.py tests/integration/test_actual_export_completion.py tests/routes/test_actual_export_publication.py tests/integration/test_editorial_taste.py tests/journeys/test_editorial_taste_cli.py tests/evals/test_camera_roll_agents.py tests/journeys/test_editorial_taste_evaluation_cli.py",
+      "api_tests": "tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/integration/test_camera_roll_pilot_cli.py tests/integration/test_camera_roll_retrieval_eval_cli.py tests/integration/test_actual_export_verification.py tests/integration/test_actual_export_frame_clock.py tests/integration/test_actual_export_titles.py tests/integration/test_actual_export_soft_proxy.py tests/integration/test_actual_export_completion.py tests/routes/test_actual_export_publication.py tests/integration/test_editorial_taste.py tests/journeys/test_editorial_taste_cli.py tests/evals/test_camera_roll_agents.py tests/journeys/test_editorial_taste_evaluation_cli.py",
       "xctests": [
         "KriaTests/CameraRollCollectionTests/testAllAddedAssetsSurviveResumeWithoutASecondSelection",
         "KriaTests/CameraRollCollectionTests/testSelectionResumeCorrectionsAndRemoval",
@@ -2566,7 +2673,7 @@
     {
       "id": "kri-215-phone-editorial-skills",
       "needs_native": false,
-      "api_tests": "tests/evals/test_phone_editorial_skills.py tests/evals/test_runtime_creative_skills.py tests/evals/test_main_creator_evals.py tests/evals/test_clip_request_resolver_evals.py tests/evals/test_speech_excerpt_planner_evals.py tests/evals/test_narrated_clip_alignment_evals.py tests/evals/test_slide_post_composer_evals.py tests/agents/test_main_creator_agent.py tests/agents/test_main_creator_user_song.py tests/agents/test_clip_request_resolver.py tests/services/test_phone_speech_montage_job.py tests/agents/test_narrated_clip_alignment.py tests/tasks/test_phone_voiceover_requested_edits.py tests/pipeline/test_phone_narrated_plan.py tests/services/test_kri520_clip_intent_copy.py tests/kria/test_kri841_ending_clip_ask.py tests/kria/test_kri845_clip_detail_evidence.py tests/kria/test_kri807_unmatched_exclusion_picker.py tests/kria/test_confirmed_title_inventory_postgres.py",
+      "api_tests": "tests/evals/test_phone_editorial_skills.py tests/evals/test_runtime_creative_skills.py tests/evals/test_main_creator_evals.py tests/evals/test_clip_request_resolver_evals.py tests/evals/test_speech_excerpt_planner_evals.py tests/evals/test_passage_selector_evals.py tests/services/test_passage_selector_matrix.py tests/evals/test_narrated_clip_alignment_evals.py tests/evals/test_slide_post_composer_evals.py tests/agents/test_main_creator_agent.py tests/agents/test_main_creator_user_song.py tests/agents/test_clip_request_resolver.py tests/services/test_phone_speech_montage_job.py tests/agents/test_narrated_clip_alignment.py tests/tasks/test_phone_voiceover_requested_edits.py tests/pipeline/test_phone_narrated_plan.py tests/services/test_kri520_clip_intent_copy.py tests/kria/test_kri841_ending_clip_ask.py tests/kria/test_kri845_clip_detail_evidence.py tests/kria/test_kri807_unmatched_exclusion_picker.py tests/kria/test_confirmed_title_inventory_postgres.py",
       "paths": [
         "src/apps/api/app/agents/_skills.py",
         "src/apps/api/app/agents/skills/edit-story/",
@@ -2574,6 +2681,9 @@
         "src/apps/api/app/agents/main_creator.py",
         "src/apps/api/app/agents/clip_request_resolver.py",
         "src/apps/api/app/agents/speech_excerpt_planner.py",
+        "src/apps/api/app/agents/passage_selector.py",
+        "src/apps/api/prompts/passage_selector.txt",
+        "src/apps/api/tests/fixtures/passage_selector_labeled_talks.json",
         "src/apps/api/app/agents/narrated_clip_alignment.py",
         "src/apps/api/app/agents/slide_post_composer.py",
         "src/apps/api/tests/evals/test_phone_editorial_skills.py",
@@ -2792,7 +2902,7 @@
     {
       "id": "native-generated-overlay-review",
       "needs_native": true,
-      "api_tests": "tests/services/test_guided_timeline_equivalence.py tests/services/test_kria_editor_guided_timeline.py tests/tasks/test_carousel_timed_lane_projection.py tests/pipeline/carousel/test_segment_kill_switch.py tests/agents/test_credit_plan_contracts.py",
+      "api_tests": "tests/services/test_guided_timeline_equivalence.py tests/services/test_kria_editor_guided_timeline.py tests/tasks/test_carousel_timed_lane_projection.py tests/pipeline/carousel/test_segment_kill_switch.py tests/agents/test_credit_plan_contracts.py tests/routes/test_overlay_thread_events.py",
       "xctests": [
         "KriaTests/OverlayGenerationTests/testTransparentFixtureOverlayExportsAtItsPlannedWindow",
         "KriaTests/OverlayGenerationTests/testAppliedNumberKeepsAuthoredTimeSurvivesReopenAndUndoesOnce",
@@ -2804,8 +2914,10 @@
       "paths": [
         "src/apps/api/app/agents/overlay_generation.py",
         "src/apps/api/app/routes/overlay_generation.py",
+        "src/apps/api/app/kria/overlay_set.py",
         "src/apps/api/app/services/overlay_generation.py",
         "src/apps/api/tests/services/test_overlay_generation.py",
+        "src/apps/api/tests/routes/test_overlay_thread_events.py",
         "src/apps/ios/Kria/Core/OverlayGeneration.swift",
         "src/apps/ios/Kria/Features/NativeOverlayGenerationPanel.swift",
         "src/apps/ios/Tests/KriaTests/OverlayGenerationTests.swift",
@@ -3270,13 +3382,15 @@
         "KriaTests/SpeakerBackgroundEditorTests/testWindowsAndTheSpeakerFrameRoundTripAndLocalIDsNeverReachTheWire",
         "KriaTests/SpeakerBackgroundEditorTests/testALaneWithoutWindowsOrFrameEncodesByteIdenticallyToToday",
         "KriaTests/SpeakerBackgroundEditorTests/testWindowsCannotOverlapOrShrinkBelowHalfASecond",
-        "KriaTests/SpeakerBackgroundEditorTests/testTimelineWithoutWindowsHasNoBackgroundLane",
+        "KriaTests/SpeakerBackgroundEditorTests/testTheLaneListsEveryBackgroundBarTheFillIncluded",
         "KriaTests/SpeakerBackgroundEditorTests/testTheCompilerRegistersTheFillAndEveryWindowAssetOnce",
         "KriaTests/SpeakerBackgroundEditorTests/testSpeakerFramePresetsAreDetectedWithinAThousandth",
         "KriaTests/SpeakerBackgroundEditorTests/testSpeakerFramePresetsAreSetClearedAndACustomFrameIsKeptUntilAPresetIsPicked",
-        "KriaTests/SpeakerBackgroundEditorTests/testAddingAWindowAppendsItAfterTheLastOneAndClipsItToTheVideo",
+        "KriaTests/BackgroundBarsTests/testTappingInsideABarSplitsItAtThePlayhead",
+        "KriaTests/BackgroundBarsTests/testRandomEditsKeepTheLaneSound",
         "KriaUITests/BackgroundLaneUITests/testDraggingAWindowMovesTheInspectorAndTheSave",
-        "KriaUITests/BackgroundLaneUITests/testTheSequenceTilesAddAndRemoveWindowsAndTheSpeakerControlSetsThePreset",
+        "KriaUITests/BackgroundLaneUITests/testTappingAPhotoAddsABarFromThePlayheadAndRemoveTakesItAway",
+        "KriaUITests/BackgroundBarsUITests/testTrimmingTheBarShortensItAndTheFreedSpanSavesAsHerOwnTake",
         "KriaUITests/BackgroundLaneUITests/testAProjectWithoutWindowsKeepsItsLanesAndHidesTheWindowControls"
       ],
       "paths": [
@@ -3307,12 +3421,45 @@
       ]
     },
     {
+      "id": "kri-1558-speaker-sections",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_kri1558_section_layouts.py tests/kria/test_kri1558_saved_split_unchanged.py tests/kria/test_kri1558_client_features_stamp_postgres.py tests/kria/test_speaker_sections_contract.py tests/routes/test_speaker_sections_editor.py tests/tasks/test_speaker_sections_worker.py tests/pipeline/test_speaker_sections_text_placement.py tests/kria/test_editor_capability_parity.py tests/kria/test_brief_checks_speaker_background.py",
+      "xctests": [
+        "KriaTests/SpeakerLayoutWindowsEditorTests/testLayoutWindowsRoundTripAndCompileToTheLayerTheExportDraws",
+        "KriaTests/SpeakerLayoutWindowsEditorTests/testAnOldShapeLaneEncodesAndCompilesWithoutAnyTraceOfSections",
+        "KriaTests/SpeakerLayoutWindowsEditorTests/testEveryOtherBackgroundEditKeepsTheLayoutWindows",
+        "KriaTests/SpeakerLayoutWindowsEditorTests/testAPresetInsideASectionChangesOnlyThatSection",
+        "KriaTests/SpeakerLayoutWindowsEditorTests/testRemovingTimeMovesTheSectionsAndKeepsThemValid",
+        "KriaUITests/SpeakerSectionsUITests/testACornerPickedInsideASectionChangesThatSectionAndSurvivesSave"
+      ],
+      "paths": [
+        "src/apps/api/app/pipeline/talking_sections.py",
+        "src/apps/api/prompts/edit_copilot_ops/speaker_sections.txt",
+        "src/apps/api/tests/kria/test_kri1558_section_layouts.py",
+        "src/apps/api/tests/kria/test_kri1558_saved_split_unchanged.py",
+        "src/apps/api/tests/kria/test_kri1558_client_features_stamp_postgres.py",
+        "src/apps/api/tests/fixtures/kri1558_saved_split_request_main.json",
+        "src/apps/api/tests/kria/test_speaker_sections_contract.py",
+        "src/apps/api/tests/routes/test_speaker_sections_editor.py",
+        "src/apps/api/tests/tasks/test_speaker_sections_worker.py",
+        "src/apps/api/tests/pipeline/test_speaker_sections_text_placement.py",
+        "tests/fixtures/speaker-background-parity/v6.json",
+        "docs/reviews/kri-1558-section-layout-failure-modes.md",
+        "src/apps/ios/Tests/KriaTests/SpeakerLayoutWindowsEditorTests.swift",
+        "src/apps/ios/Tests/KriaUITests/SpeakerSectionsUITests.swift"
+      ]
+    },
+    {
       "id": "generated-image-autoplace",
       "needs_native": false,
-      "api_tests": "tests/agents/test_overlay_placement_cross_language.py tests/agents/test_brief_extractor_generated_image.py tests/services/test_generated_image_grounding.py tests/services/test_phone_overlay_grounding.py tests/services/test_generated_media_admission.py tests/tasks/test_phone_overlay_spoken_language_worker.py",
+      "api_tests": "tests/agents/test_overlay_placement_cross_language.py tests/agents/test_brief_extractor_generated_image.py tests/services/test_generated_image_grounding.py tests/services/test_phone_overlay_grounding.py tests/services/test_passage_placement_matrix.py tests/services/test_generated_media_admission.py tests/tasks/test_phone_overlay_spoken_language_worker.py",
       "paths": [
         "src/apps/api/prompts/overlay_placement.txt",
         "src/apps/api/prompts/overlay_placement_generated.txt",
+        "src/apps/api/prompts/overlay_placement_request.txt",
+        "src/apps/api/tests/fixtures/passage_placement/expected.json",
+        "src/apps/api/tests/fixtures/passage_placement/replays.json",
+        "src/apps/api/tests/services/test_passage_placement_matrix.py",
         "src/apps/api/app/services/generated_image_grounding.py",
         "src/apps/api/tests/fixtures/agent_evals/overlay_placement/golden/contract_generated_image_cross_language_match.json",
         "src/apps/api/tests/fixtures/agent_evals/overlay_placement/golden/contract_generated_image_unrelated_control_omitted.json",
@@ -3460,7 +3607,7 @@
     {
       "id": "qendresa-13-tight-pauses",
       "needs_native": false,
-      "api_tests": "tests/pipeline/test_tight_pause_cut.py tests/pipeline/test_tight_pause_cut_gated_take.py tests/pipeline/test_voice_guard_cleanup_e2e.py tests/kria/test_tight_pause_ask.py tests/kria/test_tight_pause_receipts.py tests/tasks/test_phone_tight_pauses.py tests/routes/test_creation_thread_cleanup_requested.py",
+      "api_tests": "tests/pipeline/test_tight_pause_cut.py tests/pipeline/test_tight_pause_cut_gated_take.py tests/pipeline/test_tight_pause_cut_hot_take.py tests/pipeline/test_voice_guard_cleanup_e2e.py tests/kria/test_tight_pause_ask.py tests/kria/test_tight_pause_receipts.py tests/tasks/test_phone_tight_pauses.py tests/tasks/test_phone_multi_take_tight_pauses.py tests/routes/test_creation_thread_cleanup_requested.py",
       "paths": [
         "src/apps/api/app/pipeline/tight_pause_cut.py",
         "src/apps/api/app/kria/tight_pause_ask.py",
@@ -3472,7 +3619,10 @@
         "scripts/ios/qendresa-13-tight-pauses-e2e.py",
         "src/apps/api/tests/pipeline/test_tight_pause_cut_gated_take.py",
         "src/apps/api/tests/fixtures/kri1288_q2_run2_take.m4a",
-        "src/apps/api/tests/fixtures/kri1288_q2_run2_tight_pauses.json"
+        "src/apps/api/tests/fixtures/kri1288_q2_run2_tight_pauses.json",
+        "src/apps/api/app/pipeline/audio_pcm.py",
+        "src/apps/api/tests/pipeline/test_tight_pause_cut_hot_take.py",
+        "scripts/dev/kri1524_tight_pause_replay.py"
       ]
     },
     {
@@ -3661,6 +3811,36 @@
       ]
     },
     {
+      "id": "creative-montage-layouts",
+      "needs_native": true,
+      "api_tests": "tests/services/test_montage_layout_suggestions.py tests/kria/test_creative_montage_layouts.py",
+      "xctests": [
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateBuildsDetachedThreePanelSectionWithoutChangingTimelineLength",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateKeepsAStillSourceAtItsOriginalSourcePosition",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateRejectsStaleOrComplexAnchorInsteadOfChangingTheTimeline",
+        "KriaTests/NativeMontageLayoutProposalTests/testProposalDecoderRejectsUnknownFieldsAndSectionWireRejectsInvalidCreativeShape",
+        "KriaTests/NativeMontageLayoutProposalTests/testContactSheetRevealKeepsTheAnchorPanelAcrossItsFinalThird",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail",
+        "KriaTests/NativeMontageLayoutProposalTests/testBothCreativeBoundariesPreserveOutsideClockAndPanelChoices",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeStartRefusesToBorrowAnUnrelatedPrecedingClip",
+        "KriaTests/NativeMontagePanelEditingTests/testCreativePanelsKeepPeersAndOutsideTimelineThroughCropReplaceTrimAndUndo",
+        "KriaTests/NativeMontagePanelEditingTests/testStartAndEndHaveIndependentUndoAndRedoEntries"
+      ],
+      "paths": [
+        "src/apps/api/app/services/montage_layout_suggestions.py",
+        "src/apps/api/tests/services/test_montage_layout_suggestions.py",
+        "src/apps/api/tests/kria/test_creative_montage_layouts.py",
+        "src/apps/ios/Kria/Core/NativeMontageLayoutProposal.swift",
+        "src/apps/ios/Kria/Features/NativeMontageLayoutPreview.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPanel.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPreviewOverlay.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontageLayoutProposalTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontagePanelEditingTests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontagePreviewPlaybackUITests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontageLayoutUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1264-overlay-card-style",
       "needs_native": true,
       "api_tests": "tests/routes/test_overlay_card_style.py tests/routes/test_overlay_card_tilt.py tests/routes/test_overlay_card_tilt_chat.py",
@@ -3805,6 +3985,7 @@
         "src/apps/api/tests/fixtures/request_following/threads/action_clip_add_remove__visual_media.json",
         "src/apps/api/tests/fixtures/request_following/threads/action_clip_audio.json",
         "src/apps/api/tests/fixtures/request_following/threads/action_clip_crop.json",
+        "src/apps/api/tests/fixtures/request_following/threads/action_clip_dim.json",
         "src/apps/api/tests/fixtures/request_following/threads/action_clip_duplicate.json",
         "src/apps/api/tests/fixtures/request_following/threads/action_clip_look.json",
         "src/apps/api/tests/fixtures/request_following/threads/action_clip_look__custom_effect.json",
@@ -3941,16 +4122,18 @@
     {
       "id": "kri-1466-narrated-named-moment",
       "needs_native": false,
-      "api_tests": "tests/pipeline/test_narrated_footage_fit.py tests/tasks/test_kri1466_narrated_named_moment.py tests/tasks/test_tahini_narrated_pace_cues.py tests/kria/test_narrated_pace_same_clip_jump.py tests/tasks/test_phone_subtitled_narrated_dispatch.py tests/pipeline/test_phone_narrated_plan.py tests/kria/test_brief_checks_narrated_alignment.py",
+      "api_tests": "tests/pipeline/test_narrated_footage_fit.py tests/tasks/test_kri1466_narrated_named_moment.py tests/tasks/test_tahini_narrated_pace_cues.py tests/kria/test_narrated_pace_same_clip_jump.py tests/tasks/test_phone_subtitled_narrated_dispatch.py tests/pipeline/test_phone_narrated_plan.py tests/kria/test_brief_checks_narrated_alignment.py tests/kria/test_kri1517_cusco_t4_named_moments_review.py",
       "paths": [
         "src/apps/api/app/kria/narrated_render_checks.py",
         "src/apps/api/app/pipeline/narrated_footage_fit.py",
         "src/apps/api/tests/fixtures/narrated_alignment/kri1466_tor_moment.json",
+        "src/apps/api/tests/fixtures/narrated_alignment/kri1517_cusco_t4_moments.json",
         "src/apps/api/tests/fixtures/narrated_alignment/tahini_pace_cues.json",
         "src/apps/api/tests/pipeline/test_narrated_footage_fit.py",
         "src/apps/api/tests/tasks/test_kri1466_narrated_named_moment.py",
         "src/apps/api/tests/tasks/test_tahini_narrated_pace_cues.py",
-        "src/apps/api/tests/kria/test_narrated_pace_same_clip_jump.py"
+        "src/apps/api/tests/kria/test_narrated_pace_same_clip_jump.py",
+        "src/apps/api/tests/kria/test_kri1517_cusco_t4_named_moments_review.py"
       ]
     },
     {
@@ -4016,6 +4199,169 @@
         "src/apps/api/app/services/user_song_projection.py",
         "src/apps/api/tests/pipeline/test_creator_song_bed.py",
         "src/apps/api/tests/kria/test_talking_creator_song.py"
+      ]
+    },
+    {
+      "id": "kri-1610-intro-scene",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_intro_scene_schema.py tests/pipeline/test_intro_scene.py tests/pipeline/test_intro_scene_props.py",
+      "paths": [
+        "src/apps/api/app/pipeline/intro_scene.py",
+        "src/apps/api/prompts/intro_teardowns.json",
+        "src/apps/api/app/cli/verify_intro_scenes.py",
+        "src/apps/api/tests/pipeline/test_intro_scene_schema.py",
+        "src/apps/api/tests/pipeline/test_intro_scene.py",
+        "src/apps/api/tests/fixtures/kri1615_clean_card_looks.json"
+      ]
+    },
+    {
+      "id": "kri-1560-opening-titles",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_kri1560_opening_titles_postgres.py tests/services/test_creative_copy_decisions.py tests/kria/test_creative_copy_planner.py",
+      "paths": [
+        "src/apps/api/app/agents/opening_title.py",
+        "src/apps/api/app/services/opening_titles.py",
+        "src/apps/api/tests/kria/test_kri1560_opening_titles_postgres.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/"
+      ]
+    },
+    {
+      "id": "kri-1611-intro-scene-pick",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_intro_scene_pick.py tests/pipeline/test_intro_scene.py tests/pipeline/test_phone_title_look.py",
+      "paths": [
+        "src/apps/api/app/pipeline/intro_scene_pick.py",
+        "src/apps/api/tests/pipeline/test_intro_scene_pick.py"
+      ]
+    },
+    {
+      "id": "kri-1660-intro-look-ask",
+      "needs_native": true,
+      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+      "xctests": [
+        "KriaUITests/IntroLookAskUITests/testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey",
+        "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey"
+      ],
+      "paths": [
+        "src/apps/api/app/pipeline/intro_look_fit.py",
+        "src/apps/api/app/kria/intro_look_ask.py",
+        "src/apps/api/tests/pipeline/test_intro_look_fit.py",
+        "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
+        "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py",
+        "src/apps/api/tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+        "src/apps/ios/Kria/Core/ChoiceQuestion.swift",
+        "src/apps/ios/Kria/Features/DesignPreviewStrip.swift",
+        "src/apps/ios/Tests/KriaUITests/IntroLookAskUITests.swift",
+        "src/apps/ios/Tests/Fixtures/KRI1660IntroLookLandscapeMontage.json",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/LandscapeIntroPickerExportTests.swift",
+        "tests/fixtures/landscape-intro-picker/"
+      ]
+    },
+    {
+      "id": "kri-1633-intro-styles-api",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_intro_styles.py tests/pipeline/test_intro_styles_ios_fixture.py tests/pipeline/test_intro_scene_pick.py tests/services/test_intro_styles_contract.py tests/services/test_intro_styles_edit_ops.py tests/routes/test_intro_styles_e2e.py",
+      "paths": [
+        "src/apps/api/app/pipeline/intro_styles.py",
+        "src/apps/api/app/pipeline/title_family.py",
+        "src/apps/api/app/routes/intro_styles.py",
+        "src/apps/api/app/cli/intro_styles_fixtures.py",
+        "src/apps/api/app/cli/verify_intro_styles.py",
+        "src/apps/api/app/pipeline/intro_scene_pick.py",
+        "src/apps/api/tests/pipeline/test_intro_styles.py",
+        "src/apps/api/tests/pipeline/test_intro_styles_ios_fixture.py",
+        "src/apps/api/tests/services/test_intro_styles_contract.py",
+        "src/apps/api/tests/services/test_intro_styles_edit_ops.py",
+        "src/apps/api/tests/routes/test_intro_styles_e2e.py",
+        "src/apps/api/tests/fixtures/kri1633_old_stamp_rows.json",
+        "src/apps/ios/Tests/Fixtures/KRI1633IntroStyles.json"
+      ]
+    },
+    {
+      "id": "kri-1614-intro-variety-intake",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_intro_variety.py tests/pipeline/test_intro_intake.py tests/pipeline/test_intro_scene.py",
+      "paths": [
+        "src/apps/api/app/cli/intro_variety_report.py",
+        "src/apps/api/app/cli/intro_intake.py",
+        "src/apps/api/app/pipeline/intro_teardowns.py",
+        "src/apps/api/tests/fixtures/intro_intake/sixth_reference_reply.json",
+        "src/apps/api/tests/pipeline/test_intro_variety.py",
+        "src/apps/api/tests/pipeline/test_intro_intake.py"
+      ]
+    },
+    {
+      "id": "kri-1612-intro-scene-model",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_intro_scene_model.py tests/pipeline/test_compare_intro_scenes.py tests/evals/test_intro_scene_agent_evals.py tests/tasks/test_intro_scene_model_worker.py tests/pipeline/test_intro_scene_pick.py",
+      "paths": [
+        "src/apps/api/app/agents/intro_scene_designer.py",
+        "src/apps/api/app/agents/skills/intro-design/SKILL.md",
+        "src/apps/api/prompts/intro_scene.txt",
+        "src/apps/api/app/cli/verify_intro_scene_model.py",
+        "src/apps/api/app/cli/compare_intro_scenes.py",
+        "src/apps/api/tests/pipeline/test_intro_scene_model.py",
+        "src/apps/api/tests/pipeline/test_compare_intro_scenes.py",
+        "src/apps/api/tests/evals/test_intro_scene_agent_evals.py",
+        "src/apps/api/tests/tasks/test_intro_scene_model_worker.py",
+        "src/apps/api/tests/fixtures/agent_evals/intro_scene/golden/en_compose_dark_room.json",
+        "src/apps/api/tests/fixtures/agent_evals/intro_scene/golden/en_compose_hand_lettered.json",
+        "src/apps/api/tests/fixtures/agent_evals/intro_scene/golden/en_compose_light_wall.json",
+        "src/apps/api/tests/fixtures/agent_evals/intro_scene/golden/en_decline_title_unsuited.json",
+        "src/apps/api/tests/fixtures/agent_evals/intro_scene/golden/tr_compose_light_wall.json",
+        "src/apps/api/tests/fixtures/agent_evals/intro_scene/golden/tr_compose_mid.json",
+        "src/apps/api/tests/fixtures/agent_evals/intro_scene/golden/tr_decline_footage_unsuited.json"
+      ]
+    },
+    {
+      "id": "kri-1633-intro-styles-ios",
+      "needs_native": true,
+      "xctests": [
+        "KriaTests/IntroStylesOfferTests/testApplyReapplyAndUndoRestoreTheDocumentExactly",
+        "KriaTests/IntroStylesOfferTests/testTheSaveLaneEqualsTheOptionRowsRaw",
+        "KriaTests/IntroStylesOfferTests/testTurkishLooksDrawTheSameCapitalsAsTheServersPreview",
+        "KriaUITests/IntroStylesUITests/testOffersFittedLooksPickSavesAsEditableTitleRowsInEnglishAndTurkish",
+        "KriaTests/IntroStylesOfferTests/testAMalformedCardDropsOnlyItsLookAndThePlainLooksStay",
+        "KriaTests/IntroStylesOfferTests/testACardLookAddsHerPhotosAfterHerOwnCardInOneUndoStep",
+        "KriaTests/IntroStylesOfferTests/testSaveSendsTheContractCardRowsAfterHersWithoutTheCaptionMark",
+        "KriaTests/NativeEditorSessionTests/testAnIntroCardPhotoComesFromHerVisualsAndOneThatCannotLoadIsSkipped",
+        "KriaUITests/IntroStylesUITests/testACardLookSavesHerPhotosAfterHerCardAndADeletedCardStaysGone"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/IntroStyles.swift",
+        "src/apps/ios/Kria/Features/NativeEditorSession+IntroStyles.swift",
+        "src/apps/ios/Kria/Features/NativeIntroStylesPanel.swift",
+        "src/apps/ios/Kria/Features/IntroStylesUITestFixture.swift",
+        "src/apps/ios/Tests/KriaTests/IntroStylesOfferTests.swift",
+        "src/apps/ios/Tests/KriaUITests/IntroStylesUITests.swift",
+        "src/apps/ios/Tests/Fixtures/KRI1633IntroStyles.json"
+      ]
+    },
+    {
+      "id": "clip-dim",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_clip_dim_writers.py tests/routes/test_clip_dim_editor_save.py tests/agents/test_clip_dim_ai.py tests/kria/test_editor_capability_parity.py tests/routes/test_editor_save_code_catalog.py tests/agents/test_creator_wire_contract.py tests/agents/test_editor_ops_v2.py",
+      "xctests": [
+        "KriaTests/ClipDimTests/testSharedFixtureValidDimsNormalize",
+        "KriaTests/ClipDimTests/testSharedFixtureInvalidDimsAreRejected",
+        "KriaTests/ClipDimTests/testApplyToAllDimsEveryClipAndOneClipCanThenChangeOnItsOwn",
+        "KriaTests/ClipDimTests/testRemovingASavedDimSendsAnExplicitNullBecauseAnOmittedKeyKeepsIt",
+        "KriaTests/ClipDimRenderTests/testADimmedClipExportsDarkerByItsStrengthUnderEveryTextStickerAndDrawing",
+        "KriaTests/ClipDimRenderTests/testANoDimRowCompilesByteIdenticalToAnUntouchedOne"
+      ],
+      "paths": [
+        "src/apps/api/app/kria/clip_dim.py",
+        "src/apps/api/prompts/edit_copilot_ops/clip_dim.txt",
+        "src/apps/api/tests/kria/test_clip_dim_writers.py",
+        "src/apps/api/tests/routes/test_clip_dim_editor_save.py",
+        "src/apps/api/tests/agents/test_clip_dim_ai.py",
+        "tests/fixtures/clip-dim-row/v1.json",
+        "src/apps/ios/Kria/Core/ClipDim.swift",
+        "src/apps/ios/Kria/Features/NativeDimSheet.swift",
+        "src/apps/ios/Tests/KriaTests/ClipDimTests.swift",
+        "src/apps/ios/Tests/KriaTests/ClipDimRenderTests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeDimUITests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/ClipDimCompositionTests.swift"
       ]
     }
   ]

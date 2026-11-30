@@ -538,6 +538,7 @@ private struct CreationWorkspaceView: View {
     @State private var derived = ChatDerivedMemo()
     /// KRI-1591: the clip-order strip's optimistic order, its one-at-a-time send and its sheet.
     @StateObject private var clipOrder = ClipOrderCoordinator()
+    @StateObject private var researchSelection = ResearchSelectionCoordinator()
     @State private var hasHistoryBaseline = false
     /// False only while the transcript on screen came from the on-disk cache and the server has not answered yet:
     /// the question cards stay read-only, because a cached "active" question may already be answered elsewhere.
@@ -611,6 +612,9 @@ private struct CreationWorkspaceView: View {
     /// The question the creator chose to answer in their own words ("Type my own"): shown above the composer
     /// while they type, and the answer blocks are disabled meanwhile.
     @State private var answeringQuestion: String?
+    @State private var questionJump: ChatQuestionJump?
+    /// The open ask whose "Type your answer" lock the creator closed. A new ask locks the composer again.
+    @State private var dismissedAskMessageID: String?
     /// The suggestion chip whose message is on its way (it shows a spinner while the others dim).
     @State private var sendingSuggestionID: String?
     /// KRI-588: song-range questions the server has said are closed (409 `song_range_stale`), and the server's
@@ -621,6 +625,9 @@ private struct CreationWorkspaceView: View {
     @State private var protectedRegionProblem: ProtectedRegionProblem?
     /// KRI-723: the server's reason for refusing the last moments answer (404 / 422), shown on that question's card.
     @State private var momentOrderProblem: MomentOrderProblem?
+    /// The moments question the server said is out of date (409 `moment_order_stale`). The newest moments card, which
+    /// has another id, says so until the creator changes it or answers.
+    @State private var momentStaleQuestionID: String?
     @State private var isActing = false
     @State private var isThinking = false
     /// The turn request id doubles as the thought-summary lookup key. It is
@@ -653,6 +660,9 @@ private struct CreationWorkspaceView: View {
     /// The server's reason the last confirmation was rejected, shown inside the card.
     @State private var confirmationConflict: CreationConfirmationConflict?
     @State private var showsAttachments = false
+    /// CA-8: overlay sets asked for, answered and made in this chat, and the review sheet opened from a finished one.
+    @StateObject private var overlaySets = OverlaySetCoordinator()
+    @State private var reviewOverlaySet: GeneratedOverlaySet?
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
     @State private var rerecordLocal: RerecordPhase.Local = .none
     /// The camera for a re-record. Open independently of `rerecordLocal` so it is not torn down by the flow moving on.
@@ -709,6 +719,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private var canAttachMedia: Bool { attachBlockedReason == nil }
+    private var canRecordFootage: Bool { canAttachMedia && selectedFormat == .talkingToCamera }
 
     private var rerecordFacts: RerecordPhase.Facts {
         let swapping = uploadRecords.contains { $0.projectID == project.id && $0.replacesMediaID != nil && $0.uploadFailed != true }
@@ -839,6 +850,12 @@ private struct CreationWorkspaceView: View {
         return ids
     }
 
+    private var showsOverlaySets: Bool { capabilities?.overlaySetsEnabled == true }
+
+    private var overlaySetEntries: [OverlaySetEntry] {
+        timeline.compactMap { entry in if case .overlaySet(let set) = entry.content { set } else { nil } }
+    }
+
     /// The merged, sorted, parsed transcript. Building it parses every event, and one redraw reads it several times
     /// (the body, the scroll token, each question card), so the result is kept until one of its inputs changes.
     private var timeline: [ChatTimelineEntry] {
@@ -855,6 +872,7 @@ private struct CreationWorkspaceView: View {
         }
         hasher.combine(stage?.id); hasher.combine(stage?.afterSequence)
         hasher.combine(waitingClientEventID)
+        hasher.combine(showsOverlaySets)
         for id in suppressed.sorted() { hasher.combine(id) }
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
         for requestID in completedThoughtSummaries.keys.sorted() {
@@ -872,7 +890,8 @@ private struct CreationWorkspaceView: View {
         Perf.event("timeline.build")
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, stage: stage,
-            suppressedMessageIDs: suppressed, uploads: uploads, thoughtSummaries: completedThoughtSummaries
+            suppressedMessageIDs: suppressed, uploads: uploads, thoughtSummaries: completedThoughtSummaries,
+            showsOverlaySets: showsOverlaySets
         )
         derived.timelineKey = cacheable ? key : nil
         derived.timeline = built
@@ -928,30 +947,141 @@ private struct CreationWorkspaceView: View {
         return folded
     }
 
-    /// The strip sits under the newest message that carries a card and shows the newest card; older carriers
-    /// collapse to one line. Interactive only while the transcript is fresh, the server has not turned cards off,
-    /// and the card says a video does not exist yet.
-    private func clipOrderMode(for message: ChatTranscriptMessage) -> ClipOrderCardMode? {
-        let thread = clipOrderThread
-        guard message.role == .assistant, let card = thread.newest else { return nil }
-        if message.id == thread.anchorMessageID { return currentClipOrderMode(card) }
-        return thread.earlierMessageIDs.contains(message.id) ? .superseded : nil
+    /// Only asks that can draw a card join the sequence, so a text-only ask never holds a later card back.
+    private var enabledAskKinds: Set<AskKind> {
+        guard transcriptIsFresh else { return [] }
+        var kinds = Set<AskKind>()
+        if ClipSelectionAvailability.isAvailable(capabilities: capabilities) { kinds.insert(.clip) }
+        if capabilities?.songOrderQuestionsEnabled == true { kinds.insert(.songOrder) }
+        if capabilities?.songRangeQuestionsEnabled == true { kinds.insert(.songRange) }
+        if capabilities?.protectedRegionMarks == true { kinds.insert(.region) }
+        if capabilities?.momentOrderQuestions == true { kinds.insert(.moment) }
+        if capabilities?.choiceQuestionsEnabled == true { kinds.insert(.choice) }
+        if capabilities?.researchSelectionsEnabled == true { kinds.insert(.research) }
+        if capabilities?.overlaySetsEnabled == true { kinds.insert(.overlay) }
+        return kinds
     }
 
-    private func currentClipOrderMode(_ card: ClipOrderCard) -> ClipOrderCardMode {
+    /// Which ask is open, folded once per timeline and not once per row.
+    private var askFold: AskFold {
+        let entries = timeline
+        let kinds = enabledAskKinds
+        let closed = closedSongRangeQuestions.union(overlaySets.closed)
+        var hasher = Hasher()
+        hasher.combine(derived.timelineKey)
+        hasher.combine(kinds)
+        hasher.combine(closed)
+        let research = kinds.contains(.research) ? researchAsk : nil
+        hasher.combine(research?.question.selectionID)
+        hasher.combine(research.map { researchSelection.answered[$0.question.selectionID] != nil })
+        let key = hasher.finalize()
+        if derived.timelineKey != nil, derived.askKey == key { return derived.ask }
+        var askEntries = entries.compactMap { entry -> AskFold.Entry? in
+            switch entry.content {
+            case .message(let message): message.askEntry(enabled: kinds)
+            case .overlaySet(let set): set.askEntry(enabled: kinds)
+            default: nil
+            }
+        }
+        if let research {
+            askEntries += research.question.foldEntries(proposalID: research.event.id,
+                                                         answeredLocally: researchSelection.answered[research.question.selectionID] != nil)
+        }
+        let folded = AskFold.fold(askEntries, closed: closed)
+        if derived.timelineKey != nil { derived.askKey = key; derived.ask = folded }
+        return folded
+    }
+
+    /// The message that carried the structured answer to an ask the fold closed.
+    private func answerMessage(of message: ChatTranscriptMessage, askID: String) -> ChatTranscriptMessage? {
+        askFold.answeredBy(message.id, askID).flatMap { id in timelineMessages.first { $0.id == id } }
+    }
+
+    /// "Type your answer" over the composer while an ask is open, until the creator closes it.
+    private var composerAnswering: String? {
+        if let answeringQuestion { return answeringQuestion }
+        guard pendingMessages.isEmpty, let openID = askFold.openMessageID, openID != dismissedAskMessageID else { return nil }
+        if timelineMessages.contains(where: { $0.id == openID }) || overlaySetEntries.contains(where: { $0.id == openID }) { return openID }
+        return nil
+    }
+
+    /// The strip sits under the newest message that carries a card and shows the newest card; older carriers draw
+    /// nothing. Interactive only while the transcript is fresh, the server has not turned cards off, and the card
+    /// says a video does not exist yet.
+    private func clipOrderStrip(for message: ChatTranscriptMessage) -> ClipOrderStripInput? {
+        let thread = clipOrderThread
+        guard message.role == .assistant, let card = thread.newest, message.id == thread.anchorMessageID else { return nil }
+        return currentClipOrderStrip(card)
+    }
+
+    private func currentClipOrderStrip(_ card: ClipOrderCard) -> ClipOrderStripInput {
         let interactive = transcriptIsFresh && capabilities?.clipOrderCards != false && card.editable
-        return .current(card: card, coordinator: clipOrder, interactive: interactive) { order, moved in
+        return ClipOrderStripInput(card: card, previous: clipOrderThread.previous, coordinator: clipOrder, interactive: interactive) { order, moved in
             confirmClipOrder(order: order, moved: moved, card: card)
         }
     }
 
     /// While the approval card is up, the draft message that introduced it is not drawn (the card stands for it), so
     /// the strip it carries sits directly above that card instead.
-    private var clipOrderStageMode: ClipOrderCardMode? {
+    private var clipOrderStageStrip: ClipOrderStripInput? {
         let thread = clipOrderThread
         guard let card = thread.newest, let anchor = thread.anchorMessageID,
               suppressedTimelineMessages.contains(anchor) else { return nil }
-        return currentClipOrderMode(card)
+        return currentClipOrderStrip(card)
+    }
+
+    /// CA-6: the research draft's pick of sourced facts. The draft's message is not drawn while its approval card is up,
+    /// so the ask is read from the proposal event itself, once, for the draft the approval is about.
+    private var researchAsk: (event: ThreadEvent, question: ResearchSelectionQuestion)? {
+        guard capabilities?.researchSelectionsEnabled == true, workspaceStage == .direction,
+              approval?.retryOfExecutionID == nil, let event = activeProposalEvent,
+              let question = ResearchSelectionQuestion(payload: event.payload) else { return nil }
+        return (event, question)
+    }
+
+    private func researchPhase(_ ask: (event: ThreadEvent, question: ResearchSelectionQuestion)) -> AskPhase<ResearchSelectionLabel.Receipt>? {
+        let id = ask.question.selectionID
+        if case .sending(id) = researchSelection.status { return .submitting(ResearchSelectionLabel.waived) }
+        let failure: String? = if case .failed(id, let text) = researchSelection.status { text } else { nil }
+        return askFold.phase(ask.event.id, id, answer: {
+            researchSelection.answered[id].map { $0.kept == 0 ? ResearchSelectionLabel.waived : ResearchSelectionLabel.answered(kept: $0.kept, total: $0.total) }
+        }, failure: failure, isStale: researchSelection.status == .stale)
+    }
+
+    /// True while the research ask is not answered: the approval card does not offer its approve action yet.
+    private var awaitsResearchChoice: Bool {
+        researchAsk.map { ResearchSelectionQuestion.gatesApproval(phase: researchPhase($0)) } ?? false
+    }
+
+    @ViewBuilder private var researchSelectionStageCard: some View {
+        if let ask = researchAsk {
+            if let phase = researchPhase(ask) {
+                ResearchSelectionCard(question: ask.question, phase: phase, isBusy: isSending || isActing || isThinking) { kept in
+                    submitResearchSelection(ask.question, kept: kept)
+                }
+                .id(ask.question.selectionID)
+            }
+        } else if workspaceStage == .direction, approval?.retryOfExecutionID == nil, let event = activeProposalEvent,
+                  let receipt = ResearchSelectionReceipt(payload: event.payload)?.summary(in: events) {
+            KriaYouChose(text: receipt.text, caption: receipt.caption)
+                .accessibilityIdentifier("research-selection-receipt")
+        }
+    }
+
+    /// One `research_selection` turn. Like the clip order it is not a chat send: no bubble, no thinking row, no draft
+    /// receipt. The server saves the narrowed draft and its new approval inside the request, so the events are read back at once.
+    private func submitResearchSelection(_ question: ResearchSelectionQuestion, kept: [String]) {
+        let api = model.api, threadID = project.id
+        Task {
+            await researchSelection.submit(question: question, kept: kept, transport: .init(
+                revision: { threadRevision },
+                submit: { try await api.submitTurn(threadID: threadID, request: $0) },
+                accepted: { accepted in
+                    threadRevision = ThreadRevisionOrder.advance(current: threadRevision, incoming: accepted.threadRevision)
+                    _ = try? await refreshDelta()
+                },
+                refresh: { _ = try? await refreshDelta() }))
+        }
     }
 
     /// One `clip_order_ops` turn with the whole order. It is not a chat send: no bubble, no thinking row, no draft
@@ -1210,7 +1340,7 @@ private struct CreationWorkspaceView: View {
             defer { isStoppingRender = false }
             func hideStop() {
                 stopUnavailableJobID = feed.jobID
-                stopMessage = String(localized: "This render can’t be stopped any more.")
+                stopMessage = String(localized: "This video can’t be stopped any more.")
             }
             do {
                 _ = try await stopRenderRequest(turnID: turnID)
@@ -1229,11 +1359,11 @@ private struct CreationWorkspaceView: View {
                     } catch let retry as APIError where retry.isConflict {
                         hideStop()
                     } catch {
-                        failure = ChatFailure(String(localized: "Kria couldn’t stop the render."), error: error)
+                        failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
                     }
                 }
             } catch {
-                failure = ChatFailure(String(localized: "Kria couldn’t stop the render."), error: error)
+                failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
             }
         }
     }
@@ -1452,6 +1582,9 @@ private struct CreationWorkspaceView: View {
             Text(mediaRemovalError).kriaType(.label).foregroundStyle(KriaColor.failureText)
                 .accessibilityIdentifier("chat-media-remove-error")
         }
+        if overlaySets.openFailed {
+            KriaInlineFailure(text: String(localized: "Couldn’t make your overlays.")).accessibilityIdentifier("overlay-open-failed")
+        }
         if currentProject.status == .ready {
             FinishedEditSuggestionsView(api: model.api, refreshToken: "\(currentProject.serverRevision):\(finishedEditSuggestionRefresh)") {
                 finishedEditSuggestionUpdate += 1
@@ -1498,21 +1631,22 @@ private struct CreationWorkspaceView: View {
                        clipSelectionMode: clipSelectionMode(for: message),
                        clipSelectionMedia: clipSelectionMedia(for: message),
                        clipSelectionLanguage: ClipAnswerLanguage(threadState: threadState),
-                       songOrderMode: songOrderMode(for: message),
+                       songOrder: songOrderAsk(for: message),
                        songOrderMedia: CreationAttachedMedia.parse(threadState),
                        songTimeline: songTimelineConfiguration,
                        songDurationS: CreationAttachedMedia.song(threadState)?.durationS,
                        projectID: project.id,
-                       choiceQuestionMode: choiceQuestionMode(for: message),
+                       choiceAsk: choiceAsk(for: message),
                        hidesAnswerEcho: echoesChoiceAnswer(message),
                        questionBatch: asksTogether(message) ? questionBatches[message.id] ?? QuestionBatch() : nil,
                        songRangeMode: songRangeMode(for: message),
                        objectMarkMode: objectMarkMode(for: message),
-                       momentOrderMode: momentOrderMode(for: message),
-                       clipOrderMode: clipOrderMode(for: message),
+                       momentOrder: momentOrderAsk(for: message),
+                       clipOrder: clipOrderStrip(for: message),
                        replyOptionsMode: replyOptionsMode(for: message),
                        voiceoverScriptMode: voiceoverScriptMode(for: message),
                        answerOwn: { startAnsweringOwn(message) },
+                       editOption: { words in editOwnTitle(words, for: message) },
                        isAnsweringOwn: answeringQuestion != nil && composerFocused,
                        changeHeldChoice: { questionBatches[message.id]?.releaseChoice() })
     }
@@ -1520,6 +1654,8 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func timelineRow(_ entry: ChatTimelineEntry) -> some View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
+        case .message(let message) where askFold.holdsRow(message.id):
+            EmptyView()
         case .message(let message):
             messageRow(message)
                 .id(entry.id)
@@ -1527,10 +1663,11 @@ private struct CreationWorkspaceView: View {
                 SavedTextPreferenceUndo(operationID: operationID, api: model.api)
             }
         case .stage:
-            if let clipOrderStageMode {
-                ClipOrderStripCard(mode: clipOrderStageMode, media: CreationAttachedMedia.parse(threadState), projectID: project.id)
+            if let clipOrderStageStrip {
+                ClipOrderStripCard(clipOrderStageStrip, media: CreationAttachedMedia.parse(threadState), projectID: project.id)
                     .id("clip-order-stage-strip")
             }
+            researchSelectionStageCard
             stageContent.id(entry.id)
         case .pendingUpload(let recordID):
             KriaMediaRow(name: uploadRecords.first { $0.id == recordID }.map { BackgroundUploadCoordinator.displayFilename($0.filename) }
@@ -1543,6 +1680,8 @@ private struct CreationWorkspaceView: View {
             .id(entry.id)
         case .thoughts(let summaries):
             ThoughtSummaryDisclosure(summaries: summaries).id(entry.id)
+        case .overlaySet(let set):
+            overlaySetRow(set).id(entry.id)
         case .media:
             EmptyView() // Drawn one file per row by `mediaReceipt`.
         }
@@ -1566,18 +1705,12 @@ private struct CreationWorkspaceView: View {
         if let loaded = try? await model.api.visuals(itemID: itemID) { clipPoolVisuals = loaded.assets }
     }
 
-    /// Picker only when the server advertises `clip_selection_questions`. Interactive on the newest question
-    /// that no later user message has answered; read-only (with the counts, if known) afterwards.
+    /// Picker only when the server advertises `clip_selection_questions`. Interactive while it is the open ask;
+    /// read-only (with the counts, if known) once answered.
     private func clipSelectionMode(for message: ChatTranscriptMessage) -> ClipSelectionCardMode? {
-        // The payload only exists when the server supports it, so an unloaded capability snapshot never hides it.
-        guard transcriptIsFresh, ClipSelectionAvailability.isAvailable(capabilities: capabilities),
-              let question = message.clipQuestion else { return nil }
-        let messages = timelineMessages
-        guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
-        let isLatestQuestion = !messages[(index + 1)...].contains { $0.clipQuestion != nil }
-        let isAnswered = messages[(index + 1)...].contains { $0.role == .user }
-        if isAnswered { return .answered(summary: answeredClipSelections[question.questionID]?.summary(question: question)) }
-        if isLatestQuestion {
+        guard let question = message.clipQuestion else { return nil }
+        switch askFold.standing(message.id, question.questionID) {
+        case .open:
             return .active(isSending: isSending || isActing || isThinking) { submission, text in
                 if asksTogether(message) {
                     holdBatchAnswer(for: message) { $0.hold(clips: submission, text: text) }
@@ -1587,9 +1720,11 @@ private struct CreationWorkspaceView: View {
                 // A rejected send removes the pending message, which reopens the card for a retry.
                 Task { await send(message: text, clipSelection: submission) }
             }
+        case .answered:
+            return .answered(summary: answeredClipSelections[question.questionID]?.summary(question: question))
+        default:
+            return nil
         }
-        // Not the newest clip question and nothing answered it: a newer one replaced it.
-        return .superseded
     }
 
     /// The song timeline (instead of the vertical order list) when the server also advertises
@@ -1604,122 +1739,94 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// Order card only when the server advertises `song_order_questions`. Interactive on the newest question
-    /// that no later user message has answered; read-only afterwards; a quiet "replaced" line once a newer question replaced it.
-    private func songOrderMode(for message: ChatTranscriptMessage) -> SongOrderCardMode? {
-        guard transcriptIsFresh, capabilities?.songOrderQuestionsEnabled == true,
-              let question = message.songOrderQuestion else { return nil }
-        let entries = timeline.compactMap { entry -> SongOrderFold.Entry? in
-            guard case .message(let message) = entry.content else { return nil }
-            return SongOrderFold.Entry(messageID: message.id, question: message.songOrderQuestion, isUser: message.role == .user, answer: message.songOrderAnswer)
-        }
-        switch SongOrderFold.phases(entries)[message.id] {
-        case .active:
-            return .active(isSending: isSending || isActing || isThinking) { submission, text in
-                // A rejected send removes the pending message, which reopens the card for a retry.
-                Task { await send(message: text, songOrder: submission) }
+    /// Order card only when the server advertises `song_order_questions`. Interactive while it is the open ask;
+    /// read-only afterwards.
+    private func songOrderAsk(for message: ChatTranscriptMessage) -> AskCardState<String, (SongOrderSubmission, String) -> Void>? {
+        guard let question = message.songOrderQuestion else { return nil }
+        let phase: AskPhase<String>? = askFold.phase(message.id, question.questionID, answer: {
+            answerMessage(of: message, askID: question.questionID)?.songOrderAnswer.map {
+                $0.summary(positions: SongOrderPositions.map(media: CreationAttachedMedia.parse(threadState), question: question))
             }
-        case .answered(let submission):
-            let positions = SongOrderPositions.map(media: CreationAttachedMedia.parse(threadState), question: question)
-            let summary = submission.summary(positions: positions)
-            return .answered(summary: summary.isEmpty ? nil : summary)
-        case .superseded: return .superseded
-        case nil: return nil
+        })
+        guard let phase else { return nil }
+        return AskCardState(phase: phase, isBusy: isSending || isActing || isThinking) { submission, text in
+            // A rejected send removes the pending message, which reopens the card for a retry.
+            Task { await send(message: text, songOrder: submission) }
         }
     }
 
     /// KRI-588: the "which part of the song did you film?" card, only when the server advertises
-    /// `song_range_questions` (and the song affordance). Interactive on the newest question no `song_range`
-    /// has answered; read-only once answered; a quiet "replaced" line once a newer question replaced it or the server closed it.
+    /// `song_range_questions` (and the song affordance). Interactive while it is the open ask; read-only once a
+    /// `song_range` answered it.
     private func songRangeMode(for message: ChatTranscriptMessage) -> SongRangeCardMode? {
-        guard transcriptIsFresh, capabilities?.songRangeQuestionsEnabled == true,
-              let question = message.songRangeQuestion else { return nil }
-        let entries = timeline.compactMap { entry -> SongRangeFold.Entry? in
-            guard case .message(let message) = entry.content else { return nil }
-            return SongRangeFold.Entry(messageID: message.id, question: message.songRangeQuestion,
-                                       isUser: message.role == .user, answer: message.songRangeAnswer)
-        }
-        switch SongRangeFold.phases(entries, closed: closedSongRangeQuestions)[message.id] {
-        case .active:
+        guard let question = message.songRangeQuestion else { return nil }
+        switch askFold.standing(message.id, question.questionID) {
+        case .open:
             let problem = songRangeProblem?.questionID == question.questionID ? songRangeProblem?.message : nil
             return .active(isSending: isSending || isActing || isThinking, problem: problem) { answer, text in
                 // A rejected send removes the pending message, which reopens the card for a retry.
                 Task { await send(message: text, songRange: answer) }
             }
-        case .answered(let answer):
+        case .answered:
+            guard let answer = answerMessage(of: message, askID: question.questionID)?.songRangeAnswer else { return nil }
             return .answered(summary: answer.summary, spoken: answer.spokenSummary)
-        case .superseded: return .superseded
-        case nil: return nil
+        default:
+            return nil
         }
     }
 
-    /// KRI-901: the "Mark the plate" card, only when the server advertises `protected_region_marks`. Interactive on
-    /// the newest question no mark of that object has answered; read-only once answered; a quiet "replaced" line once replaced.
+    /// KRI-901: the "Mark the plate" card, only when the server advertises `protected_region_marks`. Interactive
+    /// while it is the open ask; read-only once a mark of that object answered it.
     private func objectMarkMode(for message: ChatTranscriptMessage) -> ObjectMarkCardMode? {
-        guard transcriptIsFresh, capabilities?.protectedRegionMarks == true,
-              let question = message.protectedRegionQuestion else { return nil }
-        let entries = timeline.compactMap { entry -> ProtectedRegionFold.Entry? in
-            guard case .message(let message) = entry.content else { return nil }
-            return ProtectedRegionFold.Entry(messageID: message.id, question: message.protectedRegionQuestion,
-                                             isUser: message.role == .user, answer: message.protectedRegionAnswer)
-        }
-        switch ProtectedRegionFold.phases(entries)[message.id] {
-        case .active:
+        guard let question = message.protectedRegionQuestion else { return nil }
+        switch askFold.standing(message.id, question.questionID) {
+        case .open:
             let problem = protectedRegionProblem?.questionID == question.questionID ? protectedRegionProblem?.message : nil
             return .active(isSending: isSending || isActing || isThinking, problem: problem) { answer in
                 // A refused send removes the pending message, which reopens the card (the box is kept).
                 protectedRegionProblem = nil
                 Task { await send(message: answer.message, protectedRegion: answer, markQuestionID: question.questionID) }
             }
-        case .answered(let answer):
+        case .answered:
+            guard let answer = answerMessage(of: message, askID: question.questionID)?.protectedRegionAnswer else { return nil }
             return .answered(summary: answer.message)
-        case .superseded: return .superseded
-        case nil: return nil
+        default:
+            return nil
         }
     }
 
     /// KRI-723: the "show me your moments" card, only when the server advertises `moment_order_questions`.
-    /// Interactive on the newest question no answer has closed; read-only once answered; a quiet "replaced" line once replaced.
-    private func momentOrderMode(for message: ChatTranscriptMessage) -> MomentOrderCardMode? {
-        guard transcriptIsFresh, capabilities?.momentOrderQuestions == true,
-              let question = message.momentOrderQuestion else { return nil }
-        let entries = timeline.compactMap { entry -> MomentOrderFold.Entry? in
-            guard case .message(let message) = entry.content else { return nil }
-            return MomentOrderFold.Entry(messageID: message.id, question: message.momentOrderQuestion,
-                                         isUser: message.role == .user, answer: message.momentOrderAnswer)
-        }
+    /// Interactive while it is the open ask; read-only once an answer to it landed.
+    private func momentOrderAsk(for message: ChatTranscriptMessage) -> AskCardState<String, (MomentOrderAnswer) -> Void>? {
+        guard let question = message.momentOrderQuestion else { return nil }
         let language = ClipAnswerLanguage(threadState: threadState)
-        switch MomentOrderFold.phases(entries)[message.id] {
-        case .active:
-            let problem = momentOrderProblem?.questionID == question.questionID ? momentOrderProblem?.message : nil
-            return .active(isSending: isSending || isActing || isThinking, problem: problem) { answer in
-                // A refused send removes the pending message, which reopens the card (the choices are kept).
-                momentOrderProblem = nil
-                Task { await send(message: MomentOrderAnswer.message(language: language), momentOrder: answer) }
-            }
-        case .answered(let answer):
-            return .answered(summary: MomentOrderStrings(language).answered(count: answer.answers.count))
-        case .superseded: return .superseded
-        case nil: return nil
+        let problem = momentOrderProblem?.questionID == question.questionID ? momentOrderProblem?.message : nil
+        let isStale = momentStaleQuestionID.map { $0 != question.questionID } ?? false
+        let phase: AskPhase<String>? = askFold.phase(message.id, question.questionID, answer: {
+            answerMessage(of: message, askID: question.questionID)?.momentOrderAnswer
+                .map { MomentOrderStrings(language).answered(count: $0.answers.count) }
+        }, failure: problem, isStale: isStale)
+        guard let phase else { return nil }
+        return AskCardState(phase: phase, isBusy: isSending || isActing || isThinking) { answer in
+            // A refused send removes the pending message, which reopens the card (the choices are kept).
+            momentOrderProblem = nil
+            momentStaleQuestionID = nil
+            Task { await send(message: MomentOrderAnswer.message(language: language), momentOrder: answer) }
         }
     }
 
-    /// Options only when the server advertises `choice_questions`. Interactive on the newest question that no
-    /// later user message has answered; read-only (with the choice made, if known) afterwards.
-    private func choiceQuestionMode(for message: ChatTranscriptMessage) -> ChoiceQuestionCardMode? {
-        guard transcriptIsFresh, capabilities?.choiceQuestionsEnabled == true,
-              let question = message.choiceQuestion else { return nil }
-        let messages = timelineMessages
-        guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return nil }
-        let later = messages[(index + 1)...]
-        if let answer = later.first(where: { $0.role == .user }) {
-            // The answer's message is still pending: the card stays open so a refused send reopens it with a reason.
-            if answer.isPending { return .active(isSending: true) { _, _ in } }
+    /// Options only when the server advertises `choice_questions`. Interactive while it is the open ask; read-only
+    /// (with the choice made, if known) afterwards.
+    private func choiceAsk(for message: ChatTranscriptMessage) -> AskCardState<String, (ChoiceSelectionSubmission, String) -> Void>? {
+        guard let question = message.choiceQuestion else { return nil }
+        let phase: AskPhase<String>? = askFold.phase(message.id, question.questionID, answer: {
             let chosen = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label }
-            return .answered(summary: chosen ?? answer.content)
-        }
-        guard !later.contains(where: { $0.choiceQuestion != nil }) else { return .superseded }
-        return .active(isSending: isSending || isActing || isThinking) { submission, text in
+            return chosen ?? answerMessage(of: message, askID: question.questionID)?.content ?? ""
+        })
+        guard let phase else { return nil }
+        // The answer's message is still pending: the card stays open so a refused send reopens it with a reason.
+        let busy = isSending || isActing || isThinking || timelineMessages.contains { $0.role == .user && $0.isPending }
+        return AskCardState(phase: phase, isBusy: busy) { submission, text in
             if asksTogether(message) {
                 holdBatchAnswer(for: message) { $0.hold(choice: submission, text: text) }
                 return
@@ -1823,10 +1930,23 @@ private struct CreationWorkspaceView: View {
         )
     }
 
-    /// "Type my own": the composer takes focus, names the question above it, and nothing is sent.
+    /// "Type my own": the composer takes focus, keeps a link to the question, and nothing is sent.
     private func startAnsweringOwn(_ message: ChatTranscriptMessage) {
-        answeringQuestion = message.displayedContent
+        answeringQuestion = message.id
         composerFocused = true
+    }
+
+    private func jumpToQuestion() {
+        guard let id = composerAnswering else { return }
+        composerFocused = false
+        questionJump = ChatQuestionJump(messageID: id)
+    }
+
+    /// KRI-1560: the pencil beside a title Kria wrote from the creator's words. The words go in the composer
+    /// inside quotes, so what she sends (edited or not) reads as her own wording for the title.
+    private func editOwnTitle(_ words: String, for message: ChatTranscriptMessage) {
+        prompt = String(localized: "Title: “\(words)”")
+        startAnsweringOwn(message)
     }
 
     /// One file of a media receipt, as the project holds it now (a poster that arrived later, a new name).
@@ -1947,6 +2067,7 @@ private struct CreationWorkspaceView: View {
             thread: fullThread,
             capabilities: capabilities,
             capabilitiesLoaded: capabilitiesAreAuthoritative,
+            makeOverlaysInChat: makesOverlaysInChat,
             voiceoverScript: rerecordTarget == nil ? attachmentScript : nil,
             launch: rerecordTarget == nil ? attachmentLaunch : nil,
             origin: rerecordTarget == nil ? attachmentOrigin : .addMedia,
@@ -2270,6 +2391,16 @@ private struct CreationWorkspaceView: View {
             attachmentSheet(rerecordTarget: nil)
                 .presentationDetents([.large])
         }
+        .sheet(item: $reviewOverlaySet) { review in
+            if let itemID = fullThread?.activePlanItemID {
+                GeneratedOverlaysSheet(itemID: itemID, overlays: review, ideaTitle: fullThread?.title ?? "") { await refreshNow() }
+                    .onDisappear { review.stopWork() }
+            }
+        }
+        .onAppear { configureOverlaySets() }
+        .onChange(of: capabilities?.overlaySetsEnabled) { _, _ in configureOverlaySets() }
+        .onChange(of: overlaySetEntries) { _, entries in overlaySets.reconcile(entries.map(\.set)) }
+        .onChange(of: editorSession.loadState) { _, _ in overlaySets.reconcile(overlaySetEntries.map(\.set)) }
         .fullScreenCover(item: $rerecordCamera, onDismiss: rerecordCameraClosed) { target in
             attachmentSheet(rerecordTarget: target)
         }
@@ -2314,8 +2445,20 @@ private struct CreationWorkspaceView: View {
             .presentationDragIndicator(.visible)
             .presentationBackground(KriaColor.paper)
         }
+        .fullScreenCover(item: $clipOrder.preview) { seed in
+            ClipOrderLargePreview(
+                media: seed.media, item: seed.item, number: seed.number, total: seed.total, was: seed.was, projectID: project.id,
+                close: {
+                    var instant = Transaction(); instant.disablesAnimations = true
+                    withTransaction(instant) { clipOrder.preview = nil }
+                })
+            .presentationBackground(.clear)
+        }
         .onChange(of: clipOrderThread.newest?.eventID) { _, id in
             if let id { clipOrder.serverCardChanged(to: id) }
+        }
+        .onChange(of: researchAsk?.question.selectionID) { _, id in
+            if let id { researchSelection.cardChanged(to: id) }
         }
         .fullScreenCover(isPresented: $showsResult) {
             // Chat <-> Editor is a switch, not a page rising from the bottom: the
@@ -2346,7 +2489,7 @@ private struct CreationWorkspaceView: View {
     /// drawer is open; the insets are added after that so the header's menu
     /// button stays tappable.
     private var genericChatWorkspace: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, dismissKeyboard: { composerFocused = false }) {
+        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationContent
             firstPromptSuggestions
         }
@@ -2379,9 +2522,10 @@ private struct CreationWorkspaceView: View {
                     canSendWithoutText: readyMediaCount > 0,
                     // be99a3f12 (origin/main): a failed attach never blocks Send.
                     blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
-                    placeholder: answeringQuestion != nil ? String(localized: "Type your answer") : (readyMediaCount > 0 ? String(localized: "Add instructions (optional)") : String(localized: "Tell Kria what you want…")),
-                    answering: answeringQuestion,
-                    cancelAnswering: { answeringQuestion = nil },
+                    placeholder: composerAnswering != nil ? String(localized: "Type your answer") : (readyMediaCount > 0 ? String(localized: "Add instructions (optional)") : String(localized: "Tell Kria what you want…")),
+                    answering: composerAnswering,
+                    showAnsweringQuestion: jumpToQuestion,
+                    cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
                     isFocused: $composerFocused,
                     dictation: dictationForComposer,
                     dictationTerms: dictationContextTerms,
@@ -2417,9 +2561,8 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// What the composer's + offers (Paper S3.05): Record and Upload for every format, and the optional script and
-    /// voiceover rows only where they mean something. Every row opens Add media on the place it names; at the most
-    /// clips Record and Upload give way to the limit notice and Manage clips.
+    /// The composer's + offers Upload for every format, video recording and script for Talk to Camera,
+    /// and a separate voiceover action for narrated edits.
     private var attachMenu: ChatAttachMenu {
         let takesPhotos = selectedFormat?.usesVisualPool == true
         var replaceOffered = false
@@ -2430,7 +2573,7 @@ private struct CreationWorkspaceView: View {
             offersSaved: capabilities?.mediaLibrary == true,
             takesPhotos: takesPhotos,
             room: room,
-            record: takesPhotos ? nil : { openAttachments(launch: .record, origin: .composerTray) },
+            record: selectedFormat == .talkingToCamera ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
             upload: { openAttachments(launch: .source($0), origin: .composerTray) },
             addScript: selectedFormat == .talkingToCamera ? { openAttachments(launch: .recordWithScript) } : nil,
             addVoiceover: selectedFormat == .narrated ? { openAttachments(launch: .voiceover) } : nil,
@@ -2447,7 +2590,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private var editorConversation: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, dismissKeyboard: { composerFocused = false }) {
+        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationContent
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -2455,7 +2598,11 @@ private struct CreationWorkspaceView: View {
                 waitingBar
                 ChatComposer(
                     text: promptBinding, isSending: isSending || isActing,
-                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0, isFocused: $composerFocused, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: {}, send: { Task { await sendComposerDraft() } }
+                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
+                    placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
+                    answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
+                    cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
+                    isFocused: $composerFocused, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: {}, send: { Task { await sendComposerDraft() } }
                 )
             }
         }
@@ -2491,7 +2638,7 @@ private struct CreationWorkspaceView: View {
                     previewVersion: previewVersion,
                     progress: uploadProgress,
                     addFootage: { openAttachments(launch: .chooseSource) },
-                    recordFootage: canAttachMedia ? { openAttachments(launch: .record) } : nil,
+                    recordFootage: canRecordFootage ? { openAttachments(launch: .record) } : nil,
                     manageFootage: { openAttachments() },
                     isBusy: isSending || isActing || isThinking,
                     failures: uploadFailures.filter { $0.projectID == project.id },
@@ -2511,13 +2658,14 @@ private struct CreationWorkspaceView: View {
         case .direction:
             if let approval {
                 DirectionStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     approval: approval,
                     speechCleanup: approval.retryOfExecutionID == nil ? fullThread?.speechCleanup : nil,
                     speechCheckTimedOut: speechCheckTimedOut,
                     renderShape: approval.retryOfExecutionID == nil ? renderShapePicker : nil,
-                    researchPreview: ResearchPreview.parse(activeProposalEvent?.payload?["research_preview"]),
+                    researchPreview: awaitsResearchChoice ? nil : ResearchPreview.parse(activeProposalEvent?.payload?["research_preview"]),
+                    awaitsResearchChoice: awaitsResearchChoice,
                     replyLanguage: ClipAnswerLanguage(threadState: threadState),
                     isBusy: isActing || pendingUploadCount > 0,
                     responseStartedAt: activeProposalEvent.flatMap { responsePresentation.startTime(for: $0.id) },
@@ -2531,7 +2679,7 @@ private struct CreationWorkspaceView: View {
                 .id("approval-\(approval.id)")
             } else if let thread = fullThread {
                 CreationConfirmationStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,
@@ -2623,7 +2771,7 @@ private struct CreationWorkspaceView: View {
             }
             if failedWorkspacePresentation == .legacyCreationConfirmation, let thread = fullThread {
                 CreationConfirmationStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,
@@ -2810,6 +2958,56 @@ private struct CreationWorkspaceView: View {
         Task {
             try? await Task.sleep(for: .milliseconds(450))
             showsAttachments = true
+        }
+    }
+
+    private func configureOverlaySets() {
+        overlaySets.configure(client: model.api, threadID: project.id, itemID: { fullThread?.activePlanItemID },
+                              planRequest: { overlaySetPlanRequest() }, refresh: { await refreshNow() })
+        overlaySets.reconcile(overlaySetEntries.map(\.set))
+    }
+
+    private func overlaySetPlanRequest() -> OverlayPlanRequest? {
+        #if DEBUG
+        if let fixture = OverlaySetUITestFixture.planRequest { return fixture }
+        #endif
+        return editorSession.overlaySetPlanRequest()
+    }
+
+    private var canPlanOverlaySet: Bool {
+        #if DEBUG
+        if OverlaySetUITestFixture.planRequest != nil { return true }
+        #endif
+        return editorSession.loadState == .loaded && editorSession.canGenerateOverlayPlan
+    }
+
+    /// The tray starts the chat flow only when the server offers it and this edit can be planned from.
+    /// Otherwise it opens the six-screen sheet exactly as before. The editor always opens its own Generate media panel.
+    private var makesOverlaysInChat: (() -> Void)? {
+        guard capabilities?.overlaySetsEnabled == true, canPlanOverlaySet else { return nil }
+        return { startOverlaysInChat() }
+    }
+
+    private func startOverlaysInChat() {
+        configureOverlaySets()
+        scrollRequest += 1
+        overlaySets.openNew()
+    }
+
+    /// The finished images open in the same sheet "Add media" uses, at its results.
+    private func reviewOverlays(_ set: OverlaySet) {
+        guard let accountID = auth.localStorageIdentity, let itemID = fullThread?.activePlanItemID else { return }
+        let review = GeneratedOverlaySet()
+        review.openResults(of: set.reviewItems, api: model.api, itemID: itemID, accountID: accountID)
+        reviewOverlaySet = review
+    }
+
+    @ViewBuilder private func overlaySetRow(_ entry: OverlaySetEntry) -> some View {
+        let set = overlaySets.shown(entry.set)
+        let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: overlaySets.isSending(set.id),
+                                 failed: overlaySets.failure(for: set.id) == .answer, isClosed: overlaySets.closed.contains(set.id))
+        if let phase {
+            OverlaySetRow(current: set, phase: phase, coordinator: overlaySets, review: reviewOverlays)
         }
     }
 
@@ -3037,7 +3235,7 @@ private struct CreationWorkspaceView: View {
                 await refreshNow()
                 guard sendReceipt != nil else { return }
                 failure = ChatFailure(
-                    String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely."),
+                    String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."),
                     cause: RequestFailureCause(error)
                 )
             }
@@ -3074,7 +3272,8 @@ private struct CreationWorkspaceView: View {
             pendingTurnSubmission = nil
             submissionAnchor = nil
             clearSubmissionReceipt()
-            if let thread = try? await model.api.project(threadID: project.id) { apply(thread) }
+            let refreshed = try? await model.api.project(threadID: project.id)
+            if let refreshed { apply(refreshed) }
             // KRI-588: the question is already closed on the server. Refresh and close the card here too, with
             // no alert: there is nothing left for the creator to fix.
             if staleSongRange, let songRangeQuestionID {
@@ -3084,9 +3283,15 @@ private struct CreationWorkspaceView: View {
             // KRI-374: the order was answered against a question Kria has since replaced. The thread refresh above
             // brings the new question (or the settled plan); say so instead of a generic conflict.
             // KRI-723: the moments question was replaced (or the take re-uploaded). The refresh above brings the newest
-            // card (the old one hides as superseded); say why, in the chat's language, instead of a generic conflict.
-            if momentOrderQuestionID != nil, error.conflictCode == MomentOrderAnswer.staleCode {
-                failure = ChatFailure(MomentOrderStrings(ClipAnswerLanguage(threadState: threadState)).stale)
+            // card (the old one is replaced); say why, in the chat's language, on that card, or as a failure when the
+            // refresh brought none.
+            if let momentOrderQuestionID, error.conflictCode == MomentOrderAnswer.staleCode {
+                let newest = refreshed?.events.compactMap { MomentOrderQuestion.parse(payload: $0.payload)?.questionID }.last
+                if let newest, newest != momentOrderQuestionID {
+                    momentStaleQuestionID = momentOrderQuestionID
+                } else {
+                    failure = ChatFailure(MomentOrderStrings(ClipAnswerLanguage(threadState: threadState)).stale)
+                }
                 return
             }
             if error.conflictCode == SongOrderSubmission.staleConflictCode {
@@ -3139,7 +3344,7 @@ private struct CreationWorkspaceView: View {
             }
             await refreshNow()
             guard sendReceipt != nil else { return }
-            failure = ChatFailure(String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely."), error: error)
+            failure = ChatFailure(String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."), error: error)
             return
         }
         // A poll may already have acknowledged this identity while POST was returning.
@@ -3723,7 +3928,7 @@ private struct CreationWorkspaceView: View {
     private func applyApproval(_ fetched: ApprovalSnapshot) {
         approval = fetched.status == "pending" && fetched.expiresAt > .now ? fetched : nil
         approvalNotice = fetched.status == "expired" || fetched.expiresAt <= .now
-            ? String(localized: "This approval expired. Send a message to request an updated direction.") : nil
+            ? String(localized: "This plan timed out. Send a message and Kria will prepare a new one.") : nil
     }
 
     private func synchronizeApproval() async throws {
@@ -3771,7 +3976,7 @@ private struct CreationWorkspaceView: View {
         // Silent no-op only for a double tap (`isActing`); every other refusal
         // tells the creator why, so "Create this video" never appears dead.
         if approval.expiresAt <= .now {
-            failure = ChatFailure(String(localized: "This approval expired. Ask for the edit again."))
+            failure = ChatFailure(String(localized: "This plan timed out. Ask for the edit again."))
             return
         }
         if pendingUploadCount > 0 {
@@ -3946,6 +4151,8 @@ final class ChatDerivedMemo {
     var clipQuestionID: String?
     var clipOrderKey: Int?
     var clipOrder: ClipOrderThread = .empty
+    var askKey: Int?
+    var ask = AskFold()
 }
 
 /// Cheap identity of a transcript: events are append-only, so id and revision say whether any of them changed.
@@ -4058,6 +4265,8 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
     var recommendedOption: String? = nil
     /// KRI-207: one outcome per requirement in the creator's brief, from the event that carried them.
     var receipts: [RequirementReceiptItem] = []
+    /// A completed render review keeps its prose as the authoritative account of what was checked.
+    var isAuthoritativeReview = false
     /// KRI-282: the clip picker the question carries, when the server sent one.
     var clipQuestion: ClipQuestion? = nil
     /// KRI-374: the take-order card the question carries, when the server sent one.
@@ -4092,6 +4301,38 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
     /// True only with receipts AND a lead: an old server (no lead) or a reply without receipts renders `content`.
     var usesReplyLead: Bool { !receipts.isEmpty && !(replyLead ?? "").isEmpty }
     var displayedContent: String { usesReplyLead ? (replyLead ?? content) : content }
+
+    /// What the ask sequence reads of this message. Only kinds in `enabled` can draw a card.
+    func askEntry(enabled: Set<AskKind>) -> AskFold.Entry {
+        if role == .user {
+            var answers = Set<AskFold.AnswerKey>()
+            if let answer = songOrderAnswer { answers.insert(.init(kind: .songOrder, value: answer.questionID)) }
+            if let answer = songRangeAnswer { answers.insert(.init(kind: .songRange, value: answer.questionID)) }
+            if let answer = protectedRegionAnswer { answers.insert(.init(kind: .region, value: ProtectedRegionAnswer.labelKey(answer.label))) }
+            if let answer = momentOrderAnswer { answers.insert(.init(kind: .moment, value: answer.questionID)) }
+            return AskFold.Entry(messageID: id, isUser: true, isPending: isPending, answers: answers)
+        }
+        var asks: [AskFold.Ask] = []
+        if enabled.contains(.clip), let question = clipQuestion {
+            asks.append(.init(id: question.questionID, kind: .clip, closer: .anyReply))
+        }
+        if enabled.contains(.songOrder), let question = songOrderQuestion {
+            asks.append(.init(id: question.questionID, kind: .songOrder, closer: .answer(question.questionID)))
+        }
+        if enabled.contains(.songRange), let question = songRangeQuestion {
+            asks.append(.init(id: question.questionID, kind: .songRange, closer: .answer(question.questionID)))
+        }
+        if enabled.contains(.region), let question = protectedRegionQuestion {
+            asks.append(.init(id: question.questionID, kind: .region, closer: .answer(ProtectedRegionAnswer.labelKey(question.label))))
+        }
+        if enabled.contains(.moment), let question = momentOrderQuestion {
+            asks.append(.init(id: question.questionID, kind: .moment, closer: .answer(question.questionID)))
+        }
+        if enabled.contains(.choice), let question = choiceQuestion {
+            asks.append(.init(id: question.questionID, kind: .choice, closer: .confirmedReply))
+        }
+        return AskFold.Entry(messageID: id, asks: asks)
+    }
 
     static func syntheticUser(_ content: String) -> Self {
         Self(id: "synthetic-\(content)", role: .user, content: content)
@@ -4148,7 +4389,7 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
         let momentOrderAnswer = role == .user ? MomentOrderAnswer.parse(payload: event.payload) : nil
         let memoryOperationID = event.payload?["kind"]?.stringValue == "creator_memory_receipt" ? event.payload?["operation_id"]?.stringValue : nil
         let voiceoverScript = role == .assistant ? VoiceoverScript.parse(payload: event.payload) : nil
-        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], voiceoverScript: voiceoverScript)
+        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], voiceoverScript: voiceoverScript)
     }
 }
 
@@ -4315,7 +4556,7 @@ func clearChatRefreshRecoveryMessage(_ failure: inout ChatFailure?) {
         String(localized: "Saved, but the conversation couldn’t refresh."),
         String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
         String(localized: "Kria couldn’t confirm that message."),
-        String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely.")
+        String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice.")
     ]
     if recoveryPrefixes.contains(where: current.hasPrefix) {
         failure = nil

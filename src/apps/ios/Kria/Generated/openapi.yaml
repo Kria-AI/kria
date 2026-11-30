@@ -2025,6 +2025,11 @@
             "title": "Moment Order Questions",
             "type": "boolean"
           },
+          "overlay_sets": {
+            "default": false,
+            "title": "Overlay Sets",
+            "type": "boolean"
+          },
           "phone_rendering": {
             "$ref": "#/components/schemas/DeviceRenderCapabilities"
           },
@@ -2036,6 +2041,11 @@
           "request_outcome_context": {
             "default": false,
             "title": "Request Outcome Context",
+            "type": "boolean"
+          },
+          "research_selections": {
+            "default": false,
+            "title": "Research Selections",
             "type": "boolean"
           },
           "runtime_versions": {
@@ -3599,11 +3609,14 @@
                 "splitScreen",
                 "splitCollapse",
                 "splitBlankPanel",
+                "montageLayouts",
                 "clipTilt",
                 "clipBackdropMedia",
+                "clipDim",
                 "scriptFonts",
                 "colorMoments",
                 "speechDuck",
+                "speakerSections",
                 "captions",
                 "customEffects",
                 "mediaCards",
@@ -3751,11 +3764,14 @@
                 "splitScreen",
                 "splitCollapse",
                 "splitBlankPanel",
+                "montageLayouts",
                 "clipTilt",
                 "clipBackdropMedia",
+                "clipDim",
                 "scriptFonts",
                 "colorMoments",
                 "speechDuck",
+                "speakerSections",
                 "captions",
                 "customEffects",
                 "mediaCards",
@@ -4519,6 +4535,17 @@
             "title": "Orientation",
             "type": "string"
           },
+          "phone_timed_cards": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Phone Timed Cards",
+            "type": "array"
+          },
           "remove_music": {
             "default": false,
             "title": "Remove Music",
@@ -4821,6 +4848,15 @@
             "title": "Kind",
             "type": "string"
           },
+          "layout_windows": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/EditorCommitSpeakerLayoutWindow"
+            },
+            "nullable": true,
+            "title": "Layout Windows",
+            "type": "array"
+          },
           "media_id": {
             "default": null,
             "maxLength": 160,
@@ -4966,6 +5002,46 @@
           "end_s"
         ],
         "title": "EditorCommitSpeakerFullScreenWindow",
+        "type": "object"
+      },
+      "EditorCommitSpeakerLayoutWindow": {
+        "additionalProperties": false,
+        "description": "One layout span of the Save section (KRI-1558): from ``start_s`` to ``end_s`` of the\nedit's timeline the speaker is drawn with ``layout`` (``own`` her own take, ``full`` the\ncut-out at full size, ``small`` the cut-out at ``speaker_frame``, ``picture`` the picture\nalone). Order, overlap, the 0.5 s minimum, the count, the edit end and the frame-iff-small\nrule are checked by `_validate_speaker_layout_windows` so they answer with their own code.",
+        "properties": {
+          "end_s": {
+            "maximum": 1800.0,
+            "minimum": 0.0,
+            "title": "End S",
+            "type": "number"
+          },
+          "layout": {
+            "enum": [
+              "own",
+              "full",
+              "small",
+              "picture"
+            ],
+            "title": "Layout",
+            "type": "string"
+          },
+          "speaker_frame": {
+            "$ref": "#/components/schemas/EditorCommitSpeakerFrame",
+            "default": null,
+            "nullable": true
+          },
+          "start_s": {
+            "maximum": 1800.0,
+            "minimum": 0.0,
+            "title": "Start S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start_s",
+          "end_s",
+          "layout"
+        ],
+        "title": "EditorCommitSpeakerLayoutWindow",
         "type": "object"
       },
       "EditorCommitUserSong": {
@@ -5375,6 +5451,17 @@
             "title": "Orientation",
             "type": "string"
           },
+          "phone_timed_cards": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Phone Timed Cards",
+            "type": "array"
+          },
           "remove_music": {
             "default": false,
             "title": "Remove Music",
@@ -5505,6 +5592,12 @@
             "nullable": true,
             "title": "Color",
             "type": "string"
+          },
+          "dim": {
+            "default": null,
+            "nullable": true,
+            "title": "Dim",
+            "type": "number"
           },
           "duration_beats": {
             "default": null,
@@ -9407,6 +9500,30 @@
         "title": "OriginalRenderAsset",
         "type": "object"
       },
+      "PanelOffset": {
+        "additionalProperties": false,
+        "description": "A postcard panel's fractional displacement from its standard split cell.",
+        "properties": {
+          "x": {
+            "maximum": 0.25,
+            "minimum": -0.25,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 0.25,
+            "minimum": -0.25,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "title": "PanelOffset",
+        "type": "object"
+      },
       "PersonaResponse": {
         "properties": {
           "error_detail": {
@@ -10817,6 +10934,15 @@
             "title": "Id",
             "type": "string"
           },
+          "panel_offsets": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/PanelOffset"
+            },
+            "nullable": true,
+            "title": "Panel Offsets",
+            "type": "array"
+          },
           "panel_weights": {
             "items": {
               "type": "number"
@@ -10825,6 +10951,24 @@
             "minItems": 2,
             "title": "Panel Weights",
             "type": "array"
+          },
+          "presentation": {
+            "default": null,
+            "enum": [
+              "postcards",
+              "contact_sheet_reveal"
+            ],
+            "nullable": true,
+            "title": "Presentation",
+            "type": "string"
+          },
+          "reveal_panel": {
+            "default": null,
+            "maximum": 2,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Reveal Panel",
+            "type": "integer"
           },
           "start": {
             "minimum": 0,
@@ -11340,6 +11484,30 @@
           "sources"
         ],
         "title": "ResearchFact",
+        "type": "object"
+      },
+      "ResearchSelectionIn": {
+        "additionalProperties": false,
+        "description": "The sourced facts the creator keeps on a research draft (CA-5): ``selection_id`` and the\n``fact_id`` values of its ``research_preview``. An id the preview never showed is ignored;\nan empty list continues without the facts.",
+        "properties": {
+          "kept_fact_ids": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 24,
+            "title": "Kept Fact Ids",
+            "type": "array"
+          },
+          "selection_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Selection Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "selection_id"
+        ],
+        "title": "ResearchSelectionIn",
         "type": "object"
       },
       "ResearchSource": {
@@ -13100,6 +13268,17 @@
             "title": "Full Screen Windows",
             "type": "array"
           },
+          "layout_windows": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/SpeakerLayoutWindow"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "nullable": true,
+            "title": "Layout Windows",
+            "type": "array"
+          },
           "loop": {
             "default": true,
             "title": "Loop",
@@ -13296,6 +13475,47 @@
         "title": "SpeakerFullScreenWindow",
         "type": "object"
       },
+      "SpeakerLayoutWindow": {
+        "additionalProperties": false,
+        "description": "KRI-1558: from ``start`` to ``end`` (output seconds, ``start <= t < end``) the speaker is\ndrawn with ``layout``. ``frame`` (where the cut-out sits) is present exactly when ``layout``\nis ``small``. Same bounds as a background window; mirrored by\n`KriaMediaEngine.SpeakerLayoutWindow`.",
+        "properties": {
+          "end": {
+            "exclusiveMinimum": true,
+            "maximum": 1800.0,
+            "minimum": 0.0,
+            "title": "End",
+            "type": "number"
+          },
+          "frame": {
+            "$ref": "#/components/schemas/SpeakerFrame",
+            "default": null,
+            "nullable": true
+          },
+          "layout": {
+            "enum": [
+              "own",
+              "full",
+              "small",
+              "picture"
+            ],
+            "title": "Layout",
+            "type": "string"
+          },
+          "start": {
+            "maximum": 1800.0,
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "number"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "layout"
+        ],
+        "title": "SpeakerLayoutWindow",
+        "type": "object"
+      },
       "SpeechWindow": {
         "additionalProperties": false,
         "description": "Seconds of the finished timeline where a person is speaking (KRI-1562).",
@@ -13385,6 +13605,15 @@
             "title": "Panel Count",
             "type": "integer"
           },
+          "panel_offsets": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/PanelOffset"
+            },
+            "nullable": true,
+            "title": "Panel Offsets",
+            "type": "array"
+          },
           "panel_weights": {
             "items": {
               "type": "number"
@@ -13393,6 +13622,24 @@
             "minItems": 2,
             "title": "Panel Weights",
             "type": "array"
+          },
+          "presentation": {
+            "default": null,
+            "enum": [
+              "postcards",
+              "contact_sheet_reveal"
+            ],
+            "nullable": true,
+            "title": "Presentation",
+            "type": "string"
+          },
+          "reveal_panel": {
+            "default": null,
+            "maximum": 2,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Reveal Panel",
+            "type": "integer"
           }
         },
         "required": [
@@ -13910,6 +14157,11 @@
           },
           "protected_region": {
             "$ref": "#/components/schemas/ProtectedRegionIn",
+            "default": null,
+            "nullable": true
+          },
+          "research_selection": {
+            "$ref": "#/components/schemas/ResearchSelectionIn",
             "default": null,
             "nullable": true
           },
@@ -15061,6 +15313,15 @@
             "default": null,
             "nullable": true
           },
+          "dim": {
+            "default": null,
+            "exclusiveMinimum": true,
+            "maximum": 1,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Dim",
+            "type": "number"
+          },
           "hold_duration": {
             "default": null,
             "maximum": 1800,
@@ -15352,6 +15613,13 @@
             "title": "Look Presets",
             "type": "array"
           },
+          "montage_layout_suggestion": {
+            "additionalProperties": true,
+            "default": null,
+            "nullable": true,
+            "title": "Montage Layout Suggestion",
+            "type": "object"
+          },
           "native_assets": {
             "items": {
               "$ref": "#/components/schemas/NativeEditorAssetOut"
@@ -15458,6 +15726,12 @@
             "nullable": true,
             "title": "Color",
             "type": "string"
+          },
+          "dim": {
+            "default": null,
+            "nullable": true,
+            "title": "Dim",
+            "type": "number"
           },
           "duration_beats": {
             "default": null,
@@ -16495,8 +16769,8 @@
           },
           "x_fraction": {
             "default": 0.5,
-            "maximum": 1,
-            "minimum": 0,
+            "maximum": 1.25,
+            "minimum": -0.25,
             "title": "X Fraction",
             "type": "number"
           },

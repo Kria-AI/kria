@@ -190,6 +190,8 @@ struct KriaAnswerOption: Identifiable, Equatable {
     var detail: String? = nil
     var isRecommended = false
     var identifier: String? = nil
+    /// KRI-1560: the block gets a pencil beside it (`KriaAnswerStack.edit`).
+    var isEditable = false
 }
 
 /// A question's answers as full-width blocks, one under the other (Paper S2.03, S2.05, S2.06), then the optional
@@ -209,25 +211,47 @@ struct KriaAnswerStack: View {
     var pendingID: String?
     var isLocked = false
     var typeMyOwn: (() -> Void)?
+    /// KRI-1560: the pencil beside an editable block; it hands that block's words to the composer.
+    var edit: ((KriaAnswerOption) -> Void)?
     var decide: (() -> Void)?
+    /// A failed send offers "Try again", which sends the same answer again; off, the failure says to tap it again.
+    var retriesFailedSend = false
     let select: (KriaAnswerOption) -> Void
 
     @State private var tappedID: String?
     @State private var sendFailed = false
+    @State private var failedOption: KriaAnswerOption?
 
-    private let failureText = String(localized: "Couldn’t send your answer. Tap it again.")
+    private var failureText: String {
+        retriesFailedSend ? String(localized: "Couldn’t send your answer.") : String(localized: "Couldn’t send your answer. Tap it again.")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(options) { option in
-                KriaChoiceRow(title: option.title, detail: option.detail, state: state(of: option),
-                              isRecommended: option.isRecommended && !sendFailed) {
-                    tappedID = option.id
-                    sendFailed = false
-                    select(option)
+                HStack(alignment: .center, spacing: 8) {
+                    KriaChoiceRow(title: option.title, detail: option.detail, state: state(of: option),
+                                  isRecommended: option.isRecommended && !sendFailed) {
+                        tappedID = option.id
+                        sendFailed = false
+                        failedOption = option
+                        select(option)
+                    }
+                    .disabled(isSending || isLocked || (heldID != nil && option.id != heldID))
+                    .modifier(OptionIdentifier(identifier: option.identifier))
+                    if option.isEditable, let edit {
+                        Button { edit(option) } label: {
+                            Image(systemName: "pencil").font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(KriaColor.ink)
+                                .frame(width: 44, height: 48)
+                                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSending || isLocked)
+                        .accessibilityLabel(Text("Edit “\(option.title)”"))
+                        .accessibilityIdentifier("\(option.identifier ?? option.id)-edit")
+                    }
                 }
-                .disabled(isSending || isLocked || (heldID != nil && option.id != heldID))
-                .modifier(OptionIdentifier(identifier: option.identifier))
             }
             if let typeMyOwn {
                 KriaChoiceRow(title: String(localized: "Type my own"), typeMyOwn: true, action: typeMyOwn)
@@ -236,6 +260,16 @@ struct KriaAnswerStack: View {
             }
             if sendFailed {
                 KriaInlineFailure(text: failureText, announces: false).accessibilityIdentifier("answer-send-failed")
+                if retriesFailedSend, let failedOption {
+                    Button("Try again") {
+                        tappedID = failedOption.id
+                        sendFailed = false
+                        select(failedOption)
+                    }
+                    .buttonStyle(KriaButtonStyle(role: .primary, size: .medium, fullWidth: true))
+                    .disabled(isSending || isLocked)
+                    .accessibilityIdentifier("answer-try-again")
+                }
             }
             if let decide {
                 Button("Let Kria decide", action: decide)
@@ -289,6 +323,25 @@ struct KriaInlineFailure: View {
     }
 }
 
+/// A notice that nothing broke (the list under the card was refreshed, an order moved): the failure line's glyph and
+/// layout in slate, so red stays for what cannot be used. Announced once when it appears.
+struct KriaInlineNotice: View {
+    let text: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.circle").font(.system(size: 13, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(text).kriaType(.label).fixedSize(horizontal: false, vertical: true)
+        }
+        .foregroundStyle(KriaColor.mutedInk)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isStaticText)
+        .onAppear { KriaAnnouncements.post(text) }
+    }
+}
+
 /// Spoken announcements for failures and notices, once per distinct text. A view that is rebuilt (a transcript
 /// re-render, a lazy row scrolling back in) draws the same failure again; without this it would be read out every
 /// time. The same text is spoken again only after `repeatsAfter` seconds, so a real second failure still is.
@@ -322,13 +375,15 @@ struct KriaAnsweredReceipt: View {
     }
 }
 
-/// What the creator chose (Paper S2.08): a small "You chose" caption over a right-aligned ink capsule.
+/// What the creator chose (Paper S2.08): a small "You chose" caption over a right-aligned ink capsule. A card whose
+/// answer is not a choice (what was kept) names its own caption.
 struct KriaYouChose: View {
     let text: String
+    var caption: String?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
-            Text("You chose").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+            Text(caption ?? String(localized: "You chose")).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
             Text(text).kriaType(.button).foregroundStyle(KriaColor.paper)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -337,16 +392,7 @@ struct KriaYouChose: View {
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("You chose: \(text)")
-    }
-}
-
-/// The quiet line a question leaves behind when a newer one replaced it (Paper S2.08).
-struct KriaSupersededLine: View {
-    var body: some View {
-        Text("Replaced by a newer question.")
-            .kriaType(.caption).foregroundStyle(KriaColor.zinc)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityLabel(caption.map { Text(verbatim: "\($0) \(text)") } ?? Text("You chose: \(text)"))
     }
 }
 

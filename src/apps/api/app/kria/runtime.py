@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db_locks import CONTENT_PLAN_LOCK, acquire_key_share_rows
+from app.kria import overlay_set
 from app.kria.api_schemas import (
     ApprovalDecisionBody,
     ApprovalDecisionOut,
@@ -83,8 +84,11 @@ from app.services.choice_questions import (
     tag_event,
 )
 from app.services.client_protocol import (
+    APPROVAL_CLIENT_FEATURES_FIELD,
     APPROVAL_CLIENT_PROTOCOL_FIELD,
+    current_client_features,
     current_client_protocol,
+    parse_client_features,
 )
 from app.services.clip_selection import ClipSelectionIn, latest_open_clip_question
 from app.services.creation_thread_titles import (
@@ -177,6 +181,21 @@ async def _render_client_protocol(db: AsyncSession, turn: Any) -> int | None:
     return min(drafted, approver)
 
 
+async def _render_client_features(db: AsyncSession, turn: Any) -> list[str]:
+    """KRI-1558: what the approved render may plan for, of the features a build advertises
+    (`X-Kria-Client-Features`). Like `_render_client_protocol`, the approving build can only
+    narrow what the drafting build advertised: both must name a feature. A legacy turn with no
+    source event falls back to the approver; a drafting message that recorded nothing (an older
+    build, the web) advertised nothing."""
+    approver = current_client_features()
+    source_id = getattr(turn, "source_event_id", None)
+    source = await db.get(CreationThreadEvent, source_id) if source_id is not None else None
+    if source is None:
+        return sorted(approver)
+    payload = source.payload if isinstance(source.payload, dict) else {}
+    return sorted(approver & parse_client_features(payload.get("client_features")))
+
+
 def request_digest(body: SubmitTurnBody) -> str:
     # `editor_state` is deliberately outside the digest: a retry of the same
     # client_event_id carries a fresher snapshot of the editor, and the FIRST stored
@@ -207,6 +226,7 @@ def request_digest(body: SubmitTurnBody) -> str:
         | ({"moment_order"} if body.moment_order is None else set())
         # The order card's drag: additive the same way.
         | ({"clip_order_ops"} if body.clip_order_ops is None else set())
+        | ({"research_selection"} if body.research_selection is None else set())
     )
     encoded = json.dumps(
         body.model_dump(mode="json", exclude=excluded),
@@ -927,6 +947,12 @@ async def _submit_clip_order_turn(
             if current_client_protocol() is not None
             else {}
         ),
+        # KRI-1558: what that build advertises; nothing stored when it names nothing.
+        **(
+            {"client_features": sorted(current_client_features())}
+            if current_client_features()
+            else {}
+        ),
     }
     answer_payload: dict[str, Any] = {
         "turn_id": str(turn_id),
@@ -1120,6 +1146,13 @@ async def submit_turn(
         # Never silently dropped: that would turn a scoped ask into an unscoped re-plan.
         raise RuntimeFailure(
             404, "live_plan_review_unavailable", "Plan review is unavailable", phase="accept"
+        )
+    if body.research_selection is not None and settings.kria_research_selection_enabled:
+        # Before the thread lock: the selection locks the approval chain in canonical order.
+        from app.kria.research_selection import submit_research_selection  # noqa: PLC0415
+
+        return await submit_research_selection(
+            db, thread_id=thread_id, creator_id=creator_id, body=body, digest=request_digest(body)
         )
     if body.clip_order_ops is not None:
         # The drag writes events and updates the thread row, whose foreign-key checks re-lock the
@@ -1372,16 +1405,15 @@ async def submit_turn(
                 )
             elif status == "awaiting_approval":
                 message = say(
-                    en="Your draft is ready. Review the pinned approval before I start the render.",
-                    tr=(
-                        "Taslağın hazır. Videoyu oluşturmaya başlamadan önce sabitlenen "
-                        "onayı incele."
+                    en=(
+                        "Your draft is ready. Have a look and approve it, and I'll make the video."
                     ),
+                    tr="Taslağın hazır. Bir göz at ve onayla, videoyu hazırlayayım.",
                 )
             elif status in {"executing", "observing"}:
                 message = say(
-                    en="Your approved render is in progress. Your draft is saved.",
-                    tr="Onayladığın video hazırlanıyor. Taslağın kaydedildi.",
+                    en="I'm making the video you approved. Your draft is saved.",
+                    tr="Onayladığın videoyu hazırlıyorum. Taslağın kaydedildi.",
                 )
             else:
                 message = say(
@@ -1395,13 +1427,13 @@ async def submit_turn(
                 "question",
                 say(
                     en=(
-                        "I can inspect your footage, prepare reversible draft edits, explain "
-                        "what changed, and render only after you approve the exact draft."
+                        "I can look through your clips, prepare edits you can undo and tell you "
+                        "what changed. I only make the video after you approve the draft."
                     ),
                     tr=(
-                        "Çekimlerini inceleyebilir, geri alınabilir taslak düzenlemeler "
-                        "hazırlayabilir, neyin değiştiğini açıklayabilirim. Videoyu yalnızca "
-                        "taslağı onayladıktan sonra oluştururum."
+                        "Kliplerine bakabilir, geri alabileceğin düzenlemeler hazırlayabilir ve "
+                        "neyin değiştiğini söyleyebilirim. Videoyu yalnızca sen taslağı "
+                        "onayladıktan sonra yaparım."
                     ),
                 ),
             )
@@ -1634,6 +1666,14 @@ async def submit_turn(
                 if current_client_protocol() is not None
                 else {}
             ),
+            # KRI-1558: what the sending build advertises (`X-Kria-Client-Features`), so the draft
+            # plans speaker sections only for a build that names them. Not part of
+            # `request_digest`; a build that names nothing stores nothing.
+            **(
+                {"client_features": sorted(current_client_features())}
+                if current_client_features()
+                else {}
+            ),
             # KRI-756: {"suggestion": {...}} when the message equals an offered chip. Not
             # part of `request_digest`; flag off => {} (existing payloads byte-identical).
             **(
@@ -1756,7 +1796,7 @@ async def read_delta(
                 payload=row.payload,
                 created_at=row.created_at,
             )
-            for row in rows
+            for row in overlay_set.visible_events(rows)
         ],
         after_sequence=after_sequence,
         next_after_sequence=next_sequence,
@@ -2758,8 +2798,8 @@ async def _close_approval_over_dragged_order(
         event_message=_thread_say(
             thread,
             en=(
-                "You changed the clip order after I prepared this plan, so I cancelled it. "
-                "Nothing was rendered. Tell me to go ahead and I'll prepare it again in your order."
+                "You changed the clip order after I prepared this plan, so I cancelled it. No "
+                "video was made. Tell me to go ahead and I'll prepare it again in your order."
             ),
             tr=(
                 "Bu planı hazırladıktan sonra klip sırasını değiştirdin, o yüzden planı iptal "
@@ -2970,11 +3010,10 @@ async def _cancel_pending_approval(
     )
 
 
-_APPROVAL_EXPIRED_COPY = "This approval expired. Ask Kria to prepare it again."
+_APPROVAL_EXPIRED_COPY = "This plan timed out. Ask Kria to prepare it again."
 _APPROVAL_STALE_COPY = (
-    "That approval was prepared for an earlier version of the video, so I "
-    "cancelled it. Nothing was rendered; tell me what you want and I'll "
-    "prepare it again."
+    "That plan was for an earlier version of the video, so I cancelled it. I didn't make a "
+    "video. Tell me what you want and I'll prepare it again."
 )
 
 
@@ -3141,12 +3180,12 @@ async def _expire_blocking_approval(
         message=_thread_say(
             thread,
             en=(
-                "That approval expired before it was decided, so nothing was rendered. "
-                "Tell me what you want and I'll prepare it again."
+                "That plan timed out before you approved it, so I didn't make a video. Tell me "
+                "what you want and I'll prepare it again."
             ),
             tr=(
-                "Bu onay karara bağlanmadan süresi doldu, o yüzden hiçbir video "
-                "oluşturulmadı. Ne istediğini söyle, yeniden hazırlayayım."
+                "Bu planın süresi sen onaylamadan doldu, o yüzden video yapmadım. Ne istediğini "
+                "söyle, yeniden hazırlayayım."
             ),
         ),
         approval_status="expired",
@@ -3255,8 +3294,8 @@ async def retire_pending_approvals_for_source_change(
                 locked.thread,
                 en=(
                     "You swapped in a new take, so I cancelled the plan I had prepared for the "
-                    "old one. Nothing was rendered. Tell me what you want and I'll plan it "
-                    "again with your new take."
+                    "old one. No video was made. Tell me what you want and I'll plan it again "
+                    "with your new take."
                 ),
                 tr=(
                     "Yeni çekimini ekledin, o yüzden eski çekim için hazırladığım planı iptal "
@@ -3654,9 +3693,8 @@ async def decide_approval(
                 thread,
                 en=_APPROVAL_STALE_COPY,
                 tr=(
-                    "Bu onay videonun eski bir sürümü için hazırlanmıştı, o yüzden iptal "
-                    "ettim. Hiçbir video oluşturulmadı; ne istediğini söyle, yeniden "
-                    "hazırlayayım."
+                    "Bu plan videonun eski bir sürümü içindi, o yüzden iptal ettim. Video "
+                    "yapmadım. Ne istediğini söyle, yeniden hazırlayayım."
                 ),
             ),
         )
@@ -3708,7 +3746,7 @@ async def decide_approval(
             event_message=_thread_say(
                 thread,
                 en=_APPROVAL_EXPIRED_COPY,
-                tr="Bu onayın süresi doldu. Kria'dan yeniden hazırlamasını iste.",
+                tr="Bu planın süresi doldu. Kria'dan yeniden hazırlamasını iste.",
             ),
         )
     if decision == "approve" and approval.draft_revision != body.expected_draft_revision:
@@ -3899,14 +3937,14 @@ async def decide_approval(
                     event_message=_thread_say(
                         thread,
                         en=(
-                            "I cancelled this approval because the draft, footage or available "
-                            "rendering features changed. Your saved edit is unchanged. "
-                            "Ask me to prepare it again from your saved request."
+                            "I cancelled this plan because your draft, your clips or what I can "
+                            "make changed. Your saved edit hasn't changed. Ask me to prepare it "
+                            "again from your saved request."
                         ),
                         tr=(
-                            "Taslak, çekimler veya kullanılabilir oluşturma özellikleri değiştiği "
-                            "için bu onayı iptal ettim. Kayıtlı düzenlemen değişmedi. "
-                            "Kayıtlı isteğinden yeniden hazırlamamı iste."
+                            "Taslağın, kliplerin ya da yapabildiklerim değiştiği için bu planı "
+                            "iptal ettim. Kayıtlı düzenlemen değişmedi. Kayıtlı isteğinden "
+                            "yeniden hazırlamamı iste."
                         ),
                     ),
                 )
@@ -3990,6 +4028,12 @@ async def decide_approval(
             stashed[APPROVAL_CLIENT_PROTOCOL_FIELD] = render_protocol
         else:
             stashed.pop(APPROVAL_CLIENT_PROTOCOL_FIELD, None)
+        # KRI-1558: set-or-clear the advertised features the same way.
+        render_features = await _render_client_features(db, turn)
+        if render_features:
+            stashed[APPROVAL_CLIENT_FEATURES_FIELD] = render_features
+        else:
+            stashed.pop(APPROVAL_CLIENT_FEATURES_FIELD, None)
         if stashed != (execution.result or {}):
             execution.result = stashed
     elif render_shape_stash is not None:

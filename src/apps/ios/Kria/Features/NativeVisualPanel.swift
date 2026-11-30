@@ -36,7 +36,7 @@ struct NativeVisualPanel: View {
     private var mediaSelected: Bool { selected?.kind == .mediaOverlay || block?.kind == "media" }
     private var canEditSelection: Bool {
         switch selected?.kind {
-        case .mediaOverlay: return session.canEdit(.mediaOverlays)
+        case .mediaOverlay: return selected.map { session.canEdit(session.mediaOverlaySection(id: $0.id)) } ?? false
         case .visualBlock: return session.canEdit(.visualBlocks)
         case .motionScene: return session.canEdit(.motionScenes)
         case .cameraEffect: return session.canEdit(.cameraEffects)
@@ -436,7 +436,7 @@ struct NativeVisualPanel: View {
             }
             .accessibilityIdentifier("native-editor-visuals-transition-picker")
             if panelDrafts.wholeVideoTransition != "cut" {
-                slider(String(localized: "Duration"), value: $panelDrafts.wholeVideoTransitionDuration, range: 0.1...0.3)
+                slider(String(localized: "Duration"), id: "native-editor-visuals-transition-duration", value: $panelDrafts.wholeVideoTransitionDuration, range: 0.1...0.3)
             }
             Button {
                 session.setTransitionAcrossVideo(
@@ -471,26 +471,28 @@ struct NativeVisualPanel: View {
                             else { session.setVisualBlockDisplayMode(id: selected.id, mode: "fullscreen") }
                         }
                     }
-                    NativeEditorMenuRow(title: String(localized: "Fit", comment: "Visual fit setting: whole frame or fill"), value: style["fit_mode"] == .string("contain") ? String(localized: "Fit", comment: "Video shape option: show whole frame with black bars") : String(localized: "Fill", comment: "Video shape option: fill the frame, cropping edges")) {
-                        Button("Fill") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("cover")) }
-                        Button("Fit") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("contain")) }
-                    }.disabled(displayMode != "fullscreen" || !session.canEdit("visual_editor_style"))
-                    if displayMode != "fullscreen" {
-                        Text("Choose Fullscreen to adjust Fit or Fill.")
-                            .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+                    if displayMode == "fullscreen" {
+                        NativeEditorMenuRow(title: String(localized: "Fit", comment: "Visual fit setting: whole frame or fill"), value: style["fit_mode"] == .string("contain") ? String(localized: "Fit", comment: "Video shape option: show whole frame with black bars") : String(localized: "Fill", comment: "Video shape option: fill the frame, cropping edges")) {
+                            Button("Fill") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("cover")) }
+                            Button("Fit") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("contain")) }
+                        }.disabled(!session.canEdit("visual_editor_style"))
                     }
                     let peers = session.visualLayerSelections(for: selected)
                     let layerIndex = peers.firstIndex(of: selected) ?? 0
-                    NativeEditorMenuRow(title: String(localized: "Layer", comment: "Visual layer order"), value: String(localized: "\(layerIndex + 1) of \(peers.count)")) {
-                        Button("Bring forward") { session.moveVisualLayer(selected, by: 1) }.disabled(layerIndex >= peers.count - 1)
-                        Button("Send backward") { session.moveVisualLayer(selected, by: -1) }.disabled(layerIndex == 0)
+                    NativeEditorTileGrid(columns: 2) {
+                        NativeEditorTile(title: String(localized: "Bring forward"), systemImage: "square.2.layers.3d.top.filled", identifier: "native-editor-visual-layer-forward") {
+                            session.moveVisualLayer(selected, by: 1)
+                        }.disabled(layerIndex >= peers.count - 1)
+                        NativeEditorTile(title: String(localized: "Send back", comment: "Visual layer: move one step behind the others"), systemImage: "square.2.layers.3d.bottom.filled", identifier: "native-editor-visual-layer-back") {
+                            session.moveVisualLayer(selected, by: -1)
+                        }.disabled(layerIndex == 0)
                     }
-                    slider(String(localized: "Zoom"), value: Binding(get: { style["zoom"]?.numberValue ?? 1 }, set: { session.setVisualEditorStyle(selected, key: "zoom", value: .number($0)) }), range: 1...4).disabled(!session.canStyleVisual(selected))
-                    slider(String(localized: "Rotation"), value: Binding(get: { style["rotation_deg"]?.numberValue ?? 0 }, set: { session.setVisualEditorStyle(selected, key: "rotation_deg", value: .number($0)) }), range: -180...180).disabled(!session.canRotateVisual(selected))
-                    Text("Drag to position. Use the corner to resize or rotate.").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+                    let zoom = style["zoom"]?.numberValue ?? 1
+                    let rotation = style["rotation_deg"]?.numberValue ?? 0
+                    slider(String(localized: "Zoom"), id: "native-editor-visual-zoom", value: Binding(get: { zoom }, set: { session.setVisualEditorStyle(selected, key: "zoom", value: .number($0)) }), range: 1...4, valueText: "\(zoom.formatted(.number.precision(.fractionLength(0...2))))×").disabled(!session.canStyleVisual(selected))
+                    slider(String(localized: "Rotation"), id: "native-editor-visual-rotation", value: Binding(get: { rotation }, set: { session.setVisualEditorStyle(selected, key: "rotation_deg", value: .number($0)) }), range: -180...180, valueText: "\(Int(rotation.rounded()))°").disabled(!session.canRotateVisual(selected))
                 } else if selected.kind == .cameraEffect {
-                    slider(String(localized: "Intensity"), value: Binding(get: { raw["intensity"]?.numberValue ?? 0.04 }, set: { session.setCameraEffectIntensity(id: selected.id, intensity: $0) }), range: 0.01...0.08)
-                    Text("Applies to footage. Adjust its range on the timeline.").font(KriaFont.body(12))
+                    slider(String(localized: "Intensity"), id: "native-editor-visual-intensity", value: Binding(get: { raw["intensity"]?.numberValue ?? 0.04 }, set: { session.setCameraEffectIntensity(id: selected.id, intensity: $0) }), range: 0.01...0.08)
                 } else if let element = cardElement {
                     TextField("Card text", text: Binding(get: { cardElement?.text ?? "" }, set: { session.updateTextContent(id: element.id, content: $0) }), axis: .vertical)
                         .focused($editingText).padding(12).background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 10))
@@ -499,11 +501,10 @@ struct NativeVisualPanel: View {
                         accessibilityID: "native-editor-card-font"
                     ) { if let family = $0 { session.setTextStyle(id: element.id, style: family) } }
                     ColorPicker("Text color", selection: Binding(get: { nativeEditorColor(cardElement?.raw["color"]?.stringValue ?? "#FFFFFF") }, set: { session.setTextColor(id: element.id, color: nativeEditorHex($0)) }), supportsOpacity: false).frame(minHeight: 44)
-                    slider(String(localized: "Size"), value: Binding(get: { cardElement.map(NativeEditorSession.textSize) ?? 72 }, set: { session.setTextSize(id: element.id, sizePX: $0) }), range: 8...240)
+                    slider(String(localized: "Size"), id: "native-editor-card-size", value: Binding(get: { cardElement.map(NativeEditorSession.textSize) ?? 72 }, set: { session.setTextSize(id: element.id, sizePX: $0) }), range: 8...240)
                 } else if selected.kind == .motionScene {
-                    Text("Arrange the composition’s timing on the timeline.").font(KriaFont.body(13))
                     if session.canAdjustMotionSpeed(id: selected.id) {
-                    slider(String(localized: "Speed"), value: Binding(get: { raw["motion"]?.objectValue?["speed"]?.numberValue ?? 1 }, set: { session.setMotionSpeed(id: selected.id, speed: $0) }), range: 0.5...4)
+                        slider(String(localized: "Speed"), id: "native-editor-motion-speed", value: Binding(get: { raw["motion"]?.objectValue?["speed"]?.numberValue ?? 1 }, set: { session.setMotionSpeed(id: selected.id, speed: $0) }), range: 0.5...4)
                     } else {
                         Text("This saved composition keeps its original animation.").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                     }
@@ -511,7 +512,6 @@ struct NativeVisualPanel: View {
                 if mediaSelected {
                     NativeFootagePanel(session: session, selection: selected)
                 }
-                timing(selected)
             }.disabled(!canEditSelection)
             if !canEditSelection {
                 Text("This visual is read-only in this edit.").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
@@ -538,8 +538,7 @@ struct NativeVisualPanel: View {
                         }.accessibilityLabel(phase == "entrance" ? String(localized: "In visual animation \(Self.effectTitle(effect))") : phase == "exit" ? String(localized: "Out visual animation \(Self.effectTitle(effect))") : String(localized: "Loop visual animation \(Self.effectTitle(effect))"))
                     }
                 }
-                slider(String(localized: "Animation speed"), value: Binding(get: { animation["speed"]?.numberValue ?? 1 }, set: { setAnimation("speed", value: .number($0), selected: selected) }), range: TextAnimationPhases.speedRange)
-                Text("Changes motion speed. Visual timing stays the same.").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+                slider(String(localized: "Animation speed"), id: "native-editor-visual-animation-speed", value: Binding(get: { animation["speed"]?.numberValue ?? 1 }, set: { setAnimation("speed", value: .number($0), selected: selected) }), range: TextAnimationPhases.speedRange)
             }.disabled(!session.canStyleVisual(selected))
         } else if let element = cardElement {
             NativeEditorTextPanel(id: element.id, session: session, initialTab: .animation, embeddedAnimation: true, onDone: { panelDrafts.visualTab = .edit })
@@ -553,26 +552,12 @@ struct NativeVisualPanel: View {
         var next = animation; next[key] = value
         session.setVisualEditorStyle(selected, key: "animation", value: .object(next), animationPhase: key)
     }
-    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        HStack {
-            Text(title).frame(width: 68, alignment: .leading)
-            NativePaperSlider(session: session, value: value, bounds: range, label: title)
-            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0...2)))).monospacedDigit().frame(width: 48)
-        }.frame(minHeight: 44)
-    }
-    private func timing(_ selected: EditorSelection) -> some View {
-        let item = session.timelineItems.first { $0.selection == selected }
-        return HStack {
-            ForEach([true, false], id: \.self) { start in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(start ? String(localized: "Start (seconds)") : String(localized: "End (seconds)")).font(KriaFont.body(12))
-                    TextField(start ? String(localized: "Start", comment: "Field label: start time") : String(localized: "End", comment: "Field label: end time"), value: Binding(get: { start ? item?.start ?? 0 : item?.end ?? 0 }, set: {
-                        session.setVisualTiming(selected, outputTime: $0, isStart: start)
-                    }), format: .number.precision(.fractionLength(0...2)))
-                        .keyboardType(.decimalPad).padding(10).background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 8))
-                }
-            }
-        }
+    private func slider(_ title: String, id: String, value: Binding<Double>, range: ClosedRange<Double>, valueText: String? = nil) -> some View {
+        let shown = valueText ?? value.wrappedValue.formatted(.number.precision(.fractionLength(0...2)))
+        return NativeLabeledSlider(
+            session: session, title: title, accessibilityName: title, value: value, in: range,
+            valueText: shown, accessibilityValue: shown, identifier: id
+        )
     }
     private static func effectTitle(_ effect: String) -> String {
         switch effect {

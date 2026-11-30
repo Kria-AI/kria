@@ -21,7 +21,7 @@ final class SongRangeUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20))
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["drawer-new-chat"])
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         return app
     }
 
@@ -33,7 +33,7 @@ final class SongRangeUITests: XCTestCase {
         let addSong = app.buttons["attach-song"]
         XCTAssertTrue(addSong.waitForExistence(timeout: 5), "the tray offers Add song where the server advertises it")
         addSong.tap()
-        XCTAssertTrue(app.staticTexts["Add your song"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 5))
     }
 
     private func wheel(_ app: XCUIApplication, _ id: String) -> XCUIElement {

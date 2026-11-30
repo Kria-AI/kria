@@ -433,7 +433,8 @@ def _extractor_prompt(**kw) -> str:
 # KRI-1384 (every stated ask is recorded whatever the action) moves it from c0151ced250653122….
 # KRI-1405 (typed `no_sound_effects`; a kept ask after a simpler version is restated) moves it
 # from f8a8e0b780319462….
-_BRIEF_SECTION_BEFORE_INSERTS = "63a08717391bb6da832abe0c84986cf8b2c63f2773184be18bcc2c4f055927ea"
+# KRI-1651 (per-photo/overlay duration paragraph); removing it reproduces 63a08717391b….
+_BRIEF_SECTION_BEFORE_INSERTS = "12f9b6f87f919cea4a6a24df538ff27486f7d297a0085b1cd260b2c37c5c3e0c"
 
 
 def test_a_closed_rollout_leaves_the_brief_section_byte_identical_to_before_inserts():
@@ -451,7 +452,9 @@ def test_the_creator_prompt_with_the_brief_on_changes_only_while_inserts_are_ope
     from app.agents.main_creator import (
         _BRIEF_PROMPT_SECTION,
         brief_prompt_section,
+        chosen_videos_taught,
         sfx_ask_taught,
+        with_chosen_videos_brief,
         with_sfx_ask_brief,
     )
 
@@ -459,8 +462,11 @@ def test_the_creator_prompt_with_the_brief_on_changes_only_while_inserts_are_ope
     manifest = _julio_manifest()
     closed = _brief_prompt(manifest)
     assert "insert_clip" not in closed and "IN THE MIDDLE of the talk" not in closed
+    # KRI-1523: a several-clip Talking manifest is taught the typed `selected_media_ids` fact.
+    chosen = chosen_videos_taught(manifest)
+    base = with_chosen_videos_brief(_BRIEF_PROMPT_SECTION) if chosen else _BRIEF_PROMPT_SECTION
     # KRI-1561: while a writer's gate is open the shared section carries the sound-effects fact.
-    base = with_sfx_ask_brief(_BRIEF_PROMPT_SECTION) if sfx_ask_taught() else _BRIEF_PROMPT_SECTION
+    base = with_sfx_ask_brief(base) if sfx_ask_taught() else base
     assert "\n" + base in closed
     # A montage / single-clip manifest is untouched even with the rollout open.
     monkeypatch.setattr(settings, "phone_talking_insert_clips_enabled", True)
@@ -473,8 +479,8 @@ def test_the_creator_prompt_with_the_brief_on_changes_only_while_inserts_are_ope
     )
     assert "insert_clip" not in _brief_prompt(montage)
     opened = _brief_prompt(manifest)
-    assert "\n" + brief_prompt_section(True) in opened
-    assert opened.replace(brief_prompt_section(True), base) != opened
+    assert "\n" + brief_prompt_section(True, chosen_videos_open=chosen) in opened
+    assert opened.replace(brief_prompt_section(True, chosen_videos_open=chosen), base) != opened
 
 
 def test_the_brief_extractor_prompt_teaches_inserts_only_when_told_they_are_open():

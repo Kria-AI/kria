@@ -526,9 +526,9 @@ def test_accepts_rotated_landscape_pixels_that_display_portrait():
     assert recipe.tracks[0].clips[0].source_duration == pytest.approx(12.0)
 
 
-def test_rejects_clip_over_five_minutes():
-    bindings = (_binding(duration_s=301.0),)
-    with pytest.raises(UnsupportedPhonePlan, match="5 minutes"):
+def test_rejects_clip_over_ten_minutes():
+    bindings = (_binding(duration_s=601.0),)
+    with pytest.raises(UnsupportedPhonePlan, match="10 minutes"):
         compile_phone_subtitled_plan(bindings, caption_cues=_CUES)
 
 
@@ -1900,7 +1900,7 @@ def test_only_the_first_speaker_carries_the_cleanup_cut():
     "extra, cutaways, match",
     [
         ((_binding("take1"),), (), "cannot play twice"),
-        ((_binding("take2", duration_s=301.0),), (), "capped at 5 minutes"),
+        ((_binding("take2", duration_s=601.0),), (), "capped at 10 minutes"),
         ((_binding("take2"),), (_cutaway("take2", 2.0, 4.0),), "reuse the speaker"),
     ],
 )

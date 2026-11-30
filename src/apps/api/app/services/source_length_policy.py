@@ -73,12 +73,20 @@ SOURCE_LENGTH_POLICY: dict[str, SourceLengthRule] = {
             key="talking_clip",
             formats=TALKING_FORMATS,
             source_kind="clip",
-            max_duration_s=300.0,
+            max_duration_s=600.0,
             binds_at="pick",
             enforced_by=(
                 "upload registration, Talking dispatch gate, phone Talking compiler (speaker, "
-                "extra speakers, inserts, ending), Talking worker, cloud Talking render"
+                "extra speakers, inserts, ending), native Talking worker"
             ),
+        ),
+        SourceLengthRule(
+            key="cloud_talking_clip",
+            formats=TALKING_FORMATS,
+            source_kind="clip",
+            max_duration_s=300.0,
+            binds_at="plan",
+            enforced_by="legacy cloud Talking and its caption-task budget",
         ),
         SourceLengthRule(
             key="speech_cut_speaker",
@@ -133,8 +141,9 @@ def library_max_s() -> float:
     return max_duration_s("library_media")
 
 
-def speech_analysis_window_s() -> float:
-    return max_duration_s("speech_analysis_window")
+def speech_analysis_window_s(*, talking: bool = False) -> float:
+    """Talking embedded speech uses its source cap; other narration keeps its own window."""
+    return max_duration_s("talking_clip" if talking else "speech_analysis_window")
 
 
 def exceeds(duration_s: float, key: str) -> bool:

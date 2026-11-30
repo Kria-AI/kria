@@ -106,12 +106,37 @@ class EditRecipeV2(EditRecipeV1):
                 used.add(section.id)
         if used != set(sections):
             raise ValueError("split section has no clips")
+        for section in sections.values():
+            if section.presentation != "contact_sheet_reveal":
+                continue
+            reveal_start = section.start + (section.end - section.start) * (2 / 3)
+            continuous = [
+                clip
+                for track in self.tracks
+                for clip in track.clips
+                if clip.split_screen is not None
+                and clip.split_screen.section_id == section.id
+                and clip.split_screen.panel_index == section.reveal_panel
+                and clip.timeline_start <= reveal_start + 1e-6
+                and (
+                    clip.timeline_start
+                    + clip.source_duration / clip.rate
+                    + (clip.hold_duration or 0)
+                    >= section.end - 1e-6
+                )
+            ]
+            if len(continuous) != 1:
+                raise ValueError(
+                    "contact sheet reveal panel needs one member through the final third"
+                )
         if sections:
             self.required_capabilities |= {"splitScreen"}
         if any(section.collapse_empty_panels for section in sections.values()):
             self.required_capabilities |= {"splitCollapse"}
         if any(section.blanks for section in sections.values()):
             self.required_capabilities |= {"splitBlankPanel"}
+        if any(section.presentation is not None for section in sections.values()):
+            self.required_capabilities |= {"montageLayouts"}
         return self
 
     @model_validator(mode="after")
@@ -221,6 +246,15 @@ class EditRecipeV2(EditRecipeV1):
             # Qendresa item 18: a background picture aimed at its readable text.
             if self.speaker_background.uses_focus:
                 self.required_capabilities |= {"backgroundFocus"}
+            # KRI-1558: the speaker's layout per section (layout windows) needs the build that
+            # draws them. Derived from the windows only: a take split whose pieces draw her
+            # differently (per-clip `speaker_frame_override`) was already saved and pinned before
+            # this capability existed, and must reopen with the same capabilities and digest.
+            for layout_window in self.speaker_background.layout_windows or ():
+                if layout_window.end > self.duration + 1e-6:
+                    raise ValueError("a layout window exceeds the timeline")
+            if self.speaker_background.uses_layouts:
+                self.required_capabilities |= {"speakerSections"}
         if set(manifest) != {asset.id for asset in self.assets}:
             raise ValueError("recipe and manifest must name exactly the same assets")
         # KRI-1192: a run drawn in a script-fallback face needs a build that bundles it.

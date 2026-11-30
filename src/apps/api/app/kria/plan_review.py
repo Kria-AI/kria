@@ -136,6 +136,11 @@ SECTION_OPS: dict[str, frozenset[str]] = {
             # with the background.
             "patch_caption_line",
             "remove_full_screen_opening",
+            # KRI-1558: the speaker's layout per section and one timed background at a time.
+            "arrange_sections",
+            "set_section_layout",
+            "remove_background_window",
+            "retime_background_window",
         }
     ),
 }
@@ -176,6 +181,8 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1394: orientation / landscape_fit are unowned Save lanes (`_UNOWNED_LANES`),
         # stripped from every scoped commit.
         "set_video_shape",
+        # This explicit conversion changes both the primary timeline and the photo lane.
+        "convert_sequential_photos_to_overlays",
     }
 )
 # Sections whose lanes include text bars.
@@ -204,6 +211,8 @@ SECTION_FAMILIES: dict[str, frozenset[str]] = {
             "background",
             "background_windows",
             "background_focus",
+            # KRI-1558: the speaker's layout per section goes with the background.
+            "speaker_sections",
             "color_moments",
             "caption_lines",
         }
@@ -226,6 +235,7 @@ FIELD_SECTIONS: dict[str, tuple[str, ...]] = {
     "mix": ("music",),
     "sound_effects": ("sfx",),
     "media_overlays": ("overlays",),
+    "phone_timed_cards": ("overlays",),
     "visual_blocks": ("overlays",),
     "motion_scenes": ("overlays",),
     "camera_effects": ("look",),
@@ -252,7 +262,14 @@ SECTION_COMMIT_FIELDS: dict[str, tuple[str, ...]] = {
         "mix",
     ),
     "sfx": ("sound_effects",),
-    "overlays": ("media_overlays", "visual_blocks", "motion_scenes", "drawings", "text_elements"),
+    "overlays": (
+        "media_overlays",
+        "phone_timed_cards",
+        "visual_blocks",
+        "motion_scenes",
+        "drawings",
+        "text_elements",
+    ),
     "look": (
         "camera_effects",
         "carousel_moment",
@@ -556,6 +573,21 @@ def edit_section(
     raise ManualEditTargetMissing(target)
 
 
+def _title_ids(target: str, bars: list[dict[str, Any]]) -> list[str]:
+    """The ids a manual text edit addresses. The Review Plan shows a stacked title (an intro
+    scene's lines, her typed stack) as ONE field on its first line's id, so editing it means
+    every line of it (`op_rewrite_text` then makes line 1 the whole new title)."""
+    from app.pipeline.title_family import (  # noqa: PLC0415
+        TITLE_FAMILY_IDS,
+        title_look_line_ids,
+    )
+
+    if target not in TITLE_FAMILY_IDS:
+        return [target]
+    live = [str(b.get("id")) for b in bars if not b.get("removed")]
+    return title_look_line_ids(live, target) or [target]
+
+
 def manual_edits_to_ops(edits: list[ManualEdit], snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """Translate manual edits into the copilot's own op vocabulary (parsed afterwards by the
     SAME coercion the model's ops go through)."""
@@ -581,7 +613,13 @@ def manual_edits_to_ops(edits: list[ManualEdit], snapshot: dict[str, Any]) -> li
                 # Caption/narration bars are owned by the caption lane, never by selectors.
                 ops.append({"op": "edit_text", "bar_index": index, "text": edit.text})
             else:
-                ops.append({"op": "rewrite_text", "selector": {"ids": [target]}, "text": edit.text})
+                ops.append(
+                    {
+                        "op": "rewrite_text",
+                        "selector": {"ids": _title_ids(target, bars)},
+                        "text": edit.text,
+                    }
+                )
             continue
         cue_index = next((i for i, c in enumerate(cues) if str(c.get("id")) == target), None)
         if cue_index is None:
@@ -854,6 +892,8 @@ def repair_note(report: RepairReport, already_left_alone: list[str]) -> str:
 
 
 _TIMING_KEYS = frozenset({"start_s", "end_s", "start", "end", "at_s"})
+# The background's timed lists (KRI-1558 adds the speaker's layout per section).
+_TIMED_LISTS = ("windows", "full_screen_windows", "layout_windows")
 
 
 def _timing_identity(value: Any) -> Any:
@@ -868,11 +908,9 @@ def _rebase_timing(current: Any, old: Any, new: Any) -> Any:
     """Apply an internal auto-rebase delta without copying wording/style/source edits."""
     out = copy.deepcopy(current)
     if isinstance(old, dict) and isinstance(new, dict) and isinstance(out, dict):
-        omitted_windows = {
-            key for key in ("windows", "full_screen_windows") if key in old and key not in new
-        }
+        omitted_windows = {key for key in _TIMED_LISTS if key in old and key not in new}
         old, new = copy.deepcopy(old), copy.deepcopy(new)
-        for key in ("windows", "full_screen_windows"):
+        for key in _TIMED_LISTS:
             if key in old or key in new:
                 old.setdefault(key, [])
                 new.setdefault(key, [])
@@ -933,7 +971,7 @@ def _retain_current_timing(restored: Any, current: Any) -> Any:
     if isinstance(out, dict) and isinstance(current, dict):
         # A style restore must retain whether the timing owner currently has windows.
         # DTO serialization omits collapsed lists, so intersection alone loses them.
-        for key in ("windows", "full_screen_windows"):
+        for key in _TIMED_LISTS:
             if key not in current:
                 out.pop(key, None)
             elif key not in out:

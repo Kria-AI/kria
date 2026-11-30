@@ -44,6 +44,8 @@ struct AttachmentSheet: View {
     let capabilities: CreationCapabilities?
     /// False until the account's capabilities have loaded; uploads wait for them.
     var capabilitiesLoaded = true
+    /// CA-8: set when the chat can make overlays itself. The Generate tile then closes this sheet and asks there.
+    var makeOverlaysInChat: (() -> Void)? = nil
     /// KRI-815: opened from a script card: the sheet starts on the voiceover step (any format) and shows this
     /// script to read while recording. Nil = the sheet as before.
     var voiceoverScript: VoiceoverScript? = nil
@@ -120,6 +122,7 @@ struct AttachmentSheet: View {
         thread: CreationThread?,
         capabilities: CreationCapabilities?,
         capabilitiesLoaded: Bool = true,
+        makeOverlaysInChat: (() -> Void)? = nil,
         voiceoverScript: VoiceoverScript? = nil,
         launch: AttachmentLaunch? = nil,
         origin: AttachmentOrigin = .addMedia,
@@ -137,6 +140,7 @@ struct AttachmentSheet: View {
         self.thread = thread
         self.capabilities = capabilities
         self.capabilitiesLoaded = capabilitiesLoaded
+        self.makeOverlaysInChat = makeOverlaysInChat
         self.refresh = refresh
         // A script is for a recording: never on a Visuals-only (slide) project.
         let script = format?.usesVisualPool == true ? nil : voiceoverScript
@@ -166,6 +170,11 @@ struct AttachmentSheet: View {
     /// A lip-sync starts from the song, so its song step leads the sheet.
     private var songLeads: Bool { hasSongStep && resolvedFormat == .lipsync }
     private var hasOverlaysStep: Bool { usesVisualPoolOnly || (capabilities?.visualsEnabled == true && itemID != nil) }
+    private var canAddMontagePhotos: Bool {
+        resolvedFormat == .montage && hasOverlaysStep && uploadDestination(for: .clip) == .phone
+            && uploadDestination(for: .visual).visualKinds?.contains(.image) == true
+    }
+
     private var steps: [AttachmentStep] {
         var result: [AttachmentStep] = usesVisualPoolOnly ? [.overlays] : (songLeads ? [.song, .footage] : [.footage])
         if hasVoiceoverStep { result.append(.voiceover) }
@@ -246,14 +255,6 @@ struct AttachmentSheet: View {
     private var uploadingVisualCount: Int {
         BackgroundUploadCoordinator.activeUploadCount(projectID: projectID, role: .visual, inFlight: inFlight, records: pendingRecords, selections: model.uploads.photoSelections)
     }
-    /// Names only the kinds the Visuals pickers offer on this destination.
-    private var visualsCaption: String {
-        let kinds = uploadDestination(for: .visual).visualKinds
-        return kinds == [.image] ? String(localized: "Photos and screenshots.")
-            : kinds == [.video] ? String(localized: "Short supporting videos.")
-            : String(localized: "Photos, screenshots, or short supporting videos.")
-    }
-
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -437,7 +438,7 @@ struct AttachmentSheet: View {
             }
             // Un-choosing a visual in the picker removes it server-side; refresh the pool now rather
             // than on the next poll, or the picker would keep showing it as chosen for a few seconds.
-            .onReceive(model.uploads.$photoSelections) { _ in if role == .visual { Task { await loadVisuals() } } }
+            .onReceive(model.uploads.$photoSelections) { _ in if role == .visual || canAddMontagePhotos { Task { await loadVisuals() } } }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active { recorder.stopForInterruption(); songPreview.pausePlayback() }
                 if phase == .background { recorder.cancelPendingWorkAndStop(); songPreview.cancelPendingWorkAndStop() }
@@ -456,15 +457,19 @@ struct AttachmentSheet: View {
 
     private var attachmentNavigation: some View {
         HStack {
-            Button { goBack() } label: { Image(systemName: "chevron.left").font(.system(size: 17, weight: .semibold)) }
-                .buttonStyle(.kriaIcon).accessibilityLabel("Back")
-                .opacity(stepIndex == 0 ? 0 : 1).disabled(stepIndex == 0 || recorder.isRecording)
+            if stepIndex > 0 {
+                Button { goBack() } label: {
+                    Image(systemName: "chevron.backward").font(.system(size: 17, weight: .semibold))
+                }
+                .buttonStyle(.kriaIcon).accessibilityLabel("Back").accessibilityIdentifier("attachment-back")
+                .disabled(recorder.isRecording)
+            }
             Spacer()
             Button { requestDismiss() } label: { Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)) }
                 .buttonStyle(.kriaIcon).disabled(recorder.isRecording)
                 .accessibilityIdentifier("attachment-close").accessibilityLabel("Close")
         }
-        .padding(.horizontal, 12).frame(height: 56)
+        .padding(.horizontal, 24).padding(.top, 16).padding(.bottom, 12)
     }
 
     @ViewBuilder private func stepContent(_ aStep: AttachmentStep) -> some View {
@@ -478,11 +483,10 @@ struct AttachmentSheet: View {
 
     private var footageStep: some View {
         VStack(alignment: .leading, spacing: 20) {
-            AttachmentHeading(title: String(localized: "Add footage"), subtitle: FootageStageCopy.attachmentSubtitle(talking: isTalkingToCamera, maximumClipCount: maximumClipCount))
-            FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximumClipCount, attachedClipCount: existing(for: .clip), attachedMediaIDs: attachedMediaIDs(for: .clip), role: .clip, itemID: itemID, limit: mediaLimit(for: .clip), destination: uploadDestination(for: .clip), onPickerFilled: nil, onSelectionCompleted: advanceAfterFootageSelection, showsHeading: false, libraryEnabled: capabilities?.mediaLibrary == true,
-                              controls: .tiles(record: auth.localStorageIdentity == nil ? nil : { openCamera(withScript: false) }),
-                              launchSource: $pickerLaunch, onLaunchedSourceCancelled: launchedPickerCancelled)
-                .id(AttachmentStep.footage)
+            AttachmentHeading(title: String(localized: "Add footage"), subtitle: canAddMontagePhotos
+                              ? String(localized: "Choose the photos and videos for your montage.")
+                              : FootageStageCopy.attachmentSubtitle(talking: isTalkingToCamera, maximumClipCount: maximumClipCount))
+            footagePicker
             if isTalkingToCamera, auth.localStorageIdentity != nil {
                 Button { showsScriptEntry = true } label: {
                     HStack(spacing: 12) {
@@ -501,7 +505,65 @@ struct AttachmentSheet: View {
                 }
                 .buttonStyle(.plain).accessibilityIdentifier("teleprompter-open")
             }
-            attachedList(role: .clip)
+            if canAddMontagePhotos {
+                montageFootage
+            } else {
+                attachedList(role: .clip)
+            }
+        }
+    }
+
+    private var footagePicker: some View {
+        let photos: MontagePhotoIntake? = canAddMontagePhotos
+            ? MontagePhotoIntake(maximum: maximum(for: .visual), attached: existing(for: .visual),
+                                 attachedIDs: attachedMediaIDs(for: .visual), limit: mediaLimit(for: .visual))
+            : nil
+        let record: (() -> Void)? = isTalkingToCamera && auth.localStorageIdentity != nil ? { openCamera(withScript: false) } : nil
+        return FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximumClipCount,
+                                 attachedClipCount: existing(for: .clip), attachedMediaIDs: attachedMediaIDs(for: .clip),
+                                 role: .clip, itemID: itemID, limit: mediaLimit(for: .clip), destination: uploadDestination(for: .clip),
+                                 montagePhotos: photos, onSelectionCompleted: {
+                                     if !canAddMontagePhotos || launchOrigin == .composerTray { advanceAfterFootageSelection() }
+                                 }, showsHeading: false,
+                                 libraryEnabled: capabilities?.mediaLibrary == true, controls: .tiles(record: record),
+                                 launchSource: $pickerLaunch, onLaunchedSourceCancelled: launchedPickerCancelled)
+            .id(AttachmentStep.footage)
+    }
+
+    private enum MontageFootageRow: Identifiable {
+        case video(CreationAttachedMedia), photo(CreationVisual)
+        var id: String {
+            switch self { case .video(let media): media.id; case .photo(let media): media.id }
+        }
+        var orderKeys: [String] {
+            let savedID: UUID?
+            switch self { case .video(let media): savedID = media.libraryAssetID; case .photo(let media): savedID = media.libraryAssetID }
+            return [id] + (savedID.map { ["saved-\($0.uuidString)"] } ?? [])
+        }
+    }
+
+    private var montageFootage: some View {
+        let rows = attachedMedia(for: .clip).map(MontageFootageRow.video)
+            + (pool?.assets ?? []).filter { $0.kind == "image" }.map(MontageFootageRow.photo)
+        let order = model.uploads.montageFootageOrder[projectID.uuidString] ?? []
+        let sorted = rows.sorted { lhs, rhs in
+            let a = order.firstIndex { lhs.orderKeys.contains($0) } ?? -1
+            let b = order.firstIndex { rhs.orderKeys.contains($0) } ?? -1
+            return a < b
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(sorted) { row in
+                switch row {
+                case .video(let video): attachmentRow(video, role: .clip)
+                case .photo(let photo): visualRow(photo, asFootage: true)
+                }
+            }
+            if let mediaRemovalError { Text(mediaRemovalError).kriaType(.label).foregroundStyle(KriaColor.failureText) }
+            if pool == nil {
+                if error != nil {
+                    Button("Retry") { Task { await loadVisuals() } }.buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium))
+                } else { KriaSpinner(size: 16) }
+            }
         }
     }
 
@@ -718,19 +780,25 @@ struct AttachmentSheet: View {
 
     private var songStep: some View {
         VStack(alignment: .leading, spacing: 20) {
-            AttachmentHeading(title: songPreview.hasRecording ? String(localized: "Review your song") : String(localized: "Add your song"),
+            AttachmentHeading(title: songPreview.hasRecording ? String(localized: "Review your song") : existing(for: .song) > 0 ? String(localized: "Your song") : String(localized: "Add your song"),
                               subtitle: songPreview.hasRecording ? String(localized: "Listen before adding this song to your video.")
                                   : resolvedFormat == .lipsync ? String(localized: "Add the song you’re lip-syncing to.")
                                   : songUnderVoice ? String(localized: "Pick a song to play quietly under your voice.")
-                                  : String(localized: "Cut your clips to a song, or lip-sync to it. Tell Kria which in your message."))
+                                  : existing(for: .song) > 0 ? nil : String(localized: "Cut your clips to a song, or lip-sync to it. Tell Kria which in your message."))
             if songPreview.hasRecording {
                 SongReviewView(player: songPreview)
                 SongReviewActions(onUse: { Task { await useSong() } }, onChooseAnother: { songPreview.discard(); songUploadError = nil },
                                   canUse: canAddSong, isUsing: uploadingSong)
+            } else if songPreview.isImporting {
+                ProgressView("Opening song…")
+            } else if existing(for: .song) == 0 {
+                FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximum(for: .song), attachedClipCount: 0,
+                                  role: .song, itemID: itemID, limit: mediaLimit(for: .song), destination: uploadDestination(for: .song),
+                                  onAudioFileSelected: songPreview.importFile, showsHeading: false, libraryEnabled: capabilities?.mediaLibrary == true)
+                Text("Only use songs you have the rights to. Kria uploads the full file to analyze and render it with your video.")
+                    .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("song-rights-note")
             }
-            Text("Only use songs you have the rights to.")
-                .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
-                .accessibilityIdentifier("song-rights-note")
             if let songError = songPreview.error { Text(songError).font(KriaFont.body(13)).foregroundStyle(KriaColor.failureText) }
             if let songUploadError { Text(songUploadError).font(KriaFont.body(13)).foregroundStyle(KriaColor.failureText).accessibilityIdentifier("song-upload-error") }
             attachedList(role: .song)
@@ -765,6 +833,12 @@ struct AttachmentSheet: View {
         overlaySet.configure(api: model.api, itemID: itemID, accountID: accountID)
     }
 
+    private func openGenerateEntry() {
+        guard let makeOverlaysInChat else { return openOverlaySet() }
+        dismiss()
+        makeOverlaysInChat()
+    }
+
     private func openOverlaySet() {
         configureOverlaySet()
         overlaySet.resumeScreen()
@@ -773,8 +847,8 @@ struct AttachmentSheet: View {
 
     private var overlaysStep: some View {
         VStack(alignment: .leading, spacing: 20) {
-            AttachmentHeading(title: usesVisualPoolOnly ? SlideMediaCopy.addHeading : String(localized: "Add overlays"), subtitle: usesVisualPoolOnly ? SlideMediaCopy.subtitle : String(localized: "Optional photos and supporting clips can add context to your video."))
-            if uploadDestination(for: .visual).canUpload, !usesVisualPoolOnly { Text(visualsCaption).font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc) }
+            AttachmentHeading(title: usesVisualPoolOnly ? SlideMediaCopy.addHeading : String(localized: "Add overlays"),
+                              subtitle: usesVisualPoolOnly ? SlideMediaCopy.subtitle : nil)
             if capabilitiesLoaded, capabilities?.generatedImages == true, itemID != nil {
                 OverlaySetNotice(overlays: overlaySet) { openOverlaySet() }
             }
@@ -783,9 +857,10 @@ struct AttachmentSheet: View {
                 FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximum(for: .visual), attachedClipCount: existing(for: .visual), attachedMediaIDs: attachedMediaIDs(for: .visual), role: .visual, itemID: itemID, limit: mediaLimit(for: .visual), destination: uploadDestination(for: .visual), onPickerFilled: nil, onSelectionCompleted: nil, showsHeading: false, titleOverride: usesVisualPoolOnly ? SlideMediaCopy.poolTitle : nil, libraryEnabled: capabilities?.mediaLibrary == true,
                                   controls: .tiles(record: nil, third: capabilitiesLoaded && capabilities?.generatedImages == true && itemID != nil
                                     ? KriaSourceOption(id: "generate", symbol: "sparkles", title: String(localized: "Generate"), caption: String(localized: "Make with AI"), identifier: "generate-image") {
-                                        openOverlaySet()
+                                        openGenerateEntry()
                                     } : nil),
-                                  launchSource: $pickerLaunch, onLaunchedSourceCancelled: launchedPickerCancelled)
+                                  launchSource: $pickerLaunch, onLaunchedSourceCancelled: launchedPickerCancelled,
+                                  showsReadyDestinationMessage: usesVisualPoolOnly)
                     .id(AttachmentStep.overlays)
                 if let summary = VisualPreparationSummary(assets: pool?.assets ?? [], uploading: uploadingVisualCount, online: network.isOnline, slowIDs: preparation.slowIDs, surface: .addMediaSheet, nounOverride: usesVisualPoolOnly ? SlideMediaCopy.preparingNoun : nil) {
                     VisualPreparationSummaryView(summary: summary)
@@ -821,17 +896,11 @@ struct AttachmentSheet: View {
         }
         else if step == .song {
             if !songPreview.hasRecording {
-                VStack(spacing: 8) {
-                    if songPreview.isImporting {
-                        ProgressView("Opening song…")
-                    } else {
-                        FootagePickerView(projectID: projectID, uploads: model.uploads, maximumClipCount: maximum(for: .song), attachedClipCount: existing(for: .song), attachedMediaIDs: attachedMediaIDs(for: .song), role: .song, itemID: itemID, limit: mediaLimit(for: .song), destination: uploadDestination(for: .song), onAudioFileSelected: songPreview.importFile, showsHeading: false, libraryEnabled: capabilities?.mediaLibrary == true)
-                    }
-                    Button(hasSongOrPendingSong ? String(localized: "Continue") : String(localized: "Skip, no song")) { advance() }
-                        .buttonStyle(KriaButtonStyle(role: hasSongOrPendingSong ? .primary : .tertiary, size: hasSongOrPendingSong ? .large : .medium, fullWidth: hasSongOrPendingSong))
-                        .accessibilityIdentifier(hasSongOrPendingSong ? "song-continue" : "song-skip")
-                        .disabled(songPreview.isImporting)
-                }.padding(.horizontal, 24).padding(.vertical, 12)
+                Button(hasSongOrPendingSong ? String(localized: "Continue") : String(localized: "Skip, no song")) { advance() }
+                    .buttonStyle(KriaButtonStyle(role: hasSongOrPendingSong ? .primary : .tertiary, size: hasSongOrPendingSong ? .large : .medium, fullWidth: hasSongOrPendingSong))
+                    .accessibilityIdentifier(hasSongOrPendingSong ? "song-continue" : "song-skip")
+                    .disabled(songPreview.isImporting)
+                    .padding(.horizontal, 24).padding(.vertical, 12)
             }
         }
         else {
@@ -872,35 +941,38 @@ struct AttachmentSheet: View {
         return result
     }
     private func attachedList(role: CreationMediaRole) -> some View {
-        let locked = removingMedia || !pendingRecords.filter { $0.projectID == projectID }.isEmpty || replacementUnderway
-        return VStack(spacing: 8) {
-            ForEach(attachedMedia(for: role)) { attachment in
-                VStack(spacing: 8) {
-                    KriaMediaRow(name: attachment.displayName,
-                                 status: .ready(role == .voiceover ? String(localized: "Voiceover · Ready") : role == .song ? String(localized: "Song · Ready")
-                                    : String(localized: "Video · Ready")),
-                                 trailing: .remove(label: String(localized: "Remove \(attachment.displayName)")) { Task { await removeAttached(attachment) } },
-                                 onFill: !offersSongRange(for: attachment)) {
-                        CreationAttachmentThumbnail(media: attachment)
-                    }
-                    .disabled(locked)
-                    if role == .song, songUnderVoice {
-                        Text("Plays quietly under your voice.").font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
-                            .accessibilityIdentifier("song-under-voice-hint")
-                    }
-                    if offersSongRange(for: attachment) {
-                        SongRangeRow(range: attachment.filmingRange, isEnabled: !locked) { showsSongRange = true }
-                    }
-                }
-                .padding(offersSongRange(for: attachment) ? 4 : 0)
-                .background(offersSongRange(for: attachment) ? KriaColor.fill : Color.clear, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            }
+        VStack(spacing: 8) {
+            ForEach(attachedMedia(for: role)) { attachmentRow($0, role: role) }
             if let mediaRemovalError {
                 Text(mediaRemovalError).kriaType(.label).foregroundStyle(KriaColor.failureText)
                     .accessibilityIdentifier("attachment-removal-error")
             }
         }
+    }
+
+    private func attachmentRow(_ attachment: CreationAttachedMedia, role: CreationMediaRole) -> some View {
+        let locked = removingMedia || pendingRecords.contains { $0.projectID == projectID } || replacementUnderway
+        let showsRange = offersSongRange(for: attachment)
+        return VStack(spacing: 8) {
+            KriaMediaRow(name: attachment.displayName,
+                         status: .ready(role == .voiceover ? String(localized: "Voiceover · Ready") : role == .song ? String(localized: "Song · Ready")
+                            : String(localized: "Video · Ready")),
+                         trailing: .remove(label: String(localized: "Remove \(attachment.displayName)")) { Task { await removeAttached(attachment) } },
+                         onFill: !showsRange) {
+                CreationAttachmentThumbnail(media: attachment)
+            }
+            .disabled(locked)
+            if role == .song, songUnderVoice {
+                Text("Plays quietly under your voice.").font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
+                    .accessibilityIdentifier("song-under-voice-hint")
+            }
+            if showsRange {
+                SongRangeRow(range: attachment.filmingRange, isEnabled: !locked) { showsSongRange = true }
+            }
+        }
+        .padding(showsRange ? 4 : 0)
+        .background(showsRange ? KriaColor.fill : Color.clear, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
     private var visualList: some View {
@@ -914,9 +986,10 @@ struct AttachmentSheet: View {
 
     /// One attached overlay or photo (Paper S1.01): a `KriaMediaRow` with its status, one trailing control and,
     /// when it failed, a visible Retry. Edit image lives in the menu; a row with nothing to edit shows a trash disc.
-    private func visualRow(_ asset: CreationVisual) -> some View {
-        let name = asset.sourceFilename ?? (usesVisualPoolOnly ? (asset.kind == "video" ? String(localized: "Video", comment: "Media kind") : String(localized: "Photo", comment: "Media kind")) : String(localized: "Visual", comment: "Media kind: an overlay"))
+    private func visualRow(_ asset: CreationVisual, asFootage: Bool = false) -> some View {
+        let filename = asFootage ? asset.sourceFilename.map(BackgroundUploadCoordinator.displayFilename) : asset.sourceFilename
         let kindLabel = asset.kind == "video" ? String(localized: "Video", comment: "Media kind") : String(localized: "Photo", comment: "Media kind")
+        let name = filename ?? (usesVisualPoolOnly || asFootage ? kindLabel : String(localized: "Visual", comment: "Media kind: an overlay"))
         let status: KriaMediaRow<AnyView>.Status
         if asset.status == "failed" {
             status = .failed(asset.statusCaption(retryingAutomatically: autoRetry.isRetryPending(asset.id)))
@@ -935,10 +1008,10 @@ struct AttachmentSheet: View {
                 KriaMenuAction(title: String(localized: "Edit image"), systemImage: "wand.and.stars") { openGeneratedMedia(GeneratedMediaDraft(capability: .imageEdit, source: asset)) },
                 removeAction,
             ])
-            : .remove(label: String(localized: "Remove \(asset.sourceFilename ?? (usesVisualPoolOnly ? SlideMediaCopy.removeFallback : String(localized: "visual")))")) { Task { await remove(asset) } }
+            : .remove(label: String(localized: "Remove \(name)")) { Task { await remove(asset) } }
         let canRetry = asset.status == "failed" && asset.retryable != false && !mutatingVisual && autoRetry.canRetryManually(asset.id)
         return KriaMediaRow(name: name, status: status, trailing: trailing,
-                            onRetry: canRetry ? { Task { await retry(asset) } } : nil) {
+                            onRetry: canRetry ? { Task { await retry(asset) } } : nil, onFill: asFootage) {
             AnyView(AsyncImage(url: asset.previewURL ?? (asset.kind == "image" ? asset.displayURL : nil)) { image in
                 image.resizable().scaledToFill()
             } placeholder: {

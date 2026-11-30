@@ -705,7 +705,7 @@ def variant_raws(
         "music": music,
         "sfx": sfx_raw(variant.get("sound_effects")),
         "overlays": overlays_raw(
-            variant.get("media_overlays"),
+            [*(variant.get("media_overlays") or []), *(variant.get("phone_timed_cards") or [])],
             variant.get("visual_blocks"),
             variant.get("motion_scenes"),
         ),

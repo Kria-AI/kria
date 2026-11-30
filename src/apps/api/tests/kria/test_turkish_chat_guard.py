@@ -143,9 +143,9 @@ def _write(content: str | None, *, event_type: str = "assistant_response", **pay
 
 
 def test_the_classifier_flags_server_english_and_keeps_creator_literals() -> None:
-    assert english_segments("I restored the previous draft. Nothing was rendered.") == [
-        "I restored the previous draft.",
-        "Nothing was rendered.",
+    assert english_segments("I put your previous draft back. No video was made.") == [
+        "I put your previous draft back.",
+        "No video was made.",
     ]
     for short in ("Not used", "Lip-sync", "Background", "Your song", "3 clips · 24s"):
         assert english_segments(short), short
@@ -1175,7 +1175,7 @@ def test_a_turkish_reply_never_glues_english_server_text() -> None:
             "Düzenlemeni uyguladım. Geri kalan her şey aynı."
         )
         rejected = _rejection_reply(HTTPException(422, detail={"message": "Clip too short."}))
-        assert rejected == "Bu değişikliği güvenle uygulayamadım. Hiçbir şey değişmedi."
+        assert rejected == "Bu değişikliği yapamadım. Hiçbir şey değişmedi."
     assert build_honest_reply(english_changes, [], []) == (
         "Moved the title to the top and Made captions bigger. Everything else is unchanged."
     )

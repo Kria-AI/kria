@@ -41,6 +41,9 @@ enum EditorSection: String, Codable, CaseIterable, Hashable, Sendable {
     case timeline, text, captions, captionMeta = "caption_meta", mix, music, backgroundMusic = "background_music"
     case lyrics, orientation, landscapeFit = "landscape_fit", soundEffects = "sound_effects"
     case mediaOverlays = "media_overlays", visualBlocks = "visual_blocks"
+    /// Device-guided photo cards. This is a separate full-replacement lane, not
+    /// the legacy generic media overlay lane.
+    case phoneTimedCards = "phone_timed_cards"
     case motionScenes = "motion_scenes", cameraEffects = "camera_effects"
     case carouselMoment = "carousel_moment", title
     /// KRI-589 freehand drawings: finger strokes shown over the picture for a window.
@@ -53,6 +56,11 @@ enum EditorSection: String, Codable, CaseIterable, Hashable, Sendable {
 }
 
 extension EditorDocument {
+    /// KRI-1633: a `text_elements` row exactly as Save writes it, and rows read exactly as a loaded edit reads them,
+    /// so an intro style's rows take the same trip an edit's rows do (no `source_params` key is dropped).
+    func textRowJSON(_ element: EditorTextElement) -> JSONValue { encodeText(element) }
+    static func textElements(fromRows rows: [JSONValue]) -> [EditorTextElement] { decodeText(rows) }
+
     /// The same slots and removed slots once each is written the way Save writes it. Hydration builds a slot
     /// with a minimal `raw`, while a merge round trip fills in every wire key, so `==` calls identical slots different.
     func hasSameTimelineSlots(as other: EditorDocument) -> Bool {
@@ -194,6 +202,9 @@ struct EditorUserSongState: Equatable, Sendable {
 /// Qendresa item 16 adds `full_screen_windows` (`[{start_s, end_s}]`, cut-timeline seconds, key absent while empty): spans in
 /// which the speaker's own take is drawn full-frame with no mask, background or corner frame. A strategy opening is the one
 /// starting at 0; the editor keeps the list through every background change and only ever removes the opening.
+/// KRI-1558 adds `layout_windows` (`[{start_s, end_s, layout, speaker_frame?}]`, cut-timeline seconds, key absent while empty):
+/// how the speaker is drawn per section (`own` / `full` / `small` at `speaker_frame` / `picture`). A full-screen window wins
+/// over a layout window, which wins over `speaker_frame`. Kept through every background change like `full_screen_windows`.
 struct EditorSpeakerBackground: Equatable, Sendable {
     /// What fills the layer wherever no window covers the time.
     enum Fill: Equatable, Sendable {
@@ -212,20 +223,24 @@ struct EditorSpeakerBackground: Equatable, Sendable {
     var fullScreenWindows: [EditorFullScreenWindow]
     /// Qendresa item 18: where a photo/video FILL is aimed (nil = the centre cover-fit, key absent). Never set while the fill is a colour.
     var focus: SpeakerBackgroundFocus?
+    /// KRI-1558: sorted by `startS`, non-overlapping, at most `SpeakerBackgroundLimits.maxLayoutWindows`; empty = key absent.
+    var layoutWindows: [EditorLayoutWindow]
 
     init(mediaID: String, kind: VisualMediaKind, sourceStartS: Double = 0,
          windows: [EditorSpeakerBackgroundWindow] = [], speakerFrame: EditorSpeakerFrame? = nil,
-         fullScreenWindows: [EditorFullScreenWindow] = [], focus: SpeakerBackgroundFocus? = nil) {
+         fullScreenWindows: [EditorFullScreenWindow] = [], focus: SpeakerBackgroundFocus? = nil,
+         layoutWindows: [EditorLayoutWindow] = []) {
         self.fill = .media(mediaID: mediaID, kind: kind, sourceStartS: kind == .video ? sourceStartS : 0)
         self.windows = windows; self.speakerFrame = speakerFrame; self.fullScreenWindows = fullScreenWindows; self.focus = focus
+        self.layoutWindows = layoutWindows
     }
 
     /// A solid-colour fill. `color` is stored as given; `init?(json:)` and `isValid` hold the `#RRGGBB` rule, and
     /// the session normalises a picked colour (`Self.normalizedColor`) before it gets here.
     init(color: String, windows: [EditorSpeakerBackgroundWindow] = [], speakerFrame: EditorSpeakerFrame? = nil,
-         fullScreenWindows: [EditorFullScreenWindow] = []) {
+         fullScreenWindows: [EditorFullScreenWindow] = [], layoutWindows: [EditorLayoutWindow] = []) {
         self.fill = .color(color); self.windows = windows; self.speakerFrame = speakerFrame; self.fullScreenWindows = fullScreenWindows
-        self.focus = nil
+        self.focus = nil; self.layoutWindows = layoutWindows
     }
 
     /// The pool visual behind the speaker; nil while the fill is a colour.
@@ -255,8 +270,9 @@ struct EditorSpeakerBackground: Equatable, Sendable {
     init?(json: JSONValue) {
         guard case .object(let fields) = json, case .string(let rawKind)? = fields["kind"] else { return nil }
         let isColor = rawKind == "color"
-        let allowed: Set<String> = isColor ? ["kind", "color", "windows", "speaker_frame", "full_screen_windows"]
-                                           : ["media_id", "kind", "source_start_s", "windows", "speaker_frame", "full_screen_windows", "focus"]
+        let allowed: Set<String> = isColor ? ["kind", "color", "windows", "speaker_frame", "full_screen_windows", "layout_windows"]
+                                           : ["media_id", "kind", "source_start_s", "windows", "speaker_frame", "full_screen_windows", "focus",
+                                              "layout_windows"]
         guard Set(fields.keys).isSubset(of: allowed) else { return nil }
         var windows: [EditorSpeakerBackgroundWindow] = []
         if let raw = fields["windows"] {
@@ -281,6 +297,15 @@ struct EditorSpeakerBackground: Equatable, Sendable {
             }
             guard Self.fullScreenWindowsAreOrdered(fullScreen) else { return nil }
         }
+        var layouts: [EditorLayoutWindow] = []
+        if let raw = fields["layout_windows"] {
+            guard case .array(let rows) = raw, !rows.isEmpty, rows.count <= SpeakerBackgroundLimits.maxLayoutWindows else { return nil }
+            for row in rows {
+                guard let window = EditorLayoutWindow(json: row) else { return nil }
+                layouts.append(window)
+            }
+            guard Self.layoutWindowsAreOrdered(layouts) else { return nil }
+        }
         var fillFocus: SpeakerBackgroundFocus?
         if let raw = fields["focus"] {
             guard let value = SpeakerBackgroundFocus(json: raw) else { return nil }
@@ -288,7 +313,7 @@ struct EditorSpeakerBackground: Equatable, Sendable {
         }
         if isColor {
             guard case .string(let hex)? = fields["color"], Self.isStrictHexColor(hex) else { return nil }
-            self.init(color: hex, windows: windows, speakerFrame: frame, fullScreenWindows: fullScreen)
+            self.init(color: hex, windows: windows, speakerFrame: frame, fullScreenWindows: fullScreen, layoutWindows: layouts)
             return
         }
         guard let kind = VisualMediaKind(rawValue: rawKind),
@@ -301,7 +326,8 @@ struct EditorSpeakerBackground: Equatable, Sendable {
         default: return nil
         }
         guard start.isFinite, (0...SpeakerBackgroundLimits.maxSourceStart).contains(start), kind == .video || start == 0 else { return nil }
-        self.init(mediaID: id, kind: kind, sourceStartS: start, windows: windows, speakerFrame: frame, fullScreenWindows: fullScreen, focus: fillFocus)
+        self.init(mediaID: id, kind: kind, sourceStartS: start, windows: windows, speakerFrame: frame, fullScreenWindows: fullScreen, focus: fillFocus,
+                  layoutWindows: layouts)
     }
 
     var json: JSONValue {
@@ -316,6 +342,7 @@ struct EditorSpeakerBackground: Equatable, Sendable {
         if let speakerFrame { fields["speaker_frame"] = speakerFrame.json }
         if !fullScreenWindows.isEmpty { fields["full_screen_windows"] = .array(fullScreenWindows.map(\.json)) }
         if case .media = fill, let focus { fields["focus"] = focus.json }
+        if !layoutWindows.isEmpty { fields["layout_windows"] = .array(layoutWindows.map(\.json)) }
         return .object(fields)
     }
 
@@ -326,16 +353,28 @@ struct EditorSpeakerBackground: Equatable, Sendable {
     func layer(subjectClipIDs: [String]?) -> SpeakerBackgroundLayer {
         let layerWindows = windows.isEmpty ? nil : windows.map(\.layerWindow)
         let layerFullScreen = fullScreenWindows.isEmpty ? nil : fullScreenWindows.map(\.layerWindow)
+        // KRI-1558: the same seconds the recipe draws on (cut timeline = output), as `full_screen_windows`.
+        let layerLayouts = layoutWindows.isEmpty ? nil : layoutWindows.map(\.layerWindow)
         switch fill {
         case .media(let mediaID, let kind, let sourceStartS):
             return SpeakerBackgroundLayer(assetID: Self.assetID(forMediaID: mediaID), mediaKind: kind, sourceStart: sourceStartS,
                                           loop: true, subjectTrackID: SpeakerBackgroundLimits.defaultSubjectTrackID,
                                           windows: layerWindows, speakerFrame: speakerFrame?.layerFrame,
-                                          fullScreenWindows: layerFullScreen, focus: focus, subjectClipIDs: subjectClipIDs)
+                                          fullScreenWindows: layerFullScreen, focus: focus, subjectClipIDs: subjectClipIDs,
+                                          layoutWindows: layerLayouts)
         case .color(let hex):
             return .color(hex, subjectTrackID: SpeakerBackgroundLimits.defaultSubjectTrackID,
-                          windows: layerWindows, speakerFrame: speakerFrame?.layerFrame, fullScreenWindows: layerFullScreen, subjectClipIDs: subjectClipIDs)
+                          windows: layerWindows, speakerFrame: speakerFrame?.layerFrame, fullScreenWindows: layerFullScreen, subjectClipIDs: subjectClipIDs,
+                          layoutWindows: layerLayouts)
         }
+    }
+
+    /// KRI-1558: the index of the layout window drawing `time` (edit seconds, `start <= time < end`). Nil outside every
+    /// layout window and inside a full-screen window, which wins over it (the engine's `RecipeVideoInstruction.layout(at:)`).
+    func layoutWindowIndex(at time: Double) -> Int? {
+        guard !layoutWindows.isEmpty, time.isFinite,
+              !fullScreenWindows.contains(where: { $0.startS <= time && time < $0.endS }) else { return nil }
+        return layoutWindows.firstIndex { $0.startS <= time && time < $0.endS }
     }
 
     /// Every pool visual the lane needs bytes for: the fill (none for a colour) and each window, once per media id.
@@ -367,6 +406,57 @@ struct EditorSpeakerBackground: Equatable, Sendable {
         for window in windows where !window.isValid { return false }
         for (earlier, later) in zip(windows, windows.dropFirst()) where later.startS < earlier.endS { return false }
         return true
+    }
+
+    /// KRI-1558: the same rule for layout windows (1...40, each valid, sorted, touching is fine).
+    static func layoutWindowsAreOrdered(_ windows: [EditorLayoutWindow]) -> Bool {
+        guard (1...SpeakerBackgroundLimits.maxLayoutWindows).contains(windows.count) else { return false }
+        for window in windows where !window.isValid { return false }
+        for (earlier, later) in zip(windows, windows.dropFirst()) where later.startS < earlier.endS { return false }
+        return true
+    }
+}
+
+/// KRI-1558: one span (cut-timeline seconds) drawn with one speaker layout. `speakerFrame` is set exactly when
+/// `layout == .small` (the wire's `speaker_frame`, same bounds as the layer's).
+struct EditorLayoutWindow: Equatable, Sendable {
+    var startS: Double
+    var endS: Double
+    var layout: SpeakerLayoutMode
+    var speakerFrame: EditorSpeakerFrame?
+
+    init(startS: Double, endS: Double, layout: SpeakerLayoutMode, speakerFrame: EditorSpeakerFrame? = nil) {
+        self.startS = startS; self.endS = endS; self.layout = layout; self.speakerFrame = speakerFrame
+    }
+
+    init?(json: JSONValue) {
+        guard case .object(let fields) = json, case .number(let start)? = fields["start_s"], case .number(let end)? = fields["end_s"],
+              case .string(let raw)? = fields["layout"], let layout = SpeakerLayoutMode(rawValue: raw) else { return nil }
+        let keys: Set<String> = ["start_s", "end_s", "layout"]
+        guard Set(fields.keys) == (layout == .small ? keys.union(["speaker_frame"]) : keys) else { return nil }
+        var frame: EditorSpeakerFrame?
+        if layout == .small {
+            guard let rawFrame = fields["speaker_frame"], let value = EditorSpeakerFrame(json: rawFrame) else { return nil }
+            frame = value
+        }
+        let window = EditorLayoutWindow(startS: start, endS: end, layout: layout, speakerFrame: frame)
+        guard window.isValid else { return nil }
+        self = window
+    }
+
+    var isValid: Bool {
+        startS.isFinite && endS.isFinite && startS >= 0 && endS <= SpeakerBackgroundLimits.maxTimeline
+            && endS - startS >= SpeakerBackgroundLimits.minWindowSeconds && (layout == .small) == (speakerFrame != nil)
+    }
+
+    var json: JSONValue {
+        var fields: [String: JSONValue] = ["start_s": .number(startS), "end_s": .number(endS), "layout": .string(layout.rawValue)]
+        if let speakerFrame { fields["speaker_frame"] = speakerFrame.json }
+        return .object(fields)
+    }
+
+    var layerWindow: SpeakerLayoutWindow {
+        SpeakerLayoutWindow(start: startS, end: endS, layout: layout, frame: speakerFrame?.layerFrame)
     }
 }
 
@@ -844,6 +934,9 @@ struct EditorDocument: Equatable, Sendable {
     var mix: [String: JSONValue]
     var soundEffects: [EditorTimedEffect]
     var mediaOverlays: [EditorTimedEffect]
+    var phoneTimedCards: [EditorTimedEffect]
+    /// Preview-only projection. Persistence and commits retain the two lanes separately.
+    var previewMediaOverlays: [EditorTimedEffect] { mediaOverlays + phoneTimedCards }
     var visualBlocks: [EditorVisualBlock]
     var motionScenes: [EditorMotionScene]
     /// Runtime compatibility token required alongside the full motion lane
@@ -939,14 +1032,14 @@ struct EditorDocument: Equatable, Sendable {
         let hasSplitScreenSections: Bool
         let clips: [EditorTimelineSlot]; let splitScreenSections: [EditorSplitScreenSection]; let tombstones: [EditorTimelineSlot]; let textElements: [EditorTextElement]
         let captionMeta: [String: JSONValue]; let captionCues: [EditorCaptionCue]; let music: EditorMusic?; let backgroundMusic: EditorBackgroundMusic?
-        let mix: [String: JSONValue]; let soundEffects: [EditorTimedEffect]; let mediaOverlays: [EditorTimedEffect]; let visualBlocks: [EditorVisualBlock]
+        let mix: [String: JSONValue]; let soundEffects: [EditorTimedEffect]; let mediaOverlays: [EditorTimedEffect]; let phoneTimedCards: [EditorTimedEffect]; let visualBlocks: [EditorVisualBlock]
         let motionScenes: [EditorMotionScene]; let motionRuntimeHash: String?; let cameraEffects: [EditorCameraEffect]; let drawings: [EditorDrawing]; let speakerBackground: EditorSpeakerBackground?; let carouselMoment: [String: JSONValue]?; let lyrics: [String: JSONValue]?
         let title: String?; let orientation: String?; let landscapeFit: String?; let capabilities: [String: EditorCapability]; let revision: EditorRevision
         let editorState: String; let deletions: [EditorDeletion]
     }
 
-    init(schemaVersion: Int = 2, kind: String = "editor", editFormat: String = "montage", clips: [EditorTimelineSlot] = [], tombstones: [EditorTimelineSlot] = [], textElements: [EditorTextElement] = [], captionMeta: [String: JSONValue] = [:], captionCues: [EditorCaptionCue] = [], music: EditorMusic? = nil, backgroundMusic: EditorBackgroundMusic? = nil, mix: [String: JSONValue] = [:], soundEffects: [EditorTimedEffect] = [], mediaOverlays: [EditorTimedEffect] = [], visualBlocks: [EditorVisualBlock] = [], motionScenes: [EditorMotionScene] = [], motionRuntimeHash: String? = nil, cameraEffects: [EditorCameraEffect] = [], drawings: [EditorDrawing] = [], speakerBackground: EditorSpeakerBackground? = nil, carouselMoment: [String: JSONValue]? = nil, lyrics: [String: JSONValue]? = nil, title: String? = nil, orientation: String? = nil, landscapeFit: String? = nil, capabilities: [String: EditorCapability] = [:], revision: EditorRevision = EditorRevision(), editorState: String = "renderable", deletions: [EditorDeletion] = [], opaqueRecords: [EditorSection: [EditorOpaqueRecord]] = [:]) {
-        self.schemaVersion = schemaVersion; self.kind = kind; self.editFormat = editFormat; self.clips = clips; self.tombstones = tombstones; self.textElements = textElements; self.captionMeta = captionMeta; self.captionCues = captionCues; self.music = music; self.backgroundMusic = backgroundMusic; self.mix = mix; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.motionRuntimeHash = motionRuntimeHash; self.cameraEffects = cameraEffects; self.drawings = drawings; self.speakerBackground = speakerBackground; self.carouselMoment = carouselMoment; self.lyrics = lyrics; self.title = title; self.orientation = orientation; self.landscapeFit = landscapeFit; self.capabilities = capabilities; self.revision = revision; self.editorState = editorState; self.deletions = deletions; self.opaqueRecords = opaqueRecords; self.rawRoot = [:]; self.rawSections = [:]; self.sectionPresence = [:]; self.loadedState = nil
+    init(schemaVersion: Int = 2, kind: String = "editor", editFormat: String = "montage", clips: [EditorTimelineSlot] = [], tombstones: [EditorTimelineSlot] = [], textElements: [EditorTextElement] = [], captionMeta: [String: JSONValue] = [:], captionCues: [EditorCaptionCue] = [], music: EditorMusic? = nil, backgroundMusic: EditorBackgroundMusic? = nil, mix: [String: JSONValue] = [:], soundEffects: [EditorTimedEffect] = [], mediaOverlays: [EditorTimedEffect] = [], phoneTimedCards: [EditorTimedEffect] = [], visualBlocks: [EditorVisualBlock] = [], motionScenes: [EditorMotionScene] = [], motionRuntimeHash: String? = nil, cameraEffects: [EditorCameraEffect] = [], drawings: [EditorDrawing] = [], speakerBackground: EditorSpeakerBackground? = nil, carouselMoment: [String: JSONValue]? = nil, lyrics: [String: JSONValue]? = nil, title: String? = nil, orientation: String? = nil, landscapeFit: String? = nil, capabilities: [String: EditorCapability] = [:], revision: EditorRevision = EditorRevision(), editorState: String = "renderable", deletions: [EditorDeletion] = [], opaqueRecords: [EditorSection: [EditorOpaqueRecord]] = [:]) {
+        self.schemaVersion = schemaVersion; self.kind = kind; self.editFormat = editFormat; self.clips = clips; self.tombstones = tombstones; self.textElements = textElements; self.captionMeta = captionMeta; self.captionCues = captionCues; self.music = music; self.backgroundMusic = backgroundMusic; self.mix = mix; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.phoneTimedCards = phoneTimedCards; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.motionRuntimeHash = motionRuntimeHash; self.cameraEffects = cameraEffects; self.drawings = drawings; self.speakerBackground = speakerBackground; self.carouselMoment = carouselMoment; self.lyrics = lyrics; self.title = title; self.orientation = orientation; self.landscapeFit = landscapeFit; self.capabilities = capabilities; self.revision = revision; self.editorState = editorState; self.deletions = deletions; self.opaqueRecords = opaqueRecords; self.rawRoot = [:]; self.rawSections = [:]; self.sectionPresence = [:]; self.loadedState = nil
     }
 
     init(snapshot: [String: JSONValue]) { self = Self.decode(snapshot: snapshot) }
@@ -1006,6 +1099,7 @@ struct EditorDocument: Equatable, Sendable {
             document.colorMomentSoundsBase = document.soundEffects.filter { $0.id.hasPrefix(NativeSpeechTimelineProjection.colorMomentSoundPrefix) }
         }
         document.mediaOverlays = decodeEffects(array(sections["media_overlays"] ?? snapshot["media_overlays"]) ?? [])
+        document.phoneTimedCards = decodeEffects(array(sections["phone_timed_cards"] ?? snapshot["phone_timed_cards"]) ?? [])
         document.visualBlocks = decodeVisual(array(sections["visual_blocks"] ?? snapshot["visual_blocks"]) ?? [])
         document.motionScenes = decodeMotion(array(sections["motion_scenes"] ?? snapshot["motion_scenes"]) ?? [])
         document.motionRuntimeHash = string(sections["motion_runtime_hash"] ?? snapshot["motion_runtime_hash"])
@@ -1053,6 +1147,7 @@ struct EditorDocument: Equatable, Sendable {
         }
         writeSection(&sections, .soundEffects, values: soundEffects, original: Self.array(rawSections[EditorSection.soundEffects.wireKey]), encode: encodeEffect, id: { Self.string($0["id"]) }, nonEmpty: !soundEffects.isEmpty)
         writeSection(&sections, .mediaOverlays, values: mediaOverlays, original: Self.array(rawSections[EditorSection.mediaOverlays.wireKey]), encode: encodeEffect, id: { Self.string($0["id"]) }, nonEmpty: !mediaOverlays.isEmpty)
+        writeSection(&sections, .phoneTimedCards, values: phoneTimedCards, original: Self.array(rawSections[EditorSection.phoneTimedCards.wireKey]), encode: encodeEffect, id: { Self.string($0["id"]) }, nonEmpty: !phoneTimedCards.isEmpty)
         writeSection(&sections, .visualBlocks, values: visualBlocks, original: Self.array(rawSections[EditorSection.visualBlocks.wireKey]), encode: encodeVisual, id: { Self.string($0["id"]) }, nonEmpty: !visualBlocks.isEmpty)
         writeSection(&sections, .motionScenes, values: motionScenes, original: Self.array(rawSections[EditorSection.motionScenes.wireKey]), encode: encodeMotion, id: { Self.string($0["id"]) }, nonEmpty: !motionScenes.isEmpty)
         if sectionChanged(.motionScenes) {
@@ -1149,7 +1244,7 @@ struct EditorDocument: Equatable, Sendable {
     }
 
     private func currentState() -> LoadedState {
-        LoadedState(schemaVersion: schemaVersion, kind: kind, editFormat: editFormat, hasSplitScreenSections: rawSections["split_screen_sections"] != nil, clips: clips, splitScreenSections: splitScreenSections, tombstones: tombstones, textElements: textElements, captionMeta: captionMeta, captionCues: captionCues, music: music, backgroundMusic: backgroundMusic, mix: mix, soundEffects: soundEffects, mediaOverlays: mediaOverlays, visualBlocks: visualBlocks, motionScenes: motionScenes, motionRuntimeHash: motionRuntimeHash, cameraEffects: cameraEffects, drawings: drawings, speakerBackground: speakerBackground, carouselMoment: carouselMoment, lyrics: lyrics, title: title, orientation: orientation, landscapeFit: landscapeFit, capabilities: capabilities, revision: revision, editorState: editorState, deletions: deletions)
+        LoadedState(schemaVersion: schemaVersion, kind: kind, editFormat: editFormat, hasSplitScreenSections: rawSections["split_screen_sections"] != nil, clips: clips, splitScreenSections: splitScreenSections, tombstones: tombstones, textElements: textElements, captionMeta: captionMeta, captionCues: captionCues, music: music, backgroundMusic: backgroundMusic, mix: mix, soundEffects: soundEffects, mediaOverlays: mediaOverlays, phoneTimedCards: phoneTimedCards, visualBlocks: visualBlocks, motionScenes: motionScenes, motionRuntimeHash: motionRuntimeHash, cameraEffects: cameraEffects, drawings: drawings, speakerBackground: speakerBackground, carouselMoment: carouselMoment, lyrics: lyrics, title: title, orientation: orientation, landscapeFit: landscapeFit, capabilities: capabilities, revision: revision, editorState: editorState, deletions: deletions)
     }
 
     private mutating func makeOpaqueRecords(_ sections: [String: JSONValue]) -> [EditorSection: [EditorOpaqueRecord]] {
@@ -1172,7 +1267,7 @@ private enum NativeEditorMotionCodec {
 
 private extension EditorSection {
     var wireKey: String {
-        switch self { case .timeline: "timeline_slots"; case .text: "text_elements"; case .captions: "caption_cues"; case .captionMeta: "caption_meta"; case .mix: "mix"; case .music: "music"; case .backgroundMusic: "background_music"; case .lyrics: "lyrics"; case .orientation: "orientation"; case .landscapeFit: "landscape_fit"; case .soundEffects: "sound_effects"; case .mediaOverlays: "media_overlays"; case .visualBlocks: "visual_blocks"; case .motionScenes: "motion_scenes"; case .cameraEffects: "camera_effects"; case .carouselMoment: "carousel_moment"; case .title: "title"; case .userSong: "user_song"; case .drawings: "drawings"; case .speakerBackground: "speaker_background" }
+        switch self { case .timeline: "timeline_slots"; case .text: "text_elements"; case .captions: "caption_cues"; case .captionMeta: "caption_meta"; case .mix: "mix"; case .music: "music"; case .backgroundMusic: "background_music"; case .lyrics: "lyrics"; case .orientation: "orientation"; case .landscapeFit: "landscape_fit"; case .soundEffects: "sound_effects"; case .mediaOverlays: "media_overlays"; case .phoneTimedCards: "phone_timed_cards"; case .visualBlocks: "visual_blocks"; case .motionScenes: "motion_scenes"; case .cameraEffects: "camera_effects"; case .carouselMoment: "carousel_moment"; case .title: "title"; case .userSong: "user_song"; case .drawings: "drawings"; case .speakerBackground: "speaker_background" }
     }
 }
 
@@ -1199,6 +1294,7 @@ private extension EditorDocument {
         case .backgroundMusic: return loadedState.backgroundMusic != backgroundMusic
         case .soundEffects: return loadedState.soundEffects != soundEffects
         case .mediaOverlays: return loadedState.mediaOverlays != mediaOverlays
+        case .phoneTimedCards: return loadedState.phoneTimedCards != phoneTimedCards
         case .visualBlocks: return loadedState.visualBlocks != visualBlocks
         case .motionScenes: return loadedState.motionScenes != motionScenes || loadedState.motionRuntimeHash != motionRuntimeHash
         case .cameraEffects: return loadedState.cameraEffects != cameraEffects
@@ -1263,7 +1359,7 @@ private extension EditorDocument {
         case .timeline: return Self.integer(value["clip_index"]) != nil && Self.number(value["in_s"]) != nil
         case .text: return Self.string(value["id"]) != nil && Self.string(value["text"]) != nil && Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil
         case .captions: return Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil
-        case .soundEffects, .mediaOverlays: return Self.string(value["id"]) != nil && (Self.number(value["start_s"] ?? value["start"] ?? value["at_s"]) != nil) && (Self.number(value["end_s"] ?? value["end"] ?? value["at_s"]) != nil)
+        case .soundEffects, .mediaOverlays, .phoneTimedCards: return Self.string(value["id"]) != nil && (Self.number(value["start_s"] ?? value["start"] ?? value["at_s"]) != nil) && (Self.number(value["end_s"] ?? value["end"] ?? value["at_s"]) != nil)
         case .visualBlocks: return Self.string(value["id"]) != nil && Self.string(value["kind"]) != nil && Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil
         case .motionScenes:
             let hasSeconds = Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil

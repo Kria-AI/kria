@@ -17,13 +17,16 @@ from app.agents.main_creator import (
     _BRIEF_PROMPT_SECTION,
     BRIEF_RECORD_SENTENCE,
     CHANGED_REQUEST_SECTION,
+    PHOTO_PLACEMENT_BRIEF_SECTION,
     music_ask_taught,
     sfx_ask_taught,
+    speaker_parts_taught,
     with_full_opening_brief,
     with_insert_clip_brief,
     with_long_request_cap,
     with_music_ask_brief,
     with_sfx_ask_brief,
+    with_speaker_parts_brief,
 )
 from app.agents.prompt_vocab import render_vocab_tokens
 from app.config import settings
@@ -138,7 +141,7 @@ one invalid field must not remove the other requested changes.
 """
 
 
-def _narrow_brief_section(insert_clips_open: bool) -> str:
+def _narrow_brief_section(insert_clips_open: bool, photo_placement_open: bool = False) -> str:
     section = (
         with_insert_clip_brief(_NARROW_BRIEF_SECTION)
         if insert_clips_open
@@ -150,6 +153,14 @@ def _narrow_brief_section(insert_clips_open: bool) -> str:
         section = with_music_ask_brief(section)
     if sfx_ask_taught():
         section = with_sfx_ask_brief(section)
+    if speaker_parts_taught():
+        section = with_speaker_parts_brief(section)
+    if photo_placement_open:
+        section += (
+            "\n\n" + PHOTO_PLACEMENT_BRIEF_SECTION + "\n"
+            "Converting photos between standalone cuts and overlays on top of video is an `edit`, "
+            "not a `rebuild`, unless explicitly asked to remake the whole video."
+        )
     # Qendresa item 16: "" unless SPEAKER_FULL_OPENING_ENABLED; flag off keeps the bytes.
     return with_full_opening_brief(section) if settings.speaker_full_opening_enabled else section
 
@@ -186,7 +197,25 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
             user_message=input.user_message,
             conversation=json.dumps(input.conversation, ensure_ascii=False),
             # Parent KRI-1151: the planner says whether the item can pause the take for a clip.
-            brief_section=_narrow_brief_section(input.insert_clips_open),
+            brief_section=_narrow_brief_section(
+                input.insert_clips_open, input.photo_placement_open
+            ),
+            preview_scope_choice=(
+                "`preview` for text suggestions or wording options the creator wants to see "
+                "before applying,\n"
+                if input.require_request_scope
+                else ""
+            ),
+            preview_scope_instruction=(
+                "Use `preview` when the creator asks to see\n"
+                "text suggestions first rather than change the draft. Return no brief updates "
+                "or delegation for\n"
+                "a preview: suggested words are not approved creator requirements. "
+                "If the creator explicitly\n"
+                "chooses words to apply or asks to add the text now, use `edit` instead. "
+                if input.require_request_scope
+                else ""
+            ),
         )
         if input.changes_request:
             # KRI-1360: the message answers "Change my request"; unset, the prompt is unchanged.
@@ -219,7 +248,7 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
             scope = data.get("request_scope")
             clarification = data.get("clarification")
             if input.require_request_scope:
-                if scope not in {"edit", "rebuild", "clarify"}:
+                if scope not in {"edit", "rebuild", "preview", "clarify"}:
                     raise ValueError("response needs a valid request_scope")
                 if scope == "clarify" and not isinstance(clarification, str):
                     raise ValueError("clarify scope needs clarification")
@@ -228,7 +257,7 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
                 if scope != "clarify" and clarification is not None:
                     raise ValueError("only clarify scope may include clarification")
             elif scope is not None or clarification is not None:
-                if scope not in {"edit", "rebuild", "clarify"}:
+                if scope not in {"edit", "rebuild", "preview", "clarify"}:
                     raise ValueError("request_scope is invalid")
                 if scope == "clarify" and (
                     not isinstance(clarification, str) or not clarification.strip()
@@ -242,6 +271,10 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
                     if field in update.facts and not isinstance(update.facts[field], bool):
                         raise ValueError(f"{field} must be a boolean")
             starts_fresh = data.get("starts_fresh") is True
+            if scope == "preview" and (
+                updates or starts_fresh or data.get("delegates_all_choices") is True
+            ):
+                raise ValueError("preview scope cannot change the brief")
             # Keep old direct callers compatible: only planner-supplied context
             # enables ledger validation.  The planner always supplies the field,
             # including an empty brief, so non-additive updates fail closed.

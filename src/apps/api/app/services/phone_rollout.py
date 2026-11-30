@@ -310,6 +310,12 @@ def validate_phone_pilot_recipe(recipe: EditRecipeV2, *, allow_editor_media: boo
         raise PhoneCapabilityUnavailable(
             "Blank split panels await native qualification", capability="splitBlankPanel"
         )
+    if "montageLayouts" in recipe.required_capabilities and not montage_layouts_supported(
+        require_client=False
+    ):
+        raise PhoneCapabilityUnavailable(
+            "Creative montage layouts await native qualification", capability="montageLayouts"
+        )
     placements = [
         clip.visual_placement
         for track in recipe.tracks
@@ -501,6 +507,13 @@ def validate_phone_pilot_recipe(recipe: EditRecipeV2, *, allow_editor_media: boo
         raise PhoneCapabilityUnavailable(
             "Tilted clips await native parity and device qualification",
             capability="clipTilt",
+        )
+    if recipe_has_clip_dim(recipe) and "clipDim" not in set(
+        settings.phone_render_verified_features
+    ):
+        raise PhoneCapabilityUnavailable(
+            "Dimmed clips await native parity and device qualification",
+            capability="clipDim",
         )
     if recipe_has_clip_backdrop_media(recipe) and "clipBackdropMedia" not in set(
         settings.phone_render_verified_features
@@ -1282,6 +1295,112 @@ def speaker_full_opening_planned_for(client_protocol: int | None) -> bool:
     return speaker_full_opening_planned_reason(client_protocol) is None
 
 
+def speaker_sections_client_supported(*, require_client: bool | None = None) -> bool:
+    """Does the requesting app build decode ``speaker_background.layout_windows`` (KRI-1558)?
+
+    At least ``speaker_sections_min_client_protocol`` (`SPEAKER_SECTIONS_PROTOCOL`) knows the key
+    and plays a take split where her layout changes as one shot; an older build refuses the whole
+    layer (strict decoder). Same ``require_client`` contract as
+    `speaker_background_client_supported`.
+    """
+    from app.services.client_protocol import (  # noqa: PLC0415
+        SPEAKER_SECTIONS_FEATURE,
+        current_client_features,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    # Tadic (#prs 2026-11-26): a build that took the same number on another branch has no
+    # sections renderer, so the build must also advertise the feature (`X-Kria-Client-Features`).
+    return (
+        protocol is not None
+        and protocol >= settings.speaker_sections_min_client_protocol
+        and SPEAKER_SECTIONS_FEATURE in current_client_features()
+    )
+
+
+def speaker_sections_supported(*, require_client: bool | None = None) -> bool:
+    """May a phone recipe carry ``layout_windows`` (the speaker's place and size per section) now?
+
+    ``SPEAKER_SECTIONS_ENABLED`` AND the windows gate (`speaker_background_windows_supported`: the
+    pictures behind her and the corner frame) AND ``speakerSections`` in
+    ``phone_render_verified_features`` AND the app-build gate (`speaker_sections_client_supported`).
+    When False, `strip_unsupported_background` drops the layout windows and keeps everything else.
+    """
+    return bool(
+        settings.speaker_sections_enabled
+        and speaker_background_windows_supported(require_client=require_client)
+        and "speakerSections" in set(settings.phone_render_verified_features)
+        and speaker_sections_client_supported(require_client=require_client)
+    )
+
+
+def speaker_sections_unavailable_reason(*, require_client: bool | None = None) -> str | None:
+    """Why `speaker_sections_supported` is False, or None when open.
+
+    The windows gate's reasons first (`disabled`, `token_not_verified`,
+    `client_protocol_below_min`, `windows_token_not_verified`), then ``sections_disabled`` (the
+    kill switch), ``sections_token_not_verified`` and ``client_protocol_below_min``. The build is
+    checked only inside a request (a worker has no app build), like
+    `speaker_full_opening_unavailable_reason`. Named for the job-debug trace
+    (`speaker_sections_phone_fallback`) and the editor's 422/426 answers.
+    """
+    base = speaker_background_windows_unavailable_reason(require_client=require_client)
+    if base is not None:
+        return base
+    if not settings.speaker_sections_enabled:
+        return "sections_disabled"
+    if "speakerSections" not in set(settings.phone_render_verified_features):
+        return "sections_token_not_verified"
+    if not speaker_sections_client_supported(require_client=require_client):
+        return "client_protocol_below_min"
+    return None
+
+
+def speaker_sections_planned_reason(
+    client_protocol: int | None, client_features: object = ()
+) -> str | None:
+    """Why a plan may NOT lay the speaker out per section for the app build ``client_protocol``, or
+    None when it may (the planner's twin of `speaker_sections_unavailable_reason`).
+
+    Same reading as `speaker_full_opening_planned_reason`: ``client_protocol`` is the build the
+    creator acted from (the drafting message, then ``creator_client_protocol`` on the Job), never
+    the request context. Codes: ``disabled`` (the kill switch is off), ``unavailable`` (the
+    background / windows lane or the ``speakerSections`` token is closed), ``app_too_old`` (no
+    stamp, a build below ``speaker_sections_min_client_protocol``, or one that does not advertise
+    ``speakerSections`` in ``client_features``).
+    """
+    if not settings.speaker_sections_enabled:
+        return "disabled"
+    if not (
+        speaker_background_windows_supported(require_client=False)
+        and "speakerSections" in set(settings.phone_render_verified_features)
+    ):
+        return "unavailable"
+    if client_protocol is None or client_protocol < settings.speaker_sections_min_client_protocol:
+        return "app_too_old"
+    from app.services.client_protocol import (  # noqa: PLC0415
+        SPEAKER_SECTIONS_FEATURE,
+        parse_client_features,
+    )
+
+    # ``client_features``: what that build advertised (``creator_client_features`` on the Job).
+    # A build that does not name the feature has no sections renderer, whatever its number.
+    if SPEAKER_SECTIONS_FEATURE not in parse_client_features(client_features):
+        return "app_too_old"
+    return None
+
+
+def speaker_sections_planned_for(client_protocol: int | None, client_features: object = ()) -> bool:
+    """May a plan for the app build ``client_protocol`` lay the speaker out per section?"""
+    return speaker_sections_planned_reason(client_protocol, client_features) is None
+
+
 def background_focus_client_supported(*, require_client: bool | None = None) -> bool:
     """Does the requesting app build decode ``speaker_background.focus`` / ``windows[i].focus``?
 
@@ -1449,6 +1568,81 @@ def clip_tilt_supported(*, require_client: bool | None = None) -> bool:
         settings.media_tilt_enabled
         and "clipTilt" in set(settings.phone_render_verified_features)
         and clip_tilt_client_supported(require_client=require_client)
+    )
+
+
+def recipe_has_clip_dim(recipe: Any) -> bool:
+    """Does any clip of this recipe carry a ``dim``?"""
+    return any(
+        getattr(clip, "dim", None) is not None
+        for track in getattr(recipe, "tracks", None) or []
+        for clip in track.clips
+    )
+
+
+def clip_dim_client_supported(*, require_client: bool | None = None) -> bool:
+    """Does the requesting app build draw a clip's ``dim`` and keep it on Save?
+
+    At least ``clip_dim_min_client_protocol``; an older build cannot decode the ``clipDim``
+    token and fails the whole recipe. ``require_client`` follows `clip_tilt_client_supported`.
+    """
+    from app.services.client_protocol import (  # noqa: PLC0415
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return protocol is not None and protocol >= settings.clip_dim_min_client_protocol
+
+
+def recipe_has_edge_bleed(recipe: Any) -> bool:
+    """Is any placed card centred past the frame (KRI-1616)? An older build refuses it."""
+    from app.kria.portable_visual import is_bled  # noqa: PLC0415
+
+    return any(
+        is_bled(clip.visual_placement.x_fraction)
+        for track in getattr(recipe, "tracks", None) or []
+        for clip in track.clips
+        if getattr(clip, "visual_placement", None) is not None
+    )
+
+
+def edge_bleed_client_supported(*, require_client: bool | None = None) -> bool:
+    """Does the requesting build draw, and let her drag, a card centred past the frame?
+
+    The build's capability (`INTRO_EDGE_BLEED_PROTOCOL`), never the offer's kill switch, so
+    turning bleed looks off never locks her out of an edit she saved. ``require_client`` follows
+    `clip_dim_client_supported` (outside a request: True, so the 426 fires only for a request);
+    the Save passes True to read the request's or a worker's bound sending build.
+    """
+    from app.services.client_protocol import (  # noqa: PLC0415
+        INTRO_EDGE_BLEED_PROTOCOL,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return protocol is not None and protocol >= INTRO_EDGE_BLEED_PROTOCOL
+
+
+def clip_dim_supported(*, require_client: bool | None = None) -> bool:
+    """Single source of truth for "may a phone edit's clips be dimmed right now".
+
+    True iff the kill switch (``clip_dim_enabled``, default off) is on, ``clipDim`` is in
+    ``phone_render_verified_features`` and the app-build gate holds (`clip_dim_client_supported`).
+    """
+    return bool(
+        settings.clip_dim_enabled
+        and "clipDim" in set(settings.phone_render_verified_features)
+        and clip_dim_client_supported(require_client=require_client)
     )
 
 
@@ -2026,6 +2220,25 @@ def phone_voiceover_reaction_beats_supported(*, require_client: bool | None = No
         settings.phone_voiceover_reaction_beats_enabled
         and phone_subtitled_reaction_beats_supported()
         and phone_voiceover_editor_lanes_supported(require_client=require_client)
+    )
+
+
+def phone_voiceover_montage_sound_cues_supported(*, require_client: bool | None = None) -> bool:
+    """Single source of truth for "can a phone montage-family edit WITH a recorded voiceover
+    (`_run_phone_voiceover_montage_job`, archetype `voiceover`) play the creator's named sound
+    cues at words of the voice right now" (KRI-1598). Sound only: no picture is drawn.
+
+    Consulted by `creator_capabilities.resolve_creator_manifest` (whether
+    `reaction_beats:sound_only` is advertised) and by the montage worker (whether it grounds the
+    cues at all), so the Main Creator is never offered a cue the worker then skips.
+
+    True iff `phone_voiceover_montage_sound_cues_enabled` AND
+    `phone_voiceover_reaction_beats_supported(require_client=...)`: the cues are the Voiceover
+    beats' own grounding and KRI-281 sound-effect lane, on the montage clock.
+    """
+    return bool(
+        settings.phone_voiceover_montage_sound_cues_enabled
+        and phone_voiceover_reaction_beats_supported(require_client=require_client)
     )
 
 
@@ -2760,4 +2973,35 @@ def split_blank_supported(*, require_client: bool | None = None) -> bool:
         split_screen_supported(require_client=require_client)
         and "splitBlankPanel" in set(settings.phone_render_verified_features)
         and split_blank_client_supported(require_client=require_client)
+    )
+
+
+def montage_layouts_client_supported(*, require_client: bool | None = None) -> bool:
+    """Whether this build explicitly declares the creative montage layout renderer."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        MONTAGE_LAYOUTS_FEATURE,
+        MONTAGE_LAYOUTS_PROTOCOL,
+        current_client_features,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    if require_client is None:
+        require_client = in_http_request()
+    if not require_client:
+        return True
+    protocol = current_client_protocol()
+    return (
+        protocol is not None
+        and protocol >= MONTAGE_LAYOUTS_PROTOCOL
+        and MONTAGE_LAYOUTS_FEATURE in current_client_features()
+    )
+
+
+def montage_layouts_supported(*, require_client: bool | None = None) -> bool:
+    """Creative montage layouts require verified native rendering and their own build signal."""
+    return (
+        split_screen_supported(require_client=require_client)
+        and "montageLayouts" in set(settings.phone_render_verified_features)
+        and montage_layouts_client_supported(require_client=require_client)
     )

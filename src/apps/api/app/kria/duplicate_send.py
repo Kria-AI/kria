@@ -41,6 +41,7 @@ _STRUCTURED_KEYS = (
     "song_order",
     "song_range",
     "clip_order_ops",  # the order card's drag is a card answer, not text
+    "research_selection",  # CA-5: the facts kept on a research card
     "scope",
     "protected_region",  # KRI-901: a mark answers the mark card
 )
@@ -192,23 +193,23 @@ def duplicate_reply(duplicate: DuplicateSend) -> str:
     if duplicate.state == "awaiting_approval":
         return say(
             en=(
-                "That's the same message as the draft waiting for you. Review the pinned "
-                "approval before I start the render."
+                "You already sent that, and its draft is waiting for you. Have a look and "
+                "approve it, and I'll make the video."
             ),
             tr=(
-                "Bu, onayını bekleyen taslağın mesajıyla aynısı. Videoyu oluşturmaya "
-                "başlamadan önce sabitlenen onayı incele."
+                "Bunu zaten gönderdin, taslağı onayını bekliyor. Bir göz at ve onayla, videoyu "
+                "hazırlayayım."
             ),
         )
     if duplicate.state == "rendering":
         return say(
             en=(
-                "That's the same message as the render in progress, so I won't start it "
-                "twice. Your approved render is on its way."
+                "You already sent that, and I'm making that video now, so I won't start it "
+                "twice. It's on its way."
             ),
             tr=(
-                "Bu, devam eden videonun mesajıyla aynısı; o yüzden iki kez başlatmıyorum. "
-                "Onayladığın video hazırlanıyor."
+                "Bunu zaten gönderdin ve o videoyu şu an hazırlıyorum; o yüzden ikinci kez "
+                "başlatmıyorum. Videon yolda."
             ),
         )
     if duplicate.state == "finished":

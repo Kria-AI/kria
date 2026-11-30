@@ -35,6 +35,7 @@ other consumer of this module treats it as read-only derived state.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from pydantic import ValidationError
@@ -184,6 +185,37 @@ def variant_carries_speaker_full_opening(assembly_plan: dict, variant: dict) -> 
     )
 
 
+def variant_carries_speaker_sections(assembly_plan: dict, variant: dict) -> bool:
+    """Does this variant already hold ``layout_windows`` (KRI-1558)?
+
+    The same three places as `variant_carries_speaker_full_opening`. PURE. Decides whether a Save
+    or a poll from a build below the speaker-sections protocol must be refused: such a build would
+    drop the layouts silently (or cannot decode the recipe at all).
+    """
+    if not isinstance(assembly_plan, dict) or not isinstance(variant, dict):
+        return False
+
+    def uses(value: object) -> bool:
+        return isinstance(value, dict) and bool(value.get("layout_windows"))
+
+    if uses(variant.get("speaker_background")):
+        return True
+    persisted = variant.get(PHONE_SUBTITLED_EDITOR_LANES_FIELD)
+    if isinstance(persisted, dict):
+        lanes = persisted.get("lanes")
+        if isinstance(lanes, dict) and uses(lanes.get("background")):
+            return True
+    variant_id = variant.get("variant_id")
+    if not isinstance(variant_id, str) or not variant_id:
+        return False
+    recipe = _pinned_recipe(assembly_plan, variant_id)
+    return (
+        recipe is not None
+        and recipe.speaker_background is not None
+        and recipe.speaker_background.uses_layouts
+    )
+
+
 def variant_carries_background_focus(assembly_plan: dict, variant: dict) -> bool:
     """Does this variant already hold a background ``focus`` on the fill or any window
     (Qendresa item 18, F1)?
@@ -307,6 +339,7 @@ def lanes_from_editor_sections(
     inspect: Any = None,
     background_touched: bool = False,
     background: SubtitledBackground | None = None,
+    caption_clear: Mapping[str, bool] | None = None,
 ) -> PhoneSubtitledLanes:
     """Rebuild the lanes to compile from a committed editor Save.
 
@@ -337,6 +370,10 @@ def lanes_from_editor_sections(
     (KRI-1117): ``background`` is then the new value (``None`` clears it). Untouched, the
     previous background carries over verbatim, like every other lane.
 
+    ``caption_clear`` (KRI-1615): the server's ``caption_clear`` mark for this Save's intro cards
+    by card id (`intro_card_pool.caption_clear_decisions`); every other card keeps the mark its
+    previous lanes gave it.
+
     Raises ``ValueError`` (never silently drops content) when: a committed
     sound effect doesn't reference the catalog, its audio format/path is
     unplayable/invalid, or its trim window is empty; a committed overlay
@@ -347,7 +384,9 @@ def lanes_from_editor_sections(
     that isn't already a video card while the KRI-183 video-PiP gate is off.
     """
     return PhoneSubtitledLanes(
-        overlays=_overlays_from_sections(media_overlays, previous=previous, visuals=visuals),
+        overlays=_overlays_from_sections(
+            media_overlays, previous=previous, visuals=visuals, caption_clear=caption_clear
+        ),
         sound_effects=_sound_effects_from_sections(
             sound_effects, previous=previous, inspect=inspect or inspect_library_asset
         ),
@@ -477,7 +516,9 @@ def speaker_background_document(background: SubtitledBackground) -> dict[str, An
     KRI-1162: ``windows`` (``[{media_id, kind, source_start_s, start_s, end_s}]``) and
     ``speaker_frame`` (``{width_fraction, x_fraction, y_fraction}``) are added ONLY while
     present, so every existing document is byte-identical. Qendresa item 16:
-    ``full_screen_windows`` (``[{start_s, end_s}]``, cut-timeline seconds) likewise.
+    ``full_screen_windows`` (``[{start_s, end_s}]``, cut-timeline seconds) likewise. KRI-1558:
+    ``layout_windows`` (``[{start_s, end_s, layout, speaker_frame?}]``, cut-timeline seconds)
+    likewise.
     """
     document: dict[str, Any]
     if background.uses_color:
@@ -515,7 +556,25 @@ def speaker_background_document(background: SubtitledBackground) -> dict[str, An
             {"start_s": span.start_s, "end_s": span.end_s}
             for span in background.full_screen_windows
         ]
+    if background.layout_windows:
+        # KRI-1558: how the speaker is drawn in each span of the cut timeline.
+        document["layout_windows"] = [
+            layout_window_document(span) for span in background.layout_windows
+        ]
     return document
+
+
+def layout_window_document(span: Any) -> dict[str, Any]:
+    """One lane layout window as the editor document's ``{start_s, end_s, layout,
+    speaker_frame?}`` (KRI-1558); ``speaker_frame`` only on a ``small`` window."""
+    row: dict[str, Any] = {"start_s": span.start_s, "end_s": span.end_s, "layout": span.layout}
+    if span.speaker_frame is not None:
+        row["speaker_frame"] = {
+            "width_fraction": span.speaker_frame.width_fraction,
+            "x_fraction": span.speaker_frame.x_fraction,
+            "y_fraction": span.speaker_frame.y_fraction,
+        }
+    return row
 
 
 def lanes_from_recipe(
@@ -695,6 +754,7 @@ def lanes_from_recipe(
                     else None
                 ),
                 full_screen_windows=_full_screen_from_layer(layer),
+                layout_windows=_layouts_from_layer(layer),
             )
         elif (visual := visual_for(layer.asset_id)) is not None:
             background = SubtitledBackground(
@@ -714,6 +774,7 @@ def lanes_from_recipe(
                     else None
                 ),
                 full_screen_windows=_full_screen_from_layer(layer),
+                layout_windows=_layouts_from_layer(layer),
             )
 
     return PhoneSubtitledLanes(
@@ -790,6 +851,26 @@ def _full_screen_from_layer(layer: Any) -> tuple[Any, ...]:
     return tuple(
         SubtitledFullScreenWindow(start_s=span.start, end_s=span.end)
         for span in layer.full_screen_windows or ()
+    )
+
+
+def _layouts_from_layer(layer: Any) -> tuple[Any, ...]:
+    """The recipe's layout spans as lane spans (already in compiled cut time, KRI-1558)."""
+    from app.pipeline.phone_subtitled_lanes import (  # noqa: PLC0415
+        SubtitledLayoutWindow,
+        SubtitledSpeakerFrame,
+    )
+
+    return tuple(
+        SubtitledLayoutWindow(
+            start_s=span.start,
+            end_s=span.end,
+            layout=span.layout,
+            speaker_frame=(
+                SubtitledSpeakerFrame(**span.frame.model_dump()) if span.frame is not None else None
+            ),
+        )
+        for span in layer.layout_windows or ()
     )
 
 
@@ -906,6 +987,7 @@ def _overlays_from_sections(
     *,
     previous: PhoneSubtitledLanes | None,
     visuals: tuple[PhoneVisualBinding, ...],
+    caption_clear: Mapping[str, bool] | None = None,
 ) -> list[SubtitledOverlayCard]:
     if media_overlays is None:
         return list(previous.overlays) if previous is not None else []
@@ -992,12 +1074,14 @@ def _overlays_from_sections(
                 source_start_s=source_start_s,
                 **({"display_mode": "fullscreen"} if display_mode == "fullscreen" else {}),
                 # Qendresa item 15: the mark is the server's, never the client's -- it only
-                # survives on a pip card the previous lanes already marked.
+                # survives on a pip card the previous lanes already marked, or is decided for
+                # this Save's intro cards from server evidence (KRI-1615, `intro_card_pool`).
                 **(
                     {"caption_clear": True}
                     if display_mode == "pip"
-                    and previous_card is not None
-                    and previous_card.caption_clear
+                    and (caption_clear or {}).get(
+                        card_id, previous_card is not None and previous_card.caption_clear
+                    )
                     else {}
                 ),
             )

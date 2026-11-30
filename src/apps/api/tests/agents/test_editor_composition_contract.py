@@ -148,4 +148,4 @@ def test_partial_supported_reply_respects_turkish_and_preserves_the_limitation()
         )
     assert output.outcome == "proposed"
     assert len(output.ops) == 1
-    assert output.reply == "Desteklenen değişiklikleri hazırladım. Ses değiştirme desteklenmiyor."
+    assert output.reply == "Yapabildiğim değişiklikleri hazırladım. Ses değiştirme desteklenmiyor."

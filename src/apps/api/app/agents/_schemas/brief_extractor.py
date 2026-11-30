@@ -28,6 +28,7 @@ class BriefExtractionInput(BaseModel):
     # (`insert_clip_candidates`), so the prompt may record that ask. Closed (default): the prompt
     # is byte-identical to before inserts existed.
     insert_clips_open: bool = False
+    photo_placement_open: bool = Field(default=False, exclude_if=lambda v: not v)
     # KRI-1360: this message answers the creator's "Change my request" tap. False (default):
     # the prompt is byte-identical and the field is left out of input dumps.
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
@@ -44,7 +45,7 @@ class BriefExtractionOutput(BaseModel):
     delegates_all_choices: bool = False
     # KRI-816: typed "start fresh": the server withdraws every saved requirement.
     starts_fresh: bool = False
-    request_scope: Literal["edit", "rebuild", "clarify"] | None = None
+    request_scope: Literal["edit", "rebuild", "preview", "clarify"] | None = None
     clarification: str | None = Field(default=None, max_length=1_000)
     # The language the creator writes to Kria in, read from their own words (never the video's
     # text). None = could not tell or not offered now: the chat keeps its stored language.

@@ -15,6 +15,9 @@ struct ChoiceQuestion: Equatable, Sendable {
         let label: String
         let detail: String?
         let recommended: Bool
+        /// KRI-1560: a title Kria wrote from the creator's own words; the card offers a pencil that puts
+        /// these words in the composer for her to change and send as her own.
+        var editable = false
         /// Version 2 (KRI-1582): what this option looks like over the creator's own clip, drawn on this iPhone.
         var preview: Preview? = nil
         var id: String { key }
@@ -32,12 +35,15 @@ struct ChoiceQuestion: Equatable, Sendable {
         let layers: [PortableTextLayer]
         /// Font asset id → the bundled font file the layers draw with.
         let fonts: [String: String]
+        var isLandscape = false
     }
 
     let version: Int
     let questionID: String
     let options: [Option]
     let allowFreeText: Bool
+    /// The server's collector kind (`choice_questions.CONFLICT_*`), such as `intro_look`; nil when it names none.
+    var kind: String? = nil
 
     /// Highest `choice_question.version` this build understands; newer payloads degrade to the text question.
     /// Version 2 adds an optional `preview` per option; a version 1 question parses exactly as before.
@@ -62,12 +68,13 @@ struct ChoiceQuestion: Equatable, Sendable {
             let detail = object["description"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
             return Option(key: key, label: label, detail: detail?.isEmpty == false ? detail : nil,
                           recommended: object["recommended"]?.boolValue ?? false,
+                          editable: object["editable"]?.boolValue ?? false,
                           preview: version >= 2 ? Preview.parse(object["preview"]) : nil)
         }
         // One option is not a choice: keep the plain text question.
         guard options.count >= 2 else { return nil }
         return ChoiceQuestion(version: version, questionID: questionID, options: options,
-                              allowFreeText: fields["allow_free_text"]?.boolValue ?? true)
+                              allowFreeText: fields["allow_free_text"]?.boolValue ?? true, kind: fields["kind"]?.stringValue)
     }
 
     func option(key: String) -> Option? { options.first { $0.key == key } }
@@ -103,7 +110,8 @@ extension ChoiceQuestion.Preview {
         }
         guard let time = seconds("time_s") else { return nil }
         return Self(mediaID: mediaID, isPhoto: fields["media_kind"]?.stringValue == "image",
-                    atSeconds: seconds("at_s") ?? 0, timeSeconds: time, layers: layers, fonts: fonts)
+                    atSeconds: seconds("at_s") ?? 0, timeSeconds: time, layers: layers, fonts: fonts,
+                    isLandscape: fields["output_orientation"]?.stringValue == "landscape")
     }
 }
 

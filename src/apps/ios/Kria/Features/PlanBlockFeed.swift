@@ -319,7 +319,7 @@ struct PlanBlockFeed: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(isStopping)
-                    .accessibilityLabel(isStopping ? String(localized: "Stopping the render") : String(localized: "Stop the render"))
+                    .accessibilityLabel(isStopping ? String(localized: "Stopping the video") : String(localized: "Stop making the video"))
                     .accessibilityIdentifier("plan-feed-stop")
                 }
             }

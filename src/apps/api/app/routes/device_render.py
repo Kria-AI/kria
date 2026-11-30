@@ -104,13 +104,17 @@ from app.services.phone_rollout import (
     card_style_client_supported,
     card_tilt_client_supported,
     clip_backdrop_media_client_supported,
+    clip_dim_client_supported,
     clip_tilt_client_supported,
     color_moments_client_supported,
+    edge_bleed_client_supported,
     freehand_drawing_client_supported,
     freeze_frame_client_supported,
     recipe_has_clip_backdrop_media,
+    recipe_has_clip_dim,
     recipe_has_clip_tilt,
     recipe_has_color_moments,
+    recipe_has_edge_bleed,
     recipe_has_freeze_frame,
     recipe_has_single_word_text,
     recipe_has_speech_duck,
@@ -563,9 +567,14 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
     newer than the one that declined is not necessarily new enough for the recipe.
     """
     from app.services.client_protocol import (  # noqa: PLC0415
+        MONTAGE_LAYOUTS_FEATURE,
+        MONTAGE_LAYOUTS_PROTOCOL,
+        SPEAKER_SECTIONS_FEATURE,
+        SPEAKER_SECTIONS_PROTOCOL,
         SPEECH_DUCK_PROTOCOL,
         SPLIT_BLANK_PANEL_PROTOCOL,
         SPLIT_COLLAPSE_PROTOCOL,
+        current_client_features,
     )
 
     protocol = _caller_protocol()
@@ -587,6 +596,27 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "split_blank_panel",
             "minimum_client_protocol": SPLIT_BLANK_PANEL_PROTOCOL,
+        }
+    if "montageLayouts" in recipe.required_capabilities and (
+        protocol < MONTAGE_LAYOUTS_PROTOCOL
+        or MONTAGE_LAYOUTS_FEATURE not in current_client_features()
+    ):
+        return {
+            "code": "client_update_required",
+            "feature": "montage_layouts",
+            "minimum_client_protocol": MONTAGE_LAYOUTS_PROTOCOL,
+        }
+    # KRI-1558: an older build would click at every layout change and could flash the uncut frame;
+    # a build that does not advertise the feature (another branch's build with the same number)
+    # has no sections renderer at all.
+    if "speakerSections" in recipe.required_capabilities and (
+        protocol < SPEAKER_SECTIONS_PROTOCOL
+        or SPEAKER_SECTIONS_FEATURE not in current_client_features()
+    ):
+        return {
+            "code": "client_update_required",
+            "feature": "speaker_sections",
+            "minimum_client_protocol": SPEAKER_SECTIONS_PROTOCOL,
         }
     from app.agents._schemas.text_animation_phases import DESIGNED_TEXT_EDGES
 
@@ -758,6 +788,24 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "card_tilt",
             "minimum_client_protocol": settings.media_card_tilt_min_client_protocol,
+        }
+    if not edge_bleed_client_supported() and recipe_has_edge_bleed(recipe):
+        # KRI-1616: a card she dragged past the frame on a newer build. An older build's engine
+        # refuses a placement centred outside [0, 1] and would fail the whole recipe.
+        from app.services.client_protocol import INTRO_EDGE_BLEED_PROTOCOL  # noqa: PLC0415
+
+        return {
+            "code": "client_update_required",
+            "feature": "edge_bleed",
+            "minimum_client_protocol": INTRO_EDGE_BLEED_PROTOCOL,
+        }
+    if not clip_dim_client_supported() and recipe_has_clip_dim(recipe):
+        # An older build cannot decode the `clipDim` token, so the whole recipe would fail
+        # instead of rendering the clip undimmed.
+        return {
+            "code": "client_update_required",
+            "feature": "clip_dim",
+            "minimum_client_protocol": settings.clip_dim_min_client_protocol,
         }
     if not clip_tilt_client_supported() and recipe_has_clip_tilt(recipe):
         # KRI-1134: an older build cannot decode the `clipTilt` capability token, so the whole

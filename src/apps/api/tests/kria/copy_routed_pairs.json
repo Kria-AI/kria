@@ -2,6 +2,91 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/services/kria_editor_ops_diff.py",
+   "Made you small in the bottom-left corner {where}",
+   "{where} sol alt köşede küçük gösteriliyorsun"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made you small in the bottom-right corner {where}",
+   "{where} sağ alt köşede küçük gösteriliyorsun"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made you small in the top-left corner {where}",
+   "{where} sol üst köşede küçük gösteriliyorsun"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made you small in the top-right corner {where}",
+   "{where} sağ üst köşede küçük gösteriliyorsun"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Made you small on screen {where}",
+   "{where} ekranda küçük gösteriliyorsun"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Put you full screen {where}",
+   "{where} tam ekrandasın"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Put you full size over the background {where}",
+   "{where} arka planın önünde tam boy gösteriliyorsun"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Showed the picture alone {where}",
+   "{where} sadece görsel gösteriliyor"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "for the whole video",
+   "videonun tamamında"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "from {start}s to {end}s",
+   "{start}. saniyeden {end}. saniyeye kadar"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "in part {number}",
+   "{number}. bölümde"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "in parts {numbers}",
+   "{numbers} numaralı bölümlerde"
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "I can't change where you are part by part on this edit yet.",
+   "Bu düzenlemede yerini bölüm bölüm henüz değiştiremiyorum."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "change where you are part by part",
+   "yerini bölüm bölüm değiştirmek"
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "change where you are in that part",
+   "o bölümde yerini değiştirmek"
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "take that picture away",
+   "o görseli kaldırmak"
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "move that picture",
+   "o görselin zamanını değiştirmek"
+  ],
+  [
    "app/agents/edit_copilot.py",
    "Added the filming hour to {count} clip.",
    "{count} klibe çekim saatini ekledim."
@@ -2372,6 +2457,11 @@
    "{v1} dediğinde ekranda başka bir klip var ({step_start_s:.1f}–{step_end_s:.1f} sn); söylediğin klip {shown_at} sn arasında oynuyor"
   ],
   [
+   "app/kria/narrated_render_checks.py",
+   "I couldn't find {v1} in the finished voiceover; the clip you named plays at {shown_at} s",
+   "Bitmiş seslendirmede {v1} sözünü bulamadım; söylediğin klip {shown_at} sn arasında oynuyor"
+  ],
+  [
    "app/kria/brief_checks.py",
    "Left out {missing} of your {total} clips",
    "{total} klibinden {missing} tanesi dışarıda kaldı"
@@ -2470,6 +2560,36 @@
    "app/services/sfx_capability.py",
    "Nothing in this video clearly called for a sound effect, so I added none",
    "Bu videoda ses efekti isteyen net bir an olmadı, o yüzden hiçbirini eklemedim"
+  ],
+  [
+   "app/services/opening_titles.py",
+   "Your first sentence already pulls people in: “{line}”. I'd keep it without a title, or you can pick one of these.",
+   "İlk cümlen zaten izleyiciyi içine çekiyor: “{line}”. Başlıksız bırakmanı öneririm, istersen bunlardan birini seç."
+  ],
+  [
+   "app/services/opening_titles.py",
+   "I found one opening in what you said. Use it, or type your own.",
+   "Söylediklerinde bir açılış buldum. Bunu kullan ya da kendin yaz."
+  ],
+  [
+   "app/services/opening_titles.py",
+   "Here are {count} openings from what you said. Pick one and I'll open the video with it.",
+   "Söylediklerinden {count} açılış çıkardım. Birini seç, videoyu onunla açayım."
+  ],
+  [
+   "app/kria/planner.py",
+   "Do you have an idea, or would you like me to write one?",
+   "Aklında bir fikir var mı, yoksa ben mi yazayım?"
+  ],
+  [
+   "app/kria/planner.py",
+   "Which opening title should I use? Pick one, type your own, or skip it.",
+   "Hangi açılış başlığını kullanayım? Birini seç, kendin yaz ya da atla."
+  ],
+  [
+   "app/kria/planner.py",
+   "Once you choose, I'll do the rest of what you asked.",
+   "Sen seçince isteğinin kalanını da yapacağım."
   ],
   [
    "app/services/sfx_capability.py",
@@ -2843,8 +2963,1068 @@
   ],
   [
    "app/kria/brief_checks.py",
+   "Photos and stickers can't pop up on your words in this edit yet, only sounds",
+   "Bu düzenlemede sözlerine göre fotoğraf ya da çıkartma henüz çıkamıyor, sadece ses"
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "Photos and stickers can't pop up on your words in this edit yet, so I left them out; sounds can still play on your words.",
+   "Bu düzenlemede sözlerine göre fotoğraf ya da çıkartma henüz çıkamıyor, o yüzden koymadım; sözlerine göre ses yine çalabilir."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I'll play it when I hear those words in your voiceover",
+   "Seslendirmende o sözleri duyduğumda çalarım"
+  ],
+  [
+   "app/kria/brief_checks.py",
    "I can't promise the clip order on this kind of video yet, so it may not match what you asked",
    "Bu tür bir videoda klip sırasını henüz garanti edemiyorum, o yüzden sıra istediğin gibi olmayabilir"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "where you didn't say, I put the clips in the order that tells the story best",
+   "söylemediğin yerlerde klipleri hikâyeyi en iyi anlatan sıraya ben koydum"
+  ],
+  [
+   "app/services/clip_order_ledger.py",
+   "Where you didn't set the order, I picked the one that tells the story best. Your clips play in this order:",
+   "Sırayı belirlemediğin yerlerde hikâyeyi en iyi anlatan sırayı ben seçtim. Kliplerin şu sırayla oynuyor:"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Clip {n} still plays too",
+   "{n}. klip de hâlâ oynuyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I can't tell which clip you mean: remove the clips you don't want from this chat and I'll make it from the rest",
+   "Hangi klibi kastettiğini anlayamadım: istemediğin klipleri bu sohbetten çıkar, kalanlardan yapayım"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Only clip {n} of your {total} is used",
+   "{total} klibinden sadece {n}. klip kullanılıyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Only the {count} clips you picked of your {total} are used",
+   "{total} klibinden sadece seçtiğin {count} klip kullanılıyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The clip you picked isn't in this edit",
+   "Seçtiğin klip bu düzenlemede yok"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "{count} other clips still play too",
+   "{count} klip daha hâlâ oynuyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Speech cleanup cuts every pause to about 0.3 s unless a take is noisy, and I'll tell you after if any stay longer",
+   "Konuşma temizliği her duraklamayı yaklaşık 0,3 sn'ye kadar kısaltır (gürültülü çekimler hariç), daha uzun kalan olursa sonra sana söylerim"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Choose Clean up speech when you approve: every pause is cut to about 0.3 s unless a take is noisy",
+   "Onaylarken “Konuşmayı temizle” seçeneğini seç, her duraklama yaklaşık 0,3 sn'ye kadar kısalır (gürültülü çekimler hariç)"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "If Clean up speech is offered when you approve, choose it: every pause is cut to about 0.3 s unless a take is noisy",
+   "Onaylarken “Konuşmayı temizle” çıkarsa onu seç, her duraklama yaklaşık 0,3 sn'ye kadar kısalır (gürültülü çekimler hariç)"
+  ],
+  [
+   "app/agents/editor_ops_v2/timeline.py",
+   "A dim is a strength from 0 to 1: 0.4 is 40% darker, 1 is black.",
+   "Karartma 0 ile 1 arasında bir güçtür: 0.4 yüzde 40 daha koyu, 1 siyahtır."
+  ],
+  [
+   "app/agents/editor_ops_v2/timeline.py",
+   "I can't dim clips on this edit.",
+   "Bu videoda klipleri karartamıyorum."
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Removed the dim from {who}",
+   "{who} karartması kaldırıldı"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Changed the dim of {who}",
+   "{who} karartması değişti"
+  ],
+  [
+   "app/services/kria_editor_ops_diff.py",
+   "Dimmed {who} {percent}%",
+   "{who} %{percent} karartıldı"
+  ],
+  [
+   "app/kria/clip_ties.py",
+   "More than one of your clips shows {shown}{more}. For each one, keep the clips to use ticked and untick the others.",
+   "Şunlar birden fazla klibinde görünüyor: {shown}{more}. Her biri için kullanılacak klipleri işaretli bırak, diğerlerinin işaretini kaldır."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "You chose to continue without the sourced facts.",
+   "Kaynaklı bilgiler olmadan devam etmeyi seçtin."
+  ],
+  [
+   "app/kria/research_selection.py",
+   "Continuing without the sourced facts.",
+   "Kaynaklı bilgiler olmadan devam ediyorum."
+  ],
+  [
+   "app/kria/research_selection.py",
+   "Kept {kept} of {total} sourced facts.",
+   "{total} kaynaklı bilginin {kept} tanesini tuttum."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "Full-screen photo overlays need at least 0.3 seconds. I left the edit unchanged.",
+   "Tam ekran fotoğraf katmanları en az 0,3 saniye olmalı. Düzenlemeyi değiştirmedim."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I don't see any photo overlays. Do you mean the photos on the main timeline?",
+   "Fotoğraf katmanı göremiyorum. Ana zaman çizelgesindeki fotoğrafları mı kastediyorsun?"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I don't see any photos on the main timeline. Do you mean photo overlays?",
+   "Ana zaman çizelgesinde fotoğraf göremiyorum. Fotoğraf katmanlarını mı kastediyorsun?"
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "Prepared the photo timing change.",
+   "Fotoğraf sürelerindeki değişikliği hazırladım."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "That photo duration is outside the supported range. I left the edit unchanged.",
+   "Bu fotoğraf süresi desteklenen aralığın dışında. Düzenlemeyi değiştirmedim."
+  ],
+  [
+   "app/kria/planner.py",
+   "The suggestions are too long for one reply. Nothing was changed. Which clips should I suggest text for first?",
+   "Öneriler tek bir yanıt için fazla uzun. Hiçbir şey değişmedi. Önce hangi klipler için yazı önereyim?"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I couldn't prepare text options this time. Your edit is unchanged. Try again.",
+   "Bu kez yazı seçenekleri hazırlayamadım. Düzenlemen değişmedi. Tekrar dene."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + handwritten",
+   "Kalın + el yazısı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + loop script",
+   "Kalın + kıvrımlı yazı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Bold + marker",
+   "Kalın + kalem"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Just the title",
+   "Sadece başlık"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Serif + italic",
+   "Serif + italik"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Serif + script",
+   "Serif + zarif yazı"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Soft serif",
+   "Yumuşak serif"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Which look should it have?",
+   "Hangi görünümde olsun?"
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your video opens with your title.",
+   "Videon başlığınla açılıyor."
+  ],
+  [
+   "app/kria/intro_look_ask.py",
+   "Your intro look didn't fit this take, so I kept a plain title.",
+   "Seçtiğin giriş görünümü bu çekime sığmadı, bu yüzden başlığı sade bıraktım."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "That photo length is outside what I can do. I left the edit unchanged.",
+   "Bu fotoğraf süresi yapabildiğim aralığın dışında. Düzenlemeyi değiştirmedim."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "your clips changed after Kria read them; refresh and try again",
+   "Kria okuduktan sonra kliplerin değişti; yenile ve tekrar dene."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I prepared the changes I could make. ",
+   "Yapabildiğim değişiklikleri hazırladım. "
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I can't make this edit exactly as proposed. I need to prepare a version I can make first.",
+   "Bu düzenlemeyi önerildiği gibi yapamıyorum. Önce yapabileceğim sürümü hazırlamam gerekiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "Making this video would change part of what you asked for.",
+   "Bu videoyu yapmak, istediklerinin bir kısmını değiştirirdi."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I haven't worked out how to make this edit yet.",
+   "Bu düzenlemeyi nasıl yapabileceğimi henüz çözemedim."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I can't make this video right now.",
+   "Bu videoyu şu anda yapamıyorum."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "This edit can't be made as proposed with these clips.",
+   "Bu düzenleme, önerildiği hâliyle bu kliplerle yapılamıyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I need to be clear on what you want changed before I ask you to approve.",
+   "Onayını istemeden önce neyi değiştirmek istediğini netleştirmem gerekiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "The idea you picked, or its clips, changed. Have another look at the idea.",
+   "Seçtiğin fikir ya da klipleri değişti. Fikre yeniden bir göz at."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "The clips, wording and sound match the story you reviewed.",
+   "Klipler, metin ve ses, gözden geçirdiğin hikâyeyle eşleşiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I need to confirm the idea you picked hasn't changed before you approve.",
+   "Onayından önce seçtiğin fikrin değişmediğini doğrulamam gerekiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "This edit has to keep the original camera sound.",
+   "Bu düzenlemede kameranın özgün sesi korunmak zorunda."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "On your iPhone, the text is kept off what you named, and I check it.",
+   "iPhone'unda yazı belirttiğin yerlerden uzak tutulur ve bunu kontrol ederim."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I need your saved request and your clips before I can offer this video.",
+   "Bu videoyu önerebilmem için kayıtlı isteğine ve kliplerine ihtiyacım var."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "Something this saved edit depends on has changed. Ask me to prepare it again.",
+   "Bu kayıtlı düzenlemenin dayandığı bir şey değişti. Yeniden hazırlamamı iste."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "{len_bad} of {len_facts_per_clip_text} labels still show more than the hour. Making the video again can't reformat them; ask me again to change them in the editor.",
+   "{len_facts_per_clip_text} etiketin {len_bad} tanesi hâlâ saatten fazlasını gösteriyor. Videoyu yeniden oluşturmak bunları düzeltmez; editörde değiştirmem için tekrar iste."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Your iPhone can't place pictures and videos around your talk yet",
+   "iPhone'un konuşmanın çevresine henüz resim ve video koyamıyor"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The small card of {name} couldn't be drawn on this video",
+   "{name} küçük kartı bu videoya çizilemedi"
+  ],
+  [
+   "app/kria/duplicate_send.py",
+   "You already sent that, and its draft is waiting for you. Have a look and approve it, and I'll make the video.",
+   "Bunu zaten gönderdin, taslağı onayını bekliyor. Bir göz at ve onayla, videoyu hazırlayayım."
+  ],
+  [
+   "app/kria/duplicate_send.py",
+   "You already sent that, and I'm making that video now, so I won't start it twice. It's on its way.",
+   "Bunu zaten gönderdin ve o videoyu şu an hazırlıyorum; o yüzden ikinci kez başlatmıyorum. Videon yolda."
+  ],
+  [
+   "app/kria/editor_sequence_timing.py",
+   "Which video length should I use?",
+   "Hangi video uzunluğunu kullanayım?"
+  ],
+  [
+   "app/kria/editor_sequence_timing.py",
+   "I can't edit that sequence in this version.",
+   "Bu sürümde bu diziyi düzenleyemiyorum."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "One thing didn't match your request: {issues_0}. I prepared a fix in your draft. Approve it and I'll remake the video, or undo it.",
+   "Bir şey isteğinle uyuşmadı: {issues_0}. Taslağında bir düzeltme hazırladım. Onaylarsan videoyu yeniden yaparım; istemezsen geri al."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "A few things didn't match your request: {joined}. I prepared fixes in your draft. Approve them and I'll remake the video, or undo them.",
+   "Birkaç şey isteğinle uyuşmadı: {joined}. Taslağında düzeltmeler hazırladım. Onaylarsan videoyu yeniden yaparım; istemezsen geri al."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "I checked the finished video against your request. A few things didn't match, and fixes are ready for you to approve.",
+   "Bitmiş videoyu isteğinle karşılaştırdım. Birkaç şey uyuşmadı; onaylaman için düzeltmeler hazır."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "I checked the finished video against your request. One thing didn't match, and a fix is ready for you to approve.",
+   "Bitmiş videoyu isteğinle karşılaştırdım. Bir şey uyuşmadı; onaylaman için bir düzeltme hazır."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "The fix made the video worse, so I undid it in your draft. The video still shows the fixed version. Ask me to remake your previous version if you want it.",
+   "Düzeltme videoyu kötüleştirdi, bu yüzden taslağında geri aldım. Video hâlâ düzeltilmiş hâliyle duruyor. İstersen önceki sürümü yeniden yapmamı söyle."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "A fix is ready for you to approve.",
+   "Onaylaman için bir düzeltme hazır."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your current video is ready to watch.",
+   "Şu anki videon izlemen için hazır."
+  ],
+  [
+   "app/kria/planner.py",
+   "I made a draft from your strongest clips.",
+   "En güçlü kliplerinden bir taslak hazırladım."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't match that request to your clips just now. Try again in a moment.",
+   "Bu isteği şu an kliplerinle eşleştiremedim. Birazdan tekrar dene."
+  ],
+  [
+   "app/kria/planner.py",
+   " If you'd like me to start over from your whole request, reply \"redo\" and I'll make a new video.",
+   " Tüm isteğinden yeni bir sürüm istersen \"yeniden yap\" yaz, videoyu tekrar oluşturayım."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your instructions are too long for me to match to your clips. Send a new request with just the key points for each clip.",
+   "Talimatların, kliplerle eşleştirebilmem için çok uzun. Her klip için yalnızca önemli noktaları içeren yeni bir istek gönder."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't make out every change you asked for.",
+   "İstediğin değişikliklerin hepsini anlayamadım."
+  ],
+  [
+   "app/kria/planner.py",
+   "Different parts of your request led to plans that don't fit together.",
+   "İsteğinin farklı bölümleri birbiriyle uyuşmayan planlar çıkardı."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your whole request is over the 12,000-character limit.",
+   "İsteğinin tamamı 12.000 karakter sınırını aşıyor."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your whole request is longer than I can read in one go.",
+   "İsteğinin tamamı, tek seferde okuyabileceğimden uzun."
+  ],
+  [
+   "app/kria/planner.py",
+   "I can't make that whole correction on your saved draft. Nothing was changed. Ask for one text or style change, or ask me for a new version from your saved request.",
+   "Bu düzeltmenin tamamını kayıtlı taslağında yapamıyorum. Hiçbir şey değişmedi. Tek bir yazı ya da stil değişikliği iste ya da kayıtlı isteğinden yeni bir sürüm iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "I don't know yet whether your last video finished. Refresh the project to check before you start another one. Your saved draft hasn't changed.",
+   "Son videonun bitip bitmediğini henüz bilmiyorum. Başka bir video başlatmadan önce projeyi yenileyip kontrol et. Kayıtlı taslağın değişmedi."
+  ],
+  [
+   "app/kria/planner.py",
+   "There's no draft I can edit for the video that failed. Your saved request hasn't changed and I didn't start a new video. Ask me for a new version from your saved request.",
+   "Başarısız olan video için düzenleyebileceğim bir taslak yok. Kayıtlı isteğin değişmedi ve yeni bir video başlatmadım. Kayıtlı isteğinden yeni bir sürüm iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your video is still being made. Give it a moment, then ask again.",
+   "Videon hâlâ hazırlanıyor. Biraz bekle, sonra tekrar iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your clips changed while I was planning. Your draft hasn't changed. Ask again and I'll use the clips you have now.",
+   "Ben planlarken kliplerin değişti. Taslağın değişmedi. Tekrar iste, şimdiki kliplerini kullanayım."
+  ],
+  [
+   "app/kria/planner.py",
+   "I need to be clear on what you want changed before I offer this video. Your saved edit hasn't changed.",
+   "Bu videoyu önermeden önce neyi değiştirmek istediğini netleştirmem gerekiyor. Kayıtlı düzenlemen değişmedi."
+  ],
+  [
+   "app/kria/planner.py",
+   "Add at least one clip and I'll plan the edit around it.",
+   "En az bir klip ekle, düzenlemeyi ona göre planlayayım."
+  ],
+  [
+   "app/kria/planner.py",
+   "What would you like me to change?",
+   "Neyi değiştirmemi istersin?"
+  ],
+  [
+   "app/kria/runtime.py",
+   "Your draft is ready. Have a look and approve it, and I'll make the video.",
+   "Taslağın hazır. Bir göz at ve onayla, videoyu hazırlayayım."
+  ],
+  [
+   "app/kria/runtime.py",
+   "I'm making the video you approved. Your draft is saved.",
+   "Onayladığın videoyu hazırlıyorum. Taslağın kaydedildi."
+  ],
+  [
+   "app/kria/runtime.py",
+   "I can look through your clips, prepare edits you can undo and tell you what changed. I only make the video after you approve the draft.",
+   "Kliplerine bakabilir, geri alabileceğin düzenlemeler hazırlayabilir ve neyin değiştiğini söyleyebilirim. Videoyu yalnızca sen taslağı onayladıktan sonra yaparım."
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "This voiceover edit is made on your iPhone, which can't show a title yet. Should I make it without the title?",
+   "Bu seslendirmeli düzenleme iPhone'unda hazırlanıyor ve orada henüz başlık gösterilemiyor. Başlıksız yapayım mı?"
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "This edit is made on your iPhone, and it can't use some of the media you picked. Should I make it with just this project's clips?",
+   "Bu düzenleme iPhone'unda hazırlanıyor ve seçtiğin bazı medyayı kullanamıyor. Sadece bu projenin kliplerini kullanarak yapayım mı?"
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "I couldn't do that exactly on this edit. Tell me what matters most and I'll build around it.",
+   "Bunu bu düzenlemede aynen yapamadım. En çok neyin önemli olduğunu söyle, ona göre kurayım."
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "This edit can't show {name}, so I left it out: \"{detail}\".",
+   "Bu düzenlemede {name} gösterilemiyor, o yüzden çıkardım: \"{detail}\"."
+  ],
+  [
+   "app/pipeline/phone_plan_repair.py",
+   "Changed a text font to {font} so it shows on your iPhone",
+   "Bir yazının yazı tipini iPhone'unda görünsün diye {font} yaptım"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I prepared this edit. The editor will check it and apply it.",
+   "Bu düzenlemeyi hazırladım, editör kontrol edip uygulayacak."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "Full-screen overlays on an iPhone edit that's already made need a fresh edit. They can't be switched on in place.",
+   "Hazır bir iPhone düzenlemesinde görselleri tam ekran yapmak için yeni bir düzenleme gerekiyor. Mevcut düzenlemede açılamıyor."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I couldn't turn that request into a change to your draft. Try again.",
+   "Bu isteği taslağında bir değişikliğe dönüştüremedim. Tekrar dene."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "That's already in your draft.",
+   "Bu zaten taslağında var."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Your video is waiting its turn. I’ll let you know here when it starts.",
+   "Videon sırada. Başlayınca buraya yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "I’m making your video ({phase}). I’ll let you know here when it’s ready.",
+   "Videonu hazırlıyorum. Hazır olunca buraya yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "I’m making your video. I’ll let you know here when it’s ready.",
+   "Videonu hazırlıyorum. Hazır olunca buraya yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "I’m getting your video started from the plan you approved.",
+   "Onayladığın plana göre videonu hazırlamaya başlıyorum."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "I’m still working on your video. I’ll let you know here when it’s ready.",
+   "Videon üzerinde çalışmaya devam ediyorum. Hazır olunca buraya yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "That video is no longer in progress. I’ve refreshed your project so you can see where it stands.",
+   "O video artık hazırlanmıyor. Son durumu görebilmen için projeni yeniledim."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your request says \"{said}\" and this edit uses {count} clips.",
+   "İsteğinde \"{said}\" yazıyor ama bu düzenlemede {count} klip var."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your request says \"{said}\" and the photos you timed take {clean_seconds_held} seconds.",
+   "İsteğinde \"{said}\" yazıyor ve süre verdiğin fotoğraflar {clean_seconds_held} saniye tutuyor."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your request says \"{said}\" and your voice runs {voice_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ve sesin {voice_s} saniye sürüyor."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your request says \"{said}\", but the available song is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your request says \"{said}\", but the available voiceover with the selected footage is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your request says \"{said}\", but the available spoken take is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your request says \"{said}\", but the available footage is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That song can't make an edit of at most {asked_s} seconds without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That voiceover with the selected footage can't make an edit of at most {asked_s} seconds without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That spoken take can't make an edit of at most {asked_s} seconds without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That footage can't make an edit of at most {asked_s} seconds without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That song can't make a {asked_s}-second edit without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That voiceover with the selected footage can't make a {asked_s}-second edit without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That spoken take can't make a {asked_s}-second edit without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That footage can't make a {asked_s}-second edit without changing its timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "A video of at most {requested:g} seconds can't fit these clips at the lengths you approved. Choose fewer clips or change those lengths before I make the video.",
+   "En fazla {requested:g} saniyelik bir video, bu klipleri onayladığın uzunluklarda sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o uzunlukları değiştir."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "The {requested:g} seconds you asked for can't fit these clips at the lengths you approved. Choose fewer clips or change those lengths before I make the video.",
+   "İstediğin {requested:g} saniye, bu klipleri onayladığın uzunluklarda sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o uzunlukları değiştir."
+  ],
+  [
+   "app/services/clip_intent_planning.py",
+   "Send the full clip instructions again in a shorter message so I don't lose any of them.",
+   "Klip talimatlarının hepsini daha kısa bir mesajda yeniden yazar mısın? Hiçbirini kaçırmak istemiyorum."
+  ],
+  [
+   "app/services/clip_intent_planning.py",
+   "I couldn't follow the instructions for specific clips. Tell me again which clips to use, group, order, label or caption.",
+   "Belirli kliplerle ilgili talimatlarını anlayamadım. Hangi klipleri kullanacağımı, gruplayacağımı, sıralayacağımı, etiketleyeceğimi ya da yazı ekleyeceğimi yeniden yazar mısın?"
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Shorten this Visuals request to 2,000 characters and I'll apply it.",
+   "Bu görsel isteğini 2.000 karaktere kısaltırsan uygularım."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "I couldn’t save that Visuals removal. The edit is unchanged.",
+   "Görselleri kaldırma işlemini kaydedemedim. Kurgu aynı kaldı."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Which uploaded photos or videos in Visuals should I remove? Name them, or say all uploaded Visuals. Nothing was changed.",
+   "Yüklediğin görsellerden hangilerini kaldırayım? Hangileri olduğunu söyle ya da hepsini kaldırmamı iste. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "I couldn’t remove those Visuals. Nothing was changed. I can remove photos and videos you uploaded to Visuals. Tell me which ones.",
+   "Görselleri kaldırma isteğini uygulayamadım. Hiçbir şey değişmedi. Yüklediğin fotoğraf ve videoları kaldırabilirim; hangilerini kaldırmamı istediğini söyle."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Your Visuals change is saved, but the video couldn't start. Try again to update the exported video.",
+   "Görsel değişikliğin kaydedildi ama video hazırlanmaya başlayamadı. Dışa aktarılan videoyu güncellemek için yeniden dene."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "I couldn't make that change. Nothing was changed.",
+   "Bu değişikliği yapamadım. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Shorten this request to 2,000 characters and I'll apply it.",
+   "Bu isteği 2.000 karaktere kısaltırsan uygularım."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Your change is saved, but the video couldn't start. Try again to update the exported video.",
+   "Değişikliğin kaydedildi ama video hazırlanmaya başlayamadı. Dışa aktarılan videoyu güncellemek için yeniden dene."
+  ],
+  [
+   "app/services/creative_copy_gate.py",
+   "You asked to leave that text out. Let's update the plan before I make the video.",
+   "O yazının olmamasını istedin. Videoyu oluşturmadan önce planı güncelleyelim."
+  ],
+  [
+   "app/services/creator_sessions.py",
+   "That video didn't finish. Your confirmed plan is saved.",
+   "Bu video tamamlanamadı. Onayladığın plan kayıtlı."
+  ],
+  [
+   "app/services/named_moments.py",
+   "You asked for {moment_count} moments from the video, but I matched {len_moments}. Tell me which moments to keep, or fix the clip choices, and I'll prepare the edit.",
+   "Videodan {moment_count} an istedin ama ben {len_moments} tanesini eşleştirdim. Hangi anları tutacağımı söyle ya da klip seçimlerini düzelt, düzenlemeyi hazırlayayım."
+  ],
+  [
+   "app/services/speech_cleanup_decision.py",
+   "The speech check didn't finish. Approve again to make the video without it, or ask me to check again.",
+   "Konuşma kontrolü tamamlanamadı. Onsuz videoyu oluşturmak için tekrar onayla ya da kontrolü yeniden yapmamı iste."
+  ],
+  [
+   "app/services/speech_cleanup_decision.py",
+   "Choose how to handle the pauses and filler words before I make the video.",
+   "Videoyu oluşturmadan önce duraklamaların ve dolgu sözcüklerinin nasıl ele alınacağını seç."
+  ],
+  [
+   "app/tasks/generative_build.py",
+   "I couldn't place {words} on the words you say. Check the phrase or choose a different moment.",
+   "{words} yazısını kayıttaki sözlere yerleştiremedim. Sözü kontrol et ya da başka bir an seç."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "With these clips, the closest length I can make is {closest:g}s. Use that length, or choose different clips? Nothing was changed.",
+   "Bu kliplerle yapabileceğim en yakın süre {closest:g} saniye. Bu süreyi mi kullanayım, yoksa farklı klipler mi seçelim? Hiçbir şey değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "These words need at least {exc_minimum_duration_s:g}s to read. Should I make the video longer, or do you want to shorten the text? Nothing was changed.",
+   "Bu yazıları okumak en az {exc_minimum_duration_s:g} saniye sürüyor. Videoyu uzatayım mı, yoksa metni kısaltmak ister misin? Hiçbir şey değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your text ends at {exc_required_duration_s:g}s, past the {exc_requested_duration_s:g}s you asked for. Keep the video at least {exc_minimum_duration_s:g}s, or should I retime the text? Nothing was changed.",
+   "Yazıların {exc_required_duration_s:g}. saniyede bitiyor. Videoyu en az {exc_minimum_duration_s:g} saniye mi tutayım, yoksa yazıların zamanlamasını değiştirebilir miyim? Hiçbir şey değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "One question before I plan this: which moment should viewers remember?",
+   "Planlamadan önce bir sorum var: izleyenler hangi anı hatırlamalı?"
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I made a {pacing} {edit_format} draft from your clips.",
+   "Kliplerinden bir taslak hazırladım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Tell me what you'd like changed and I'll prepare the edit again.",
+   "Neyi değiştirmek istediğini söyle, düzenlemeyi yeniden hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I changed only the timing and kept your wording as it was. I left out the text changes you didn't ask for.",
+   "Yalnızca zamanlamayı değiştirdim, yazdıklarına dokunmadım. İstemediğin yazı değişikliklerini çıkardım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your request is too long for me to keep every detail. Nothing was changed. Send a shorter one with the key points.",
+   "İsteğin, her ayrıntısını koruyabilmem için çok uzun. Hiçbir şey değişmedi. Önemli noktaları içeren daha kısa bir istek gönder."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I looked at your project, but I need to see your clips before I can edit.",
+   "Projene baktım ama düzenlemeden önce kliplerini görmem gerekiyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I don't know yet whether your last video finished. I kept your corrected draft and didn't start another video. Refresh the project to check.",
+   "Son videonun bitip bitmediğini henüz bilmiyorum. Düzeltilmiş taslağını sakladım ve başka bir video başlatmadım. Kontrol etmek için projeyi yenile."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The project changed before I could start that video. I kept your draft. Ask me to prepare it again.",
+   "Videoyu başlatamadan önce proje değişti. Taslağını sakladım; tekrar hazırlamamı isteyebilirsin."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Record a voiceover first, then I can make this video.",
+   "Önce bir seslendirme kaydet, sonra bu videoyu yapabilirim."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your iPhone can't make that change yet, so I left the video as it was.",
+   "Bu değişiklik iPhone'unda henüz yapılamıyor, o yüzden videoyu olduğu gibi bıraktım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Making videos on your iPhone isn't available for this account right now, so I left the video as it was.",
+   "iPhone'da video yapma bu hesapta şu anda kullanılamıyor, o yüzden videoyu olduğu gibi bıraktım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I can't keep that part of your request in this kind of video.",
+   "Bu tür videoda isteğinin o kısmını koruyamıyorum."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Talking-to-camera videos made on your iPhone can use up to {max_clips} clips. Remove the extra clips and try again. No other video was made instead.",
+   "iPhone'unda yapılan kameraya konuşma videoları en fazla {max_clips} klip kullanabilir. Fazla klipleri kaldır ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (under {limit_minutes:g} minutes) and try again. No other video was made instead.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. {limit_minutes:g} dakikadan kısa bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This iPhone can't make every part of this project. Your existing video hasn't changed.",
+   "Bu iPhone bu projenin tamamını yapamıyor. Mevcut videon değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This project's clips are on your iPhone, and this account can't make videos from them right now.",
+   "Bu projenin klipleri iPhone'unda duruyor ve bu hesap şu anda onlardan video yapamıyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Approve this plan again so your iPhone can make the video.",
+   "iPhone'unun videoyu yapabilmesi için bu planı yeniden onayla."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your iPhone can't make this kind of video right now. Choose a format it can make (Montage, or Talking to camera / Narrated where available). No other video was made instead.",
+   "iPhone'un şu anda bu tür bir video yapamıyor. Yapabildiği bir format seç (Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Videos in this project are made on this iPhone, and it can't make a video with a voiceover yet. Ask for this edit without a voiceover. No other video was made instead.",
+   "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli video yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Talking-to-camera videos made on your iPhone need exactly one clip. Remove the extra clips (or add one) and try again. No other video was made instead.",
+   "iPhone'unda yapılan kameraya konuşma videoları tam olarak tek klip ister. Fazla klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your own song can only be used in videos made on your iPhone right now. Ask for this edit without your song. No other video was made instead.",
+   "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. Bu düzenlemeyi şarkın olmadan iste. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "That kind of edit isn't available for videos made on your iPhone yet.",
+   "Bu tür bir düzenleme iPhone'da henüz kullanılamıyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The speech check isn't available for this video yet. Tap Refresh project and I'll make it without cleanup.",
+   "Bu video için konuşma kontrolü henüz kullanılamıyor. \"Refresh project\" düğmesine dokun, videoyu temizleme olmadan hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your clips changed after you approved this draft. Your draft is saved. Ask me for a fresh plan before I make the video.",
+   "Bu taslağı onayladıktan sonra kliplerin değişti. Taslağın kayıtlı. Videoyu yapmadan önce benden yeni bir plan iste."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I can't put your Visuals into this montage yet, so I didn't start the video. Remove them from Visuals, then tap Refresh project and I'll make it from your videos.",
+   "Visuals bölümündeki görsellerini henüz bu montaja ekleyemiyorum, o yüzden videoyu başlatmadım. Onları Visuals bölümünden çıkar, sonra \"Refresh project\" düğmesine dokun; videoyu senin videolarından hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "A photo or video you added to Visuals is still being prepared. Give it a moment, then tap Refresh project and I'll start the video.",
+   "Visuals bölümüne eklediğin bir fotoğraf ya da video hâlâ hazırlanıyor. Biraz bekle, sonra \"Refresh project\" düğmesine dokun, videoyu başlatayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I couldn't confirm that your video started. Your approved draft is saved, and I won't start it a second time until I know.",
+   "Videonun başlayıp başlamadığını doğrulayamadım. Onayladığın taslak kayıtlı; durum netleşene kadar ikinci kez başlatmayacağım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I couldn't start your video. Your draft is still saved, so you can try again without explaining the edit again.",
+   "Videoyu başlatamadım. Taslağın hâlâ kayıtlı, düzenlemeyi baştan anlatmadan tekrar deneyebilirsin."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit uses something your iPhone can't make yet. Start a new edit with a different clip or format.",
+   "Bu düzenleme iPhone'unun henüz oluşturamadığı bir şey içeriyor. Farklı bir klip ya da formatla yeni bir düzenleme başlat."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit needs an iPhone feature that's switched off right now. Your edit and clips are saved. Try again later, or ask for a different style.",
+   "Bu düzenleme için gereken bir iPhone özelliği şu anda kapalı. Düzenlemen ve kliplerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil iste."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Something you approved changed before this video could be made, so it wasn't made. Ask Kria to prepare the edit again.",
+   "Onayladığın bir şey, video yapılmadan önce değişti; bu yüzden video yapılmadı. Kria'dan düzenlemeyi yeniden hazırlamasını iste."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit was prepared by a newer version of Kria than the one making the video. Ask Kria to prepare it again.",
+   "Bu düzenleme, videoyu yapan sürümden daha yeni bir Kria sürümüyle hazırlandı. Kria'dan yeniden hazırlamasını iste."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This project's videos are made on our servers, and that is switched off right now, so this version wasn't made. Start a new edit on your iPhone with these clips to make it there.",
+   "Bu projenin videoları sunucularımızda yapılıyor ve bu şu anda kapalı; bu yüzden bu sürüm yapılmadı. Bu kliplerle iPhone'unda yeni bir düzenleme başlatarak videoyu orada yap."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Your video couldn't be started. Give it another go.",
+   "Videon başlatılamadı. Bir kez daha dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit needs a part of Kria that's switched off for now. Try again later.",
+   "Bu düzenleme, Kria'nın şu an geçici olarak kapalı bir parçasına ihtiyaç duyuyor. Daha sonra tekrar dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This video was cancelled.",
+   "Bu video iptal edildi."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Your clips were too heavy to process in one go. Try fewer or shorter clips.",
+   "Kliplerin tek seferde işlenemeyecek kadar ağır. Daha az ya da daha kısa klip dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "One of your clips couldn't be used (it may be damaged or in a format I can't read). Try a different clip.",
+   "Kliplerinden biri kullanılamadı (bozuk ya da okuyamadığım bir formatta olabilir). Farklı bir klip dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Something is wrong with this template. Try a different one.",
+   "Bu şablonda bir sorun var. Farklı bir tane dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit needs an iPhone feature that's switched off right now. Your edit and clips are saved.",
+   "Bu düzenleme için gereken bir iPhone özelliği şu anda kapalı. Düzenlemen ve kliplerin kayıtlı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Something went wrong and this video didn't finish. Your plan and clips are still saved, so try again.",
+   "Bir şeyler ters gitti ve bu video tamamlanmadı. Planın ve kliplerin hâlâ kayıtlı; tekrar dene."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The {variant_id_replace} cut is ready. Watch the opening, the pacing and the text, then tell me what you'd like to change.",
+   "{v1} hazır. Açılışa, tempoya ve yazılara bak, sonra neyi değiştirmek istediğini söyle."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The video didn't upload completely, so I didn't add it to your project. Your approved edit is saved. Try the same edit again.",
+   "Video eksiksiz yüklenmediği için projene eklemedim. Onayladığın düzenleme kayıtlı. Aynı düzenlemeyi yeniden dene."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your iPhone couldn't finish the video. Your approved edit is still saved. Try the same edit again on your iPhone and approve it once more.",
+   "iPhone'un videoyu tamamlayamadı. Onayladığın düzenleme hâlâ kayıtlı. Aynı düzenlemeyi iPhone'unda tekrar dene ve bir kez daha onayla."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your iPhone stopped this export. Your approved edit is saved. Check the error on your iPhone before you try again.",
+   "iPhone'un bu dışa aktarımı durdurdu. Onayladığın düzenleme kayıtlı. Yeniden denemeden önce iPhone'undaki hatayı kontrol et."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "To try again, ask me for a new version and approve it.",
+   "Tekrar denemek için benden yeni bir sürüm iste ve onayla."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The video stopped before its plan was fully saved. Your approved plan and clips are safe. Ask me for a new version and approve it.",
+   "Video, planı tam kaydedilmeden durdu. Onayladığın plan ve kliplerin güvende. Benden yeni bir sürüm iste ve onayla."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "That video didn't finish. Your approved draft is still saved, so you can try again without rebuilding the edit.",
+   "Bu video tamamlanamadı. Onayladığın taslak hâlâ kayıtlı, düzenlemeyi baştan kurmadan tekrar deneyebilirsin."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "That plan timed out before you approved it, so I didn't make a video. Tell me what you want and I'll prepare it again.",
+   "Bu planın süresi sen onaylamadan doldu, o yüzden video yapmadım. Ne istediğini söyle, yeniden hazırlayayım."
+  ],
+  [
+   "app/agents/clip_intent_planner.py",
+   "I couldn't confirm {named}",
+   "Şunları doğrulayamadım: {named}"
+  ],
+  [
+   "app/agents/clip_intent_planner.py",
+   " Send me just those again and I'll add them.",
+   " Sadece bunları yeniden yazar mısın, ekleyeyim."
+  ],
+  [
+   "app/kria/drafts.py",
+   "I put your previous draft back. No video was made.",
+   "Önceki taslağı geri getirdim. Yeni bir video oluşturulmadı."
+  ],
+  [
+   "app/kria/runtime.py",
+   "You changed the clip order after I prepared this plan, so I cancelled it. No video was made. Tell me to go ahead and I'll prepare it again in your order.",
+   "Bu planı hazırladıktan sonra klip sırasını değiştirdin, o yüzden planı iptal ettim. Hiçbir video oluşturulmadı. Devam etmemi söylersen planı senin sıranla yeniden hazırlarım."
+  ],
+  [
+   "app/kria/runtime.py",
+   "You swapped in a new take, so I cancelled the plan I had prepared for the old one. No video was made. Tell me what you want and I'll plan it again with your new take.",
+   "Yeni çekimini ekledin, o yüzden eski çekim için hazırladığım planı iptal ettim. Hiçbir video oluşturulmadı. Ne istediğini söyle, yeni çekiminle yeniden planlayayım."
+  ],
+  [
+   "app/kria/runtime.py",
+   "That plan was for an earlier version of the video, so I cancelled it. I didn't make a video. Tell me what you want and I'll prepare it again.",
+   "Bu plan videonun eski bir sürümü içindi, o yüzden iptal ettim. Video yapmadım. Ne istediğini söyle, yeniden hazırlayayım."
+  ],
+  [
+   "app/kria/runtime.py",
+   "This plan timed out. Ask Kria to prepare it again.",
+   "Bu planın süresi doldu. Kria'dan yeniden hazırlamasını iste."
+  ],
+  [
+   "app/kria/runtime.py",
+   "I cancelled this plan because your draft, your clips or what I can make changed. Your saved edit hasn't changed. Ask me to prepare it again from your saved request.",
+   "Taslağın, kliplerin ya da yapabildiklerim değiştiği için bu planı iptal ettim. Kayıtlı düzenlemen değişmedi. Kayıtlı isteğinden yeniden hazırlamamı iste."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "I saved that and will apply it when this video is ready.",
+   "Bunu kaydettim, bu video hazır olunca uygulayacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Add some clips and I’ll plan a first version.",
+   "Birkaç klip ekle, ilk taslağı ben hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (up to {limit_minutes:g} minutes) and try again. No other video was made instead.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla {limit_minutes:g} dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "That clip is over {minutes:g} minutes, the longest a clip in your video can be",
+   "Bu klip {minutes:g} dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There are no selected photos to place.",
+   "Yerleştirilecek seçili fotoğraf yok."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There isn't enough video to show all the photos on top.",
+   "Tüm fotoğrafları üzerinde gösterecek kadar video yok."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Some selected photos are not ready.",
+   "Bazı seçili fotoğraflar hazır değil."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I can't fit the requested photo timing over the video.",
+   "İstediğin fotoğraf süresini videonun üzerine sığdıramıyorum."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I can't put the photos over the video in this edit.",
+   "Bu düzenlemede fotoğrafları videonun üzerine yerleştiremiyorum."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The photos will play on top of the videos, not as separate clips.",
+   "Fotoğraflar ayrı klip olarak değil, videoların üzerinde görünecek."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The photos will play as separate clips.",
+   "Fotoğraflar ayrı klipler olarak görünecek."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The edit doesn't place every selected photo in the requested layer.",
+   "Düzenleme seçilen her fotoğrafı istediğin katmana yerleştirmiyor."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I can't move these photos over the videos in this editor. Your edit is unchanged.",
+   "Bu editörde fotoğrafları videoların üzerine taşıyamıyorum. Düzenlemen değişmedi."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "There are no separate photo clips left to move onto the videos.",
+   "Videoların üzerine taşınacak ayrı fotoğraf klibi kalmadı."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I prepared the photos as overlays on the existing videos.",
+   "Fotoğrafları mevcut videoların üzerine katman olarak hazırladım."
   ]
  ],
  "retired": [
@@ -3267,6 +4447,816 @@
    "app/kria/brief_checks.py",
    "A Talking video can't do this, so it stays as filmed",
    "Konuşmalı videoda bunu yapamıyorum, çekimde olduğu gibi kalır"
+  ],
+  [
+   "app/kria/clip_ties.py",
+   "More than one of your clips shows {shown}{more}. For each one, keep the clip to use ticked and untick the others.",
+   "Şunlar birden fazla klibinde görünüyor: {shown}{more}. Her biri için kullanılacak klibi işaretli bırak, diğerlerinin işaretini kaldır."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "That photo duration is outside the supported range. I left the edit unchanged.",
+   "Bu fotoğraf süresi desteklenen aralığın dışında. Düzenlemeyi değiştirmedim."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "the source pool changed after Kria read it; refresh and try again",
+   "Kria okuduktan sonra kaynaklar değişti; yenile ve tekrar dene."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I prepared the supported changes. ",
+   "Desteklenen değişiklikleri hazırladım. "
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "This renderer would change the proposed edit. I need to prepare the supported version first.",
+   "Bu oluşturucu önerilen düzenlemeyi değiştirir. Önce desteklenen sürümü hazırlamam gerekiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "This renderer would change part of what you asked for in this edit.",
+   "Bu oluşturucu bu düzenlemede istediğin şeylerin bir kısmını değiştirir."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I haven't established which renderer can make this edit yet.",
+   "Bu düzenlemeyi hangi oluşturucunun yapabileceğini henüz belirleyemedim."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "Rendering is unavailable for this edit right now.",
+   "Bu düzenleme şu anda oluşturulamıyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "The proposed edit isn't supported by the current renderer or footage.",
+   "Önerilen düzenleme mevcut oluşturucu veya çekimlerle desteklenmiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I need to establish the requested changes before offering approval.",
+   "Onay sunmadan önce istenen değişiklikleri belirlemem gerekiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "The selected idea's execution or sources changed. Review the idea again.",
+   "Seçilen fikrin düzeni veya kaynakları değişti. Fikri yeniden gözden geçir."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "The reviewed story's source windows, wording and sound match its frozen execution.",
+   "Gözden geçirilen hikâyenin kaynak aralıkları, metni ve sesi sabitlenen düzenle eşleşiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I need the selected idea's unchanged execution evidence before approval.",
+   "Onaydan önce seçilen fikrin değişmemiş düzen kanıtına ihtiyacım var."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "Original camera audio is required by the render contract.",
+   "Oluşturma sözleşmesi kameranın özgün sesini zorunlu tutuyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "The phone render keeps the text off what you named and checks it.",
+   "Telefon oluşturması yazıyı belirttiğin yerlerden uzak tutup kontrol ediyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "I need a saved request and its source evidence before offering this render.",
+   "Bu oluşturmayı sunmadan önce kayıtlı istek ve kaynak kanıtları gerekiyor."
+  ],
+  [
+   "app/kria/approval_readiness.py",
+   "The saved edit's rendering evidence changed. Ask me to prepare it again.",
+   "Kayıtlı düzenlemenin oluşturma kanıtları değişti. Yeniden hazırlamamı iste."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "{len_bad} of {len_facts_per_clip_text} labels still show more than the hour. A re-render can't reformat them; ask me again to change them in the editor.",
+   "{len_facts_per_clip_text} etiketin {len_bad} tanesi hâlâ saatten fazlasını gösteriyor. Videoyu yeniden oluşturmak bunları düzeltmez; editörde değiştirmem için tekrar iste."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "This iPhone render can't place pictures and videos around your talk yet",
+   "Bu iPhone oluşturması konuşmanın çevresine resim ve video koyamıyor henüz"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The small card of {name} couldn't be drawn on this render",
+   "{name} küçük kartı bu videoya çizilemedi"
+  ],
+  [
+   "app/kria/duplicate_send.py",
+   "That's the same message as the draft waiting for you. Review the pinned approval before I start the render.",
+   "Bu, onayını bekleyen taslağın mesajıyla aynısı. Videoyu oluşturmaya başlamadan önce sabitlenen onayı incele."
+  ],
+  [
+   "app/kria/duplicate_send.py",
+   "That's the same message as the render in progress, so I won't start it twice. Your approved render is on its way.",
+   "Bu, devam eden videonun mesajıyla aynısı; o yüzden iki kez başlatmıyorum. Onayladığın video hazırlanıyor."
+  ],
+  [
+   "app/kria/editor_sequence_timing.py",
+   "Which supported video length should I use?",
+   "Hangi desteklenen video uzunluğunu kullanayım?"
+  ],
+  [
+   "app/kria/editor_sequence_timing.py",
+   "That sequence cannot be safely edited in this version.",
+   "Bu sürümde bu dizi güvenle düzenlenemiyor."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "One thing didn't match your request: {issues_0}. I prepared a fix in your draft. Approve it to render, or undo it.",
+   "Bir şey isteğinle uyuşmadı: {issues_0}. Taslağında bir düzeltme hazırladım. Oluşturmak için onayla ya da geri al."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "A few things didn't match your request: {joined}. I prepared fixes in your draft. Approve them to render, or undo them.",
+   "Birkaç şey isteğinle uyuşmadı: {joined}. Taslağında düzeltmeler hazırladım. Oluşturmak için onayla ya da geri al."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "I checked the finished video against your request. A few things didn't match, and fixes are waiting for your approval.",
+   "Bitmiş videoyu isteğinle karşılaştırdım. Birkaç şey uyuşmadı ve düzeltmeler onayını bekliyor."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "I checked the finished video against your request. One thing didn't match, and a fix is waiting for your approval.",
+   "Bitmiş videoyu isteğinle karşılaştırdım. Bir şey uyuşmadı ve bir düzeltme onayını bekliyor."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "The fix made the video worse, so I undid it in your draft. The video still shows the fixed version. Ask me to render your previous version if you want it.",
+   "Düzeltme videoyu kötüleştirdi, bu yüzden taslağında geri aldım. Video hâlâ düzeltilmiş hâliyle duruyor. İstersen önceki sürümü oluşturmamı söyle."
+  ],
+  [
+   "app/kria/intent_review_copy.py",
+   "Fix waiting for your approval.",
+   "Düzeltme onayını bekliyor."
+  ],
+  [
+   "app/kria/planner.py",
+   "The current cut is ready for your review.",
+   "Şu anki kesim incelemen için hazır."
+  ],
+  [
+   "app/kria/planner.py",
+   "I shaped a focused draft around the strongest available footage.",
+   "Elindeki en güçlü çekimlerle odaklı bir taslak hazırladım."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't reliably match that request to your clips. Please try again shortly.",
+   "Bu isteği kliplerinle güvenilir şekilde eşleştiremedim. Birazdan tekrar dene."
+  ],
+  [
+   "app/kria/planner.py",
+   " If you want a fresh version built from your whole request, reply \"redo\" and I'll render it again.",
+   " Tüm isteğinden yeni bir sürüm istersen \"yeniden yap\" yaz, videoyu tekrar oluşturayım."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your edit instructions are too long for me to match safely. Please start a new request with the key clip directions.",
+   "Düzenleme talimatların, kliplerle güvenle eşleştirmem için çok uzun. Lütfen önemli klip yönlendirmelerini içeren yeni bir istek başlat."
+  ],
+  [
+   "app/kria/planner.py",
+   "I couldn't reliably read every requested change.",
+   "İstediğin her değişikliği güvenilir şekilde okuyamadım."
+  ],
+  [
+   "app/kria/planner.py",
+   "The separate parts of your brief produced conflicting plans.",
+   "İsteğinin ayrı bölümleri birbiriyle çelişen planlar çıkardı."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your complete brief exceeds the clip planner's 12,000-character limit.",
+   "Tüm isteğin, klip planlayıcının 12.000 karakterlik sınırını aşıyor."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your complete request exceeds the context this planning step can safely read.",
+   "Tüm isteğin, bu planlama adımının güvenle okuyabileceği sınırı aşıyor."
+  ],
+  [
+   "app/kria/planner.py",
+   "I can't apply this whole correction with the saved draft's supported editor tools. Nothing was changed. Ask for a single text or style change, or ask for a new version using your saved request.",
+   "Bu düzeltmenin tamamını kayıtlı taslağın desteklediği düzenleme araçlarıyla uygulayamıyorum. Hiçbir şey değişmedi. Tek bir yazı veya stil değişikliği iste ya da kayıtlı isteğinden yeni bir sürüm iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "The previous render's outcome is still unknown. Refresh the project to check it before starting another render. Your saved draft is unchanged.",
+   "Önceki videonun sonucu hâlâ bilinmiyor. Başka bir video başlatmadan önce sonucu kontrol etmek için projeyi yenile. Kayıtlı taslağın değişmedi."
+  ],
+  [
+   "app/kria/planner.py",
+   "There isn't a current editable draft for this failed render. Your saved request is unchanged. No new render was started. Ask for a new version using your saved request.",
+   "Bu başarısız video için güncel, düzenlenebilir bir taslak yok. Kayıtlı isteğin değişmedi. Yeni bir video başlatılmadı. Kayıtlı isteğinden yeni bir sürüm iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your edit is still rendering — give it a moment, then ask again.",
+   "Düzenlemen hâlâ hazırlanıyor, biraz bekle ve sonra tekrar iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "Your clips changed while I was planning. Your draft is unchanged; please ask again using the current clips.",
+   "Ben planlarken kliplerin değişti. Taslağın değişmedi; lütfen güncel kliplerle tekrar iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "I need to clarify the requested changes before offering this render. Your saved edit is unchanged.",
+   "Bu oluşturmayı sunmadan önce istenen değişiklikleri netleştirmem gerekiyor. Kayıtlı düzenlemen değişmedi."
+  ],
+  [
+   "app/kria/planner.py",
+   "Add at least one clip and I can shape the edit around what is actually there.",
+   "En az bir klip ekle, düzenlemeyi gerçekten elindekilere göre şekillendireyim."
+  ],
+  [
+   "app/kria/planner.py",
+   "What would you like me to revise?",
+   "Neyi değiştirmemi istersin?"
+  ],
+  [
+   "app/kria/runtime.py",
+   "Your draft is ready. Review the pinned approval before I start the render.",
+   "Taslağın hazır. Videoyu oluşturmaya başlamadan önce sabitlenen onayı incele."
+  ],
+  [
+   "app/kria/runtime.py",
+   "Your approved render is in progress. Your draft is saved.",
+   "Onayladığın video hazırlanıyor. Taslağın kaydedildi."
+  ],
+  [
+   "app/kria/runtime.py",
+   "I can inspect your footage, prepare reversible draft edits, explain what changed, and render only after you approve the exact draft.",
+   "Çekimlerini inceleyebilir, geri alınabilir taslak düzenlemeler hazırlayabilir, neyin değiştiğini açıklayabilirim. Videoyu yalnızca taslağı onayladıktan sonra oluştururum."
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "This voiceover edit renders on your iPhone, which can't show a title yet. Should I make it without the title?",
+   "Bu seslendirmeli düzenleme iPhone'unda hazırlanıyor ve orada henüz başlık gösterilemiyor. Başlıksız yapayım mı?"
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "This edit renders on your iPhone, and it can't use some of the media you picked. Should I make it with just this project's clips?",
+   "Bu düzenleme iPhone'unda hazırlanıyor ve seçtiğin bazı medyayı kullanamıyor. Sadece bu projenin kliplerini kullanarak yapayım mı?"
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "I couldn't apply that exact direction to this edit. Could you say what matters most, and I'll build around it?",
+   "İstediğin yönü bu düzenlemeye aynen uygulayamadım. En çok neyin önemli olduğunu söyler misin, ona göre kurayım?"
+  ],
+  [
+   "app/kria/strategy_policy.py",
+   "This edit cannot render {name}, so I left it out: \"{detail}\".",
+   "Bu düzenlemede {name} gösterilemiyor, o yüzden çıkardım: \"{detail}\"."
+  ],
+  [
+   "app/pipeline/phone_plan_repair.py",
+   "Changed a text font to {font} so it renders on your iPhone",
+   "Bir yazının yazı tipini iPhone'unda görünsün diye {font} yaptım"
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I prepared this edit for the editor to validate and stage.",
+   "Bu düzenlemeyi hazırladım, editör kontrol edip uygulayacak."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "Full-screen overlays on an already-rendered iPhone edit need a fresh edit — they can't be switched on in place.",
+   "Hazır bir iPhone düzenlemesinde görselleri tam ekran yapmak için yeni bir düzenleme gerekiyor — mevcut düzenlemede açılamıyor."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "I couldn't build a valid draft change for that request. Try again.",
+   "Bu istek için geçerli bir taslak değişikliği oluşturamadım. Tekrar dene."
+  ],
+  [
+   "app/routes/_copilot.py",
+   "That change is already reflected in the draft.",
+   "Bu değişiklik taslakta zaten var."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Your render is queued. I’ll keep watching it and update this chat when it starts.",
+   "Videon sırada. Takipteyim, başlayınca bu sohbete yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Kria is rendering your video ({phase}). I’ll update this chat when it’s ready.",
+   "Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Kria is rendering your video. I’ll update this chat when it’s ready.",
+   "Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Kria is preparing the render from your confirmed direction.",
+   "Kria onayladığın yöne göre videoyu hazırlamaya başlıyor."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Kria is still working on the confirmed cut. I’ll update this chat when it’s ready.",
+   "Kria onayladığın kurgu üzerinde çalışmaya devam ediyor. Hazır olunca bu sohbete yazacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "That render has settled. I’ve refreshed the project status for you.",
+   "O video işlemi sona erdi. Projenin durumunu senin için güncelledim."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your brief says \"{said}\" and this edit uses {count} clips.",
+   "İsteğinde \"{said}\" yazıyor ama bu düzenlemede {count} klip var."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your brief says \"{said}\" and the photos you timed take {clean_seconds_held} seconds.",
+   "İsteğinde \"{said}\" yazıyor ve süre verdiğin fotoğraflar {clean_seconds_held} saniye tutuyor."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your brief says \"{said}\" and your voice runs {voice_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ve sesin {voice_s} saniye sürüyor."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your brief says \"{said}\", but the available song is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your brief says \"{said}\", but the available voiceover with the selected footage is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your brief says \"{said}\", but the available spoken take is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "Your brief says \"{said}\", but the available footage is {capacity_s} seconds.",
+   "İsteğinde \"{said}\" yazıyor ama mevcut {source_tr} {capacity_s} saniye."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That song cannot make an edit of at most {asked_s} seconds without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That voiceover with the selected footage cannot make an edit of at most {asked_s} seconds without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That spoken take cannot make an edit of at most {asked_s} seconds without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That footage cannot make an edit of at most {asked_s} seconds without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That song cannot make a {asked_s}-second edit without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That voiceover with the selected footage cannot make a {asked_s}-second edit without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That spoken take cannot make a {asked_s}-second edit without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "That footage cannot make a {asked_s}-second edit without changing the source timing.",
+   "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "A video of at most {requested:g} seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering.",
+   "En fazla {requested:g} saniyelik bir video, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir."
+  ],
+  [
+   "app/services/choice_questions.py",
+   "The requested {requested:g} seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering.",
+   "İstenen {requested:g} saniye, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir."
+  ],
+  [
+   "app/services/clip_intent_planning.py",
+   "Please restate the complete clip instructions in a shorter message so I can preserve all of them.",
+   "Klip talimatlarının hepsini daha kısa bir mesajda yeniden yazar mısın? Hiçbirini kaçırmak istemiyorum."
+  ],
+  [
+   "app/services/clip_intent_planning.py",
+   "I couldn't safely verify the clip-specific instructions. Please restate which clips to use, group, order, label, or caption.",
+   "Klip talimatlarını güvenle doğrulayamadım. Hangi klipleri kullanacağımı, gruplayacağımı, sıralayacağımı, etiketleyeceğimi ya da yazı ekleyeceğimi yeniden yazar mısın?"
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Please shorten this Visuals request to 2,000 characters so I can apply it safely.",
+   "Bu görsel isteğini güvenle uygulayabilmem için 2.000 karakterin altına kısaltır mısın?"
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "I couldn’t safely save that Visuals removal. The edit is unchanged.",
+   "Görselleri kaldırma işlemini güvenle kaydedemedim. Kurgu aynı kaldı."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Which uploaded image or video Visuals should I remove? Please identify them or say all uploaded Visuals. Nothing was changed.",
+   "Yüklediğin görsellerden hangilerini kaldırayım? Hangileri olduğunu söyle ya da hepsini kaldırmamı iste. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "I couldn’t apply that uploaded Visuals removal. Nothing was changed. I can remove supported uploaded image and video Visuals; please identify the ones you want removed.",
+   "Görselleri kaldırma isteğini uygulayamadım. Hiçbir şey değişmedi. Yüklediğin fotoğraf ve videoları kaldırabilirim; hangilerini kaldırmamı istediğini söyle."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Your Visuals change was saved, but rendering could not start. Retry the render to update the exported video.",
+   "Görsel değişikliğin kaydedildi ama video hazırlanmaya başlayamadı. Dışa aktarılan videoyu güncellemek için yeniden dene."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "I couldn't safely apply that change. Nothing was changed.",
+   "Bu değişikliği güvenle uygulayamadım. Hiçbir şey değişmedi."
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Please shorten this request to 2,000 characters so I can apply it safely.",
+   "Bu isteği güvenle uygulayabilmem için 2.000 karakterin altına kısaltır mısın?"
+  ],
+  [
+   "app/services/creation_editor_actions.py",
+   "Your change was saved, but rendering could not start. Retry the render to update the exported video.",
+   "Değişikliğin kaydedildi ama video hazırlanmaya başlayamadı. Dışa aktarılan videoyu güncellemek için yeniden dene."
+  ],
+  [
+   "app/services/creative_copy_gate.py",
+   "You asked to leave that text out. Let's update the plan before rendering.",
+   "O yazının olmamasını istedin. Videoyu oluşturmadan önce planı güncelleyelim."
+  ],
+  [
+   "app/services/creator_sessions.py",
+   "That render didn't finish. Your confirmed plan is saved.",
+   "Bu video tamamlanamadı. Onayladığın plan kayıtlı."
+  ],
+  [
+   "app/services/named_moments.py",
+   "You asked for {moment_count} moments from the video, but I matched {len_moments} to it. Please tell me which moments to keep or correct the clip choices before I prepare the edit.",
+   "Videodan {moment_count} an istedin, ancak {len_moments} tanesini videoyla eşleştirdim. Düzenlemeyi hazırlamadan önce hangi anları tutacağımı belirtir veya klip seçimlerini düzeltir misin?"
+  ],
+  [
+   "app/services/speech_cleanup_decision.py",
+   "The speech check didn't finish. Approve again to render without it, or ask me to check again.",
+   "Konuşma kontrolü tamamlanamadı. Onsuz videoyu oluşturmak için tekrar onayla ya da kontrolü yeniden yapmamı iste."
+  ],
+  [
+   "app/services/speech_cleanup_decision.py",
+   "Choose how to handle the pauses and filler words before I render.",
+   "Videoyu oluşturmadan önce duraklamaların ve dolgu sözcüklerinin nasıl ele alınacağını seç."
+  ],
+  [
+   "app/tasks/generative_build.py",
+   "I couldn't safely place {words} on the recorded words. Check the phrase or choose a different moment.",
+   "{words} yazısını kayıttaki sözlere yerleştiremedim. Sözü kontrol et ya da başka bir an seç."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "With these clips, the closest supported length is {closest:g}s. Use that length, or choose different clips? Nothing was changed.",
+   "Bu kliplerle desteklenen en yakın süre {closest:g} saniye. Bu süreyi mi kullanayım, yoksa farklı klipler mi seçelim? Hiçbir şey değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "These words need at least {exc_minimum_duration_s:g}s of reading time. May I use a longer video, or would you like to shorten the text? Nothing was changed.",
+   "Bu yazılar en az {exc_minimum_duration_s:g} saniye okuma süresi gerektiriyor. Daha uzun bir video kullanayım mı, yoksa metni kısaltmak ister misin? Hiçbir şey değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your text ends at {exc_required_duration_s:g}s, beyond the requested {exc_requested_duration_s:g}s. Keep the video at least {exc_minimum_duration_s:g}s, or allow me to adjust the text timing? Nothing was changed.",
+   "Yazıların {exc_required_duration_s:g}. saniyede bitiyor. Videoyu en az {exc_minimum_duration_s:g} saniye mi tutayım, yoksa yazıların zamanlamasını değiştirebilir miyim? Hiçbir şey değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I need one concrete creative choice before I can make a useful edit decision. Which moment should viewers remember?",
+   "Anlamlı bir düzenleme kararı verebilmem için net bir yaratıcı seçime ihtiyacım var. İzleyenler hangi anı hatırlamalı?"
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I prepared a {pacing} {edit_format} draft around the available footage.",
+   "Elindeki çekimlere göre bir taslak hazırladım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Please clarify the requested changes so I can prepare the edit again.",
+   "Düzenlemeyi yeniden hazırlayabilmem için istediğin değişiklikleri netleştir."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Prepared the timing-only draft with the original wording unchanged. I removed unrequested copy changes from the proposed edit.",
+   "Özgün kelimeleri değiştirmeden yalnızca zamanlama taslağını hazırladım. İstenmeyen metin değişikliklerini önerilen düzenlemeden çıkardım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your full edit request is too long to preserve safely. Nothing was changed; please start a new request with the key directions.",
+   "Tam düzenleme isteğin güvenle korumak için çok uzun. Hiçbir şey değişmedi; önemli yönergelerle yeni bir istek başlat."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I inspected the project, but I need footage evidence before editing.",
+   "Projeyi inceledim ama düzenlemeden önce çekimlerini görmem gerekiyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The previous render's outcome is still unknown. I kept your corrected draft and did not start another render. Refresh the project to check its status.",
+   "Önceki videonun sonucu hâlâ bilinmiyor. Düzeltilmiş taslağını sakladım ve başka bir video başlatmadım. Sonucu kontrol etmek için projeyi yenile."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The project changed before I could start that render. I kept your draft; ask me to prepare it again.",
+   "Videoyu başlatamadan önce proje değişti. Taslağını sakladım; tekrar hazırlamamı isteyebilirsin."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Record a voiceover first, then I can render this direction.",
+   "Önce bir seslendirme kaydet, sonra bu yönde videoyu oluşturabilirim."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "That change can't be rendered on your iPhone yet, so I left the video as it was.",
+   "Bu değişiklik iPhone'unda henüz yapılamıyor, o yüzden videoyu olduğu gibi bıraktım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "On-device rendering isn't available for this account right now, so I left the video as it was.",
+   "Cihaz üzerinde video oluşturma bu hesapta şu anda kullanılamıyor, o yüzden videoyu olduğu gibi bıraktım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This render path can't keep that requirement.",
+   "Bu video hazırlama yolu bu isteği koruyamıyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Talking-to-camera videos render on your iPhone with up to {max_clips} clips. Remove the extra clips and try again. No fallback edit was rendered.",
+   "Kameraya konuşma videoları iPhone'unda en fazla {max_clips} klipten oluşturulur. Fazla klipleri kaldır ve tekrar dene. Yedek bir düzenleme oluşturulmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for talking-to-camera on your iPhone. Use a shorter clip (under {limit_minutes:g} minutes) and try again. No fallback edit was rendered.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. {limit_minutes:g} dakikadan kısa bir klip kullan ve tekrar dene. Yedek bir düzenleme oluşturulmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This project cannot render entirely on this iPhone. Its existing video is unchanged.",
+   "Bu proje tamamen bu iPhone'da oluşturulamıyor. Mevcut videon değişmedi."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This project's footage lives on your iPhone and can't be rendered from this account right now.",
+   "Bu projenin çekimleri iPhone'unda duruyor ve şu anda bu hesaptan videoya dönüştürülemiyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This edit plan needs approving again before it can render on your iPhone.",
+   "Bu düzenleme planının iPhone'unda videoya dönüşebilmesi için yeniden onaylanması gerekiyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This kind of video can't render on your iPhone right now. Choose a format that renders on this iPhone (Montage, or Talking to camera / Narrated where available). No fallback edit was rendered.",
+   "Bu tür bir video şu anda iPhone'unda oluşturulamıyor. iPhone'da oluşturulabilen bir format seç (Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yedek bir düzenleme oluşturulmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "A voiceover can't render on your iPhone yet, and this project's videos render on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered.",
+   "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme oluşturulmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Talking-to-camera videos render on your iPhone with exactly one clip. Remove the extra clips (or add one) and try again. No fallback edit was rendered.",
+   "Kameraya konuşma videoları iPhone'unda tam olarak tek klipten oluşturulur. Fazla klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yedek bir düzenleme oluşturulmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your own song can only be used in videos made on your iPhone right now. Ask for this edit without your song. No fallback edit was rendered.",
+   "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. Bu düzenlemeyi şarkın olmadan iste. Yedek bir düzenleme oluşturulmadı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "That kind of edit isn't available for iPhone renders yet.",
+   "Bu tür bir düzenleme iPhone'da henüz kullanılamıyor."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The speech check isn't available for this video yet. Tap Refresh project and I'll render it without cleanup.",
+   "Bu video için konuşma kontrolü henüz kullanılamıyor. \"Refresh project\" düğmesine dokun, videoyu temizleme olmadan hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your source clips changed after this draft was approved. Your draft is saved; please make a fresh plan before rendering.",
+   "Bu taslak onaylandıktan sonra kaynak kliplerin değişti. Taslağın kayıtlı; videoyu oluşturmadan önce lütfen yeni bir plan hazırlat."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I can't put your Visuals into this montage yet, so I didn't start the render. Remove them from Visuals, then tap Refresh project and I'll make it from your videos.",
+   "Visuals bölümündeki görsellerini henüz bu montaja ekleyemiyorum, o yüzden videoyu başlatmadım. Onları Visuals bölümünden çıkar, sonra \"Refresh project\" düğmesine dokun; videoyu senin videolarından hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "A photo or video you added to Visuals is still being prepared. Give it a moment, then tap Refresh project and I'll start the render.",
+   "Visuals bölümüne eklediğin bir fotoğraf ya da video hâlâ hazırlanıyor. Biraz bekle, sonra \"Refresh project\" düğmesine dokun, videoyu başlatayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The render queue did not confirm whether it received this edit. Your approved draft is saved; I won't send it twice until it is reconciled.",
+   "Video sırası bu düzenlemeyi alıp almadığını doğrulamadı. Onayladığın taslak kayıtlı; durum netleşene kadar aynı işi ikinci kez göndermeyeceğim."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "I couldn't start the render. Your draft is still saved, so you can retry without repeating the edit.",
+   "Videoyu başlatamadım. Taslağın hâlâ kayıtlı, düzenlemeyi baştan anlatmadan tekrar deneyebilirsin."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit uses something your iPhone can't render yet. Start a new edit with a different clip or format.",
+   "Bu düzenleme iPhone'unun henüz oluşturamadığı bir şey içeriyor. Farklı bir klip ya da formatla yeni bir düzenleme başlat."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit needs an iPhone rendering feature that's switched off right now. Your edit and footage are saved. Try again later, or ask for a different style.",
+   "Bu düzenleme için gereken bir iPhone oluşturma özelliği şu anda kapalı. Düzenlemen ve çekimlerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil iste."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Something you approved changed before this edit could render, so I didn't make it. Ask Kria to prepare the edit again.",
+   "Onayladığın bir şey bu düzenleme oluşturulmadan önce değişti, bu yüzden videoyu yapmadım. Kria'dan düzenlemeyi yeniden hazırlamasını iste."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit was prepared by a newer version of Kria than the one rendering it. Ask Kria to prepare it again.",
+   "Bu düzenleme, onu oluşturan sürümden daha yeni bir Kria sürümüyle hazırlandı. Kria'dan yeniden hazırlamasını iste."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This project can only be rendered on our servers, and server rendering is switched off, so this version wasn't made. Start a new edit on your iPhone with these clips to make it there.",
+   "Bu proje yalnızca sunucularımızda oluşturulabiliyor ve sunucuda oluşturma şu anda kapalı, bu yüzden bu sürüm yapılmadı. Bu kliplerle iPhone'unda yeni bir düzenleme başlatarak videoyu orada yap."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "The render couldn't be handed to the queue. Give it another go.",
+   "Video sıraya iletilemedi. Bir kez daha dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit needs a renderer that's temporarily turned off. Try again later.",
+   "Bu düzenleme şu anda geçici olarak kapalı bir oluşturucuya ihtiyaç duyuyor. Daha sonra tekrar dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This render was cancelled.",
+   "Bu video iptal edildi."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Rendering ran out of memory — your clips are heavy. Try fewer or shorter clips.",
+   "Video hazırlanırken bellek yetmedi; kliplerin çok ağır. Daha az ya da daha kısa klip dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "One of your clips couldn't be used (it may be corrupted or unsupported). Try a different clip.",
+   "Kliplerinden biri kullanılamadı (bozuk ya da desteklenmiyor olabilir). Farklı bir klip dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This template has a configuration problem. Try a different one.",
+   "Bu şablonda bir yapılandırma sorunu var. Farklı bir tane dene."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "This edit needs an iPhone rendering feature that's switched off right now. Your edit and footage are saved.",
+   "Bu düzenleme için gereken bir iPhone oluşturma özelliği şu anda kapalı. Düzenlemen ve çekimlerin kayıtlı."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Something went wrong and this render didn't finish. Your direction and footage are still saved — try again.",
+   "Bir şeyler ters gitti ve bu video tamamlanmadı. Yönün ve çekimlerin hâlâ kayıtlı; tekrar dene."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The {variant_id_replace} cut is ready. The approved render finished; review the opening, pacing, and text, then tell me what you want changed.",
+   "{v1} hazır. Onayladığın video tamamlandı; açılışı, temposunu ve yazıları incele, sonra neyi değiştirmek istediğini söyle."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The exported video didn't arrive intact, so it wasn't published. Your approved edit is saved. Retry the same edit.",
+   "Dışa aktarılan video eksiksiz ulaşmadığı için yayınlanmadı. Onayladığın düzenleme kayıtlı. Aynı düzenlemeyi yeniden dene."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your iPhone couldn't finish the render. Your approved edit is still saved. Retry the same edit on your iPhone after reviewing its approval.",
+   "iPhone'un videoyu tamamlayamadı. Onayladığın düzenleme hâlâ kayıtlı: iPhone'unda aynı düzenlemeyi yeniden denemeden önce onayını gözden geçir."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "Your iPhone stopped this export. Your approved edit is saved. Check the device error before trying again.",
+   "iPhone'un bu dışa aktarımı durdurdu. Onayladığın düzenleme kayıtlı. Yeniden denemeden önce cihazdaki hatayı kontrol et."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "To try again, ask for a new version and review its approval.",
+   "Tekrar denemek için yeni bir sürüm isteyip onayını gözden geçir."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "The render stopped before a complete render plan was saved. Your approved direction and footage are safe. Ask for a new version and review its approval.",
+   "Video, eksiksiz oluşturma planı kaydedilmeden durdu. Onayladığın yön ve görüntüler güvende. Yeni bir sürüm isteyip onayını gözden geçir."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "That render didn't finish. Your approved draft is still saved, so you can retry without rebuilding the edit.",
+   "Bu video tamamlanamadı. Onayladığın taslak hâlâ kayıtlı, düzenlemeyi baştan kurmadan tekrar deneyebilirsin."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "That approval expired before it was decided, so nothing was rendered. Tell me what you want and I'll prepare it again.",
+   "Bu onay karara bağlanmadan süresi doldu, o yüzden hiçbir video oluşturulmadı. Ne istediğini söyle, yeniden hazırlayayım."
+  ],
+  [
+   "app/agents/clip_intent_planner.py",
+   "I couldn't safely verify {named}",
+   "Şunları güvenle doğrulayamadım: {named}"
+  ],
+  [
+   "app/agents/clip_intent_planner.py",
+   " Please restate just those so I can add them.",
+   " Sadece bunları yeniden yazar mısın, ekleyeyim."
+  ],
+  [
+   "app/kria/drafts.py",
+   "I restored the previous draft. Nothing was rendered.",
+   "Önceki taslağı geri getirdim. Yeni bir video oluşturulmadı."
+  ],
+  [
+   "app/kria/runtime.py",
+   "You changed the clip order after I prepared this plan, so I cancelled it. Nothing was rendered. Tell me to go ahead and I'll prepare it again in your order.",
+   "Bu planı hazırladıktan sonra klip sırasını değiştirdin, o yüzden planı iptal ettim. Hiçbir video oluşturulmadı. Devam etmemi söylersen planı senin sıranla yeniden hazırlarım."
+  ],
+  [
+   "app/kria/runtime.py",
+   "You swapped in a new take, so I cancelled the plan I had prepared for the old one. Nothing was rendered. Tell me what you want and I'll plan it again with your new take.",
+   "Yeni çekimini ekledin, o yüzden eski çekim için hazırladığım planı iptal ettim. Hiçbir video oluşturulmadı. Ne istediğini söyle, yeni çekiminle yeniden planlayayım."
+  ],
+  [
+   "app/kria/runtime.py",
+   "That approval was prepared for an earlier version of the video, so I cancelled it. Nothing was rendered; tell me what you want and I'll prepare it again.",
+   "Bu onay videonun eski bir sürümü için hazırlanmıştı, o yüzden iptal ettim. Hiçbir video oluşturulmadı; ne istediğini söyle, yeniden hazırlayayım."
+  ],
+  [
+   "app/kria/runtime.py",
+   "This approval expired. Ask Kria to prepare it again.",
+   "Bu onayın süresi doldu. Kria'dan yeniden hazırlamasını iste."
+  ],
+  [
+   "app/kria/runtime.py",
+   "I cancelled this approval because the draft, footage or available rendering features changed. Your saved edit is unchanged. Ask me to prepare it again from your saved request.",
+   "Taslak, çekimler veya kullanılabilir oluşturma özellikleri değiştiği için bu onayı iptal ettim. Kayıtlı düzenlemen değişmedi. Kayıtlı isteğinden yeniden hazırlamamı iste."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "I saved that direction and will apply it when this cut is ready.",
+   "Bu yönlendirmeyi kaydettim, bu kurgu hazır olunca uygulayacağım."
+  ],
+  [
+   "app/routes/creation_threads.py",
+   "Add some footage and I’ll design the first direction.",
+   "Birkaç video ekle, ilk taslağı ben hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (under {limit_minutes:g} minutes) and try again. No other video was made instead.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. {limit_minutes:g} dakikadan kısa bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "That clip is over 5 minutes, the longest a clip in your video can be",
+   "Bu klip 5 dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir"
   ]
  ]
 }

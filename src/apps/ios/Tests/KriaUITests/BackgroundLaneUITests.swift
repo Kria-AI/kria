@@ -23,20 +23,23 @@ final class BackgroundLaneUITests: XCTestCase {
         app.buttons["native-editor-timeline-\(windowKind)-\(id)"]
     }
 
-    private func seconds(_ app: XCUIApplication, _ edge: String) -> Double {
-        let element = app.staticTexts["native-editor-selected-\(windowKind)-\(edge)"]
-        XCTAssertTrue(element.waitForExistence(timeout: 5), "the inspector shows the window's \(edge)")
-        return Double(element.value as? String ?? "") ?? -1
+    /// The bar's span at full precision: the value the timeline bar carries under `-ui-testing-editor`
+    /// ("0:02.5 to 0:05.0, selected;start=2.500;end=5.000"), since the spoken timing rounds to a tenth of a second.
+    private func seconds(_ bar: XCUIElement, _ edge: String) -> Double {
+        let value = bar.value as? String ?? ""
+        return value.components(separatedBy: "\(edge)=").dropFirst().first
+            .flatMap { Double($0.prefix { "0123456789.-".contains($0) }) } ?? -1
     }
 
-    /// Opens the inspector of a window by tapping its block, reads its times, and closes it again.
+    /// Opens the panel of a window by tapping its block, closes it again, and reads the block's times.
     private func readTimes(_ app: XCUIApplication, _ id: String) -> (start: Double, end: Double) {
         let target = block(app, id)
         XCTAssertTrue(target.waitForExistence(timeout: 10), "the BACKGROUND lane has a block for \(id)")
         target.tap()
-        let times = (seconds(app, "start"), seconds(app, "end"))
-        app.buttons["native-editor-inspector-done"].tap()
-        return times
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-bar-panel"].firstMatch.waitForExistence(timeout: 5), "the bar opens its panel")
+        // The panel covers the timeline: close it (the bar stays selected), then read the bar.
+        app.buttons["native-editor-bar-done"].tap()
+        return (seconds(target, "start"), seconds(target, "end"))
     }
 
     private func openBackgroundTool(_ app: XCUIApplication) {
@@ -59,7 +62,7 @@ final class BackgroundLaneUITests: XCTestCase {
         let app = launch(reset: true)
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-lane-background"].firstMatch.waitForExistence(timeout: 10),
                       "a project with windows has the BACKGROUND lane")
-        XCTAssertTrue(app.buttons["native-editor-timeline-background-fill"].exists, "and the fill as a strip on it")
+        XCTAssertTrue(block(app, "fill-0").exists, "KRI-1656: the fill is a bar too, wherever no window covers the video")
         let seeded = readTimes(app, "bg-1")
         XCTAssertEqual(seeded.start, 2.5, accuracy: 0.001)
         XCTAssertEqual(seeded.end, 5.0, accuracy: 0.001)
@@ -85,28 +88,36 @@ final class BackgroundLaneUITests: XCTestCase {
         XCTAssertFalse(reopened.buttons["native-editor-save"].isEnabled, "nothing unsaved after reopening")
     }
 
-    func testTheSequenceTilesAddAndRemoveWindowsAndTheSpeakerControlSetsThePreset() {
+    func testTappingAPhotoAddsABarFromThePlayheadAndRemoveTakesItAway() {
         let app = launch(reset: true)
         openBackgroundTool(app)
-        XCTAssertTrue(app.descendants(matching: .any)["native-editor-background-sequence-bg-0"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["native-editor-background-sequence-bg-1"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-background-sequence-bg-0"].exists, "KRI-1656: no separate Sequence row any more")
         XCTAssertTrue(app.buttons["native-editor-background-speaker-full"].isSelected, "no corner frame yet")
 
-        let add = app.buttons["native-editor-background-sequence-add-fixture-bg-photo"]
-        XCTAssertTrue(add.exists, "the pool tiles of the Sequence add a window")
-        add.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["native-editor-background-sequence-bg-2"].waitForExistence(timeout: 5),
-                      "the new window joins the end of the sequence")
-
-        app.buttons["native-editor-background-sequence-remove-bg-0"].tap()
-        XCTAssertFalse(app.descendants(matching: .any)["native-editor-background-sequence-bg-0"].waitForExistence(timeout: 2), "the x removes its window")
-
+        // The playhead is at 0, inside the first bar: the new bar takes that bar's whole span (closer than a bar to its start).
+        let video = app.buttons["native-editor-background-visual-fixture-bg-video"]
+        XCTAssertTrue(video.waitForExistence(timeout: 5))
+        video.tap()
         let corner = app.buttons["native-editor-background-speaker-small_bottom_right"]
         corner.tap()
         XCTAssertTrue(corner.isSelected)
         XCTAssertFalse(app.buttons["native-editor-background-speaker-full"].isSelected)
-
         app.buttons["native-editor-background-done"].tap()
+
+        let added = block(app, "bg-2")
+        XCTAssertTrue(added.waitForExistence(timeout: 5), "the new bar is on the lane")
+        XCTAssertFalse(block(app, "bg-0").exists, "and it replaced the bar under the playhead")
+        let times = readTimes(app, "bg-2")
+        XCTAssertEqual(times.start, 0, accuracy: 0.001)
+        XCTAssertEqual(times.end, 2, accuracy: 0.001)
+
+        // Its panel offers Crop, Replace and Remove.
+        added.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-selected-background-crop"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-selected-background-replace"].exists)
+        app.buttons["native-editor-selected-background-remove"].tap()
+        XCTAssertFalse(block(app, "bg-2").waitForExistence(timeout: 2), "Remove takes the bar off the lane")
+
         saveAndWait(app)
         app.terminate()
 
@@ -114,9 +125,6 @@ final class BackgroundLaneUITests: XCTestCase {
         openBackgroundTool(reopened)
         XCTAssertTrue(reopened.buttons["native-editor-background-speaker-small_bottom_right"].waitForExistence(timeout: 5))
         XCTAssertTrue(reopened.buttons["native-editor-background-speaker-small_bottom_right"].isSelected, "the saved corner comes back")
-        XCTAssertTrue(reopened.descendants(matching: .any)["native-editor-background-sequence-bg-1"].exists)
-        XCTAssertTrue(reopened.descendants(matching: .any)["native-editor-background-sequence-bg-2"].exists || reopened.descendants(matching: .any)["native-editor-background-sequence-bg-0"].exists,
-                      "the added window is still there; ids are renumbered at load")
     }
 
     func testAProjectWithoutWindowsKeepsItsLanesAndHidesTheWindowControls() {
@@ -128,7 +136,8 @@ final class BackgroundLaneUITests: XCTestCase {
         XCTAssertFalse(closed.buttons["native-editor-background-speaker-full"].exists)
         closed.buttons["native-editor-background-visual-fixture-bg-photo"].tap()
         closed.buttons["native-editor-background-done"].tap()
-        XCTAssertFalse(closed.descendants(matching: .any)["native-editor-lane-background"].exists, "a fill alone has no lane")
+        XCTAssertTrue(closed.descendants(matching: .any)["native-editor-lane-background"].firstMatch.waitForExistence(timeout: 5),
+                      "KRI-1656: a fill alone is one bar, so the lane is there")
         closed.terminate()
 
         // The gate open and windows seeded: now the lane appears.

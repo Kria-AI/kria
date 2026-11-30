@@ -38,7 +38,10 @@ from app.agents.model_registry import JSON_COPILOT_MODEL, cross_provider_fallbac
 from app.agents.music_matcher import _sanitize_text
 from app.config import settings
 from app.kria.brief_route import fold_text, loose_text
+from app.kria.clip_dim import stored_row_dim
 from app.kria.clip_tilt import ClipTilt
+from app.kria.contracts import MAX_EDITOR_ADVICE_CHARS
+from app.kria.photo_placement import PhotoPlacement
 from app.kria.reply_language import prompt_language_line, say
 from app.pipeline.prompt_loader import load_prompt
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
@@ -159,7 +162,14 @@ log = structlog.get_logger()
 # v132 (KRI-1578): a phone Talking edit's song is the creator's own upload (YOUR SONG,
 # set_user_song); MUSIC shows library_closed=True while TALKING_LIBRARY_MUSIC_ENABLED is off, and
 # then a music ask is answered "send me the song you want", never swap_music.
-EDIT_COPILOT_PROMPT_VERSION = "2026-11-22-v132"
+# v133: CLIP DIM: patch_slots "dim" (a strength 0..1, null removes it) on one clip or every clip,
+# taught only where the snapshot's timeline_patch_capabilities opens `dim`
+# (prompts/edit_copilot_ops/clip_dim.txt); every other prompt is byte-identical.
+# v134 (KRI-1558): arrange_sections / set_section_layout / remove_background_window /
+# retime_background_window and the SECTIONS + LAYOUT WINDOWS lines (prompts/edit_copilot_ops/
+# speaker_sections.txt), printed only where the sections gate is open (a protocol 59 build with
+# speakerSections verified), so every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2026-11-29-v137"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -967,6 +977,8 @@ class EditCopilotInput(BaseModel):
     reply_language: str | None = Field(default=None, max_length=8, exclude_if=lambda v: v is None)
     # KRI-1387: set only on a repair call, so a first ask's prompt and input dump are unchanged.
     repair: CopilotRepair | None = Field(default=None, exclude_if=lambda v: v is None)
+    preview_only: bool = Field(default=False, exclude_if=lambda v: not v)
+    photo_placement: PhotoPlacement | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class EditCopilotOutput(BaseModel):
@@ -1070,8 +1082,15 @@ def _original_request_block(value: str | None) -> str:
     )
 
 
-def _clean_prompt_data(value: object, *, max_chars: int | None = 220) -> str:
-    clean = _sanitize_text(str(value or ""))
+def _clean_prompt_data(
+    value: object, *, max_chars: int | None = 220, preserve_advice: bool = False
+) -> str:
+    raw = str(value or "")
+    clean = (
+        _sanitize_text(raw, max_chars=MAX_EDITOR_ADVICE_CHARS)
+        if preserve_advice
+        else _sanitize_text(raw)
+    )
     # Preserve line boundaries for the role-marker pass below.  Collapsing a
     # newline first would make an embedded ``system:`` marker look like prose.
     clean = re.sub(r"[\x00-\x09\x0b-\x1f\x7f]+", " ", clean)
@@ -1426,10 +1445,24 @@ def _format_prior_turns(turns: list[dict]) -> str:
         return "(no prior turns)"
     visible_turns = turns[:12]
     latest_assistant_index = _latest_assistant_turn_index(visible_turns)
+    advice_index = next(
+        (
+            index
+            for index in range(len(visible_turns) - 1, -1, -1)
+            if isinstance(visible_turns[index], dict)
+            and visible_turns[index].get("role") == "assistant"
+            and visible_turns[index].get("editor_advice") is True
+        ),
+        None,
+    )
     lines: list[str] = []
     for index, turn in enumerate(visible_turns):
         role = _clean_prompt_data(turn.get("role", "unknown"), max_chars=30).upper()
-        content = _clean_prompt_data(turn.get("content", ""), max_chars=350)
+        content = _clean_prompt_data(
+            turn.get("content", ""),
+            max_chars=MAX_EDITOR_ADVICE_CHARS if index == advice_index else 350,
+            preserve_advice=index == advice_index,
+        )
         if content:
             lines.append(f"{role}: {content}")
         applied = turn.get("applied") or []
@@ -1496,6 +1529,12 @@ def _format_slot_tilt(raw: object) -> str:
     return f" tilt=(rotation_deg={_fmt_num(tilt.rotation_deg)}{zoom}{behind})"
 
 
+def _format_slot_dim(raw: object) -> str:
+    """` dim=0.4` for a dimmed clip row, else nothing."""
+    dim = stored_row_dim(raw)
+    return "" if dim is None else f" dim={_fmt_num(dim)}"
+
+
 def _format_snapshot(snapshot: dict) -> str:
     if not isinstance(snapshot, dict) or not snapshot:
         return "(empty snapshot)"
@@ -1525,6 +1564,14 @@ def _format_snapshot(snapshot: dict) -> str:
         f"allowed_op_families: {', '.join(str(x) for x in allowed) if allowed else empty_families}",
         f"has_narrated_captions: {has_captions}",
     ]
+    timed_overlays = snapshot.get("timed_overlay_repair")
+    if "timed_overlay" in allowed and isinstance(timed_overlays, dict):
+        counts = {key: timed_overlays.get(key) for key in ("convertible_images", "existing_cards")}
+        if all(type(count) is int and count >= 0 for count in counts.values()):
+            lines.append(
+                "timed_overlay_repair: "
+                + ", ".join(f"{key}={count}" for key, count in counts.items())
+            )
     timeline_fields = snapshot.get("timeline_patch_capabilities")
     if isinstance(timeline_fields, dict):
         lines.append("timeline_patch_capabilities: " + json.dumps(timeline_fields, sort_keys=True))
@@ -1838,6 +1885,7 @@ def _format_snapshot(snapshot: dict) -> str:
                 f"transition_after={transition!r} "
                 f"transition_duration_s={_fmt_num(_first_number(slot, ('transition_duration_s',)))}"
                 f"{_format_slot_tilt(slot.get('tilt'))}"
+                f"{_format_slot_dim(slot.get('dim'))}"
                 f"{facts_text}"
                 f"{_context_row_suffix(slot, component_context_enabled)}"
             )
@@ -2361,6 +2409,35 @@ def _format_snapshot(snapshot: dict) -> str:
                         )
                 else:
                     lines.append("(none)")
+            if background.get("sections_available") is True:
+                # KRI-1558: only while the sections gate is open.
+                lines.append("SECTIONS (the parts of the talk, n = section number):")
+                sections = background.get("sections") or []
+                for part in sections[:12]:
+                    if not isinstance(part, dict):
+                        continue
+                    lines.append(
+                        f"- n={part.get('n')} "
+                        f"{_fmt_round3(_first_number(part, ('start_s',)))}-"
+                        f"{_fmt_round3(_first_number(part, ('end_s',)))}s "
+                        f"words={_field(part.get('words'), max_chars=90)!r}"
+                    )
+                if not sections:
+                    lines.append("(none)")
+                lines.append("LAYOUT WINDOWS (where the speaker is drawn when):")
+                layouts = background.get("layout_windows") or []
+                for window in layouts[:40]:
+                    if not isinstance(window, dict):
+                        continue
+                    preset = window.get("preset")
+                    lines.append(
+                        f"- {_fmt_round3(_first_number(window, ('start_s',)))}-"
+                        f"{_fmt_round3(_first_number(window, ('end_s',)))}s "
+                        f"{_field(window.get('layout'), max_chars=12)}"
+                        + (f" {_field(preset, max_chars=24)}" if preset else "")
+                    )
+                if not layouts:
+                    lines.append("(none: one layout for the whole video, see speaker_frame)")
 
     if isinstance(snapshot.get("tilt_backdrop_pool"), list):
         lines.append(
@@ -3156,6 +3233,184 @@ _DURATION_ANSWER_RE = _BilingualPattern(
     r"\b(\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b",
     r"\b(\d+(?:[.,]\d+)?)\s*(?:saniye\w*|sn\b|sny\b|sekunde\w*|sek\b)",
 )
+_EXACT_PHOTO_DURATION_RE = _BilingualPattern(
+    r"^\s*(?:please\s+)?(?:make|set|keep|show|hold)\s+"
+    r"(?:(?:(?:all|each|every|the|my|of)\s+)*(?:(overlay)\s+)?(?:photos|images|pictures|stills)"
+    r"|(?:each|every)\s+(?:(overlay)\s+)?(?:photo|image|picture|still))\s+"
+    r"(?:(?:show|play|last|stay|be|on screen|only|just|for|to)\s+)*"
+    r"(\d+(?:[.,]\d+)?)\s*(?:seconds?|secs?|s)\s*(?:each|apiece|only)?[.!?]?\s*$",
+    r"^\s*(?:lutfen\s+)?"
+    r"(?:(?:(?:tum|butun|her)\s+)*(?:(overlay)\s+)?(?:foto|resim|resm|gorsel)\w*l[ae]r\w*"
+    r"|her\s+(?:(overlay)\s+)?(?:foto(?:graf(?:i)?|yu)?|resim|resmi|gorsel(?:i)?))\s+"
+    r"(?:(?:sadece|yalnizca)\s+)?"
+    r"(\d+(?:[.,]\d+)?)\s*(?:saniye|sn)\s*(?:yap|olsun|kalsin|goster)?[.!?]?\s*$",
+)
+
+
+def recognize_standalone_photo_hold(
+    text: str,
+) -> tuple[Literal["overlay", "timeline"], float] | None:
+    match = _EXACT_PHOTO_DURATION_RE.search(text)
+    if match is None:
+        return None
+    plural_overlay, singular_overlay, seconds = match.groups()
+    return (
+        "overlay" if plural_overlay or singular_overlay else "timeline",
+        float(seconds.replace(",", ".")),
+    )
+
+
+def _exact_native_photo_placement(input: EditCopilotInput) -> dict[str, Any] | None:
+    if input.preview_only or input.photo_placement != "overlay":
+        return None
+    snapshot = input.variant_snapshot
+    offer = snapshot.get("timed_overlay_repair") or {}
+    if (
+        not snapshot.get("guided_revision")
+        or not isinstance(offer, dict)
+        or "timed_overlay" not in snapshot.get("allowed_op_families", ())
+    ):
+        return {
+            "intent": "reject",
+            "ops": [],
+            "claimed_ops": [],
+            "confidence": 0.99,
+            "reply": say(
+                en=(
+                    "I can't move these photos over the videos in this editor. "
+                    "Your edit is unchanged."
+                ),
+                tr=(
+                    "Bu editörde fotoğrafları videoların üzerine taşıyamıyorum. "
+                    "Düzenlemen değişmedi."
+                ),
+            ),
+        }
+    if not offer.get("convertible_images"):
+        return {
+            "intent": "describe",
+            "ops": [],
+            "claimed_ops": [],
+            "confidence": 0.99,
+            "reply": say(
+                en="There are no separate photo clips left to move onto the videos.",
+                tr="Videoların üzerine taşınacak ayrı fotoğraf klibi kalmadı.",
+            ),
+        }
+    return {
+        "intent": "edit",
+        "ops": [{"op": "convert_sequential_photos_to_overlays"}],
+        "claimed_ops": ["convert_sequential_photos_to_overlays"],
+        "confidence": 0.99,
+        "reply": say(
+            en="I prepared the photos as overlays on the existing videos.",
+            tr="Fotoğrafları mevcut videoların üzerine katman olarak hazırladım.",
+        ),
+    }
+
+
+def _exact_native_photo_timing(input: EditCopilotInput) -> dict[str, Any] | None:
+    snapshot = input.variant_snapshot
+    if not (snapshot.get("guided_revision") or snapshot.get("render_destination") == "device"):
+        return None
+    request = recognize_standalone_photo_hold(input.utterance)
+    if request is None:
+        return None
+    scope, seconds = request
+    if below_editor_minimum(seconds) or seconds > MAX_PROPOSAL_DURATION_S:
+        return {
+            "intent": "reject",
+            "ops": [],
+            "confidence": 0.99,
+            "reply": say(
+                en="That photo length is outside what I can do. I left the edit unchanged.",
+                tr=("Bu fotoğraf süresi yapabildiğim aralığın dışında. Düzenlemeyi değiştirmedim."),
+            ),
+        }
+    if scope == "overlay":
+        overlays = snapshot.get("overlays") or {}
+        photos = [row for row in overlays.get("cards", []) if row.get("kind") == "image"]
+        if not photos:
+            return {
+                "intent": "clarify",
+                "ops": [],
+                "confidence": 0.99,
+                "needs_clarification": True,
+                "reply": say(
+                    en=(
+                        "I don't see any photo overlays. "
+                        "Do you mean the photos on the main timeline?"
+                    ),
+                    tr=(
+                        "Fotoğraf katmanı göremiyorum. "
+                        "Ana zaman çizelgesindeki fotoğrafları mı kastediyorsun?"
+                    ),
+                ),
+            }
+        from app.pipeline.phone_subtitled_plan import _MIN_FULLSCREEN_S  # noqa: PLC0415
+
+        if seconds < _MIN_FULLSCREEN_S and any(
+            row.get("display_mode") == "fullscreen" for row in photos
+        ):
+            return {
+                "intent": "reject",
+                "ops": [],
+                "confidence": 0.99,
+                "reply": say(
+                    en=(
+                        "Full-screen photo overlays need at least 0.3 seconds. "
+                        "I left the edit unchanged."
+                    ),
+                    tr=(
+                        "Tam ekran fotoğraf katmanları en az 0,3 saniye olmalı. "
+                        "Düzenlemeyi değiştirmedim."
+                    ),
+                ),
+            }
+        operations = [
+            {
+                "op": "patch_overlay",
+                "overlay_index": row["index"],
+                "patch": {"end_s": round(float(row["start_s"]) + seconds, 6)},
+            }
+            for row in photos
+        ]
+    else:
+        if not any(
+            row.get("media_kind") == "image" and not row.get("removed")
+            for row in snapshot.get("slots", [])
+        ):
+            return {
+                "intent": "clarify",
+                "ops": [],
+                "confidence": 0.99,
+                "needs_clarification": True,
+                "reply": say(
+                    en="I don't see any photos on the main timeline. Do you mean photo overlays?",
+                    tr=(
+                        "Ana zaman çizelgesinde fotoğraf göremiyorum. "
+                        "Fotoğraf katmanlarını mı kastediyorsun?"
+                    ),
+                ),
+            }
+        operations = [
+            {
+                "op": "patch_slots",
+                "selector": {"media_kind": "image"},
+                "patch": {"duration_s": seconds},
+            }
+        ]
+    return {
+        "intent": "edit",
+        "ops": operations,
+        "confidence": 0.99,
+        "reply": say(
+            en="Prepared the photo timing change.",
+            tr="Fotoğraf sürelerindeki değişikliği hazırladım.",
+        ),
+    }
+
+
 _VAGUE_DURATION_RE = _BilingualPattern(
     r"\b(?:shorter|shorten|shorten(?:ed|ing)?|make\s+.+\s+short)\b",
     # Shortening only, like the English side: "uzat" is not a vague "how short?".
@@ -3458,8 +3713,8 @@ def _integrity_reply(code: str) -> str:
         )
     if code == "source_changed":
         return say(
-            en="the source pool changed after Kria read it; refresh and try again",
-            tr="Kria okuduktan sonra kaynaklar değişti; yenile ve tekrar dene.",
+            en="your clips changed after Kria read them; refresh and try again",
+            tr="Kria okuduktan sonra kliplerin değişti; yenile ve tekrar dene.",
         )
     if code == "selection_changed":
         return say(
@@ -4210,7 +4465,20 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
         )
         prompt = _with_v2_fragments(prompt, input.variant_snapshot)
         prompt = _with_scope_fragment(prompt, input.variant_snapshot)
-        return _with_direction_fragment(prompt, input.variant_snapshot)
+        prompt = _with_direction_fragment(prompt, input.variant_snapshot)
+        if input.preview_only:
+            prompt += (
+                "\n\nThis turn is read-only. The creator wants wording options before any edit.\n"
+                'Return intent="describe", ops=[], claimed_ops=[] '
+                "and put the suggestions in reply.\n"
+                "Use the current timeline's numbering and media descriptions: give short distinct "
+                "options for each timeline occurrence requested, even if the same video or photo "
+                "appears twice. Include later items, and do not group repeated assets. "
+                "If the footage is not understood, say which item lacks a description instead of "
+                "inventing details. Do not research, add, stage, save or render anything, "
+                "and do not claim that you did.\n"
+            )
+        return prompt
 
     def turn_prompt(self, input: EditCopilotInput) -> str:  # noqa: A002
         """This turn's message, draft and history."""
@@ -4258,6 +4526,13 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 research_request=request,
             )
 
+        # A standalone explicit photo duration is bound to its named lane even when the
+        # model mistakes it for the length of the whole video.
+        if repair is None:
+            if placement := _exact_native_photo_placement(input):
+                data = placement
+            elif photo_timing := _exact_native_photo_timing(input):
+                data = photo_timing
         intent = data.get("intent", "unknown")
         if intent not in _VALID_INTENTS:
             log.warning("edit_copilot.unknown_intent", intent=intent)
@@ -4715,8 +4990,8 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 if ops:
                     reply = (
                         say(
-                            en="I prepared the supported changes. ",
-                            tr="Desteklenen değişiklikleri hazırladım. ",
+                            en="I prepared the changes I could make. ",
+                            tr="Yapabildiğim değişiklikleri hazırladım. ",
                         )
                         + limitation
                     )

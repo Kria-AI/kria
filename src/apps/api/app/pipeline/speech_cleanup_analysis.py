@@ -39,7 +39,10 @@ from app.pipeline.late_word_realign import (
     realign_stretched_heads,
 )
 from app.pipeline.silence_cut import (
+    KEPT_GAP_S,
+    MIN_CUT_S,
     REASON_RETAKE,
+    REASON_SILENCE,
     SILENCE_CUT_VERBATIM_PROMPT,
     CutPlan,
     Removal,
@@ -49,6 +52,7 @@ from app.pipeline.silence_cut import (
     squeezed_filler_indices,
 )
 from app.pipeline.speech_cleanup_alignment import AlignerUnavailable, align_words
+from app.pipeline.speech_repeat import confirm_stuttered_repeats, find_stuttered_repeats
 from app.pipeline.speech_voice_guard import CONTEXT_S as VOICE_CONTEXT_S
 from app.pipeline.speech_voice_guard import apply_voice_guard, quiet_floor_db, voiced_runs
 from app.pipeline.transcribe import TranscribeError, Transcript, Word
@@ -1179,15 +1183,46 @@ def _stretched_heads_realigned(
 
     triples = [(word.text, word.start_s, word.end_s) for word in words]
     spans = [(float(span[0]), float(span[1])) for span in silences]
-    if not find_stretched_heads(triples, spans, duration_s):
+    # KRI-1627: a head whose previous word's tail is stretched into the same pause too.
+    pairs = settings.speech_cleanup_stretched_pairs_enabled
+    if not find_stretched_heads(triples, spans, duration_s, pairs=pairs):
         return words, []
     voicing = _voicing_reader(audio_path, load_pcm, context_s=VOICE_CONTEXT_S)
     if voicing is None:
         return words, []
-    times, heads = realign_stretched_heads(triples, spans, duration_s, voicing=voicing)
+    times, heads = realign_stretched_heads(triples, spans, duration_s, voicing=voicing, pairs=pairs)
     if not heads:
         return words, []
     return _with_times(words, times), [head.to_diagnostic() for head in heads]
+
+
+def _stuttered_repeats(
+    words: tuple[SpeechCleanupTimedWord, ...],
+    silences: Sequence[Any],
+    *,
+    taken: Sequence[tuple[int, int]],
+    audio_path: str,
+    load_pcm: Callable[[str], np.ndarray],
+) -> tuple[tuple[tuple[int, int], ...], list[dict[str, Any]]]:
+    """One-word retake spans for the first copy of each stuttered repeat (KRI-1626).
+
+    The take is decoded only when a pair matches the shape; a decode fault finds nothing.
+    Returns the spans and their content-safe receipts (both empty when nothing matched).
+    """
+
+    triples = [(word.text, word.start_s, word.end_s) for word in words]
+    spans = [(float(span[0]), float(span[1])) for span in silences]
+    candidates = find_stuttered_repeats(triples, spans, taken=taken)
+    if not candidates:
+        return (), []
+    voicing = _voicing_reader(audio_path, load_pcm, context_s=VOICE_CONTEXT_S)
+    if voicing is None:
+        return (), []
+    confirmed = confirm_stuttered_repeats(candidates, voicing=voicing)
+    return (
+        tuple(repeat.span for repeat in confirmed),
+        [repeat.to_diagnostic() for repeat in confirmed],
+    )
 
 
 def _filler_aligned_words(
@@ -1466,19 +1501,46 @@ def _relistened_plan(
     language: str,
     transcribe: _TranscriptFn,
     retake_spans: Sequence[tuple[int, int]] = (),
+    must_verify: Sequence[tuple[int, int]] = (),
 ) -> tuple[CutPlan, dict[str, Any]]:
     """``plan`` without the filler cuts that take a real word with them.
 
     Dropping a removal only grows the keep segments around it, so no other cut moves, no
     micro-fragment appears and the budget can only loosen.
+
+    ``must_verify`` (KRI-1626) are retake-kind word spans whose cut is kept only when the
+    re-listen heard it clean: a stuttered repeat's first copy. Such a cut is checked first, and
+    when its neighbours are lost OR it could not be re-listened at all, the abandoned word comes
+    back; the silence the cut also held stays cut (`_without_repeat_words`).
     """
 
     fillers = [(w.start_s, w.end_s) for w in words if is_filler_token(w.text)]
-    targets = [
+    # (abandoned word, kept copy right after its span) for every span that must be verified.
+    verify_pairs = [
+        (words[index], words[last + 1])
+        for first, last in must_verify
+        for index in range(first, last + 1)
+        if 0 <= index and last + 1 < len(words)
+    ]
+
+    def unverified_words(
+        removal: Removal,
+    ) -> list[tuple[SpeechCleanupTimedWord, SpeechCleanupTimedWord]]:
+        return [
+            (w, kept)
+            for w, kept in verify_pairs
+            if removal.start_s - 1e-6 <= (w.start_s + w.end_s) / 2 <= removal.end_s + 1e-6
+        ]
+
+    must = [removal for removal in plan.removed if unverified_words(removal)]
+    targets = must + [
         removal
         for removal in plan.removed
-        if removal.reason.startswith("filler")
-        or any(a < removal.end_s and b > removal.start_s for a, b in fillers)
+        if removal not in must
+        and (
+            removal.reason.startswith("filler")
+            or any(a < removal.end_s and b > removal.start_s for a, b in fillers)
+        )
     ]
     report: dict[str, Any] = {
         "checked": 0,
@@ -1505,7 +1567,16 @@ def _relistened_plan(
             return removal, None  # unheard: keep the cut, as before this check
         neighbours = _restart_neighbours(removal, words, retake_spans)
         if neighbours is not None:
-            return removal, _neighbours_lost(*neighbours, after, removal.start_s - start)
+            before_keys, after_keys, inside_keys = neighbours
+            for _word, kept in unverified_words(removal):
+                # The kept copy is always judged, however long its stamp is: a copy whose
+                # middle lies past RELISTEN_JUDGE_S would otherwise go unchecked.
+                beyond = (kept.start_s + kept.end_s) / 2 > removal.end_s + RELISTEN_JUDGE_S
+                if beyond and (key := _relisten_key(kept.text)):
+                    after_keys = [key, *after_keys]
+            return removal, _neighbours_lost(
+                before_keys, after_keys, inside_keys, after, removal.start_s - start
+            )
         lo = removal.start_s - start - RELISTEN_JUDGE_S
         hi = removal.end_s - start + RELISTEN_JUDGE_S
         return removal, _words_lost(original, after, lo, hi)
@@ -1517,6 +1588,11 @@ def _relistened_plan(
     for removal, lost in verdicts:
         if lost is None:
             report["unchecked"] += 1
+            if removal in must:
+                drop.append(removal)
+                report["dropped"].append(
+                    {"start_s": removal.start_s, "end_s": removal.end_s, "unverified": True}
+                )
             continue
         report["checked"] += 1
         if lost:
@@ -1524,10 +1600,28 @@ def _relistened_plan(
             report["dropped"].append(
                 {"start_s": removal.start_s, "end_s": removal.end_s, "lost": lost[:6]}
             )
+    for removal in targets[RELISTEN_MAX_CUTS:]:
+        if removal in must:  # over the cap: never cut a word on an unchecked repeat
+            drop.append(removal)
+            report["dropped"].append(
+                {"start_s": removal.start_s, "end_s": removal.end_s, "unverified": True}
+            )
     if not drop:
         return plan, report
-    removed = [removal for removal in plan.removed if removal not in drop]
-    spans = sorted([*plan.keep_segments, *((r.start_s, r.end_s) for r in drop)])
+    removed: list[Removal] = []
+    restored: list[tuple[float, float]] = []  # what goes back into the keep segments
+    for removal in plan.removed:
+        if removal not in drop:
+            removed.append(removal)
+            continue
+        left = _without_repeat_words(removal, unverified_words(removal)) if removal in must else []
+        removed.extend(left)
+        cursor = removal.start_s
+        for piece in left:
+            restored.append((cursor, piece.start_s))
+            cursor = piece.end_s
+        restored.append((cursor, removal.end_s))
+    spans = sorted([*plan.keep_segments, *(span for span in restored if span[1] > span[0])])
     keep: list[tuple[float, float]] = []
     for start, end in spans:
         if keep and start <= keep[-1][1] + 1e-9:
@@ -1543,6 +1637,28 @@ def _relistened_plan(
         ),
         report,
     )
+
+
+def _without_repeat_words(
+    removal: Removal,
+    pairs: Sequence[tuple[SpeechCleanupTimedWord, SpeechCleanupTimedWord]],
+) -> list[Removal]:
+    """The silence left of a refused repeat cut: only the hesitation between each abandoned
+    word and its kept copy, which the voicing detector heard voiceless.
+
+    Both words keep rule 3's ``KEPT_GAP_S / 2``, so what remains is the pause cut the planner
+    would have made without the repeat; a piece under ``MIN_CUT_S`` is not a cut. Anything else
+    the removal had merged in (a neighbouring filler or pause cut) comes back with the word: the
+    re-listen judged the cut as one piece and cannot say which part lost a word.
+    """
+
+    pieces: list[Removal] = []
+    for word, kept in sorted(pairs, key=lambda pair: pair[0].start_s):
+        start = max(removal.start_s, word.end_s + KEPT_GAP_S / 2)
+        end = min(removal.end_s, kept.start_s - KEPT_GAP_S / 2)
+        if end - start >= MIN_CUT_S - 1e-9 and (not pieces or start >= pieces[-1].end_s):
+            pieces.append(Removal(start_s=start, end_s=end, reason=REASON_SILENCE))
+    return pieces
 
 
 def _retakes_enabled() -> bool:
@@ -1658,6 +1774,26 @@ def analyze_speech_cleanup(
         if slate is not None and slate not in detected_retakes:
             detected_retakes = (*detected_retakes, slate)
 
+    # KRI-1626: a word said twice with a hesitation between the copies ("son, … son
+    # kısımlarındayız"). The first copy is cut like an abandoned take, behind the same consent
+    # fence, and only where the re-listen below can check the cut (it fails closed).
+    repeat_spans: tuple[tuple[int, int], ...] = ()
+    repeats: list[dict[str, Any]] = []
+    if (
+        settings.speech_cleanup_repeat_cut_enabled
+        and analysis_input.filler_check
+        and silence_status == "ok"
+        and _retakes_enabled()
+    ):
+        repeat_spans, repeats = _stuttered_repeats(
+            words,
+            silences,
+            taken=(*analysis_input.retake_spans, *detected_retakes),
+            audio_path=analysis_input.local_media_path,
+            load_pcm=load_pcm,
+        )
+        detected_retakes = (*detected_retakes, *repeat_spans)
+
     forced = tuple(
         {
             "start_s": finding.start_s,
@@ -1739,6 +1875,7 @@ def analyze_speech_cleanup(
             language=language,
             transcribe=transcribe,
             retake_spans=(*analysis_input.retake_spans, *detected_retakes),
+            must_verify=repeat_spans,
         )
     serializable_plan = _serializable_plan(plan)
     findings = _findings(plan)
@@ -1764,6 +1901,18 @@ def analyze_speech_cleanup(
         diagnostics["late_words"] = late_words
     if stretched_heads:
         diagnostics["stretched_heads"] = stretched_heads
+    if repeats:
+        # Only the repeats whose cut survived the re-listen: an entry here is a cut that happened.
+        cut_repeats = [
+            entry
+            for entry in repeats
+            if any(
+                r.start_s - 1e-6 <= sum(entry["cut_word_s"]) / 2 <= r.end_s + 1e-6
+                for r in plan.removed
+            )
+        ]
+        if cut_repeats:
+            diagnostics["repeats"] = cut_repeats
     return SpeechCleanupAnalysisResult(
         source_fingerprint=analysis_input.source_fingerprint,
         detector_version=analysis_input.detector_version,

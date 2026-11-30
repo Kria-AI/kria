@@ -50,6 +50,7 @@ from app.routes import (
     editorial_taste,
     generated_media,
     generative_jobs,
+    intro_styles,
     kria_runtime,
     landing,
     manual_drafts,
@@ -74,7 +75,7 @@ from app.routes import (
     uploads,
     waitlist,
 )
-from app.services.client_protocol import set_client_protocol
+from app.services.client_protocol import set_client_features, set_client_protocol
 from app.services.ios_device_admission import http_creation_mutation_admission
 
 log = structlog.get_logger()
@@ -136,6 +137,7 @@ async def request_correlation(request: Request, call_next):  # noqa: ANN001
     request.state.request_id = request_id
     request.state.correlation_id = correlation_id
     set_client_protocol(parse_kria_client_protocol(request.headers.get("x-kria-client-protocol")))
+    set_client_features(request.headers.get("x-kria-client-features"))
     structlog.contextvars.clear_contextvars()
     structlog.contextvars.bind_contextvars(
         request_id=request.state.request_id,
@@ -437,10 +439,14 @@ app.include_router(thought_summaries.router, tags=["thought-summaries"])
 app.include_router(dictation.router, prefix="/dictation", tags=["dictation"])
 app.include_router(kria_runtime.router, prefix="/creation-threads", tags=["kria-runtime-v2"])
 app.include_router(plan_items.router, prefix="/plan-items", tags=["plan-items"])
+app.include_router(intro_styles.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(slide_post_ai_requests.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(editor_sources.router, prefix="/plan-items", tags=["plan-items"])
 app.include_router(generated_media.router, prefix="/plan-items", tags=["generated-media"])
 app.include_router(overlay_generation.router, prefix="/plan-items", tags=["generated-media"])
+app.include_router(
+    overlay_generation.thread_router, prefix="/creation-threads", tags=["generated-media"]
+)
 app.include_router(creator_agent.router, prefix="/plan-items", tags=["creator-agent"])
 app.include_router(creator_workspace.router, prefix="/content-plans", tags=["creator-workspace"])
 app.include_router(manual_drafts.router, prefix="/plan-items", tags=["plan-items"])

@@ -60,11 +60,12 @@ final class SpeakerFrameDirectManipulationUITests: XCTestCase {
         XCTAssertTrue(clip.isSelected)
         full.buttons["native-editor-adjust"].tap()
         let position = full.buttons["native-editor-clip-speaker-position"]
-        for _ in 0..<6 where !position.isHittable { full.swipeUp() }
+        for _ in 0..<6 where !position.isHittable { full.scrollViews["native-editor-clip-scroll"].swipeUp() }
         XCTAssertTrue(position.isHittable)
         position.tap()
         let reset = full.buttons["native-editor-speaker-use-default"]
         XCTAssertTrue(reset.waitForExistence(timeout: 5))
+        XCTAssertEqual(full.staticTexts["native-editor-speaker-hint"].label, "Changes affect only this clip.", "the panel still says what a change applies to")
         reset.tap()
         XCTAssertTrue(occurrence(full, "bottom").waitForExistence(timeout: 5))
         XCTAssertEqual(geometry(occurrence(full, "bottom")), original)
@@ -215,6 +216,11 @@ final class SpeakerFrameDirectManipulationUITests: XCTestCase {
         waitForSpeaker(app)
         XCTAssertEqual(placement(app), Placement(x: 76, y: 80, size: 42), "the seeded corner")
         select(app)
+        let sizeSlider = app.sliders["native-editor-speaker-size"]
+        XCTAssertTrue(sizeSlider.waitForExistence(timeout: 5), "the panel's size slider")
+        assertTouchTarget(sizeSlider.frame.height, "the labelled slider keeps a 44pt touch target")
+        XCTAssertEqual(app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Size")).count, 1,
+                       "VoiceOver reads the slider once: its visible title is hidden")
 
         drag(app, by: CGVector(dx: -120, dy: -200))
         let moved = placement(app)
@@ -236,6 +242,7 @@ final class SpeakerFrameDirectManipulationUITests: XCTestCase {
             XCTAssertEqual(resized.y, moved.y, accuracy: 1)
             let size = app.sliders["native-editor-speaker-size"]
             XCTAssertTrue(size.exists, "the panel's size slider")
+            XCTAssertFalse(app.staticTexts["native-editor-speaker-hint"].exists, "the whole-video default needs no scope line")
             XCTAssertTrue((size.value as? String ?? "").hasPrefix("\(resized.size) percent"), "the slider follows the pinch: \(String(describing: size.value))")
         }
 

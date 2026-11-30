@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -38,6 +39,29 @@ TIMES = "test-results/ci-times"
 # and why. A skip that matches no entry fails the shard, so a check cannot
 # stop running without someone writing down the reason.
 EXPECTED_SKIPS = Path(__file__).resolve().with_name("api-expected-skips.json")
+# "1" gives every xdist worker its own copy of the migrated database
+# (src/apps/api/tests/_worker_database.py). ci.yml sets it from the repository
+# variable CI_API_DB_PER_WORKER, which is also the way back.
+WORKER_DB_SWITCH = "NOVA_TEST_DB_PER_WORKER"
+# Set for pytest once the copies exist: the URL they were copied from. conftest
+# moves a worker only while its DATABASE_URL is still this one.
+WORKER_DB_COPIED_FROM = "NOVA_TEST_DB_WORKER_COPIES_OF"
+# The tests that keep a 60 s limit while every other test gets pyproject.toml's
+# 30 s, under the API root (tests/_slow_tests.py applies it). A listed test that
+# did not run with that limit fails the shard: a stale line, or a limit that is
+# listed and not applied, must not pass quietly (KRI-1664).
+SLOW_TESTS = "tests/slow_tests.json"
+# How pytest-xdist hands tests to its workers (KRI-1668). "file": a file's tests
+# stay on one worker, and a worker takes the next file, in path order, when it
+# is nearly out of work. "load" is xdist's default: consecutive blocks of tests
+# sized from how many are left, which left one worker with 120 s more work than
+# the other three, and which splits files (a split file rebuilds whatever it
+# keeps per process on every worker it lands on). ci.yml sets it from the
+# repository variable CI_API_TEST_HANDOUT; "load" there is the way back. It is
+# deliberately not in pyproject.toml: a laptop's and the gate runner's
+# `pytest -n` share one database and keep xdist's default.
+HANDOUT_SWITCH = "NOVA_TEST_HANDOUT"
+HANDOUTS = {"load": [], "file": ["--dist", "loadfile", "--no-loadscope-reorder"]}
 
 
 def test_files(api_root: Path) -> list[Path]:
@@ -116,20 +140,198 @@ def shard_files(
     return selected
 
 
-def pytest_command(selected: list[Path]) -> list[str]:
-    """Keep the CI runner flags consistent across the isolated shards."""
+def worker_databases(environ: dict[str, str], cpu_count=None) -> int | None:
+    """How many per-worker databases this run needs; None while the switch is off."""
+    if environ.get(WORKER_DB_SWITCH) != "1":
+        return None
+    return (cpu_count or os.cpu_count)() or 1
+
+
+def worker_database_command(workers: int) -> list[str]:
+    return [sys.executable, "-m", "tests._worker_database", str(workers)]
+
+
+def worker_database_names(api_root: Path, url: str, workers: int) -> dict[str, str]:
+    """The database each xdist worker must have run on, from the module that makes the copies."""
+    spec = importlib.util.spec_from_file_location(
+        "_worker_database", api_root / "tests/_worker_database.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return {
+        f"gw{index}": module.worker_url(url, f"gw{index}").rsplit("/", 1)[1]
+        for index in range(workers)
+    }
+
+
+def worker_database_problems(api_root: Path, expected: dict[str, str]) -> list[str]:
+    """Workers that did not run on their own copy, from the recorder's startup rows.
+
+    A worker's row names the database its loaded app was on once collection
+    had finished (tests/_ci_times.py asks the app, not the environment). No row
+    is a problem too: an unproven worker is not a proven one.
+    """
+    seen: dict[str, str | None] = {}
+    for path in sorted((api_root / TIMES).glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("kind") == "startup":
+                seen[row.get("worker")] = row.get("database")
+    problems = []
+    for worker, database in sorted(expected.items()):
+        if worker not in seen:
+            problems.append(f"{worker} left no startup row: nothing shows which database it used")
+        elif seen[worker] != database:
+            problems.append(f"{worker} ran on {seen[worker]!r}, not on its own copy {database!r}")
+    return problems
+
+
+def check_worker_databases(api_root: Path, url: str, workers: int) -> int:
+    problems = worker_database_problems(api_root, worker_database_names(api_root, url, workers))
+    if not problems:
+        print(f"Worker databases: all {workers} workers ran on their own copy.")
+        return 0
+    print("::error::per-worker databases are switched on, but not every worker used its own.")
+    for problem in problems:
+        print(f"  {problem}")
+    return 1
+
+
+def handout(environ: dict[str, str]) -> str:
+    """The hand-out this run was asked for. A value nobody defined stops the shard."""
+    value = environ.get(HANDOUT_SWITCH, "load")
+    if value not in HANDOUTS:
+        raise ValueError(f"{HANDOUT_SWITCH} must be one of {sorted(HANDOUTS)}, got {value!r}")
+    return value
+
+
+def split_file_problems(api_root: Path) -> list[str]:
+    """Files whose tests ran on more than one worker, from the recorder's rows.
+
+    In "file" mode there must be none. No rows is a problem too: a hand-out
+    nobody recorded is not a proven one.
+    """
+    workers: dict[str, set[str]] = {}
+    for path in sorted((api_root / TIMES).glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("kind") == "test" and row.get("file"):
+                workers.setdefault(row["file"], set()).add(str(row.get("worker")))
+    if not workers:
+        return ["no per-test rows: nothing shows how the tests were handed out"]
+    return [
+        f"{file} ran on {' and '.join(sorted(seen))}"
+        for file, seen in sorted(workers.items())
+        if len(seen) > 1
+    ]
+
+
+def check_handout(api_root: Path) -> int:
+    problems = split_file_problems(api_root)
+    if not problems:
+        print("Hand-out: every test file of this shard ran on one worker.")
+        return 0
+    print("::error::tests are handed out by file, but a file was split across workers.")
+    for problem in problems:
+        print(f"  {problem}")
+    return 1
+
+
+def pytest_command(
+    selected: list[Path], workers: int | None = None, mode: str = "load"
+) -> list[str]:
+    """Keep the CI runner flags consistent across the isolated shards.
+
+    With per-worker databases the worker count is the number of databases made;
+    a worker beyond it would find none and stop.
+    """
     return [
         "pytest",
         *(str(path) for path in selected),
         "-v",
         "--ignore=tests/quality",
         "-n",
-        "auto",
-        "--timeout=60",
+        "auto" if workers is None else str(workers),
+        *HANDOUTS[mode],
+        # No --timeout: the limit is pyproject.toml's, the same one a laptop uses.
         "--durations=20",
         # Per-test times for scripts/ci/api-test-timings.py; ci.yml uploads it.
         f"--junitxml={JUNIT}",
     ]
+
+
+def slow_test_problems(api_root: Path, selected: list[Path], slow_list: Path) -> list[str]:
+    """Listed slow tests and files of this shard that did not run with the list's limit.
+
+    Read from the recorder's rows, so it is what pytest-timeout was given, not
+    what the list says. A listed test must have run with exactly the limit. A
+    file listed whole must have run, and every test in it with the limit or a
+    longer one of its own. What another shard runs is that shard's to prove. An
+    unreadable list is a problem, never an empty list.
+    """
+    try:
+        doc = json.loads(slow_list.read_text())
+        limit = float(doc["limit_seconds"])
+        listed = {str(nodeid) for nodeid in dict(doc["tests"])}
+        whole = {str(name) for name in dict(doc["files"])}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return [f"cannot read {slow_list.name}: {error!r}"]
+    files = {path.as_posix() for path in selected}
+    ran: dict[str, object] = {}
+    in_whole: dict[str, dict[str, object]] = {name: {} for name in whole & files}
+    for path in sorted((api_root / TIMES).glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("kind") != "test":
+                continue
+            nodeid = str(row.get("nodeid"))
+            if nodeid in listed:
+                ran[nodeid] = row.get("timeout")
+            name = nodeid.split("::", 1)[0]
+            if name in in_whole:
+                in_whole[name][nodeid] = row.get("timeout")
+    problems = []
+    for nodeid in sorted(n for n in listed if n.split("::", 1)[0] in files):
+        if nodeid not in ran:
+            problems.append(
+                f"{nodeid} is in {slow_list.name} and did not run: renamed or removed? "
+                "Delete its line"
+            )
+        elif ran[nodeid] != limit:
+            problems.append(
+                f"{nodeid} is in {slow_list.name} and ran with a limit of "
+                f"{ran[nodeid]} s, not {limit:g} s"
+            )
+    for name, tests in sorted(in_whole.items()):
+        if not tests:
+            problems.append(f"{name} is in {slow_list.name} and no test of it ran: delete its line")
+        for nodeid, given in sorted(tests.items()):
+            if not isinstance(given, (int, float)) or given < limit:
+                problems.append(
+                    f"{nodeid} is in a file {slow_list.name} lists whole and ran with a "
+                    f"limit of {given} s, under {limit:g} s"
+                )
+    return problems
+
+
+def check_slow_tests(api_root: Path, selected: list[Path]) -> int:
+    problems = slow_test_problems(api_root, selected, api_root / SLOW_TESTS)
+    if not problems:
+        print("Time limits: every listed slow test and file of this shard ran with the list's limit.")
+        return 0
+    print(f"::error::{len(problems)} problem(s) with {SLOW_TESTS}.")
+    for problem in problems:
+        print(f"  {problem}")
+    return 1
 
 
 def pytest_env(environ: dict[str, str]) -> dict[str, str]:
@@ -245,14 +447,32 @@ def main(argv: list[str] | None = None) -> int:
     selected = shard_files(api_root, shard)
     print(f"API test shard {shard}/{SHARD_COUNT}: {len(selected)} files")
     clear_rows(api_root)
+    env = pytest_env(dict(os.environ))
+    mode = handout(env)
+    workers = worker_databases(env)
+    if workers is not None:
+        # Before pytest: Postgres will not copy a database that has open connections.
+        made = subprocess.run(
+            worker_database_command(workers), cwd=api_root, env=env, check=False
+        ).returncode
+        if made:
+            print("error: the per-worker test databases were not created", file=sys.stderr)
+            return made
+        env[WORKER_DB_COPIED_FROM] = env["DATABASE_URL"]
     status = subprocess.run(
-        pytest_command(selected),
+        pytest_command(selected, workers, mode),
         cwd=api_root,
-        env=pytest_env(dict(os.environ)),
+        env=env,
         check=False,
     ).returncode
-    # Checked even when pytest failed, so one run reports both.
-    return status or check_skips(api_root)
+    # All checked even when pytest failed, so one run reports everything.
+    skips = check_skips(api_root)
+    slow = check_slow_tests(api_root, selected)
+    proof = 0
+    if workers is not None:
+        proof = check_worker_databases(api_root, env[WORKER_DB_COPIED_FROM], workers)
+    handed = check_handout(api_root) if mode == "file" else 0
+    return status or skips or slow or proof or handed
 
 
 if __name__ == "__main__":

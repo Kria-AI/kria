@@ -257,6 +257,18 @@ class Settings(BaseSettings):
     # Rollback: `fly secrets set PHONE_VOICEOVER_REACTION_BEATS_ENABLED=false
     # --app nova-video` + `fly machine restart <id>` (api + worker + light).
     phone_voiceover_reaction_beats_enabled: bool = True
+    # KRI-1598: named sound cues ("a whoosh when I say Barcelona") on a phone montage-family
+    # edit WITH a recorded voiceover, sound only. Takes effect only while
+    # `phone_rollout.phone_voiceover_reaction_beats_supported()` holds (the same grounding and
+    # KRI-281 lanes the Voiceover beats use): the manifest then advertises
+    # `reaction_beats:sound_only`, the Main Creator is taught sound-only beats for that edit, the
+    # repair keeps a beat's sound and leaves its picture / the closing shot out with a notice,
+    # and `_run_phone_voiceover_montage_job` grounds the cues against the voice into the
+    # sound-effect lane (`phone_beat_receipt` on the variant). False (default): byte-identical
+    # -- no manifest key, no prompt section, beats stripped with today's notice, no grounding.
+    # Apply: `fly secrets set PHONE_VOICEOVER_MONTAGE_SOUND_CUES_ENABLED=true --app nova-video`
+    # + `fly machine restart <id>` (api + worker); rollback with `=false` the same way.
+    phone_voiceover_montage_sound_cues_enabled: bool = False
     # Exact-timed small cards: "show the menu photo as a small card at 3 seconds for 2
     # seconds" / "put the receipt in the corner during the second clip" on a
     # phone-rendered Montage (guided / unified montage, montage-family voiceover) or
@@ -845,6 +857,53 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.creator_editorial_taste_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    # KRI-1611: a fitted intro scene (`pipeline/intro_scene_pick.py`) on Talking edits. Read once at
+    # dispatch (`stamp_intro_scene`); workers branch on the stamp. Per-account JSON list of ids,
+    # ["*"] admits every account (ENABLED stays the kill switch). Off = today's title rows.
+    intro_scene_enabled: bool = False
+    intro_scene_user_ids: list[str] = []
+    # KRI-1612: its own kill switch for the model that picks the scene
+    # (`agents/intro_scene_designer`) instead of the seeded pick. Needs the two flags above;
+    # read once at dispatch and stamped, so a worker never re-reads it. Off = the seeded pick,
+    # byte-identical to KRI-1611.
+    intro_scene_model_enabled: bool = False
+    # KRI-1633: "Try intro styles" (`pipeline/intro_styles`, `routes/intro_styles`) reuses the two
+    # flags above and needs a build at this protocol (set by scripts/bump-protocol.py). The
+    # `intro_styles` editor capability is sent, and the route answers, only at or above it;
+    # INTRO_STYLES_MIN_CLIENT_PROTOCOL=999 removes the entry for every build.
+    intro_styles_min_client_protocol: int = 57
+    # KRI-1660: the chat asks which intro look she wants before a Talking video is made
+    # (`choice_questions._intro_look`), on the two flags above. Asked only from a build at or above
+    # this protocol, the first that draws intro looks; INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL=999 stops
+    # the ask and its stamp and leaves "Try intro styles" as it is.
+    intro_look_ask_min_client_protocol: int = 57
+    # KRI-1613: the kill switch for an intro scene's own sound (one library sound on its line
+    # entrances, written as `introsfx-*` rows of the Talking sound-effect lane). Also needs that
+    # lane's gate (`sfx_capability.subtitled_sfx_limit`). Read on every render: off, a scene is
+    # compiled silent. Sounds already saved on an edit stay (they are ordinary lane rows).
+    intro_scene_sound_enabled: bool = False
+    # KRI-1615 stage B: the kill switch for photo cards in "Try intro styles" (her own Visuals
+    # photos laid out with the title, `services/intro_card_pool`). Off: every offer is today's and
+    # a Save refuses a new card photo as before; cards already saved stay. A card option is sent
+    # only to a build at or above the protocol below (set by scripts/bump-protocol.py).
+    intro_cards_enabled: bool = False
+    intro_cards_min_client_protocol: int = 62
+    # KRI-1616: sticker looks (her own transparent Visuals) in "Try intro styles", on top of the
+    # cards switch above. Sent only to a build at or above this protocol (set by
+    # scripts/bump-protocol.py); =999 is the kill switch.
+    intro_stickers_min_client_protocol: int = 63
+    # KRI-1616: intro looks whose cards hang past the frame edge. Sent only to a build at or above
+    # this protocol; =999 is the kill switch for the offer only. Her own Saves and the recipe gate
+    # read the build's capability (`INTRO_EDGE_BLEED_PROTOCOL`), never this field, so turning
+    # the offer off never locks her out of an edit she saved.
+    intro_edge_bleed_min_client_protocol: int = 64
+
+    def intro_scene_for(self, user_id: object) -> bool:
+        if not self.intro_scene_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.intro_scene_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # Daily comparison of delayed Standard Usage Cost export with Nova's
     # settled reservation ledger. Targets and project attribution stay JSON so
     # both billing accounts can be added without shipping account IDs in git.
@@ -1175,6 +1234,19 @@ class Settings(BaseSettings):
     # need a build >= the minimum). Design: docs/reviews/background-focus-failure-modes.md.
     background_focus_enabled: bool = False
     background_focus_min_client_protocol: int = 42
+    # KRI-1558: the speaker's place and size follow the talk on a phone Talking edit with pictures
+    # behind her: the take is cut into a few sections (`pipeline/talking_sections.py`) and each
+    # gets a layout (her own take, the cut-out small in a corner over a picture, or the picture
+    # alone). Recipe field `speaker_background.layout_windows` (capability `speakerSections`, app
+    # builds >= `speaker_sections_min_client_protocol` that ALSO advertise `speakerSections` in
+    # `X-Kria-Client-Features`; the number alone can belong to another branch's build). Default
+    # FALSE: off, every recipe, lane, editor document and receipt is byte-identical (one layout
+    # for the whole video). Apply: verify
+    # `speakerSections` on a device, add it to PHONE_RENDER_VERIFIED_FEATURES, then `fly secrets
+    # set SPEAKER_SECTIONS_ENABLED=true --app nova-video` + restart (api + worker); rollback =
+    # `...=false` + restart. Design: docs/reviews/kri-1558-section-layout-failure-modes.md.
+    speaker_sections_enabled: bool = False
+    speaker_sections_min_client_protocol: int = 59
     # Qendresa item 19: numbered list labels on a phone Talking edit. A brief text ("1. Spec-kit")
     # with no spoken trigger is shown when its item's part of the talk starts (where its
     # background recording is introduced, else the take's own words), as an ordinary text row on
@@ -1274,6 +1346,17 @@ class Settings(BaseSettings):
     # round-trips `zoom`). A save carrying a zoomed tilt from an older build, or one that would
     # overwrite a stored zoom, answers 426 `client_update_required` (`slide_tilt_zoom`).
     media_tilt_zoom_min_client_protocol: int = 33
+    # Clip dim: a main-track clip or photo drawn darker by a strength 0..1 (`TimelineClip.dim`,
+    # each encoded pixel times `1 - dim`, under text, captions, stickers and drawings), drawn ON
+    # DEVICE by `KriaMediaEngine` only (the cloud has no `clipDim`). The editor's `clips.dim`
+    # and the chat's patch_slots `dim` need this flag on, `clipDim` in
+    # PHONE_RENDER_VERIFIED_FEATURES (a JSON array; set after a physical-device preview + export
+    # check) and a build declaring protocol >= `clip_dim_min_client_protocol`. A pinned recipe
+    # that carries a dim answers 426 `client_update_required` (`clip_dim`) to an older build.
+    # Default FALSE (dark ship). Apply: token first, then `CLIP_DIM_ENABLED=true` (api + worker)
+    # + restart. Rollback = `...=false` + restart; recipes already pinned keep their dim.
+    clip_dim_enabled: bool = False
+    clip_dim_min_client_protocol: int = 58
     # KRI-1350: colour moments on a phone Talking edit -- black-and-white / warm / faded windows
     # of the finished video with white-flash, light-leak or dip-to-black edges, an end fade to
     # black, and an optional library sound locked to an edge. Kill switch for the chat op that
@@ -1312,6 +1395,11 @@ class Settings(BaseSettings):
     # text and can still reorder in chat. Kill switch: `fly secrets set
     # CLIP_ORDER_CARD_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
     clip_order_card_min_client_protocol: int = 54
+    # CA-5 (KRIA_RESEARCH_SELECTION_ENABLED): only app builds declaring `X-Kria-Client-Protocol`
+    # >= this see fact ids on a research preview or may send `research_selection`; an older
+    # build that sends it gets 426. Kill switch: `fly secrets set
+    # RESEARCH_SELECTION_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
+    research_selection_min_client_protocol: int = 60
     # KRI-821: Sounds > Original audio on a phone Voiceover edit (narrated, or a montage
     # `voiceover`). The capability `original_audio` is advertised to app builds declaring
     # `X-Kria-Client-Protocol` >= this; older builds hydrate the row only for guided edits,
@@ -1579,6 +1667,11 @@ class Settings(BaseSettings):
     # sourced wording + citations, and pin them to the approval (`app.kria.research_preview`).
     # false => the render researches after approval exactly as before. Restart api + worker.
     kria_research_preview_enabled: bool = True
+    # CA-5 (KRI-1644): the creator keeps or drops each sourced fact of a research draft before
+    # approving it (`app.kria.research_selection`): a new draft with only the kept facts pinned
+    # and a new approval card, no search, no model call. false = the preview carries no ids and
+    # `research_selection` is ignored, byte-identical. Apply: fly secret + restart api + worker.
+    kria_research_selection_enabled: bool = False
     # Prompt fidelity (disclosure): before approval, say what the route that will render the
     # draft does not read (unread strategy fields, asks like animated text, research after
     # approval), show the length the plan renders, and approve (with that disclosure) an ask
@@ -1625,6 +1718,16 @@ class Settings(BaseSettings):
     # Rollback: `fly secrets set SINGLE_TAKE_POINTER_ASK_ENABLED=false --app nova-video` + restart
     # (api + worker).
     single_take_pointer_ask_enabled: bool = True
+    # KRI-1523: a `select` row naming which of the creator's own videos to use (the typed
+    # `selected_media_ids` fact: "Use only the good take: the second clip", Cusco DJI T1
+    # 2026-11-17) keeps only those videos in a Talking plan (`clip_scope.apply_chosen_videos`)
+    # and is judged against the plan and the finished video (`brief_checks._check_chosen_videos`).
+    # A pick the server cannot tell apart (untyped, or ids naming no own video) on several videos
+    # says how to pick instead of "A Talking video can't do this". The Main Creator is taught the
+    # fact (`main_creator.CHOSEN_VIDEOS_BRIEF_SENTENCE`). Default TRUE. False: byte-identical
+    # (prompt included). Rollback: `fly secrets set CHOSEN_CLIPS_ASK_ENABLED=false --app
+    # nova-video` + restart (api + worker).
+    chosen_clips_ask_enabled: bool = True
     # KRI-1489: a pop-in ask that DESCRIBES its moments ("when I mention the launch and Vela's 2
     # posts") instead of quoting the spoken words is answered by the pop-ins the plan placed on
     # other words when there are at least as many spare pop-ins as unmatched names
@@ -1732,6 +1835,10 @@ class Settings(BaseSettings):
     kria_suggestion_filler_words_enabled: bool = False
     kria_suggestion_duplicates_enabled: bool = False
     kria_suggestion_generated_overlay_enabled: bool = False
+    # The `overlay_set` thread events (KRIA_SUGGESTION_GENERATED_OVERLAY_ENABLED): only builds
+    # declaring `X-Kria-Client-Protocol` >= this are told the capability, may write or read them.
+    # Kill switch: `fly secrets set OVERLAY_SET_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
+    overlay_set_min_client_protocol: int = 61
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
     kria_suggester_model: str = "gpt-6.1-sol"
@@ -2248,6 +2355,20 @@ class Settings(BaseSettings):
         "and worker restart.",
     )
 
+    tight_pause_relative_floor_enabled: bool = Field(
+        default=True,
+        description="KRI-1524 bug-fix kill switch for the tight / long pause passes and the "
+        "several-take join measures. An action camera records hot, so an ordinary outdoor take's "
+        "room floor sits above -45 dBFS: the pass called every such take noisy and cut nothing, "
+        "and the -38 dB pause measure heard no pause in it at all (join gaps of 0.0 s). On: a take "
+        "above -45 dBFS is noisy only when its speech rises less than 25 dB above its floor; "
+        "otherwise it is cut with the same floor-relative protections and its pauses are measured "
+        "against its own floor (`tight_pause_cut.take_noise`, `measure_take_silences`). Takes at "
+        "or below -45 dBFS are unchanged. Off: every plan, report and receipt is byte-identical "
+        "to before. Kill switch: `fly secrets set TIGHT_PAUSE_RELATIVE_FLOOR_ENABLED=false --app "
+        "nova-video` + api and worker restart.",
+    )
+
     speech_cleanup_slate_cut_enabled: bool = Field(
         default=False,
         description="Speech cleanup also cuts off-script pre-roll that opens a take: the first "
@@ -2400,6 +2521,37 @@ class Settings(BaseSettings):
         "Off is byte-identical to the late-word fix alone. Part of the source policy fingerprint, "
         "so a flip re-analyzes. Kill switch: `fly secrets set "
         "SPEECH_CLEANUP_STRETCHED_WORDS_ENABLED=false --app nova-video` + api and worker restart.",
+    )
+    speech_cleanup_stretched_pairs_enabled: bool = Field(
+        default=True,
+        description="Speech-cleanup stretched-pair fix (KRI-1627, Cusco T3). whisper-1 can stretch "
+        "BOTH the tail of the word before a pause and the head of the word after it into the "
+        "pause, so the stamps meet inside it and rule 3 never sees it (\"Dağları'nın … "
+        'bayırlarında", a 1.65 s mid-sentence pause kept). On (and with '
+        "SPEECH_CLEANUP_STRETCHED_WORDS_ENABLED): the preflight analysis trims both stamps to "
+        "the silence edges, only when the KRI-1017 voicing detector hears the whole pause "
+        "voiceless, the previous voice ending and the next voice starting right at its edges "
+        "(app/pipeline/late_word_realign.py). Off is byte-identical to the stretched-word fix. "
+        "Part of the source policy fingerprint, so a flip re-analyzes. Kill switch: `fly secrets "
+        "set SPEECH_CLEANUP_STRETCHED_PAIRS_ENABLED=false --app nova-video` + api and worker "
+        "restart.",
+    )
+    speech_cleanup_repeat_cut_enabled: bool = Field(
+        default=False,
+        description="Speech-cleanup stuttered-repeat cut (KRI-1626, Cusco T1). A creator who "
+        'says a word, hesitates and says it again ("…artık son, … son kısımlarındayız") '
+        "restarts nothing the retake agent sees, so both copies stayed in and the captions "
+        "showed the word twice. On: the preflight analysis cuts the FIRST copy and the "
+        "hesitation as a one-word retake (app/pipeline/speech_repeat.py): same word twice, "
+        "exactly two copies, a silent pause of 0.4-3 s between them, mid-sentence, the kept "
+        "copy carrying straight on, a voice in each copy and none between, never a number, a "
+        "filler or a word people double on purpose; the cut is re-listened and dropped unless "
+        "the kept copy and both neighbours are still heard. Needs RETAKE_CUT_ENABLED, "
+        "SPEECH_CLEANUP_RETAKES_ENABLED and SPEECH_CLEANUP_FILLER_CHECK_ENABLED (the re-listen). "
+        "Default off: it removes a spoken word. Part of the source policy fingerprint, so a "
+        "flip re-analyzes and asks consent again. `fly secrets set "
+        "SPEECH_CLEANUP_REPEAT_CUT_ENABLED=true --app nova-video` + api and worker restart; "
+        "the same secret `=false` is the kill switch (renders already pinned keep their cuts).",
     )
 
     speech_cleanup_aligner_model_dir: str = Field(
@@ -3289,6 +3441,11 @@ class Settings(BaseSettings):
     # the thread's original request. Kill switch: false restores the legacy
     # "<Op>. Everything else is unchanged." reply and stateless copilot turn.
     copilot_honest_replies_enabled: bool = True
+    # KRI-1560: a title ask is answered with up to three titles built from what the creator said,
+    # in one question (`services/opening_titles`). Kill switch: false asks the older "do you have
+    # an idea, or should I write one?" question instead, and makes no extra model call.
+    kria_opening_title_options_enabled: bool = True
+
     # KRI-1563: the ask ledger of a chat edit. Every part of the ask ends done, declined or
     # waiting on a choice; the reply names every change (no "first two" cut), a turn that
     # changed nothing still answers each part, and on a failed-render correction a part the
@@ -3316,6 +3473,14 @@ class Settings(BaseSettings):
     # behaviour, prompts, ops and receipts byte-identical. Apply: fly secret + restart api and
     # worker.
     kria_clip_order_ledger_enabled: bool = False
+    # KRI-1593 story sequencer (needs the ledger flag): on a first draft, where the creator did
+    # not say where a clip goes, a small separate model ranks those clips into the order that
+    # tells the story; the server keeps every clip the creator placed where it is, writes the
+    # order as an `ai_story` ledger entry and pins it like the creator's own. No answer, "cannot
+    # decide" or an order the render contract would not pin = the order the clips were added.
+    # false = no model call and no new entry (a story order already written stays the thread's
+    # order). Apply: fly secret + restart api and worker.
+    kria_story_sequencer_enabled: bool = False
     # KRI-1358 (de1): approval readiness reads the same "the phone Voiceover compiler renders
     # this" fact the draft turn reads, so one clip's own sound under the voice is judged on the
     # phone draft instead of refused as "only works in a voiceover edit made on your iPhone".
@@ -3527,6 +3692,13 @@ class Settings(BaseSettings):
     # the prompt is byte-identical to 1.3.0 (no origin, no generation_prompt, no extra section).
     # Apply: fly secret OVERLAY_PLACEMENT_CROSS_LANGUAGE_ENABLED=false + restart api + worker.
     overlay_placement_cross_language_enabled: bool = True
+    # KRI-1556: first-draft Visuals cards go through `passage_placement.place_passages`: the model
+    # sees the creator's request, candidates reach it in one stable order, and the receipt records
+    # a decision per passage (a passage with no fitting picture is a decision, not a gap). False:
+    # `phone_overlay_receipt`, the prompt and the cards are byte-identical to before.
+    # Apply: `fly secrets set PASSAGE_PLACEMENT_ENABLED=true --app nova-video` (api + worker) +
+    # restart. Rollback = `...=false` + restart.
+    passage_placement_enabled: bool = False
 
     # General overlay matcher/planner queue. These tasks can use transcript
     # fallback and stay on the media-safe render worker in production.

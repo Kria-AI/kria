@@ -53,6 +53,7 @@ from app.kria.brief_route import fold_text, loose_text, wants_filming_time_text
 from app.kria.compose_with_ops import compose_unmet_with_ops
 from app.kria.duplicate_send import is_duplicate_answer
 from app.kria.order_replacement import OrderReplacementProof
+from app.kria.photo_placement import requirement_photo_placement
 from app.kria.removed_messages import is_removed, removed_turn_ids_sync
 from app.kria.reply_language import detect_chat_language
 from app.kria.select_asks import withdrawn_photo_asks
@@ -918,6 +919,15 @@ def apply_updates(
         if added.authority is not None:
             replaced.update(req.id for req in earlier)
         incoming.append(added)
+    placement_updates = [
+        req for req in [*incoming, *changed.values()] if requirement_photo_placement(req)
+    ]
+    if placement_updates:
+        replaced.update(
+            req.id
+            for req in prior.live()
+            if req.id not in changed and requirement_photo_placement(req)
+        )
     # KRI-994: a later typed "video clips only" ask withdraws an earlier typed photo ask.
     withdrawn = withdrawn_photo_asks(
         prior.live(),
@@ -1297,6 +1307,8 @@ def route_requirements(
         return "replan"
     if full_replan is True:
         return "replan"
+    if any(requirement_photo_placement(req) is not None for req in reqs):
+        return "editor_ops"
     if not reqs:
         return "editor_ops"
     from app.kria.freeze_ask import asks_freeze_frame  # noqa: PLC0415 - freeze_ask reads briefs

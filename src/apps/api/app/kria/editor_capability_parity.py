@@ -128,11 +128,28 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         reason="Read-only lookups the translated-line panel and gestures use, and the gesture "
         "bookkeeping that the move or size step it records then writes.",
     ),
+    # KRI-1633: the "Try intro styles" offer. The server builds the looks (POST intro-styles);
+    # the editor stages the picked rows and Save persists them. No copilot op picks a look yet.
+    "intro_styles": _g(
+        "agent_unsupported",
+        "loadIntroStyles applyIntroStyle",
+        reason="KRI-1633 offers fitted intro looks only from the editor's Text tool; the copilot "
+        "changes title words and styling through its own text ops and has no op that picks one "
+        "of the server's offered looks.",
+    ),
+    "intro_styles_queries": _g(
+        "not_an_edit",
+        "isIntroStyleTitleRow introStylesContext introStyleSelectedKey introStyleStartTime "
+        "reloadLatestAfterPreviewConflict",
+        reason="Read-only lookups for the intro styles panel and the reload that follows a "
+        "stale-preview conflict.",
+    ),
     # --------------------------------------------------------------- timeline
     "clip_trim_and_move": _g(
         "agent_ops",
-        "trimSelected beginTrim updateTrim endTrim moveSelected moveClip slideSourceWindow "
-        "setClipTiming setClipSourceWindow updateClipSourceWindow setSourceWindow "
+        "trimSelected beginTrim updateTrim endTrim moveSelected moveClip applyClipOrder "
+        "slideSourceWindow setClipTiming setClipSourceWindow updateClipSourceWindow "
+        "setSourceWindow "
         "beginTimedEdgeTrim updateTimedEdgeTrim endTimedEdgeTrim beginTimedBodyMove "
         "updateTimedBodyMove endTimedBodyMove",
         (
@@ -148,9 +165,12 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "clip_add_remove": _g(
         "agent_ops",
-        "removeClip restoreClip deleteSelectedClip deleteSelection addClip addDeviceTimelineMedia "
-        "addLibraryVisual placeEditorSource removeVisualSelection splitSelectedClip",
+        "removeClip restoreClip deleteSelectedClip deleteSelection addClip addClips "
+        "addDeviceTimelineMedia addLibraryVisual placeEditorSource removeVisualSelection "
+        "splitSelectedClip",
         ("remove_clip", "add_unused_sources", "split_clip", "remove_visual_media"),
+        reason="Chat can append ready, unused sources already in the edit's source pool. "
+        "Only the native editor can pick and import new files from the iPhone Photos library.",
     ),
     "clip_transition": _g(
         "agent_ops", "setClipTransition setTransitionAcrossVideo", ("set_transition",)
@@ -198,6 +218,12 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("patch_slots",),
         fields=("tilt",),
     ),
+    "clip_dim": _g(
+        "agent_ops",
+        "setClipDim applyClipDimToAllClips",
+        ("patch_slots",),
+        fields=("dim",),
+    ),
     "clip_audio": _g(
         "agent_ops",
         "toggleClipAudio setOriginalAudioLevel setOriginalMixLevel",
@@ -205,9 +231,22 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "clip_source_gain": _g(
         "agent_ops",
-        "setSelectedClipSourceVolume",
+        "setClipVolume",
         ("patch_slots",),
         fields=("source_audio_volume",),
+    ),
+    "montage_advisory_preview": _g(
+        "not_an_edit",
+        "buildMontageLayoutPreview canResizeMontageBoundary selectedSplitPanel",
+        reason="Detached preview and editor UI queries leave the document untouched.",
+    ),
+    "montage_advisory_apply": _g(
+        "agent_unsupported",
+        "applyMontageLayout resizeMontageBoundary setMontageRevealPanel shiftMontagePostcard",
+        reason=(
+            "Creative layouts require a native preview and the person's Apply. "
+            "Chat split ops do not carry offsets, reveal targets, or a preserved anchor tail."
+        ),
     ),
     "split_screen_create": _g("agent_ops", "createSplitScreen", ("create_split_screen",)),
     "split_screen_layout": _g(
@@ -342,6 +381,11 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("add_sfx", "patch_sfx", "remove_sfx"),
     ),
     # ----------------------------------------------------- overlays and motion
+    "timed_overlay_lane_helpers": _g(
+        "not_an_edit",
+        "mediaOverlay mediaOverlaySection mutateMediaOverlay",
+        reason="Resolve the owning card lane; the enclosing edit action owns the mutation.",
+    ),
     "media_overlays": _g(
         "agent_ops",
         "removeMediaOverlay setMediaOverlayDisplayMode setMediaOverlayPosition "
@@ -397,8 +441,14 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "speaker_background": _g(
         "agent_ops",
         "setSpeakerBackground setSpeakerBackgroundColor removeSpeakerBackground "
-        "setSpeakerBackgroundWindows addSpeakerBackgroundWindow removeSpeakerBackgroundWindow "
-        "setSpeakerFrame clearSpeakerFrame",
+        "setSpeakerBackgroundWindows removeSpeakerBackgroundWindow "
+        "setSpeakerFrame clearSpeakerFrame "
+        # KRI-1656: the editor's bars. Chat adds, recolours, retimes and removes the same lane
+        # through set_background / set_background_sequence / set_background_color /
+        # retime_background_window / remove_background_window; making chat respect a lane made of
+        # bars (own gaps, hidden fill) is KRI-1658.
+        "addSpeakerBackground replaceSpeakerBackground removeSpeakerBackgroundBar "
+        "setSpeakerBackgroundColorFromPlayhead",
         (
             "set_background",
             "set_background_color",
@@ -406,7 +456,21 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
             "set_background_sequence",
             "set_speaker_frame",
             "clear_speaker_frame",
+            # KRI-1558: the editor's per-section frame (`setSpeakerFrame` at a playhead inside a
+            # layout window) and its window list edits; chat lays out or sets parts directly.
+            "arrange_sections",
+            "set_section_layout",
+            "remove_background_window",
+            "retime_background_window",
         ),
+        fields=("speaker_layout", "section_numbers", "start_s", "end_s", "window_index"),
+    ),
+    # KRI-1656: read-only lookups behind the background bars (names, editability, the crop frame).
+    "speaker_background_bar_queries": _g(
+        "not_an_edit",
+        "backgroundBarExists backgroundBarMedia backgroundSourceURL canEditBackgroundBarTiming "
+        "canRemoveBackgroundBar canReplaceBackgroundBar isUnmaterializedBackgroundPiece",
+        reason="Read-only lookups the BACKGROUND lane, its inspector and Crop use.",
     ),
     # Qendresa item 16: the speaker full screen in their own take before the background / corner.
     # The planner writes it from the creator's first ask (`background_media.full_screen_opening`);
@@ -456,14 +520,15 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "overlay_planning_and_queries": _g(
         "not_an_edit",
-        "requestOverlayPlan containsOverlayProposal overlayBaseTime overlayOutputTime "
-        "overlayDocumentFingerprint",
+        "requestOverlayPlan overlaySetPlanRequest containsOverlayProposal overlayBaseTime "
+        "overlayOutputTime overlayDocumentFingerprint mediaOverlayXRange",
         reason="Read-only proposal planning, identity checks and editor clock conversion.",
     ),
     # ----------------------------------------------------------- not an edit
     "lifecycle_and_sync": _g(
         "not_an_edit",
-        "load save reconcileOnOpen reconcilePlaybackState needsReload isBehindActiveJob "
+        "load save saveForExit discardChanges reconcileOnOpen reconcilePlaybackState needsReload "
+        "isBehindActiveJob "
         "loadForEditorOpen setObserversVisible "
         "openOrWarm claimWarm cancelWarm releaseWarmForMemoryPressure "
         "beginPreviewPresentation endPreviewPresentation previewFrameWasShown "
@@ -486,11 +551,6 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "setResolvedSourcesForTesting setPendingAddAdmissionForTesting previewSourceURLForTesting",
         reason="Loading, saving, rendering, importing and test fixtures change no creative lane.",
     ),
-    "background_tool_navigation": _g(
-        "not_an_edit",
-        "requestBackgroundTool",
-        reason="Opens the Background tool panel; the edit itself is the actions in it.",
-    ),
     "playback_and_selection": _g(
         "not_an_edit",
         "togglePlayback pausePlayback seek select selectClip selectSplitPanel cycleSelection "
@@ -505,15 +565,17 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "not_an_edit",
         "canEdit canEditCaptionAnimation canEditOperation capability capabilityReason "
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
-        "cropSourceFrame speedBlockedReason sourceWindowBlockedReason sourceWindowContext "
-        "sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap effectiveSourceRate "
+        "cropSourceFrame clipOrderThumbnail speedBlockedReason sourceWindowBlockedReason "
+        "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
+        "effectiveSourceRate "
         "canAdjustMotionSpeed "
-        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn isCaptionUnitEdited "
+        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn clipVolume "
+        "isCaptionUnitEdited "
         "captionAnimationPhases captionParkTime captionTimelineRange captionTimelineRanges "
         "cameraEffectEasing clipSlotClearValue drawing drawingCapMessage pasteUnavailableMessage "
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
         "textElement textAnchor captionPosition captionStyleSize captionStill clipTilt "
-        "tiltBlockedReason tiltBackdropIsMissing "
+        "tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
         "canRotateVisual canStyleVisual speakerBackgroundFocus canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "
         "usesScopedSpeakerFrame ownsTimingGesture",

@@ -2,6 +2,466 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.56.0] - 2026-11-30
+
+### Changed
+- fix: support landscape first-generation intro looks (KRI-1660) (#2593) <!-- release-pr: 2593 -->
+
+## [0.91.55.0] - 2026-11-30
+
+### Changed
+- fix: honor montage photo overlay placement (KRI-1651) (#2587) <!-- release-pr: 2587 -->
+
+## [0.91.54.0] - 2026-11-30
+
+### Changed
+- fix(talking): accept 10-minute sources and reconcile native speech cuts (#2584) <!-- release-pr: 2584 -->
+
+## [0.91.53.0] - 2026-11-30
+
+### Changed
+- fix(ios): recover interrupted footage uploads (KRI-1672) (#2585) <!-- release-pr: 2585 -->
+
+## [0.91.52.0] - 2026-11-30
+
+### Changed
+- feat(kria): plain words in chat replies and plan cards (KRI-1601) (#2562) <!-- release-pr: 2562 -->
+
+## [0.91.51.0] - 2026-11-30
+
+### Changed
+- ci(api): split the seven-minute test file, weigh shards in the new layout, hand tests out by file (KRI-1668, KRI-1670) (#2592) <!-- release-pr: 2592 -->
+
+## [0.91.50.0] - 2026-11-30
+
+### Changed
+- docs(ci): failure log rows for the caption timeout and the design strip, four notes from 2026-11-29 (#2591) <!-- release-pr: 2591 -->
+
+## [0.91.49.0] - 2026-11-30
+
+### Changed
+- fix(ios): only the design strip carries its accessibility identifier (KRI-1671) (#2590) <!-- release-pr: 2590 -->
+
+## [0.91.48.0] - 2026-11-29
+
+### Changed
+- feat(ios): one Clip panel replaces the Adjust and Transition sheets (KRI-1665) (#2583) <!-- release-pr: 2583 -->
+
+## [0.91.47.0] - 2026-11-29
+
+### Changed
+- fix(ios): restore NativeSfxFormat.clock, main stopped compiling after #2581 and #2576 (KRI-1665) (#2589) <!-- release-pr: 2589 -->
+
+## [0.91.46.0] - 2026-11-29
+
+### Changed
+- Allow montage photo duration extension in iPhone editor (KRI-1662) (#2564) <!-- release-pr: 2564 -->
+
+## [0.91.45.0] - 2026-11-29
+
+### Changed
+- feat(ios): unify montage footage intake and tidy media sheets (#2571) <!-- release-pr: 2571 -->
+
+## [0.91.44.0] - 2026-11-29
+
+### Changed
+- feat(kria): voice rules for the planner's creator-facing text (KRI-1601) (#2566) <!-- release-pr: 2566 -->
+
+## [0.91.43.0] - 2026-11-29
+
+### Changed
+- Fix duplicate title questions and first-cut reviews on iPhone (KRI-1560) (#2575) <!-- release-pr: 2575 -->
+
+## [0.91.42.0] - 2026-11-29
+
+### Changed
+- Fix Gemini 3.5 Flash-Lite pricing and metering provenance (KRI-1661) (#2561) <!-- release-pr: 2561 -->
+
+## [0.91.41.0] - 2026-11-29
+
+### Changed
+- Add three editable creative montage layouts on iPhone (#2576) <!-- release-pr: 2576 -->
+
+## [0.91.40.0] - 2026-11-29
+
+### Changed
+- test(api): two tests #2574 made fast leave the slow list (KRI-1669) (#2582) <!-- release-pr: 2582 -->
+
+## [0.91.39.0] - 2026-11-29
+
+### Changed
+- feat(ios): Sounds, Visuals and Reorder show only controls (KRI-1665) (#2581) <!-- release-pr: 2581 -->
+
+## [0.91.38.0] - 2026-11-29
+
+### Changed
+- feat(ios): Music, Carousel and Background bar open Kria panels (KRI-1665) (#2579) <!-- release-pr: 2579 -->
+
+## [0.91.37.0] - 2026-11-29
+
+### Added
+- feat(kria): ask for the intro look on every route with an opening title (KRI-1660) (#2577) <!-- release-pr: 2577 -->
+
+## [0.91.36.0] - 2026-11-29
+
+### Changed
+- feat(ios): editor panels show only controls — shared controls and copy removals (KRI-1665) (#2578) <!-- release-pr: 2578 -->
+
+## [0.91.35.0] - 2026-11-29
+
+### Changed
+- perf(text): a shaped line's width is measured once and kept (KRI-1669) (#2574) <!-- release-pr: 2574 -->
+
+## [0.91.34.0] - 2026-11-29
+
+### Changed
+- docs(ci): failure-log row for #2567 and three notes (#2573) <!-- release-pr: 2573 -->
+
+## [0.91.33.0] - 2026-11-29
+
+### Added
+- feat(kria): ask which intro look a Talking video opens with (KRI-1660) (#2569) <!-- release-pr: 2569 -->
+
+## [0.91.32.0] - 2026-11-29
+
+### Changed
+- ci(select): the API runner's own files select the API suite, not a Mac (KRI-1667) (#2570) <!-- release-pr: 2570 -->
+
+## [0.91.31.0] - 2026-11-29
+
+### Changed
+- fix(ios): keep photo holds free of video source clocks on Save (KRI-1651) (#2568) <!-- release-pr: 2568 -->
+
+## [0.91.30.0] - 2026-11-29
+
+### Changed
+- ci(api): tests get pyproject's 30 s limit; 60 listed tests and 4 files keep 60 s (KRI-1664) (#2565) <!-- release-pr: 2565 -->
+
+## [0.91.29.0] - 2026-11-29
+
+### Changed
+- test(ios): the editor chrome test lists the rail's five tools (KRI-1663) (#2567) <!-- release-pr: 2567 -->
+
+## [0.91.28.0] - 2026-11-29
+
+### Changed
+- fix(kria): Cusco T1 "Good Take": a word said twice is cut like a restart, and a doubled word never splits a caption (KRI-1626) (#2560) <!-- release-pr: 2560 -->
+
+## [0.91.27.0] - 2026-11-29
+
+### Changed
+- feat(kria): one placement decision per passage for first-draft cards (KRI-1556 A1) (#2553) <!-- release-pr: 2553 -->
+
+## [0.91.26.0] - 2026-11-29
+
+### Fixed
+- fix(kria): tools mode offers a tilt's zoom and photo backdrop only where the edit opens them (KRI-1648) (#2558) <!-- release-pr: 2558 -->
+
+## [0.91.25.0] - 2026-11-29
+
+### Changed
+- Fix editor text options preview on mixed montages (#2557) <!-- release-pr: 2557 -->
+
+## [0.91.24.0] - 2026-11-29
+
+### Changed
+- Allow ordered multi-select in timeline Photos picker (#2555) <!-- release-pr: 2555 -->
+
+## [0.91.23.0] - 2026-11-29
+
+### Changed
+- Distinguish authored montage Save refusal reasons (#2554) <!-- release-pr: 2554 -->
+
+## [0.91.22.0] - 2026-11-28
+
+### Changed
+- feat(ios): backgrounds are trimmable timeline bars; Crop replaces Aim (KRI-1656) (#2556) <!-- release-pr: 2556 -->
+
+## [0.91.21.0] - 2026-11-28
+
+### Changed
+- feat(kria): passage selector for spoken takes, with the length enforced (KRI-1555 C1) (#2552) <!-- release-pr: 2552 -->
+
+## [0.91.20.0] - 2026-11-28
+
+### Fixed
+- fix(api): the iPhone-only fence lets Try intro styles and caption translation through (KRI-1633) (#2551) <!-- release-pr: 2551 -->
+
+## [0.91.19.0] - 2026-11-28
+
+### Changed
+- fix(kria): preserve Visuals order identities on mixed-media Save (KRI-1651) (#2550) <!-- release-pr: 2550 -->
+
+## [0.91.18.0] - 2026-11-28
+
+### Changed
+- fix(kria): recognize distributed singular photo timing (KRI-1651) (#2544) <!-- release-pr: 2544 -->
+
+## [0.91.17.0] - 2026-11-28
+
+### Added
+- feat(intro): sticker looks and edge bleed in Try intro styles (KRI-1616) (#2548) <!-- release-pr: 2548 -->
+
+## [0.91.16.0] - 2026-11-27
+
+### Added
+- feat(ios): Try intro styles applies photo card looks, one undo step (KRI-1615) (#2547) <!-- release-pr: 2547 -->
+
+## [0.91.15.0] - 2026-11-27
+
+### Added
+- feat(intro): photo cards in Try intro styles, with short face-covering cards (KRI-1615 backend) (#2546) <!-- release-pr: 2546 -->
+
+## [0.91.14.0] - 2026-11-27
+
+### Added
+- feat(intro): the scene plays its own sound on its title entrances (KRI-1613) (#2543) <!-- release-pr: 2543 -->
+
+## [0.91.13.0] - 2026-11-27
+
+### Fixed
+- fix(kria): a late-entering accent line stays in its intro title's group (KRI-1618) (#2545) <!-- release-pr: 2545 -->
+
+## [0.91.12.0] - 2026-11-27
+
+### Fixed
+- fix(ios): Discard changes in a chat-opened editor restores the saved edit (KRI-1625) (#2540) <!-- release-pr: 2540 -->
+
+## [0.91.11.0] - 2026-11-27
+
+### Added
+- feat(intro): a late accent and a script tucked onto the serif, as option ids (KRI-1618) (#2541) <!-- release-pr: 2541 -->
+
+## [0.91.10.0] - 2026-11-27
+
+### Changed
+- fix(ios): keep montage photo timing exact and reorder finished clips (KRI-1651) (#2542) <!-- release-pr: 2542 -->
+
+## [0.91.9.0] - 2026-11-27
+
+### Changed
+- feat(ios): make overlays in chat and keep the results sheet (KRI-1647, CA-8) (#2539) <!-- release-pr: 2539 -->
+
+## [0.91.8.0] - 2026-11-27
+
+### Changed
+- feat(ios): pick which research facts stay, in the chat (CA-6, KRI-1645) (#2538) <!-- release-pr: 2538 -->
+
+## [0.91.7.0] - 2026-11-27
+
+### Changed
+- feat(kria): overlay generation on the chat thread (overlay_set events, KRI-1646) (#2531) <!-- release-pr: 2531 -->
+
+## [0.91.6.0] - 2026-11-27
+
+### Changed
+- feat(kria): let the creator keep some research facts before approving (CA-5) (#2533) <!-- release-pr: 2533 -->
+
+## [0.91.5.0] - 2026-11-27
+
+### Changed
+- feat(ios): redesign style selection (CA-4, KRI-1643) (#2536) <!-- release-pr: 2536 -->
+
+## [0.91.4.0] - 2026-11-27
+
+### Changed
+- feat(ios): redesign clip reordering in chat (CA-3, KRI-1642) (#2537) <!-- release-pr: 2537 -->
+
+## [0.91.3.0] - 2026-11-27
+
+### Changed
+- feat(ios): move the existing ask cards onto the shared lifecycle (CA-2, KRI-1641) (#2534) <!-- release-pr: 2534 -->
+
+## [0.91.2.0] - 2026-11-27
+
+### Changed
+- feat(ios): give every chat ask one lifecycle and one sequence (CA-1, KRI-1640) (#2532) <!-- release-pr: 2532 -->
+
+## [0.91.1.0] - 2026-11-27
+
+### Changed
+- ci(ios): start the main-push Mac lane and TestFlight dispatch only when an iPhone or release input changed (KRI-1547) (#2484) <!-- release-pr: 2484 -->
+
+## [0.91.0.0] - 2026-11-26
+
+### Added
+- feat: the Talking speaker's place and size change per section; chat edits one section (KRI-1558) (#2456) <!-- release-pr: 2456 -->
+
+## [0.90.33.0] - 2026-11-26
+
+### Changed
+- feat(kria): the AI picks a story order for clips nobody placed (KRI-1593) (#2502) <!-- release-pr: 2502 -->
+
+## [0.90.32.0] - 2026-11-26
+
+### Changed
+- fix(kria): judge 'use my voiceover' and 'fill the rest' on a finished phone Voiceover (KRI-1517) (#2515) <!-- release-pr: 2515 -->
+
+## [0.90.31.0] - 2026-11-26
+
+### Changed
+- fix(kria): no heads-up about Kria's own hook, story or archetype nobody asked for (KRI-1474) (#2512) <!-- release-pr: 2512 -->
+
+## [0.90.30.0] - 2026-11-26
+
+### Changed
+- fix(kria): Cusco T3 "Sticker 1": cleanup cuts a pause whisper stretched both neighbouring words into (KRI-1627) (#2514) <!-- release-pr: 2514 -->
+
+## [0.90.29.0] - 2026-11-26
+
+### Fixed
+- fix(kria): "fill the rest with the other clips" is never a clip question (KRI-1519) (#2506) <!-- release-pr: 2506 -->
+
+## [0.90.28.0] - 2026-11-26
+
+### Fixed
+- fix(kria): "use only the good take" keeps only that clip on a Talking edit (KRI-1523) (#2508) <!-- release-pr: 2508 -->
+
+## [0.90.27.0] - 2026-11-26
+
+### Changed
+- docs(ci): failure-log rows for #2525, #2527, #2529 and #2530 (#2535) <!-- release-pr: 2535 -->
+
+## [0.90.26.0] - 2026-11-26
+
+### Changed
+- feat(ios): dim a clip or photo 0-100% in the editor and from chat, drawn on the phone under text (KRI-1608) (#2499) <!-- release-pr: 2499 -->
+
+## [0.90.25.0] - 2026-11-26
+
+### Changed
+- ci(api): the shard fails unless every xdist worker ran on its own database (KRI-1637) (#2528) <!-- release-pr: 2528 -->
+
+## [0.90.24.0] - 2026-11-26
+
+### Changed
+- fix(ios): UI tests no longer wait 60 s for idle after a doubled animation start on a freed layer (KRI-1604) (#2529) <!-- release-pr: 2529 -->
+
+## [0.90.23.0] - 2026-11-26
+
+### Changed
+- ci(ios): mark the keyboard's first-use tip as shown on the test simulator (KRI-1639) (#2527) <!-- release-pr: 2527 -->
+
+## [0.90.22.0] - 2026-11-26
+
+### Changed
+- test(intro-styles): fail on a title that touches a caption, over fixed job ids (KRI-1638) (#2530) <!-- release-pr: 2530 -->
+
+## [0.90.21.0] - 2026-11-25
+
+### Changed
+- ci(api): one test database per xdist worker, behind a switch that is off (KRI-1637) (#2526) <!-- release-pr: 2526 -->
+
+## [0.90.20.0] - 2026-11-25
+
+### Changed
+- test(ios): the connected-panels test plays a video that cannot end between its play and pause taps (KRI-1604) (#2525) <!-- release-pr: 2525 -->
+
+## [0.90.19.0] - 2026-11-25
+
+### Changed
+- feat(ios): Try intro styles offers fitted intro looks the creator picks on tap (KRI-1633) (#2522) <!-- release-pr: 2522 -->
+
+## [0.90.18.0] - 2026-11-25
+
+### Changed
+- feat(intro): Try intro styles on tap, backend (KRI-1633) (#2521) <!-- release-pr: 2521 -->
+
+## [0.90.17.0] - 2026-11-25
+
+### Changed
+- docs(ci): failure log row for the Save tapped during an editor load (KRI-1617) (#2524) <!-- release-pr: 2524 -->
+
+## [0.90.16.0] - 2026-11-25
+
+### Changed
+- fix(ios): slide-to-select auto-scroll keeps its speed on a slow device (KRI-1602) (#2493) <!-- release-pr: 2493 -->
+
+## [0.90.15.0] - 2026-11-25
+
+### Changed
+- fix(ios): Save tapped while the editor is still loading runs when it is ready (KRI-1617) (#2518) <!-- release-pr: 2518 -->
+
+## [0.90.14.0] - 2026-11-24
+
+### Changed
+- fix(ci): an editor change also runs the UI tests from other groups that enter the editor (KRI-1632) (#2520) <!-- release-pr: 2520 -->
+
+## [0.90.13.0] - 2026-11-24
+
+### Changed
+- fix(kria): Cusco T4 review judges each named moment on a Voiceover and says when its words are gone (KRI-1517) (#2513) <!-- release-pr: 2513 -->
+
+## [0.90.12.0] - 2026-11-24
+
+### Changed
+- docs(ci): failure-log rows for the five failures fixed on 2026-11-24 (#2519) <!-- release-pr: 2519 -->
+
+## [0.90.11.0] - 2026-11-24
+
+### Changed
+- test(ios): UI tests tap a format card only once it accepts taps (KRI-1604) (#2507) <!-- release-pr: 2507 -->
+
+## [0.90.10.0] - 2026-11-24
+
+### Changed
+- test(notifications): notification delivery tests no longer collide across test workers (KRI-1630) (#2517) <!-- release-pr: 2517 -->
+
+## [0.90.9.0] - 2026-11-24
+
+### Changed
+- fix(captions): caption correction keeps the words that were said (KRI-1520) (#2505) <!-- release-pr: 2505 -->
+
+## [0.90.8.0] - 2026-11-24
+
+### Changed
+- fix(kria): tight pauses work on a take recorded loud, and the 0.3 s promise names the noisy-take exception (KRI-1524) (#2509) <!-- release-pr: 2509 -->
+
+## [0.90.7.0] - 2026-11-24
+
+### Changed
+- fix(overlays): the intro render check no longer sits at the 60 s test limit (KRI-1629) (#2516) <!-- release-pr: 2516 -->
+
+## [0.90.6.0] - 2026-11-24
+
+### Changed
+- feat(intro): a bounded agent picks the intro scene from issued option ids, or declines (KRI-1612) (#2504) <!-- release-pr: 2504 -->
+
+## [0.90.5.0] - 2026-11-24
+
+### Changed
+- feat(intro): reference intake and a variety report in CI (KRI-1614) (#2503) <!-- release-pr: 2503 -->
+
+## [0.90.4.0] - 2026-11-24
+
+### Changed
+- feat(intro): server-issued options and a seeded pick for Talking intro scenes (KRI-1611) (#2501) <!-- release-pr: 2501 -->
+
+## [0.90.3.0] - 2026-11-24
+
+### Changed
+- test(ios): a request from an earlier test never reaches the next test's fake server (KRI-1607) (#2511) <!-- release-pr: 2511 -->
+
+## [0.90.2.0] - 2026-11-24
+
+### Changed
+- test(ios): phone-render tests wait for the session's own reads before each check (KRI-1605) (#2510) <!-- release-pr: 2510 -->
+
+## [0.90.1.0] - 2026-11-24
+
+### Changed
+- feat(intro): IntroScene schema, compiler to title rows, five teardowns, render check (KRI-1610) (#2500) <!-- release-pr: 2500 -->
+
+## [0.90.0.0] - 2026-11-24
+
+### Added
+- feat(kria): offer several opening titles grounded in what the creator said (KRI-1560) (#2455) <!-- release-pr: 2455 -->
+
+## [0.89.114.0] - 2026-11-24
+
+### Changed
+- feat(kria): named sound cues on a phone montage with a recorded voiceover, sound only, behind a flag (KRI-1598) (#2496) <!-- release-pr: 2496 -->
+
 ## [0.89.113.0] - 2026-11-24
 
 ### Changed

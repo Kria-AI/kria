@@ -211,7 +211,7 @@ async def test_sweep_expires_an_unattended_approval_and_promotes_the_successor(m
                 )
             )
         ]
-    assert any("expired" in (c or "") for c in events)
+    assert any("timed out" in (c or "") for c in events)
     # (another xdist worker's sweep may have expired it first; either way it was promoted)
     assert queued_id in published or _turn_status(queued_id) in {"pending", "planning", "completed"}
 
@@ -356,7 +356,7 @@ async def test_submit_expires_an_overdue_approval_instead_of_deadlocking(  # noq
                 )
             )
         ]
-        assert any("expired" in (c or "") for c in events)
+        assert any("timed out" in (c or "") for c in events)
     # The earlier queued follow-up is promoted exactly once; the new message queues behind it.
     assert _turn_status(queued_id) == "pending"
     assert accepted.status == "queued"
@@ -376,7 +376,7 @@ def _expiry_notices(thread_id: uuid.UUID) -> list[str]:
                     CreationThreadEvent.event_type == "assistant_error",
                 )
             )
-            if "expired" in (c or "")
+            if "timed out" in (c or "")
         ]
 
 

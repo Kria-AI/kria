@@ -43,8 +43,19 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(NSDictionary(dictionary: after.mix), NSDictionary(dictionary: before.mix), file: file, line: line)
     }
 
+    /// Opens the selected clip's Clip panel from the context strip, on "Edit" or the named tab ("Speed", "Transition", "Sound").
+    private func openClipPanel(_ tab: String? = nil, in app: XCUIApplication) {
+        app.buttons["native-editor-adjust"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch.waitForExistence(timeout: 5))
+        if let tab { app.buttons["native-editor-clip-tab-\(tab)"].tap() }
+    }
+
+    private func closeClipPanel(in app: XCUIApplication) {
+        app.buttons["native-editor-clip-done"].tap()
+    }
+
     private func revealSplitControl(_ control: XCUIElement, in app: XCUIApplication) {
-        for _ in 0..<10 where !control.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        for _ in 0..<10 where !control.isHittable { app.scrollViews["native-editor-clip-scroll"].swipeUp() }
         XCTAssertTrue(control.waitForExistence(timeout: 5))
         XCTAssertTrue(control.isHittable)
         XCTAssertTrue(control.isEnabled)
@@ -75,7 +86,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         source.tap()
     }
 
-    /// Replace footage in the Adjust sheet of the selected split member, choosing footage already in the edit.
+    /// Replace footage in the Clip panel of the selected split member, choosing footage already in the edit.
     private func replaceFootage(withSource label: String, in app: XCUIApplication) {
         let replace = app.buttons["native-editor-split-replace"]
         revealSplitControl(replace, in: app)
@@ -330,6 +341,85 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-preview-fallback"].exists)
     }
 
+    func testStandalonePhotoHoldDragSaveAndReopen() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-photo-hold",
+            "-ui-testing-editor-photo-hold-reset", "-ui-testing-editor-live-preview",
+            "-ui-testing-editor-document-snapshot"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        func rows() throws -> [[String: Any]] {
+            let snapshot = app.descendants(matching: .any)["native-editor-test-document"].firstMatch
+            XCTAssertTrue(snapshot.waitForExistence(timeout: 10))
+            let data = try XCTUnwrap((snapshot.value as? String)?.data(using: .utf8))
+            let root = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            let payload = try XCTUnwrap(root["editor_payload"] as? [String: Any])
+            let sections = try XCTUnwrap(payload["sections"] as? [String: Any])
+            return try XCTUnwrap(sections["timeline_slots"] as? [[String: Any]])
+        }
+        func duration(_ row: [String: Any]) throws -> Double {
+            try XCTUnwrap(row["duration_s"] as? Double)
+        }
+        let before = try rows()
+        XCTAssertEqual(before.count, 3)
+        XCTAssertEqual(before[0]["source_kind"] as? String, "image")
+        XCTAssertEqual(before[1]["media_kind"] as? String, "image")
+        let first = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        first.tap()
+        let range = app.buttons["native-editor-clip-range"]
+        XCTAssertTrue(range.waitForExistence(timeout: 5))
+        XCTAssertFalse(range.isEnabled, "A photo has no source range; its timeline handles change the hold")
+        let trailing = app.descendants(matching: .any)["native-editor-trim-trailing"].firstMatch
+        XCTAssertTrue(trailing.waitForExistence(timeout: 5))
+        dragHandle(trailing, by: 36)
+        let extended = try rows()
+        XCTAssertGreaterThan(try duration(extended[0]), try duration(before[0]) + 0.2)
+        XCTAssertEqual(try duration(extended[1]), try duration(before[1]), accuracy: 0.001)
+        XCTAssertEqual(try duration(extended[2]), try duration(before[2]), accuracy: 0.001)
+        XCTAssertEqual(extended[0]["in_s"] as? Double, 0)
+        XCTAssertNil(extended[0]["source_end_s"] as? Double)
+        XCTAssertNil(extended[0]["playback_rate"] as? Double)
+
+        let undo = app.buttons["native-editor-undo"]
+        XCTAssertTrue(undo.isEnabled)
+        undo.tap()
+        XCTAssertEqual(try duration(rows()[0]), try duration(before[0]), accuracy: 0.001)
+        app.buttons["native-editor-redo"].tap()
+        XCTAssertEqual(try duration(rows()[0]), try duration(extended[0]), accuracy: 0.001)
+
+        let second = app.descendants(matching: .any)["native-editor-clip-2"].firstMatch
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        second.tap()
+        XCTAssertFalse(range.isEnabled)
+        XCTAssertTrue(trailing.waitForExistence(timeout: 5))
+        dragHandle(trailing, by: 36)
+        let both = try rows()
+        XCTAssertEqual(try duration(both[0]), try duration(extended[0]), accuracy: 0.001)
+        XCTAssertGreaterThan(try duration(both[1]), try duration(before[1]) + 0.2)
+        XCTAssertEqual(try duration(both[2]), try duration(before[2]), accuracy: 0.001)
+        XCTAssertEqual(both[1]["in_s"] as? Double, 0)
+
+        let save = app.buttons["native-editor-save"]
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@ AND isEnabled == false", "Saved"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 40), .completed)
+        let receipt = try rows()
+        app.terminate()
+        app.launchArguments.removeAll { $0 == "-ui-testing-editor-photo-hold-reset" }
+        app.launch()
+        let reopened = try rows()
+        XCTAssertEqual(reopened.count, 3)
+        XCTAssertEqual(reopened.map { $0["media_id"] as? String }, before.map { $0["media_id"] as? String })
+        for index in reopened.indices {
+            XCTAssertEqual(try duration(reopened[index]), try duration(receipt[index]), accuracy: 0.001)
+            XCTAssertEqual(reopened[index]["in_s"] as? Double, before[index]["in_s"] as? Double)
+        }
+        XCTAssertFalse(app.buttons["native-editor-save"].isEnabled)
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-preview-fallback"].exists)
+    }
+
     func testSplitPanelTrimCutDuplicateAndUndoKeepPeersExact() throws {
         let (app, original) = try launchTwoPanelAcceptance()
         let editedID = try XCTUnwrap(original.rows[0]["slot_id"] as? String)
@@ -372,11 +462,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: clip.frame.width / 2, dy: 0)),
             withVelocity: 20, thenHoldForDuration: 0.3)
         XCTAssertTrue(clip.isSelected, "Seeking with the playhead must retain the clip selected for cutting")
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let cut = app.buttons["native-editor-split-cut"]
         revealSplitControl(cut, in: app)
         cut.tap()
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let divided = try splitSnapshot(app)
         XCTAssertEqual(divided.rows.count, 4)
         let pieces = divided.rows.filter { $0["split_panel_index"] as? Int == 0 }
@@ -402,11 +492,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(NSArray(array: enlarged.rows), NSArray(array: divided.rows), "Zoom must not edit either cut piece or its peer")
         XCTAssertEqual(NSArray(array: enlarged.sections), NSArray(array: divided.sections))
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let duplicate = app.buttons["native-editor-split-duplicate"]
         revealSplitControl(duplicate, in: app)
         duplicate.tap()
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let duplicated = try splitSnapshot(app)
         XCTAssertEqual(duplicated.rows.count, 5)
         let copies = duplicated.rows.filter { $0["split_panel_index"] as? Int == 0 }
@@ -436,11 +526,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let (app, original) = try launchTwoPanelAcceptance()
         let editedID = try XCTUnwrap(original.rows[1]["slot_id"] as? String)
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel("Speed", in: app)
         let speed = app.sliders["native-editor-playback-rate"]
         revealSplitControl(speed, in: app)
         dragSplitSlider(speed, toNormalizedPosition: 1, in: app)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let retimed = try splitSnapshot(app)
         let fast = try retimed.row(editedID)
         let rate = try XCTUnwrap(fast["playback_rate"] as? Double)
@@ -448,7 +538,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(fast["duration_s"] as? Double), 4 / rate, accuracy: 0.001)
         try assertSplitPeers(original, unchangedIn: retimed, excluding: [editedID])
 
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let crop = app.buttons["native-editor-footage-crop"]
         revealSplitControl(crop, in: app)
         crop.tap()
@@ -466,8 +556,8 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertTrue(cropImage.exists)
         XCTAssertTrue(cropEditor.frame.contains(cropImage.frame))
         cropImage.pinch(withScale: 2, velocity: 1)
-        app.buttons["native-editor-crop-done"].tap()
         app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let cropped = try splitSnapshot(app)
         let croppedRow = try cropped.row(editedID)
         let rectangle = try XCTUnwrap(croppedRow["source_crop"] as? [String: Double])
@@ -479,11 +569,11 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(croppedRow["duration_s"] as? Double, fast["duration_s"] as? Double)
         try assertSplitPeers(original, unchangedIn: cropped, excluding: [editedID])
 
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel("Sound", in: app)
         let volume = app.sliders["native-editor-clip-source-volume"]
         revealSplitControl(volume, in: app)
         dragSplitSlider(volume, toNormalizedPosition: 0.2, in: app)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let quieter = try splitSnapshot(app)
         let quietRow = try quieter.row(editedID)
         let gain = try XCTUnwrap(quietRow["source_audio_volume"] as? Double)
@@ -510,7 +600,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         // the home indicator. Keep the complete track inside the inspector first.
         let safeBottom = app.frame.maxY - 60
         for _ in 0..<6 where slider.frame.maxY > safeBottom {
-            let form = app.collectionViews.firstMatch
+            let form = app.scrollViews["native-editor-clip-scroll"]
             let start = form.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.65))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -100)))
         }
@@ -579,13 +669,13 @@ final class NativeEditorInspectorUITests: XCTestCase {
         fillEmptyPanel("Bottom", withFootage: "Clip 1", in: app)
         app.buttons["native-editor-split-done"].tap()
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         replaceFootage(withSource: "Clip 2", in: app)
-        let photoSpeed = app.staticTexts["Photos do not have playback speed."]
-        for _ in 0..<5 where !photoSpeed.isHittable { app.swipeUp() }
-        XCTAssertTrue(photoSpeed.waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["native-editor-footage-crop"].exists)
-        app.buttons["native-editor-inspector-done"].tap()
+        app.buttons["native-editor-clip-tab-Speed"].tap()
+        let photoSpeed = app.staticTexts["Photos do not have playback speed."]
+        XCTAssertTrue(photoSpeed.waitForExistence(timeout: 10))
+        closeClipPanel(in: app)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Video top panel and unused photo replacement below"
         attachment.lifetime = .keepAlways
@@ -599,34 +689,33 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20))
         clip.tap()
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let duplicate = app.buttons["native-editor-split-duplicate"]
-        for _ in 0..<5 where !duplicate.isHittable { app.swipeUp() }
+        revealSplitControl(duplicate, in: app)
         XCTAssertTrue(duplicate.isHittable)
         XCTAssertTrue(app.buttons["native-editor-split-cut"].exists)
         XCTAssertTrue(app.buttons["native-editor-split-replace"].exists)
-        XCTAssertFalse(app.buttons["native-editor-split-create-2"].exists, "Split lives only in the tool rail, never in Adjust")
+        XCTAssertFalse(app.buttons["native-editor-split-create-2"].exists, "Split lives only in the tool rail, never in the Clip panel")
         XCTAssertFalse(app.buttons["native-editor-split-create-3"].exists)
         duplicate.tap()
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         let timeline = app.descendants(matching: .any)["native-editor-timeline-content"].firstMatch
         XCTAssertTrue((timeline.value as? String)?.contains("of 0:10.0") == true)
     }
 
-    func testSplitToolCreatesFillsAndLaysOutThreePanels() {
+    func testSplitToolCreatesFillsAndLaysOutThreePanels() throws {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-split-screen"]
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-split-screen", "-ui-testing-editor-document-snapshot"]
         app.launch()
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20))
         clip.tap()
         // Adjust carries no split creation or layout controls; the tool rail is the one way in.
-        app.buttons["native-editor-adjust"].tap()
-        XCTAssertTrue(app.buttons["native-editor-inspector-done"].waitForExistence(timeout: 5))
+        openClipPanel(in: app)
         XCTAssertFalse(app.buttons["native-editor-split-create-2"].exists)
         XCTAssertFalse(app.segmentedControls["native-editor-split-count"].exists)
         XCTAssertFalse(app.sliders["native-editor-split-gutter"].exists)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
         createSplit(panels: 2, in: app)
         fillEmptyPanel("Bottom", withFootage: "Clip 1", in: app)
         let count = app.segmentedControls["native-editor-split-count"]
@@ -646,16 +735,13 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertTrue(app.buttons["native-editor-split-remove"].exists)
         app.buttons["native-editor-split-done"].tap()
         selectTimelineClip(2, in: app)
-        app.buttons["native-editor-adjust"].tap()
+        openClipPanel(in: app)
         let crop = app.buttons["native-editor-footage-crop"]
-        for _ in 0..<5 where !crop.isHittable { app.swipeUp() }
-        XCTAssertTrue(crop.isHittable)
+        revealSplitControl(crop, in: app)
         replaceFootage(withSource: "Clip 2", in: app)
-        let source = app.descendants(matching: .any)["native-editor-split-source"].firstMatch
-        let replaced = NSPredicate { _, _ in source.label == "Footage, Clip 2" }
-        expectation(for: replaced, evaluatedWith: source)
-        waitForExpectations(timeout: 5)
-        app.buttons["native-editor-inspector-done"].tap()
+        closeClipPanel(in: app)
+        let panelRows = try splitSnapshot(app).rows.filter { $0["split_panel_index"] as? Int == 1 }
+        XCTAssertEqual(panelRows.compactMap { $0["clip_index"] as? Int }, [1], "the bottom panel now plays Clip 2")
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Three independently editable split-screen panels"
         attachment.lifetime = .keepAlways
@@ -739,7 +825,10 @@ final class NativeEditorInspectorUITests: XCTestCase {
 
     func testConnectedPanelsKeepRailAndPreviewStableAndCollapseActiveTool() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-source-text"]
+        // The long video: this test taps play and then pause, and on a slow Mac the two taps reached the app 5.4 s
+        // apart (nightly 45534171654). The usual 5.6 s fixture had ended by then, so the second tap started it
+        // over and the button read "Pause preview". Twenty seconds cannot end in between.
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-source-text", "-ui-testing-editor-long-video"]
         app.launchEnvironment["UI_TEST_EDITOR_WIDTH"] = "390"
         app.launch()
         let rail = app.descendants(matching: .any)["native-editor-tool-rail"].firstMatch
@@ -875,11 +964,15 @@ final class NativeEditorInspectorUITests: XCTestCase {
 
     func testFourToolRailIsAPlainRowNotAScrollViewSoSwipesNeverStartOnIt() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor"]
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals"]
         app.launchEnvironment["UI_TEST_EDITOR_WIDTH"] = "390"
         app.launch()
         XCTAssertTrue(app.buttons["native-editor-tool-text"].waitForExistence(timeout: 20))
         XCTAssertEqual(app.scrollViews.containing(.button, identifier: "native-editor-tool-text").count, 0, "a rail that fits must not be a scroll view")
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-clip-1"].firstMatch.exists)
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-clip-2"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["native-editor-tool-reorder"].exists, "A single included clip cannot be reordered")
+        XCTAssertFalse(app.buttons["native-editor-reorder-clips"].exists)
     }
 
     func testVisiblePanelHandleExpandsAndRestoresEveryTool() {
@@ -1291,6 +1384,74 @@ final class NativeEditorInspectorUITests: XCTestCase {
 
         app.buttons["native-editor-undo"].tap()
         XCTAssertEqual(clipDurations(app), ["1.000", "1.400", "1.200"], "one Undo restores the order")
+    }
+
+    func testReorderSheetAppliesTheWholeOrderInOneUndoStep() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-reorder-clips"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        let open = assertReorderToolbar(app)
+        let toolbarCapture = XCTAttachment(screenshot: app.screenshot())
+        toolbarCapture.name = "reorder-bottom-toolbar"
+        toolbarCapture.lifetime = .keepAlways
+        add(toolbarCapture)
+        open.tap()
+        let sheet = app.descendants(matching: .any)["native-editor-reorder-list"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 10))
+        let sheetCapture = XCTAttachment(screenshot: app.screenshot())
+        sheetCapture.name = "reorder-bottom-toolbar-sheet"
+        sheetCapture.lifetime = .keepAlways
+        add(sheetCapture)
+        let before = sheet.value as? String ?? ""
+        let ids = before.split(separator: ",").map(String.init)
+        XCTAssertEqual(ids.count, 3)
+        guard ids.count == 3 else { return }
+        XCTAssertFalse(app.staticTexts["3 clips"].exists, "no clip count in the header")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'was '")).firstMatch.exists, "no was-N text")
+        app.buttons["native-editor-reorder-down-\(ids[0])"].tap()
+        XCTAssertEqual(sheet.value as? String, [ids[1], ids[0], ids[2]].joined(separator: ","))
+        app.buttons["native-editor-reorder-use"].tap()
+        XCTAssertEqual(clipDurations(app), ["1.400", "1.000", "1.200"])
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertEqual(clipDurations(app), ["1.000", "1.400", "1.200"])
+    }
+
+    func testReorderToolbarFitsAllFiveToolsInNarrowEditor() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-reorder-clips"]
+        app.launchEnvironment["UI_TEST_EDITOR_WIDTH"] = "320"
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        _ = assertReorderToolbar(app)
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "reorder-bottom-toolbar-narrow"
+        capture.lifetime = .keepAlways
+        add(capture)
+    }
+
+    @discardableResult
+    private func assertReorderToolbar(_ app: XCUIApplication) -> XCUIElement {
+        let rail = app.descendants(matching: .any)["native-editor-tool-rail"].firstMatch
+        XCTAssertTrue(rail.waitForExistence(timeout: 10))
+        let tools = ["text", "captions", "visuals", "reorder", "sounds"].map {
+            app.buttons["native-editor-tool-" + $0]
+        }
+        let reorder = tools[3]
+        XCTAssertTrue(reorder.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "native-editor-tool-reorder").count, 1)
+        XCTAssertFalse(app.buttons["native-editor-reorder-clips"].exists)
+        XCTAssertEqual(reorder.label, "Reorder")
+        for tool in tools {
+            XCTAssertTrue(tool.isHittable, "All five tools must be immediately reachable")
+            XCTAssertGreaterThanOrEqual(tool.frame.width, 44)
+            XCTAssertGreaterThanOrEqual(tool.frame.minX, rail.frame.minX - 1)
+            XCTAssertLessThanOrEqual(tool.frame.maxX, rail.frame.maxX + 1)
+            XCTAssertEqual(tool.frame.midY, rail.frame.midY, accuracy: 4)
+        }
+        XCTAssertEqual(tools.map { $0.frame.midX }, tools.map { $0.frame.midX }.sorted())
+        XCTAssertEqual(app.scrollViews.containing(.button, identifier: "native-editor-tool-reorder").count, 0)
+        return reorder
     }
 
     func testQuickSwipeAcrossAClipSeeksInsteadOfReordering() {
@@ -1728,16 +1889,21 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native-editor-tool-styles"].exists)
         XCTAssertFalse(app.buttons["native-editor-tool-overlays"].exists)
         let previewHeightBeforeSelection = preview.frame.height
-        let tools = ["text", "captions", "visuals", "sounds"]
+        // This fixture has more than one clip, so the rail offers Reorder (KRI-1651) between Visuals and Sounds.
+        let tools = ["text", "captions", "visuals", "reorder", "sounds"]
         let buttons = tools.map { app.buttons["native-editor-tool-\($0)"] }
         for button in buttons {
             XCTAssertTrue(button.waitForExistence(timeout: 2), "Every tool must remain in the tool rail")
             XCTAssertTrue(button.isHittable, "Every tool must remain reachable without horizontal scrolling")
         }
+        // The spacing checks below read these as neighbours. A tool the list does not name sits between two of
+        // them and shows up as a one-button gap (KRI-1663), so say that here instead.
+        let railTools = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "native-editor-tool-"))
+        XCTAssertEqual(railTools.count, tools.count, "The rail holds a tool this test does not list; add it to `tools` in rail order")
         let widths = buttons.map(\.frame.width)
         for width in widths.dropFirst() { XCTAssertEqual(width, widths[0], accuracy: 2) }
         XCTAssertEqual(buttons[0].frame.minX, toolRail.frame.minX + 8, accuracy: 2)
-        XCTAssertEqual(buttons[3].frame.maxX, toolRail.frame.maxX - 8, accuracy: 2)
+        XCTAssertEqual(buttons[buttons.count - 1].frame.maxX, toolRail.frame.maxX - 8, accuracy: 2)
         for index in 1..<buttons.count {
             XCTAssertEqual(buttons[index].frame.minX - buttons[index - 1].frame.maxX, 2, accuracy: 2)
         }
@@ -1800,15 +1966,18 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let songRow = app.descendants(matching: .any)["native-editor-your-song"].firstMatch
         XCTAssertTrue(songRow.waitForExistence(timeout: 4))
         assertTouchTarget(songRow.frame.height, "the song row keeps a 44pt touch target")
-        XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-note"].firstMatch.exists)
+        XCTAssertEqual(songRow.label, "Midnight Drive", "the card names the song and nothing else")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-your-song-note"].firstMatch.exists, "no helper note under the song")
+        XCTAssertFalse(app.staticTexts["0%"].exists || app.staticTexts["100%"].exists, "no volume end labels")
         XCTAssertFalse(app.textFields["native-editor-music-track-input"].exists, "the song is a project asset, not a track ID")
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-music-volume"].firstMatch.exists)
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-volume"].firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["80%"].exists, "the saved song level is shown")
+        XCTAssertEqual(app.sliders["native-editor-your-song-volume"].value as? String, "80%", "the saved song level lives in the slider")
+        XCTAssertFalse(app.staticTexts["Background"].exists, "the song card does not repeat its mode")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-start"].firstMatch.exists)
         XCTAssertTrue(app.staticTexts["Starts at 0:10"].exists)
         XCTAssertTrue(app.staticTexts["Ends at 0:20"].exists)
-        XCTAssertTrue(app.staticTexts["Plays 0:10 – 0:20"].exists)
+        XCTAssertTrue(app.staticTexts["Plays 0:10 – 0:20"].exists, "the Trim bar keeps its own range readout")
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-your-song-start-locked"].firstMatch.exists)
         XCTAssertFalse(app.buttons["native-editor-save"].exists, "the header is away while Sounds is open")
 
@@ -1863,7 +2032,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.buttons["native-editor-tool-sounds"].tap()
         let row = app.descendants(matching: .any)["native-editor-your-song"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 4))
-        XCTAssertEqual(row.label, "Midnight Drive, Plays 1:48 – 1:58, Lip-sync · master audio")
+        XCTAssertEqual(row.label, "Midnight Drive")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-volume"].firstMatch.exists)
         XCTAssertTrue(app.buttons["native-editor-your-song-remove"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-your-song-start-locked"].firstMatch.exists, "trim replaces the lock")
@@ -1920,7 +2089,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.buttons["native-editor-tool-sounds"].tap()
         let row = app.descendants(matching: .any)["native-editor-your-song"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 4))
-        XCTAssertEqual(row.label, "Midnight Drive, Plays 1:48 – 1:53, Lip-sync · master audio")
+        XCTAssertEqual(row.label, "Midnight Drive")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-volume"].firstMatch.exists)
         XCTAssertTrue(app.buttons["native-editor-your-song-remove"].exists)
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-your-song-start-locked"].firstMatch.exists)
@@ -1944,19 +2113,16 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native-editor-save"].isEnabled)
 
         app.buttons["native-editor-tool-sounds"].tap()
-        let control = app.descendants(matching: .any)["native-editor-original-audio-volume"].firstMatch
-        XCTAssertTrue(control.waitForExistence(timeout: 4), "Sounds carries an Original audio control")
-        let percent = app.staticTexts["native-editor-original-audio-percent"]
-        XCTAssertTrue(percent.exists)
-        XCTAssertEqual(percent.label, "0%", "the song plays alone until the creator turns the camera up")
-        let slider = app.sliders["Original audio volume"]
-        XCTAssertTrue(slider.waitForExistence(timeout: 4))
-        assertTouchTarget(control.frame.height, "the control keeps a 44pt touch target")
+        let slider = app.sliders["native-editor-original-audio-volume"]
+        XCTAssertTrue(slider.waitForExistence(timeout: 4), "Sounds carries an Original audio control")
+        XCTAssertEqual(slider.value as? String, "0%", "the song plays alone until the creator turns the camera up")
+        assertTouchTarget(slider.frame.height, "the Original audio slider keeps a 44pt touch target")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-original-audio-note"].firstMatch.exists, "an editable control needs no note")
         // Scroll the control into the panel's reachable area if the song controls pushed it down.
         let scroll = app.scrollViews["native-editor-sounds-scroll"]
         if !slider.isHittable { scroll.swipeUp() }
         slider.adjust(toNormalizedSliderPosition: 0.5)
-        XCTAssertNotEqual(percent.label, "0%", "moving the slider changes the level")
+        XCTAssertNotEqual(slider.value as? String, "0%", "moving the slider changes the level")
         app.buttons["native-editor-sounds-done"].tap()
         XCTAssertTrue(app.buttons["native-editor-save"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "a level change is an unsaved edit")
@@ -1975,6 +2141,38 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertEqual(audio.value as? String, "Off", "tapping Audio mutes this clip")
         audio.tap()
         XCTAssertEqual(audio.value as? String, "On", "and tapping again brings it back")
+    }
+
+    /// The Clip panel's Volume slider (0 = off) on a video whose camera sound is off for the whole video: raising one clip
+    /// hears that clip, raises the whole video's level, and one Undo puts both back.
+    func testClipPanelVolumeHearsTheClipAndRaisesTheWholeVideoInOneUndoStep() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes", "-ui-testing-editor-user-song-lipsync"]
+        app.launch()
+        let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+        XCTAssertTrue(clip.waitForExistence(timeout: 8))
+        clip.tap()
+        let audio = app.buttons["native-editor-clip-audio"]
+        XCTAssertTrue(audio.waitForExistence(timeout: 4))
+        XCTAssertEqual(audio.value as? String, "Off", "the song plays alone until the creator turns a clip up")
+
+        openClipPanel("Sound", in: app)
+        let volume = app.sliders["native-editor-clip-source-volume"]
+        XCTAssertTrue(volume.waitForExistence(timeout: 4))
+        XCTAssertEqual(volume.value as? String, "0 percent")
+        volume.adjust(toNormalizedSliderPosition: 0.5)
+        let raised = Int((volume.value as? String)?.components(separatedBy: " ").first ?? "") ?? 0
+        XCTAssertGreaterThan(raised, 0, "the slider moved off 0")
+        closeClipPanel(in: app)
+        XCTAssertEqual(audio.value as? String, "On")
+        app.buttons["native-editor-tool-sounds"].tap()
+        XCTAssertEqual(app.sliders["native-editor-original-audio-volume"].value as? String, "100%", "the whole video's camera sound came up with the clip")
+        app.buttons["native-editor-sounds-done"].tap()
+
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertEqual(audio.value as? String, "Off", "one Undo takes the clip and the whole video's level back together")
+        app.buttons["native-editor-tool-sounds"].tap()
+        XCTAssertEqual(app.sliders["native-editor-original-audio-volume"].value as? String, "0%")
     }
 
     func testSongReferenceBarKeepsTimelineAndToolsOnScreen() {
@@ -2217,12 +2415,12 @@ final class NativeEditorInspectorUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-text-panel"].exists)
         text.tap()
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-text-panel"].waitForExistence(timeout: 3))
-        // KRI-508: the second tap opens Edit text with the keyboard up; Start/End sit under the box.
+        // KRI-508: the second tap opens Edit text with the keyboard up. Timing is edited on the timeline, not here.
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-text-content"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["native-editor-text-timing"].exists, "there is no Timing button")
-        XCTAssertTrue(app.textFields["native-editor-text-time-start"].exists)
-        XCTAssertTrue(app.textFields["native-editor-text-time-end"].exists)
+        XCTAssertFalse(app.textFields["native-editor-text-time-start"].exists, "the timeline owns Start")
+        XCTAssertFalse(app.textFields["native-editor-text-time-end"].exists, "the timeline owns End")
         XCTAssertTrue(app.buttons["native-editor-text-inspector-done"].exists)
     }
 
@@ -2597,7 +2795,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.launch()
 
         let cases: [(timelineID: String, inspectorID: String)] = [
-            ("native-editor-timeline-music-00000000-0000-4000-8000-000000000350", "native-editor-selected-music-track"),
+            ("native-editor-timeline-music-00000000-0000-4000-8000-000000000350", "native-editor-music-alignment"),
             ("native-editor-timeline-sound_effect-sfx-1", "native-editor-sfx-volume"),
             ("native-editor-timeline-media_overlay-overlay-1", "native-editor-visuals-panel"),
             ("native-editor-timeline-carousel-carousel-1", "native-editor-selected-carousel-position"),
@@ -2627,12 +2825,130 @@ final class NativeEditorInspectorUITests: XCTestCase {
             switch value.inspectorID {
             case "native-editor-visuals-panel": doneID = "native-editor-visuals-done"
             case "native-editor-sfx-volume": doneID = "native-editor-sounds-done"
+            case "native-editor-music-alignment": doneID = "native-editor-music-done"
+            case "native-editor-selected-carousel-position": doneID = "native-editor-carousel-done"
             default: doneID = "native-editor-inspector-done"
             }
             let done = app.buttons[doneID]
             XCTAssertTrue(done.exists)
             done.tap()
         }
+    }
+
+    private let musicLaneID = "native-editor-timeline-music-00000000-0000-4000-8000-000000000350"
+    private let carouselLaneID = "native-editor-timeline-carousel-carousel-1"
+
+    private func launchAllLanes() -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-preview"].firstMatch.waitForExistence(timeout: 8))
+        return app
+    }
+
+    private func panel(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
+    }
+
+    /// Controls-only Music (KRI-1665). Ways this breaks: the lane opens the stock sheet again; the Track ID field or its
+    /// "Use track" button comes back; alignment, Music start, Music or Your clips' sound write one field and read another,
+    /// so a re-opened panel shows the old value; Done leaves the lane selected behind a closed panel.
+    func testMusicLaneOpensItsOwnPanelAndKeepsWhatWasSet() {
+        let app = launchAllLanes()
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5), "the music lane opens its own bottom panel")
+        XCTAssertFalse(app.buttons["native-editor-inspector-done"].exists, "not the stock sheet")
+        XCTAssertFalse(app.textFields["native-editor-selected-music-track"].exists, "no Track ID field")
+        XCTAssertFalse(app.buttons["Use track"].exists)
+        attachShot("music-panel", app)
+
+        let preserve = app.buttons["Preserve Cuts"], resync = app.buttons["Resync Beats"]
+        XCTAssertTrue(preserve.waitForExistence(timeout: 3))
+        XCTAssertTrue(preserve.isSelected, "the saved alignment is lit")
+        resync.tap()
+        XCTAssertTrue(resync.isSelected)
+        XCTAssertFalse(preserve.isSelected)
+
+        let music = app.sliders["native-editor-selected-music-volume"]
+        XCTAssertEqual(music.value as? String, "72%", "the slider shows the level the save carries")
+        music.adjust(toNormalizedSliderPosition: 0.3)
+        let musicLevel = music.value as? String
+        XCTAssertNotEqual(musicLevel, "72%")
+        let clips = app.sliders["native-editor-original-mix"]
+        XCTAssertTrue(clips.exists, "Your clips' sound")
+        clips.adjust(toNormalizedSliderPosition: 0.5)
+        let clipsLevel = clips.value as? String
+        let start = app.sliders["native-editor-selected-music-start"]
+        start.adjust(toNormalizedSliderPosition: 0.5)
+        let startValue = start.value as? String
+        XCTAssertNotEqual(startValue, "00:00.0", "Music start moved")
+
+        app.buttons["native-editor-music-done"].tap()
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "Done closes the panel")
+        XCTAssertTrue(app.buttons["native-editor-save"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "the changes are unsaved edits")
+
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Resync Beats"].isSelected, "alignment is what was set")
+        XCTAssertEqual(app.sliders["native-editor-selected-music-volume"].value as? String, musicLevel)
+        XCTAssertEqual(app.sliders["native-editor-original-mix"].value as? String, clipsLevel)
+        XCTAssertEqual(app.sliders["native-editor-selected-music-start"].value as? String, startValue)
+    }
+
+    /// Removing from the panel's header is one undo step, closes the panel and leaves nothing selected.
+    func testRemovingMusicFromItsPanelIsOneUndoStep() {
+        let app = launchAllLanes()
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5))
+        app.buttons["native-editor-selected-music-remove"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)[musicLaneID].waitForExistence(timeout: 2), "the lane is gone")
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "and its panel with it")
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)[musicLaneID].waitForExistence(timeout: 3), "one Undo brings the music back")
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "nothing stays selected behind it")
+    }
+
+    /// Controls-only Carousel (KRI-1665): the moment is Intro / Middle / Outro and nothing else.
+    func testCarouselMomentOpensItsOwnPanelWithAPositionControl() {
+        let app = launchAllLanes()
+        tapTimelineElement(carouselLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-carousel-panel", in: app).waitForExistence(timeout: 5), "the moment opens its own bottom panel")
+        XCTAssertFalse(app.buttons["native-editor-inspector-done"].exists, "not the stock sheet")
+        for gone in ["Kind", "Moment", "In", "Out"] { XCTAssertFalse(app.staticTexts[gone].exists, "\(gone) is gone") }
+        attachShot("carousel-panel", app)
+        let intro = app.buttons["Intro"]
+        XCTAssertTrue(intro.waitForExistence(timeout: 3))
+        intro.tap()
+        XCTAssertTrue(intro.isSelected)
+        XCTAssertFalse(app.buttons["Outro"].isSelected)
+        app.buttons["native-editor-carousel-done"].tap()
+        XCTAssertFalse(panel("native-editor-carousel-panel", in: app).exists)
+        XCTAssertTrue(app.buttons["native-editor-save"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "the position is an unsaved edit")
+
+        tapTimelineElement(carouselLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-carousel-panel", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Intro"].isSelected, "the position is what was set")
+
+        app.buttons["native-editor-selected-carousel-remove"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)[carouselLaneID].waitForExistence(timeout: 2))
+        XCTAssertFalse(panel("native-editor-carousel-panel", in: app).exists)
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)[carouselLaneID].waitForExistence(timeout: 3), "one Undo brings the moment back")
+    }
+
+    /// The panel covers the timeline, so another lane is reached after Done; it opens its own panel and never stacks one.
+    func testAnotherLaneOpensItsOwnPanelAfterDone() {
+        let app = launchAllLanes()
+        tapTimelineElement(musicLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-music-panel", in: app).waitForExistence(timeout: 5))
+        app.buttons["native-editor-music-done"].tap()
+        tapTimelineElement(carouselLaneID, in: app)
+        XCTAssertTrue(panel("native-editor-carousel-panel", in: app).waitForExistence(timeout: 5))
+        XCTAssertFalse(panel("native-editor-music-panel", in: app).exists, "one panel at a time")
+        XCTAssertFalse(app.buttons["native-editor-inspector-done"].exists)
     }
 
     /// KRI-288: Effects home → library → add → edit sound → trim → use full sound → remove → home.
@@ -2646,11 +2962,14 @@ final class NativeEditorInspectorUITests: XCTestCase {
         app.buttons["native-editor-sounds-tab-Effects"].tap()
         let home = app.descendants(matching: .any)["native-editor-sfx-home"].firstMatch
         XCTAssertTrue(home.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native-editor-sfx-row-sfx-1"].exists, "the fixture sound is listed under In this edit")
+        XCTAssertTrue(app.buttons["native-editor-sfx-row-sfx-1"].exists, "the fixture sound is listed on the Effects tab")
+        XCTAssertFalse(app.staticTexts["In this edit"].exists, "no list header")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '·'")).firstMatch.exists, "rows carry no timecode")
         attachShot("sfx-1-home", app)
 
         app.buttons["native-editor-sfx-add-sound"].tap()
         XCTAssertTrue(app.buttons["native-editor-sfx-library-back"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Add at'")).firstMatch.exists, "no playhead readout")
         attachShot("sfx-2-library", app)
         let search = app.textFields["native-editor-sfx-search"]
         search.tap()
@@ -2670,6 +2989,7 @@ final class NativeEditorInspectorUITests: XCTestCase {
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: -80, dy: 0)))
         XCTAssertTrue(app.buttons["native-editor-sfx-trim-reset"].waitForExistence(timeout: 2))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH 'kept'")).firstMatch.exists, "no kept-length readout")
         attachShot("sfx-4-trim", app)
         app.buttons["native-editor-sfx-trim-reset"].tap()
         app.buttons["native-editor-sfx-trim-back"].tap()

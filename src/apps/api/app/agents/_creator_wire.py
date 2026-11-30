@@ -166,13 +166,37 @@ def copilot_operation_schemas() -> dict[str, dict]:
     return {branch["properties"]["op"]["const"]: branch for branch in ops}
 
 
-def copilot_field_schemas(names) -> dict[str, dict]:
-    """The wire type of each named Copilot field (raises on an unregistered name)."""
-    _, _, _, field = _copilot_operations()
-    return {name: field(name) for name in names}
+def copilot_patch_field_schemas(names, *, tilt: dict | None = None) -> dict[str, dict]:
+    """The wire type of each named ``patch`` key, null included where null removes the value
+    (raises on an unregistered name). ``tilt`` is the ``tilt`` object of an edit that opens
+    less of it than the wire lists (``clip_tilt_schema``)."""
+    _, _, _, patch_field = _copilot_operations(tilt)
+    return {name: patch_field(name) for name in names}
 
 
-def _copilot_operations():
+def clip_tilt_schema(*, zoom: bool = True, media_backdrop: bool = True) -> dict:
+    """A ``patch_slots`` ``tilt``: an angle, a zoom and a backdrop. ``zoom=False`` leaves out
+    ``zoom`` / ``zoom_delta`` and ``media_backdrop=False`` the ``media`` backdrop kind and its
+    ``asset_id``, for an edit whose parser refuses them (KRI-1648)."""
+    number, string = {"type": "number"}, {"type": "string"}
+    kinds = ["blank", "color", "blur", *(["media"] if media_backdrop else [])]
+    return obj(
+        {
+            "rotation_deg": number,
+            "rotation_delta_deg": number,
+            **({"zoom": number, "zoom_delta": number} if zoom else {}),
+            "backdrop": obj(
+                {
+                    "kind": {"type": "string", "enum": kinds},
+                    "color": string,
+                    **({"asset_id": string} if media_backdrop else {}),
+                }
+            ),
+        }
+    )
+
+
+def _copilot_operations(tilt: dict | None = None):
     from typing import get_args
 
     from app.agents.edit_copilot import _OP_FIELDS, _OP_REQUIRED, _STYLE_PATCH_FIELDS, _op_fields
@@ -276,6 +300,7 @@ def _copilot_operations():
         "window_end_s",
         "position_x_frac",
         "position_y_frac",
+        "dim",
     }
     list_strings = {"target_ids", "segments", "slide_ids", "asset_ids"}
     map_fields = {
@@ -320,6 +345,9 @@ def _copilot_operations():
         if name == "side":
             # KRI-1394: `make_split_full_screen` plays full screen from or until `at_s`.
             return enum("from", "until")
+        if name == "speaker_layout":
+            # KRI-1558: how the speaker is drawn in a section.
+            return enum("own", "full", "small", "picture")
         if name == "preset":
             # KRI-1162: the speaker's corner, a name and never numbers (S37).
             return enum(
@@ -341,7 +369,7 @@ def _copilot_operations():
             return number
         if name in list_strings:
             return arr(string)
-        if name in {"slide_indexes", "order"}:
+        if name in {"slide_indexes", "order", "section_numbers"}:
             return arr(integer)
         if name == "selector":
             return selector
@@ -350,21 +378,7 @@ def _copilot_operations():
         if name == "patch":
             return patch
         if name == "tilt":
-            return obj(
-                {
-                    "rotation_deg": number,
-                    "rotation_delta_deg": number,
-                    "zoom": number,
-                    "zoom_delta": number,
-                    "backdrop": obj(
-                        {
-                            "kind": enum("blank", "color", "blur", "media"),
-                            "color": string,
-                            "asset_id": string,
-                        }
-                    ),
-                }
-            )
+            return tilt if tilt is not None else clip_tilt_schema()
         if name in map_fields:
             # Dynamic preset/animation metadata remains locally validated; it is
             # structurally typed JSON, not an untyped substitute for an op.
@@ -465,21 +479,19 @@ def _copilot_operations():
             "transition_duration_s",
             "playback_rate",
             "tilt",
+            "dim",
             "rotation_delta_deg",
             "muted",
             "source_audio_volume",
         }
     )
-    patch = obj(
-        {
-            k: (
-                {"anyOf": [field(k), {"type": "null"}]}
-                if k in {"background_color", "tilt"}
-                else field(k)
-            )
-            for k in sorted(patch_names)
-        }
-    )
+
+    def patch_field(name):
+        if name in {"background_color", "tilt", "dim"}:
+            return {"anyOf": [field(name), {"type": "null"}]}
+        return field(name)
+
+    patch = obj({k: patch_field(k) for k in sorted(patch_names)})
     ops = []
     from app.agents.editor_ops_v2.split_screen import _MODELS as split_screen_models
 
@@ -521,7 +533,7 @@ def _copilot_operations():
     pending = copy.deepcopy(ops)
     for operation in pending:
         operation["required"] = ["op"]
-    return ops, pending, selector, field
+    return ops, pending, selector, patch_field
 
 
 class WireContract:

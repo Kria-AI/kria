@@ -1367,7 +1367,7 @@ def _unstated_order_defaults_to_attachment(
         and clip_paths
         and all(is_analysis_proxy_path(path) for path in clip_paths)
         and brief_order_mode(brief) is None
-        and not _edit_visuals(media_snapshot, raw, hidden_ids)
+        and not _edit_visuals(media_snapshot, raw, hidden_ids, brief=brief)
         and all(ids)
         and len(set(ids)) == len(ids) == len(edit_rows)
         and (ledger or bool(sequence))
@@ -1483,6 +1483,8 @@ def _edit_visuals(
     media_snapshot: Mapping[str, Any] | None,
     strategy: Mapping[str, Any],
     hidden_ids: frozenset[str] = frozenset(),
+    *,
+    brief: CreativeBrief | None = None,
 ) -> list[Mapping[str, Any]]:
     """KRI-1069: the Visuals a phone montage shows beside the clips, as the snapshot lists them.
 
@@ -1491,7 +1493,10 @@ def _edit_visuals(
     scope (``unified_montage.selected_visual_ids``). A snapshot that lists no Visuals (one
     written before KRI-1069) gives none.
     """
+    from app.kria.photo_placement import photo_placement_of  # noqa: PLC0415
+
     rows = (media_snapshot or {}).get(SNAPSHOT_VISUALS_KEY)
+    overlay_photos = photo_placement_of(brief) == "overlay"
     if (
         not isinstance(rows, list)
         or strategy.get("edit_format") != "montage"
@@ -1510,6 +1515,7 @@ def _edit_visuals(
         if isinstance(row, Mapping)
         and str(row.get("media_id") or "").startswith("asset-")
         and str(row["media_id"]) not in hidden_ids
+        and (not overlay_photos or row.get("kind") != "image")
         and (selected is None or str(row["media_id"]) in selected)
     ]
 
@@ -2127,7 +2133,14 @@ def build_render_contract(
         selected = set(typed.selected_media_ids or ()) - hidden_ids if typed else set()
         # KRI-1069: the Visuals the montage shows sit in the chronology by their own capture
         # time, after the clips on a tie, exactly as the planner orders them.
-        visuals = _edit_visuals(media_snapshot, raw, hidden_ids)
+        visuals = _edit_visuals(media_snapshot, raw, hidden_ids, brief=brief)
+        if brief is not None:
+            # The photo overlay requirement changes the primary picture order, not the
+            # creator's media selection.
+            removed = {
+                str(row["media_id"]) for row in _edit_visuals(media_snapshot, raw, hidden_ids)
+            } - {str(row["media_id"]) for row in visuals}
+            selected -= removed
         dates = {}
         names: dict[str, tuple[str, str]] = {}
         for ordinal, row in enumerate(rows, start=1):
@@ -2195,7 +2208,10 @@ def build_render_contract(
             sequence,
             [
                 *(str(row.get("media_id") or "") for row in edit_rows if isinstance(row, Mapping)),
-                *(str(row["media_id"]) for row in _edit_visuals(media_snapshot, raw, hidden_ids)),
+                *(
+                    str(row["media_id"])
+                    for row in _edit_visuals(media_snapshot, raw, hidden_ids, brief=brief)
+                ),
             ],
             stated_anchors(brief),
         )
@@ -2948,13 +2964,18 @@ def creator_length_note(
     return f"The video runs about {actual} seconds; you asked for {requested:g}"
 
 
+def visual_contract_media_id(visual_id: str) -> str:
+    """The creator order contract's identity for a Visuals-pool source."""
+    return f"asset-{visual_id}"
+
+
 def _contract_media_id(asset: object) -> str | None:
     """The contract's id for a recipe source: an original's media id, or ``asset-<id>`` for
     a Visuals photo or video (KRI-1069, KRI-1102). ``None`` for anything else."""
     if isinstance(asset, OriginalRenderAsset):
         return asset.media_id
     if isinstance(asset, VisualRenderAsset):
-        return f"asset-{asset.visual_id}"
+        return visual_contract_media_id(asset.visual_id)
     return None
 
 
@@ -3237,8 +3258,10 @@ def verify_phone_recipe(
             role=requirement.role,
             tolerance_s=frame,
         )
-        if not matches and requirement.role == "opening":
-            # Item 20: a " / " title drawn as one row per line, stacked top to bottom.
+        if not matches and requirement.role in ("opening", "any"):
+            # Item 20: a " / " title drawn as one row per line, stacked top to bottom. KRI-1633:
+            # a picked intro look is the same shape, and its whole-title `any` check (the second
+            # requirement of `[opening X, any X]`) reads it the same way.
             from app.pipeline.phone_title_look import stacked_title_matches  # noqa: PLC0415
 
             matches = stacked_title_matches(rendered_evidence, requirement.text, tolerance_s=frame)

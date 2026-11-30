@@ -13,6 +13,7 @@ enum NativeEditorUITestFixtures {
         case sourceText = "source-text"
         case selectionBoundary = "selection-boundary"
         case gamedayAdd = "gameday-add"
+        case photoHold = "photo-hold"
         case twoText = "two-text"
         case boundary = "boundary"
         case allLanes = "all-lanes"
@@ -64,6 +65,9 @@ enum NativeEditorUITestFixtures {
     }
 
     static func fixture(arguments: [String]) -> Fixture {
+        if arguments.contains("-ui-testing-editor-montage-layout") {
+            return Fixture(shape: .reorderClips, draft: montageLayout)
+        }
         if arguments.contains("-ui-testing-editor-split-mixed-media") {
             var value = splitScreenControls
             value.clips = Array(value.clips.prefix(1))
@@ -92,7 +96,10 @@ enum NativeEditorUITestFixtures {
         if arguments.contains("-ui-testing-editor-gameday-reset") { UserDefaults.standard.removeObject(forKey: gamedaySavedKey) }
         let shape = Shape.allCases.first { arguments.contains("-ui-testing-editor-\($0.rawValue)") } ?? .twoText
         var value = draft(for: shape)
+        // A test that taps play and then pause needs a video that cannot end between the two taps on a slow Mac.
+        if shape == .captionVisuals, arguments.contains("-ui-testing-editor-long-video") { value = captionVisuals(clipCount: 5) }
         if arguments.contains("-ui-testing-editor-dual-captions") { value = dualCaptions(arguments: arguments) }
+        if IntroStylesUITestFixture.isEnabled { value = introStyles(variant: IntroStylesUITestFixture.editorVariant) }
         if arguments.contains("-ui-testing-editor-text-bend") {
             // KRI-646: the server advertises `editor_capabilities.text_bend` to a protocol-9 build on a device-rendered variant.
             var caps = value.serverSnapshot["editor_capabilities"]?.objectValue ?? [:]
@@ -165,6 +172,7 @@ enum NativeEditorUITestFixtures {
         case .sourceText: sourceText
         case .selectionBoundary: selectionBoundary
         case .gamedayAdd: gamedayAdd
+        case .photoHold: photoHold
         case .twoText: twoText
         case .boundary: boundary
         case .allLanes: allLanes
@@ -228,6 +236,8 @@ enum NativeEditorUITestFixtures {
     static let savedDrawingsKey = "kria.ui-test.saved-drawings.v1"
     /// KRI-1136: the first timeline slot's saved `tilt`, kept across relaunches by the stub commit transport.
     static let savedTiltKey = "kria.ui-test.saved-tilt.v1"
+    /// Every timeline slot's saved `dim` by slot id, kept across relaunches by the stub commit transport.
+    static let savedDimsKey = "kria.ui-test.saved-dims.v1"
 
     /// The `speaker_background` value the stub commit transport last saved (UserDefaults; JSON `null` = cleared).
     static let savedSpeakerBackgroundKey = "kria.ui-test.saved-speaker-background.v1"
@@ -252,8 +262,20 @@ enum NativeEditorUITestFixtures {
         caps["speaker_background_color"] = .object(["editable": .bool(true)])
         // KRI-1162: `-ui-testing-editor-speaker-background-windows` also opens the timed-background gate and, until a
         // save has been kept (reset forgets it), seeds the lane with a photo fill and two windows (a photo 0-2 s, a video 2.5-5 s).
-        let windowsOn = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-windows")
+        // KRI-1558: `-ui-testing-editor-speaker-sections` opens the frame controls and the section gate and, until a save has
+        // been kept, seeds a colour fill with four sections (own 0-1.5 s, bottom-right corner 1.5-3.5 s, picture 3.5-4.5 s,
+        // bottom-left corner 4.5-6 s) and no whole-video frame, as the planner's arrangement writes them.
+        // KRI-1656: `-ui-testing-editor-speaker-background-bars` opens the same gates over a lane made of one photo fill and nothing
+        // else (a whole-video background: one bar on the BACKGROUND lane), so the bars flows start from the common case.
+        let barsOn = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-bars")
+        let sectionsOn = barsOn || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-sections")
+        let windowsOn = sectionsOn || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-windows")
         if windowsOn { caps["speaker_background_windows"] = .object(["editable": .bool(true)]) }
+        // `-ui-testing-editor-speaker-background-opening` (with the windows gate) also opens `speaker_full_opening` and starts
+        // the lane with a full-screen opening, the strategy's "Full screen" chip in the Background panel.
+        let openingOn = windowsOn && ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-opening")
+        if openingOn { caps["speaker_full_opening"] = .object(["editable": .bool(true)]) }
+        if sectionsOn { caps["speaker_sections"] = .object(["editable": .bool(true)]) }
         // Qendresa item 18: the Aim and Zoom controls (`background_focus`) open with the windows gate or on their own.
         if windowsOn || ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-background-focus") {
             caps["background_focus"] = .object(["editable": .bool(true)])
@@ -262,10 +284,18 @@ enum NativeEditorUITestFixtures {
         var lane: JSONValue?
         if let data = defaults.data(forKey: savedSpeakerBackgroundKey), let saved = try? JSONDecoder().decode(JSONValue.self, from: data) {
             lane = saved
+        } else if barsOn {
+            lane = seededSpeakerBarsFill
+        } else if sectionsOn {
+            lane = seededSpeakerSections
         } else if windowsOn, ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-speaker-frame") {
             lane = seededSpeakerFrame
         } else if windowsOn {
             lane = seededSpeakerBackgroundWindows
+        }
+        if openingOn, case .object(var fields)? = lane {
+            fields["full_screen_windows"] = .array([.object(["start_s": .number(0), "end_s": .number(2)])])
+            lane = .object(fields)
         }
         if let lane {
             var payload = value.serverSnapshot["editor_payload"]?.objectValue ?? [:]
@@ -282,6 +312,24 @@ enum NativeEditorUITestFixtures {
     static let seededSpeakerFrame: JSONValue = .object([
         "kind": .string("color"), "color": .string("#2B6CB0"),
         "speaker_frame": .object(["width_fraction": .number(0.42), "x_fraction": .number(0.76), "y_fraction": .number(0.8)]),
+    ])
+
+    /// The lane `-ui-testing-editor-speaker-background-bars` starts from (KRI-1656): one photo behind the speaker, the whole video.
+    static let seededSpeakerBarsFill: JSONValue = .object([
+        "media_id": .string("fixture-bg-photo"), "kind": .string("image"), "source_start_s": .number(0),
+    ])
+
+    /// The lane `-ui-testing-editor-speaker-sections` starts from (KRI-1558).
+    static let seededSpeakerSections: JSONValue = .object([
+        "kind": .string("color"), "color": .string("#2B6CB0"),
+        "layout_windows": .array([
+            .object(["start_s": .number(0), "end_s": .number(1.5), "layout": .string("own")]),
+            .object(["start_s": .number(1.5), "end_s": .number(3.5), "layout": .string("small"),
+                     "speaker_frame": .object(["width_fraction": .number(0.42), "x_fraction": .number(0.76), "y_fraction": .number(0.8)])]),
+            .object(["start_s": .number(3.5), "end_s": .number(4.5), "layout": .string("picture")]),
+            .object(["start_s": .number(4.5), "end_s": .number(6), "layout": .string("small"),
+                     "speaker_frame": .object(["width_fraction": .number(0.42), "x_fraction": .number(0.24), "y_fraction": .number(0.8)])]),
+        ]),
     ])
 
     /// The lane `-ui-testing-editor-speaker-background-windows` starts from.
@@ -412,8 +460,11 @@ enum NativeEditorUITestFixtures {
         return value
     }()
 
-    static let captionVisuals: EditorDraft = {
-        let clips = [clip(0, start: 0, duration: 4)]
+    static let captionVisuals: EditorDraft = captionVisuals(clipCount: 1)
+
+    /// One 4 s cut by default; `clipCount` more of the same cut make the video longer and change nothing else.
+    static func captionVisuals(clipCount: Int) -> EditorDraft {
+        let clips = (0..<clipCount).map { clip($0, start: Double($0) * 4, duration: 4) }
         return draft(clips: clips, text: [], captions: true, music: false, sections: [
             "timeline_slots": slots(for: clips),
             "caption_cues": .array([.object(["id": .string("cue-paper"), "text": .string("One more game!"), "start_s": .number(0), "end_s": .number(2)])]),
@@ -427,7 +478,7 @@ enum NativeEditorUITestFixtures {
             "text_elements": .bool(true), "timeline": .bool(true), "visual_blocks": .bool(true),
             "camera_effects": .bool(true), "motion_scenes": .bool(true), "caption_editor_style": .bool(true),
             "visual_editor_style": .bool(true)])])
-    }()
+    }
 
     static let gamedaySavedKey = "native-editor-gameday-saved"
     static let gamedayPoolKey = "native-editor-gameday-pool"
@@ -441,6 +492,52 @@ enum NativeEditorUITestFixtures {
             "timeline_slots": slots(for: clips),
             "text_elements": .array([textRecord(layer, start: 0, end: 4, z: 1,
                 extra: ["font_family": .string("Inter"), "size_px": .number(72)])]),
+        ])
+    }
+
+    static let savedPhotoHoldKey = "native-editor-photo-hold-saved"
+
+    /// Disposable authored montage: a server-saved still, a freshly admitted still,
+    /// and a bounded video. The transport persists the actual committed slots.
+    static var photoHold: EditorDraft {
+        let defaults = UserDefaults.standard
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-hold-reset") {
+            defaults.removeObject(forKey: savedPhotoHoldKey)
+        }
+        let initial: [[String: JSONValue]] = [
+            ["slot_id": .string("slot-0"), "clip_index": .number(0), "in_s": .number(0),
+             "duration_s": .number(0.8), "source_kind": .string("image"), "media_id": .string("fixture-source-0")],
+            ["slot_id": .string("slot-1"), "clip_index": .number(1), "in_s": .number(0),
+             "duration_s": .number(1.1), "media_kind": .string("image"), "media_id": .string("fixture-source-1")],
+            ["slot_id": .string("slot-2"), "clip_index": .number(2), "in_s": .number(0),
+             "duration_s": .number(1.5), "source_kind": .string("video"), "media_id": .string("fixture-source-2"),
+             "source_duration_s": .number(4)],
+        ]
+        var rows = initial
+        if let data = defaults.data(forKey: savedPhotoHoldKey),
+           let saved = try? JSONDecoder().decode([[String: JSONValue]].self, from: data) {
+            rows = saved.map { row in
+                guard let number = row["clip_index"]?.numberValue, let index = Int(exactly: number), initial.indices.contains(index) else { return row }
+                // The real server's source catalog, not the Save DTO, owns the kind and media ID.
+                var result = row
+                result["source_kind"] = .string(index < 2 ? "image" : "video")
+                result["media_id"] = initial[index]["media_id"]
+                result["media_kind"] = nil
+                result["source_duration_s"] = initial[index]["source_duration_s"]
+                return result
+            }
+        }
+        let clips = rows.enumerated().map { offset, row in
+            let index = Int(row["clip_index"]?.numberValue ?? Double(offset))
+            let duration = row["duration_s"]?.numberValue ?? 0.1
+            let start = rows.prefix(offset).reduce(0.0) { $0 + ($1["duration_s"]?.numberValue ?? 0.1) }
+            return EditorClip(id: id(index), assetID: id(1000 + index), sourceClipIndex: index,
+                start: start, end: start + duration, trimIn: row["in_s"]?.numberValue ?? 0,
+                trimOut: (row["in_s"]?.numberValue ?? 0) + duration,
+                sourceDuration: row["source_duration_s"]?.numberValue, slotID: row["slot_id"]?.stringValue)
+        }
+        return draft(clips: clips, text: [], captions: false, music: false, sections: [
+            "timeline_slots": .array(rows.map(JSONValue.object)), "split_screen_sections": .array([]),
         ])
     }
 
@@ -739,6 +836,21 @@ enum NativeEditorUITestFixtures {
         ])
     }
 
+    /// `-ui-testing-editor-intro-styles` (KRI-1633): a phone edit whose server opens `editor_capabilities.intro_styles`, with the
+    /// plain title rows of the fixture's `editor_<block>` variant (and, for the card looks of KRI-1615, her own cards).
+    static func introStyles(variant: [String: JSONValue]) -> EditorDraft {
+        let clips = [clip(901, start: 0, duration: 6)]
+        var sections: [String: JSONValue] = [
+            "timeline_slots": slots(for: clips),
+            "text_elements": variant["text_elements"] ?? .array([]),
+        ]
+        if let overlays = variant["media_overlays"] { sections["media_overlays"] = overlays }
+        return draft(clips: clips, text: [], captions: false, music: false, sections: sections, rootExtras: [
+            "render_destination": .string("device"),
+            "editor_capabilities": variant["editor_capabilities"] ?? .object([:]),
+        ])
+    }
+
     /// The translate route's stand-in for UI tests: each cue's text is looked up in `dualCaptionLines`; a text it does
     /// not know comes back dropped, like a line the server's language check refuses.
     static func dualCaptionTranslation(for request: CaptionTranslationRequest) -> CaptionTranslationResponse {
@@ -746,6 +858,13 @@ enum NativeEditorUITestFixtures {
         let lines = request.cues.map { cue -> CaptionTranslationResponse.Line in
             for (language, texts) in dualCaptionLines {
                 if let index = texts.firstIndex(of: cue.text) {
+                    source = source ?? language
+                    return .init(id: cue.id, text: dualCaptionLines[request.language]?[index])
+                }
+            }
+            // A known line the creator added words to (a re-translate after an edit) translates as the known line.
+            for (language, texts) in dualCaptionLines {
+                if let index = texts.firstIndex(where: { cue.text.hasPrefix($0) }) {
                     source = source ?? language
                     return .init(id: cue.id, text: dualCaptionLines[request.language]?[index])
                 }
@@ -984,6 +1103,92 @@ enum NativeEditorUITestFixtures {
         }
         return value
     }()
+
+    /// Three plain, adjacent 3 s sources give each approved montage layout a
+    /// valid 1.5 s opening window. The split mixed-media hook replaces the
+    /// second source with a cached still through the normal resolver path.
+    static var montageLayout: EditorDraft {
+        let clips = (0..<3).map { index in
+            let start = Double(index * 3)
+            return EditorClip(id: id(1700 + index), assetID: id(2700 + index), sourceClipIndex: index,
+                              start: start, end: start + 3, trimIn: 0, trimOut: 3,
+                              sourceDuration: 20, muted: false, slotID: "slot-\(1700 + index)")
+        }
+        var value = draft(clips: clips, text: [], captions: false, music: false,
+                          sections: ["timeline_slots": slots(for: clips)], rootExtras: [
+                            "render_destination": .string("device"),
+                            "editor_timeline_mode": .string("authored"),
+                            "editor_capabilities": .object([
+                                "timeline": .bool(true),
+                                "split_screen": .object(["editable": .bool(true)]),
+                                "montage_layouts": .object(["editable": .bool(true)]),
+                            ]),
+                          ])
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-persistence-reset") {
+            UserDefaults.standard.removeObject(forKey: savedSplitControlsTimelineKey)
+        }
+        if let data = UserDefaults.standard.data(forKey: savedSplitControlsTimelineKey),
+           let saved = try? JSONDecoder().decode([String: JSONValue].self, from: data) {
+            var snapshot = value.serverSnapshot["editor_payload"]?.objectValue ?? [:]
+            var sections = snapshot["sections"]?.objectValue ?? [:]
+            for (key, lane) in saved { sections[key] = lane }
+            snapshot["sections"] = .object(sections)
+            value.serverSnapshot["editor_payload"] = .object(snapshot)
+        }
+        var document = EditorDocument(snapshot: value.serverSnapshot)
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-mixed-media") {
+            for index in document.clips.indices where document.clips[index].clipIndex == 1 {
+                document.clips[index].raw["media_kind"] = .string("image")
+            }
+            value.serverSnapshot = document.encodeSnapshot()
+        }
+        let projection = NativeEditorInteraction.timelineProjection(
+            slots: document.clips, carousel: document.carouselMoment, splitSections: document.splitScreenSections)
+        value.clips = projection.baseClipWindows.map { window in
+            let slot = document.clips[window.sourceIndex]
+            let clipID = slot.id.flatMap(UUID.init(uuidString:)) ?? id(1700 + window.sourceIndex)
+            return EditorClip(id: clipID, assetID: id(2700 + window.sourceIndex), sourceClipIndex: slot.clipIndex,
+                              start: window.start, end: window.end, trimIn: slot.inS,
+                              trimOut: slot.raw["source_end_s"]?.numberValue ?? slot.inS + (slot.durationS ?? 0),
+                              sourceDuration: slot.raw["source_duration_s"]?.numberValue,
+                              muted: slot.raw["muted"] == .bool(true), slotID: slot.id)
+        }
+        return value
+    }
+
+    static func montageEvidenceFile(_ suffix: String) -> URL? {
+        guard ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1",
+              ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout"),
+              let style = ["postcards", "three-way", "contact-sheet"].first(where: {
+                  ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-\($0)")
+              }),
+              let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return nil }
+        return documents.appendingPathComponent("montage-\(style)-\(suffix)")
+    }
+
+    /// This mirrors the server's `user_timeline.montage_layout_suggestion`
+    /// shape. A launch argument selects a single accepted creative treatment.
+    static var montageLayoutVariant: [String: JSONValue] {
+        let arguments = ProcessInfo.processInfo.arguments
+        let layout: String
+        if arguments.contains("-ui-testing-editor-montage-postcards") {
+            layout = "postcards"
+        } else if arguments.contains("-ui-testing-editor-montage-contact-sheet") {
+            layout = "contact_sheet_reveal"
+        } else {
+            layout = "three_way_split"
+        }
+        let later = arguments.contains("-ui-testing-editor-montage-later-preview")
+        let sourceIDs = later ? ["slot-1701", "slot-1700", "slot-1702"] : ["slot-1700", "slot-1701", "slot-1702"]
+        return ["user_timeline": .object(["montage_layout_suggestion": .object([
+            "layout": .string(layout),
+            "is_advisory": .bool(true),
+            "anchor_slot_id": .string(sourceIDs[0]),
+            "source_slot_ids": .array(sourceIDs.map(JSONValue.string)),
+            "start_s": .number(later ? 3 : 0),
+            "duration_s": .number(1.5),
+        ])])]
+    }
 
     static var splitSpeaker: EditorDraft { makeSplitSpeaker(restoringSavedState: true) }
 
@@ -1255,6 +1460,11 @@ enum NativeEditorUITestCommitTransport {
             guard let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
             var status = 404
             var body = Data(#"{"detail":"not stubbed"}"#.utf8)
+            if let reply = IntroStylesUITestFixture.respond(request) {
+                let http = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                deliver(http, body: reply.data)
+                return
+            }
             let splitImport = ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-import")
             if splitImport, url.path.hasSuffix("/upload-urls"), request.httpMethod == "POST" {
                 let files = requestFields()["files"]?.arrayValue ?? []
@@ -1385,6 +1595,9 @@ enum NativeEditorUITestCommitTransport {
                     var buffer = [UInt8](repeating: 0, count: 4096)
                     while stream.hasBytesAvailable { let count = stream.read(&buffer, maxLength: buffer.count); if count <= 0 { break }; data.append(buffer, count: count) }
                 }
+                if let receipt = NativeEditorUITestFixtures.montageEvidenceFile("native-commit.json") {
+                    try? data.write(to: receipt, options: .atomic)
+                }
                 let fields = (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
                 if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays"),
                    let visuals = fields["visual_blocks"], let data = try? JSONEncoder().encode(visuals) {
@@ -1399,6 +1612,13 @@ enum NativeEditorUITestCommitTransport {
                     } else if first["tilt"] != nil {
                         UserDefaults.standard.removeObject(forKey: NativeEditorUITestFixtures.savedTiltKey)
                     }
+                }
+                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-dim"), let slots = fields["timeline_slots"]?.arrayValue {
+                    var dims: [String: JSONValue] = [:]
+                    for slot in slots.compactMap(\.objectValue) {
+                        if let id = slot["slot_id"]?.stringValue, case .number? = slot["dim"] { dims[id] = slot["dim"] }
+                    }
+                    if let saved = try? JSONEncoder().encode(dims) { UserDefaults.standard.set(saved, forKey: NativeEditorUITestFixtures.savedDimsKey) }
                 }
                 if let slots = fields["timeline_slots"]?.arrayValue,
                    slots.contains(where: { $0.objectValue?["slot_id"]?.stringValue?.hasPrefix("native-phone-talking-source") == true }),
@@ -1425,6 +1645,11 @@ enum NativeEditorUITestCommitTransport {
                         UserDefaults.standard.set(encoded, forKey: splitTimelineKey)
                     }
                 }
+                if url.path.contains("fixture-photo-hold-item"),
+                   let slots = fields["timeline_slots"]?.arrayValue?.compactMap(\.objectValue),
+                   let saved = try? JSONEncoder().encode(slots) {
+                    UserDefaults.standard.set(saved, forKey: NativeEditorUITestFixtures.savedPhotoHoldKey)
+                }
                 if let lane = fields["speaker_background"], let saved = try? JSONEncoder().encode(lane) {
                     UserDefaults.standard.set(saved, forKey: NativeEditorUITestFixtures.savedSpeakerBackgroundKey)
                 }
@@ -1445,7 +1670,7 @@ enum NativeEditorUITestCommitTransport {
                 // A deleted drawing is saved by the lane being sent (possibly empty).
                 if fields["deletions"] != nil, fields["drawings"] == nil { flags["drawings"] = .bool(true) }
                 let response: [String: JSONValue] = ["ok": .bool(true), "generation": url.path.contains("fixture-gameday-item") ? fields["base_generation"] ?? .string("fixture-generation") : .string("fixture-generation-2"), "sections": .object(flags),
-                                                      "revision_number": .number(4), "revision_hash": .string("fixture-hash"), "expected_duration_s": .number(url.path.contains("fixture-gameday-item") ? gamedayDuration : 6)]
+                                                      "revision_number": .number(4), "revision_hash": .string("fixture-hash"), "expected_duration_s": .number(url.path.contains("fixture-gameday-item") || url.path.contains("fixture-photo-hold-item") ? gamedayDuration : 6)]
                 status = 200
                 body = (try? JSONEncoder().encode(JSONValue.object(response))) ?? body
             }

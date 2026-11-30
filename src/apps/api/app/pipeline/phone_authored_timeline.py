@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
+from app.kria.clip_dim import row_dim
 from app.kria.recipes import (
     AssetFingerprint,
     AudioMixRecipe,
@@ -276,6 +277,7 @@ def compile_phone_authored_timeline(
                 still_layout="supporting_card" if card else None,
                 transform=MediaTransform(**transform),
                 backdrop=None if card else backdrop,
+                dim=row_dim(row),
             )
         )
         cursor += duration
@@ -472,7 +474,7 @@ def compile_phone_authored_timeline(
             )
     elif previous.speaker_background is not None:
         background = previous.speaker_background.model_copy(deep=True)
-        for field in ("windows", "full_screen_windows"):
+        for field in ("windows", "full_screen_windows", "layout_windows"):
             windows = getattr(background, field) or []
             bounded = [
                 window.model_copy(update={"end": min(window.end, cursor)})

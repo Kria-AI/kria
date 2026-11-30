@@ -7,8 +7,6 @@ enum ClipSelectionCardMode {
     case active(isSending: Bool, submit: (ClipSelectionSubmission, String) -> Void)
     /// Already answered: read-only, collapsed. `summary` is nil after a relaunch.
     case answered(summary: String?)
-    /// A newer question replaced this one before it was answered.
-    case superseded
 }
 
 /// The clip question under the assistant's text: a compact summary card whose "Choose clips" button opens a
@@ -59,8 +57,6 @@ struct ClipSelectionCard: View {
         case .answered(let summary):
             KriaAnsweredReceipt(text: summary ?? String(localized: "Clips chosen"))
                 .accessibilityIdentifier("clip-card-answered")
-        case .superseded:
-            KriaSupersededLine().accessibilityIdentifier("clip-card-superseded")
         case .active(let isSending, let submit):
             activeCard(isSending: isSending, submit: submit)
         }
@@ -661,6 +657,10 @@ struct ClipPreviewPage: View {
         // draws the design previews over the same clip.
         if ["KRIA_CHAT_CLIP_QUESTION", "KRIA_CHAT_CLIP_ORDER", "KRIA_CHAT_DESIGN_PICKER"].contains(where: { ProcessInfo.processInfo.environment[$0] == "1" }), mediaID == "fixture-clip" {
             return SongTimelineFixture.clipURL(mediaID: mediaID, force: true)
+        }
+        // KRI-1633: the backend's offers name their own source clips (`clip-0`, `source`, `c0`); every one is drawn over the fixture clip.
+        if ProcessInfo.processInfo.environment["KRIA_EDITOR_INTRO_STYLES"] == "1" {
+            return SongTimelineFixture.clipURL(mediaID: "fixture-clip", force: true)
         }
         #endif
         guard let projectID else { return nil }

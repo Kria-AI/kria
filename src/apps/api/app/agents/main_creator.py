@@ -37,7 +37,11 @@ from app.agents._schemas.creator_policy import (
     UserSongUnavailableError,
     native_voiceover_only,
 )
-from app.agents._schemas.edit_format import NARRATED_EDIT_FORMATS
+from app.agents._schemas.edit_format import (
+    CLIP_INTENT_FREE_EDIT_FORMATS,
+    GUIDED_EDIT_FORMATS,
+    NARRATED_EDIT_FORMATS,
+)
 from app.agents._skills import load_skill
 from app.agents._writing_context import turkish_audience_instruction
 from app.agents.model_registry import cross_provider_fallback
@@ -66,6 +70,7 @@ from app.schemas.text_style_intent import normalize_label_position, normalize_ti
 from app.services.creator_capabilities import (
     CAPABILITY_REACTION_BEATS,
     CAPABILITY_SFX_ASK,
+    CAPABILITY_SOUND_CUES,
     CAPABILITY_TIMED_CARDS,
     TalkingCutawayAvailability,
     ending_clip_candidates,
@@ -745,6 +750,28 @@ that instead.
 """.strip("\n")
 
 
+# KRI-1598: sound cues on a phone montage WITH a recorded voiceover. Appended to the
+# `$reaction_beats_section` slot ONLY when the manifest advertises `reaction_beats:sound_only`
+# (`creator_capabilities.CAPABILITY_SOUND_CUES`); "" otherwise, so every other prompt stays
+# byte-identical. `repair_creator_reaction_beats` keeps only the sounds whatever the model writes.
+_MONTAGE_SOUND_CUES_PROMPT_SECTION = """
+SOUND CUES ON THE VOICEOVER (iPhone Montage with a recorded voiceover)
+When the creator wants a sound effect to play when their recorded voiceover says something ("a
+whoosh when I say Barcelona", "play a ding at 'the medal'", "'Barselona' dediğimde vınn sesi
+çal"), set `reaction_beats`: up to 24 objects, each {"beat_id": "short-slug", "trigger": "the
+exact words to listen for, copied as the creator quoted them, in their language", "after": "only
+count `trigger` when heard after this phrase, else null", "occurrence": "first"|"every",
+"sound": "a sound_effect catalog_id from the manifest's catalog if one matches, else the
+creator's own words such as \"whoosh\"/\"ding\""}. Every beat on this edit needs a `sound`
+and nothing else on screen: leave out `visual_id`, `display_mode`, `following_clip_id` and
+`closing_media`. Photos and stickers cannot pop up on the words of this edit; when the creator
+asks for one, keep any sound they asked for and say plainly in `summary` that the picture is
+not available on this edit yet. Never set `licensed_sfx` for a sound tied to the voiceover's
+words: the beat's `sound` plays it. Keep `edit_format` as it is. A general "add sound effects
+where they fit" with no named words is never a beat.
+""".strip("\n")
+
+
 # Exact-timed small cards (flag PHONE_TIMED_CARDS_ENABLED) on a phone Montage / Voiceover
 # edit. Appended to the `$reaction_beats_section` slot ONLY when the manifest advertises
 # `timed_cards`; "" otherwise, so every other prompt stays byte-identical.
@@ -962,6 +989,18 @@ BRIEF_RECORD_SENTENCE = (
     " message states, so the creator never repeats them; only a change or removal whose target"
     " you would have to guess waits for the answer."
 )
+
+PHOTO_PLACEMENT_BRIEF_SECTION = """
+For a montage, when the creator asks that photos play OVER the videos instead of between them
+("place the photos on top of the videos, never between them", "fotoğrafları videoların üstüne koy,
+aralarına koyma"), add a separate `style` requirement with global scope and
+{"photo_placement": "overlay"}. When they ask for photos as standalone cuts BETWEEN the videos
+instead, use {"photo_placement": "sequence"}. This is a binding placement rule for the photo
+group, not a crop, layout, or exact-timed card. Do not infer it from an ordinary request to include
+photos or a request for one named photo at a particular moment. A later explicit change to
+placement replaces the prior placement requirement.
+""".strip()
+
 
 # KRI-188: Creative Brief extraction. Rendered into the `$brief_section` slot
 # (appended to the clip-intents line, so "" adds no bytes) ONLY when
@@ -1284,6 +1323,12 @@ than 15 seconds", "up to 15 seconds", "15 seconds or less", "en fazla 15 saniye"
 geçmesin" all become {"duration_s": 15, "duration_bound": "at_most"}; every other length has no
 `duration_bound` (omitting it means exact), and a change to a timing requirement must restate
 `duration_bound` if it still applies.
+A length requested for each photo or image is not the total video length, even if "each" is
+omitted: "make the images show only 0.2 seconds" / "fotoğraflar 0,2 saniye kalsın" is
+`timing` with scope `per_clip` and facts {"photo_hold_s": 0.2}.
+An explicit overlay image request is different: record a `timing` requirement with scope
+`global` and facts {"photo_overlay_hold_s": 0.2}. Never write
+`duration_s` for either; preserve independently requested total video lengths separately.
 Seconds tied to ONE moment are never the video's length: an opening title "for the first 3 seconds"
 or ending words "for the last 3 seconds" record NO `timing` requirement and no `duration_s`; the
 seconds stay in the `description` of that moment's own requirement (the opening title is a `text`
@@ -1466,6 +1511,33 @@ _BRIEF_MUSIC_ASK_SENTENCE = (
 )
 
 
+# KRI-1558: appended to the brief section ONLY while speaker sections are open, so every other
+# prompt keeps its bytes. The ask ledger reads `facts.speaker_parts` to check that "make me smaller
+# in part 1" was answered in part 1, never guessing the part from the words (KRI-667).
+_BRIEF_SPEAKER_PARTS_SENTENCE = (
+    'When the creator asks for their own place or size in a named part of their talk ("make me'
+    ' smaller in part 1", "put me full screen in the last part", "ilk bölümde beni küçült",'
+    ' "im zweiten Teil groß"), add "speaker_parts": [the part numbers: 1 is the first part, -1 the'
+    " last] to that requirement's `facts`. Only parts of the talk, never clip numbers."
+)
+
+
+def speaker_parts_taught() -> bool:
+    """KRI-1558: can a chat edit change the speaker's layout part by part right now? Closed, the
+    brief section keeps the bytes it had before."""
+    from app.services.phone_rollout import speaker_sections_supported  # noqa: PLC0415
+
+    return speaker_sections_supported(require_client=False)
+
+
+def with_speaker_parts_brief(section: str) -> str:
+    """``section`` (the shared brief section, or the extractor's narrowing of it) with the
+    speaker-parts fact added at its end (before any trailing newlines, which stay as they were).
+    Only called while `speaker_parts_taught`."""
+    body = section.rstrip("\n")
+    return f"{body}\n{_BRIEF_SPEAKER_PARTS_SENTENCE}{section[len(body) :]}"
+
+
 def music_ask_taught() -> bool:
     """KRI-1562: may a phone Talking edit play a library song right now (the worker decides the
     app build)? Closed, the brief section keeps the bytes it had before the music fact."""
@@ -1483,18 +1555,66 @@ def with_music_ask_brief(section: str) -> str:
     )
 
 
-def brief_prompt_section(insert_clips_open: bool = False, full_opening_open: bool = False) -> str:
+# KRI-1523 (Cusco DJI T1): "Use only the good take: the second clip" on a Talking edit. The
+# model already wrote this fact once on its own; taught here so the planner keeps only those
+# videos (`clip_scope.apply_chosen_videos`) and the checker can judge the pick. Main Creator only:
+# the brief extractor never sees media ids, and its prompt keeps its bytes.
+_BRIEF_CHOSEN_VIDEOS_ANCHOR = "is `include_media_kind` alone."
+CHOSEN_VIDEOS_BRIEF_SENTENCE = (
+    ' When the creator picks which of their own attached videos the edit uses ("use only the'
+    ' second clip", "only the good take, not the first one", "sadece ikinci videoyu kullan"),'
+    " that `select` requirement records `selected_media_ids`: the exact manifest `media_id` of each"
+    " video to keep, never a photo, and never for a moment inside a clip."
+)
+
+
+def chosen_videos_taught(manifest: Any) -> bool:
+    """KRI-1523: teach the fact only on a Talking manifest with several of the creator's own
+    videos, while the switch is on. Every other prompt keeps its bytes, and a montage keeps its
+    clip intents (an untyped one-video row stays KRI-1488's)."""
+    own = [
+        media
+        for media in getattr(manifest, "media", None) or ()
+        if media.kind == "video" and not media.media_id.startswith("asset-")
+    ]
+    return (
+        settings.chosen_clips_ask_enabled
+        and getattr(manifest, "edit_format", None) in CLIP_INTENT_FREE_EDIT_FORMATS
+        and len(own) > 1
+    )
+
+
+def with_chosen_videos_brief(section: str) -> str:
+    """``section`` with the KRI-1523 sentence after the media-kind select paragraph."""
+    assert section.count(_BRIEF_CHOSEN_VIDEOS_ANCHOR) == 1, "brief chosen-videos anchor moved"
+    return section.replace(
+        _BRIEF_CHOSEN_VIDEOS_ANCHOR, _BRIEF_CHOSEN_VIDEOS_ANCHOR + CHOSEN_VIDEOS_BRIEF_SENTENCE
+    )
+
+
+def brief_prompt_section(
+    insert_clips_open: bool = False,
+    full_opening_open: bool = False,
+    chosen_videos_open: bool = False,
+    photo_placement_open: bool = False,
+) -> str:
     section = (
         with_insert_clip_brief(_BRIEF_PROMPT_SECTION)
         if insert_clips_open
         else _BRIEF_PROMPT_SECTION
     )
+    if chosen_videos_open:
+        section = with_chosen_videos_brief(section)
     if settings.brief_long_request_enabled:
         section = with_long_request_cap(section)
     if music_ask_taught():
         section = with_music_ask_brief(section)
     if sfx_ask_taught():
         section = with_sfx_ask_brief(section)
+    if speaker_parts_taught():
+        section = with_speaker_parts_brief(section)
+    if photo_placement_open:
+        section += "\n\n" + PHOTO_PLACEMENT_BRIEF_SECTION
     return with_full_opening_brief(section) if full_opening_open else section
 
 
@@ -1704,6 +1824,13 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                     if _sfx_ask_available(input.capability_manifest)
                     else ""
                 )
+                # KRI-1598: sound cues on a voiceover montage; "" unless the manifest advertises
+                # them.
+                + (
+                    "\n" + _MONTAGE_SOUND_CUES_PROMPT_SECTION
+                    if _sound_cues_available(input.capability_manifest)
+                    else ""
+                )
                 # Qendresa item 21: middle line + TikTok look; "" unless the flag is on.
                 + (
                     "\n" + _CLIP_TEXT_LOOK_PROMPT_SECTION
@@ -1776,6 +1903,8 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                 + brief_prompt_section(
                     bool(insert_clip_candidates(input.capability_manifest)),
                     speaker_full_opening_taught(input.capability_manifest),
+                    chosen_videos_taught(input.capability_manifest),
+                    photo_placement_open=photo_placement_taught(input.capability_manifest),
                 )
                 if input.brief_enabled
                 else ""
@@ -2625,6 +2754,15 @@ def _reaction_beats_available(manifest: ResolvedCreatorManifest) -> bool:
     return bool(capability is not None and capability.available)
 
 
+def _sound_cues_available(manifest: ResolvedCreatorManifest) -> bool:
+    """KRI-1598: whether the SOUND CUES ON THE VOICEOVER guidance is shown: a read of the
+    manifest's own `reaction_beats:sound_only` capability (`resolve_creator_manifest` owns the
+    gate; `repair_creator_reaction_beats` keeps only the sounds whatever the model writes)."""
+
+    capability = manifest.capabilities.get(CAPABILITY_SOUND_CUES)
+    return bool(capability is not None and capability.available)
+
+
 def _sfx_ask_available(manifest: ResolvedCreatorManifest) -> bool:
     """Whether the SOUND EFFECTS CHOSEN FOR THE EDIT guidance is shown: a read of the manifest's
     own `sfx_ask` capability (`creator_capabilities.resolve_creator_manifest` owns the gate;
@@ -2641,6 +2779,15 @@ def _timed_cards_available(manifest: ResolvedCreatorManifest) -> bool:
 
     capability = manifest.capabilities.get(CAPABILITY_TIMED_CARDS)
     return bool(capability is not None and capability.available)
+
+
+def photo_placement_taught(manifest: ResolvedCreatorManifest | None) -> bool:
+    return bool(
+        manifest
+        and manifest.edit_format in GUIDED_EDIT_FORMATS
+        and not manifest.has_voiceover
+        and _timed_cards_available(manifest)
+    )
 
 
 def _title_look_on() -> bool:
