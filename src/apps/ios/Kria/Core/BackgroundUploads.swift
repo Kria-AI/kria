@@ -289,7 +289,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// shared with a recorded take's prewarm (`SourcePrewarmer.shared`).
     private let cloudGate: UploadAdmissionGate
     private let proxyGate: UploadAdmissionGate
-    /// One per asset the user is currently choosing (debounce → load → enqueue), so un-choosing it
+    /// One per asset the user is currently choosing (load → enqueue), so un-choosing it
     /// can cancel the work. Keyed `"<projectID>|<assetIdentifier>"`.
     private var selectionTasks: [String: Task<Void, Never>] = [:]
     private var earlyPreviewTasks: [UUID: Task<Void, Never>] = [:]
@@ -757,8 +757,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let attachedMediaIDs: Set<String>
     }
 
-    /// Starts preparing one chosen asset now, after a short debounce so a tap-then-untap costs
-    /// nothing. Choosing an asset that is already chosen is a no-op, which is the dedup.
+    /// Starts preparing one chosen asset at once. Everything before the reservation is local and
+    /// cancellable, so a tap-then-untap costs no request. Choosing an asset that is already chosen is
+    /// a no-op, which is the dedup.
     ///
     /// The work lives here, not in the view, because `AttachmentSheet` applies `.id(role)` to the
     /// picker: switching Footage↔Visuals destroys the view and any `Task` it owned mid-upload.
@@ -766,7 +767,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Returns the work it started (through enqueue, or the failure it records), or nil when the choice
     /// started nothing. The picker ignores it; a test awaits it instead of polling for its effects.
     @discardableResult
-    func select(_ request: PhotoSelectionRequest, debounce: Duration = .milliseconds(500), montageFootage: Bool = false, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
+    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
         let key = Self.selectionKey(request.projectID, request.role, request.itemID, request.assetIdentifier)
         guard selectionTasks[key] == nil else { return nil }
         // Already failed and still shown as failed: a picker re-diff must not redo the whole export,
@@ -784,7 +785,6 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             defer { self.selectionTasks[key] = nil }
             var loaded: URL?
             do {
-                try await Task.sleep(for: debounce)
                 // Photos exports each asset to a full tmp copy, and ticking several iCloud videos at
                 // once would start them all together: the same disk burst `cloudGate` bounds later.
                 try await loadGate.acquire()
@@ -806,7 +806,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // exported file is gone, and a re-pick is also what a failed key allows again).
                     if self.failures.contains(where: { $0.id == recordID && $0.cause == .uploadFailed }) {
                         self.intakeRetries[recordID] = { [weak self] in
-                            _ = self?.select(request, debounce: .zero, montageFootage: montageFootage, loadFile: loadFile)
+                            _ = self?.select(request, montageFootage: montageFootage, loadFile: loadFile)
                         }
                     }
                 }
@@ -980,7 +980,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     }
 
     /// Clips that occupy a slot but aren't in `records` or attached yet: mid-prepare uploads, and
-    /// chosen assets still in their debounce/load window.
+    /// chosen assets still loading from Photos.
     func reservedCount(projectID: UUID, role: CreationMediaRole) -> Int {
         Self.reservedCount(projectID: projectID, role: role, inFlight: inFlight, records: records, selections: photoSelections)
     }

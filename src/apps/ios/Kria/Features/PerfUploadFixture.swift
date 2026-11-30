@@ -5,8 +5,8 @@ import SwiftUI
 import UIKit
 
 /// Upload bench (KRI-1673): what stands in for Photos and for the storage uplink when `KRIA_FIXTURE_UPLOAD_BENCH=1`,
-/// and the counts of what the upload pipeline then did. The pipeline itself is the app's own: `select` with its
-/// debounce, the export seam, staging, import, proxy transcode, reserve, PUT and attach all run unchanged.
+/// and the counts of what the upload pipeline then did. The pipeline itself is the app's own: `select`,
+/// the export seam, staging, import, proxy transcode, reserve, PUT and attach all run unchanged.
 ///
 /// Counters (all in `perf-counters`): `upload.reserves` / `upload.puts` / `upload.attached` (requests the fixture
 /// server answered), `upload.fullReads` (full chat reads that arrived between the first reservation and the last
@@ -74,7 +74,7 @@ final class PerfUploadBench: @unchecked Sendable {
 
     // MARK: The pick
 
-    /// What the picker does for five ticked assets: one `select` each, default debounce, the file read through the
+    /// What the picker does for five ticked assets: one `select` each, the file read through the
     /// export seam. Opens the four pick intervals; they close where the app or the fixture server reaches each point.
     @MainActor func pick(_ model: AppModel) {
         guard let project = model.selectedProject, let purpose else { return }

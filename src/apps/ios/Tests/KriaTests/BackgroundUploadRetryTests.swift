@@ -247,7 +247,7 @@ import UIKit
         let (coordinator, projectID, _, cleanup) = try visualCoordinator(attach: false)
         defer { cleanup() }
         let request = BackgroundUploadCoordinator.PhotoSelectionRequest(assetIdentifier: "asset-x", projectID: projectID, role: .visual, purpose: .cloudRenderSource, itemID: "item-1", limit: nil, attachedMediaIDs: [])
-        coordinator.select(request, debounce: .zero) { throw URLError(.cannotOpenFile) }
+        coordinator.select(request) { throw URLError(.cannotOpenFile) }
         for _ in 0..<200 where coordinator.failures.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
 
         let failure = try XCTUnwrap(coordinator.failures.first)
@@ -271,7 +271,7 @@ import UIKit
         }
         var loads = 0
         let request = BackgroundUploadCoordinator.PhotoSelectionRequest(assetIdentifier: "asset-y", projectID: projectID, role: .visual, purpose: .cloudRenderSource, itemID: "item-1", limit: nil, attachedMediaIDs: [])
-        coordinator.select(request, debounce: .zero) {
+        coordinator.select(request) {
             loads += 1
             let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)-photo.jpg")
             try FileManager.default.copyItem(at: source, to: copy)
@@ -1023,10 +1023,14 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
     private(set) var started: [Task<Void, Never>?] = []
 
     @discardableResult
-    func select(_ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, debounce: Duration = .zero, attached: Set<String> = [], contents: Data? = nil) throws -> URL {
+    /// `exporting`: Photos is still handing the file over, until the selection is cancelled.
+    func select(_ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, exporting: Bool = false, attached: Set<String> = [], contents: Data? = nil) throws -> URL {
         let file = FileManager.default.temporaryDirectory.appending(path: "pick-\(UUID().uuidString).mp4")
         try (contents ?? Data("clip \(identifier)".utf8)).write(to: file)
-        let work = coordinator.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: attached), debounce: debounce) { file }
+        let work = coordinator.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: attached)) {
+            if exporting { try await Task.sleep(for: .seconds(3600)) }
+            return file
+        }
         started.append(work)
         if let work {
             selectionsRunning += 1
@@ -1142,9 +1146,9 @@ extension BackgroundUploadRetryTests {
         XCTAssertEqual(h.received, 1, "a stale entry must never make an asset impossible to add again")
     }
 
-    func testUnchoosingDuringTheDebounceNeverReachesTheServer() async throws {
+    func testUnchoosingWhilePhotosIsStillExportingNeverReachesTheServer() async throws {
         let h = harness()
-        try h.select("asset-1", debounce: .seconds(30))
+        try h.select("asset-1", exporting: true)
 
         let outcome = await h.deselect("asset-1")
 
@@ -1183,7 +1187,7 @@ extension BackgroundUploadRetryTests {
 
     func testAChosenClipBlocksContinueBeforeItsUploadRecordExists() async throws {
         let h = harness(answerImmediately: false)
-        try h.select("asset-1", debounce: .seconds(30))   // chosen, still in its debounce window
+        try h.select("asset-1", exporting: true)   // chosen, Photos still exporting it
 
         XCTAssertTrue(h.coordinator.records.isEmpty)
         XCTAssertEqual(pendingCount(h), 1, "a clip that is only chosen already counts as on its way")
@@ -1226,7 +1230,7 @@ extension BackgroundUploadRetryTests {
         let h = harness()
         let file = HeldFile()
         // A choice that starts no work would never ask for the file, and the wait below would not end.
-        _ = try XCTUnwrap(h.coordinator.select(.init(assetIdentifier: "asset-1", projectID: h.projectID, role: .clip, purpose: .cloudRenderSource, itemID: nil, limit: nil, attachedMediaIDs: []), debounce: .zero) { try await file.load() })
+        _ = try XCTUnwrap(h.coordinator.select(.init(assetIdentifier: "asset-1", projectID: h.projectID, role: .clip, purpose: .cloudRenderSource, itemID: nil, limit: nil, attachedMediaIDs: [])) { try await file.load() })
         await file.requested()
 
         let first = Task { await h.deselect("asset-1") }
@@ -1268,8 +1272,8 @@ extension BackgroundUploadRetryTests {
     /// touch the other, and choosing the second must not be swallowed by the first.
     func testTheSameAssetChosenAsAClipAndAsAVisualAreIndependent() async throws {
         let h = harness()
-        try h.select("shared", role: .clip, debounce: .seconds(30))
-        try h.select("shared", role: .visual, itemID: "item-1", debounce: .seconds(30))
+        try h.select("shared", role: .clip, exporting: true)
+        try h.select("shared", role: .visual, itemID: "item-1", exporting: true)
         XCTAssertEqual(h.coordinator.photoSelections[h.projectID.uuidString]?.entries.count, 2, "two choices, not one overwriting the other")
 
         let outcome = await h.deselect("shared", role: .clip)
@@ -1278,7 +1282,7 @@ extension BackgroundUploadRetryTests {
         XCTAssertEqual(h.coordinator.preselectedIdentifiers(projectID: h.projectID, role: .clip, attachedMediaIDs: []), [])
         XCTAssertEqual(h.coordinator.preselectedIdentifiers(projectID: h.projectID, role: .visual, itemID: "item-1", attachedMediaIDs: []), ["shared"],
                        "un-choosing the clip must leave the visual chosen")
-        _ = await h.deselect("shared", role: .visual, itemID: "item-1")   // don't leave a 30 s debounce running
+        _ = await h.deselect("shared", role: .visual, itemID: "item-1")   // don't leave its export running
     }
 
     /// The moment between "attached" and "visible in the attached list" (a network refresh for visuals):
@@ -1449,7 +1453,7 @@ extension BackgroundUploadRetryTests {
     /// Chooses `identifier` with a `loadFile` that fails, counting how often Photos was asked for the file. Returns the
     /// work the choice started (nil for a choice that is ignored), for the test to await.
     private func selectFailing(_ h: SelectionHarness, _ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, loads: LoadCounter) -> Task<Void, Never>? {
-        h.coordinator.select(.init(assetIdentifier: identifier, projectID: h.projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: []), debounce: .zero) {
+        h.coordinator.select(.init(assetIdentifier: identifier, projectID: h.projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: [])) {
             loads.count += 1
             throw Unreadable()
         }
