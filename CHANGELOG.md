@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.62.0] - 2026-11-30
+
+### Changed
+- fix(ios): grow the chat composer for typing and dictation (KRI-1685) (#2597) <!-- release-pr: 2597 -->
+
 ## [0.91.61.0] - 2026-11-30
 
 ### Changed
