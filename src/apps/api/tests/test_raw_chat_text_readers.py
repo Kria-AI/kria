@@ -85,6 +85,12 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
     "agents/narrated_clip_alignment.py": ("agent_prompt", "alignment input/prompt", None),
     "agents/narrated_storyboard.py": ("agent_prompt", "storyboard input/prompt", None),
     "agents/narration_annotations.py": ("agent_prompt", "annotation input/prompt", None),
+    "agents/overlay_placement.py": (
+        "agent_prompt",
+        "KRI-1556: placement agent input/prompt. The creator's request is context for which "
+        "picture fits a passage and never a branch condition",
+        None,
+    ),
     "agents/semantic_edit_proposal.py": ("agent_prompt", "semantic proposal prompt", None),
     "agents/speech_excerpt_planner.py": ("agent_prompt", "excerpt planner input/prompt", None),
     "services/suggestion_serve.py": (
@@ -122,10 +128,17 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
         "pinned result and never reads the request for it",
         None,
     ),
+    "kria/research_selection.py": (
+        "carry",
+        "CA-5: rebuilds the approved binding's digest around the kept research and hands the "
+        "pinned request, unread, to the same readiness assessment decide_approval runs",
+        frozenset({"_mint", "_readiness"}),
+    ),
     "kria/runtime.py": (
         "carry",
-        "approval decision forwards the request to the claim",
-        frozenset({"_validated_render_shape", "decide_approval"}),
+        "approval decision forwards the request to the claim; the approve-time clip-order rebind "
+        "hands the pinned request, unread, to the same readiness assessment decide_approval runs",
+        frozenset({"_validated_render_shape", "decide_approval", "_rebind_dragged_order"}),
     ),
     "kria/brief_checks.py": (
         "plan_time",
@@ -152,6 +165,13 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
         "text, and every strategy/manifest/contract check still runs",
         frozenset({"readiness_reply", "assess_readiness", "assess_saved_document"}),
     ),
+    "kria/ask_ledger.py": (
+        "plan_time",
+        "KRI-1563 no-op reply wording: quotes each stated requirement back beside its "
+        "done/declined/your-call state, which code already decided; it runs on the draft "
+        "before any render and decides nothing",
+        frozenset({"no_op_reply"}),
+    ),
     "kria/editor_receipts.py": (
         "plan_time",
         "editor-turn receipt wording: quotes the turn's stated requirement back beside what "
@@ -174,7 +194,30 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
     "routes/plan_items.py": ("plan_time", "item copilot / edit-proposal turns", None),
     "schemas/clip_intents.py": ("plan_time", "caption grounding of clip intents", None),
     "schemas/edit_proposal.py": ("plan_time", "proposal brief schema", None),
+    "services/passage_placement.py": (
+        "content_only",
+        "KRI-1556: forwards the creator's request to the placement agent as context. It never "
+        "picks the route, duration, voice or order, and a slideshow is built only from an "
+        "explicit typed order or pace",
+        None,
+    ),
+    "services/phone_overlay_grounding.py": (
+        "content_only",
+        "KRI-1556: carries the creator's request to the placement agent as context for which "
+        "picture fits a passage. It never picks the route, duration, voice or order",
+        None,
+    ),
     "services/clip_intent_planning.py": ("plan_time", "clip-intent planning", None),
+    "services/choice_questions.py": (
+        "plan_time",
+        "KRI-1582: the text design question's recommended option reads the request for a "
+        "subtitle ask before approval; the answer is pinned in choice_answers and the render "
+        "reads the snapshot's text_design, never the request. KRI-1660: the intro look offer reads "
+        "the request only to see whether she asked for a title look (then no look is offered); "
+        "her tap is pinned in choice_answers and dispatch reads the pinned policy, never the "
+        "request",
+        frozenset({"ChoiceCapability", "_text_design", "intro_look_offer"}),
+    ),
     "services/clip_intent_resolution.py": ("plan_time", "clip-intent resolution", None),
     "services/creator_sessions.py": ("plan_time", "compiles the active plan", None),
     "services/edit_direction_planner.py": ("plan_time", "direction snapshot planning", None),
@@ -224,13 +267,15 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
     "tasks/kria_runtime.py": (
         "carry",
         "approval claims / dispatch carry the request; KRI-968's simpler-version offer and "
-        "left-out lines quote a requirement's own wording unchanged into the reply, and the "
-        "offer's ids (not the words) decide what the simpler version drops",
+        "left-out lines (Tahini: and their 'Done anyway' twin) quote a requirement's own "
+        "wording unchanged into the reply, and the offer's ids (not the words) decide what the "
+        "simpler version drops",
         frozenset(
             {
                 "_ApprovalDispatchClaim",
                 "_claim_approval_dispatch",
                 "_complete_draft_turn",
+                "_done_anyway_line",
                 "_left_out_line",
                 "_simpler_version_offer",
                 "execute_kria_approval",
@@ -314,6 +359,12 @@ WORKER_FUNCTIONS: dict[str, tuple[str, str]] = {
         "It only decides whether to ADD the uploaded song's own lyrics as captions (content "
         "from the song, never creator-required text); it never picks the route, duration, "
         "voice or order.",
+    ),
+    "_run_phone_subtitled_job": (
+        "content_only",
+        "KRI-1556: passes the creator's request to the picture placement agent as context, "
+        "only when PASSAGE_PLACEMENT_ENABLED is on. It never decides route, duration, voice "
+        "or order",
     ),
     "_grounded_context_labels": ("content_only", "grounds context-label wording"),
     "_guided_execution_plan": ("content_only", "guided plan label wording"),

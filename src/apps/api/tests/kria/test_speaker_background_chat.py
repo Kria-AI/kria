@@ -1034,23 +1034,25 @@ def test_flag_off_the_brief_sections_are_the_bytes_they_were_before_the_opening(
     # Main Creator digests were re-frozen for KRI-1384 (every stated ask is recorded whatever the
     # action); the extractor strips that sentence, so its digests are unchanged. All were
     # re-frozen for KRI-1405 (typed `no_sound_effects`; a kept ask after a simpler version).
+    # KRI-1651: removing the new six-line photo-duration paragraph from both shared brief
+    # sections reproduces all six previous digests, including the rendered extractor prompts.
     assert brief_prompt_section() is _BRIEF_PROMPT_SECTION
     assert digest(brief_prompt_section()) == (
-        "3799fbe71c7cd2fb0601d3db3581dd5fc6156d7a3a6b416ba668d927b50cc61b"
+        "12f9b6f87f919cea4a6a24df538ff27486f7d297a0085b1cd260b2c37c5c3e0c"
     )
     assert digest(brief_prompt_section(True)) == (
-        "33fbb9cfe8461a942d8273b848f5a96fc0070c5d4fa869022494f8e88d5535f4"
+        "7ea262f6e92ef7e754c4573bf53d38b8e32a23fe5695094dcd99e1cdafe6d123"
     )
     assert digest(_narrow_brief_section(False)) == (
-        "fa27631e9de41ec6b364cc355b987def7e1da56d3863d85485a2ba4a5816d58d"
+        "3b49563b6af55260974ff7e6eb03ac936d52b3ddaa414aa64fab45686d2b3358"
     )
     assert digest(_narrow_brief_section(True)) == (
-        "04c75efc186882ee0d4b14d4f65a799ac311c35d77127c5b9bd9ab692db25776"
+        "c5ee41ed6167ae1b4c09b48c3617bb5c3c34e9f95d7dd017497878476ab14794"
     )
     # and the whole extractor prompt, byte for byte (captured from that same tree)
     for insert_open, expected in (
-        (False, "a1042d0f70c2107fb5e1d48a0286ed8d17b43c2d28c2f07db06f643fc71735b1"),
-        (True, "7e2f134d291a8104d1db0744f1a5eb8f424478df779ed14648d6801aafe1fcde"),
+        (False, "0c9a7874730a5195e51c2c7c3e9fb6310118ba87769d90510603e739a2c1ebeb"),
+        (True, "8fd1bd8a0e4fbc34bf53c04381de53e23a3c75f705be3111014d913f8b7f78a5"),
     ):
         rendered = BriefExtractorAgent(None).render_prompt(
             BriefExtractionInput(

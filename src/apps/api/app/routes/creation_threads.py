@@ -46,6 +46,7 @@ from app.db_locks import (
     acquire_locked_rows,
     transient_sqlstate,
 )
+from app.kria import overlay_set
 from app.kria.api_schemas import (
     EDITOR_STATE_MAX_BYTES,
     KriaProblemOut,
@@ -59,6 +60,7 @@ from app.kria.language import is_status_question
 from app.kria.media_sources import (
     PROJECT_AUDIO_CONTENT_TYPES,
     PROXY_MEDIA_PREFIX,
+    PROXY_ORIGINAL_DURATION_TOLERANCE_S,
     AnalysisProxyDescriptor,
     ClipCapture,
     ClipPlace,
@@ -155,6 +157,14 @@ from app.services.phone_destination import (
     with_device_intent,
 )
 from app.services.song_range import SongRangeError, apply_song_range, normalized_range
+from app.services.source_length_policy import (
+    PickRole,
+    exceeded_pick_rule,
+    format_pick_limits,
+    pick_limit_s,
+    too_long_message,
+    upload_role,
+)
 from app.services.source_replacement import (
     MEDIA_REPLACED_EVENT,
     REASON_RETAKE,
@@ -470,6 +480,16 @@ class CreationCapabilitiesOut(BaseModel):
     # turn. Only app builds at `moment_order_min_client_protocol` are asked; false = the kill
     # switch (999) is on, so no build is asked.
     moment_order_questions: bool = False
+    # The draft message may carry a numbered clip strip (`clip_order_card` on its event) and the
+    # app may reorder it with `clip_order_ops` on a turn. Only app builds at
+    # `clip_order_card_min_client_protocol` get the card; an older build is told the order as text.
+    # False = the ledger flag is off or the kill switch (999) is on.
+    clip_order_cards: bool = False
+    # CA-5: a research preview may carry `selection_id` and per-fact `fact_id`, and the app may
+    # send `research_selection` on a turn. Only builds at `research_selection_min_client_protocol`
+    # get the ids. False = KRIA_RESEARCH_SELECTION_ENABLED is off or the kill switch (999) is on.
+    research_selections: bool = False
+    overlay_sets: bool = False
     # KRI-443: plan_block events follow Create and cancel-render is available.
     live_plan_review_enabled: bool = False
     # KRI-439: 2 = structured payloads, GET /plan, scoped turns and undo; 1 = the feed only.
@@ -1016,14 +1036,20 @@ async def _device_ready_visual_count(
 def _media_capabilities(
     *, item: PlanItem, clip_count: int, visual_count: int, device_ready_visual_count: int = 0
 ) -> dict[str, Any]:
-    """Project the existing PlanItem upload contract for chat clients."""
+    """Project the existing PlanItem upload contract for chat clients.
 
+    ``max_duration_s`` (KRI-1554) is the longest source each role takes in this item's format
+    (`source_length_policy.pick_limit_s`); the iPhone refuses a longer file when it is picked.
+    """
+
+    edit_format = item.edit_format
     return {
         "clips": {
             "current": clip_count,
             "max": _format_clip_limit(item.edit_format),
             "server_max": _MAX_CLIPS_PER_ITEM,
             "max_file_bytes": _MAX_BYTES_PER_FILE,
+            "max_duration_s": pick_limit_s(edit_format, "clip"),
             "content_types": sorted(_ALLOWED_CONTENT_TYPES),
             "format": item.edit_format or "montage",
             # Absent (not false) while the flag is off, so the payload is byte-identical.
@@ -1044,12 +1070,14 @@ def _media_capabilities(
                 "image": _MAX_POOL_IMAGE_BYTES,
                 "video": _MAX_POOL_VIDEO_BYTES,
             },
+            "max_duration_s": {"video": pick_limit_s(edit_format, "visual_video")},
             "content_types": sorted(_OVERLAY_ALLOWED_CONTENT_TYPES),
         },
         "voiceover": {
             "current": 1 if item.voiceover_gcs_path else 0,
             "max": 1,
             "max_file_bytes": _MAX_VOICEOVER_BYTES,
+            "max_duration_s": pick_limit_s(edit_format, "voiceover"),
             "content_types": sorted(PROJECT_AUDIO_CONTENT_TYPES),
         },
         # Only once a song is attached, so every existing consumer of this
@@ -1060,6 +1088,7 @@ def _media_capabilities(
                     "current": 1,
                     "max": 1,
                     "max_file_bytes": _MAX_VOICEOVER_BYTES,
+                    "max_duration_s": pick_limit_s(edit_format, "song"),
                     "content_types": sorted(PROJECT_AUDIO_CONTENT_TYPES),
                 }
             }
@@ -2991,8 +3020,8 @@ def _status_message(
 ) -> str:
     if job is not None and job.status == "queued":
         return say(
-            en="Your render is queued. I’ll keep watching it and update this chat when it starts.",
-            tr="Videon sırada. Takipteyim, başlayınca bu sohbete yazacağım.",
+            en="Your video is waiting its turn. I’ll let you know here when it starts.",
+            tr="Videon sırada. Başlayınca buraya yazacağım.",
         )
     if job is not None and job.status not in PLAN_ITEM_JOB_TERMINAL:
         raw_phase = str(job.current_phase or "")
@@ -3004,30 +3033,32 @@ def _status_message(
         # The phase is an English pipeline name, so the Turkish line leaves it out.
         if phase:
             return say(
-                en="Kria is rendering your video ({phase}). I’ll update this chat when it’s ready.",
-                tr="Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım.",
+                en="I’m making your video ({phase}). I’ll let you know here when it’s ready.",
+                tr="Videonu hazırlıyorum. Hazır olunca buraya yazacağım.",
                 phase=phase,
             )
         return say(
-            en="Kria is rendering your video. I’ll update this chat when it’s ready.",
-            tr="Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım.",
+            en="I’m making your video. I’ll let you know here when it’s ready.",
+            tr="Videonu hazırlıyorum. Hazır olunca buraya yazacağım.",
         )
     creator_status = str(getattr(session, "status", "") or "")
     if creator_status == "executing":
         return say(
-            en="Kria is preparing the render from your confirmed direction.",
-            tr="Kria onayladığın yöne göre videoyu hazırlamaya başlıyor.",
+            en="I’m getting your video started from the plan you approved.",
+            tr="Onayladığın plana göre videonu hazırlamaya başlıyorum.",
         )
     if creator_status in {"rendering", "reviewing"}:
         return say(
-            en="Kria is still working on the confirmed cut. I’ll update this chat when it’s ready.",
-            tr="Kria onayladığın kurgu üzerinde çalışmaya devam ediyor. Hazır olunca bu sohbete "
-            "yazacağım.",
+            en="I’m still working on your video. I’ll let you know here when it’s ready.",
+            tr="Videon üzerinde çalışmaya devam ediyorum. Hazır olunca buraya yazacağım.",
         )
     if job is not None and job.status in PLAN_ITEM_JOB_TERMINAL:
         return say(
-            en="That render has settled. I’ve refreshed the project status for you.",
-            tr="O video işlemi sona erdi. Projenin durumunu senin için güncelledim.",
+            en=(
+                "That video is no longer in progress. I’ve refreshed your project so you can "
+                "see where it stands."
+            ),
+            tr="O video artık hazırlanmıyor. Son durumu görebilmen için projeni yeniledim.",
         )
     return say(en="I’ve refreshed your project status.", tr="Projenin durumunu güncelledim.")
 
@@ -3634,6 +3665,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
     # KRI-756: the offered-chip ring is server bookkeeping for tap detection.
     public_state.pop("suggestion_sets", None)
     public_state.pop("suggestion_suppressed", None)
+    public_state.pop(overlay_set.STATE_KEY, None)
     private_direction = (
         thread.creator_direction_snapshot
         if isinstance(getattr(thread, "creator_direction_snapshot", None), dict)
@@ -3693,7 +3725,13 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
                 item,
                 detector_policy=current_detector_policy(),
             )
-            row = await current_analysis_async(db, item.id)
+            # KRI-1554: a source longer than the analysis window has no current analysis; a row
+            # saved before that rule covered only its start, so it is never shown.
+            row = (
+                None
+                if resolution.reason == "source_too_long"
+                else await current_analysis_async(db, item.id)
+            )
             # Historical note (2026-09-24, thread f249fb29): this projection
             # once passed a `storage_path` that `schedule_item_preflight_*`
             # did not, so a phone Talking item could show "applicable" with
@@ -3819,7 +3857,7 @@ async def _response(db: AsyncSession, thread: CreationThread) -> CreationThreadO
                 ),
                 created_at=event.created_at,
             )
-            for event in event_rows
+            for event in overlay_set.visible_events(event_rows)
         ],
         created_at=thread.created_at,
         updated_at=thread.updated_at,
@@ -4332,13 +4370,20 @@ async def capabilities(
                 "id": key,
                 "edit_format": value,
                 "max_clips": _format_clip_limit(value),
+                # KRI-1554: the longest source each role takes in this format; the picker
+                # refuses a longer file before it uploads. Keys are the media roles below
+                # ("clip", "voiceover", "song", "visual_video").
+                "max_duration_s": format_pick_limits(value),
             }
             for key, value in formats.items()
         ],
+        # `max_duration_s` here is the limit with no format chosen yet (the library limit,
+        # or the song limit); a format's own row above is tighter where it differs.
         "media": {
             "clips": {
                 "max": _MAX_CLIPS_PER_ITEM,
                 "max_file_bytes": _MAX_BYTES_PER_FILE,
+                "max_duration_s": pick_limit_s(None, "clip"),
                 "content_types": sorted(_ALLOWED_CONTENT_TYPES),
             },
             "visuals": {
@@ -4347,11 +4392,13 @@ async def capabilities(
                     "image": _MAX_POOL_IMAGE_BYTES,
                     "video": _MAX_POOL_VIDEO_BYTES,
                 },
+                "max_duration_s": {"video": pick_limit_s(None, "visual_video")},
                 "content_types": sorted(_OVERLAY_ALLOWED_CONTENT_TYPES),
             },
             "voiceover": {
                 "max": 1,
                 "max_file_bytes": _MAX_VOICEOVER_BYTES,
+                "max_duration_s": pick_limit_s(None, "voiceover"),
                 "content_types": sorted(PROJECT_AUDIO_CONTENT_TYPES),
             },
             **(
@@ -4359,6 +4406,7 @@ async def capabilities(
                     "song": {
                         "max": 1,
                         "max_file_bytes": _MAX_VOICEOVER_BYTES,
+                        "max_duration_s": pick_limit_s(None, "song"),
                         "content_types": sorted(PROJECT_AUDIO_CONTENT_TYPES),
                     }
                 }
@@ -4372,6 +4420,15 @@ async def capabilities(
         "song_range_questions": bool(song_available and settings.song_filming_range_enabled),
         "protected_region_marks": True,
         "moment_order_questions": settings.moment_order_min_client_protocol < 999,
+        "clip_order_cards": bool(
+            settings.kria_clip_order_ledger_enabled
+            and settings.clip_order_card_min_client_protocol < 999
+        ),
+        "research_selections": bool(
+            settings.kria_research_selection_enabled
+            and settings.research_selection_min_client_protocol < 999
+        ),
+        "overlay_sets": overlay_set.capability(user.id, native_client, client_protocol),
         "live_plan_review_enabled": bool(settings.live_plan_review_enabled),
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
@@ -5301,8 +5358,8 @@ async def message_thread(
                 event_type="revision_queued",
                 content=_thread_say(
                     thread,
-                    en="I saved that direction and will apply it when this cut is ready.",
-                    tr="Bu yönlendirmeyi kaydettim, bu kurgu hazır olunca uygulayacağım.",
+                    en="I saved that and will apply it when this video is ready.",
+                    tr="Bunu kaydettim, bu video hazır olunca uygulayacağım.",
                 ),
                 payload={"job_id": str(current_job.id)},
             )
@@ -5396,8 +5453,8 @@ async def message_thread(
                 role="assistant",
                 content=_thread_say(
                     thread,
-                    en="Add some footage and I’ll design the first direction.",
-                    tr="Birkaç video ekle, ilk taslağı ben hazırlayayım.",
+                    en="Add some clips and I’ll plan a first version.",
+                    tr="Birkaç klip ekle, ilk taslağı ben hazırlayayım.",
                 ),
                 payload={"kind": "collect_media"},
             )
@@ -5714,13 +5771,15 @@ async def action_thread(
             delete_prefix = derivative_item_prefix(owner_id=owner_id, item_id=item.id)
         if removed.get("role") == "song" and getattr(item, "song_gcs_path", None) == media_path:
             # Clears the song columns (and, in the facade, its cached analysis and
-            # alignment); a "song" soundtrack falls back to Kria's own choice.
+            # alignment); a "song" soundtrack falls back to Kria's own choice, a Talking
+            # one to the voice it always plays (KRI-1578).
+            fallback_mode = "original" if item.edit_format == "subtitled" else "kria"
             mutation_kwargs.update(
                 song_gcs_path=None,
                 song_generation=None,
                 song_duration_s=None,
                 song_filename=None,
-                audio_mode="kria" if item.audio_mode == "song" else item.audio_mode,
+                audio_mode=fallback_mode if item.audio_mode == "song" else item.audio_mode,
             )
         mutation = mutate_plan_item_media(
             item,
@@ -6612,6 +6671,23 @@ async def upload_urls(
                         reason="song_unavailable",
                         thread_id=str(thread.id),
                     )
+                from app.services.phone_rollout import (  # noqa: PLC0415
+                    phone_user_song_supported,
+                    talking_music_supported,
+                )
+
+                if getattr(item, "edit_format", None) == "subtitled" and not (
+                    talking_music_supported() and phone_user_song_supported()
+                ):
+                    # KRI-1578: a Talking video plays her song only on the Talking song lane and
+                    # an app build that ducks it under her voice; never take one that stays silent.
+                    _reject_media(
+                        "creation_thread.upload_urls.rejected",
+                        404,
+                        "Your own song can't play under a Talking video yet",
+                        reason="song_unavailable",
+                        thread_id=str(thread.id),
+                    )
                 if item is not None and getattr(item, "song_gcs_path", None):
                     _reject_media(
                         "creation_thread.upload_urls.rejected",
@@ -6658,6 +6734,27 @@ async def upload_urls(
                 "Upload identifier uses a reserved prefix",
                 reason="reserved_prefix",
                 thread_id=str(thread.id),
+            )
+        if contract.proxy is not None and (
+            broken := exceeded_pick_rule(
+                contract.proxy.original.duration_s,
+                getattr(item, "edit_format", None),
+                upload_role(content_type, file.role),
+            )
+        ):
+            # KRI-1554: the proxy names its original's length, so a build that does not check it
+            # at pick time is refused before anything uploads.
+            _reject_media(
+                "creation_thread.upload_urls.rejected",
+                422,
+                too_long_message(
+                    getattr(item, "edit_format", None), upload_role(content_type, file.role)
+                ),
+                reason="source_too_long",
+                thread_id=str(thread.id),
+                limit=broken.key,
+                max_duration_s=broken.max_duration_s,
+                declared_duration_s=contract.proxy.original.duration_s,
             )
         if contract.purpose == "analysis_proxy":
             if not (
@@ -6836,13 +6933,15 @@ async def _verify_registered_uploads(
     library_sources: dict[str, Any],
     native_client: bool,
     reject: Callable[..., NoReturn],
+    edit_format: str | None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Verify each reserved upload against storage and return its registration rows.
 
     Shared by attach and replace so a retaken video passes exactly the checks a first take
-    does (object generation, probe, proxy descriptor, library registration). Returns the
-    rows (with the server-only ``_ATTACH_PRIVATE_KEYS``) and the physical upload paths.
-    ``reject`` raises; attach reports an HTTP error, replace a typed code.
+    does (object generation, probe, proxy descriptor, source length, library registration).
+    Returns the rows (with the server-only ``_ATTACH_PRIVATE_KEYS``) and the physical upload
+    paths. ``reject`` raises; attach reports an HTTP error, replace a typed code.
+    ``edit_format`` is the item's format: it sets the source-length limit (KRI-1554).
     """
     proxy_contracts: dict[str, MediaUploadContract] = {}
     proxy_ids = [
@@ -7041,17 +7140,35 @@ async def _verify_registered_uploads(
                     descriptor_has_audio=contract.proxy.original.has_audio,
                     probed_has_audio=has_audio,
                 )
-        if media.role == "song":
-            if duration_s > settings.user_song_max_duration_s:
+        # KRI-1554: the measured length against this format's limit, so a build without the
+        # pick-time check is refused here, before any plan is drafted or approved.
+        role: PickRole = (
+            "song" if media.role == "song" else "voiceover" if media.kind == "audio" else "clip"
+        )
+        pick_duration = duration_s
+        if edit_format == "subtitled" and role == "clip" and contract and contract.proxy:
+            original_s = float(contract.proxy.original.duration_s)
+            if abs(duration_s - original_s) > PROXY_ORIGINAL_DURATION_TOLERANCE_S:
                 reject(
                     422,
-                    f"Songs must be {int(settings.user_song_max_duration_s // 60)} minutes "
-                    "or shorter",
-                    reason="song_too_long",
+                    "Analysis proxy duration differs from its original recording",
+                    reason="proxy_verification_failed",
                     thread_id=str(thread.id),
                     media_id=media.media_id,
-                    probed_duration_s=duration_s,
                 )
+            pick_duration = original_s
+        if broken := exceeded_pick_rule(pick_duration, edit_format, role):
+            reject(
+                422,
+                too_long_message(edit_format, role),
+                reason="song_too_long" if role == "song" else "source_too_long",
+                thread_id=str(thread.id),
+                media_id=media.media_id,
+                limit=broken.key,
+                max_duration_s=broken.max_duration_s,
+                probed_duration_s=duration_s,
+            )
+        if media.role == "song":
             try:
                 int(generation)
             except ValueError:
@@ -7353,6 +7470,7 @@ async def attach_media(
         library_sources=library_sources,
         native_client=native_client,
         reject=functools.partial(_reject_media, "creation_thread.attach_media.rejected"),
+        edit_format=getattr(item, "edit_format", None),
     )
     # Reused uploads can resolve to the same canonical path under different
     # client IDs. Reject those selections before references or media mutation.
@@ -7430,7 +7548,9 @@ async def attach_media(
             song_duration_s=song_source["duration_s"],
             song_filename=song_source["filename"],
         )
-        if "audio_mode" not in mutation_kwargs:
+        # KRI-1578: a Talking item keeps its `original` policy (the speech fingerprint its
+        # cleanup consent is bound to); its song plays under the voice from the upload alone.
+        if "audio_mode" not in mutation_kwargs and item.edit_format != "subtitled":
             mutation_kwargs["audio_mode"] = "song"
     mutation = mutate_plan_item_media(
         item,
@@ -7788,6 +7908,7 @@ async def replace_media(
         library_sources={},
         native_client=native_client,
         reject=_reject_replace,
+        edit_format=getattr(item, "edit_format", None),
     )
     source = verified[0]
     if not source["has_audio"]:

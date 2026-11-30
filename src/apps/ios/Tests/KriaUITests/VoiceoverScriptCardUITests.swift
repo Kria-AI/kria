@@ -15,7 +15,7 @@ final class VoiceoverScriptCardUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_VOICEOVER_SCRIPT"] = capability
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -38,7 +38,7 @@ final class VoiceoverScriptCardUITests: XCTestCase {
 
         let record = app.buttons["voiceover-script-record"]
         XCTAssertTrue(record.exists)
-        XCTAssertGreaterThanOrEqual(record.frame.height, 44)
+        assertTouchTarget(record.frame.height)
         XCTAssertTrue(app.buttons["voiceover-script-import"].exists)
         record.tap()
 

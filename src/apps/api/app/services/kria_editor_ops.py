@@ -29,6 +29,7 @@ from app.agents._schemas.text_element import (
     resolve_narrated_storyboard_rows,
 )
 from app.config import settings
+from app.kria.clip_dim import stored_row_dim
 from app.kria.clip_tilt import ClipTilt
 from app.kria.editor_head import payload_current
 from app.kria.split_screen import is_blank_row
@@ -78,14 +79,18 @@ _PORTABLE_FAMILIES = {
     "effect",
     "history",
     "music",
+    # KRI-1562: the library song under a phone Talking edit (`talking_song_open`).
+    "music_library",
     "overlay",
     "sfx",
+    "speaker_sections",
     "text",
     "title",
     "transition",
     "user_song",
     "video_shape",
     "visual_media",
+    "timed_overlay",
 }
 
 
@@ -171,6 +176,9 @@ def timeline_patch_capabilities(job: Any, variant: dict[str, Any]) -> dict[str, 
         if enabled("tilt_zoom", default=False):
             # KRI-1169: the Zoom slider's twin; open-only, like the backdrop above.
             fields["tilt_zoom"] = True
+    if enabled("dim", default=False):
+        # Present only while open, like `tilt`, so every other snapshot and prompt is unchanged.
+        fields["dim"] = True
     return fields
 
 
@@ -365,6 +373,10 @@ def _variant_slots(variant: dict[str, Any], job: Any = None) -> list[dict[str, A
         # job's clip paths so kind selectors and still-image rules see photos.
         paths = list((getattr(job, "all_candidates", None) or {}).get("clip_paths") or [])
         for row in rows:
+            # Authored Save persists its resolved source kind, and its source indexes
+            # are not necessarily indexes into the older clip_paths list.
+            if row.get("media_kind") is None and row.get("source_kind") in {"image", "video"}:
+                row["media_kind"] = row["source_kind"]
             index = row.get("clip_index")
             if (
                 row.get("media_kind") is None
@@ -703,6 +715,124 @@ def _is_guided_native(job: Any, variant: dict[str, Any]) -> bool:
     return _guided_v2_revision(job, variant) is not None
 
 
+def timed_overlay_repair_available(job: Any, variant: dict[str, Any]) -> bool:
+    """The existing native timed-card lane is the only safe target for this repair."""
+    if not (variant.get("render_destination") == "device" and _is_guided_native(job, variant)):
+        return False
+    from app.services.phone_rollout import phone_timed_cards_supported
+
+    return phone_timed_cards_supported()
+
+
+def convert_sequential_photos_to_timed_cards(
+    job: Any, variant: dict[str, Any], slots: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Replace still cuts with non-overlapping cards on unchanged video source windows."""
+    if not timed_overlay_repair_available(job, variant):
+        raise KriaEditorOpError("This native edit cannot safely move its sequential photos on top")
+    photos = [row for row in slots if not row.get("removed") and row.get("media_kind") == "image"]
+    if not photos:
+        raise KriaEditorOpError("There are no sequential photos left to move")
+    guided = _guided_v2_revision(job, variant) or {}
+    sources = {
+        str(row.get("media_id")): row
+        for row in guided.get("sources") or []
+        if isinstance(row, dict) and row.get("media_id") and row.get("kind") == "image"
+    }
+    from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
+
+    sources.update(
+        {
+            str(row.get("media_id")): row
+            for row in (getattr(job, "assembly_plan", {}) or {}).get(PHONE_VISUALS_FIELD, [])
+            if isinstance(row, dict) and row.get("media_id") and row.get("kind") == "image"
+        }
+    )
+    existing = [
+        dict(row) for row in variant.get("phone_timed_cards") or [] if isinstance(row, dict)
+    ]
+    output = [dict(row) for row in slots]
+    for row in output:
+        if row.get("media_kind") == "image" and not row.get("removed"):
+            row["removed"] = True
+    active = [row for row in output if not row.get("removed")]
+    windows: dict[int, tuple[float, float]] = {}
+    clock = 0.0
+    for row in active:
+        end = clock + _slot_duration(row)
+        windows[id(row)] = (clock, end)
+        clock = end
+    existing_windows: list[tuple[float, float]] = []
+    for card in existing:
+        try:
+            start, end = float(card["start_s"]), float(card["end_s"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise KriaEditorOpError(
+                "Existing overlay cards are unreadable, so this edit was left unchanged"
+            ) from exc
+        if end > clock + 1e-6:
+            raise KriaEditorOpError(
+                "Moving these photos would shorten the video below an existing overlay, "
+                "so nothing changed"
+            )
+        existing_windows.append((start, end))
+    available = [
+        {"row": row, "start": windows[id(row)][0], "end": windows[id(row)][1]} for row in active
+    ]
+    cards: list[dict[str, Any]] = []
+    for photo in photos:
+        source = sources.get(str(photo.get("media_id")))
+        if (
+            not isinstance(source, dict)
+            or not source.get("gcs_path")
+            or not source.get("generation")
+        ):
+            raise KriaEditorOpError(
+                "One photo is no longer an approved native visual, so nothing changed"
+            )
+        duration = _slot_duration(photo)
+        candidates = [row for row in available if row["end"] - row["start"] + 1e-6 >= duration]
+        if not candidates:
+            raise KriaEditorOpError(
+                "A photo does not fit over a remaining video window, so nothing changed"
+            )
+        source_index = slots.index(photo)
+        target = min(
+            candidates,
+            key=lambda row: (
+                slots.index(row["row"]) < source_index,
+                abs(slots.index(row["row"]) - source_index),
+                slots.index(row["row"]),
+            ),
+        )
+        start = float(target["start"])
+        end = start + duration
+        if any(
+            start < old_end - 1e-6 and old_start < end - 1e-6
+            for old_start, old_end in existing_windows
+        ):
+            raise KriaEditorOpError(
+                "A new photo would overlap an existing overlay, so this edit was left unchanged"
+            )
+        cards.append(
+            {
+                "id": f"timed-repaired-{photo['media_id']}",
+                "media_id": str(photo["media_id"]),
+                "gcs_path": str(source["gcs_path"]),
+                "generation": str(source["generation"]),
+                "start_s": round(start, 3),
+                "end_s": round(end, 3),
+                "x_frac": 0.74,
+                "y_frac": 0.2,
+                "scale": 0.38,
+                "fade": True,
+                "z": 0,
+            }
+        )
+        target["start"] = end
+    return output, [*existing, *cards]
+
+
 def _is_authored_phone_native(job: Any, variant: dict[str, Any]) -> bool:
     """An explicit phone timeline has the same source-window speed contract."""
     return (
@@ -1014,6 +1144,8 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
         and isinstance(variant.get("media_overlays"), list)
     ):
         families.append("overlay")
+    if timed_overlay_repair_available(job, variant):
+        families.append("timed_overlay")
     if caps.get("camera_effects") is True and not on_device:
         families.append("effect")
     if background_state(job, variant)[0]:
@@ -1022,6 +1154,8 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
             families.append("background_windows")
         if background_focus_open(job, variant):
             families.append("background_focus")
+        if background_sections_open(job, variant):
+            families.append("speaker_sections")
     if color_moments_open(job, variant) or color_moments_removal_only(job, variant):
         families.append("color_moments")
     if (
@@ -1043,14 +1177,70 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
     if on_device and isinstance(caps.get("user_song"), dict):
         from app.agents.editor_ops_v2.user_song import song_state  # noqa: PLC0415
 
-        # KRI-1394: the creator's own song, where the editor's Sounds tab offers it.
-        if song_state(job, variant) is not None:
+        # KRI-1394: the creator's own song, where the editor's Sounds tab offers it. KRI-1578: on
+        # a Talking edit only for a sending build that ducks it under her voice (protocol 53).
+        if song_state(job, variant) is not None and (
+            not _talking_song_variant(variant) or talking_song_open(job, variant)
+        ):
             families.append("user_song")
+    if talking_song_open(job, variant):
+        families.extend(("music", "music_library"))
     from app.services.kria_editor_undo import available as undo_available  # noqa: PLC0415
 
     if undo_available(variant):
         families.append("history")
     return sorted(set(families) & _PORTABLE_FAMILIES)
+
+
+def talking_song_open(job: Any, variant: dict[str, Any]) -> bool:
+    """KRI-1562: may chat talk about the song on this phone Talking edit?
+
+    A subtitled-path Talking edit (its Save compiles the song) with the rollout on, and an app
+    build that ducks the song under speech: a chat turn's worker sees the sending build, never a
+    request (`bind_sending_build`). KRI-1578: open even while the library is closed to new
+    songs, so a music ask is answered "send me the song" (`library_closed`) instead of nothing.
+    """
+    from app.routes.generative_jobs import (  # noqa: PLC0415
+        _phone_subtitled_editor_lanes_available,
+    )
+    from app.services.phone_rollout import talking_music_supported  # noqa: PLC0415
+
+    return bool(
+        variant.get("render_destination") == "device"
+        and is_phone_subtitled_editor_variant(variant)
+        and variant.get("editor_timeline_mode") != "authored"
+        and _phone_subtitled_editor_lanes_available(job, variant)
+        and talking_music_supported(require_client=True)
+    )
+
+
+def _talking_song_snapshot(variant: dict[str, Any], clip_context: dict[str, Any]) -> dict:
+    """The MUSIC block of a phone Talking edit: its song (the stored treatment, never
+    ``music_track_id``) and the library songs chat may pick, none while "no music" holds."""
+    from app.services.talking_music import CANDIDATE_LIMIT, talking_song  # noqa: PLC0415
+
+    treatment = variant.get("smart_music_treatment")
+    current = treatment.get("track_id") if isinstance(treatment, dict) else None
+    current = current if isinstance(current, str) and current else None
+    no_music = clip_context.get("no_music") is True
+    candidates = (
+        []
+        if no_music
+        else [dict(row) for row in clip_context.get("music_library") or []][:CANDIDATE_LIMIT]
+    )
+    return {
+        "swappable": bool(candidates),
+        # KRI-1578: "no music" also takes her own song off (`_op_remove_music`).
+        "removable": current is not None or talking_song(variant) is not None,
+        "current_track_id": current,
+        "current_track_title": next(
+            (row.get("title") for row in candidates if row.get("id") == current), None
+        ),
+        "candidates": candidates,
+        **({"no_music": True} if no_music else {}),
+        # KRI-1578: the planner read no library: a new song is the creator's upload.
+        **({"library_closed": True} if clip_context.get("music_library_closed") is True else {}),
+    }
 
 
 def color_moments_open(job: Any, variant: dict[str, Any]) -> bool:
@@ -1283,6 +1473,51 @@ def background_full_opening_open(job: Any, variant: dict[str, Any]) -> bool:
     return speaker_full_opening_unavailable_reason() is None
 
 
+def background_sections_open(job: Any, variant: dict[str, Any]) -> bool:
+    """May chat lay the speaker out per section (KRI-1558)?
+
+    The windows lane is open AND the sections gate holds (flag, ``speakerSections`` verified, a
+    protocol 59 build: `speaker_sections_unavailable_reason`, same worker-side client rule). False
+    adds nothing to the snapshot or the prompt, so a closed gate is byte-identical to before.
+    """
+    if not background_windows_open(job, variant):
+        return False
+    from app.services.phone_rollout import speaker_sections_unavailable_reason  # noqa: PLC0415
+
+    return speaker_sections_unavailable_reason() is None
+
+
+def speaker_sections_for(variant: dict[str, Any]) -> list[Any]:
+    """The take's sections on the output timeline (KRI-1558): `sections_from_cues` over the
+    variant's caption words, tiling ``0..background_duration_s``. Empty when either is missing."""
+    from app.pipeline.talking_sections import sections_from_cues  # noqa: PLC0415
+
+    duration = background_duration_s(variant)
+    cues = variant.get("caption_cues")
+    if duration > 0 and isinstance(cues, list) and cues:
+        return sections_from_cues(cues, duration)
+    # No caption words (captions never made, or cleared): the sections the worker recorded.
+    from app.pipeline.talking_sections import TalkingSection  # noqa: PLC0415
+
+    stored = variant.get("speaker_sections")
+    out: list[Any] = []
+    for row in stored if isinstance(stored, list) else ():
+        try:
+            out.append(
+                TalkingSection(
+                    int(row["index"]),
+                    float(row["start_s"]),
+                    float(row["end_s"]),
+                    str(row.get("text") or ""),
+                    int(row.get("sentence_first") or 0),
+                    int(row.get("sentence_last") or 0),
+                )
+            )
+        except (KeyError, TypeError, ValueError):
+            return []
+    return out
+
+
 def background_color_reason(job: Any, variant: dict[str, Any]) -> str | None:
     """Why chat may not put a plain colour behind the speaker although the lane is open, in
     words for the creator; None when the colour gate holds (KRI-1173).
@@ -1404,6 +1639,34 @@ def _background_snapshot(
         )
     if focus_open:
         section["focus_available"] = True
+    if background_sections_open(job, variant):
+        # KRI-1558: the take's sections and the speaker's layout in each, only while the sections
+        # gate is open, so every other snapshot keeps its exact shape.
+        section["sections_available"] = True
+        section["sections"] = [
+            {
+                "n": part.index,
+                "start_s": part.start_s,
+                "end_s": part.end_s,
+                "words": part.text[:90],
+            }
+            for part in speaker_sections_for(variant)
+        ]
+        layouts = current.get("layout_windows") if isinstance(current, dict) else None
+        section["layout_windows"] = [
+            {
+                "start_s": window.get("start_s"),
+                "end_s": window.get("end_s"),
+                "layout": window.get("layout"),
+                **(
+                    {"preset": background_frame_preset(window.get("speaker_frame"))}
+                    if window.get("layout") == "small"
+                    else {}
+                ),
+            }
+            for window in layouts or []
+            if isinstance(window, dict)
+        ]
     # Qendresa item 16: shown only while the speaker has a full-screen opening, so every other
     # snapshot keeps its exact shape. Read-only for the model: no op sets it.
     spans = current.get("full_screen_windows") if isinstance(current, dict) else None
@@ -1524,7 +1787,10 @@ def _text_appearance_enabled() -> bool:
 
 def _appearance_group(bar_id: str) -> str | None:
     """Selector vocabulary for "all titles" / "all labels" (edit_copilot.py)."""
-    if bar_id == "guided-title":
+    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
+
+    # KRI-1633: a picked intro style's `guided-title-line-N` rows are the same title.
+    if title_family_of(bar_id) == "guided-title":
         return "title"
     if bar_id.startswith(_CLIP_LABEL_BAR_PREFIX):
         return "label"
@@ -1845,6 +2111,21 @@ def build_editor_snapshot(
         if len(brief) > _MAX_BRIEF_CHARS:
             raise BriefCoverageError("editor request exceeds 12,000-character limit")
         snapshot["brief"] = brief
+    previous_media = clip_context.get("previous_media_order")
+    if isinstance(previous_media, list) and previous_media:
+        # KRIA_CLIP_ORDER_LEDGER_ENABLED: the order before the creator's last reorder, as the exact
+        # `order` (slot indexes) that restores it, for "undo my reorder". Absent when it would
+        # change nothing.
+        rank = {str(media_id): at for at, media_id in enumerate(previous_media)}
+        live = [at for at, slot in enumerate(slots) if not slot.get("removed")]
+        restored = sorted(
+            live, key=lambda at: (rank.get(str(slots[at].get("media_id") or ""), len(rank)), at)
+        )
+        if restored != live:
+            snapshot["previous_order"] = restored
+    listing = clip_context.get("order_listing")
+    if isinstance(listing, str) and listing.strip():
+        snapshot["order_listing"] = listing[:2000]
     if "text" in families and any(slot.get("facts") for slot in slots):
         # Server-only capability: `label_each_clip` needs grounded per-clip facts
         # that the web drawer's snapshot never carries, so the parser refuses the
@@ -1870,6 +2151,10 @@ def build_editor_snapshot(
         snapshot["editor_limits"] = {"max_timeline_slots": timeline_max_slots}
     if "clip" in families:
         snapshot["timeline_patch_capabilities"] = timeline_patch_capabilities(job, variant)
+        if snapshot["timeline_patch_capabilities"].get("dim") is True:
+            for slot, row in zip(slots, slot_rows, strict=True):
+                if (dim := stored_row_dim(row.get("dim"))) is not None:
+                    slot["dim"] = dim
         if snapshot["timeline_patch_capabilities"].get("tilt") is True:
             zoom_open = snapshot["timeline_patch_capabilities"].get("tilt_zoom") is True
             for slot, row in zip(slots, slot_rows, strict=True):
@@ -1954,7 +2239,15 @@ def build_editor_snapshot(
             for row in _removable_visual_media(job, variant)
         ]
     current_track_id = variant.get("music_track_id")
-    if "music" in snapshot["allowed_op_families"]:
+    talking_song = "music_library" in snapshot["allowed_op_families"]
+    if talking_song:
+        snapshot["music"] = _talking_song_snapshot(variant, clip_context)
+        # A Talking Save has no `mix` section: only the song's own level is editable.
+        snapshot["mix"] = {"music_level_locked": True}
+        bed = _background_bed(caps, variant, guided_native=False)
+        if bed is not None:
+            snapshot["mix"]["background_music"] = bed
+    elif "music" in snapshot["allowed_op_families"]:
         snapshot["music"] = {
             # A real swap candidate list needs a DB-backed music-library
             # lookup this pure (job, variant) function cannot make today —
@@ -2019,12 +2312,25 @@ def build_editor_snapshot(
             # via clip_context; empty => add_sfx fails closed in the parser.
             "catalog": list(clip_context.get("sfx_catalog") or []),
         }
+        if clip_context.get("no_sound_effects") is True:
+            # KRI-1561: the creator's "no sound effects" holds until they withdraw it: nothing to
+            # add from, so the copilot adds none (`add_sfx` is refused in the parser); the pins
+            # already placed can still be patched or removed.
+            snapshot["sfx"]["catalog"] = []
+            snapshot["sfx"]["no_sound_effects"] = True
     if "overlay" in snapshot["allowed_op_families"]:
         snapshot["overlays"] = _overlay_snapshot(
             variant,
             tilt=caps.get("media_overlay_tilt") is True,
             pool=clip_context.get("generated_overlay_pool"),
         )
+    if "timed_overlay" in snapshot["allowed_op_families"]:
+        snapshot["timed_overlay_repair"] = {
+            "convertible_images": sum(
+                1 for row in slots if row.get("media_kind") == "image" and not row.get("removed")
+            ),
+            "existing_cards": len(variant.get("phone_timed_cards") or []),
+        }
     if "video_shape" in families:
         from app.agents.editor_ops_v2.video_shape import video_shape_snapshot  # noqa: PLC0415
 
@@ -2035,6 +2341,17 @@ def build_editor_snapshot(
         song = user_song_snapshot(job, variant, caps)
         if song is not None:
             snapshot["user_song"] = song
+    addable = (clip_context or {}).get("uploaded_song")
+    if (
+        isinstance(addable, dict)
+        and "music_library" in snapshot["allowed_op_families"]
+        and "user_song" not in snapshot
+    ):
+        from app.agents.editor_ops_v2.user_song import addable_song_snapshot  # noqa: PLC0415
+
+        # KRI-1578: her upload, not on this Talking edit yet; set_user_song puts it on.
+        snapshot["allowed_op_families"] = sorted({*snapshot["allowed_op_families"], "user_song"})
+        snapshot["user_song"] = addable_song_snapshot(addable)
     if "overlay" in families or "visual_media" in families:
         from app.agents.editor_ops_v2.layer_order import layer_order_snapshot  # noqa: PLC0415
 
@@ -2269,6 +2586,28 @@ def unknown_editor_render_query(session: Any, job: Any, variant: dict[str, Any])
     )
 
 
+def _project_song(projected: dict[str, Any], bed: Mapping[str, Any]) -> None:
+    """The draft's background-music section on the projected variant: a level for the stored
+    song, or (KRI-1562, a phone Talking chat edit) another song or none. The Save resolves the
+    new song's part; the projection carries only what chat reads back (its id and level)."""
+    current = projected.get("smart_music_treatment")
+    track_id = bed.get("track_id") if bed.get("enabled", True) is not False else None
+    if isinstance(current, dict) and current.get("track_id") == track_id:
+        if bed.get("gain_db") is not None:
+            current["gain_db"] = bed["gain_db"]
+    elif track_id is None:
+        if isinstance(current, dict):
+            projected["smart_music_treatment"] = None
+    else:
+        from app.services.talking_music import GAIN_DB  # noqa: PLC0415
+
+        gain = bed.get("gain_db")
+        projected["smart_music_treatment"] = {
+            "track_id": str(track_id),
+            "gain_db": float(gain if gain is not None else GAIN_DB),
+        }
+
+
 def project_editor_draft(
     variant: dict[str, Any], payload: dict[str, Any], job: Any = None
 ) -> dict[str, Any]:
@@ -2405,9 +2744,8 @@ def project_editor_draft(
         if mix.get("original_level") is not None:
             projected["original_audio_level"] = mix["original_level"]
     bed = payload.get("background_music")
-    if isinstance(bed, dict) and isinstance(projected.get("smart_music_treatment"), dict):
-        if bed.get("gain_db") is not None:
-            projected["smart_music_treatment"]["gain_db"] = bed["gain_db"]
+    if isinstance(bed, dict):
+        _project_song(projected, bed)
     if payload.get("remove_music"):
         projected["music_track_id"] = None
     for key, value in (payload.get("caption_meta") or {}).items():
@@ -2872,10 +3210,13 @@ class _DraftState:
     original_level: float | None = None
     music_gain_db: float | None = None
     background_track_id: str | None = None
+    # KRI-1562: a phone Talking song added, swapped or removed (`background_track_id` None).
+    song_changed: bool = False
     remove_music: bool = False
     music_track_id: str | None = None
     title: str | None = None
     visual_blocks: list[dict[str, Any]] | None = None
+    phone_timed_cards: list[dict[str, Any]] | None = None
     # A handler may set this to replace the generic "Op name" change summary
     # (e.g. "Rewrite 5 texts"); compile_editor_ops consumes and clears it.
     summary: str | None = None
@@ -2936,10 +3277,33 @@ def _op_remove_visual_media(state: _DraftState, op: dict[str, Any]) -> None:
     state.changed.add("visual_media")
 
 
+def _title_stack(state: _DraftState, bar: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every live line of the stacked title ``bar`` heads (KRI-1633), else just ``bar``."""
+    from app.pipeline.title_family import title_family_of, title_stack_rows  # noqa: PLC0415
+
+    if title_family_of(bar.get("id")) is None:
+        return [bar]
+    live = [
+        row
+        for row in state.text_bars
+        if id(row) not in state.removed_text_bars and not row.get("removed")
+    ]
+    return title_stack_rows(live, bar)
+
+
+def _collapse_title_stack(state: _DraftState, bar: dict[str, Any]) -> dict[str, Any]:
+    from app.services.kria_editor_ops_text import _collapse_stacked_title  # noqa: PLC0415
+
+    stack = _title_stack(state, bar)
+    return _collapse_stacked_title(state, stack)[0] if len(stack) > 1 else bar
+
+
 def _op_edit_text(state: _DraftState, op: dict[str, Any]) -> None:
     from app.services.kria_editor_ops_text import keep_authored_breaks  # noqa: PLC0415
 
     bar = state.text_bar(op.get("bar_index"))
+    # KRI-1633: new words for the title of a picked intro style replace the whole stack.
+    bar = _collapse_title_stack(state, bar)
     bar["text"] = str(op["text"])
     keep_authored_breaks(bar)
     state.changed.add("text")
@@ -2956,8 +3320,12 @@ def _op_patch_text_style(state: _DraftState, op: dict[str, Any]) -> None:
     }
     if not patch:
         raise KriaEditorOpError("No portable text style fields were supplied")
+    bars: list[dict[str, Any]] = []
     for index in indexes:
-        bar = state.text_bar(index)
+        for row in _title_stack(state, state.text_bar(index)):
+            if not any(row is seen for seen in bars):
+                bars.append(row)
+    for bar in bars:
         bar.update(patch)
         if patch.get("position") not in (None, "custom"):
             # A named position ignores x/y fractions on the burn, but the editors
@@ -2968,7 +3336,9 @@ def _op_patch_text_style(state: _DraftState, op: dict[str, Any]) -> None:
 
 
 def _op_set_text_timing(state: _DraftState, op: dict[str, Any]) -> None:
-    bar = state.text_bar(op.get("bar_index"))
+    from app.pipeline.title_family import retime_title_rows, title_window  # noqa: PLC0415
+
+    bars = _title_stack(state, state.text_bar(op.get("bar_index")))
     updates = {}
     for key in ("start_s", "end_s"):
         if key in op:
@@ -2976,9 +3346,17 @@ def _op_set_text_timing(state: _DraftState, op: dict[str, Any]) -> None:
             if not math.isfinite(value):
                 raise KriaEditorOpError("Text timing must be finite")
             updates[key] = value
-    bar.update(updates)
-    if isinstance(bar.get("id"), str):
-        state.explicit_text_ids.add(bar["id"])
+    if len(bars) > 1:
+        # KRI-1618: a stack moves as one title; a late accent line keeps its declared stagger.
+        start, end = title_window(bars)
+        retimed = retime_title_rows(bars, updates.get("start_s", start), updates.get("end_s", end))
+        updates_per_bar = [{"start_s": r["start_s"], "end_s": r["end_s"]} for r in retimed]
+    else:
+        updates_per_bar = [updates]
+    for bar, bar_updates in zip(bars, updates_per_bar, strict=True):
+        bar.update(bar_updates)
+        if isinstance(bar.get("id"), str):
+            state.explicit_text_ids.add(bar["id"])
     state.changed.add("text")
 
 
@@ -3051,6 +3429,9 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
         "alignment": "center",
         "position": "middle",
     }
+    from app.pipeline.informative_text import mark_default_fields  # noqa: PLC0415
+
+    mark_default_fields(row, row, (getattr(state, "variant", None) or {}).get("phone_text_style"))
     keep_authored_breaks(row)
     state.text.append(row)
     state.explicit_text_ids.add(str(state.text[-1]["id"]))
@@ -3058,7 +3439,9 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
 
 
 def _op_remove_text(state: _DraftState, op: dict[str, Any]) -> None:
-    state.removed_text_bars.add(id(state.text_bar(op.get("bar_index"))))
+    state.removed_text_bars.update(
+        id(row) for row in _title_stack(state, state.text_bar(op.get("bar_index")))
+    )
     state.text = [row for row in state.text if id(row) not in state.removed_text_bars]
     state.changed.add("text")
 
@@ -3332,6 +3715,7 @@ def _op_add_unused_sources(state: _DraftState, op: dict[str, Any]) -> None:
                 "in_s": 0.0,
                 "duration_beats": None,
                 "duration_s": 3.0 if kind == "image" else min(3.0, durations.get(index, 3.0)),
+                "media_kind": kind,
                 "removed": False,
                 "transition_after": "cut",
                 "look_preset": "none",
@@ -3344,14 +3728,15 @@ def _op_set_media_duration(state: _DraftState, op: dict[str, Any]) -> None:
     name = str(op.get("op") or "")
     selector = op.get("selector") or {}
     wanted = str(selector.get("media_kind") or "image")
-    paths = list((state.job.all_candidates or {}).get("clip_paths") or [])
     selected = [
         index
         for index, row in enumerate(state.slots)
         if not row.get("removed")
-        and int(row.get("clip_index")) < len(paths)
-        and (wanted == "all" or _path_kind(paths[int(row.get("clip_index"))]) == wanted)
+        and row.get("media_kind") in {"image", "video"}
+        and (wanted == "all" or row["media_kind"] == wanted)
     ]
+    if not selected:
+        raise KriaEditorOpError("No matching media is on this timeline")
     if name == "set_media_duration":
         for index in selected:
             state.slots[index]["duration_beats"] = None
@@ -3481,13 +3866,41 @@ def _op_set_mix(state: _DraftState, op: dict[str, Any]) -> None:
     state.changed.add("mix")
 
 
+def _talking_song_variant(variant: dict[str, Any]) -> bool:
+    """KRI-1562: a phone Talking edit, whose song is its background-music section."""
+    return (
+        variant.get("render_destination") == "device"
+        and is_phone_subtitled_editor_variant(variant)
+        and variant.get("editor_timeline_mode") != "authored"
+    )
+
+
 def _op_remove_music(state: _DraftState, op: dict[str, Any]) -> None:
-    state.remove_music = True
+    if _talking_song_variant(state.variant):
+        from app.services.talking_music import talking_song  # noqa: PLC0415
+
+        if talking_song(state.variant) is not None:
+            # KRI-1578: "no music" over her own song takes that song off, never just a library
+            # bed that is not playing.
+            state.user_song = {"removed": True}
+            state.changed.add("user_song")
+            state.summary = "Removed your song"
+            if not isinstance(state.variant.get("smart_music_treatment"), dict):
+                return
+        state.background_track_id = None
+        state.song_changed = True
+    else:
+        state.remove_music = True
     state.changed.add("music")
 
 
 def _op_swap_music(state: _DraftState, op: dict[str, Any]) -> None:
-    state.music_track_id = str(op["track_id"])
+    if _talking_song_variant(state.variant):
+        # Adds a song where there is none, too; the Save gives it its best section.
+        state.background_track_id = str(op["track_id"])
+        state.song_changed = True
+    else:
+        state.music_track_id = str(op["track_id"])
     state.changed.add("music")
 
 
@@ -3701,6 +4114,9 @@ def compile_editor_ops(
         base_generation=variant_render_baseline(variant),
         media_overlays=copy.deepcopy(
             [row for row in variant.get("media_overlays") or [] if isinstance(row, dict)]
+        ),
+        phone_timed_cards=copy.deepcopy(
+            [row for row in variant.get("phone_timed_cards") or [] if isinstance(row, dict)]
         ),
     )
     state.pool_assets = dict(pool_assets or {})
@@ -4014,9 +4430,11 @@ def compile_editor_ops(
         ),
         background_music=(
             EditorCommitBackgroundMusic(
-                track_id=state.background_track_id, gain_db=state.music_gain_db
+                track_id=state.background_track_id,
+                enabled=state.background_track_id is not None,
+                gain_db=state.music_gain_db,
             )
-            if state.music_gain_db is not None
+            if state.music_gain_db is not None or state.song_changed
             else None
         ),
         music_track_id=state.music_track_id,
@@ -4025,6 +4443,7 @@ def compile_editor_ops(
         camera_effects=state.camera_effects if "camera_effects" in changed else None,
         sound_effects=state.sound_effects if "sound_effects" in changed else None,
         media_overlays=state.media_overlays if "media_overlays" in changed else None,
+        phone_timed_cards=state.phone_timed_cards if "phone_timed_cards" in changed else None,
         user_song=EditorCommitUserSong(**state.user_song) if "user_song" in changed else None,
         **(state.video_shape if "video_shape" in changed and state.video_shape else {}),
         **background_section,
@@ -4153,7 +4572,12 @@ def _before_lanes(
         gain = treatment.get("gain_db") if isinstance(treatment, dict) else None
         if gain is not None:
             before["background_music"] = {"track_id": state.background_track_id, "gain_db": gain}
-    if "music" in changed:
+    if state.song_changed:
+        treatment = variant.get("smart_music_treatment")
+        before["background_music"] = {
+            "track_id": treatment.get("track_id") if isinstance(treatment, dict) else None
+        }
+    elif "music" in changed:
         before["music_track_id"] = variant.get("music_track_id")
     if "title" in changed and isinstance(variant.get("intro_text"), str):
         before["title"] = variant["intro_text"]

@@ -163,8 +163,10 @@ struct NativeVideoPreview: View {
     /// The framed Talk-to-camera speaker: the LOWEST object, so every caption, title and card over it wins a tap
     /// (SF1). Whole-edit; where no speaker clip is drawn its box is empty (`frame(for:)`, SF2).
     private func speakerObjects() -> [NativeEditorPreviewObject] {
-        return session.previewSpeakerItems.compactMap { item in
-            guard let frame = session.speakerFrame(for: item.selection) else { return nil }
+        return session.previewSpeakerItems.map { item in
+            // KRI-1558: the list is cached and the frame may differ per section, so an item whose speaker is not drawn small
+            // under the playhead right now still gets an object (its box is `speakerBox`, empty where nothing is drawn).
+            let frame = session.speakerFrame(for: item.selection) ?? EditorSpeakerFrame(widthFraction: 1, xFraction: 0.5, yFraction: 0.5)
             return NativeEditorPreviewObject(item: item, text: nil,
                 position: CGPoint(x: frame.xFraction, y: frame.yFraction), style: nil, title: String(localized: "You", comment: "Label for the speaker (the creator) in the editor preview"),
                 render: .speaker, scale: CGFloat(frame.widthFraction))
@@ -176,7 +178,10 @@ struct NativeVideoPreview: View {
     /// follow, and a drag stops there. Cloud variants are not clamped.
     private func renderedCardPosition(_ overlay: EditorTimedEffect) -> CGPoint {
         let raw = nativeVisualPosition(overlay.raw, fallback: CGPoint(x: 0.78, y: 0.25))
-        return CGPoint(x: raw.x, y: clampedCardY(raw.y, raw: overlay.raw))
+        // KRI-1616: a card hanging past the side of the frame keeps its centre, so the handle sits on it.
+        let across = session.mediaOverlayXRange(overlay.raw)
+        let x = nativeRawNumber(overlay.raw, "x_frac").map { min(max($0, across.lowerBound), across.upperBound) } ?? Double(raw.x)
+        return CGPoint(x: x, y: clampedCardY(raw.y, raw: overlay.raw))
     }
 
     private func clampedCardY(_ y: CGFloat, raw: [String: JSONValue]) -> CGFloat {
@@ -240,7 +245,7 @@ struct NativeVideoPreview: View {
                     detail: effect.map { nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Sound effect")) }
                 )
             case .mediaOverlay:
-                let overlay = document.mediaOverlays.first { $0.id == item.id }
+                let overlay = document.previewMediaOverlays.first { $0.id == item.id }
                 return NativeEditorPreviewObject(
                     item: item, text: nil,
                     position: overlay.map { renderedCardPosition($0) },
@@ -454,7 +459,7 @@ struct NativeVideoPreview: View {
         guard session.selection == .speaker, session.document.splitScreenSections.isEmpty,
               let prepared = session.mediaInteractionFrame, prepared.selection == .speaker,
               abs(prepared.time - clock.currentTime) < 0.01,
-              let rect = session.speakerFrame?.layerFrame.canvasRect,
+              let rect = session.speakerFrame(for: .speaker, at: clock.currentTime)?.layerFrame.canvasRect,
               abs(prepared.rect.minX - rect.minX) < 0.0005, abs(prepared.rect.minY - rect.minY) < 0.0005,
               abs(prepared.rect.width - rect.width) < 0.0005 else { return nil }
         return prepared
@@ -555,7 +560,7 @@ struct NativeVideoPreview: View {
             lastTapPoint = nil
             // Inside a split section a tap on a panel selects it. Only a tap outside every panel falls through.
             if !session.isPlaying, let context = session.splitContextAtPlayhead,
-               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context) {
+               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context, time: session.currentTime) {
                 NativeSplitPreviewOverlay.choose(panel: panel, context: context, session: session, pick: $splitPanelPick)
                 return
             }
@@ -786,6 +791,10 @@ struct NativeVideoPreview: View {
             beginDangerGuide(for: object, in: size)
             directMoveObjectID = object.id
             directMoveBaseline = position
+            // KRI-1558: the speaker moves from where it is drawn now (its section's frame), not the cached object's.
+            if object.item.kind == .speaker, let frame = session.speakerFrame(for: object.item.selection, at: clock.currentTime) {
+                directMoveBaseline = CGPoint(x: frame.xFraction, y: frame.yFraction)
+            }
             session.select(object.item, seekToStart: false)
             if object.item.kind == .speaker { beginSpeakerGesture(object.item.selection) }
             else if object.item.kind == .mediaOverlay || object.item.kind == .visualBlock { beginMediaStill(object) }
@@ -822,8 +831,14 @@ struct NativeVideoPreview: View {
                 landed = CGPoint(x: x.value, y: y.value)
             }
             if object.item.kind == .mediaOverlay,
-               let raw = session.document.mediaOverlays.first(where: { $0.id == object.item.id })?.raw {
+               let raw = session.mediaOverlay(id: object.item.id)?.raw {
                 landed.y = clampedCardY(landed.y, raw: raw)
+                // KRI-1616: past the side of the frame a drag carries on to the engine's bound, where the card stops.
+                let across = session.mediaOverlayXRange(raw)
+                let free = Double(baseline.x + value.translation.width / size.width)
+                if across != 0...1, !(0...1).contains(free) {
+                    landed.x = CGFloat(min(max(free, across.lowerBound), across.upperBound))
+                }
             }
             let target = landed
             stageMedia(object, scale: 1, rotation: 0, translation: CGPoint(x: landed.x - baseline.x, y: landed.y - baseline.y)) {
@@ -898,6 +913,10 @@ struct NativeVideoPreview: View {
                     beginDangerGuide(for: object, in: size)
                     directResizeObjectID = object.id
                     directResizeBaseline = object.scale
+                    // KRI-1558: the speaker pinches from the size it is drawn at now (its section's frame).
+                    if object.item.kind == .speaker, let frame = session.speakerFrame(for: object.item.selection, at: clock.currentTime) {
+                        directResizeBaseline = CGFloat(frame.widthFraction)
+                    }
                     if object.item.kind == .text {
                         directResizeTextBaseline = session.document.textElements.first { $0.id == object.item.id }
                     }
@@ -939,7 +958,7 @@ struct NativeVideoPreview: View {
         case .text:
             return session.canEdit(.text)
         case .mediaOverlay:
-            return !object.fullscreen && session.canEdit(.mediaOverlays)
+            return !object.fullscreen && session.canEdit(session.mediaOverlaySection(id: object.item.id))
         case .visualBlock:
             guard !object.fullscreen,
                   session.canEdit(.visualBlocks),
@@ -964,7 +983,7 @@ struct NativeVideoPreview: View {
             return { point in session.setTextPosition(id: object.item.id, x: point.x, y: point.y) }
         case .mediaOverlay:
             return { point in
-                let raw = session.document.mediaOverlays.first { $0.id == object.item.id }?.raw ?? [:]
+                let raw = session.mediaOverlay(id: object.item.id)?.raw ?? [:]
                 session.setMediaOverlayPosition(id: object.item.id, x: point.x, y: clampedCardY(point.y, raw: raw))
             }
         case .visualBlock:
@@ -1372,7 +1391,7 @@ struct NativeVideoPreview: View {
             // A card's held still lets go once the rebuilt preview has cut a fresh one (it draws the card's new place).
             if still != nil, speakerStillHeld, liveMediaBox != nil, !session.isDirectManipulating { releaseSpeakerStill() }
         }
-        .onChange(of: session.speakerFrame) { _, _ in if !session.isDirectManipulating { releaseSpeakerStill() } }
+        .onChange(of: session.document.speakerBackground) { _, _ in if !session.isDirectManipulating { releaseSpeakerStill() } }
         .onChange(of: session.isPlaying) { _, playing in if playing { releaseSpeakerStill() } }
         .onChange(of: session.scrubPreviewFrame) { _, _ in
             if !session.isDirectManipulating {
@@ -1777,7 +1796,11 @@ private struct ClipReorderDrag {
     let windows: [(start: TimeInterval, end: TimeInterval)]
     var preview: [(start: TimeInterval, end: TimeInterval)]
 
-    func isLifted(_ id: UUID) -> Bool { units[from].clipIDs.contains(id) }
+    var member: EditorClip?
+    var verticalTravel: CGFloat = 0
+    var withinSection = false
+
+    func isLifted(_ id: UUID) -> Bool { withinSection ? clipID == id : units[from].clipIDs.contains(id) }
 
     /// The position a clip originally at `index` occupies once `from` has moved to `target`.
     func previewPosition(of index: Int) -> Int {
@@ -1916,6 +1939,7 @@ struct NativeSplitGap: Identifiable, Equatable {
     let end: TimeInterval
     let row: Int
     let canAdd: Bool
+    let containsEmptyEnding: Bool
     var id: String { "\(sectionID)-\(panel)-\(index)" }
 }
 
@@ -1936,6 +1960,7 @@ enum NativeSplitGaps {
             }
             guard let origin = members.map({ $0.start - $0.offset }).min() else { continue }
             let sectionEnd = origin + section.durationS
+            let occupiedEnd = members.map(\.end).max() ?? sectionEnd
             for panel in 0..<section.panelCount {
                 guard let row = rows.row(panel: panel, count: section.panelCount) else { continue }
                 let addable = canAdd(section.id, panel)
@@ -1944,7 +1969,7 @@ enum NativeSplitGaps {
                 func record(_ start: TimeInterval, _ end: TimeInterval) {
                     guard end - start >= minimumDuration else { return }
                     gaps.append(NativeSplitGap(sectionID: section.id, panel: panel, index: index, start: start, end: end,
-                                               row: row, canAdd: addable))
+                                               row: row, canAdd: addable, containsEmptyEnding: end == sectionEnd && sectionEnd - occupiedEnd >= minimumDuration))
                     index += 1
                 }
                 for member in members.filter({ $0.panel == panel }).sorted(by: { $0.start < $1.start }) {
@@ -1997,8 +2022,12 @@ struct NativeMiniStrip: View {
     @State private var alignmentHaptic = UIImpactFeedbackGenerator(style: .medium)
     @State private var lastBoundaryFeedbackAt = Date.distantPast
     @State private var cachedClips: [EditorClip] = []
+    @State private var lanePosition = ScrollPosition(edge: .top)
+    @State private var verticalPanOrigin: CGFloat?
     @State private var laneScrollOffset: CGFloat = 0
     @State private var footageRows = NativeSplitScreenRows(document: EditorDocument())
+    @State private var showsSplitDropError = false
+    @State private var endingGap: NativeSplitGap?
     @State private var splitGaps: [NativeSplitGap] = []
     @State private var didCacheItems = false
     @State private var isPresentingAddClip = false
@@ -2104,7 +2133,7 @@ struct NativeMiniStrip: View {
             ("TEXT", textItems), ("CAPTIONS", captionItems), ("TRANSLATION", translationItems), ("MUSIC", musicItems),
             ("SFX", soundEffectItems), ("OVERLAY", mediaOverlayItems),
             ("VISUAL", visualBlockItems),
-            // KRI-1162: present only while the edit has timed backgrounds, so every other edit keeps its lane list.
+            // KRI-1162 / KRI-1656: present while the edit has a background (every bar of it, the fill's pieces included), so every other edit keeps its lane list.
             ("BACKGROUND", backgroundWindowItems), ("MOTION", motionSceneItems),
             ("CAMERA", cameraEffectItems), ("DRAW", drawingItems), ("CAROUSEL", carouselItems)
         ]
@@ -2181,6 +2210,7 @@ struct NativeMiniStrip: View {
                             timeline
                                 .simultaneousGesture(timelinePanGesture)
                                 .onChange(of: panActive) { _, active in
+                                    if !active { verticalPanOrigin = nil }
                                     if !active, panStartTime != nil { lastPanAt = .now; panStartTime = nil }
                                 }
                                 .onChange(of: playheadActive) { _, active in
@@ -2191,6 +2221,7 @@ struct NativeMiniStrip: View {
                         .frame(maxWidth: .infinity, minHeight: max(0, viewport.size.height - bottomClearance), alignment: .topLeading)
                         .contentShape(Rectangle())
                     }
+                    .scrollPosition($lanePosition)
                     .contentMargins(.bottom, bottomClearance, for: .scrollContent)
                     .contentMargins(.bottom, bottomClearance, for: .scrollIndicators)
                     .scrollBounceBehavior(.basedOnSize)
@@ -2220,11 +2251,24 @@ struct NativeMiniStrip: View {
             // with no finger attached.
             if phase != .active { endAutoScroll(); cancelClipReorder() }
         }
+        .alert("This clip won’t fit here.", isPresented: $showsSplitDropError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Shorten a clip or choose another spot.")
+        }
+        .confirmationDialog("Remove empty ending", isPresented: Binding(
+            get: { endingGap != nil }, set: { if !$0 { endingGap = nil } }
+        ), presenting: endingGap) { gap in
+            Button("Remove empty ending") { session.trimEmptySplitEnd(sectionID: gap.sectionID) }
+            if gap.canAdd { Button("Add footage") { openSplitGap(gap) } }
+            Button("Cancel", role: .cancel) {}
+        }
         .sheet(isPresented: $isPresentingAddClip) { NativeEditorAddClipSheet(session: session) }
+
         // The add-clip sheet closes as soon as a file is chosen, so a failure has to surface here.
         // Suppressed while the sheet is open, where it shows the same error inline.
         .alert("Couldn’t add clip", isPresented: Binding(
-            get: { session.addClipError != nil && !isPresentingAddClip && !session.addClipAlertSuppressed },
+            get: { session.addClipError != nil && !session.isAddingClip && !isPresentingAddClip && !session.addClipAlertSuppressed },
             set: { if !$0 { session.addClipError = nil } }
         )) {
             Button("OK", role: .cancel) {}
@@ -2746,7 +2790,11 @@ struct NativeMiniStrip: View {
                         }
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { openSplitGap(gap) }
+                    .onTapGesture {
+                        if session.canEditSplitScreen && gap.containsEmptyEnding {
+                            endingGap = gap
+                        } else { openSplitGap(gap) }
+                    }
                     .position(x: visible.midX, y: visible.midY)
                     // Above the unselected blocks: a panel end handle's overhang must not swallow the add target at its edge.
                     .zIndex(1)
@@ -2778,7 +2826,7 @@ struct NativeMiniStrip: View {
                     pixelsPerSecond: pixelsPerSecond,
                     onSelect: { select(clip) },
                     onReorderStart: { beginClipReorder(clip, index: index, viewportGlobalRange: viewportGlobalRange) },
-                    onReorderChange: { travel, x in updateClipReorder(travel: travel, globalX: x) },
+                    onReorderChange: { travel, x, dy in updateClipReorder(travel: travel, globalX: x, verticalTravel: dy) },
                     onReorderEnd: { commit in endClipReorder(commit: commit) },
                     onTrimStart: { edge, token in
                         guard session.beginTrim(clipID: clip.id, edge: edge, gestureID: token) else { return false }
@@ -3011,6 +3059,13 @@ struct NativeMiniStrip: View {
         }
     }
 
+    /// The background bar's span at full precision, for UI tests only (see `NativeTimelineBar.preciseSpan`).
+    private func uiTestingBackgroundBarSpan(_ item: NativeEditorTimelineItem) -> String? {
+        guard item.kind == .speakerBackgroundWindow, ProcessInfo.processInfo.arguments.contains("-ui-testing-editor"),
+              let span = session.speakerBackground?.barSpan(id: item.id, duration: session.backgroundBarDuration) else { return nil }
+        return String(format: "start=%.3f;end=%.3f", span.start, span.end)
+    }
+
     private func itemName(_ item: NativeEditorTimelineItem, laneTitle: String) -> String {
         switch item.kind {
         case .text:
@@ -3030,7 +3085,7 @@ struct NativeMiniStrip: View {
             let effect = session.document.soundEffects.first { $0.id == item.id }
             return effect.map { String(localized: "SFX: \(nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Sound effect")))") } ?? laneTitle
         case .mediaOverlay:
-            let overlay = session.document.mediaOverlays.first { $0.id == item.id }
+            let overlay = session.mediaOverlay(id: item.id)
             return overlay.map { String(localized: "Media: \(nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Overlay")))") } ?? laneTitle
         case .visualBlock:
             let block = session.document.visualBlocks.first { $0.id == item.id }
@@ -3045,8 +3100,11 @@ struct NativeMiniStrip: View {
             let count = session.document.drawings.first { $0.id == item.id }?.strokes.count ?? 0
             return count > 0 ? String(localized: "Drawing · \(count) strokes") : laneTitle
         case .speakerBackgroundWindow:
-            guard let window = session.speakerBackgroundWindows.first(where: { $0.localID == item.id }) else { return laneTitle }
-            return session.visualLibrary.first { $0.id == window.mediaID }?.sourceFilename ?? (window.kind == .video ? String(localized: "Video") : String(localized: "Photo"))
+            // KRI-1656: a window, or a visible piece of the fill (a colour piece has no media: it is the colour).
+            guard let media = session.backgroundBarMedia(id: item.id) else {
+                return session.speakerBackground?.color != nil ? String(localized: "Colour", comment: "Background: a plain colour") : laneTitle
+            }
+            return session.visualLibrary.first { $0.id == media.mediaID }?.sourceFilename ?? (media.kind == .video ? String(localized: "Video") : String(localized: "Photo"))
         case .carousel:
             return String(localized: "Carousel: \(item.id)")
         default:
@@ -3088,7 +3146,12 @@ struct NativeMiniStrip: View {
     }
 
     private func canEditTimedOperation(_ item: NativeEditorTimelineItem, operation: String) -> Bool {
+        if item.kind == .mediaOverlay, session.mediaOverlaySection(id: item.id) == .phoneTimedCards {
+            return session.canEdit(.phoneTimedCards)
+        }
         guard let keys = timedOperationKeys(for: item.kind, operation: operation) else { return false }
+        // KRI-1656: a visible piece of the fill moves and trims only in bars mode; a window follows the timed-background gate.
+        if item.kind == .speakerBackgroundWindow { return session.canEditBackgroundBarTiming(id: item.id) }
         if item.kind == .motionScene, session.isMotionSceneReadOnly(id: item.id) { return false }
         if item.kind == .visualBlock,
            session.document.visualBlocks.first(where: { $0.id == item.id })?.kind == "montage" {
@@ -3237,38 +3300,16 @@ struct NativeMiniStrip: View {
                         if commit { session.endTimedEdgeTrim(gestureID: token) } else { session.cancelTimingGesture(gestureID: token) }
                         endTrimHaptics(); endAutoScroll()
                     },
-                    onDragXChange: { x in updateAutoScrollX(x) }
+                    onDragXChange: { x in updateAutoScrollX(x) },
+                    preciseSpan: uiTestingBackgroundBarSpan(item)
                 )
             }
-            if title == "BACKGROUND" { backgroundFillStrip(playheadX: playheadX) }
         }
         .frame(height: CGFloat(count) * secondaryLaneHeight + CGFloat(count - 1) * rowGap)
         .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "\(Self.laneDisplayName(title)) lane"))
         .accessibilityIdentifier("native-editor-lane-\(title.lowercased())")
-    }
-
-    /// KRI-1162: the whole-edit fill, drawn faintly along the top of the BACKGROUND lane. A tap opens the Background
-    /// tool; it has no edges to trim (the fill always spans the video).
-    private func backgroundFillStrip(playheadX: CGFloat) -> some View {
-        let origin = playheadX - CGFloat(clock.currentTime) * pixelsPerSecond
-        let left = max(origin, -12)
-        let right = min(origin + CGFloat(timelineDuration) * pixelsPerSecond, max(viewportWidth, 1) + 12)
-        let width = max(1, right - left)
-        return Button { session.requestBackgroundTool() } label: {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(KriaColor.mutedInk.opacity(0.22))
-                .frame(width: width, height: 6)
-                .frame(width: width, height: 14, alignment: .top)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .frame(width: width, height: 14)
-        .position(x: left + width / 2, y: 7)
-        .accessibilityLabel(String(localized: "Background fill"))
-        .accessibilityHint("Opens the Background tool")
-        .accessibilityIdentifier("native-editor-timeline-background-fill")
     }
 
     private func captionDensityLane(width: CGFloat, playheadX: CGFloat) -> some View {
@@ -3372,6 +3413,9 @@ struct NativeMiniStrip: View {
         let base = clipFrame(clip, playheadX: playheadX)
         guard let drag = clipReorder,
               let unit = drag.units.firstIndex(where: { $0.clipIDs.contains(clip.id) }) else { return base }
+        if drag.withinSection {
+            return clip.id == drag.clipID ? base.offsetBy(dx: CGFloat(drag.travel) * pixelsPerSecond, dy: drag.verticalTravel) : base
+        }
         if unit == drag.from { return base.offsetBy(dx: CGFloat(drag.travel) * pixelsPerSecond, dy: 0) }
         let destination = drag.previewPosition(of: unit)
         let displacement = drag.preview[destination].start - drag.windows[unit].start
@@ -3388,6 +3432,18 @@ struct NativeMiniStrip: View {
         let lower = (drag.windows.first?.start ?? origin.start) - origin.start
         let upper = (drag.windows.last?.end ?? origin.end) - origin.end
         drag.travel = min(max(raw, lower), max(lower, upper))
+        drag.withinSection = false
+        if let member = drag.member {
+            let center = (member.start + member.end) / 2 + raw
+            if center >= origin.start && center <= origin.end {
+                drag.withinSection = true
+                drag.travel = raw
+                drag.target = drag.from
+                drag.preview = drag.windows
+                clipReorder = drag
+                return center
+            }
+        }
         let requestedCenter = (origin.start + origin.end) / 2 + raw
         let target = NativeEditorInteraction.clipReorderTarget(windows: drag.windows, from: drag.from, liftedCenter: requestedCenter)
         if target != drag.target {
@@ -3414,13 +3470,16 @@ struct NativeMiniStrip: View {
         let units = NativeSplitScreenReorderUnit.make(document: session.document, clips: clips)
         guard let from = units.firstIndex(where: { $0.clipIDs.contains(clip.id) }) else { return }
         let windows = units.map { (start: $0.start, end: $0.end) }
-        clipReorder = ClipReorderDrag(clipID: clip.id, units: units, from: from, travel: 0, target: from, windows: windows, preview: windows)
+        let member = session.canEditSplitScreen && footageRows.isMember(slotID: clip.slotID) ? clip : nil
+        clipReorder = ClipReorderDrag(clipID: clip.id, units: units, from: from, travel: 0, target: from,
+                                      windows: windows, preview: windows, member: member, withinSection: member != nil)
         reorderHaptic.impactOccurred()
         beginAutoScroll(viewportGlobalRange: viewportGlobalRange, applyRaw: { applyClipReorder(raw: $0) })
     }
 
-    private func updateClipReorder(travel: TimeInterval, globalX: CGFloat) {
+    private func updateClipReorder(travel: TimeInterval, globalX: CGFloat, verticalTravel: CGFloat) {
         guard clipReorder != nil else { return }
+        clipReorder?.verticalTravel = verticalTravel
         applyCompensatedDrag(raw: travel, applyRaw: { applyClipReorder(raw: $0) })
         updateAutoScrollX(globalX)
     }
@@ -3431,7 +3490,21 @@ struct NativeMiniStrip: View {
         guard let drag = clipReorder else { return }
         clipReorder = nil
         endAutoScroll()
-        guard commit, drag.target != drag.from else { return }
+        guard commit else { return }
+        if drag.withinSection, let member = drag.member,
+           let slot = session.document.clips.first(where: { $0.id == member.slotID }),
+           let section = session.document.splitScreenSections.first(where: { $0.id == slot.splitSectionID }) {
+            let row = footageRows.row(slotID: member.slotID) + Int((drag.verticalTravel / (filmstripHeight + rowGap)).rounded())
+            if let panel = (0..<section.panelCount).first(where: { footageRows.row(panel: $0, count: section.panelCount) == row }) {
+                if session.dropSplitClip(member.id, panel: panel, travel: drag.travel) {
+                    refreshItems()
+                } else {
+                    showsSplitDropError = true
+                }
+            }
+            return
+        }
+        guard drag.target != drag.from else { return }
         guard let targetID = drag.units[drag.target].clipIDs.first,
               let target = clips.firstIndex(where: { $0.id == targetID }) else { return }
         session.moveClip(id: drag.clipID, toIndex: target)
@@ -3449,8 +3522,15 @@ struct NativeMiniStrip: View {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
             .updating($panActive) { _, active, _ in active = true }
             .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height),
-                      !session.isTimingGestureActive, clipReorder == nil, !isPinching, playheadStartTime == nil else { return }
+                guard !session.isTimingGestureActive, clipReorder == nil, !isPinching, playheadStartTime == nil else { return }
+                if panStartTime == nil, verticalPanOrigin != nil || abs(value.translation.height) >= abs(value.translation.width) {
+                    if verticalPanOrigin == nil { stopCoast() }
+                    lastPanAt = .now
+                    let origin = verticalPanOrigin ?? laneScrollOffset
+                    verticalPanOrigin = origin
+                    lanePosition.scrollTo(y: max(0, origin - value.translation.height))
+                    return
+                }
                 if panStartTime == nil { stopCoast() }
                 let start = panStartTime ?? clock.currentTime
                 panStartTime = start
@@ -3458,6 +3538,7 @@ struct NativeMiniStrip: View {
                 seek(to: start - Double(value.translation.width / pixelsPerSecond))
             }
             .onEnded { value in
+                verticalPanOrigin = nil
                 let wasPanning = panStartTime != nil
                 if wasPanning { lastPanAt = .now }
                 panStartTime = nil
@@ -3660,6 +3741,8 @@ private struct NativeTimelineBar: View {
     let onTrimChange: (TimeInterval, NativeTimelineGestureID) -> Void
     let onTrimEnd: (NativeTimelineGestureID, Bool) -> Void
     var onDragXChange: ((CGFloat) -> Void)? = nil
+    /// UI testing only: the bar's span at full precision (`start=2.500;end=5.000`), which the spoken timing rounds to a tenth of a second.
+    var preciseSpan: String? = nil
     @State private var isMoving = false
     /// Global x of the finger when the long press was recognized. The move is
     /// measured from here, not from the sequenced drag's `translation`: SwiftUI
@@ -3677,6 +3760,12 @@ private struct NativeTimelineBar: View {
 
     private var timing: String {
         String(localized: "\(nativeTimecode(item.start)) to \(nativeTimecode(item.end))")
+    }
+
+    private var spokenValue: String {
+        let spoken = isSelected ? String(localized: "\(timing), selected") : timing
+        guard let preciseSpan else { return spoken }
+        return spoken + ";" + preciseSpan
     }
 
     private var hitWidth: CGFloat { max(44, frame.width) }
@@ -3707,7 +3796,7 @@ private struct NativeTimelineBar: View {
             .buttonStyle(.plain)
             .frame(width: hitWidth, height: 44)
             .accessibilityLabel(name)
-            .accessibilityValue(isSelected ? String(localized: "\(timing), selected") : timing)
+            .accessibilityValue(spokenValue)
             .accessibilityIdentifier("native-editor-timeline-\(item.kind.rawValue)-\(item.id)")
             .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
             .accessibilityAction(named: String(localized: "Select \(name.lowercased())")) { onSelect() }
@@ -3813,7 +3902,7 @@ private struct NativeClipSurface: View {
     /// Long press, then drag, moves the block to a new position. `onReorderChange` reports the finger's travel in
     /// seconds and its global x (for edge auto-scroll); `onReorderEnd(false)` is a cancelled gesture.
     let onReorderStart: () -> Void
-    let onReorderChange: (TimeInterval, CGFloat) -> Void
+    let onReorderChange: (TimeInterval, CGFloat, CGFloat) -> Void
     let onReorderEnd: (Bool) -> Void
     let onTrimStart: (NativeTrimEdge, NativeTimelineGestureID) -> Bool
     let onTrimChange: (NativeTrimEdge, TimeInterval, NativeTimelineGestureID) -> Void
@@ -3875,7 +3964,7 @@ private struct NativeClipSurface: View {
                             }
                             if let drag {
                                 let travel = drag.location.x - (reorderAnchorX ?? drag.startLocation.x)
-                                onReorderChange(TimeInterval(travel / max(1, pixelsPerSecond)), drag.location.x)
+                                onReorderChange(TimeInterval(travel / max(1, pixelsPerSecond)), drag.location.x, drag.translation.height)
                             }
                         }
                         .onEnded { _ in

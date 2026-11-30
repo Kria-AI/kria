@@ -21,6 +21,8 @@ from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.brief_binding import media_identity, snapshot_media
 from app.kria.brief_checks import (
+    _ORDER_NOT_PROMISED,
+    _REASON_TR,
     RENDER_PROMISE_TEXTS,
     _has_checker,
     _wants_source_sound_kept,
@@ -31,6 +33,7 @@ from app.kria.brief_checks import (
     defers_to_narrated_render,
     plan_facts_from_editor_payload,
     plan_facts_from_strategy,
+    reason_in_every_language,
     speaker_background_waits_for_render,
     talking_caption_promise,
     unsaid_cue_reason,
@@ -44,6 +47,7 @@ from app.kria.route_disclosure import ask_declines, draft_route
 from app.kria.strategy_policy import RefusedStrategy, check_strategy_for_runtime_v2
 from app.models import ContentPlan, Persona
 from app.services.choice_questions import SIMPLER_VERSION_REASON
+from app.services.clip_order_ledger import snapshot_order, snapshot_story
 from app.services.clip_order_sequence import stated_anchors
 from app.services.creator_render_contract import (
     ADAPTER_DECLARATIONS,
@@ -56,6 +60,7 @@ from app.services.creator_render_contract import (
 )
 from app.services.creator_sessions import resolve_item_creator_context
 from app.services.length_planning import read_length_plan
+from app.services.order_mode import unstated_order_default_on
 
 READINESS_KEY = "approval_readiness"
 NOT_READY = "approval_requirements_not_ready"
@@ -71,12 +76,12 @@ log = structlog.get_logger()
 def _recheck_changed() -> str:
     return say(
         en=(
-            "This renderer would change the proposed edit. "
-            "I need to prepare the supported version first."
+            "I can't make this edit exactly as proposed. I need to prepare a version I can make "
+            "first."
         ),
         tr=(
-            "Bu oluşturucu önerilen düzenlemeyi değiştirir. "
-            "Önce desteklenen sürümü hazırlamam gerekiyor."
+            "Bu düzenlemeyi önerildiği gibi yapamıyorum. Önce yapabileceğim sürümü hazırlamam "
+            "gerekiyor."
         ),
     )
 
@@ -186,8 +191,8 @@ def requirement_tied_fields(
 def recheck_refusal(fields: Sequence[str]) -> RefusedStrategy:
     """The KRI-1447 "simpler version?" refusal for a re-check that rewrites an ask's fields."""
     detail = say(
-        en="This renderer would change part of what you asked for in this edit.",
-        tr="Bu oluşturucu bu düzenlemede istediğin şeylerin bir kısmını değiştirir.",
+        en="Making this video would change part of what you asked for.",
+        tr="Bu videoyu yapmak, istediklerinin bir kısmını değiştirirdi.",
     )
     return RefusedStrategy(
         question=f"{detail} "
@@ -422,6 +427,122 @@ def contract_drawn_texts(
     return tuple(row.text for row in contract.exact_texts if contract_text_drawn(row, route=route))
 
 
+def with_defaulted_order_receipts(
+    receipts: list[dict[str, Any]] | None, report: Mapping[str, Any]
+) -> list[dict[str, Any]] | None:
+    """The draft's own receipts with the order ask readiness proved by default, said as met.
+
+    A strategy draft records no ordering basis, so its own receipt for a described sequence
+    reads "I can't confirm the order this draft uses" (unchecked, "have a look") even though
+    readiness credited the pinned upload order (`_planned_order_basis`). Only for a READY report
+    and only the receipt that still carries that neutral line; the reason is readiness's own,
+    "where you didn't say, the clips play in the order you added them", so the card tells the
+    creator what the unsaid parts do. Everything else is returned untouched."""
+    if not unstated_order_default_on() or receipts is None or not report.get("ready"):
+        return receipts
+    from app.kria.brief_checks import (  # noqa: PLC0415
+        _CANT_CONFIRM_ORDER,
+        _UNSTATED_ORDER_DEFAULTED,
+        _UNSTATED_ORDER_KEPT,
+        _UNSTATED_ORDER_STORY,
+        reasons_in_every_language,
+    )
+
+    said = set(
+        reasons_in_every_language(
+            (_UNSTATED_ORDER_DEFAULTED, _UNSTATED_ORDER_KEPT, _UNSTATED_ORDER_STORY)
+        )
+    )
+    neutral = set(reason_in_every_language(_CANT_CONFIRM_ORDER))
+    proved = {
+        str(row["requirement_id"]): row["reason"]
+        for row in report.get("requirements") or ()
+        if row.get("disposition") == "executable"
+        and row.get("evidence_owner") == "brief_checks"
+        and row.get("reason") in said
+    }
+    return [
+        {**receipt, "status": "met", "verification": "checked", "reason": proved[rid]}
+        if (rid := str(receipt.get("requirement_id"))) in proved
+        and receipt.get("status") == "partial"
+        and receipt.get("verification") == "unchecked"
+        and receipt.get("reason") in neutral
+        else receipt
+        for receipt in receipts
+    ]
+
+
+def _order_not_promised(
+    req: BriefRequirement, facts: Any, contract: Any, *, editor_draft: bool
+) -> bool:
+    """KRI-1592: an order ask nothing in this draft commits to, which is said, never held.
+
+    #2458 credits the upload-order default only on the phone unified montage with no Visuals
+    (`_planned_order_basis`), while the group question it replaces is gone on every writer
+    (`unconfirmed_order_groups`). A Visuals montage, a voiceover montage on the native program
+    or a Talking "start with X" was then held on "I can't confirm this draft does it yet" with
+    nothing the creator could answer. Called for an ask nothing checked (``evidence_missing``):
+
+    * no writer vouches for an order (``ordering_basis``) and the contract pins none: a pinned
+      order is one the phone verifier refuses a render for, so declining it would pass approval
+      and fail the render (KRI-503); it keeps its hold;
+    * a strategy draft only: an editor draft's ops are its whole change, so an order they did
+      not make is not done (`_no_pre_render_checker`);
+    * not an order replacement: its missing proof is the worker's refusal after approval;
+    * not a prepared story: it keeps its frozen-evidence rule.
+    """
+    return bool(
+        unstated_order_default_on()
+        and req.kind == "order"
+        and req.order_replacement is None
+        and "collection_story" not in req.facts
+        and not editor_draft
+        and facts.ordering_basis is None
+        and not (contract is not None and contract.order_required and contract.order_ids)
+    )
+
+
+def with_declined_order_receipts(
+    receipts: list[dict[str, Any]] | None, report: Mapping[str, Any]
+) -> list[dict[str, Any]] | None:
+    """The draft's own receipts with each order ask readiness declined said the same way.
+
+    KRI-1592: a strategy draft's receipt for that ask reads "I can't confirm the order this draft
+    uses" (unchecked, "have a look") while readiness approved it as a limit of the video
+    (`_order_not_promised`), so the card would disagree with the approval. Only that unchecked
+    receipt takes readiness's line, as a checked ``not_possible`` whose reason is a format limit
+    (never a "simpler version?" choice); every other receipt is returned untouched."""
+    if not unstated_order_default_on() or receipts is None:
+        return receipts
+    said = set(reason_in_every_language(_ORDER_NOT_PROMISED))
+    declined = {
+        str(row["requirement_id"]): row["reason"]
+        for row in report.get("requirements") or ()
+        if row.get("disposition") == "declined" and row.get("reason") in said
+    }
+    return [
+        {
+            **receipt,
+            "status": "not_possible",
+            "verification": "checked",
+            "stage": "checked",
+            "reason": declined[rid],
+        }
+        if (rid := str(receipt.get("requirement_id"))) in declined
+        and receipt.get("verification") == "unchecked"
+        else receipt
+        for receipt in receipts
+    ]
+
+
+def _states_attachment_order(brief: CreativeBrief | None) -> bool:
+    """True when a live order requirement itself asks for the order the clips were added."""
+    return any(
+        req.kind == "order" and str(req.facts.get("key") or "").casefold() == "attachment"
+        for req in (brief.live() if brief is not None else ())
+    )
+
+
 def _planned_order_basis(
     contract: Any,
     strategy: Mapping[str, Any],
@@ -430,6 +551,7 @@ def _planned_order_basis(
     manifest: ResolvedCreatorManifest | None,
     creator_id: object,
     talking_writer: bool = False,
+    brief: CreativeBrief | None = None,
 ) -> str | None:
     """The order the draft's writer commits to before it renders, when it is a server rule.
 
@@ -499,6 +621,21 @@ def _planned_order_basis(
         and contract.order_ids
     ):
         planned = "capture_time"
+    elif (
+        unstated_order_default_on()
+        and strategy.get("ordering_choice") not in {"random", "group_first"}
+        and contract is not None
+        and contract.order_required
+        and contract.order_basis == "attachment_order"
+        and contract.order_ids
+        and not _states_attachment_order(brief)
+    ):
+        # Toroko: the contract pinned the upload order for what a described sequence left
+        # unsaid (`creator_render_contract._unstated_order_defaults_to_attachment`). The phone
+        # unified montage planner lays out exactly that order and the verifier refuses any
+        # other; the route check below keeps every other writer from this credit. A creator who
+        # said "in the order I added them" is answered by the order answer, not by this default.
+        planned = "attachment_order"
     else:
         return None
     try:
@@ -674,15 +811,15 @@ def assess_readiness(
     adopted: dict[str, Any] | None = None
     if manifest is None:
         policy_problem = say(
-            en="I haven't established which renderer can make this edit yet.",
-            tr="Bu düzenlemeyi hangi oluşturucunun yapabileceğini henüz belirleyemedim.",
+            en="I haven't worked out how to make this edit yet.",
+            tr="Bu düzenlemeyi nasıl yapabileceğimi henüz çözemedim.",
         )
     elif editor_payload is not None:
         dispatch = manifest.capabilities.get("dispatch_render")
         if dispatch is None or not dispatch.available:
             policy_problem = say(
-                en="Rendering is unavailable for this edit right now.",
-                tr="Bu düzenleme şu anda oluşturulamıyor.",
+                en="I can't make this video right now.",
+                tr="Bu videoyu şu anda yapamıyorum.",
             )
     else:
         try:
@@ -718,8 +855,8 @@ def assess_readiness(
             dispatch = manifest.capabilities.get("dispatch_render")
             if dispatch is None or not dispatch.available:
                 policy_problem = say(
-                    en="Rendering is unavailable for this edit right now.",
-                    tr="Bu düzenleme şu anda oluşturulamıyor.",
+                    en="I can't make this video right now.",
+                    tr="Bu videoyu şu anda yapamıyorum.",
                 )
             contract = build_render_contract(
                 generation_id="approval-readiness",
@@ -735,8 +872,8 @@ def assess_readiness(
                     policy_problem = contract.unresolved[0]
         except ValueError:
             policy_problem = say(
-                en="The proposed edit isn't supported by the current renderer or footage.",
-                tr="Önerilen düzenleme mevcut oluşturucu veya çekimlerle desteklenmiyor.",
+                en="This edit can't be made as proposed with these clips.",
+                tr="Bu düzenleme, önerildiği hâliyle bu kliplerle yapılamıyor.",
             )
     if adopted is not None and policy_problem is None:
         # The strict assessment of the strategy the draft will save, exactly as approval will
@@ -770,8 +907,8 @@ def assess_readiness(
         return report
     if brief is None and not is_open_request(creator_request):
         policy_problem = say(
-            en="I need to establish the requested changes before offering approval.",
-            tr="Onay sunmadan önce istenen değişiklikleri belirlemem gerekiyor.",
+            en="I need to be clear on what you want changed before I ask you to approve.",
+            tr="Onayını istemeden önce neyi değiştirmek istediğini netleştirmem gerekiyor.",
         )
     story_requirement = None
     story_evidence_digest = None
@@ -784,8 +921,8 @@ def assess_readiness(
             )
         except ValueError:
             policy_problem = say(
-                en="The selected idea's execution or sources changed. Review the idea again.",
-                tr="Seçilen fikrin düzeni veya kaynakları değişti. Fikri yeniden gözden geçir.",
+                en="The idea you picked, or its clips, changed. Have another look at the idea.",
+                tr="Seçtiğin fikir ya da klipleri değişti. Fikre yeniden bir göz at.",
             )
     ids = [m.media_id for m in manifest.media] if manifest else []
     # KRI-1161: the draft turn tells its facts a phone Talking draft is one
@@ -824,6 +961,8 @@ def assess_readiness(
             ),
             research=dict(prepared_research) if prepared_research is not None else None,
             user_song_attached=bool(media.get("song_path")),
+            order_confirmed=bool(snapshot_order(media)),
+            order_story=snapshot_story(media),
             # KRI-1024: a literal no phone font draws is never executable on the phone.
             phone_text=defers_text_to_phone(
                 creator_id=creator_id, clip_paths=media.get("clip_paths") or ()
@@ -849,6 +988,7 @@ def assess_readiness(
                 manifest=manifest,
                 creator_id=creator_id,
                 talking_writer=talking_writer,
+                brief=brief,
             ),
         )
     # Use the existing source-bounded execution plan, never the model's duration
@@ -982,13 +1122,21 @@ def assess_readiness(
             and _no_pre_render_checker(req, facts)
             else "evidence_missing"
         )
+        order_line = None
         if req.id in declined and own in {"unverified", "evidence_missing"}:
             # Nothing checked this ask, and the route cannot read it: said plainly, approvable.
             # (A checker's own verdict, e.g. the words are missing, is never hidden by this.)
             own = "declined"
+        elif own == "evidence_missing" and _order_not_promised(
+            req, facts, contract, editor_draft=editor_payload is not None
+        ):
+            own = "declined"
+            order_line = say(en=_ORDER_NOT_PROMISED, tr=_REASON_TR[_ORDER_NOT_PROMISED])
         disposition = "unsupported" if policy_problem else own
         own_reason = (
-            declined[req.id].text
+            order_line
+            if order_line is not None
+            else declined[req.id].text
             if own == "declined"
             else receipt.reason
             if checked
@@ -1009,24 +1157,18 @@ def assess_readiness(
         )
         if proven and owner == "prepared_collection_story":
             own_reason = say(
-                en=(
-                    "The reviewed story's source windows, wording and sound "
-                    "match its frozen execution."
-                ),
-                tr=(
-                    "Gözden geçirilen hikâyenin kaynak aralıkları, metni ve sesi "
-                    "sabitlenen düzenle eşleşiyor."
-                ),
+                en="The clips, wording and sound match the story you reviewed.",
+                tr="Klipler, metin ve ses, gözden geçirdiğin hikâyeyle eşleşiyor.",
             )
         elif owner == "prepared_collection_story":
             own_reason = say(
-                en="I need the selected idea's unchanged execution evidence before approval.",
-                tr="Onaydan önce seçilen fikrin değişmemiş düzen kanıtına ihtiyacım var.",
+                en="I need to confirm the idea you picked hasn't changed before you approve.",
+                tr="Onayından önce seçtiğin fikrin değişmediğini doğrulamam gerekiyor.",
             )
         elif proven and owner != "brief_checks":
             own_reason = say(
-                en="Original camera audio is required by the render contract.",
-                tr="Oluşturma sözleşmesi kameranın özgün sesini zorunlu tutuyor.",
+                en="This edit has to keep the original camera sound.",
+                tr="Bu düzenlemede kameranın özgün sesi korunmak zorunda.",
             )
         # A policy problem is every ask's reason, except the proofs that name their own owner.
         reason = (
@@ -1337,10 +1479,10 @@ def _with_protected_marks(
                 "disposition": "executable",
                 "evidence_owner": "protected_text_render",
                 "reason": say(
-                    en="The phone render keeps the text off what you named and checks it.",
+                    en="On your iPhone, the text is kept off what you named, and I check it.",
                     tr=(
-                        "Telefon oluşturması yazıyı belirttiğin yerlerden uzak tutup "
-                        "kontrol ediyor."
+                        "iPhone'unda yazı belirttiğin yerlerden uzak tutulur ve bunu kontrol "
+                        "ederim."
                     ),
                 ),
             }
@@ -1517,8 +1659,8 @@ async def assess_saved_document(  # noqa: ANN201
     if document.brief_binding is None:
         raise ApprovalReadinessError(
             say(
-                en="I need a saved request and its source evidence before offering this render.",
-                tr="Bu oluşturmayı sunmadan önce kayıtlı istek ve kaynak kanıtları gerekiyor.",
+                en="I need your saved request and your clips before I can offer this video.",
+                tr="Bu videoyu önerebilmem için kayıtlı isteğine ve kliplerine ihtiyacım var.",
             )
         )
     brief = document.brief_binding.resolve()
@@ -1550,8 +1692,10 @@ async def assess_saved_document(  # noqa: ANN201
     if require_same_assessment and saved is not None and not readiness_matches(saved, report):
         raise ApprovalReadinessError(
             say(
-                en="The saved edit's rendering evidence changed. Ask me to prepare it again.",
-                tr="Kayıtlı düzenlemenin oluşturma kanıtları değişti. Yeniden hazırlamamı iste.",
+                en=(
+                    "Something this saved edit depends on has changed. Ask me to prepare it again."
+                ),
+                tr=("Bu kayıtlı düzenlemenin dayandığı bir şey değişti. Yeniden hazırlamamı iste."),
             )
         )
     return report

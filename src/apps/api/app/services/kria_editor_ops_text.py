@@ -71,6 +71,9 @@ _COPY_STYLE_KEYS = (
     "stroke_color",
     "shadow_color",
     "shadow_opacity",
+    # KRI-1581: a copied bar keeps the design's soft shadow. Never its scrim: two would stack.
+    "shadow_blur",
+    "shadow_offset_y",
 )
 
 
@@ -331,6 +334,8 @@ def classify(bars: list[dict[str, Any]]) -> dict[str, str]:
     fall back to the earliest opening bar. Sequence children inherit the group
     from their source, so later word-by-word fragments remain selectable.
     """
+    from app.pipeline.title_family import title_family_of  # noqa: PLC0415
+
     live = [bar for bar in bars if not bar["removed"]]
 
     def is_label(bar: dict[str, Any]) -> bool:
@@ -342,7 +347,7 @@ def classify(bars: list[dict[str, Any]]) -> dict[str, str]:
         if not is_label(bar)
         and not bar.get("caption")
         and (
-            bar["id"] == "guided-title"
+            title_family_of(bar["id"]) == "guided-title"
             or bar["role"] == "title"
             or (
                 bar["role"] == "generative_intro"
@@ -372,6 +377,10 @@ def classify(bars: list[dict[str, Any]]) -> dict[str, str]:
         ]
         if candidates:
             title_ids.add(min(candidates, key=lambda bar: bar["start_s"])["id"])
+    # KRI-1618: a stacked title's accent line may enter after the 0.5 s opening window (or be
+    # line 1), but it is still a line of that title.
+    title_families = {title_family_of(bar_id) for bar_id in title_ids} - {None}
+    title_ids.update(bar["id"] for bar in live if title_family_of(bar["id"]) in title_families)
     title_lineages = {
         bar.get("sequence_source_id") or bar["id"] for bar in live if bar["id"] in title_ids
     }
@@ -401,8 +410,18 @@ def title_bar_ids(snapshot: dict[str, Any]) -> frozenset[str]:
 
 def resolve_selector(bars: list[dict[str, Any]], selector: dict[str, Any]) -> list[str]:
     """Ids of the live bars matching every criterion in a NORMALIZED selector."""
+    from app.pipeline.title_family import (  # noqa: PLC0415
+        TITLE_FAMILY_IDS,
+        title_look_line_ids,
+    )
+
     kinds = classify(bars)
     ids = set(selector.get("ids") or [])
+    # KRI-1633: naming a stacked title by its own id names every line of it.
+    for family in TITLE_FAMILY_IDS:
+        if family in ids:
+            live_ids = [b["id"] for b in bars if not b["removed"]]
+            ids.update(title_look_line_ids(live_ids, family))
     clips = set(selector.get("clip_ids") or [])
     group = selector.get("group")
     contains = fold(selector["contains"]) if selector.get("contains") else None
@@ -688,6 +707,23 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
+def _collapse_stacked_title(state: _DraftState, rows: list[dict]) -> list[dict]:
+    """New wording for EVERY line of a stacked title (an intro scene, her typed stack) replaces
+    the title: line 1 carries it and the other lines go, instead of the same words on each line
+    or her old words left on lines 2-N. A rewrite of some lines stays a line edit."""
+    from app.pipeline.phone_title_look import collapse_title_look  # noqa: PLC0415
+
+    live = [r for r in state.text if not r.get("removed") and id(r) not in state.removed_text_bars]
+    collapsed = collapse_title_look(live, rows)
+    if collapsed is None:
+        return rows
+    first, rest = collapsed
+    state.removed_text_bars.update(id(row) for row in rest)
+    state.text = [row for row in state.text if id(row) not in state.removed_text_bars]
+    gone = {id(row) for row in rest}
+    return [row for row in rows if id(row) not in gone]
+
+
 def op_rewrite_text(state: _DraftState, op: dict[str, Any]) -> None:
     replace = op.get("replace") if isinstance(op.get("replace"), dict) else None
     text = op.get("text")
@@ -695,6 +731,8 @@ def op_rewrite_text(state: _DraftState, op: dict[str, Any]) -> None:
         raise KriaEditorOpError("Rewrite needs exactly one of text or replace")
     find = str(replace.get("find")) if replace else None
     rows = _targets(state, op, find=find)
+    if replace is None:
+        rows = _collapse_stacked_title(state, rows)
     changed = 0
     for row in rows:
         if replace is not None:
@@ -1408,6 +1446,10 @@ def add_text_v2(state: _DraftState, op: dict[str, Any]) -> None:
                 if key in source and source[key] is not None
             }
         )
+    defaults = set(row)
+    if source is not None and op.get("style_from") is not None:
+        # She named the text to copy; an implicit copy of the title stays a default.
+        defaults -= {key for key in _COPY_STYLE_KEYS if source.get(key) is not None}
     keep_authored_breaks(row)
     if op.get("after_animation_of"):
         row["_after_animation_of"] = op["after_animation_of"]
@@ -1425,7 +1467,19 @@ def add_text_v2(state: _DraftState, op: dict[str, Any]) -> None:
     patch = op.get("patch")
     if isinstance(patch, dict) and patch:
         apply_patch(row, patch)
+        defaults -= set(patch)
+    from app.pipeline.informative_text import mark_default_fields  # noqa: PLC0415
+
+    mark_default_fields(
+        row, defaults, (getattr(state, "variant", None) or {}).get("phone_text_style")
+    )
     if isinstance(op.get("research"), dict):
         row["source_params"] = {**(row.get("source_params") or {}), "research": op["research"]}
+        if op["research"].get("text_language"):
+            row["text_language"] = op["research"]["text_language"]
+        if (op["research"].get("design") or {}).get("level") == "hook":
+            # KRI-1580: the hook title's role (`informative_text.HOOK_ROLE`), styled apart
+            # from the facts under it.
+            row["source_params"]["phone_text_role"] = "hook"
     state.text.append(row)
     state.changed.add("text")

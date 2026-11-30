@@ -329,10 +329,10 @@ async def test_a_staged_repair_leaves_its_card_alone_and_adds_one_receipt_after_
     assert card.payload.get("turn_value") != "intent_review" and card.payload["can_undo"] is True
     assert receipt.content == (
         "I checked the finished video against your request. One thing didn't match, and a fix "
-        "is waiting for your approval."
+        "is ready for you to approve."
     )
     (row_,) = receipt.payload["requirement_receipts"]
-    assert (row_["status"], row_["reason"]) == ("partial", "Fix waiting for your approval.")
+    assert (row_["status"], row_["reason"]) == ("partial", "A fix is ready for you to approve.")
     row = review_row(rid)
     assert row.receipt_event_id == receipt.id and row.question_event_id is None
     assert [e.event_type for e in created].count("assistant_question") == 0
@@ -759,7 +759,7 @@ async def test_a_worse_repair_posts_after_its_undo_is_durable_and_never_claims_t
     post = created[1]
     assert post.content == (
         "The fix made the video worse, so I undid it in your draft. The video still shows the "
-        "fixed version. Ask me to render your previous version if you want it."
+        "fixed version. Ask me to remake your previous version if you want it."
     )
     (row_,) = post.payload["requirement_receipts"]
     assert (row_["requirement_id"], row_["reason"]) == ("r1", "Fix undone in your draft.")

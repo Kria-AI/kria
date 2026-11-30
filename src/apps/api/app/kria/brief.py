@@ -53,6 +53,7 @@ from app.kria.brief_route import fold_text, loose_text, wants_filming_time_text
 from app.kria.compose_with_ops import compose_unmet_with_ops
 from app.kria.duplicate_send import is_duplicate_answer
 from app.kria.order_replacement import OrderReplacementProof
+from app.kria.photo_placement import requirement_photo_placement
 from app.kria.removed_messages import is_removed, removed_turn_ids_sync
 from app.kria.reply_language import detect_chat_language
 from app.kria.select_asks import withdrawn_photo_asks
@@ -918,6 +919,15 @@ def apply_updates(
         if added.authority is not None:
             replaced.update(req.id for req in earlier)
         incoming.append(added)
+    placement_updates = [
+        req for req in [*incoming, *changed.values()] if requirement_photo_placement(req)
+    ]
+    if placement_updates:
+        replaced.update(
+            req.id
+            for req in prior.live()
+            if req.id not in changed and requirement_photo_placement(req)
+        )
     # KRI-994: a later typed "video clips only" ask withdraws an earlier typed photo ask.
     withdrawn = withdrawn_photo_asks(
         prior.live(),
@@ -1187,6 +1197,23 @@ def is_select_all_requirement(req: BriefRequirement | BriefUpdate) -> bool:
     return marked and all(k in {"all", "scope"} for k in facts)
 
 
+# The `key` values the editor serves as a move (`reorder_clips_by custom`) beyond the key-less
+# "put X first" the router already served. The brief vocabulary's other keys (`capture_time`,
+# `random`, `any_order`, an upload-order `attachment`, a route) keep their own routing.
+_LEDGER_MOVE_KEYS = frozenset({"custom", "move", "swap", "undo", "reverse"})
+
+
+def _ledger_order_editable(req: BriefRequirement | BriefUpdate) -> bool:
+    """KRIA_CLIP_ORDER_LEDGER_ENABLED: on a rendered edit a move, a swap, "put X first" or an
+    "undo my reorder" is `reorder_clips_by` composed with the rest of the message, never a re-plan
+    of all of it. No wording decides (KRI-1392): only the key the requirement names."""
+    from app.services.clip_order_ledger import clip_order_ledger_on  # noqa: PLC0415
+
+    if not clip_order_ledger_on():
+        return False
+    return str(req.facts.get("key") or "").casefold() in _LEDGER_MOVE_KEYS
+
+
 def _structural_reqs_editable(
     reqs: list[BriefRequirement | BriefUpdate], message: str | None
 ) -> bool:
@@ -1194,6 +1221,8 @@ def _structural_reqs_editable(
     text = message or ""
     for req in reqs:
         if req.kind == "order":
+            if _ledger_order_editable(req):
+                continue
             # A shuffle is one seeded `reorder_clips_by`; "any order" changes nothing.
             if not req.facts.get("key") or _asks_move(text) or order_mode(req) is not None:
                 continue
@@ -1278,6 +1307,8 @@ def route_requirements(
         return "replan"
     if full_replan is True:
         return "replan"
+    if any(requirement_photo_placement(req) is not None for req in reqs):
+        return "editor_ops"
     if not reqs:
         return "editor_ops"
     from app.kria.freeze_ask import asks_freeze_frame  # noqa: PLC0415 - freeze_ask reads briefs

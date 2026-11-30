@@ -28,6 +28,7 @@ from app.agents._runtime import ProviderOutcomeUnknownError
 from app.config import settings
 from app.database import sync_session
 from app.db_locks import CONTENT_PLAN_LOCK
+from app.kria.ask_ledger import ask_ledger_enabled, editor_ledger
 from app.kria.brief import (
     BriefRequirement,
     BriefUpdate,
@@ -189,8 +190,10 @@ from app.services.choice_questions import (
     tag_event,
 )
 from app.services.client_protocol import (
+    APPROVAL_CLIENT_FEATURES_FIELD,
     APPROVAL_CLIENT_PROTOCOL_FIELD,
     bind_sending_build,
+    parse_client_features,
     unbind_sending_build,
 )
 from app.services.creation_thread_titles import (
@@ -211,6 +214,7 @@ from app.services.kria_editor_ops import (
     KriaEditorOpError,
     TextTimingConflict,
     _clip_label_links,
+    _variant_slots,
     build_editor_snapshot,
     compile_editor_ops,
     editor_payload_dump,
@@ -230,6 +234,7 @@ from app.services.phone_speaker_background import (
 )
 from app.services.pin_withdrawal import pin_block_coverage, unrepeated_reply
 from app.services.song_order import model_text
+from app.services.source_length_policy import max_duration_s
 from app.services.suggestions.commit_readiness import (
     MARK_NEEDED,
     REQUIREMENTS_NOT_READY,
@@ -245,6 +250,7 @@ from app.services.suggestions.commit_readiness import (
     on_marks_route,
     plan_blockers_sync,
 )
+from app.services.talking_music import UploadedSongRead, uploaded_song
 from app.services.thought_summaries import (
     ThoughtSummaryPublisher,
     bind_thought_publisher,
@@ -299,13 +305,12 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
             turn_value="question",
             response=say(
                 en=(
-                    "With these clips, the closest supported length is {closest:g}s. "
-                    "Use that length, or choose different clips? Nothing was changed."
+                    "With these clips, the closest length I can make is {closest:g}s. Use that "
+                    "length, or choose different clips? Nothing was changed."
                 ),
                 tr=(
-                    "Bu kliplerle desteklenen en yakın süre {closest:g} saniye. "
-                    "Bu süreyi mi kullanayım, yoksa farklı klipler mi seçelim? "
-                    "Hiçbir şey değişmedi."
+                    "Bu kliplerle yapabileceğim en yakın süre {closest:g} saniye. Bu süreyi mi "
+                    "kullanayım, yoksa farklı klipler mi seçelim? Hiçbir şey değişmedi."
                 ),
                 closest=closest,
             ),
@@ -324,15 +329,14 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
             turn_value="question",
             response=say(
                 en=(
-                    "These words need at least {exc_minimum_duration_s:g}s of reading time. "
-                    "May I use a longer video, or would you like to shorten the text? "
-                    "Nothing was changed."
+                    "These words need at least {exc_minimum_duration_s:g}s to read. Should I "
+                    "make the video longer, or do you want to shorten the text? Nothing was "
+                    "changed."
                 ),
                 tr=(
-                    "Bu yazılar en az {exc_minimum_duration_s:g} saniye "
-                    "okuma süresi gerektiriyor. "
-                    "Daha uzun bir video kullanayım mı, yoksa metni kısaltmak ister misin? "
-                    "Hiçbir şey değişmedi."
+                    "Bu yazıları okumak en az {exc_minimum_duration_s:g} saniye sürüyor. "
+                    "Videoyu uzatayım mı, yoksa metni kısaltmak ister misin? Hiçbir şey "
+                    "değişmedi."
                 ),
                 exc_minimum_duration_s=exc.minimum_duration_s,
             ),
@@ -342,10 +346,9 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
         turn_value="question",
         response=say(
             en=(
-                "Your text ends at {exc_required_duration_s:g}s, "
-                "beyond the requested {exc_requested_duration_s:g}s. "
-                "Keep the video at least {exc_minimum_duration_s:g}s, "
-                "or allow me to adjust the text timing? Nothing was changed."
+                "Your text ends at {exc_required_duration_s:g}s, past the "
+                "{exc_requested_duration_s:g}s you asked for. Keep the video at least "
+                "{exc_minimum_duration_s:g}s, or should I retime the text? Nothing was changed."
             ),
             tr=(
                 "Yazıların {exc_required_duration_s:g}. saniyede bitiyor. "
@@ -500,6 +503,9 @@ class _ApprovalDispatchClaim:
     # as `creator_client_protocol` so the render plans a freeze only for a build that plays
     # it. None = unknown (web approval, a legacy approval), so no freeze is planned.
     client_protocol: int | None = None
+    # KRI-1558: what that build advertised (`X-Kria-Client-Features`), stamped on the Job as
+    # `creator_client_features`; empty = nothing (no speaker sections are planned).
+    client_features: tuple[str, ...] = ()
     # What the plan item pointed at BEFORE a strategy dispatch mints its new Job, so a
     # failure after the pointer moves can put it back (never leave an orphan target).
     prior_item_status: str | None = None
@@ -803,10 +809,14 @@ def _complete_response_turn(
     pinned_refusal: dict[str, Any] | None = None,
     pinned_spend: dict[str, Any] | None = None,
     conversation_language: str | None = None,
+    clip_order_entries: Sequence[Mapping[str, Any]] = (),
+    client_protocol: int | None = None,
 ) -> _Completion:
-    """``conversation_language`` is the language the model that read the creator's message
-    reported (`PlannedKriaTurn.conversation_language`); stored on the thread in this commit,
-    after the lease and revision fences. None keeps the stored language."""
+    """``clip_order_entries`` are the ledger entries a plain reply turn carries (a hand reorder the
+    turn found; `clip_order_ledger`); ``client_protocol`` is the sending build, for the order card
+    those entries earn (`clip_order_card`). ``conversation_language`` is the language the model that
+    read the creator's message reported (`PlannedKriaTurn.conversation_language`); stored on the
+    thread in this commit, after the lease and revision fences. None keeps the stored language."""
     plan = classify_response_turn(plan, brief_coverage, pinned_refusal)
     if pinned_spend is not None:
         plan = plan.model_copy(
@@ -900,21 +910,38 @@ def _complete_response_turn(
                 {**receipt, "brief_version": persisted_brief.version, "generation_id": None}
                 for receipt in requirement_receipts
             ]
+        order_card, order_listing = (
+            _clip_order_card_block(
+                db,
+                thread,
+                db.get(PlanItem, thread.active_plan_item_id)
+                if thread.active_plan_item_id is not None
+                else None,
+                clip_order_entries,
+                client_protocol=client_protocol,
+                editable=False,
+            )
+            if _retraction_rows(clip_order_entries) != tuple(clip_order_entries)
+            else ({}, None)
+        )
         event = _append_sync_event(
             db,
             thread,
             role="assistant",
             event_type="assistant_response",
             # KRI-815: a drafted script is also readable as prose by clients without the card.
-            content=voiceover_script_content(plan),
+            content=_with_listing(voiceover_script_content(plan), order_listing),
             payload={
                 "turn_id": str(turn.id),
                 "turn_value": plan.turn_value,
                 "receipt_ids": [],
                 "next_actions": [],
                 "schema_version": plan.schema_version,
+                **({"editor_advice": True} if plan.editor_advice else {}),
                 **({"requirement_receipts": requirement_receipts} if requirement_receipts else {}),
                 **({"brief_coverage": brief_coverage} if brief_coverage is not None else {}),
+                **_clip_order_payload(clip_order_entries, turn.id),
+                **order_card,
                 **({"clip_question": plan.clip_question} if plan.clip_question else {}),
                 # KRI-374: persisted so the answer can be validated + folded later.
                 **(
@@ -1251,14 +1278,8 @@ def _useful_plan(planned: PlannedKriaTurn, *, user_message: str) -> PlannedKriaT
             update={
                 "turn_value": "question",
                 "response": say(
-                    en=(
-                        "I need one concrete creative choice before I can make a useful edit "
-                        "decision. Which moment should viewers remember?"
-                    ),
-                    tr=(
-                        "Anlamlı bir düzenleme kararı verebilmem için net bir yaratıcı seçime "
-                        "ihtiyacım var. İzleyenler hangi anı hatırlamalı?"
-                    ),
+                    en="One question before I plan this: which moment should viewers remember?",
+                    tr="Planlamadan önce bir sorum var: izleyenler hangi anı hatırlamalı?",
                 ),
             }
         )
@@ -1302,10 +1323,10 @@ def _useful_plan(planned: PlannedKriaTurn, *, user_message: str) -> PlannedKriaT
                     else raw_format.replace("_", " ")
                 )
                 arguments["summary"] = say(
-                    en="I prepared a {pacing} {edit_format} draft around the available footage.",
+                    en="I made a {pacing} {edit_format} draft from your clips.",
                     # The pace and format words are machine values (English), so the
                     # Turkish line leaves them out rather than mixing languages.
-                    tr="Elindeki çekimlere göre bir taslak hazırladım.",
+                    tr="Kliplerinden bir taslak hazırladım.",
                     pacing=pacing,
                     edit_format=edit_format,
                 )
@@ -1701,6 +1722,37 @@ def _left_out_line(req: BriefRequirement, *, agreed: bool, label: str | None = N
     )
 
 
+def _done_anyway_line(req: BriefRequirement) -> str:
+    """Tahini: an ask the simpler version left out that the finished video does anyway."""
+    return say(en="- Done anyway: {what}", tr="- Yine de yapıldı: {what}", what=req.text())
+
+
+def _done_anyway(req: BriefRequirement, rendered: Any) -> bool:
+    """The finished video's own evidence (``rendered``, the review's facts) proves ``req`` met.
+
+    Tahini (prod job 1d062f21): "Make it without these" left out "Keep my whole voiceover"
+    and "Keep kitchen sounds quiet under my voice", which every phone Voiceover edit does, and
+    the review said "Left out as agreed" over a video that did both. The ask is judged as if
+    live, by the same checks as the live asks; only a checked ``met`` counts, so anything the
+    render cannot show (a look it was never asked to draw, an order it did not record) stays
+    left out."""
+    from app.kria.brief_checks import build_receipts  # noqa: PLC0415
+
+    reopened = req.model_copy(
+        update={
+            "status": "open",
+            "facts": {key: value for key, value in req.facts.items() if key != "superseded_by"},
+        }
+    )
+    receipts = build_receipts([reopened], rendered, include_unchecked=True)
+    return any(
+        receipt.requirement_id == req.id
+        and receipt.verification == "checked"
+        and receipt.status == "met"
+        for receipt in receipts
+    )
+
+
 def _card_summary(reply: str) -> str:
     """The approval card's copy of the draft reply (KRI-1403).
 
@@ -1808,14 +1860,19 @@ def _with_left_out(text: str, lines: str) -> str:
     return f"{text}\n{lines}"
 
 
-def _left_out_lines(brief: CreativeBrief, coverage: Mapping[str, Any]) -> list[str]:
+def _left_out_lines(
+    brief: CreativeBrief, coverage: Mapping[str, Any], *, rendered: Any = None
+) -> list[str]:
     """The approved draft's simpler-version omissions, for the after-render review (KRI-968).
 
     Only ids the approved brief really superseded: an id live again (restored later) or
-    unknown to the brief says nothing.
+    unknown to the brief says nothing. Tahini: with ``rendered`` (the finished video's review
+    facts) and `left_out_recheck_enabled`, an omission the video does anyway reads "Done
+    anyway" (`_done_anyway`).
     """
     from app.pipeline.phone_cta_text import requirement_asks_arrow  # noqa: PLC0415
 
+    recheck = rendered is not None and settings.left_out_recheck_enabled
     agreed = {str(req_id) for req_id in coverage.get("agreed_omission_ids") or ()}
     by_id = {req.id: req for req in brief.requirements}
     facets = coverage.get(_OMISSION_FACETS_KEY)
@@ -1823,7 +1880,9 @@ def _left_out_lines(brief: CreativeBrief, coverage: Mapping[str, Any]) -> list[s
     lines = []
     for req_id in coverage.get("accepted_omission_ids") or ():
         req = by_id.get(str(req_id))
-        if req is not None and not req.live:
+        if req is not None and not req.live and recheck and _done_anyway(req, rendered):
+            lines.append(_done_anyway_line(req))
+        elif req is not None and not req.live:
             lines.append(_left_out_line(req, agreed=req.id in agreed))
         elif (
             req is not None
@@ -2979,6 +3038,8 @@ def _complete_draft_turn(
                     raise KriaEditorOpError(rewritten)
             changes = compiled.changes
             editor_diff_trace = compiled.diff.to_json()
+            planned = _with_editor_order_entry(planned, editor_base.projected, compiled)
+            changes = _with_order_receipt(changes, planned, item)
             state_id = (
                 client_state.client_state_id if editor_base.source == "client_state" else None
             )
@@ -3466,16 +3527,33 @@ def _complete_draft_turn(
                     bound = False
                     if editor_turn and not compiled.diff.unavailable:
                         try:
-                            bound_receipts, unbound = bind_editor_receipts(
-                                checked,
-                                receipts,
-                                compiled.diff,
-                                facts.text_styles or (),
-                                unmet=[item.model_dump() for item in arguments.unmet_requests],
-                            )
-                            also_changed = describe_diff(
-                                unbound, live_text_count=compiled.diff.live_text_count, limit=2
-                            )
+                            unmet_items = [item.model_dump() for item in arguments.unmet_requests]
+                            ledger = None
+                            if ask_ledger_enabled():
+                                # KRI-1563: every part ends done / declined / waiting, and
+                                # every change is named under its ask or as an extra.
+                                ledger = editor_ledger(
+                                    checked,
+                                    receipts,
+                                    compiled.diff,
+                                    facts.text_styles or (),
+                                    unmet=unmet_items,
+                                )
+                                bound_receipts = list(ledger.receipts)
+                                also_changed = list(ledger.extras)
+                            else:
+                                bound_receipts, unbound = bind_editor_receipts(
+                                    checked,
+                                    receipts,
+                                    compiled.diff,
+                                    facts.text_styles or (),
+                                    unmet=unmet_items,
+                                )
+                                also_changed = describe_diff(
+                                    unbound,
+                                    live_text_count=compiled.diff.live_text_count,
+                                    limit=2,
+                                )
                             reply_text = reply_from_editor_receipts(
                                 checked,
                                 bound_receipts,
@@ -3489,6 +3567,13 @@ def _complete_draft_turn(
                                 notes=arguments.notes,
                             )
                             receipts, bound = bound_receipts, True
+                            if ledger is not None:
+                                gaps = ledger.gaps([req.id for req in checked], reply_text)
+                                if gaps:
+                                    # Lane names and requirement ids only, never creator text.
+                                    log.warning(
+                                        "kria_ask_ledger_gap", turn_id=str(turn.id), gaps=gaps[:12]
+                                    )
                         except Exception:  # noqa: BLE001 - receipts must never fail a good edit
                             log.exception("kria_editor_receipts_failed", turn_id=str(turn.id))
                     if not bound:
@@ -3524,7 +3609,10 @@ def _complete_draft_turn(
                     requirement_receipts = [r.model_dump(mode="json") for r in receipts]
                 elif editor_turn:
                     phrases = describe_diff(
-                        compiled.diff.entries, live_text_count=compiled.diff.live_text_count
+                        compiled.diff.entries,
+                        live_text_count=compiled.diff.live_text_count,
+                        # KRI-1563: every change is named, not the first four.
+                        limit=None if ask_ledger_enabled() else 4,
                     )
                     if phrases:
                         reply_text = reply_from_diff(
@@ -3570,7 +3658,12 @@ def _complete_draft_turn(
                 {**receipt, "brief_version": brief.version} for receipt in requirement_receipts
             ]
         if readiness_required:
-            from app.kria.approval_readiness import APPROVABLE, readiness_reply  # noqa: PLC0415
+            from app.kria.approval_readiness import (  # noqa: PLC0415
+                APPROVABLE,
+                readiness_reply,
+                with_declined_order_receipts,
+                with_defaulted_order_receipts,
+            )
             from app.kria.brief_binding import snapshot_media as _readiness_media  # noqa: PLC0415
 
             if brief is None:
@@ -3699,6 +3792,14 @@ def _complete_draft_turn(
                 ]
                 if story_proofs and len(story_proofs) == len(readiness_report["requirements"]):
                     reply_text = arguments.summary
+            # Toroko: the order readiness proved by default is said on the draft's own receipt.
+            requirement_receipts = with_defaulted_order_receipts(
+                requirement_receipts, readiness_report
+            )
+            # KRI-1592: an order ask readiness declined as a limit of this video reads the same.
+            requirement_receipts = with_declined_order_receipts(
+                requirement_receipts, readiness_report
+            )
         unmet_ids = [
             str(receipt.get("requirement_id"))
             for receipt in requirement_receipts
@@ -4106,11 +4207,8 @@ def _complete_draft_turn(
                 simpler_version_ask()
                 if can_offer_simpler
                 else say(
-                    en="Please clarify the requested changes so I can prepare the edit again.",
-                    tr=(
-                        "Düzenlemeyi yeniden hazırlayabilmem için "
-                        "istediğin değişiklikleri netleştir."
-                    ),
+                    en="Tell me what you'd like changed and I'll prepare the edit again.",
+                    tr="Neyi değiştirmek istediğini söyle, düzenlemeyi yeniden hazırlayayım.",
                 )
                 if policy_problem
                 else say(
@@ -4140,6 +4238,9 @@ def _complete_draft_turn(
                 claimed_thread_revision=claimed_thread_revision,
                 conversation_language=planned.conversation_language,
                 plan=recovery,
+                # A restart the held turn's brief withdraws still takes the old order back
+                # (KRI-1594); the rows it would have seated were never drafted.
+                clip_order_entries=_retraction_rows(planned.clip_order_entries),
                 brief_updates=_refusal_brief_updates(planned, planned.brief_updates),
                 brief_delegated=planned.brief_delegated,
                 brief_delegation_read_ids=planned.brief_delegation_read_ids,
@@ -4481,10 +4582,14 @@ def _complete_draft_turn(
         repair_receipt = applied_repair_receipt(planned)
         if repair_receipt:
             repair_note = say(
-                en="Prepared the timing-only draft with the original wording unchanged. "
-                "I removed unrequested copy changes from the proposed edit.",
-                tr="Özgün kelimeleri değiştirmeden yalnızca zamanlama taslağını hazırladım. "
-                "İstenmeyen metin değişikliklerini önerilen düzenlemeden çıkardım.",
+                en=(
+                    "I changed only the timing and kept your wording as it was. I left out the "
+                    "text changes you didn't ask for."
+                ),
+                tr=(
+                    "Yalnızca zamanlamayı değiştirdim, yazdıklarına dokunmadım. İstemediğin "
+                    "yazı değişikliklerini çıkardım."
+                ),
             )
             if parent_draft is not None:
                 repair_note += " " + say(
@@ -4633,12 +4738,25 @@ def _complete_draft_turn(
             "summary": arguments.summary,
             "context_hash": planned.context_hash,
         }
+        order_card, order_listing = _clip_order_card_block(
+            db,
+            thread,
+            item,
+            planned.clip_order_entries,
+            client_protocol=client_protocol,
+            strategy=(
+                document.strategy if document is not None and document.kind == "strategy" else None
+            ),
+            editable=(
+                document is not None and document.kind == "strategy" and item.current_job_id is None
+            ),
+        )
         draft_event = _append_sync_event(
             db,
             thread,
             role="assistant",
             event_type="draft_applied",
-            content=reply_text,
+            content=_with_listing(reply_text, order_listing),
             payload={
                 "turn_id": str(turn.id),
                 **repair_receipt,
@@ -4650,6 +4768,8 @@ def _complete_draft_turn(
                 ),
                 "draft_revision": draft.draft_revision,
                 "snapshot_hash": draft.snapshot_hash,
+                **_clip_order_payload(planned.clip_order_entries, turn.id),
+                **order_card,
                 "changes": changes,
                 "can_undo": parent_draft is not None,
                 "receipt_ids": [str(draft_execution.id)],
@@ -4662,7 +4782,17 @@ def _complete_draft_turn(
                 ),
                 **_receipt_lead_fields(reply_lead, also_changed, requirement_receipts),
                 **(
-                    {"research_preview": _research_preview_payload(draft_research)}
+                    {
+                        "research_preview": _research_preview_payload(
+                            db,
+                            draft_research,
+                            document=document,
+                            item=item,
+                            thread=thread,
+                            turn=turn,
+                            client_protocol=client_protocol,
+                        )
+                    }
                     if draft_research is not None and draft_research.ready
                     else {}
                 ),
@@ -4694,10 +4824,41 @@ def _complete_draft_turn(
         return _Completion(committed=True, publish_analysis_id=publish_analysis_id)
 
 
-def _research_preview_payload(draft_research: Any) -> dict[str, Any]:
+def _research_preview_payload(
+    db: Any,
+    draft_research: Any,
+    *,
+    document: Any,
+    item: Any,
+    thread: Any,
+    turn: Any,
+    client_protocol: int | None,
+) -> dict[str, Any]:
     from app.kria import research_preview  # noqa: PLC0415
 
-    return research_preview.preview_payload(draft_research.prepared)
+    prepared = draft_research.prepared
+    # CA-5: fact ids only where a selection would be applied, so an offered card never 409s.
+    with_ids = False
+    if (
+        settings.kria_research_selection_enabled
+        and client_protocol is not None
+        and client_protocol >= settings.research_selection_min_client_protocol
+    ):
+        try:
+            with_ids = (
+                research_preview.selection_basis_sync(
+                    db,
+                    document=document,
+                    item=item,
+                    creator_id=thread.creator_id,
+                    source_event=db.get(CreationThreadEvent, turn.source_event_id),
+                    language=thread_reply_language(thread),
+                )
+                == prepared.basis_digest
+            )
+        except Exception:  # noqa: BLE001 - ids are optional; the draft must still commit
+            log.exception("kria_research_selection_basis_failed", turn_id=str(turn.id))
+    return research_preview.preview_payload(prepared, with_ids=with_ids)
 
 
 @contextmanager
@@ -5024,6 +5185,164 @@ async def _plan_pinned_turn(
     finally:
         unbind_sending_build(sender)
         await engine.dispose()
+
+
+def _with_editor_order_entry(
+    planned: PlannedKriaTurn, projected: Mapping[str, Any], compiled: Any
+) -> PlannedKriaTurn:
+    """The draft's order change as one ledger entry (`clip_order_ledger`), read off the compiled
+    draft: the clips' media order before the ops and after them. A reorder the creator asked for
+    is theirs (``creator_text``); one a turn without an order ask made is the AI's. No entry with
+    the flag off, or when the media order did not change."""
+    from app.services import clip_order_ledger  # noqa: PLC0415
+
+    if not clip_order_ledger.clip_order_ledger_on() or not isinstance(
+        compiled.payload, EditorCommitRequest
+    ):
+        return planned
+    slots = compiled.payload.timeline_slots
+    if slots is None:
+        return planned
+    rows = [row for row in _variant_slots(dict(projected)) if isinstance(row, dict)]
+    media_by_slot = {
+        str(row.get("slot_id")): str(row.get("media_id") or "")
+        for row in rows
+        if row.get("slot_id")
+    }
+    before = clip_order_ledger.first_appearance(
+        row.get("media_id") for row in rows if not row.get("removed")
+    )
+    after = clip_order_ledger.first_appearance(
+        media_by_slot.get(str(getattr(slot, "slot_id", None) or ""))
+        for slot in slots
+        if not getattr(slot, "removed", False)
+    )
+    if not before or sorted(before) != sorted(after) or before == after:
+        return planned
+    asked = any(update.kind in {"order", "select"} for update in planned.brief_updates)
+    entry = clip_order_ledger.LedgerEntry(
+        clip_order_ledger.CREATOR_TEXT if asked else clip_order_ledger.AI_STORY,
+        tuple(before),
+        tuple(after),
+    )
+    return replace(planned, clip_order_entries=(*planned.clip_order_entries, entry.to_payload()))
+
+
+def _with_order_receipt(changes: list[str], planned: PlannedKriaTurn, item: Any) -> list[str]:
+    """The draft's change list with its reorder said by name ("Moved “swing video” before
+    “map”."), built from the ledger entry's before/after ids (`clip_order_ledger.reorder_receipt`).
+    The handler's generic "Reorder clips" is replaced; everything else is untouched. No change at
+    all without an entry (flag off, or the media order did not move)."""
+    from app.services import clip_order_ledger  # noqa: PLC0415
+
+    entry = (
+        clip_order_ledger.LedgerEntry.from_payload(planned.clip_order_entries[-1])
+        if planned.clip_order_entries
+        else None
+    )
+    if entry is None:
+        return changes
+    # KRI-1594: the clips' names the planner read (group words included), never a second guess.
+    labels = clip_order_ledger.labels_for(
+        entry.after_ids, item.clip_assignments or [], group_words=planned.clip_order_groups
+    )
+    line = clip_order_ledger.reorder_receipt(entry.before_ids, entry.after_ids, labels)
+    if "Reorder clips" in changes:
+        return [line if change == "Reorder clips" else change for change in changes]
+    return [*changes, line]
+
+
+def _retraction_rows(entries: Sequence[Mapping[str, Any]]) -> tuple[Mapping[str, Any], ...]:
+    """The rows of ``entries`` that take the order back (`clip_order_ledger.RETRACT`)."""
+    from app.services.clip_order_ledger import RETRACT  # noqa: PLC0415
+
+    return tuple(entry for entry in entries if entry.get("actor") == RETRACT)
+
+
+def _clip_order_payload(entries: Sequence[Mapping[str, Any]], turn_id: uuid.UUID) -> dict[str, Any]:
+    """The turn's clip-order ledger entries for its assistant event (`clip_order_ledger`): the
+    same thread event that records the turn is the record, nothing new is stored. Empty (no key)
+    with the flag off, and for a turn that changed no order."""
+    if not entries:
+        return {}
+    from app.services.clip_order_ledger import LEDGER_KEY  # noqa: PLC0415
+
+    return {LEDGER_KEY: [{**entry, "turn_id": str(turn_id)} for entry in entries]}
+
+
+def _clip_order_card_block(
+    db,  # noqa: ANN001 - SQLAlchemy sync Session
+    thread: CreationThread,
+    item: PlanItem | None,
+    entries: Sequence[Mapping[str, Any]],
+    *,
+    client_protocol: int | None,
+    strategy: Mapping[str, Any] | None = None,
+    editable: bool = True,
+) -> tuple[dict[str, Any], str | None]:
+    """The event fields and the reply text for the order the creator will see after this turn.
+
+    ``({"clip_order_card": card}, None)`` for a build that shows the strip,
+    ``({}, listing)`` (the order as plain text, to append to the message) for an older build,
+    and ``({}, None)`` when the strip is not shown (fewer than two clips, every position stated
+    by the creator, a draft whose order is not the upload order), the flag is off, or the caller
+    declares no build. Never raises: the card describes the order, it must not break a turn.
+    """
+    from app.services import clip_order_card as card_mod  # noqa: PLC0415
+    from app.services import clip_order_ledger as ledger  # noqa: PLC0415
+
+    if item is None or card_mod.card_gate(client_protocol) == "none":
+        return {}, None
+    try:
+        rows = db.execute(
+            select(CreationThreadEvent.role, CreationThreadEvent.payload)
+            .where(CreationThreadEvent.thread_id == thread.id, ledger.ledger_events_clause())
+            .order_by(CreationThreadEvent.sequence)
+        ).all()
+        events = [(role, payload) for role, payload in rows]
+        assignments = [row for row in (item.clip_assignments or []) if isinstance(row, dict)]
+        attachment = list(
+            dict.fromkeys(
+                row["media_id"]
+                for row in assignments
+                if isinstance(row.get("media_id"), str) and row["media_id"]
+            )
+        )
+        # This turn's rows fold with the thread's (a reset row takes the older entries back).
+        state = ledger.current_clip_order(
+            attachment_ids=attachment,
+            entries=ledger.fold_clip_order(
+                [*events, ("assistant", {ledger.LEDGER_KEY: list(entries)})]
+            ),
+        )
+        brief = load_latest_brief_sync(db, thread.id)
+        card = card_mod.build_card(
+            state,
+            assignments,
+            events=events,
+            brief_version=brief.version if brief else 0,
+            applies=card_mod.card_applies(strategy) if strategy is not None else None,
+            groups=card_mod.known_group_words(
+                (), (strategy or {}).get("resolved_clip_intents") if strategy else None
+            ),
+            stated=card_mod.stated_ids(strategy),
+            only=card_mod.played_ids(strategy),
+            editable=editable,
+        )
+    except Exception:  # noqa: BLE001 - the card must never break a turn
+        log.warning("kria_clip_order_card_failed", thread_id=str(thread.id), exc_info=True)
+        return {}, None
+    if not card["shown"]:
+        return {}, None
+    if card_mod.card_gate(client_protocol) == "card":
+        return {card_mod.CARD_KEY: card}, None
+    return {}, card_mod.listing_text(card)
+
+
+def _with_listing(content: str | None, listing: str | None) -> str | None:
+    if listing is None:
+        return content
+    return f"{content}\n\n{listing}" if content else listing
 
 
 def _append_sync_event(
@@ -6023,6 +6342,8 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     lease_epoch=lease_epoch,
                     claimed_thread_revision=claimed_thread_revision,
                     conversation_language=planned.conversation_language,
+                    clip_order_entries=planned.clip_order_entries,
+                    client_protocol=stamped_client_protocol(snapshot.get("client_protocol")),
                     plan=planned.plan,
                     brief_updates=planned.brief_updates,
                     creative_copy_resolution=planned.creative_copy_resolution,
@@ -6035,6 +6356,14 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                     ),
                     pinned_spend=(
                         planned_pin_spend(planned.plan) if pinned_tap is not None else None
+                    ),
+                    # KRI-1563: a chat edit that changed nothing answers each part of the ask.
+                    # Pinned to the brief version this response persists; a refused tap rolls
+                    # that version back, so it keeps none.
+                    requirement_receipts=(
+                        _refusal_receipts(planned, planned.plan.requirement_receipts)
+                        if planned.brief_updates
+                        else None
                     ),
                 )
             else:
@@ -6133,14 +6462,14 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                             turn_value="recovery",
                             response=say(
                                 en=(
-                                    "Your full edit request is too long to preserve safely. "
-                                    "Nothing was changed; please start a new request with "
-                                    "the key directions."
+                                    "Your request is too long for me to keep every detail. "
+                                    "Nothing was changed. Send a shorter one with the key "
+                                    "points."
                                 ),
                                 tr=(
-                                    "Tam düzenleme isteğin güvenle korumak için çok uzun. "
-                                    "Hiçbir şey değişmedi; önemli yönergelerle yeni bir "
-                                    "istek başlat."
+                                    "İsteğin, her ayrıntısını koruyabilmem için çok uzun. "
+                                    "Hiçbir şey değişmedi. Önemli noktaları içeren daha kısa "
+                                    "bir istek gönder."
                                 ),
                             ),
                         ),
@@ -6253,8 +6582,8 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
         message = str(result_json["editorial_decision"])
         if is_paraphrase_only(user_message=user_message, assistant_message=message):
             message = say(
-                en="I inspected the project, but I need footage evidence before editing.",
-                tr="Projeyi inceledim ama düzenlemeden önce çekimlerini görmem gerekiyor.",
+                en="I looked at your project, but I need to see your clips before I can edit.",
+                tr="Projene baktım ama düzenlemeden önce kliplerini görmem gerekiyor.",
             )
         response = KriaObservedTurnResponse(
             turn_value="question" if result_json["next_action"] == "attach_media" else "decision",
@@ -6894,14 +7223,14 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                 content=(
                     say(
                         en=(
-                            "The previous render's outcome is still unknown. "
-                            "I kept your corrected draft and did not start another render. "
-                            "Refresh the project to check its status."
+                            "I don't know yet whether your last video finished. I kept your "
+                            "corrected draft and didn't start another video. Refresh the "
+                            "project to check."
                         ),
                         tr=(
-                            "Önceki videonun sonucu hâlâ bilinmiyor. "
-                            "Düzeltilmiş taslağını sakladım ve başka bir video başlatmadım. "
-                            "Sonucu kontrol etmek için projeyi yenile."
+                            "Son videonun bitip bitmediğini henüz bilmiyorum. Düzeltilmiş "
+                            "taslağını sakladım ve başka bir video başlatmadım. Kontrol etmek "
+                            "için projeyi yenile."
                         ),
                     )
                     if unknown_outcome
@@ -6909,8 +7238,8 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                 )
                 or say(
                     en=(
-                        "The project changed before I could start that render. "
-                        "I kept your draft; ask me to prepare it again."
+                        "The project changed before I could start that video. I kept your "
+                        "draft. Ask me to prepare it again."
                     ),
                     tr=(
                         "Videoyu başlatamadan önce proje değişti. Taslağını sakladım; "
@@ -6980,8 +7309,8 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                     role="assistant",
                     event_type="assistant_question",
                     content=say(
-                        en="Record a voiceover first, then I can render this direction.",
-                        tr="Önce bir seslendirme kaydet, sonra bu yönde videoyu oluşturabilirim.",
+                        en="Record a voiceover first, then I can make this video.",
+                        tr="Önce bir seslendirme kaydet, sonra bu videoyu yapabilirim.",
                     ),
                     payload={
                         "turn_id": str(turn.id),
@@ -7083,6 +7412,10 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                     if editor_payload.music_track_id
                     else None
                 )
+                # KRI-1562: a chat song on a phone Talking edit is the background-music section.
+                bed = getattr(editor_payload, "background_music", None)
+                bed_track_id = bed.track_id if bed is not None else None
+                background_music_track = db.get(MusicTrack, bed_track_id) if bed_track_id else None
                 device_variant = _is_device_variant(current_job, approval.target_variant_id)
                 plan_before_background_pin = current_job.assembly_plan
                 try:
@@ -7108,7 +7441,10 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                         editor_payload,
                         user_id=str(thread.creator_id),
                         music_track=music_track,
+                        background_music_track=background_music_track,
                         plan_item_id=str(item.id),
+                        # KRI-1578: a chat change to her own song re-pins it from the item.
+                        uploaded_song=UploadedSongRead(uploaded_song(item)),
                         phone_sfx_catalog_paths=phone_sfx_catalog_paths,
                         # The validated approval binding is staged with the
                         # native editor save before its phone recipe is pinned.
@@ -7251,6 +7587,13 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
             client_protocol=stamped_client_protocol(
                 (execution.result or {}).get(APPROVAL_CLIENT_PROTOCOL_FIELD)
             ),
+            client_features=tuple(
+                sorted(
+                    parse_client_features(
+                        (execution.result or {}).get(APPROVAL_CLIENT_FEATURES_FIELD)
+                    )
+                )
+            ),
             prior_item_status=(
                 str(getattr(item, "item_status", None))
                 if getattr(item, "item_status", None) is not None
@@ -7265,14 +7608,14 @@ _DEVICE_EDIT_REFUSALS = {
         "Ask me again and I'll redo the change on the current version."
     ),
     "unsupported_phone_edit": (
-        "That change can't be rendered on your iPhone yet, so I left the video as it was."
+        "Your iPhone can't make that change yet, so I left the video as it was."
     ),
     "phone_editor_media_unavailable": (
         "Adding that media isn't available for on-device edits yet, so I left the video as it was."
     ),
     "phone_rendering_unavailable": (
-        "On-device rendering isn't available for this account right now, "
-        "so I left the video as it was."
+        "Making videos on your iPhone isn't available for this account right now, so I left the "
+        "video as it was."
     ),
 }
 # KRI-1117: a background the Save or the pin refused, with the reason (S18).
@@ -7299,8 +7642,8 @@ _DEVICE_EDIT_REFUSALS_TR = {
         "videoyu olduğu gibi bıraktım."
     ),
     "phone_rendering_unavailable": (
-        "Cihaz üzerinde video oluşturma bu hesapta şu anda kullanılamıyor, o yüzden videoyu "
-        "olduğu gibi bıraktım."
+        "iPhone'da video yapma bu hesapta şu anda kullanılamıyor, o yüzden videoyu olduğu gibi "
+        "bıraktım."
     ),
 }
 _DEVICE_EDIT_REFUSALS_TR.update(
@@ -7519,8 +7862,8 @@ _WORKER_TEXT_TR: dict[str, str] = {
         "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği esnetebilirsin."
     ),
     (
-        "Ask for it to be rendered on your iPhone, where I can check it, "
-        "or tell me to drop that requirement."
+        "Ask for it to be rendered on your iPhone, where I can check it, or tell me to drop "
+        "that requirement."
     ): ("Kontrol edebilmem için iPhone'unda oluşturulmasını iste ya da bu isteği bırakmamı söyle."),
     "I can rebuild the edit with that soundtrack playing once, or you can pick a different one.": (
         "Düzenlemeyi o ses bir kez çalacak şekilde yeniden kurabilirim ya da başka bir ses "
@@ -7590,22 +7933,22 @@ _WORKER_TEXT_TR: dict[str, str] = {
         "Videoyu yeniden oluşturabilirim ya da bu isteği esnetebilirsin."
     ),
     (
-        "Ask for a spoken-excerpt montage on your iPhone, which can keep only that camera audio, "
-        "or tell me to drop that requirement."
+        "Ask for a spoken-excerpt montage on your iPhone, which can keep only that camera "
+        "audio, or tell me to drop that requirement."
     ): (
-        "iPhone'unda yalnızca o kamera sesini koruyabilen, konuşma kesitli bir montaj iste ya da "
-        "bu isteği bırakmamı söyle."
+        "iPhone'unda yalnızca o kamera sesini koruyabilen, konuşma kesitli bir montaj iste ya "
+        "da bu isteği bırakmamı söyle."
     ),
     (
-        "Ask for it to be rendered on your iPhone, which renders clips in the order you confirmed, "
-        "or tell me to drop that requirement."
-    ): (
-        "Klipleri onayladığın sırayla oluşturan iPhone'unda oluşturulmasını iste ya da bu isteği "
-        "bırakmamı söyle."
-    ),
-    (
-        "Ask for a spoken-excerpt montage on your iPhone, which keeps or mutes camera audio as you "
+        "Ask for it to be rendered on your iPhone, which renders clips in the order you "
         "confirmed, or tell me to drop that requirement."
+    ): (
+        "Klipleri onayladığın sırayla oluşturan iPhone'unda oluşturulmasını iste ya da bu "
+        "isteği bırakmamı söyle."
+    ),
+    (
+        "Ask for a spoken-excerpt montage on your iPhone, which keeps or mutes camera audio as "
+        "you confirmed, or tell me to drop that requirement."
     ): (
         "iPhone'unda kamera sesini onayladığın gibi koruyan ya da kısan, konuşma kesitli bir "
         "montaj iste ya da bu isteği bırakmamı söyle."
@@ -8001,8 +8344,8 @@ def _pinned_answer(job: Job, conflict: str) -> str | None:
 def _capability_refusal_copy(decline: dict[str, str]) -> str:
     """A refusal that names the limit and the supported way forward."""
     limit = _worker_copy(decline.get("message")) or say(
-        en="This render path can't keep that requirement.",
-        tr="Bu video hazırlama yolu bu isteği koruyamıyor.",
+        en="I can't keep that part of your request in this kind of video.",
+        tr="Bu tür videoda isteğinin o kısmını koruyamıyorum.",
     )
     alternative = _worker_copy(decline.get("alternative")) or _try_different_approach()
     return f"{limit} {alternative}"
@@ -8018,45 +8361,45 @@ def _try_different_approach() -> str:
 # KRI-520: Turkish copy for every `content_plan_build.PHONE_GATE_MESSAGES` reason (a test
 # pins that no reason is missing, so a new gate cannot silently stay English).
 _VOICEOVER_UNAVAILABLE_TR = (
-    "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu "
-    "iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme "
-    "oluşturulmadı."
+    "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli video "
+    "yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir video yapılmadı."
+)
+# KRI-1554: a template; `{limit_minutes:g}` is the Talking clip limit from `source_length_policy`.
+_TALKING_CLIP_TOO_LONG_TR = (
+    "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla {limit_minutes:g} "
+    "dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
 )
 _PHONE_GATE_MESSAGES_TR = {
     "device_render_unsupported": (
-        "Bu proje tamamen bu iPhone'da oluşturulamıyor. Mevcut videon değişmedi."
+        "Bu iPhone bu projenin tamamını yapamıyor. Mevcut videon değişmedi."
     ),
     "not_enrolled": (
-        "Bu projenin çekimleri iPhone'unda duruyor ve şu anda bu hesaptan videoya dönüştürülemiyor."
+        "Bu projenin klipleri iPhone'unda duruyor ve bu hesap şu anda onlardan video yapamıyor."
     ),
-    "unapproved_guided": (
-        "Bu düzenleme planının iPhone'unda videoya dönüşebilmesi için yeniden onaylanması "
-        "gerekiyor."
-    ),
+    "unapproved_guided": "iPhone'unun videoyu yapabilmesi için bu planı yeniden onayla.",
     "unsupported_format": (
-        "Bu tür bir video şu anda iPhone'unda oluşturulamıyor. iPhone'da oluşturulabilen bir "
-        "format seç (Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yedek "
-        "bir düzenleme oluşturulmadı."
+        "iPhone'un şu anda bu tür bir video yapamıyor. Yapabildiği bir format seç (Montaj, ya "
+        "da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yerine başka bir video yapılmadı."
     ),
     "voiceover_unavailable": _VOICEOVER_UNAVAILABLE_TR,
     "guided_voiceover_unavailable": _VOICEOVER_UNAVAILABLE_TR,
     "narrated_voiceover_unavailable": _VOICEOVER_UNAVAILABLE_TR,
     "subtitled_clip_count_unsupported": (
-        "Kameraya konuşma videoları iPhone'unda tam olarak tek klipten oluşturulur. Fazla "
-        "klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yedek bir düzenleme "
-        "oluşturulmadı."
+        "iPhone'unda yapılan kameraya konuşma videoları tam olarak tek klip ister. Fazla "
+        "klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yerine başka bir video yapılmadı."
     ),
-    "subtitled_clip_too_long": (
-        "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. 5 dakikadan kısa bir "
-        "klip kullan ve tekrar dene. Yedek bir düzenleme oluşturulmadı."
+    # Formatted like `PHONE_GATE_MESSAGES` reads it; `_phone_gate_refusal_copy` fills the template
+    # itself so the reply follows the policy's current limit.
+    "subtitled_clip_too_long": _TALKING_CLIP_TOO_LONG_TR.format(
+        limit_minutes=max_duration_s("talking_clip") / 60
     ),
     "self_narration_multi_clip": (
         "Birden fazla klip üzerinde anlatım iPhone'da henüz yok. Bir seslendirme kaydet ya da "
         "kameraya konuşma için tek klip kullan."
     ),
     "user_song_unavailable": (
-        "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. "
-        "Bu düzenlemeyi şarkın olmadan iste. Yedek bir düzenleme oluşturulmadı."
+        "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. Bu "
+        "düzenlemeyi şarkın olmadan iste. Yerine başka bir video yapılmadı."
     ),
 }
 
@@ -8064,7 +8407,9 @@ _PHONE_GATE_MESSAGES_TR = {
 def _phone_gate_refusal_copy(reason: str) -> str:
     from app.tasks.content_plan_build import (  # noqa: PLC0415
         PHONE_GATE_MESSAGES,
+        TALKING_CLIP_TOO_LONG_MESSAGE,
         TALKING_MULTI_CLIP_COUNT_MESSAGE,
+        talking_clip_limit_minutes,
     )
 
     multi_clip = False
@@ -8080,11 +8425,17 @@ def _phone_gate_refusal_copy(reason: str) -> str:
         message = say(
             en=TALKING_MULTI_CLIP_COUNT_MESSAGE,
             tr=(
-                "Kameraya konuşma videoları iPhone'unda en fazla {max_clips} klipten "
-                "oluşturulur. Fazla klipleri kaldır ve tekrar dene. Yedek bir düzenleme "
-                "oluşturulmadı."
+                "iPhone'unda yapılan kameraya konuşma videoları en fazla {max_clips} klip "
+                "kullanabilir. Fazla klipleri kaldır ve tekrar dene. Yerine başka bir video "
+                "yapılmadı."
             ),
             max_clips=TALKING_MULTI_CLIP_MAX_CLIPS,
+        )
+    elif reason == "subtitled_clip_too_long":
+        message = say(
+            en=TALKING_CLIP_TOO_LONG_MESSAGE,
+            tr=_TALKING_CLIP_TOO_LONG_TR,
+            limit_minutes=talking_clip_limit_minutes(),
         )
     elif reason in PHONE_GATE_MESSAGES and reason in _PHONE_GATE_MESSAGES_TR:
         message = say(en=PHONE_GATE_MESSAGES[reason][1], tr=_PHONE_GATE_MESSAGES_TR[reason])
@@ -8092,7 +8443,7 @@ def _phone_gate_refusal_copy(reason: str) -> str:
         # A reason with no Turkish twin shows its English line (a test pins the keys equal).
         message = PHONE_GATE_MESSAGES.get(reason, ("", ""))[1]
     lead = message or say(
-        en="That kind of edit isn't available for iPhone renders yet.",
+        en="That kind of edit isn't available for videos made on your iPhone yet.",
         tr="Bu tür bir düzenleme iPhone'da henüz kullanılamıyor.",
     )
     return f"{lead} {_try_different_approach()}"
@@ -8118,8 +8469,8 @@ _SPEECH_CLEANUP_DISPATCH_REFUSALS: dict[str, str] = {
         "I'll set it up again so you can choose how to handle the pauses."
     ),
     "speech_cleanup_unavailable": (
-        "The speech check isn't available for this video yet. Tap Refresh project "
-        "and I'll render it without cleanup."
+        "The speech check isn't available for this video yet. Tap Refresh project and I'll make "
+        "it without cleanup."
     ),
     "speech_cleanup_unavailable_on_phone": (
         "Cleaning up speech isn't available for this iPhone edit yet. Tap Refresh "
@@ -8131,19 +8482,18 @@ _SPEECH_CLEANUP_DISPATCH_REFUSALS: dict[str, str] = {
 # refuses the same way, so these are never the generic "retry" copy either.
 _VISUALS_DISPATCH_REFUSALS: dict[str, str] = {
     "request_binding_stale": (
-        "Your source clips changed after this draft was approved. Your draft is saved; "
-        "please make a fresh plan before rendering."
+        "Your clips changed after you approved this draft. Your draft is saved. Ask me for a "
+        "fresh plan before I make the video."
     ),
     # The montage lane this edit renders on cannot place Visuals (a cloud
     # runtime-v2 montage, or a Visual kind the phone cannot draw yet).
     "guided_edit_bypass_unsafe": (
-        "I can't put your Visuals into this montage yet, so I didn't start the "
-        "render. Remove them from Visuals, then tap Refresh project and I'll make "
-        "it from your videos."
+        "I can't put your Visuals into this montage yet, so I didn't start the video. Remove "
+        "them from Visuals, then tap Refresh project and I'll make it from your videos."
     ),
     "visuals_processing": (
-        "A photo or video you added to Visuals is still being prepared. Give it a "
-        "moment, then tap Refresh project and I'll start the render."
+        "A photo or video you added to Visuals is still being prepared. Give it a moment, then "
+        "tap Refresh project and I'll start the video."
     ),
 }
 
@@ -8168,8 +8518,8 @@ _DISPATCH_REFUSALS_TR: dict[str, str] = {
         '"Refresh project" düğmesine dokun ve özgün konuşmayı korumayı seç.'
     ),
     "request_binding_stale": (
-        "Bu taslak onaylandıktan sonra kaynak kliplerin değişti. Taslağın kayıtlı; videoyu "
-        "oluşturmadan önce lütfen yeni bir plan hazırlat."
+        "Bu taslağı onayladıktan sonra kliplerin değişti. Taslağın kayıtlı. Videoyu yapmadan "
+        "önce benden yeni bir plan iste."
     ),
     "guided_edit_bypass_unsafe": (
         "Visuals bölümündeki görsellerini henüz bu montaja ekleyemiyorum, o yüzden videoyu "
@@ -8438,14 +8788,12 @@ def _finish_approval_dispatch(
                 event_type="assistant_render_failed",
                 content=say(
                     en=(
-                        "The render queue did not confirm whether it received this edit. "
-                        "Your approved draft is saved; I won't send it twice until it is "
-                        "reconciled."
+                        "I couldn't confirm that your video started. Your approved draft is "
+                        "saved, and I won't start it a second time until I know."
                     ),
                     tr=(
-                        "Video sırası bu düzenlemeyi alıp almadığını doğrulamadı. Onayladığın "
-                        "taslak kayıtlı; durum netleşene kadar aynı işi ikinci kez "
-                        "göndermeyeceğim."
+                        "Videonun başlayıp başlamadığını doğrulayamadım. Onayladığın taslak "
+                        "kayıtlı; durum netleşene kadar ikinci kez başlatmayacağım."
                     ),
                 ),
                 payload={
@@ -8492,8 +8840,8 @@ def _finish_approval_dispatch(
                 or (_phone_gate_refusal_copy(reason) if reason else None)
                 or say(
                     en=(
-                        "I couldn't start the render. Your draft is still saved, "
-                        "so you can retry without repeating the edit."
+                        "I couldn't start your video. Your draft is still saved, so you can try "
+                        "again without explaining the edit again."
                     ),
                     tr=(
                         "Videoyu başlatamadım. Taslağın hâlâ kayıtlı, düzenlemeyi baştan "
@@ -8630,6 +8978,12 @@ def execute_kria_approval(approval_id: str) -> dict[str, str | None]:
             **(
                 {"creator_client_protocol": claim.client_protocol}
                 if getattr(claim, "client_protocol", None) is not None
+                else {}
+            ),
+            # KRI-1558: what the approving build advertised (absent = byte-identical call).
+            **(
+                {"creator_client_features": list(claim.client_features)}
+                if getattr(claim, "client_features", ())
                 else {}
             ),
             # KRI-722: the verified snapshot + attempt (absent = legacy call).
@@ -8968,6 +9322,40 @@ def _phone_source_video_count(job: Any) -> int | None:
     )
 
 
+def _phone_video_use(job: Any) -> dict[str, Any]:
+    """KRI-1523: the creator's own videos (the approved media snapshot, in attach order) and the
+    ones a finished phone render was made from (the job's `_phone_sources_v1`), as
+    `own_video_ids` / `used_video_ids`; {} when either is not recorded."""
+    plan = job.assembly_plan or {}
+    sources = plan.get("_phone_sources_v1")
+    binding = plan.get("creator_brief_binding")
+    snapshot = binding.get("media_snapshot") if isinstance(binding, dict) else None
+    rows = snapshot.get("clip_assignments") if isinstance(snapshot, dict) else None
+    if not isinstance(sources, list) or not isinstance(rows, list):
+        return {}
+    own = tuple(
+        dict.fromkeys(
+            str(row["media_id"])
+            for row in rows
+            if isinstance(row, dict)
+            and row.get("kind") == "video"
+            and row.get("media_id")
+            and not str(row["media_id"]).startswith("asset-")
+        )
+    )
+    used = tuple(
+        str(source["media_id"])
+        for source in sources
+        if isinstance(source, dict)
+        and source.get("media_id")
+        and isinstance(source.get("original"), dict)
+        and source["original"].get("kind") == "video"
+    )
+    if not own or not set(used) & set(own):
+        return {}  # ids written in another form must never read as "left out"
+    return {"own_video_ids": own, "used_video_ids": used}
+
+
 def _montage_media_use(binding: Any, job: Any, variant: Mapping[str, Any]) -> dict[str, Any]:
     """KRI-1515: the clips the creator approved (the binding's media snapshot, else the job's
     clip list) against every media id the finished timeline plays; {} when unknown."""
@@ -8982,6 +9370,40 @@ def _montage_media_use(binding: Any, job: Any, variant: Mapping[str, Any]) -> di
         if isinstance(row, Mapping) and row.get("media_id")
     ]
     return media_use_facts(attached, used)
+
+
+def _narrated_media_use(binding: Any, job: Any, record: Mapping[str, Any]) -> dict[str, Any]:
+    """KRI-1517: the clips the creator approved against the clips a finished phone Voiceover's
+    steps play; never the voiceover file or a clip the creator asked to leave out. {} when
+    unknown."""
+    from app.kria.brief_checks import narrated_media_use_facts  # noqa: PLC0415
+    from app.services.phone_sources import PHONE_SOURCES_FIELD  # noqa: PLC0415
+
+    snapshot = getattr(binding, "media_snapshot", None) or {}
+    candidates = job.all_candidates or {}
+    strategy = candidates.get("creator_strategy") or {}
+    excluded = [
+        str(assignment.get("media_id"))
+        for intent in strategy.get("resolved_clip_intents") or []
+        if isinstance(intent, Mapping)
+        and intent.get("op") == "exclude"
+        and intent.get("status") in (None, "resolved")
+        for assignment in intent.get("assignments") or []
+        if isinstance(assignment, Mapping) and assignment.get("media_id")
+    ]
+    sources = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD)
+    media_ids = {
+        str(source.get("proxy_path")).rsplit("/", 1)[-1]: str(source.get("media_id"))
+        for source in (sources if isinstance(sources, list) else [])
+        if isinstance(source, Mapping) and source.get("proxy_path") and source.get("media_id")
+    }
+    return narrated_media_use_facts(
+        snapshot.get("clip_paths") or candidates.get("clip_paths") or [],
+        record,
+        voiceover_path=snapshot.get("voiceover_path") or candidates.get("voiceover_gcs_path"),
+        excluded=excluded,
+        media_ids_by_clip=media_ids,
+    )
 
 
 def _cleanup_note_retake_cut_possible(contract: object) -> bool:
@@ -9010,17 +9432,20 @@ def _approved_generation_review(
     The cleanup note is read from the variant's own cut record, so it survives a lost brief
     binding (the requirement receipts then cannot say a retake was not cut). What the text
     pass left out after approval (KRI-1376) goes with the left-out lines: this reply is the
-    only place the creator reads it.
+    only place the creator reads it. So does an intro look she picked that fit nowhere on her
+    take (KRI-1660).
     """
     text, receipts = _approved_generation_requirements_review(
         db, thread, job, variant, execution, default_text
     )
+    from app.kria.intro_look_ask import unfitted_look_note  # noqa: PLC0415
     from app.services.creation_text_degrade import finished_render_notes  # noqa: PLC0415
 
     text_notes = finished_render_notes(
         job.assembly_plan or {}, _plan_record_generations(job, variant)
     )
-    text = _with_left_out(text, "\n".join(text_notes))
+    look_note = unfitted_look_note(job.assembly_plan or {}, variant)
+    text = _with_left_out(text, "\n".join([*text_notes, *([look_note] if look_note else [])]))
     contract = (job.assembly_plan or {}).get("speech_cleanup_contract")
     note = speech_cleanup_review_note(
         variant,
@@ -9054,6 +9479,28 @@ def _with_clip_sound_toggles(job: Job, variant: dict, facts: Any, *, brief_bindi
     return dataclasses.replace(facts, clip_sound_toggles=receipt) if receipt is not None else facts
 
 
+def _with_recipe_music(job: Job, variant: dict, facts: Any) -> Any:
+    """KRI-1562: ``facts`` with whether the recipe pinned for this phone Talking ``variant``
+    plays a song. The recipe decides, never the stored treatment: a Save with the rollout off
+    drops the bed and keeps the treatment. Only the recipe this variant rendered counts (a later
+    Save pins a newer one); without it the facts stand."""
+    from app.services.device_render import device_status  # noqa: PLC0415
+    from app.services.talking_music import recipe_plays_music  # noqa: PLC0415
+
+    variant_id = variant.get("variant_id")
+    if not facts.phone_talking or not variant_id:
+        return facts
+    try:
+        status = device_status(job, str(variant_id))
+    except (AttributeError, KeyError, ValueError, TypeError):
+        return facts
+    rendered = variant.get("render_generation_id")
+    if not rendered or rendered not in {status.base_generation, status.published_generation}:
+        return facts
+    plays = recipe_plays_music(status.request.recipe)
+    return dataclasses.replace(facts, recipe_music=plays, music_in_render=plays)
+
+
 def _order_source_context_sync(db, *, brief, item_id, creator_id):
     from app.kria.order_replacement_sources import load_brief_order_source_context_sync
 
@@ -9085,7 +9532,8 @@ def _approved_generation_requirements_review(
         return default_text, []
     # KRI-968: what the approved simpler version left out is said again on the finished
     # video, so the review never reads as if everything else was done.
-    left_out = "\n".join(_left_out_lines(brief, _approved_draft_coverage(db, execution)))
+    coverage = _approved_draft_coverage(db, execution)
+    left_out = "\n".join(_left_out_lines(brief, coverage))
     if not brief.live():
         return _with_left_out(default_text, left_out), []
     generation = str(variant.get("render_generation_id") or "") or None
@@ -9154,6 +9602,8 @@ def _approved_generation_requirements_review(
             facts,
             original_audio_control=original_audio_recovery(job, variant),
             attached_video_count=_phone_source_video_count(job),
+            # KRI-1523: "use only the second clip" against the videos the phone rendered from.
+            **_phone_video_use(job),
         )
         if narrated is not None:
             # KRI-1357: which clip played under a named cue that had no pop-in.
@@ -9165,8 +9615,19 @@ def _approved_generation_requirements_review(
                 facts,
                 narrated_cue_steps=plan_facts_from_narrated_alignment(narrated).narrated_steps,
             )
+            if settings.narrated_cue_receipts_enabled:
+                # KRI-1517: only the recorded voiceover file is ever narrated by this writer, and
+                # its steps name every clip that plays ("fill the rest with the other clips").
+                spoken = narrated.get("spoken_language")
+                facts = dataclasses.replace(
+                    facts,
+                    voiceover_file_narration=True,
+                    voiceover_file_language=str(spoken) if spoken else None,
+                    **_narrated_media_use(binding, job, narrated),
+                )
     # KRI-942: clip sound on/off asks are judged on the recipe the phone renders now.
     facts = _with_clip_sound_toggles(job, variant, facts, brief_binding=raw)
+    facts = _with_recipe_music(job, variant, facts)
     # KRI-1189: a restart ask with no retake cut says "didn't find" only where this render's
     # cleanup could have cut one, read the same way as the finished-render note below.
     facts = dataclasses.replace(
@@ -9199,6 +9660,9 @@ def _approved_generation_requirements_review(
                 and live[receipt.requirement_id].order_replacement is not None
             )
         ]
+    if settings.left_out_recheck_enabled:
+        # Tahini: a left-out ask is judged by the same evidence as the live ones below.
+        left_out = "\n".join(_left_out_lines(brief, coverage, rendered=facts))
     known = {receipt.requirement_id for receipt in receipts}
     receipts.extend(
         build_receipts(
@@ -9322,14 +9786,11 @@ def _render_ready_review_copy(variant_id: str) -> str:
     name = _VARIANT_NAMES_TR.get(variant_id)
     return say(
         en=(
-            "The {variant_id_replace} cut is ready. "
-            "The approved render finished; review the opening, pacing, and text, "
-            "then tell me what you want changed."
+            "The {variant_id_replace} cut is ready. Watch the opening, the pacing and the text, "
+            "then tell me what you'd like to change."
         ),
         tr=(
-            "{v1} hazır. "
-            "Onayladığın video tamamlandı; açılışı, temposunu ve yazıları incele, "
-            "sonra neyi değiştirmek istediğini söyle."
+            "{v1} hazır. Açılışa, tempoya ve yazılara bak, sonra neyi değiştirmek istediğini söyle."
         ),
         variant_id_replace=variant_id.replace("_", " "),
         v1=name + " versiyon" if name else "Videon",
@@ -9923,12 +10384,12 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
                 failure_content = (
                     say(
                         en=(
-                            "The exported video didn't arrive intact, so it wasn't published. "
-                            "Your approved edit is saved. Retry the same edit."
+                            "The video didn't upload completely, so I didn't add it to your "
+                            "project. Your approved edit is saved. Try the same edit again."
                         ),
                         tr=(
-                            "Dışa aktarılan video eksiksiz ulaşmadığı için yayınlanmadı. "
-                            "Onayladığın düzenleme kayıtlı. Aynı düzenlemeyi yeniden dene."
+                            "Video eksiksiz yüklenmediği için projene eklemedim. Onayladığın "
+                            "düzenleme kayıtlı. Aynı düzenlemeyi yeniden dene."
                         ),
                     )
                     + " "
@@ -9952,20 +10413,24 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
         elif device_failed and exact_retry_available:
             failure_content = say(
                 en=(
-                    "Your iPhone couldn't finish the render. Your approved edit is still "
-                    "saved. Retry the same edit on your iPhone after reviewing its approval."
+                    "Your iPhone couldn't finish the video. Your approved edit is still saved. "
+                    "Try the same edit again on your iPhone and approve it once more."
                 ),
                 tr=(
-                    "iPhone'un videoyu tamamlayamadı. Onayladığın düzenleme hâlâ kayıtlı: "
-                    "iPhone'unda aynı düzenlemeyi yeniden denemeden önce onayını gözden geçir."
+                    "iPhone'un videoyu tamamlayamadı. Onayladığın düzenleme hâlâ kayıtlı. Aynı "
+                    "düzenlemeyi iPhone'unda tekrar dene ve bir kez daha onayla."
                 ),
             )
         elif device_failed:
             failure_content = say(
-                en="Your iPhone stopped this export. Your approved edit is saved. "
-                "Check the device error before trying again.",
-                tr="iPhone'un bu dışa aktarımı durdurdu. Onayladığın düzenleme kayıtlı. "
-                "Yeniden denemeden önce cihazdaki hatayı kontrol et.",
+                en=(
+                    "Your iPhone stopped this export. Your approved edit is saved. Check the "
+                    "error on your iPhone before you try again."
+                ),
+                tr=(
+                    "iPhone'un bu dışa aktarımı durdurdu. Onayladığın düzenleme kayıtlı. "
+                    "Yeniden denemeden önce iPhone'undaki hatayı kontrol et."
+                ),
             )
         elif native_without_program and failure_code in cause_codes:
             # No exact retry exists for this render, but the cause is known: name it, then
@@ -9973,21 +10438,19 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
             failure_content = (
                 f"{_job_failure_copy(failure_code, creator_detail, retry=recovery == 'retry')} "
                 + say(
-                    en="To try again, ask for a new version and review its approval.",
-                    tr="Tekrar denemek için yeni bir sürüm isteyip onayını gözden geçir.",
+                    en="To try again, ask me for a new version and approve it.",
+                    tr="Tekrar denemek için benden yeni bir sürüm iste ve onayla.",
                 )
             )
         elif native_without_program:
             failure_content = say(
                 en=(
-                    "The render stopped before a complete render plan was saved. "
-                    "Your approved direction and footage are safe. "
-                    "Ask for a new version and review its approval."
+                    "The video stopped before its plan was fully saved. Your approved plan and "
+                    "clips are safe. Ask me for a new version and approve it."
                 ),
                 tr=(
-                    "Video, eksiksiz oluşturma planı kaydedilmeden durdu. "
-                    "Onayladığın yön ve görüntüler güvende. "
-                    "Yeni bir sürüm isteyip onayını gözden geçir."
+                    "Video, planı tam kaydedilmeden durdu. Onayladığın plan ve kliplerin "
+                    "güvende. Benden yeni bir sürüm iste ve onayla."
                 ),
             )
         elif recovery_message is not None:
@@ -10039,8 +10502,8 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
         else:
             failure_content = say(
                 en=(
-                    "That render didn't finish. Your approved draft is still saved, "
-                    "so you can retry without rebuilding the edit."
+                    "That video didn't finish. Your approved draft is still saved, so you can "
+                    "try again without rebuilding the edit."
                 ),
                 tr=(
                     "Bu video tamamlanamadı. Onayladığın taslak hâlâ kayıtlı, düzenlemeyi "
@@ -10319,12 +10782,12 @@ def _expire_overdue_approval(approval_id: uuid.UUID) -> str | None:
             event_type="assistant_error",
             content=say(
                 en=(
-                    "That approval expired before it was decided, so nothing was "
-                    "rendered. Tell me what you want and I'll prepare it again."
+                    "That plan timed out before you approved it, so I didn't make a video. Tell "
+                    "me what you want and I'll prepare it again."
                 ),
                 tr=(
-                    "Bu onay karara bağlanmadan süresi doldu, o yüzden hiçbir video "
-                    "oluşturulmadı. Ne istediğini söyle, yeniden hazırlayayım."
+                    "Bu planın süresi sen onaylamadan doldu, o yüzden video yapmadım. Ne "
+                    "istediğini söyle, yeniden hazırlayayım."
                 ),
             ),
             payload={

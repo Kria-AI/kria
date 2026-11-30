@@ -86,7 +86,11 @@ public struct PreviewComposition: @unchecked Sendable {
             : nil
         // Speech-cleanup cuts crossfade their audio across the join.
         let cutHandles = AudioCutHandles.plan(recipe.tracks)
-        func addAudio(asset: AVURLAsset, clip recipeClip: TimelineClip, gain: Double, originalGain: Bool = false) async throws {
+        // KRI-1562: the music-role track ducks under the spoken windows. They are timeline seconds, the same clock
+        // `applyAudioGain` evaluates a duck on, so a bed split into consecutive clips ducks the same in each.
+        let musicSpeechDuck = AudioDuckEnvelope.speech(windows: recipe.audio.speechWindows.map { ($0.start, $0.end) },
+                                                       level: recipe.audio.speechDuckGain ?? 0.3)
+        func addAudio(asset: AVURLAsset, clip recipeClip: TimelineClip, gain: Double, originalGain: Bool = false, speechDuck: AudioDuckEnvelope? = nil) async throws {
             guard let source = try await asset.loadTracks(withMediaType: .audio).first else { return }
             guard let track = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) else { throw MediaEngineError.exportUnavailable }
             let cut = cutHandles[recipeClip.id] ?? .none
@@ -105,11 +109,12 @@ public struct PreviewComposition: @unchecked Sendable {
             if originalGain, abs(clip.rate - 1) > 0.000_001 {
                 parameter.audioTimePitchAlgorithm = .spectral
             }
-            applyAudioGain(parameter, clip: clip, gain: gain, windows: recipe.audio.muteWindows, duck: originalGain ? duck : nil, cut: cut)
+            applyAudioGain(parameter, clip: clip, gain: gain, windows: recipe.audio.muteWindows, duck: originalGain ? duck : speechDuck, cut: cut)
             audioParameters.append(parameter)
         }
         let overlayOrders = Self.overlayOrders(in: recipe)
         let speakerClipIDs = Self.speakerClipIDs(in: recipe)
+        let shotKeys = ShotContinuity.runKeys(recipe.tracks)
         for recipeTrack in recipe.tracks {
             // A track per cut can exhaust hardware decoders on long phone
             // timelines. Reuse tracks once their previous segment has ended;
@@ -123,7 +128,7 @@ public struct PreviewComposition: @unchecked Sendable {
                 if recipeTrack.kind == .audio {
                     guard clip.look == nil else { throw NativePreviewFeatureError("Composition-87") }
                     guard !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else { throw MediaEngineError.missingAsset(clip.sourceAssetID) }
-                    try await addAudio(asset: asset, clip: clip, gain: 1)
+                    try await addAudio(asset: asset, clip: clip, gain: 1, speechDuck: recipeTrack.role == .music ? musicSpeechDuck : nil)
                     continue
                 }
                 let end = clip.timelineStart + clip.duration
@@ -316,9 +321,11 @@ public struct PreviewComposition: @unchecked Sendable {
                             overlayCenter: CGPoint(x: clipCanvas.width / 2 + clip.transform.positionX, y: clipCanvas.height / 2 - clip.transform.positionY),
                             visualPlacement: clip.visualPlacement, visualOrder: overlayOrders[clip.id] ?? clip.visualPlacement?.order ?? (recipeTrack.kind == .overlay ? 2000 : 0))
                         layer.panelViewport = placement.viewport
+                        layer.postcard = placement.postcard
                         layer.sourceCrop = clip.sourceCrop
                         layer.placementTilt = clip.placementTiltDegrees
                         layer.backdrop = clip.backdrop
+                        layer.dim = clip.dim
                         layer.overlayFade = OverlayFadeWindow(clip: clip, start: clip.timelineStart, end: layerEnd)
                         if placement.start != clip.timelineStart { layer.fadeStart = clip.timelineStart }
                         layers.append(layer)
@@ -350,9 +357,11 @@ public struct PreviewComposition: @unchecked Sendable {
                             overlayCenter: CGPoint(x: clipCanvas.width / 2 + clip.transform.positionX, y: clipCanvas.height / 2 - clip.transform.positionY),
                             visualPlacement: clip.visualPlacement, visualOrder: overlayOrders[clip.id] ?? clip.visualPlacement?.order ?? (recipeTrack.kind == .overlay ? 2000 : 0))
                         layer.panelViewport = placement.viewport
+                        layer.postcard = placement.postcard
                         layer.sourceCrop = clip.sourceCrop
                         layer.placementTilt = clip.placementTiltDegrees
                         if clip.stillLayout == nil { layer.backdrop = clip.backdrop }
+                        layer.dim = clip.dim
                         layer.overlayFade = OverlayFadeWindow(clip: clip, start: clip.timelineStart, end: end)
                         if placement.start != clip.timelineStart { layer.fadeStart = clip.timelineStart }
                         layers.append(layer)
@@ -366,13 +375,14 @@ public struct PreviewComposition: @unchecked Sendable {
                     if speakerClipIDs.contains(clip.id) {
                         layers[index].speakerRole = .speaker
                         layers[index].speakerFrameOverride = clip.speakerFrameOverride
+                        layers[index].shotKey = shotKeys[clip.id]
                     }
                 }
                 if let text = clip.text { textLayers.append(try RecipeTextLayer.make(text, start: clip.timelineStart, end: end, canvas: canvas)) }
             }
         }
         for section in recipe.splitScreenSections {
-            let hex = UInt32(section.backgroundColor.dropFirst(), radix: 16)!
+            let hex = UInt32(section.renderedBackgroundColor.dropFirst(), radix: 16)!
             let color = CIColor(red: Double((hex >> 16) & 255) / 255,
                 green: Double((hex >> 8) & 255) / 255, blue: Double(hex & 255) / 255)
             layers.append(RecipeVideoLayer(trackID: nil,
@@ -538,7 +548,8 @@ public struct PreviewComposition: @unchecked Sendable {
             RecipeVideoInstruction(timeRange: range, layers: active, text: textLayers, canvas: canvas,
                 cameraPulses: recipe.cameraPulses, motionScenes: motion, textStore: textStore, drawings: drawings, subjectMatte: subjectMatte,
                 speakerMatte: speakerMatte, speakerFrame: recipe.speakerBackground?.speakerFrame,
-                fullScreenWindows: recipe.speakerBackground?.fullScreenWindows ?? [], colorMoments: colorMoments)
+                fullScreenWindows: recipe.speakerBackground?.fullScreenWindows ?? [],
+                layoutWindows: recipe.speakerBackground?.layoutWindows ?? [], colorMoments: colorMoments)
         }
         let audioMix = AVMutableAudioMix()
         audioMix.inputParameters = audioParameters

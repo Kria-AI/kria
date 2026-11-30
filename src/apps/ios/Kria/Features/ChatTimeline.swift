@@ -74,6 +74,7 @@ struct ChatTimelineEntry: Identifiable {
         case media(ThreadEvent)
         case pendingUpload(UUID)
         case thoughts([KriaThoughtSummary])
+        case overlaySet(OverlaySetEntry)
         case stage
     }
     let id: String
@@ -89,9 +90,11 @@ enum ChatTimeline {
         stage: ChatTimelineStageAnchor?,
         suppressedMessageIDs: Set<String> = [],
         uploads: [ChatPendingUpload] = [],
-        thoughtSummaries: [String: [KriaThoughtSummary]] = [:]
+        thoughtSummaries: [String: [KriaThoughtSummary]] = [:],
+        showsOverlaySets: Bool = false
     ) -> [ChatTimelineEntry] {
         let removals = removalSequences(events)
+        let hiddenNeutralDrafts = neutralDraftsReplacedByReview(events)
         var entries = ChatTranscriptHistory.merge([], with: events).compactMap { event -> ChatTimelineEntry? in
             if event.eventType == "media_added" {
                 // A file the creator took out again is not part of the project any more, so its receipt goes too.
@@ -99,12 +102,17 @@ enum ChatTimeline {
                 let id = uploadRecordID(event).map { "upload-\($0.uuidString)" } ?? event.id
                 return ChatTimelineEntry(id: id, sequence: event.sequence, position: 0, content: .media(event))
             }
-            guard !suppressedMessageIDs.contains(event.id), let message = ChatTranscriptMessage.from(event: event) else { return nil }
+            guard !suppressedMessageIDs.contains(event.id), !hiddenNeutralDrafts.contains(event.id), let message = ChatTranscriptMessage.from(event: event) else { return nil }
             return ChatTimelineEntry(id: message.id, sequence: event.sequence, position: 0, content: .message(message))
         }
         for event in events where event.role == "user" && event.eventType == "user_message" && !suppressedMessageIDs.contains(event.id) {
             guard let requestID = event.clientEventID, let summaries = thoughtSummaries[requestID], !summaries.isEmpty else { continue }
             entries.append(ChatTimelineEntry(id: "thought-\(requestID)", sequence: event.sequence, position: 1, content: .thoughts(summaries)))
+        }
+        if showsOverlaySets {
+            for set in OverlaySetThread.fold(events) {
+                entries.append(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .overlaySet(set)))
+            }
         }
         if let stage {
             entries.append(ChatTimelineEntry(id: stage.id, sequence: stage.afterSequence, position: 1, content: .stage))
@@ -142,6 +150,57 @@ enum ChatTimeline {
         guard event.eventType == "media_added", let clientID = event.clientEventID,
               clientID.hasPrefix("ios-attach-") else { return nil }
         return UUID(uuidString: String(clientID.dropFirst("ios-attach-".count)))
+    }
+
+    private static func neutralDraftsReplacedByReview(_ events: [ThreadEvent]) -> Set<String> {
+        let reviews = events.filter { $0.eventType == "assistant_review" }
+        return Set(events.compactMap { draft in
+            guard draft.eventType == "draft_applied", draftHasNoDistinctState(draft),
+                  let turnID = draft.payload?["turn_id"]?.stringValue,
+                  let content = draft.content?.trimmingCharacters(in: .whitespacesAndNewlines), !content.isEmpty,
+                  let receipts = neutralReceiptIDs(draft.payload), !receipts.isEmpty else { return nil }
+            let review = reviews.first { review in
+                guard review.sequence > draft.sequence,
+                      review.payload?["turn_id"]?.stringValue == turnID,
+                      let reviewContent = review.content,
+                      let reviewReceipts = receiptIDs(review.payload) else { return false }
+                return receipts.isSubset(of: reviewReceipts) && reviewContainsDraftLines(content, in: reviewContent)
+            }
+            return review == nil ? nil : draft.id
+        })
+    }
+
+    private static func draftHasNoDistinctState(_ draft: ThreadEvent) -> Bool {
+        let payload = draft.payload ?? [:]
+        let blocked = ["choice_question", "clip_question", "song_order_question", "song_range_question", "protected_region_question", "moment_order_question", "clip_order_card", "research_preview", "voiceover_script", "creative_copy_resolution", "also_changed"]
+        guard !blocked.contains(where: { payload[$0] != nil }) else { return false }
+        return !(payload["requirement_receipts"]?.arrayValue ?? []).contains { row in
+            guard let receipt = RequirementReceiptItem(json: row) else { return true }
+            return !receipt.inferredLabels.isEmpty
+        }
+    }
+
+    private static func neutralReceiptIDs(_ payload: [String: JSONValue]?) -> Set<String>? {
+        let receipts = RequirementReceiptItem.parse(payload: payload)
+        guard !receipts.isEmpty, receipts.allSatisfy(\.hasNeutralUncheckedReason) else { return nil }
+        return Set(receipts.map(\.requirementID))
+    }
+
+    private static func receiptIDs(_ payload: [String: JSONValue]?) -> Set<String>? {
+        let ids = (payload?["requirement_receipts"]?.arrayValue ?? []).compactMap { row -> String? in
+            guard case .object(let object) = row else { return nil }
+            return object["requirement_id"]?.stringValue
+        }
+        return ids.isEmpty ? nil : Set(ids)
+    }
+
+    private static func reviewContainsDraftLines(_ draft: String, in review: String) -> Bool {
+        let reviewLines = Set(review.split(whereSeparator: { $0.isNewline }).map { normalized(String($0)) })
+        return draft.split(whereSeparator: { $0.isNewline }).map { normalized(String($0)) }.allSatisfy(reviewLines.contains)
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 }
 

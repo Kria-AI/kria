@@ -29,19 +29,26 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from app.agents._schemas.sfx_intent import LicensedSfxIntent
+from app.pipeline.text_designs import TextDesignId
 from app.schemas.clip_intents import MAX_CLIP_INTENTS, ResolvedClipIntent
 from app.schemas.edit_frame_schedule import EditFrameSchedule
 from app.schemas.editorial_plan import EditorialPlan
 from app.schemas.text_composition import TextCompositionProgram
 from app.schemas.text_style_intent import LabelPosition, TitleAnimation
 from app.schemas.user_song import SongCaptionTrack, UserSongPlan
-from app.services.editor_limits import FRAME_S, MOTION_FPS, PLAYBACK_RATE_MAX, PLAYBACK_RATE_MIN
+from app.services.editor_limits import (
+    EDITOR_MAX_TIMELINE_S,
+    FRAME_S,
+    MOTION_FPS,
+    PLAYBACK_RATE_MAX,
+    PLAYBACK_RATE_MIN,
+)
 
 # Keep existing integer JSON stable for approval hashes while accepting fractions.
 MIN_PROPOSAL_DURATION_S = 3
 # 240 s is the ceiling for spoken edits (voiceover, talk-to-camera). Footage-owned
 # edits keep the 120 s planner cap in ``app.pipeline.best_parts.edit_cap_s``.
-MAX_PROPOSAL_DURATION_S = 240
+MAX_PROPOSAL_DURATION_S = EDITOR_MAX_TIMELINE_S
 ProposalDuration = Annotated[
     int | float,
     Field(ge=MIN_PROPOSAL_DURATION_S, le=MAX_PROPOSAL_DURATION_S),
@@ -1213,7 +1220,9 @@ def resolve_video_reuse_policy(
     if _TR_REUSE_POS.search(loose) or _TR_REUSE_LOOP_IT.search(loose):
         return "allow_repeat"
     if re.search(
-        r"\b(?:repeat|reuse|loop|replay|duplicate)\s+(?:the\s+|my\s+|these\s+|those\s+|this\s+)?"
+        # Tahini run: "reuse a clip if needed" (a / an / any / one / some clip) grants it too.
+        r"\b(?:repeat|reuse|loop|replay|duplicate)\s+"
+        r"(?:the\s+|my\s+|these\s+|those\s+|this\s+|an?\s+|any\s+|one\s+|some\s+)?"
         r"(?:(?:first|second|third|last|opening|ending|\d+)\s+)?"
         r"(?:videos?|clips?|footage|sources?|shots?|it|them)\b|"
         r"\b(?:videos?|clips?|footage|shots?)\b.{0,24}\b(?:twice|loop|repeat|again and again)\b|"
@@ -1962,6 +1971,9 @@ class EditProposalSnapshot(BaseModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    # KRI-1585: the informative text design the creator picked (`pipeline.text_designs`).
+    # Absent until she picks one, so legacy snapshots and their hashes are unchanged.
+    text_design: TextDesignId | None = Field(default=None, exclude_if=lambda value: value is None)
     direction: ProposalDirection = "guided_story"
     goal: str = Field(default="", max_length=500)
     editorial_plan: EditorialPlan | None = Field(

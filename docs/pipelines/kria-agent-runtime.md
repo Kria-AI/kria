@@ -308,6 +308,22 @@ router, request rendering), `app/kria/brief_checks.py` (receipts, reply).
   keeps the full prose for the web chat and apps without the keys; the two must not drift,
   so `reply_from_editor_receipts` is the only writer of that prose. The stored `reason` of an
   ask that names no dimension is the bare change list ("I changed:" is added to the prose only).
+- **Ask ledger (KRI-1563, `KRIA_ASK_LEDGER_ENABLED`, default true).** An editor turn's receipts
+  and reply come from `app/kria/ask_ledger.py`: every requirement of the turn ends `done`
+  (with the change that proves it), `declined` (with a reason) or `needs_choice` (the turn's
+  question), and every change in the diff is named on the line of the ask that caused it or in
+  "Also changed" (no "first two" cut; the part of a change beyond what an ask named is listed
+  too). `AskLedger.gaps` checks both against the reply actually written and logs
+  `kria_ask_ledger_gap` (lane names and ids only). Proof is per field: a caption ask that names
+  a field ("in the middle", a font, a colour) is proved by that field only, and a place is
+  checked against where the captions end up (0.82 is not "middle"). A title the turn added
+  proves "add a title" whatever wrote its words (whether model words may be applied without
+  approval is KRI-1560's rule); a removed title proves "no title" (KRI-1355); "only my voice"
+  is the music off (KRI-1472). The diff reads the background behind a Talking speaker (pictures,
+  fill, corner, full-screen windows), colour moments and a Talking song. A copilot turn with no
+  ops answers each part (`no_op_ledger`; receipts ride the `assistant_response` event), and on a
+  failed-render correction a part the copilot could not do no longer throws away the in-place
+  ops for the others. Replay: `make kria-replay FIXTURE=kri1563_ask_ledger`.
 - **Length answers (KRI-737/738).** A longer clip keeps its old window and starts earlier
   in its source when the footage after its start runs out (`editor_ops_v2/timeline.py:
   _fit_window`; an explicit `in_s` is never moved). The copilot's "how short/long?" question
@@ -914,6 +930,66 @@ exactly that wording on exactly those clips.
   runtime turn over scratch Postgres + real phone worker, recorded model I/O) writes
   `.dev/kri-881/report.json`.
 
+### Keeping some of the facts (CA-5, KRI-1644)
+
+The creator ticks the sourced facts to keep before approving. `app.kria.research_selection`
+saves the narrowed draft and asks for a new approval inside the request: no planner, search or
+model call.
+
+- **Preview.** With `KRIA_RESEARCH_SELECTION_ENABLED` on and a drafting build at
+  `research_selection_min_client_protocol` (60), `research_preview` carries `selection_id` and a
+  `fact_id` per explanation. A heading and its detail are one fact. The `fact_id` is a hash of
+  the fact's own rows, so a kept fact keeps its id in the narrowed draft. The `selection_id`
+  names the card: `research_preview.selection_id` hashes the pinned `basis_digest` with the shown
+  fact ids. Each narrowed draft shows fewer facts, so its card carries a new `selection_id`, and
+  the client sends the id of the latest card it shows. Text-layer research (word sequences,
+  translations) carries no ids. A layer answers an ask of its own, and a translation names its
+  source by index.
+- **Request.** `POST /creation-threads/{id}/turns` with `research_selection: {selection_id,
+  kept_fact_ids}`. `message` is a placeholder that is never planned or stored. A build below the
+  minimum gets 426 `client_update_required`. With the flag off the key is ignored and the
+  message runs as a normal turn.
+- **Stale.** 409 `research_selection_stale` when `selection_id` is not the card of the pending
+  approval's head draft (and the post is not that draft's own selection again, see Idempotent).
+  A late post from an older card is stale even where its ids overlap the newer card, so it never
+  narrows a draft the creator did not see. `expected_thread_revision` is not consulted, because
+  the card id is the freshness check. It is also stale when `research_preview.selection_basis_sync`
+  no longer reproduces the pinned basis. That function is `for_draft` over what the draft and its
+  researching turn persist, plus the item's ready Visuals now. The draft commit offers ids only
+  when the same function reproduces the pinned basis, so an offered card never reads as stale on
+  an unchanged draft. A Visual or slot window that moved since research is stale. So is an
+  approval already decided or expired, a draft row changed after it was read, a media stash or
+  staged tap on it, and a follow-up already queued (that last one is 409
+  `queued_successor_exists`).
+- **Write.** One transaction, locks in `decide_approval`'s order (Plan, PlanItem, Job key
+  share, Session, Turn, Draft, Approval, Execution, Thread). It cancels the old approval (an
+  `approval_cancelled` event names it), marks its execution `stale` and its turn `superseded`,
+  then saves revision N+1. That revision is the same document with the binding rebuilt around
+  the kept research, under a recomputed digest. A saved readiness is re-assessed on the kept
+  research, and the brief, media and capability digests must not move. The selection's own turn
+  awaits the new approval, so the fingerprint changes. Its user event is `inert` with no
+  content. The `draft_applied` reply lists the kept facts and carries `research_selection:
+  {selection_id, kept_fact_ids, waived}`.
+- **Idempotent.** Selections only narrow. On the current card an id it does not show is dropped,
+  and when nothing narrows (every shown id kept) nothing is written. The same `client_event_id`
+  and body replays its turn, checked again under the thread lock, so a duplicate still in flight
+  replays too, as does one sent after the new approval was decided. With a new
+  `client_event_id`, the selection that saved the head draft (its parent's card id, and the ids
+  that produced exactly the head's facts) replays the same way. That covers an empty list again
+  on a waived draft, which shows no card of its own. Each replay writes nothing and returns
+  `replayed: true` with the turn that already holds the result. Only a literal empty list waives, and ids that match no
+  shown fact are stale. Undo on the selection's reply restores the full research and closes its card, like any
+  draft's Undo.
+- **Waived.** Keeping none pins `PreparedResearch(status="ready", texts=[], waived=true)`. A
+  pin must stay: without one, the render's composer researches again.
+  `pinned_research_operations` replays nothing for it. `brief_checks._check_research` records
+  a checked `met` receipt whose reason names the creator's choice, so readiness still approves.
+  `waived` is omitted when false, so every existing binding keeps its digest.
+- **Capability.** `research_selections` on `GET /creation-threads/capabilities`.
+- **Proof.** `tests/kria/test_research_selection.py` covers the real draft turn, selection,
+  approval (readiness on and off) and phone worker pin on scratch Postgres. Its failure-mode
+  list is the module docstring.
+
 ## Render consent
 
 Every initial render and rerender requires a separate, expiring approval pinned
@@ -1204,3 +1280,483 @@ Not closed server-side (known residuals):
   reports what it cannot place as unresolved.
 - A phone export record stuck in `awaiting_device` or `syncing` keeps answering 409
   `render_in_progress` until the stale-record reaper (24 h) settles it.
+
+## Unstated clip order never blocks (`KRIA_UNSTATED_ORDER_DEFAULT_ENABLED`)
+
+Prod threads 666b996f and de471354 (Toroko, 19 clips): "the map video first, the train entry parts
+second, the videos of friends inside the train next, then the scenery" is an order over groups of
+clips and says nothing about the order INSIDE a group. The draft was held (`approval_requirements_not_ready`,
+conflict `simplification_requires_choice`) on "you didn't say what order the clips in ... should play in",
+with a "simpler version" card that dropped the whole ordering. The rule: what the creator says is kept
+exactly; what they did not say (the order inside a described group, clips nobody mentioned) is the order
+they ADDED the clips, said on the card, and never a hold. Default `false` (byte-identical when off).
+Apply: fly secret + restart api and worker (the planner, the render contract and the worker's group
+outcome all read it).
+
+One flag, read in four places that must agree (KRI-503: planner, contract pin and receipt seat the same order):
+
+- `order_mode.confirm_unordered_groups` stamps `ordered_members=False` ("no internal sequence requested")
+  on every resolved multi-clip order group left unset (positions none, `first`, `last`), exactly as the
+  random / filming branches do. Groups the creator ordered, basis intents (`order_by`) and one-clip groups
+  are untouched.
+- `clip_order_sequence.unconfirmed_order_groups` is empty while the flag is on. It is the one read that the
+  brief receipt, readiness, the saved-draft approval re-check (`runtime`), the reopened-receipt rewrite and
+  the worker's `member_order_unknown` outcome share, so a draft stored with the marker unset reads as
+  defaulted without being rewritten (`ordered_members` is in the strategy digest; never re-stamp a store).
+- `creator_render_contract._unstated_order_defaults_to_attachment` pins the full order
+  (`order_basis = "attachment_order"`, `order_ids` = the clips in the order they were added, with the
+  described groups seated on it by the KRI-503 block) wherever a described sequence names no basis, so
+  "start with the map video" with the rest unmentioned is pinned too (it is held today on "I can't confirm
+  this draft does it yet"). Only for the unified phone montage shape: a montage-family format, phone proxy
+  clip rows, no voiceover or song, no Visuals in the edit (a Visual is spread, not seated by upload order),
+  not the `native` render program, no random / "any order" / "group first" and no confirmed hand reorder.
+  The pin turns the spoken-welcome reorder off at draft time (`speech_decides_order`) and in the worker
+  (`speech_order_approved`), so a welcome clip stays where the order puts it.
+- `approval_readiness._planned_order_basis` credits that pin (and `brief_checks._check_order` returns `met`
+  with "where you didn't say, the clips play in the order you added them") only on the phone unified montage
+  route. A creator who asked for the upload order has the answer path, which this does not change.
+  `with_defaulted_order_receipts` copies that reason onto the draft turn's own receipt for the ask (a strategy
+  draft records no ordering basis, so it read "I can't confirm the order this draft uses"), only for a ready
+  report.
+
+Not covered by the pin: an edit that shows Visuals photos, a non-phone writer or the native program (the
+groups are no longer asked about there). KRI-1592: on those writers an order ask nothing commits to is
+declined instead of held on "I can't confirm this draft does it yet": `approval_readiness._order_not_promised`
+rates it `declined` ("I can't promise the clip order on this kind of video yet, so it may not match what you
+asked", EN/TR/DE, a format limit in `brief_checks._FORMAT_LIMIT_EN`, so never a "simpler version?" card) and
+`with_declined_order_receipts` puts the same line on the draft turn's own receipt. Only with the flag on, only
+for a strategy draft (an editor draft's ops are its whole change), never for an order replacement, and only
+when no writer vouches for an order and the contract pins none: a pinned order is one the phone verifier
+refuses a render for, so it keeps its hold (approval would only move the refusal after the render). After
+approval the unified montage worker renders a plan whose own order receipt misses and only says so in a note
+(KRI-129), so with the flag on `phone_montage_preflight.readiness_plan_blockers` also returns order asks: a
+Visuals montage whose plan misses the order is held before approval instead of rendering in the wrong order.
+The flag is on in production (KRI-1587). Guard: `tests/kria/test_kri1592_order_on_other_writers.py` (a
+Visuals montage, a voiceover montage on the native program and a Talking "start with X", each held before and
+offered after; `test_flag_on_replay_per_writer` runs production's flags, including #2483's clip-order ledger,
+across the three writers: an order nothing pins proceeds, an explicit filming or added order and a pinned order
+keep the verdict they have without this change; the checked cases stay held). The disclosure rides the requirement receipt, not the reply prose (the reply keeps the model's summary
+when every judged ask is met, like the "group first" clause). After render the receipt says `met` with no
+reason. A later change plans story order with the model, keeps a ledger and offers drag cards; this one is
+the deterministic default only. Guard: `tests/kria/test_unstated_order_default.py` (the failure-mode list
+is its docstring; it runs the real planner hook, readiness and `preflight_montage_plan`).
+
+Open decision (owner): with the flag on, an unset marker is "no internal sequence requested", and the marker is
+the only thing that tells a creator's listed order ("in this order: the door, the butcher, ...", KRI-941) from
+a group (wording is never parsed, KRI-667). A legacy row stored with the marker unset plays in upload order and
+its post-render receipt reads `met`. New turns are protected only as far as the model writes
+`ordered_members: true` for a listed order. Flag-off pins: `test_a_saved_list_without_ordering_certainty_cannot_claim_checked_order`,
+`test_reconfirming_a_saved_list_recovers_the_order_receipt`.
+
+## The clip order is one live, AI-aware state (`KRIA_CLIP_ORDER_LEDGER_ENABLED`)
+
+Owner rules (final): the creator's clip order is ONE state the AI always sees up to date and can read
+and change when asked; anything the creator specified is kept exactly; what they did not specify is the
+order the clips were added; a drag or a message is the NEWEST statement, never an immutable lock; the AI
+never reorders on its own; no creator-visible string shows a media id, UUID or file name. Default `false`
+(prompts, ops, strategy dumps and receipts byte-identical when off). Apply: fly secret + restart api and
+worker. This is the server core; the card payload and the `clip_order_ops` turn field are the next
+section; the iPhone cards build on them.
+
+**The ledger** (`app/services/clip_order_ledger.py`, pure). One `LedgerEntry {actor, before_ids,
+after_ids, turn_id, rows}` per change, whatever produced it: `server_default`, `creator_text`,
+`creator_drag` (reserved for the card), `creator_editor` (a manual timeline edit) or `ai_story`. Entries
+ride the turn's assistant event payload (`clip_order_entries`, written by `_clip_order_payload` in
+`tasks/kria_runtime.py` on the draft and reply events) and are folded like `song_order`
+(`fold_clip_order`); a creator event can never write one, and a malformed row is skipped, never raised.
+There is NO lock flag: a later entry replaces an earlier one. Per-card `source` is the actor of the last
+entry that moved the card (`moved_ids`: the cards outside the longest run that kept its sequence).
+`current_clip_order()` is the one reader: after a render the first-appearance media order of the editor
+timeline (which already holds every drag, manual edit and chat edit), before one the ledger replayed over
+the order the clips were added. Every change is one full sequence of media ids applied by one function,
+`apply_order`: with no `known` set a PARTIAL order, so the named clips lead in their sequence and the rest
+keep theirs ("put the map first", or a full order that forgot a clip); with a `known` set a bundle written
+against an earlier timeline, so the named clips take the sequence in the slots the known clips hold and a
+clip added since keeps its slot (never a 409/422 dead end for a chat reorder). `previous` is one undo step:
+an entry that restores the order before the last change pops it.
+
+**Where it is read and written** (`kria/planner.py`): `plan_live_turn` builds the `TurnClipOrder`
+(`_turn_clip_order`; a hand edit it finds, `creator_editor` when the app sent unsaved lanes or the variant
+has a saved `user_timeline`, else `ai_story`), sets it in a ContextVar, stamps the approval-bound media
+snapshot with `clip_order_ids` and writes this turn's entries (`_with_clip_order_entries`, plus the editor
+draft's media-order change in `kria_runtime._with_editor_order_entry`). The snapshot key is the ONE
+carrier every reader seats on: the render contract's `_edit_rows`, the phone preflight and dispatch
+(`content_plan_build._ledger_ordered_paths`), so the worker, readiness and the contract agree (KRI-503);
+`media_identity` never reads it, so it never invalidates an approval.
+
+**Order rows apply once.** Order intents carry no requirement link, so "this turn's rows" is read from
+the brief: a live `order` requirement with no `source_turn_id` at planning time is this turn's own
+statement, and then every row seats again on the CURRENT order (newest statement wins). Otherwise
+`brief_order_fields` calls `mark_seated_rows`: a row an earlier turn seated (its fingerprint is in a
+ledger entry's `rows`) that the order has since moved away from gets `already_seated`. A marked row seats
+nothing (`sequence_rows` skips it; `sequence_rows(seated=True)` still reads it for "was it placed"), the
+planner records it as a met outcome with `code: replaced`, and the receipt reads `met` ("the order you set
+is the one that plays"). A row the order still satisfies is left alone, so an unrelated edit behaves as
+before. After a creator changed the order the disclosure for what they did not say reads "in the order you
+have them now" (`PlanFacts.order_confirmed`, from the snapshot key).
+
+**AI awareness.** The Main Creator's `media_context` and the model-facing `capability_manifest.media` are
+sorted by the current order (the hashed manifest the approval fence reads is NOT reordered) and
+`item_context` gains one line (`order_line`: position, name, who set the spot), only once the ledger has
+an entry. `prompts/main_creator.txt` already defines clip numbers as play order, so no template changed.
+The copilot snapshot gains `previous_order` (the exact `order` that restores the order before the last
+change) and `order_listing` (the current order by name) through `clip_context`. Whether a live copilot uses
+them is unmeasured.
+
+**Chat reorder.** `route_requirements` serves an `order` requirement on a rendered edit as an editor op
+unless its key names a basis the editor has no data for (`attachment`, `route`, `narrative`); no wording
+decides. `reorder_clips_by custom` completes an order that omits clips (`apply_order`) and a stale bundle
+rebases by media id (`_rebased_permutation`). `planner._without_unasked_reorders` strips a reorder op
+from a turn whose brief was read and states no `order`/`select`, keeping every sibling op, and says "I
+left your clip order as it was." The draft's change list says the reorder by name (`kria_runtime._with_order_receipt`, from the entry's
+before/after ids: "Moved “swing video” before “map”."). `_scrubbed_reply` replaces any media id, UUID or file name in a reply
+with the clip's name (`clip_label`: the creator's group words, the upload note, a short record subject,
+else "Clip N" by play position). The v1 creator route's re-plan base
+(`_previous_creator_clip_order`) comes from the ledger instead of the "keep the order" phrase check.
+
+**Guards and limits worth knowing.** The snapshot carrier is stamped only when a CREATOR actor changed
+the order (or the story sequencer chose one: its own section below); an `ai_story` order the plan
+was only seen to have laid out is the plan's, never pinned. The contract pins the
+creator's order (`order_basis` stays `attachment_order`) for the unified phone montage shape only, and not
+under an `editorial_plan` (its beat order is the story's own: the old behaviour, no raise). A strip never
+touches a tapped suggestion card or a degraded turn (`brief_coverage.degraded_from`). The router keeps its
+own routing for `capture_time`, `random`, `any_order`, `attachment` and route keys; the ledger adds
+`custom`/`move`/`swap`/`undo`/`reverse`. A manual edit is read from the client state's timeline lane or a
+saved `user_timeline`, never from an unsaved text lane. Duplicate names are told apart by position.
+
+**Before a render, a move nothing can serve is declined.** `planner._declined_pre_render_move`: when the
+turn's only new requirements are order requirements keyed `custom`/`move`/`swap`/`undo`/`reverse` and no
+rendered timeline exists, the turn answers with one plain line (EN/TR/DE) and records no requirement, so a
+later render is not blocked by an unservable ask. Key-less "first/last/then" asks stay clip-intent rows and
+keep their draft; a message that asks for anything else keeps its draft. A turn with a render whose editor
+target could not load also reads as "not rendered".
+
+**Taking an order back (KRI-1594).** Every reader folds the same events (`ledger_events_clause`:
+the assistant events plus the system `turn_cancelled` events), and `fold_clip_order` drops what was
+taken back. A draft undo (`draft_undone`, `restored_from_draft_id`) puts the ledger back to what it was
+the moment the restored draft was last the newest one, so the undone draft's entries leave with it and
+undoing the undo brings them back; a restored draft with no event of its own (the baseline under a first
+editor update) goes back to just before the undone draft. A removed or stopped message
+(`runtime.cancel_turn`) writes a `retract` row naming its turn: that turn's entries never count, even
+when its worker finishes after the cancel. A turn that restarts the request before a render (the
+extraction's typed `starts_fresh`, or the message after a "Change my request" tap, noted through
+`clip_order_ledger.note_restarted`) plans on the order the clips were added (`planning_state`) and
+writes a reset row ahead of its own entries. After a render the timeline is the order and no reset is
+written. Retraction rows use the actor `retract`, which `LedgerEntry.from_payload` rejects, so a reader
+that only replays entries skips them. The `creator_agent` route folds each chat on its own.
+
+**One reader per rule (KRI-1594).** Which order rows place clips now is `clip_order_sequence.seats_now`
+(the planner, the contract, the phone preflight, dispatch's `order_paths_by_resolved_intents` and the
+narrated worker's first/last/group pins all ask it; an `already_seated` row places nothing and its
+narrated receipt row claims no seat). The order-basis question gate's "placed" check
+(`choice_questions._placed_sequence`) reads `sequence_rows(seated=True)`, the rows the contract's own
+check reads, so a basis `order_by` row no longer counts as a placed sequence there. Clip names read the
+creator's group words through `clip_order_card.known_group_words` (the newest card's words, then the
+newest strategy's) in the card, the Main Creator's order line, the order listing and the reorder
+receipt; a note or group name that is exactly any clip's media id, file name or file stem is never a
+name (`labels_for`).
+
+**Not covered here.** Relative moves, swaps and undo BEFORE a render (the copilot needs a rendered
+variant; `_load_editor_target` returns nothing without one) are declined in one plain line when they are
+the turn's only ask (above). The first draft turn's `creator_text` entry seats only rows the planner resolved; an order that
+is the model's own story order (`ai_story`) is recorded only as the difference the next turn finds. The
+native render program (a recorded voiceover) still plays the model's `selected_media_ids` order (KRI-1594
+left it open: see the issue). Guards: `tests/kria/test_clip_order_ledger.py` and
+`tests/kria/test_clip_order_history_gaps.py` (the failure-mode lists are their docstrings).
+
+## The clip-order card (`KRIA_CLIP_ORDER_LEDGER_ENABLED` + client protocol 54, KRI-1590)
+
+A projection of the ledger, not state: `app/services/clip_order_card.py` (pure) builds the card, the
+draft / reply completions attach it (`tasks/kria_runtime._clip_order_card_block`), and
+`runtime._submit_clip_order_turn` takes the drag. Same flag as the ledger (no new flag), plus
+`CLIP_ORDER_CARD_MIN_CLIENT_PROTOCOL` (default 54, `CLIP_ORDER_CARD_PROTOCOL`; `999` = kill switch: text
+only for every build). Capability `clip_order_cards` on `GET /creation-threads/capabilities` (ledger flag on
+and the switch not at 999; the build still has to declare protocol >= 54).
+
+**Rollout.** The ledger flag is on in prod and no shipped build declares protocol 54, so on deploy every
+current build is a `text` build: an unstated-order draft gets the plain listing appended to its message, and
+`CLIP_ORDER_CARD_MIN_CLIENT_PROTOCOL=999` does not turn that off (only the ledger flag does).
+
+**Who gets what** (`clip_order_card.card_gate(protocol)`; the protocol is the sending build, stamped on the
+user event, so the worker needs no request): `card` (>= 54) gets the `clip_order_card` key; `text` (a
+declared older build, or any build under the kill switch) gets NO key and NO 426: the draft / reply
+`content` ends with the order as plain text ("Your clips play in this order:" and one `N. name` line per
+clip, EN/TR/DE) when the strip would have been shown; `none` (flag off, or no declared build such as the web)
+gets exactly today's event. Chat reorder works for every gate.
+
+**Wire: the card** (`payload.clip_order_card`, on every `draft_applied` event of a draft that requests a
+render when the strip is `shown`, on a reply event that changed the order, on the drag's own
+`clip_order_card` event, and on the `assistant_error` of a closed approval; an editor draft that requests no
+render carries none; the newest card in the thread is what the creator last saw):
+
+```json
+{"version": 1, "proposal_id": "9f2c41d0a7b3e655", "shown": true, "confirmed": false, "editable": true,
+ "total": 3, "rebased": true,
+ "cards": [{"media_id": "<opaque>", "position": 1, "label": "the map video", "kind": "video",
+            "group": "the map video", "source": "creator_text", "moved": false}]}
+```
+
+- `cards`: every clip the edit plays, in play order (a draft that selects a subset lists only those:
+  `selected_media_ids`), no urls (about 150 bytes each). `media_id` is the clip's id in the
+  thread's own media (the phone maps it to its local asset and thumbnail; it is never shown). `label` is
+  already safe to show: the creator's group words, else the note they typed on the upload, else a short
+  description, else `Clip N` (N = play position); two clips that read the same get ` (position)` appended;
+  never an id, UUID or file name. `group` is the creator's words for the group or null.
+- `source`: `server_default` (upload order, "Yükleme sırası"), `creator_text` (stated in chat) or
+  `creator_drag` / `creator_editor` (moved by hand), all three "Senin sıran"; `ai_story` is the AI's own
+  story order: after a render the order the plan laid out, before one the story sequencer's
+  (`KRIA_STORY_SEQUENCER_ENABLED`; the card then also has `story: true`). `spoken_roles` is not
+  produced (no such ledger actor).
+- `moved`: moved since the previous card in the thread (the minimal set: moving one clip past three marks
+  that clip). The first card has none.
+- `shown`: the strip is in the chat. True only with 2+ clips and at least one position whose source is not a
+  creator actor; a draft also needs its order to be the upload order (`card_applies`: a guided edit format,
+  original or licensed audio, not the native program, no random / group-first / filming-time order, no
+  `order_by`). A clip the creator stated alone ("end with the beach clip", a listed order) counts as theirs;
+  a clip inside a described group does not (the Toroko incident shows the strip). After a drag or a confirm
+  the strip stays (sticky), so the chat does not lose it. Draft and reply events carry the card only when
+  `shown`; the drag's own event always carries it (`shown` may be false).
+- `confirmed`: the creator tapped "use this order" for exactly this order; a changed order clears it.
+- `editable`: false once a video exists, is being made, or its render was approved (the timeline is the
+  order): show the strip, hide the buttons.
+- `proposal_id`: a digest of (brief version, clips shown, order). Send back the id of the card the creator
+  was looking at. `rebased: true` only on a drag's card, when the server did not apply the list as sent.
+
+**Wire: the drag** (`POST .../turns`, optional field on `SubmitTurnBody`; only builds >= 54 send it):
+
+```json
+{"message": "Order updated", "client_event_id": "...", "expected_thread_revision": 7,
+ "clip_order_ops": {"proposal_id": "9f2c41d0a7b3e655", "ordered_media_ids": ["m3","m1","m2"], "confirm": true}}
+```
+
+Send the WHOLE order the creator sees, once, on "use this order" (`confirm: true`) or on each drop
+(`confirm: false`). `message` is a placeholder the server never plans, shows or stores: the user event is stored with
+`content: null` and the drag in its payload (`clip_order_ops`), so no transcript reader takes it for the
+creator's words; hide it in the chat. The response is `TurnAccepted` with `status: "completed"` (no worker); the
+result is the new `clip_order_card` event (`event_type: "clip_order_card"`, role assistant, `content`
+null): no chat message. It is never a 409/422 for state: a stale `proposal_id` or `expected_thread_revision`,
+a missing, extra, repeated or unknown id, or an empty list is rebased by media id (`clip_order_card.rebase_drag`
+= `apply_order` with the named clips as the known set: they take the sequence in the slots they hold, a clip
+added since keeps its place, a removed or unknown one is dropped, nothing named changes nothing). Only the
+same `client_event_id` with a different body is `409 idempotency_key_reused`, like every turn. A build or
+server that cannot take it (flag off, kill switch, older build) gets a `status_update` line and changes
+nothing.
+
+**What a drag does.** Before a video exists: one `creator_drag` ledger entry on the event (the next plan, the
+render contract, readiness and the worker all read it); a second drag right after the first (nothing else
+in the thread between) is `coalesce: true`, so the gesture is one undo step and the last full order wins.
+After a video exists, while it is being made, or once its render was approved (a set `current_job_id`, an
+approved approval, or a loadable editor timeline): nothing is recorded and the card answers with the order
+that plays (`editable: false`, `rebased: true`): a recorded drag would be overruled by the timeline on the
+next turn. A drag that lands while a turn is planning makes that turn's commit requeue (the thread-revision
+fence), so it plans again on the dragged order. It never
+queues behind a running turn or a pending approval, and `expected_thread_revision` is not checked.
+
+**An approval prepared before a drag** binds the order its draft was planned on, so the drag is carried
+INTO the draft when the creator approves (`runtime._rebind_dragged_order`, inside `decide_approval`'s own
+transaction, after the locks it already holds in canonical order: PlanItem, Session, Turn, Draft, Approval,
+Execution, Thread; a drag takes the item, job and session `FOR KEY SHARE` before the thread lock, as a Steer
+does, so the two never deadlock). "Drag, use this order, make the video" renders the dragged order; there is
+no 409 and no cancelled plan on that path. The rewrite: the approval-bound media snapshot stamps the ledger
+order, an `order` row the drag moved away from is marked `already_seated` (`clip_order_card.rebound`, the
+rule a fresh plan applies), the binding digest and draft hash are recomputed, and the saved readiness is
+replaced by a fresh assessment of the same evidence. It triggers only for a creator drag after the draft
+event (`entries_after_draft`); an AI or server entry never rewrites an approval. Why in place and not a new
+draft revision: the approval pins the draft id and revision and the client echoes them, so a new revision
+would need a second approval, a superseding event and a second set of locks; the order is in no pinned
+fingerprint (`media_identity` and the approval fingerprint never read it), so rewriting the unrendered
+head draft changes nothing the creator signed. Only the strategy digest of the readiness may move: the
+rewrite is refused unless the fresh report is ready and the brief, media, evidence and capability digests
+equal the saved ones. The refusal (the old fallback) is the only 409 `clip_order_changed`: the approval is
+closed with the refreshed card in an `assistant_error` payload, nothing rendered. It is reached only when a
+draft has no brief binding (no channel for the order), is not a strategy draft, or an entry other than a
+creator drag followed it, or the evidence moved. A message sent while the approval is pending still waits
+behind it (queued) and is planned after the approval, on the order that rendered. A drag after the render
+was approved is not recorded (above). Applies to threads whose first drag set `state.clip_order_dragged`;
+others pay no query at approval.
+
+**Reading the thread.** The card event has its own type, so it closes no open question; its user event is
+`inert` with no content. `request_digest`
+excludes `clip_order_ops` when absent (every existing digest holds), duplicate-send and the simpler-version
+answer keys list it. Guards: `tests/kria/test_clip_order_card.py` (the failure-mode list is its docstring),
+`tests/kria/test_clip_order_card_turns_postgres.py` (real submit, worker and approval; needs a scratch DB,
+`bash scripts/dev/test-db.sh`).
+
+## The AI picks the order nobody stated (`KRIA_STORY_SEQUENCER_ENABLED`, KRI-1593)
+
+Owner rule (KRI-1586): "the AI decides what fits the story; if it can't, upload order". Where the
+creator said nothing about a clip's place, a small separate model ranks those clips into the order
+that tells the story; the entry's actor is `ai_story`, the card and the receipts say the order is
+the AI's, and a clip the creator placed never moves. Default `false`; needs the ledger flag. Apply:
+fly secret + restart api and worker. Off = no model call and no new story entry; a story order an
+earlier turn wrote is still the thread's order (the creator saw it on the card) and is still taken
+back when a draft can no longer carry it, so the flag is a stop for new orders, not an undo.
+
+**Two halves.** `app/agents/story_sequencer.py` (`nova.kria.story_sequencer`, prompt
+`prompts/story_sequencer.txt`, Gemini Flash, one bounded call) only RANKS: it returns the open
+clips in play order, or `decided: false`. It is a separate agent on purpose, so the Main Creator's
+prompt and fingerprint do not change. `app/services/story_order.py` (pure) decides everything
+else:
+
+- **May this draft carry a story order** (`carries_story`, asked on EVERY pre-render strategy
+  draft, not only the one that calls the model): the draft's order is the upload order the creator
+  can re-arrange (`card_applies`), it has no `editorial_plan` (its beats are already the model's
+  order), the creator stated nothing a re-order would overrule (`states_order`: an answer to the
+  order-basis question such as "use the order I added the clips", a live order ask that names a
+  basis, or text given by position: `shot_labels`, the creator's own sentences laid over the clips
+  in turn, a route's start / end labels), and `one_order` holds: the render contract pins exactly
+  that order AND the phone montage planner the worker runs (`preflight_montage_plan`, this
+  creator's route) plays exactly that order. The phone verifier refuses any other order than the
+  pinned ids, so a story order exists only where the card, the pin and the render are one order
+  (KRI-503). That is the unified phone montage with no Visuals, voiceover, song or native program.
+- **What is open** (`open_spans`). A clip is fixed when a creator actor moved it in the ledger (a
+  message, a drag, a hand edit), an order row of the draft names it alone ("the map video first", a
+  listed order: `clip_order_card.stated_ids`), or it is on the newest card and the creator tapped
+  "use this order" (`TurnClipOrder.confirmed_ids`). The rest are grouped into spans: two clips
+  share a span only when the creator's rows treat them alike (the same described group, or no
+  group at all), by the rows that seat now and by the rows an earlier turn seated. A span needs
+  two clips. A row the server could not resolve means nothing is open (guessing which clip the
+  creator meant is how a placed clip would move).
+- **How a ranking is applied** (`apply_ranking`): span by span, into the slots that span holds.
+  A fixed clip keeps its exact position and a clip never leaves its group, by construction. Clips
+  an earlier run already looked at (`StoryPlan.placed`) keep their order among themselves: a later
+  run only seats the clips nobody looked at between them, so an order the creator has seen (or
+  confirmed) is never reshuffled when a clip is added.
+- **What a draft does** (`review_story`): asks (a `StoryPlan`) when the draft can carry a story
+  order, at most 40 clips are open and at least one was never looked at (`story_decided_ids`);
+  takes the order back (`withdraw_story`) when the thread has a story order and the draft can no
+  longer carry it; otherwise nothing.
+- **Whether the answer is used** (`settle_story`). The result must keep every fixed clip's
+  position, be unchanged by seating the creator's rows on it again (`apply_sequence`, the way
+  every reader of the snapshot reads it) and pass `one_order`. Otherwise the order stays as it was.
+
+**Taking it back** (`withdraw_story`). When the creator picks the upload order, changes to a
+format that cannot carry a story order, or the contract and the worker no longer agree, the AI's
+clips go back to the order they were added, in the slots they hold; a clip the creator placed keeps
+its exact position. The entry's actor is `server_default`, which also clears the story mark from
+every clip (`_replay`), so the snapshot carries only the creator's own order, or none. This path
+needs no model and runs with the story flag off too.
+
+**Fallback is upload order, never a hold.** A provider failure, a slow call, an answer that is not
+a full ranking (the agent refuses a missing, unknown or repeated id, and ignores a stray key or a
+long note), `decided: false`, or an order no reader would hold all leave the clips as they were,
+and the turn goes on. `decided: false` and an unchanged order are still written as an `ai_story`
+entry whose order did not change, so the next turn does not ask again; a failed call writes
+nothing, so the next draft does.
+
+**Where it runs** (`planner._with_story_order`, in `plan_live_turn` AFTER the choice gate, on the
+draft approval will bind: the gate's answers are on the strategy and its enriched snapshot holds
+the length plan the worker check needs; a turn that ends in a question writes nothing). The brief
+is previewed as the gate previews it. The call goes through `checkpointed` (a continued run of the
+same turn reads the first answer) and its paid-call key carries the turn id, so the same clips and
+words on a later turn are a new call. It is skipped when under 35 s of the turn's deadline is left.
+
+**What it writes.** One ledger entry on the turn's event, after the turn's `creator_text` entry:
+`{actor: ai_story, before_ids, after_ids, story_ids}`. `story_ids` are the open clips it was asked
+about and only its own entries carry them (`LedgerEntry.from_payload` drops the key for any other
+actor), which is what tells its order from an `ai_story` order the plan was only SEEN to have laid
+out after a render (`observed_entry`: still never pinned). In `replay` every `story_ids` clip of an
+entry that changed the order reads as `ai_story`; `ClipOrderState.story_ids` are the ones nobody
+has moved since. The snapshot carries the full order in `clip_order_ids` (as for a creator's own
+order) plus `clip_order_story: true` (`with_order`, `snapshot_story`); `media_identity` reads
+neither. On later turns `with_clip_order_ids` keeps stamping it and the hook re-checks
+`carries_story`, so a later draft plays the same order with no second call, or takes it back.
+
+**What the creator is told.** Card: the open clips read `source: ai_story` (the app's "AI order"
+badge, already shipped with the card) and the card has `story: true`. A build with no card gets the
+list under "Where you didn't set the order, I picked the one that tells the story best. Your clips
+play in this order:" (EN/TR/DE). An order ask's receipt reads "where you didn't say, I put the clips
+in the order that tells the story best" (`brief_checks._UNSTATED_ORDER_STORY`, from
+`PlanFacts.order_story`) instead of "the order you have them now". The Main Creator's order line
+already says "(my story order)". The model's own `reason` is trace-only and reaches no creator
+string. The model sees clips by alias (`c1`…) with the creator's group words and notes, never a
+media id, a file name, or a note that is exactly some clip's file name.
+
+**The creator's later word wins.** A drag after a story order is a `creator_drag` entry as before:
+the dragged clip reads as theirs, leaves `story_ids` and is fixed for every later run. "Start with
+X" on a later turn seats on the story order. Choosing the upload order takes the story order back
+(above). A removed or undone turn takes its story entry with it (the ledger's own retraction rules).
+
+**Not covered.** An explicit "put them in the order that tells the story" ask has no typed key in
+the brief, so it is not a trigger (no wording is parsed); after a render the sequencer never runs
+(the timeline is the order; a chat reorder is an editor op); the tappable "suggest a better order"
+card is not built; drafts with an `editorial_plan`, Visuals, a voiceover, a creator song or the
+native program are untouched. The Main Creator writes its own summary before the order is chosen.
+A restated-strategy suggestion tap (`plan_pinned_suggestion_turn`) re-plans without the order keys
+(`restate_judgment.plan_media` copies only the length-plan keys; the same gap a creator's own order
+has), so after a story-ordered render it would re-render from upload order: close it before the
+flag is turned on.
+
+**Measured (2026-11-24, one live run, 15 Gemini Flash calls, $0.025).** On the held-out set
+(`tests/evals/story_sequencer/heldout.json`: 14 hand-written cases, clips listed in the order they
+were added, with the precedence pairs a story order must satisfy) the played order satisfied every
+pair: mean 1.00 against 0.47 for upload order, no creator-placed clip moved, no answer refused. The
+run is recorded in `tests/evals/baselines/story_sequencer/heldout_run.json` and
+`test_recorded_run_beats_upload_order` re-scores it on every CI run (it fails if the prompt version
+moves without a new run). What this does not show: the cases are short, clean, hand-written clip
+records with an obvious chronology, so it says the model follows a clear story (also in German and
+Turkish, and inside a creator's groups), not how it does on real, thin or noisy clip records. On
+the one "nothing to decide" case it did not hold back: it moved the clip described as "a little
+closer" to the end. No device render of a story-ordered draft has been inspected. Guards:
+`tests/kria/test_story_order.py` (the
+failure-mode list is its docstring; it runs the real contract, readiness and
+`preflight_montage_plan`, with hand-written rankings).
+
+## Overlay generation on the thread (`overlay_set` events, KRI-1646)
+
+Generated overlays are asked for, answered and made in the chat, and a relaunch resumes with no second
+charge. `app/kria/overlay_set.py` owns the shape, the routes are `thread_router` in
+`routes/overlay_generation.py` (`/creation-threads/{thread_id}/overlay-sets...`). The existing
+`POST /plan-items/{item_id}/overlay-plan` is unchanged.
+
+**Gate.** `KRIA_SUGGESTION_GENERATED_OVERLAY_ENABLED` (default off), the generated-images account gate for the
+paid steps, and `OVERLAY_SET_MIN_CLIENT_PROTOCOL` (default 61; `999` = kill switch; apply with a fly secret on api +
+worker + restart). Capability `overlay_sets` on `GET /creation-threads/capabilities`. Flag off: every route is a
+404 and nothing is written. A build below the protocol gets a 426 on a write, and `overlay_set` events are left out
+of its thread read and its delta read (`overlay_set.visible_events`), so a build that cannot draw the card never
+decodes it even when another device caused the event. The set's bookkeeping lives in
+`thread.state["overlay_sets"]` (last 8 sets, removed from the public thread state).
+
+**Event.** `event_type: "overlay_set"`, role `assistant` (the creator's answer is role `user`), one event per
+change, each the whole set. The newest event of a `set_id` is what the creator last saw. The same object is every
+route's answer.
+
+```json
+{"v": 1, "set_id": "<uuid the client picked>", "phase": "ask|compose|progress|done",
+ "mode": "automatic|prompt|null", "prompts": ["a red scooter"],
+ "unit_price_usd": 0.04, "max_overlays": 6,
+ "overlays": [{"id": "<uuid>", "title": "...", "prompt": "...", "state": "making|ready|failed",
+               "operation_id": "<uuid>|null", "error_code": "provider_rejected|null", "retryable": true}],
+ "overlay_ids": ["<ready ids>"], "message": ""}
+```
+
+- `ask`: the card "Let Kria decide" / "Describe them". `compose`: the answer is stored (the price is
+  `unit_price_usd` times the rows, or up to `max_overlays` for `automatic`). `progress`: some overlay is `making`.
+  `done`: none is; the receipt lists the `ready` ids and a `failed` row keeps its retry. A retry moves the set back to
+  `progress`, then `done` again. Only the plan's `image` rows are made; its text and library rows are in the plan
+  response, not in `overlays`.
+- `failed` with `retryable: true` released its reservation. `retryable: false` (`provider_outcome_unknown`) may have
+  been paid and is never made again.
+- The creator's next turn is not rejected for these events (`conversation_revision_matches`), and the suggestion
+  chips treat them as bookkeeping.
+
+**Routes** (native, protocol >= the floor; ids are idempotent keys):
+
+1. `POST /creation-threads/{id}/overlay-sets` `{set_id}` writes the `ask`. A repeat returns the set.
+2. `POST .../{set_id}/compose` `{mode, prompts}` stores the answer (`prompt` needs 1 to 6 rows). The same answer
+   again returns the set; a different one is a 409.
+3. `POST .../{set_id}/plan` with the `OverlayPlanRequest` body plans from the stored answer (its `mode`/`prompt`
+   are ignored) and returns the `OverlayPlanResponse`. The plan is claimed on the set before the paid call, so a
+   duplicate returns the stored plan and a racing one is a 409 for 5 minutes; a failed plan releases the claim.
+   Every image row becomes a `making` overlay with the plan's own id.
+4. `POST .../{set_id}/overlays/{overlay_id}/generate` makes one image: the operation id is derived from
+   (set, overlay, attempt). It serves the first request, a repeat after a relaunch (finds the same operation, no
+   second charge) and a retry of a `failed`, `retryable` overlay (the next attempt, only that overlay). A `ready`
+   overlay returns the set and makes nothing.
+
+**Resume.** The phone drives the generates. After a relaunch it reads the thread, and repeats route 4 for every
+overlay still `making`; an operation that stayed unresolved while the app was away settles then. State is the
+thread's, so two reads of a set before and after a restart are equal.
+
+Guard: `tests/routes/test_overlay_thread_events.py` (the failure-mode list is its docstring; real Postgres,
+`bash scripts/dev/test-db.sh`). The planner and the image operation are recorders in it.

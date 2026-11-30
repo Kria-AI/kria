@@ -25,6 +25,7 @@ struct NativeSplitPanel: View {
     @State private var showsLayout = false
     @State private var confirmsRemove = false
     @State private var pendingPanelCount: Int?
+    @State private var montagePreview: NativeMontageLayoutProposal?
 
     init(session: NativeEditorSession, addRequest: Binding<NativeSplitAddRequest?>, onDone: @escaping () -> Void) {
         self.session = session
@@ -45,8 +46,88 @@ struct NativeSplitPanel: View {
 
     private var heading: String {
         guard let context else { return String(localized: "Split screen") }
+        if let presentation = context.section.presentation {
+            return presentation == .postcards ? String(localized: "Postcards") : String(localized: "Contact sheet reveal")
+        }
+        if context.section.isCreativeMontageWindow { return String(localized: "Three-way split") }
         guard let panel = explicitTarget ?? fillPanel else { return String(localized: "Split screen") }
         return String(localized: "Add to \(NativeSplitScreenRows.displayTitle(NativeSplitScreenRows.panelTitle(index: panel, count: context.section.panelCount)))")
+    }
+
+    private func creativePanelControls(_ context: NativeSplitContext) -> some View {
+        let section = context.section
+        let selected = session.selectedSplitPanel(in: section.id) ?? 0
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { index in
+                    Button(NativeSplitScreenRows.displayTitle(NativeSplitScreenRows.panelTitle(index: index, count: 3))) {
+                        session.selectSplitPanel(sectionID: section.id, panel: index)
+                    }
+                    .buttonStyle(KriaButtonStyle(role: index == selected ? .primary : .secondary, size: .medium, fullWidth: true))
+                    .accessibilityAddTraits(index == selected ? .isSelected : [])
+                    .accessibilityIdentifier("native-montage-select-panel-\(index)")
+                }
+            }
+            HStack {
+                Button("Move earlier") { session.swapSplitPanels(sectionID: section.id, selected, selected - 1) }
+                    .disabled(selected == 0)
+                    .accessibilityIdentifier("native-montage-panel-earlier")
+                Spacer()
+                Button("Move later") { session.swapSplitPanels(sectionID: section.id, selected, selected + 1) }
+                    .disabled(selected == 2)
+                    .accessibilityIdentifier("native-montage-panel-later")
+            }
+            .buttonStyle(.kriaTertiary)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("Section timing").kriaType(.label)
+                    Spacer()
+                    Text("\(NativeSfxFormat.clock(context.sectionStart)) to \(NativeSfxFormat.clock(context.sectionStart + section.durationS))")
+                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("native-montage-section-range")
+                }
+                HStack {
+                    montageBoundaryButton("Earlier start", section: section.id, edge: .start, delta: -0.2, id: "native-montage-start-earlier")
+                    Spacer()
+                    montageBoundaryButton("Later start", section: section.id, edge: .start, delta: 0.2, id: "native-montage-start-later")
+                }
+                HStack {
+                    montageBoundaryButton("Earlier end", section: section.id, edge: .end, delta: -0.2, id: "native-montage-shorten-section")
+                    Spacer()
+                    montageBoundaryButton("Later end", section: section.id, edge: .end, delta: 0.2, id: "native-montage-extend-section")
+                }
+            }
+            .buttonStyle(.kriaTertiary)
+            if section.presentation == .contactSheetReveal {
+                Button("Reveal selected panel") { session.setMontageRevealPanel(sectionID: section.id, panel: selected) }
+                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
+                    .disabled(section.revealPanel == selected)
+                    .accessibilityIdentifier("native-montage-reveal-panel")
+            } else if section.presentation == .postcards {
+                HStack(spacing: 0) {
+                    postcardNudge("arrow.left", label: String(localized: "Move postcard left"), section: section.id, panel: selected, x: -0.04, y: 0)
+                    postcardNudge("arrow.right", label: String(localized: "Move postcard right"), section: section.id, panel: selected, x: 0.04, y: 0)
+                    postcardNudge("arrow.up", label: String(localized: "Move postcard up"), section: section.id, panel: selected, x: 0, y: 0.04)
+                    postcardNudge("arrow.down", label: String(localized: "Move postcard down"), section: section.id, panel: selected, x: 0, y: -0.04)
+                }
+            }
+        }
+    }
+
+    private func montageBoundaryButton(_ title: LocalizedStringKey, section: String, edge: NativeMontageBoundary,
+                                       delta: Double, id: String) -> some View {
+        Button(title) { session.resizeMontageBoundary(sectionID: section, edge: edge, delta: delta) }
+            .disabled(!session.canResizeMontageBoundary(sectionID: section, edge: edge, delta: delta))
+            .accessibilityIdentifier(id)
+    }
+
+    private func postcardNudge(_ icon: String, label: String, section: String, panel: Int, x: Double, y: Double) -> some View {
+        Button { session.shiftMontagePostcard(sectionID: section, panel: panel, x: x, y: y) } label: {
+            Image(systemName: icon).frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.kriaIcon)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("native-montage-postcard-\(icon)")
     }
 
     var body: some View {
@@ -96,6 +177,9 @@ struct NativeSplitPanel: View {
         .onChange(of: session.wholeVideoUnavailableReason) { _, reason in
             if reason != nil, scope == .wholeVideo { scope = .selectedClip }
         }
+        .sheet(isPresented: Binding(get: { montagePreview != nil }, set: { if !$0 { montagePreview = nil } })) {
+            if let montagePreview { NativeMontageLayoutPreviewSheet(proposal: montagePreview, session: session) }
+        }
     }
 
     /// A gap tap names a section and panel; honour it only while that section is still under the playhead.
@@ -124,6 +208,14 @@ struct NativeSplitPanel: View {
     private var creating: some View {
         let reason = session.wholeVideoUnavailableReason
         return VStack(alignment: .leading, spacing: 14) {
+            if let suggestion = session.montageLayoutSuggestion {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(suggestion.previewTitle).kriaType(.button)
+                    actionRow(String(localized: "Preview suggestion"), icon: "sparkles", id: "native-montage-suggestion") {
+                        montagePreview = suggestion
+                    }
+                }
+            }
             NativeEditorPanelTabs(
                 tabs: [ScopeTab.clip, .whole], selection: scopeBinding, accessibilityPrefix: "native-editor-split-scope",
                 identifier: { "native-editor-split-scope-" + ($0 == .whole ? "whole" : "clip") },
@@ -195,6 +287,7 @@ struct NativeSplitPanel: View {
         let count = context.section.panelCount
         let withFootage = (0..<count).filter { !context.emptyPanels.contains($0) }
         VStack(alignment: .leading, spacing: 12) {
+            if !context.section.isCreativeMontageWindow {
             Picker("Layout", selection: Binding(
                 get: { context.section.panelCount },
                 set: { count in
@@ -226,8 +319,11 @@ struct NativeSplitPanel: View {
                     Text(removed == 1 ? String(localized: "Going to \(count) panels removes 1 clip from the dropped panel. Undo brings it back.") : String(localized: "Going to \(count) panels removes \(removed) clips from the dropped panel. Undo brings them back."))
                 }
             }
+            } else {
+                creativePanelControls(context)
+            }
 
-            if session.canCollapseSplitPanels || context.section.collapseEmptyPanels {
+            if !context.section.isCreativeMontageWindow, session.canCollapseSplitPanels || context.section.collapseEmptyPanels {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("When a panel ends").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                     Picker("When a panel ends", selection: Binding(
@@ -246,7 +342,14 @@ struct NativeSplitPanel: View {
                 NativeSplitBlankColorRow(session: session, color: color, sectionBackground: context.section.backgroundColor)
             }
 
-            if session.canExtendSplitToWholeVideo(sectionID: sectionID) {
+            if !context.section.isCreativeMontageWindow, session.canEditSplitScreen, let end = session.occupiedSplitEnd(sectionID: sectionID),
+               context.section.durationS - end >= NativeSplitGaps.minimumDuration {
+                actionRow(String(localized: "Remove empty ending"), icon: "scissors", id: "native-editor-split-trim-empty-end") {
+                    session.trimEmptySplitEnd(sectionID: sectionID)
+                }
+            }
+
+            if !context.section.isCreativeMontageWindow, session.canExtendSplitToWholeVideo(sectionID: sectionID) {
                 actionRow(String(localized: "Extend split to whole video"), icon: "arrow.left.and.right", id: "native-editor-split-extend-whole") {
                     session.extendSplitToWholeVideo(sectionID: sectionID)
                 }
@@ -256,49 +359,59 @@ struct NativeSplitPanel: View {
                 panelActions(panel, context: context)
             }
 
-            actionRow(String(localized: "Full screen from playhead"), icon: "arrow.up.left.and.arrow.down.right", id: "native-editor-split-full-from",
-                      enabled: session.canMakeSplitFullScreen(sectionID: sectionID, side: .fromPlayhead)) {
-                session.makeSplitFullScreen(sectionID: sectionID, side: .fromPlayhead)
-            }
-            actionRow(String(localized: "Full screen until playhead"), icon: "arrow.up.left.and.arrow.down.right", id: "native-editor-split-full-until",
-                      enabled: session.canMakeSplitFullScreen(sectionID: sectionID, side: .untilPlayhead)) {
-                session.makeSplitFullScreen(sectionID: sectionID, side: .untilPlayhead)
+            if !context.section.isCreativeMontageWindow {
+                actionRow(String(localized: "Full screen from playhead"), icon: "arrow.up.left.and.arrow.down.right", id: "native-editor-split-full-from",
+                          enabled: session.canMakeSplitFullScreen(sectionID: sectionID, side: .fromPlayhead)) {
+                    session.makeSplitFullScreen(sectionID: sectionID, side: .fromPlayhead)
+                }
+                actionRow(String(localized: "Full screen until playhead"), icon: "arrow.up.left.and.arrow.down.right", id: "native-editor-split-full-until",
+                          enabled: session.canMakeSplitFullScreen(sectionID: sectionID, side: .untilPlayhead)) {
+                    session.makeSplitFullScreen(sectionID: sectionID, side: .untilPlayhead)
+                }
             }
 
-            Button {
-                showsLayout.toggle()
-            } label: {
-                HStack {
-                    Text("Layout").kriaType(.button).foregroundStyle(KriaColor.ink)
-                    Spacer()
-                    Image(systemName: showsLayout ? "chevron.up" : "chevron.down")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(KriaColor.mutedInk)
+            if context.section.presentation == nil {
+                Button {
+                    showsLayout.toggle()
+                } label: {
+                    HStack {
+                        Text("Layout").kriaType(.button).foregroundStyle(KriaColor.ink)
+                        Spacer()
+                        Image(systemName: showsLayout ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 13, weight: .semibold)).foregroundStyle(KriaColor.mutedInk)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(KriaColor.fill, in: Capsule())
+                    .contentShape(Capsule())
                 }
-                .padding(.horizontal, 16)
-                .frame(minHeight: 44)
-                .background(KriaColor.fill, in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityValue(showsLayout ? String(localized: "Expanded") : String(localized: "Collapsed"))
-            .accessibilityIdentifier("native-editor-split-layout-toggle")
+                .buttonStyle(.plain)
+                .accessibilityValue(showsLayout ? String(localized: "Expanded") : String(localized: "Collapsed"))
+                .accessibilityIdentifier("native-editor-split-layout-toggle")
 
-            if showsLayout {
-                VStack(alignment: .leading, spacing: 8) {
-                    LabeledContent("Divider spacing", value: String(localized: "\(context.section.gutter * 100, format: .number.precision(.fractionLength(1)))%"))
-                    NativeEditorSlider(session: session, value: Binding(
-                        get: { session.splitContextAtPlayhead?.section.gutter ?? context.section.gutter },
-                        set: { session.setSplitScreenGutter($0) }
-                    ), in: 0...0.1, step: 0.005) { Text("Divider spacing") }
-                    .accessibilityIdentifier("native-editor-split-gutter")
-                    ColorPicker("Background color", selection: Binding(
-                        get: { nativeEditorColor(session.splitContextAtPlayhead?.section.backgroundColor ?? context.section.backgroundColor) },
-                        set: { session.setSplitScreenBackgroundColor(nativeEditorHex($0)) }
-                    ), supportsOpacity: false)
-                    .accessibilityIdentifier("native-editor-split-background")
-                    .accessibilityValue(context.section.backgroundColor)
+                if showsLayout {
+                    VStack(alignment: .leading, spacing: 8) {
+                        let gutter = session.splitContextAtPlayhead?.section.gutter ?? context.section.gutter
+                        NativeLabeledSlider(
+                            session: session, title: String(localized: "Divider spacing"), accessibilityName: String(localized: "Divider spacing"),
+                            value: Binding(
+                                get: { session.splitContextAtPlayhead?.section.gutter ?? context.section.gutter },
+                                set: { session.setSplitScreenGutter($0) }
+                            ),
+                            in: 0...0.1, step: 0.005,
+                            valueText: String(localized: "\(gutter * 100, format: .number.precision(.fractionLength(1)))%"),
+                            accessibilityValue: String(localized: "\(gutter * 100, format: .number.precision(.fractionLength(1))) percent"),
+                            identifier: "native-editor-split-gutter"
+                        )
+                        ColorPicker("Background color", selection: Binding(
+                            get: { nativeEditorColor(session.splitContextAtPlayhead?.section.backgroundColor ?? context.section.backgroundColor) },
+                            set: { session.setSplitScreenBackgroundColor(nativeEditorHex($0)) }
+                        ), supportsOpacity: false)
+                        .accessibilityIdentifier("native-editor-split-background")
+                        .accessibilityValue(context.section.backgroundColor)
+                    }
+                    .padding(.horizontal, 4)
                 }
-                .padding(.horizontal, 4)
             }
 
             // Removing keeps ONE panel's footage and drops the rest, so the creator chooses which.
@@ -350,7 +463,7 @@ struct NativeSplitPanel: View {
                         session.loopFillSplitPanel(sectionID: sectionID, panel: panel)
                     }
                 }
-                if session.canFillSplitPanelsWithBlank {
+                if !context.section.isCreativeMontageWindow, session.canFillSplitPanelsWithBlank {
                     actionRow(String(localized: "Fill with blank"), icon: "square.fill", id: "native-editor-split-blank-\(panel)",
                               label: String(localized: "Fill \(title) with blank"), enabled: session.canFillSplitPanelWithBlank(sectionID: sectionID, panel: panel),
                               reason: reason) {

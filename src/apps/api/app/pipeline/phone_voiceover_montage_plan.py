@@ -41,21 +41,25 @@ from app.kria.recipes import (
     Transition,
 )
 from app.kria.recipes_v2 import EditRecipeV2
-from app.kria.render_assets import LibraryRenderAsset, RenderAssetManifest, VoiceoverRenderAsset
+from app.kria.render_assets import RenderAssetManifest, VoiceoverRenderAsset
 from app.pipeline.canvas import Canvas as PipelineCanvas
 from app.pipeline.canvas import canvas_for_orientation
 from app.pipeline.generative_decision import GenerativeVariantDecision
 from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
 from app.pipeline.phone_recipe_shared import (
+    DEFAULT_SPEECH_DUCK_DB,
     EXPORT_SAFETY_MARGIN_S,
     PhoneMusicBed,
     PhoneNarrationBed,
+    SpeechSourceWindows,
     audio_fade,
     clip_tilt_fields,
     display_dims,
     fit_transform,
     refit_source_window,
     register_backdrop_visuals,
+    speech_duck_gain,
+    speech_windows_on_timeline,
 )
 from app.services.phone_sources import PhoneSourceBinding, PhoneVisualBinding
 
@@ -105,6 +109,14 @@ def voiceover_music_gain(voice_mix: float) -> float:
     return max(0.0, min(1.0 - mix, _VOICEOVER_MUSIC_BED_MAX_GAIN))
 
 
+def ducked_voiceover_bed(music_gain: float) -> tuple[float, float]:
+    """``(clip volume, speech duck gain)`` of a Voiceover bed that ducks under the voice
+    (KRI-1562): under speech it plays at ``music_gain``, today's one level; in the pauses it rises
+    by the speech duck, as far as the clip limit allows. One rule, shared with the authored Save."""
+    bed = min(2.0, music_gain / speech_duck_gain(DEFAULT_SPEECH_DUCK_DB))
+    return bed, music_gain / bed
+
+
 def _validated_source_audio_selection(
     source_audio_media_ids: tuple[str, ...] | list[str] | None,
     *,
@@ -147,8 +159,14 @@ def compile_phone_voiceover_montage_plan(
     visuals: tuple[PhoneVisualBinding, ...] = (),
     timed_cards: tuple[SubtitledOverlayCard, ...] = (),
     clip_tilts: Mapping[str, Any] | None = None,
+    speech_source_windows: SpeechSourceWindows | None = None,
 ) -> EditRecipeV2:
     """See the module docstring for the general contract.
+
+    `speech_source_windows` (KRI-1562, keyed by the narration asset id): the matched-track bed
+    ducks under the narration's spoken windows instead of sitting at one level. Under speech it
+    plays at today's `voiceover_music_gain`; in the pauses it rises by the speech duck. ``None``
+    (or a silent bed) is byte-identical to before.
 
     `clip_tilts` (KRI-1136) maps a clip id (``step-<n>-<clip id>``) to its tilt row value; a
     clip with none compiles upright, byte-identical to before.
@@ -437,78 +455,6 @@ def compile_phone_voiceover_montage_plan(
 
     tracks = [TimelineTrack(id="montage", kind="video", clips=clips)]
     audio = AudioMixRecipe()
-    # Voice-prominence slider (`_VOICEOVER_ONLY_DEFAULT_MIX`/`_VOICEOVER_MUSIC
-    # _DEFAULT_MIX` in generative_build.py pick the default; a user override
-    # rides `decision.mix` unchanged).
-    voice_mix = max(0.0, min(1.0, float(decision.mix if decision.mix is not None else 1.0)))
-    if decision.music_track_id:
-        if music is None:
-            raise UnsupportedPhonePlan(
-                "music bed metadata is required for a music variant",
-                capability="musicBed",
-            )
-        music_asset_id = f"music-{music.catalog_id}"
-        music_asset = LibraryRenderAsset(
-            id=music_asset_id,
-            catalog="music",
-            catalog_id=music.catalog_id,
-            generation=music.generation,
-            fingerprint=music.fingerprint,
-        )
-        manifest[music_asset.id] = music_asset
-        assets[music_asset.id] = MediaAsset(
-            id=music_asset.id,
-            relative_path=music_asset.id,
-            fingerprint=AssetFingerprint(
-                hex=music.fingerprint.sha256, byte_count=music.fingerprint.byte_count
-            ),
-            duration=music.duration_s,
-        )
-        # `_mix_user_voiceover`'s `music_gcs_path` branch caps a voiceover's
-        # matched-track bed at `_VOICEOVER_MUSIC_BED_MAX_GAIN` and never mixes
-        # footage audio in at all -- mirror that rather than inventing new
-        # defaults.
-        music_gain = voiceover_music_gain(voice_mix)
-        music_duration_s = max(total_duration_s, 0.1)
-        # The cloud trims this bed hard at `-t`; the phone fades both ends
-        # instead (KRI-139) -- a bed never starts or stops on a full sample.
-        music_fade_s = audio_fade(music_duration_s)
-        tracks.append(
-            TimelineTrack(
-                id="music",
-                kind="audio",
-                clips=[
-                    TimelineClip(
-                        id="music-bed",
-                        source_asset_id=music_asset.id,
-                        source_start=max(0.0, float(music.start_s)),
-                        source_duration=music_duration_s,
-                        timeline_start=0.0,
-                        rate=1.0,
-                        volume=music_gain,
-                        audio_fade_in=music_fade_s,
-                        audio_fade_out=music_fade_s,
-                    )
-                ],
-            )
-        )
-        audio = AudioMixRecipe(music_volume=music_gain)
-
-    narration_asset = VoiceoverRenderAsset(
-        id=f"voiceover-{narration.plan_item_id}",
-        plan_item_id=narration.plan_item_id,
-        generation=narration.generation,
-        fingerprint=narration.fingerprint,
-    )
-    manifest[narration_asset.id] = narration_asset
-    assets[narration_asset.id] = MediaAsset(
-        id=narration_asset.id,
-        relative_path=narration_asset.id,
-        fingerprint=AssetFingerprint(
-            hex=narration.fingerprint.sha256, byte_count=narration.fingerprint.byte_count
-        ),
-        duration=narration.duration_s,
-    )
     # Cap to the same window the decide phase sized the footage montage
     # to (`voiceover_target_s` = min(footage, voice, the short-form
     # ceiling) -- see `_decide_generative_variant`), further bounded by
@@ -526,25 +472,105 @@ def compile_phone_voiceover_montage_plan(
             max(total_duration_s, 0.1),
         ),
     )
-    tracks.append(
-        TimelineTrack(
-            id="narration",
-            kind="audio",
-            clips=[
-                TimelineClip(
-                    id="narration-voice",
-                    source_asset_id=narration_asset.id,
-                    source_start=0.0,
-                    source_duration=narration_duration_s,
-                    timeline_start=0.0,
-                    rate=1.0,
-                    volume=1.0,
-                    # `_mix_user_voiceover`: `afade=t=out:st=<end-0.5>:d=0.5`.
-                    audio_fade_out=audio_fade(narration_duration_s),
-                )
-            ],
-        )
+    narration_track = TimelineTrack(
+        id="narration",
+        kind="audio",
+        clips=[
+            TimelineClip(
+                id="narration-voice",
+                source_asset_id=f"voiceover-{narration.plan_item_id}",
+                source_start=0.0,
+                source_duration=narration_duration_s,
+                timeline_start=0.0,
+                rate=1.0,
+                volume=1.0,
+                # `_mix_user_voiceover`: `afade=t=out:st=<end-0.5>:d=0.5`.
+                audio_fade_out=audio_fade(narration_duration_s),
+            )
+        ],
     )
+    # Voice-prominence slider (`_VOICEOVER_ONLY_DEFAULT_MIX`/`_VOICEOVER_MUSIC
+    # _DEFAULT_MIX` in generative_build.py pick the default; a user override
+    # rides `decision.mix` unchanged).
+    voice_mix = max(0.0, min(1.0, float(decision.mix if decision.mix is not None else 1.0)))
+    if decision.music_track_id:
+        if music is None:
+            raise UnsupportedPhonePlan(
+                "music bed metadata is required for a music variant",
+                capability="musicBed",
+            )
+        music_asset = music.source.render_asset()
+        manifest[music_asset.id] = music_asset
+        assets[music_asset.id] = MediaAsset(
+            id=music_asset.id,
+            relative_path=music_asset.id,
+            fingerprint=AssetFingerprint(
+                hex=music_asset.fingerprint.sha256, byte_count=music_asset.fingerprint.byte_count
+            ),
+            duration=music.duration_s,
+        )
+        # `_mix_user_voiceover`'s `music_gcs_path` branch caps a voiceover's
+        # matched-track bed at `_VOICEOVER_MUSIC_BED_MAX_GAIN` and never mixes
+        # footage audio in at all -- mirror that rather than inventing new
+        # defaults.
+        music_gain = voiceover_music_gain(voice_mix)
+        speech_windows = (
+            speech_windows_on_timeline([narration_track], speech_source_windows)
+            if speech_source_windows is not None and music_gain > 0
+            else []
+        )
+        bed_gain, duck_gain = (
+            ducked_voiceover_bed(music_gain) if speech_windows else (music_gain, None)
+        )
+        music_duration_s = max(total_duration_s, 0.1)
+        # The cloud trims this bed hard at `-t`; the phone fades both ends
+        # instead (KRI-139) -- a bed never starts or stops on a full sample.
+        music_fade_s = audio_fade(music_duration_s)
+        tracks.append(
+            TimelineTrack(
+                id="music",
+                kind="audio",
+                clips=[
+                    TimelineClip(
+                        id="music-bed",
+                        source_asset_id=music_asset.id,
+                        source_start=max(0.0, float(music.start_s)),
+                        source_duration=music_duration_s,
+                        timeline_start=0.0,
+                        rate=1.0,
+                        volume=bed_gain,
+                        audio_fade_in=music_fade_s,
+                        audio_fade_out=music_fade_s,
+                    )
+                ],
+                role="music" if speech_windows else None,
+            )
+        )
+        audio = AudioMixRecipe(
+            music_volume=music_gain,
+            **(
+                {"speech_windows": speech_windows, "speech_duck_gain": duck_gain}
+                if speech_windows
+                else {}
+            ),
+        )
+
+    narration_asset = VoiceoverRenderAsset(
+        id=f"voiceover-{narration.plan_item_id}",
+        plan_item_id=narration.plan_item_id,
+        generation=narration.generation,
+        fingerprint=narration.fingerprint,
+    )
+    manifest[narration_asset.id] = narration_asset
+    assets[narration_asset.id] = MediaAsset(
+        id=narration_asset.id,
+        relative_path=narration_asset.id,
+        fingerprint=AssetFingerprint(
+            hex=narration.fingerprint.sha256, byte_count=narration.fingerprint.byte_count
+        ),
+        duration=narration.duration_s,
+    )
+    tracks.append(narration_track)
     # No matched-track bed: the clips' own audio is the bed, attenuated
     # by `1 - mix` (mix=1.0, the default, fully ducks it -- the voice is
     # the whole track, matching `_mix_user_voiceover`'s `mix >= 0.999`

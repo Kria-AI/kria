@@ -7,8 +7,6 @@ enum ClipSelectionCardMode {
     case active(isSending: Bool, submit: (ClipSelectionSubmission, String) -> Void)
     /// Already answered: read-only, collapsed. `summary` is nil after a relaunch.
     case answered(summary: String?)
-    /// A newer question replaced this one before it was answered.
-    case superseded
 }
 
 /// The clip question under the assistant's text: a compact summary card whose "Choose clips" button opens a
@@ -59,8 +57,6 @@ struct ClipSelectionCard: View {
         case .answered(let summary):
             KriaAnsweredReceipt(text: summary ?? String(localized: "Clips chosen"))
                 .accessibilityIdentifier("clip-card-answered")
-        case .superseded:
-            KriaSupersededLine().accessibilityIdentifier("clip-card-superseded")
         case .active(let isSending, let submit):
             activeCard(isSending: isSending, submit: submit)
         }
@@ -575,6 +571,8 @@ struct ClipPreviewPage: View {
     let projectID: UUID?
     let isCurrent: Bool
     var name: String? = nil
+    /// What the poster says when the original is not on this iPhone; nil = the clip picker's longer sentence.
+    var missingNote: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var player: LoopingPlayer?
     @State private var muted = true
@@ -618,7 +616,7 @@ struct ClipPreviewPage: View {
             } else if hasLocalVideo == false {
                 VStack {
                     Spacer()
-                    Text("This clip isn't stored on this iPhone, so only its poster can be shown.")
+                    Text(missingNote ?? String(localized: "This clip isn't stored on this iPhone, so only its poster can be shown."))
                         .font(KriaFont.body(12)).foregroundStyle(Color.white).multilineTextAlignment(.center)
                         .padding(8).background(KriaColor.ink.opacity(0.7), in: RoundedRectangle(cornerRadius: 8))
                         .padding(10)
@@ -655,9 +653,14 @@ struct ClipPreviewPage: View {
     static func localURL(mediaID: String, projectID: UUID?) -> URL? {
         #if DEBUG
         // `KRIA_CHAT_CLIP_QUESTION=1`: the first fixture clip has a local original (a generated clip), the others
-        // do not, so a UI test sees both the playing and the poster-only page.
-        if ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_QUESTION"] == "1", mediaID == "fixture-clip" {
+        // do not, so a UI test sees both the playing and the poster-only page. `KRIA_CHAT_DESIGN_PICKER=1` (KRI-1582)
+        // draws the design previews over the same clip.
+        if ["KRIA_CHAT_CLIP_QUESTION", "KRIA_CHAT_CLIP_ORDER", "KRIA_CHAT_DESIGN_PICKER"].contains(where: { ProcessInfo.processInfo.environment[$0] == "1" }), mediaID == "fixture-clip" {
             return SongTimelineFixture.clipURL(mediaID: mediaID, force: true)
+        }
+        // KRI-1633: the backend's offers name their own source clips (`clip-0`, `source`, `c0`); every one is drawn over the fixture clip.
+        if ProcessInfo.processInfo.environment["KRIA_EDITOR_INTRO_STYLES"] == "1" {
+            return SongTimelineFixture.clipURL(mediaID: "fixture-clip", force: true)
         }
         #endif
         guard let projectID else { return nil }

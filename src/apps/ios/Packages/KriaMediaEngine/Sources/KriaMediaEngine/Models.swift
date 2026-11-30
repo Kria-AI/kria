@@ -200,6 +200,11 @@ public struct EditRecipe: Codable, Equatable, Sendable {
                     guard schemaVersion == 2, backdrop.mediaAsset(in: assetManifest) != nil else { throw RecipeError.missingAssetReference }
                 }
             }
+            if let dim = clip.dim {
+                guard dim.isFinite, dim > 0, dim <= 1,
+                      tracks.contains(where: { $0.kind == .video && $0.clips.contains(where: { $0.id == clip.id }) }),
+                      clip.visualPlacement == nil else { throw RecipeError.invalidTimeline }
+            }
             for fade in [clip.audioFadeIn, clip.audioFadeOut].compactMap({ $0 }) {
                 guard fade.isFinite, (0...60).contains(fade) else { throw RecipeError.invalidTimeline }
             }
@@ -258,6 +263,7 @@ public struct EditRecipe: Codable, Equatable, Sendable {
         if splitScreenSections.contains(where: \.collapseEmptyPanels) { result.insert(.splitCollapse) }
         // Protocol 51: a build without blanks would leave the panel showing the section background.
         if splitScreenSections.contains(where: { !$0.blanks.isEmpty }) { result.insert(.splitBlankPanel) }
+        if splitScreenSections.contains(where: { $0.presentation != nil }) { result.insert(.montageLayouts) }
         let clips = tracks.flatMap(\.clips)
         if !clips.isEmpty { result.formUnion([.basicComposition, .local1080Export]) }
         if !textLayers.isEmpty { result.insert(.positionedText) }
@@ -270,11 +276,15 @@ public struct EditRecipe: Codable, Equatable, Sendable {
         if speakerBackground?.windows != nil || speakerBackground?.speakerFrame != nil || tracks.flatMap(\.clips).contains(where: { $0.speakerFrameOverride?.mode == .custom }) { result.insert(.speakerBackgroundWindows) }
         // Qendresa item 16 (protocol 41): a full-screen opening/ending is a layer property an older build would silently ignore.
         if speakerBackground?.fullScreenWindows != nil { result.insert(.speakerFrameWindows) }
+        // KRI-1558: the speaker's layout per section. Derived from the layout windows only (mirrors `EditRecipeV2`): a take
+        // split whose pieces draw her differently was saved before this capability and keeps its requirements.
+        if speakerBackground?.layoutWindows != nil { result.insert(.speakerSections) }
         // Qendresa item 18 (protocol 42): an aimed background (fill or any window) is a layer property an older build would silently ignore.
         if speakerBackground?.focus != nil || speakerBackground?.windows?.contains(where: { $0.focus != nil }) == true { result.insert(.backgroundFocus) }
         if textLayers.contains(where: { ($0.bend ?? 0) != 0 }) { result.insert(.textBend) }
         if textLayers.contains(where: { $0.karaoke?.singleWord == true }) { result.insert(.singleWordText) }
         if textLayers.contains(where: { $0.behindSubject == true }) { result.insert(.behindSubject) }
+        if textLayers.contains(where: { $0.scrim != nil || $0.srgbBlend == true }) { result.insert(.textDesigns) }
         // KRI-1192: a run drawn in a script-fallback face (Noto Sans KR / Arabic) needs a build that bundles it.
         // Mirrors `EditRecipeV2`, which reads the run's font asset file from the manifest.
         let scriptFontAssets = Set((assetManifest?.assets ?? []).compactMap { asset -> String? in
@@ -311,6 +321,7 @@ public struct EditRecipe: Codable, Equatable, Sendable {
         if clips.contains(where: { $0.look != nil }) { result.insert(.goldenHourLook) }
         if clips.contains(where: { $0.sourceCrop != nil }) { result.insert(.sourceCrop) }
         if clips.contains(where: { $0.transform.rotationDegrees != 0 || $0.backdrop != nil }) { result.insert(.clipTilt) }
+        if clips.contains(where: { $0.dim != nil }) { result.insert(.clipDim) }
         if !colorMoments.isEmpty || endFade != nil { result.insert(.colorMoments) }
         if clips.contains(where: { if case .media? = $0.backdrop { true } else { false } }) { result.insert(.clipBackdropMedia) }
         if tracks.contains(where: { $0.kind == .overlay && !$0.clips.isEmpty }) { result.insert(.alphaOverlay) }
@@ -319,6 +330,7 @@ public struct EditRecipe: Codable, Equatable, Sendable {
         }
         if audio.narrationAssetID != nil { result.insert(.narrationAudio) }
         if audio.duckOriginalDuringMusic || audio.duckMusicDuringSpeech { result.insert(.audioDucking) }
+        if !audio.speechWindows.isEmpty, tracks.contains(where: { $0.role == .music && !$0.clips.isEmpty }) { result.insert(.speechDuck) }
         return result
     }
 
@@ -406,10 +418,16 @@ public struct MediaAsset: Codable, Equatable, Sendable, Identifiable {
 public struct MediaSize: Codable, Equatable, Sendable { public var width: Double; public var height: Double; public init(width: Double, height: Double) { self.width = width; self.height = height } }
 public struct AssetFingerprint: Codable, Equatable, Hashable, Sendable { public var algorithm: String; public var hex: String; public var byteCount: Int64; public init(algorithm: String = "sha256", hex: String, byteCount: Int64) { self.algorithm = algorithm; self.hex = hex; self.byteCount = byteCount } }
 
+/// What an audio-kind track is for, when the engine treats it differently from other audio.
+public enum TimelineTrackRole: String, Codable, Sendable { case music }
+
 public struct TimelineTrack: Codable, Equatable, Sendable, Identifiable {
     public enum Kind: String, Codable, Sendable { case video, overlay, audio }
     public var id: String; public var kind: Kind; public var clips: [TimelineClip]
-    public init(id: String, kind: Kind, clips: [TimelineClip] = []) { self.id = id; self.kind = kind; self.clips = clips }
+    /// KRI-1562: a `.music` audio track ducks under `AudioMixRecipe.speechWindows`. Nil is omitted on encode,
+    /// so every recipe without a music-role track renders and round-trips byte-identically.
+    public var role: TimelineTrackRole?
+    public init(id: String, kind: Kind, clips: [TimelineClip] = [], role: TimelineTrackRole? = nil) { self.id = id; self.kind = kind; self.clips = clips; self.role = role }
 }
 
 public struct TimelineClip: Codable, Equatable, Sendable, Identifiable {
@@ -440,6 +458,9 @@ public struct TimelineClip: Codable, Equatable, Sendable, Identifiable {
     public var stillLayout: StillLayout?
     /// Drawn under the clip on the main video track; see `ClipBackdrop`. Needs `clipTilt`.
     public var backdrop: ClipBackdrop?
+    /// How dark the main-track clip's picture is drawn, `0 < dim <= 1`: each encoded pixel times `1 - dim`, under every
+    /// text, caption, sticker and drawing. Nil draws the clip as it is. Needs `clipDim`.
+    public var dim: Double?
     public var volume: Double
     /// Seconds of linear gain ramp at this clip's audio start/end (KRI-139):
     /// the music bed's fades and the cloud's 0.5 s voiceover fade-out. Used in
@@ -467,15 +488,16 @@ public struct TimelineClip: Codable, Equatable, Sendable, Identifiable {
                                                  fadeIn: overlayFadeIn == true, fadeOut: overlayFadeOut == true)
     }
     // Use Swift's acronym-normalized spelling so convertToSnakeCase/convertFromSnakeCase agree.
-    private enum CodingKeys: String, CodingKey { case id, sourceAssetID = "sourceAssetId", sourceStart, sourceDuration, timelineStart, rate, transform, transition, text, volume, look, holdDuration, overlayAboveText, overlayPopIn, overlayPreserveAlpha, visualPlacement, overlayDissolveSeed, sourceCrop, stillLayout, overlayFadeIn, overlayFadeOut, audioFadeIn, audioFadeOut, backdrop, splitScreen, speakerFrameOverride }
+    private enum CodingKeys: String, CodingKey { case id, sourceAssetID = "sourceAssetId", sourceStart, sourceDuration, timelineStart, rate, transform, transition, text, volume, look, holdDuration, overlayAboveText, overlayPopIn, overlayPreserveAlpha, visualPlacement, overlayDissolveSeed, sourceCrop, stillLayout, overlayFadeIn, overlayFadeOut, audioFadeIn, audioFadeOut, backdrop, splitScreen, speakerFrameOverride, dim }
     public init(id: String, sourceAssetID: String, sourceStart: TimeInterval = 0, sourceDuration: TimeInterval,
                 timelineStart: TimeInterval = 0, rate: Double = 1, transform: MediaTransform = .identity,
-                transition: Transition? = nil, text: TextTreatment? = nil, volume: Double = 1, look: SourceLook? = nil, holdDuration: Double? = nil, overlayAboveText: Bool? = nil, overlayPopIn: Bool? = nil, overlayPreserveAlpha: Bool? = nil, visualPlacement: VisualMediaPlacement? = nil, overlayDissolveSeed: UInt32? = nil, sourceCrop: NormalizedSourceRect? = nil, stillLayout: StillLayout? = nil, overlayFadeIn: Bool? = nil, overlayFadeOut: Bool? = nil, audioFadeIn: TimeInterval? = nil, audioFadeOut: TimeInterval? = nil, backdrop: ClipBackdrop? = nil, splitScreen: SplitScreenMembership? = nil, speakerFrameOverride: SpeakerFrameOverride? = nil) {
+                transition: Transition? = nil, text: TextTreatment? = nil, volume: Double = 1, look: SourceLook? = nil, holdDuration: Double? = nil, overlayAboveText: Bool? = nil, overlayPopIn: Bool? = nil, overlayPreserveAlpha: Bool? = nil, visualPlacement: VisualMediaPlacement? = nil, overlayDissolveSeed: UInt32? = nil, sourceCrop: NormalizedSourceRect? = nil, stillLayout: StillLayout? = nil, overlayFadeIn: Bool? = nil, overlayFadeOut: Bool? = nil, audioFadeIn: TimeInterval? = nil, audioFadeOut: TimeInterval? = nil, backdrop: ClipBackdrop? = nil, splitScreen: SplitScreenMembership? = nil, speakerFrameOverride: SpeakerFrameOverride? = nil, dim: Double? = nil) {
         self.id = id; self.sourceAssetID = sourceAssetID; self.sourceStart = sourceStart; self.sourceDuration = sourceDuration
         self.timelineStart = timelineStart; self.rate = rate; self.transform = transform; self.transition = transition; self.text = text; self.volume = volume
         self.look = look; self.holdDuration = holdDuration; self.overlayAboveText = overlayAboveText; self.overlayPopIn = overlayPopIn; self.overlayPreserveAlpha = overlayPreserveAlpha; self.visualPlacement = visualPlacement; self.overlayDissolveSeed = overlayDissolveSeed; self.sourceCrop = sourceCrop; self.stillLayout = stillLayout
         self.overlayFadeIn = overlayFadeIn; self.overlayFadeOut = overlayFadeOut
         self.audioFadeIn = audioFadeIn; self.audioFadeOut = audioFadeOut; self.backdrop = backdrop; self.splitScreen = splitScreen; self.speakerFrameOverride = speakerFrameOverride
+        self.dim = dim
     }
 }
 
@@ -522,6 +544,11 @@ public enum TextAnimation: String, Codable, Sendable {
     }
 }
 
+public struct SpeechWindow: Codable, Equatable, Sendable {
+    public var start: TimeInterval; public var end: TimeInterval
+    public init(start: TimeInterval, end: TimeInterval) { self.start = start; self.end = end }
+}
+
 public struct AudioMixRecipe: Codable, Equatable, Sendable {
     public var musicAssetID: String?; public var musicVolume: Double; public var originalVolume: Double
     public var fadeIn: TimeInterval; public var fadeOut: TimeInterval; public var duckOriginalDuringMusic: Bool
@@ -540,7 +567,13 @@ public struct AudioMixRecipe: Codable, Equatable, Sendable {
     /// decodes to false, and false is omitted on encode, so every existing recipe
     /// renders byte-identically. Gated by the `audioDucking` capability.
     public var duckMusicDuringSpeech: Bool = false
-    private enum CodingKeys: String, CodingKey { case musicAssetID = "musicAssetId", musicVolume, originalVolume, fadeIn, fadeOut, duckOriginalDuringMusic, muteWindows, narrationAssetID = "narrationAssetId", targetLUFS = "targetLufs", duckMusicDuringSpeech }
+    /// KRI-1562: timeline spans where someone is speaking, sorted and non-overlapping. The server computes them from
+    /// the transcript, so a Talking edit's voice (the video clip's own audio) can duck the `.music` track without
+    /// being an audio-kind clip. Empty is omitted on encode. Gated by the `speechDuck` capability.
+    public var speechWindows: [SpeechWindow] = []
+    /// Gain the music falls to inside a speech window. Nil is `AudioDuckEnvelope.speech`'s default, 0.3.
+    public var speechDuckGain: Double?
+    private enum CodingKeys: String, CodingKey { case musicAssetID = "musicAssetId", musicVolume, originalVolume, fadeIn, fadeOut, duckOriginalDuringMusic, muteWindows, narrationAssetID = "narrationAssetId", targetLUFS = "targetLufs", duckMusicDuringSpeech, speechWindows, speechDuckGain }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         musicAssetID = try c.decodeIfPresent(String.self, forKey: .musicAssetID)
@@ -551,6 +584,8 @@ public struct AudioMixRecipe: Codable, Equatable, Sendable {
         narrationAssetID = try c.decodeIfPresent(String.self, forKey: .narrationAssetID)
         targetLUFS = try c.decodeIfPresent(Double.self, forKey: .targetLUFS)
         duckMusicDuringSpeech = try c.decodeIfPresent(Bool.self, forKey: .duckMusicDuringSpeech) ?? false
+        speechWindows = try c.decodeIfPresent([SpeechWindow].self, forKey: .speechWindows) ?? []
+        speechDuckGain = try c.decodeIfPresent(Double.self, forKey: .speechDuckGain)
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -562,8 +597,10 @@ public struct AudioMixRecipe: Codable, Equatable, Sendable {
         try c.encodeIfPresent(narrationAssetID, forKey: .narrationAssetID)
         try c.encodeIfPresent(targetLUFS, forKey: .targetLUFS)
         if duckMusicDuringSpeech { try c.encode(true, forKey: .duckMusicDuringSpeech) }
+        if !speechWindows.isEmpty { try c.encode(speechWindows, forKey: .speechWindows) }
+        try c.encodeIfPresent(speechDuckGain, forKey: .speechDuckGain)
     }
-    public init(musicAssetID: String? = nil, musicVolume: Double = 1, originalVolume: Double = 1, fadeIn: TimeInterval = 0, fadeOut: TimeInterval = 0, duckOriginalDuringMusic: Bool = false, muteWindows: [AudioMuteWindow] = [], narrationAssetID: String? = nil, targetLUFS: Double? = nil, duckMusicDuringSpeech: Bool = false) { self.duckMusicDuringSpeech = duckMusicDuringSpeech; self.musicAssetID = musicAssetID; self.musicVolume = musicVolume; self.originalVolume = originalVolume; self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.duckOriginalDuringMusic = duckOriginalDuringMusic; self.muteWindows = muteWindows; self.narrationAssetID = narrationAssetID; self.targetLUFS = targetLUFS }
+    public init(musicAssetID: String? = nil, musicVolume: Double = 1, originalVolume: Double = 1, fadeIn: TimeInterval = 0, fadeOut: TimeInterval = 0, duckOriginalDuringMusic: Bool = false, muteWindows: [AudioMuteWindow] = [], narrationAssetID: String? = nil, targetLUFS: Double? = nil, duckMusicDuringSpeech: Bool = false, speechWindows: [SpeechWindow] = [], speechDuckGain: Double? = nil) { self.duckMusicDuringSpeech = duckMusicDuringSpeech; self.speechWindows = speechWindows; self.speechDuckGain = speechDuckGain; self.musicAssetID = musicAssetID; self.musicVolume = musicVolume; self.originalVolume = originalVolume; self.fadeIn = fadeIn; self.fadeOut = fadeOut; self.duckOriginalDuringMusic = duckOriginalDuringMusic; self.muteWindows = muteWindows; self.narrationAssetID = narrationAssetID; self.targetLUFS = targetLUFS }
     public static let `default` = AudioMixRecipe()
 }
 
@@ -591,10 +628,10 @@ public enum MediaCapability: String, Codable, Hashable, Sendable, CaseIterable {
          animatedText, authoredText, crossfade, clipTransitions, goldenHourLook, audioMix,
          variableSpeed, alphaOverlay, hevcDecode, hdr, local1080Export,
          captions, customEffects, mediaCards, carouselEffects, motionPresets, narrationAudio,
-         soundEffects, audioDucking, slidePosts, semanticCamera, musicBed, processedAudio, stillImages, visualVideos, sourceCrop, freehandDrawing, textBend, singleWordText, freezeFrame,
+         soundEffects, audioDucking, slidePosts, semanticCamera, musicBed, processedAudio, stillImages, visualVideos, sourceCrop, freehandDrawing, textBend, textDesigns, singleWordText, freezeFrame,
          behindSubject, speakerBackground, clipTilt, clipBackdropMedia,
-         speakerBackgroundWindows, speakerBackgroundColor, scriptFonts, speakerFrameWindows, backgroundFocus, splitScreen, splitCollapse, splitBlankPanel,
-         colorMoments
+         speakerBackgroundWindows, speakerBackgroundColor, scriptFonts, speakerFrameWindows, backgroundFocus, splitScreen, splitCollapse, splitBlankPanel, montageLayouts,
+         colorMoments, speechDuck, clipDim, speakerSections
 }
 
 public struct Waveform: Codable, Equatable, Sendable { public var sampleRate: Double; public var levels: [Float]; public init(sampleRate: Double, levels: [Float]) { self.sampleRate = sampleRate; self.levels = levels } }

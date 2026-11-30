@@ -14,7 +14,7 @@ import XCTest
         XCTAssertEqual(record.frame.size.width, upload.frame.size.width, accuracy: 1, "Record and Upload are the same size")
         XCTAssertEqual(record.frame.size.height, upload.frame.size.height, accuracy: 1)
         XCTAssertLessThan(typeRow.frame.minY, record.frame.minY, "The video type reads first in the transcript")
-        XCTAssertGreaterThanOrEqual(app.buttons["change-video-type"].frame.height, 44)
+        assertTouchTarget(app.buttons["change-video-type"].frame.height)
         capture(app, "S3.02 Chat, Talk to camera, empty")
 
         app.buttons["change-video-type"].tap()
@@ -193,10 +193,7 @@ import XCTest
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: newChat)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 20), .completed)
         newChat.tap()
-        let talking = app.buttons["format-talking_to_camera"]
-        XCTAssertTrue(talking.waitForExistence(timeout: 10))
-        if !talking.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        talking.tap()
+        app.chooseFormat("talking_to_camera")
         // With footage attached the stage has no Add media entry of its own: the composer + is the way in. Add script
         // opens the camera from Add media, so closing the camera leaves the clip list open.
         let plus = app.buttons["chat-attach"]
@@ -372,10 +369,7 @@ import XCTest
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: newChat)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 20), .completed)
         newChat.tap()
-        let talking = app.buttons["format-talking_to_camera"]
-        XCTAssertTrue(talking.waitForExistence(timeout: 10))
-        if !talking.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        talking.tap()
+        app.chooseFormat("talking_to_camera")
         return app
     }
 

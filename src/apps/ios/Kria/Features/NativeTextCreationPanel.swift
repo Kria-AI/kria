@@ -11,6 +11,8 @@ struct NativeTextCreationPanel: View {
     let onDone: (EditorSelection) -> Void
     /// Opens an existing block for editing. `nil` hides the list.
     var onSelectBlock: ((String) -> Void)?
+    /// KRI-1633: set when the server opened intro styles for this video's title; adds the "Try intro styles" row.
+    var onOpenIntroStyles: (() -> Void)?
     @State private var focused = false
     @Environment(\.nativeEditorConnectedPanel) private var connected
     /// One line of body text plus the editor's insets; it grows with Dynamic Type.
@@ -43,6 +45,7 @@ struct NativeTextCreationPanel: View {
                 .accessibilityIdentifier("native-editor-text-done")
             }
             .nativeEditorPanelResizeSurface()
+            if let open = onOpenIntroStyles { NativeIntroStylesEntryRow(action: { focused = false; open() }) }
             NativeExplicitLineTextEditor(text: Binding(
                 get: { session.pendingText?.text ?? "" },
                 set: { session.updatePendingText($0) }
@@ -117,14 +120,10 @@ struct NativeEditorTextBlockRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                if block.text.isEmpty {
-                    Text("Empty text").foregroundStyle(KriaColor.mutedInk)
-                } else {
-                    Text(block.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                }
-                Text("\(block.kindLabel) · \(block.timeRange)")
-                    .font(KriaFont.body(11)).monospacedDigit().foregroundStyle(KriaColor.mutedInk)
+            if block.text.isEmpty {
+                Text("Empty text").foregroundStyle(KriaColor.mutedInk).frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text(block.text).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             }
             Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(KriaColor.mutedInk)
         }

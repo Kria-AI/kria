@@ -24,6 +24,9 @@ if (
         returncode=2,
     )
 
+# Per-test timing rows for CI; does nothing unless NOVA_CI_TIMES_DIR is set.
+pytest_plugins = ("tests._ci_times", "tests._slow_tests")
+
 os.environ.setdefault("STORAGE_BUCKET", "nova-test")
 os.environ.setdefault("STORAGE_PROVIDER", "gcs")
 os.environ.setdefault("DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/nova_test")
@@ -37,6 +40,12 @@ os.environ.setdefault("ALLOWED_ORIGINS", '["http://localhost:3000"]')
 # test env sets it explicitly — strict-path tests must pass the matching bearer
 # to exercise the real check (rather than relying on a fail-open bypass).
 os.environ.setdefault("INTERNAL_API_KEY", "test-internal-key")
+
+# One database per xdist worker where the runner made them (KRI-1534 train; off by default).
+# Here, before any app module reads DATABASE_URL.
+from tests import _worker_database  # noqa: E402
+
+_worker_database.select(os.environ)
 
 
 @pytest.fixture
@@ -154,7 +163,10 @@ def exclusive_slide_post_delivery():
     with every test added before it: with the file split 35/13 across two workers these
     tests failed in 3 of 5 CI repeats (run 44651481740). A session-level advisory lock
     on its own connection does not depend on the scheduler, and Postgres releases it if
-    the worker dies.
+    the worker dies. CI's shards now keep a file on one worker and give each worker its
+    own database (scripts/ci/api-tests.py); the lock is for every other way this suite
+    runs: a laptop's or the gate runner's ``pytest -n`` on one database, and CI with
+    either switch set back.
     """
 
     db_url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
@@ -164,6 +176,36 @@ def exclusive_slide_post_delivery():
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": 2026112001})
+            yield
+    finally:
+        engine.dispose()
+
+
+@pytest.fixture
+def exclusive_notification_delivery():
+    """Hold one cross-worker lock while a test owns the notification delivery state.
+
+    That state is every ``notification_installations`` and ``notification_deliveries`` row.
+    On one xdist database it is shared, in two ways:
+
+    - an active device token belongs to one installation (the unique index on its
+      fingerprint), and the tests register one fixed token, so two workers in this state at
+      once refuse each other with 409. Main run 45430423656 failed 14 tests that way, seven
+      on each of two workers inside three seconds;
+    - ``discover_deliveries`` acts on every pending activity and installation, so a sweep in
+      one test creates the delivery row another test is about to insert by hand
+      (``uq_notification_delivery_pair``, hosted run 45469233667).
+
+    Same class and same remedy as ``exclusive_slide_post_delivery`` above (KRI-1545). One
+    database per worker would remove all of these locks.
+    """
+
+    db_url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")
+    engine = create_engine(db_url, pool_pre_ping=True)
+    # Once these tests are collected, failure to acquire their lock must fail rather than skip.
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": 2026112401})
             yield
     finally:
         engine.dispose()

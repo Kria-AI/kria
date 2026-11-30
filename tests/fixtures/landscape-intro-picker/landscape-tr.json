@@ -1,0 +1,694 @@
+{
+  "title": "bu y\u0131l\u0131n en b\u00fcy\u00fck tasar\u0131m trendi \u015fu an",
+  "canvas": {
+    "width": 1920,
+    "height": 1080
+  },
+  "preview": {
+    "media_id": "analysis-proxy-ios-day.mp4",
+    "media_kind": "video",
+    "at_s": 1.8,
+    "time_s": 1.8,
+    "text_layers": [
+      {
+        "id": "preview-0",
+        "start": 0.0,
+        "end": 3.0,
+        "anchor_x": 960.0,
+        "anchor_y": 286.524,
+        "rotation_degrees": 0.0,
+        "runs": [
+          {
+            "text": "bu y\u0131l\u0131n en b\u00fcy\u00fck tasar\u0131m trendi",
+            "font_asset_id": "font-InstrumentSerif-Regular.ttf",
+            "font_size": 150.0,
+            "x": 134.70013427734375,
+            "baseline_y": 240.02482397460938,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 127,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 205,
+                "x": 66.44999694824219,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 282,
+                "x": 134.54999542236328,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 222,
+                "x": 160.04999542236328,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 154,
+                "x": 220.1999969482422,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 167,
+                "x": 253.64999771118164,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 154,
+                "x": 286.64999771118164,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 173,
+                "x": 320.0999984741211,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 282,
+                "x": 390.5999984741211,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 137,
+                "x": 416.0999984741211,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 173,
+                "x": 469.3499984741211,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 282,
+                "x": 539.8499984741211,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 127,
+                "x": 565.3499984741211,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 209,
+                "x": 631.7999954223633,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 222,
+                "x": 699.8999938964844,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 209,
+                "x": 760.0499954223633,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 165,
+                "x": 828.1499938964844,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 282,
+                "x": 895.7999954223633,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 202,
+                "x": 921.2999954223633,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 115,
+                "x": 960.1499938964844,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 196,
+                "x": 1019.9999923706055,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 115,
+                "x": 1066.199993133545,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 192,
+                "x": 1126.049991607666,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 154,
+                "x": 1173.7499923706055,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 172,
+                "x": 1207.199993133545,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 282,
+                "x": 1312.799991607666,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 202,
+                "x": 1338.299991607666,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 192,
+                "x": 1377.149990081787,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 137,
+                "x": 1424.8499908447266,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 173,
+                "x": 1478.0999908447266,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 133,
+                "x": 1548.5999908447266,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 153,
+                "x": 1617.1499938964844,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9647058823529412,
+              "green": 0.9058823529411765,
+              "blue": 0.6588235294117647,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 16.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.6274509803921569
+                },
+                "sigma": 12.0,
+                "dx": 0.0,
+                "dy": 6.0
+              }
+            ]
+          },
+          {
+            "text": "\u015fu",
+            "font_asset_id": "font-InstrumentSerif-Regular.ttf",
+            "font_size": 150.0,
+            "x": 902.8499984741211,
+            "baseline_y": 435.0248239746094,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 199,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 205,
+                "x": 46.20000076293945,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9647058823529412,
+              "green": 0.9058823529411765,
+              "blue": 0.6588235294117647,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 16.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.6274509803921569
+                },
+                "sigma": 12.0,
+                "dx": 0.0,
+                "dy": 6.0
+              }
+            ]
+          }
+        ],
+        "effect": "pop-in"
+      },
+      {
+        "id": "preview-1",
+        "start": 0.6,
+        "end": 3.0,
+        "anchor_x": 960.0,
+        "anchor_y": 569.484,
+        "rotation_degrees": 0.0,
+        "runs": [
+          {
+            "text": "an",
+            "font_asset_id": "font-InstrumentSerif-Italic.ttf",
+            "font_size": 140.0,
+            "x": 890.3499984741211,
+            "baseline_y": 617.0847690429688,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 115,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 173,
+                "x": 66.36000061035156,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9647058823529412,
+              "green": 0.9058823529411765,
+              "blue": 0.6588235294117647,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 16.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.6274509803921569
+                },
+                "sigma": 12.0,
+                "dx": 0.0,
+                "dy": 6.0
+              }
+            ]
+          }
+        ],
+        "effect": "pop-in"
+      }
+    ],
+    "fonts": {
+      "font-InstrumentSerif-Regular.ttf": "InstrumentSerif-Regular.ttf",
+      "font-InstrumentSerif-Italic.ttf": "InstrumentSerif-Italic.ttf"
+    },
+    "output_orientation": "landscape"
+  },
+  "layers": [
+    {
+      "id": "text-0",
+      "start": 0.0,
+      "end": 2.2,
+      "anchor_x": 960.0,
+      "anchor_y": 286.524,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "text": "bu y\u0131l\u0131n en b\u00fcy\u00fck tasar\u0131m trendi",
+          "font_asset_id": "font-InstrumentSerif-Regular.ttf",
+          "font_size": 150.0,
+          "x": 134.70013427734375,
+          "baseline_y": 240.02482397460938,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 127,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 205,
+              "x": 66.44999694824219,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 282,
+              "x": 134.54999542236328,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 222,
+              "x": 160.04999542236328,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 154,
+              "x": 220.1999969482422,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 167,
+              "x": 253.64999771118164,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 154,
+              "x": 286.64999771118164,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 173,
+              "x": 320.0999984741211,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 282,
+              "x": 390.5999984741211,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 137,
+              "x": 416.0999984741211,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 173,
+              "x": 469.3499984741211,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 282,
+              "x": 539.8499984741211,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 127,
+              "x": 565.3499984741211,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 209,
+              "x": 631.7999954223633,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 222,
+              "x": 699.8999938964844,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 209,
+              "x": 760.0499954223633,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 165,
+              "x": 828.1499938964844,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 282,
+              "x": 895.7999954223633,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 202,
+              "x": 921.2999954223633,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 115,
+              "x": 960.1499938964844,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 196,
+              "x": 1019.9999923706055,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 115,
+              "x": 1066.199993133545,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 192,
+              "x": 1126.049991607666,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 154,
+              "x": 1173.7499923706055,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 172,
+              "x": 1207.199993133545,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 282,
+              "x": 1312.799991607666,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 202,
+              "x": 1338.299991607666,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 192,
+              "x": 1377.149990081787,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 137,
+              "x": 1424.8499908447266,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 173,
+              "x": 1478.0999908447266,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 133,
+              "x": 1548.5999908447266,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 153,
+              "x": 1617.1499938964844,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9647058823529412,
+            "green": 0.9058823529411765,
+            "blue": 0.6588235294117647,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        },
+        {
+          "text": "\u015fu",
+          "font_asset_id": "font-InstrumentSerif-Regular.ttf",
+          "font_size": 150.0,
+          "x": 902.8499984741211,
+          "baseline_y": 435.0248239746094,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 199,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 205,
+              "x": 46.20000076293945,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9647058823529412,
+            "green": 0.9058823529411765,
+            "blue": 0.6588235294117647,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        }
+      ],
+      "effect": "pop-in"
+    },
+    {
+      "id": "text-1",
+      "start": 0.6,
+      "end": 2.2,
+      "anchor_x": 960.0,
+      "anchor_y": 569.484,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "text": "an",
+          "font_asset_id": "font-InstrumentSerif-Italic.ttf",
+          "font_size": 140.0,
+          "x": 890.3499984741211,
+          "baseline_y": 617.0847690429688,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 115,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 173,
+              "x": 66.36000061035156,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9647058823529412,
+            "green": 0.9058823529411765,
+            "blue": 0.6588235294117647,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        }
+      ],
+      "effect": "pop-in"
+    }
+  ],
+  "fonts": {
+    "font-InstrumentSerif-Regular.ttf": "InstrumentSerif-Regular.ttf",
+    "font-InstrumentSerif-Italic.ttf": "InstrumentSerif-Italic.ttf"
+  }
+}

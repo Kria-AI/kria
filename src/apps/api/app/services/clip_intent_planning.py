@@ -1376,8 +1376,8 @@ async def plan_and_resolve_clip_intents(
                 status="needs_creator",
                 question=say(
                     en=(
-                        "Please restate the complete clip instructions in a shorter message "
-                        "so I can preserve all of them."
+                        "Send the full clip instructions again in a shorter message so I don't "
+                        "lose any of them."
                     ),
                     tr=(
                         "Klip talimatlarının hepsini daha kısa bir mesajda yeniden yazar mısın? "
@@ -1446,13 +1446,13 @@ async def plan_and_resolve_clip_intents(
         else:
             question = say(
                 en=(
-                    "I couldn't safely verify the clip-specific instructions. "
-                    "Please restate which clips to use, group, order, label, or caption."
+                    "I couldn't follow the instructions for specific clips. Tell me again which "
+                    "clips to use, group, order, label or caption."
                 ),
                 tr=(
-                    "Klip talimatlarını güvenle doğrulayamadım. "
-                    "Hangi klipleri kullanacağımı, gruplayacağımı, sıralayacağımı, "
-                    "etiketleyeceğimi ya da yazı ekleyeceğimi yeniden yazar mısın?"
+                    "Belirli kliplerle ilgili talimatlarını anlayamadım. Hangi klipleri "
+                    "kullanacağımı, gruplayacağımı, sıralayacağımı, etiketleyeceğimi ya da yazı "
+                    "ekleyeceğimi yeniden yazar mısın?"
                 ),
             )
         return PlannedIntentResolution(

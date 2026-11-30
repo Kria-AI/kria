@@ -173,7 +173,7 @@ def test_full_creator_request_preserves_all_user_messages_and_current_message_la
 
 def test_phone_editor_reply_replaces_web_validate_and_stage_wording() -> None:
     assert "validate and stage" not in _phone_editor_reply(
-        "I prepared this edit for the editor to validate and stage."
+        "I prepared this edit. The editor will check it and apply it."
     )
     assert _phone_editor_reply("I prepared a tighter opening.") == "I prepared a tighter opening."
 
@@ -396,6 +396,21 @@ async def test_live_creator_plan_releases_transaction_and_offloads_sync_agent(
     assert offloaded is True
 
 
+def _scripted_execute(results):  # noqa: ANN001, ANN202
+    """A fake ``db.execute`` that serves ``results`` in order, except for the ledger's own
+    two-column ``(role, payload)`` read (KRIA_CLIP_ORDER_LEDGER_ENABLED), which has no scripted
+    answer: the planner reads the thread's clip-order entries there and a fresh thread has none."""
+    queue = list(results)
+
+    async def execute(statement, *_args, **_kwargs):  # noqa: ANN001, ANN202
+        columns = getattr(statement, "selected_columns", None)
+        if columns is not None and [c.name for c in columns] == ["role", "payload"]:
+            return SimpleNamespace(all=lambda: [])
+        return queue.pop(0)
+
+    return execute
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("flag_enabled", "outcome", "expected_turn"),
@@ -477,12 +492,14 @@ async def test_live_creator_clip_intent_resolution_is_server_owned_and_fails_clo
     db = SimpleNamespace(
         get=AsyncMock(side_effect=get),
         execute=AsyncMock(
-            side_effect=[
-                SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: history[:1])),
-                SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: history)),
-            ]
-            if flag_enabled
-            else [SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: history))]
+            side_effect=_scripted_execute(
+                [
+                    SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: history[:1])),
+                    SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: history)),
+                ]
+                if flag_enabled
+                else [SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: history))]
+            )
         ),
         rollback=AsyncMock(),
         commit=AsyncMock(),
@@ -943,7 +960,7 @@ async def test_pending_vision_is_not_reported_as_a_match_failure(
     result = await _degraded_clip_intent_turn(monkeypatch, resolver)
 
     assert result.plan.turn_value == "recovery"
-    assert "couldn't reliably match" not in (result.plan.response or "")
+    assert "couldn't match that request" not in (result.plan.response or "")
     assert "still checking" in (result.plan.response or "")
     # KRI-709: a budget stop with saved answers is re-run by the runtime ("go ahead" bug).
     assert result.continuable is True
@@ -963,7 +980,7 @@ async def test_provider_failure_persists_a_reason_code_not_a_bare_apology(
     resolver = AsyncMock(side_effect=RuntimeError("secret creator sentence"))
     result = await _degraded_clip_intent_turn(monkeypatch, resolver)
 
-    assert "couldn't reliably match" in (result.plan.response or "")
+    assert "couldn't match that request" in (result.plan.response or "")
     assert result.continuable is False  # a provider failure is retried by the creator
     assert result.plan.diagnostics["reason"] == "planner_exception"
     assert result.plan.diagnostics["error_type"] == "RuntimeError"

@@ -22,7 +22,7 @@ from app.kria.reply_language import (
     say,
     thread_reply_language,
 )
-from app.models import CreationThreadEvent, Job, PlanItem, PlanItemAsset
+from app.models import CreationThreadEvent, Job, MusicTrack, PlanItem, PlanItemAsset
 from app.routes._copilot import CopilotTurnBody, run_copilot_turn
 from app.routes.generative_jobs import (
     EditorCommitRequest,
@@ -40,6 +40,9 @@ from app.services.phone_speaker_background import (
     BACKGROUND_REFUSALS,
     pin_background_for_commit,
 )
+from app.services.phone_subtitled_editor import is_phone_subtitled_editor_variant
+from app.services.researched_text import chat_text_design
+from app.services.talking_music import UploadedSongRead, uploaded_song
 
 log = structlog.get_logger()
 
@@ -107,10 +110,8 @@ async def execute_visual_removal(db: Any, thread: Any, body: Any, user: Any) -> 
     if variant is None or len(body.message) > 2000:
         reply = (
             say(
-                en="Please shorten this Visuals request to 2,000 characters so I can apply it "
-                "safely.",
-                tr="Bu görsel isteğini güvenle uygulayabilmem için 2.000 karakterin altına "
-                "kısaltır mısın?",
+                en="Shorten this Visuals request to 2,000 characters and I'll apply it.",
+                tr="Bu görsel isteğini 2.000 karaktere kısaltırsan uygularım.",
             )
             if len(body.message) > 2000
             else say(
@@ -292,8 +293,8 @@ async def execute_visual_removal(db: Any, thread: Any, body: Any, user: Any) -> 
             prep = None
             receipt["outcome"] = "unsupported"
             reply = say(
-                en="I couldn’t safely save that Visuals removal. The edit is unchanged.",
-                tr="Görselleri kaldırma işlemini güvenle kaydedemedim. Kurgu aynı kaldı.",
+                en="I couldn’t save that Visuals removal. The edit is unchanged.",
+                tr="Görselleri kaldırma işlemini kaydedemedim. Kurgu aynı kaldı.",
             )
     else:
         # Model prose is not evidence of persistence, even for clarification
@@ -302,8 +303,8 @@ async def execute_visual_removal(db: Any, thread: Any, body: Any, user: Any) -> 
         reply = (
             say(
                 en=(
-                    "Which uploaded image or video Visuals should I remove? "
-                    "Please identify them or say all uploaded Visuals. Nothing was changed."
+                    "Which uploaded photos or videos in Visuals should I remove? Name them, or "
+                    "say all uploaded Visuals. Nothing was changed."
                 ),
                 tr=(
                     "Yüklediğin görsellerden hangilerini kaldırayım? Hangileri olduğunu söyle "
@@ -313,9 +314,8 @@ async def execute_visual_removal(db: Any, thread: Any, body: Any, user: Any) -> 
             if response.outcome == "clarification" and not response.ops
             else say(
                 en=(
-                    "I couldn’t apply that uploaded Visuals removal. Nothing was changed. "
-                    "I can remove supported uploaded image and video Visuals; "
-                    "please identify the ones you want removed."
+                    "I couldn’t remove those Visuals. Nothing was changed. I can remove photos "
+                    "and videos you uploaded to Visuals. Tell me which ones."
                 ),
                 tr=(
                     "Görselleri kaldırma isteğini uygulayamadım. Hiçbir şey değişmedi. "
@@ -375,8 +375,8 @@ async def execute_visual_removal(db: Any, thread: Any, body: Any, user: Any) -> 
                     role="assistant",
                     content=say(
                         en=(
-                            "Your Visuals change was saved, but rendering could not start. "
-                            "Retry the render to update the exported video."
+                            "Your Visuals change is saved, but the video couldn't start. Try "
+                            "again to update the exported video."
                         ),
                         tr=(
                             "Görsel değişikliğin kaydedildi ama video hazırlanmaya "
@@ -391,8 +391,8 @@ async def execute_visual_removal(db: Any, thread: Any, body: Any, user: Any) -> 
 
 def _generic_rejection_reply() -> str:
     return say(
-        en="I couldn't safely apply that change. Nothing was changed.",
-        tr="Bu değişikliği güvenle uygulayamadım. Hiçbir şey değişmedi.",
+        en="I couldn't make that change. Nothing was changed.",
+        tr="Bu değişikliği yapamadım. Hiçbir şey değişmedi.",
     )
 
 
@@ -485,6 +485,10 @@ _OP_PHRASES = {
     "set_background_sequence": "change the backgrounds behind you",
     "set_speaker_frame": "make you small in a corner",
     "clear_speaker_frame": "put you back full screen",
+    "arrange_sections": "change where you are part by part",
+    "set_section_layout": "change where you are in that part",
+    "remove_background_window": "take that picture away",
+    "retime_background_window": "move that picture",
 }
 _OP_PHRASES_TR = {
     "set_edit_direction": "kurgunun yönünü değiştirmek",
@@ -496,6 +500,10 @@ _OP_PHRASES_TR = {
     "set_background_sequence": "arkandaki arka planları değiştirmek",
     "set_speaker_frame": "seni köşede küçültmek",
     "clear_speaker_frame": "seni tekrar tam ekran yapmak",
+    "arrange_sections": "yerini bölüm bölüm değiştirmek",
+    "set_section_layout": "o bölümde yerini değiştirmek",
+    "remove_background_window": "o görseli kaldırmak",
+    "retime_background_window": "o görselin zamanını değiştirmek",
 }
 
 
@@ -695,8 +703,8 @@ async def execute_copilot_edit(
             event_type="assistant_response",
             role="assistant",
             content=say(
-                en="Please shorten this request to 2,000 characters so I can apply it safely.",
-                tr="Bu isteği güvenle uygulayabilmem için 2.000 karakterin altına kısaltır mısın?",
+                en="Shorten this request to 2,000 characters and I'll apply it.",
+                tr="Bu isteği 2.000 karaktere kısaltırsan uygularım.",
             ),
         )
         return {"thread": thread}
@@ -735,6 +743,9 @@ async def execute_copilot_edit(
         ),
         job_id=job_id,
         compile_check=editor_compile_check(job, variant),
+        text_design=chat_text_design(
+            variant, body.message, job_policy=(job.assembly_plan or {}).get("phone_text_style")
+        ),
     )
     rejections = list(getattr(response, "rejection_reasons", None) or []) if honest else []
     unmet = list(getattr(response, "unmet_requests", None) or []) if honest else []
@@ -851,6 +862,19 @@ async def execute_copilot_edit(
             plan_item_id=str(thread.active_plan_item_id),
             visual_assets=visual_assets,
             phone_sfx_catalog_paths=await _phone_subtitled_sfx_paths(db, job, variant),
+            # KRI-1578: a chat change to her own song on a Talking edit re-pins it from the item.
+            uploaded_song=(
+                UploadedSongRead(uploaded_song(await db.get(PlanItem, thread.active_plan_item_id)))
+                if is_phone_subtitled_editor_variant(variant)
+                and thread.active_plan_item_id is not None
+                else None
+            ),
+            # KRI-1562: a chat song on a phone Talking edit is the background-music section.
+            background_music_track=(
+                await db.get(MusicTrack, payload.background_music.track_id)
+                if payload.background_music is not None and payload.background_music.track_id
+                else None
+            ),
         )
         from app.services.finished_style_learning import (
             explicitly_temporary,
@@ -951,8 +975,8 @@ async def finalize_copilot_edit_render(
                 role="assistant",
                 content=say(
                     en=(
-                        "Your change was saved, but rendering could not start. "
-                        "Retry the render to update the exported video."
+                        "Your change is saved, but the video couldn't start. Try again to "
+                        "update the exported video."
                     ),
                     tr=(
                         "Değişikliğin kaydedildi ama video hazırlanmaya başlayamadı. "

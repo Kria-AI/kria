@@ -73,9 +73,22 @@ from app.kria.freeze_ask import (
 from app.kria.narrated_clip_sound_ask import AFTER_VOICE, ClipSoundAsk, requirement_clip_sound
 from app.kria.noise_reduction_ask import wants_engine_noise_reduction
 from app.kria.order_replacement_receipts import VerifiedOrderExecution
+from app.kria.photo_placement import (
+    PhotoPlacementEvidence,
+    draft_photo_placement,
+    planned_photo_placement,
+    rendered_photo_placement,
+    requirement_photo_placement,
+)
 from app.kria.reply_language import CATALOG_REPLY_LANGUAGES, current_reply_language, say
 from app.kria.route_disclosure import is_route_decline_reason
-from app.kria.select_asks import ExclusionFact, only_video_ask
+from app.kria.select_asks import (
+    ExclusionFact,
+    chosen_clips_on,
+    chosen_video_ids,
+    names_chosen_videos,
+    only_video_ask,
+)
 from app.kria.speech_cut_ask import SpeechCutAsk, requirement_speech_cut
 from app.kria.speed_ask import asks_clip_speed
 from app.kria.spoken_text_ask import SPOKEN_TEXT_CUE_KEYS, _fact_speaker, is_spoken_text_bar
@@ -129,8 +142,10 @@ from app.services.length_policy import (
     length_owner,
     natural_length_owner,
 )
-from app.services.order_mode import order_mode, seeded_permutation
+from app.services.order_mode import order_mode, seeded_permutation, unstated_order_default_on
 from app.services.phone_noise_reduction import engine_noise_reduction_available
+from app.services.sfx_capability import FORMAT_LIMIT_LINES as _SFX_FORMAT_LIMIT_LINES
+from app.services.source_length_policy import max_duration_s as source_length_max
 from app.text_fold import capitalize, uses_turkish_case
 from app.text_fold import lower as text_lower
 
@@ -310,6 +325,10 @@ class NarratedStepFact:
     text: str = ""
     out_of_sequence: bool = False
     moment: tuple[str, float | None] | None = None  # (words, shown at)
+    clip: str = ""  # Tahini run: the clip's proxy basename, a clip-scoped ask's other id
+    # #2382 review: where in its clip this step starts (the record omits 0), so the pace
+    # receipt tells a clip playing on from a jump inside the same clip.
+    source_start_s: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -457,6 +476,9 @@ class SpeakerBackgroundFact:
     asked_media_count: int | None = None
     windows_open: bool = False
     frame: str | None = None
+    # KRI-1558: ``frame`` is the corner of the parts drawn small (a layout per section), not one
+    # corner for the whole video.
+    frame_in_parts: bool = False
     asked_frame: str | None = None
     # KRI-1173: the plain colour (``#RRGGBB``) the plan / finished video holds as its fill, and
     # why a colour is not available on this edit ("unavailable" | "app_too_old"; None = it is).
@@ -566,6 +588,16 @@ class PlanFacts:
     # creator already knows about: noted (partial), never a failure.
     sequence_unlocated: tuple[str, ...] = ()
     sequence_unlocated_intent_ids: tuple[str | None, ...] = ()
+    # KRIA_CLIP_ORDER_LEDGER_ENABLED: the creator's described order was applied by an earlier turn
+    # and no longer seats anything (a newer order of theirs stands); never judged for position.
+    sequence_replaced: bool = False
+    # KRIA_CLIP_ORDER_LEDGER_ENABLED: a creator actor changed the order (the approved snapshot
+    # carries it), so the order a draft pins is theirs, not the order the clips were added in.
+    order_confirmed: bool = False
+    # KRIA_STORY_SEQUENCER_ENABLED: the order that snapshot carries holds places the story
+    # sequencer chose (`clip_order_ledger.snapshot_story`), so what the creator did not say is
+    # the AI's story order, and the receipt says so instead of "the order you have them now".
+    order_story: bool = False
     # Leverkusen M2 run 3: (the creator's words, the clip's app number) of each named moment
     # inside one of several clips that no cut is shown to hold (codes in _CLIP_MOMENT_CODES).
     sequence_clip_moments: tuple[tuple[str, int | None], ...] = ()
@@ -574,6 +606,10 @@ class PlanFacts:
     # read off the same outcomes. None = this plan cannot say (not a unified montage), so a
     # stated first/last clip stays unjudged there instead of failing a plan that seated it.
     sequence_spots_met: tuple[str, ...] | None = None
+    # Tahini: the spots ("first" / "last") a strategy draft's resolved order intents seat at
+    # least one clip in, which the phone Voiceover worker pins (`_narrated_brief_labels`).
+    # Only `plan_facts_from_strategy` sets it; empty = none, or not a strategy draft.
+    sequence_pinned_spots: tuple[str, ...] = ()
     texts: tuple[str, ...] = ()
     # 29 Ekim: the whole text of every complete fragment sequence on screen (a title shown a
     # piece at a time), so a `text_sequence` ask is judged by how the words are SHOWN, not by
@@ -650,6 +686,9 @@ class PlanFacts:
     # KRI-558: each clip's output length in screen order (removed clips left out). None =
     # unknown, which keeps a per-clip length ask unjudged (never a false failure).
     clip_output_durations: tuple[float, ...] | None = None
+    photo_clip_durations: tuple[float, ...] | None = None
+    photo_overlay_durations: tuple[float, ...] | None = None
+    photo_placement: PhotoPlacementEvidence | None = None
     # The strategy's edit format, and how many video clips it renders (None when
     # the footage list was not available to count).
     edit_format: str | None = None
@@ -719,6 +758,11 @@ class PlanFacts:
     # checked (no manifest was supplied), so nothing about beats is claimed.
     reaction_beats_available: bool | None = None
     reaction_beats: tuple[BeatFact, ...] | None = None
+    # KRI-1598: the beats on this edit play sound only (a phone montage with a recorded
+    # voiceover, `reaction_beats:sound_only`): the beat check judges the sounds, and a photo,
+    # sticker or closing shot is "not available here", never "couldn't find the photo".
+    # `reaction_beats_available` stays False there (no picture can show).
+    beats_sound_only: bool = False
     # Triggers of beats approval drops because their photo/sticker didn't resolve.
     dropped_beat_triggers: tuple[str, ...] = ()
     # KRI-537: triggers the render never heard in the creator's voice (a phone variant's
@@ -804,6 +848,16 @@ class PlanFacts:
     # None = not known (no manifest, no approved media snapshot, or ids that match nothing).
     attached_media_count: int | None = None
     unused_media_ids: tuple[str, ...] | None = None
+    # KRI-1517: a finished phone Voiceover render whose accepted record says its narration is the
+    # creator's recorded voiceover file (that writer narrates nothing else), and the language the
+    # record heard in it (None = not known). False everywhere else: nothing is claimed.
+    voiceover_file_narration: bool = False
+    voiceover_file_language: str | None = None
+    # KRI-1523: the creator's own videos in attach order (never a photo or a Visuals `asset-`)
+    # and the ones the plan uses / the finished phone render was made from, for a typed "use
+    # only the second clip" ask (`_check_chosen_videos`). None = not known: nothing is claimed.
+    own_video_ids: tuple[str, ...] | None = None
+    used_video_ids: tuple[str, ...] | None = None
     # KRI-547: how a phone Talking render framed a sideways speaker clip for a
     # "vertical / keep my face in frame" ask (`variant["speaker_framing"]`): "face_fill",
     # "letterbox" or "centre_fill", and why. None = no framing receipt (no such ask, a
@@ -1013,6 +1067,13 @@ class PlanFacts:
     # KRI-1164: a finished phone render that plays music under the video (a smart music bed, or
     # a track mixed in rather than only recommended). False = none recorded.
     music_in_render: bool = False
+    # KRI-1562: whether the recipe a phone Talking render pinned plays a song (None = not read),
+    # and the worker's record of the song the creator asked for (`talking_music.RECEIPT_FIELD`).
+    recipe_music: bool | None = None
+    talking_music: Mapping[str, Any] | None = None
+    # KRI-1561: the worker's record of a general sound-effect ask (`phone_sfx_choice_receipt`:
+    # what it placed, or the `SfxLimit` it declined for). None = no ask was served.
+    sfx_choice: Mapping[str, Any] | None = None
     # KRI-1472: untyped whole-video audio rows that restate a typed "only my voice" / "no
     # music" row of the same turn (`voice_only_ask.restated_voice_only_ids`); set by
     # `build_receipts`, which sees the whole brief.
@@ -1046,6 +1107,7 @@ def _beat_facts(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) 
         insert_clips_problems,
         repair_creator_ending_clip,
         repair_creator_reaction_beats,
+        sound_cues_apply,
     )
 
     capability = manifest.capabilities.get(CAPABILITY_REACTION_BEATS)
@@ -1054,6 +1116,10 @@ def _beat_facts(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) 
         parsed = CreativeStrategy.model_validate(dict(strategy))
     except ValueError:
         return {"reaction_beats_available": available}
+    # KRI-1598: a voiceover montage plays the beats' sounds (the repair keeps only those).
+    # `reaction_beats_available` stays False there: no picture can pop up, end or sit above
+    # the title on this edit, and the closing-shot and title-picture checks read it that way.
+    sound_only = not available and sound_cues_apply(manifest, parsed)
     repaired, _notices = repair_creator_reaction_beats(manifest, parsed)
     # A beat the creator named but the beats repair dropped (its photo didn't resolve).
     kept_ids = {beat.beat_id for beat in repaired.reaction_beats or []}
@@ -1106,11 +1172,15 @@ def _beat_facts(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) 
             )
             for b in kept
         ),
-        "dropped_beat_triggers": tuple(
+        # On a sound-only edit a beat is left out for its picture, which is not "not found".
+        "dropped_beat_triggers": ()
+        if sound_only
+        else tuple(
             dict.fromkeys(
                 b.trigger for b in parsed.reaction_beats or [] if b.beat_id not in kept_ids
             )
         ),
+        **({"beats_sound_only": True} if sound_only else {}),
         "closing_requested": raw_closing is not None,
         "closing_visual_id": closing.visual_id if closing is not None else None,
         "closing_badge_requested": bool(raw_closing and raw_closing.badge_visual_id),
@@ -1373,7 +1443,8 @@ def _rendered_speaker_background_fact(variant: Mapping[str, Any]) -> SpeakerBack
                 else None
             ),
             windows_open=True,
-            frame=_frame_preset_name(doc.get("speaker_frame")),
+            frame=_frame_preset_name(doc.get("speaker_frame")) or _small_part_preset(doc),
+            frame_in_parts=not doc.get("speaker_frame") and _small_part_preset(doc) is not None,
             color=str(doc["color"]) if doc.get("color") and not doc.get("media_id") else None,
             # The document is the creator's own edit: its windows decide, never the lane receipt.
             full_screen_opening_s=_opening_seconds(doc.get("full_screen_windows")),
@@ -1404,7 +1475,13 @@ def _rendered_speaker_background_fact(variant: Mapping[str, Any]) -> SpeakerBack
         # (8 windows over 5 photos); a receipt from before that keeps the window count.
         media_count=int(media) if isinstance(media, int) and not isinstance(media, bool) else None,
         windows_open=True,
-        frame=detail.get("speaker_frame") if isinstance(detail.get("speaker_frame"), str) else None,
+        frame=detail.get("speaker_frame")
+        if isinstance(detail.get("speaker_frame"), str)
+        else detail.get("speaker_frame_in_parts")
+        if isinstance(detail.get("speaker_frame_in_parts"), str)
+        else None,
+        frame_in_parts=not isinstance(detail.get("speaker_frame"), str)
+        and isinstance(detail.get("speaker_frame_in_parts"), str),
         color=detail.get("color") if isinstance(detail.get("color"), str) else None,
         full_screen_opening_s=opening_s,
         asked_full_opening=opening_s is not None or opening_code is not None,
@@ -1608,6 +1685,39 @@ def media_use_facts(attached: Sequence[str], used: Iterable[str]) -> dict[str, A
     }
 
 
+def narrated_media_use_facts(
+    clip_paths: Iterable[object],
+    record: Mapping[str, Any],
+    *,
+    voiceover_path: object = None,
+    excluded: Collection[str] = (),
+    media_ids_by_clip: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """KRI-1517: `media_use_facts` for a finished phone Voiceover render.
+
+    ``clip_paths`` are the approved clips (the binding's media snapshot), ``record`` the render's
+    `narrated_alignment`: each step names the clip it plays by its file name (``clip``) and its
+    phone source id (``media_id``). The voiceover file is never one of the clips, and neither is a
+    clip the creator asked to leave out (``excluded``: file names, paths or phone source ids;
+    ``media_ids_by_clip`` maps a file name to its phone source id).
+    """
+    voice = str(voiceover_path or "").rsplit("/", 1)[-1]
+    ids = media_ids_by_clip or {}
+    skip = {str(key).rsplit("/", 1)[-1] for key in excluded if key}
+    attached = [
+        name
+        for name in (str(path).rsplit("/", 1)[-1] for path in clip_paths if path)
+        if name and name != voice and name not in skip and ids.get(name) not in skip
+    ]
+    used = [
+        str(row.get(key) or "")
+        for row in record.get("steps") or []
+        if isinstance(row, Mapping)
+        for key in ("clip", "media_id")
+    ]
+    return media_use_facts(attached, used)
+
+
 def _draft_media_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
     """The creator's clips and photos the strategy leaves out (KRI-1515), as the plan says."""
     own = [m.media_id for m in manifest.media if m.kind in ("video", "image")]
@@ -1615,6 +1725,32 @@ def _draft_media_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManif
     if not selected or strategy.get("media_scope") == "all":
         return media_use_facts(own, own)
     return media_use_facts(own, selected)
+
+
+def _draft_video_use(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> dict:
+    """KRI-1523: the creator's own videos and the ones the strategy uses (`own_video_ids` /
+    `used_video_ids`), read the way native dispatch narrows the clips
+    (`content_plan_build._creator_selected_clip_paths`): a selected list keeps only its own. A
+    video the strategy places itself (an insert, the ending, a backdrop) counts as used too, so a
+    clip that may still play is never reported as left out."""
+    from app.agents._schemas.creator_agent import CreativeStrategy  # noqa: PLC0415
+    from app.kria.clip_scope import placed_media  # noqa: PLC0415
+
+    own = tuple(
+        m.media_id
+        for m in manifest.media
+        if m.kind == "video" and not m.media_id.startswith("asset-")
+    )
+    selected = {str(x) for x in strategy.get("selected_media_ids") or []}
+    # Native dispatch renders a non-empty list whatever the scope says; guided reads `all`.
+    native = strategy.get("render_program") == "native"
+    if not selected or (strategy.get("media_scope") == "all" and not native):
+        return {"own_video_ids": own, "used_video_ids": own}
+    try:
+        selected |= placed_media(CreativeStrategy.model_validate(strategy))
+    except ValueError:
+        return {}  # a strategy that does not parse claims nothing
+    return {"own_video_ids": own, "used_video_ids": tuple(m for m in own if m in selected)}
 
 
 def _video_clip_count(strategy: Mapping[str, Any], manifest: ResolvedCreatorManifest) -> int:
@@ -1725,6 +1861,12 @@ def _shot_text_placements(resolved_intents: object) -> dict[str, tuple[str, ...]
     return placements
 
 
+def _talking_song_lane() -> bool:
+    from app.services.phone_rollout import talking_music_supported  # noqa: PLC0415
+
+    return talking_music_supported(require_client=False)
+
+
 def plan_facts_from_strategy(
     strategy: Mapping[str, Any] | None,
     *,
@@ -1804,11 +1946,13 @@ def plan_facts_from_strategy(
     if manifest is not None:
         extra = _beat_facts(strategy, manifest)
         extra.update(_timed_card_facts(strategy, manifest))
+        extra["photo_placement"] = draft_photo_placement(strategy, manifest)
         extra.update(_speaker_background_facts(strategy, manifest, client_protocol))
         extra["fullscreen_sequence"] = _draft_fullscreen_sequence(strategy, manifest)
         extra["talking_cards_at_render"] = _draft_talking_cards(strategy, manifest)
         extra["video_clip_count"] = _video_clip_count(strategy, manifest)
         extra.update(_draft_media_use(strategy, manifest))
+        extra.update(_draft_video_use(strategy, manifest))
         extra["take_duration_s"] = _selected_video_seconds(strategy, manifest)
         spoken_cap = manifest.capabilities.get("phone_voiceover_spoken_text")
         extra["phone_voiceover_spoken_text"] = bool(spoken_cap and spoken_cap.available)
@@ -1821,13 +1965,20 @@ def plan_facts_from_strategy(
     edit_format = strategy.get("edit_format")
     caption_style = strategy.get("caption_style")
     audio_strategy = strategy.get("audio_strategy")
+    rows = sequence_rows(strategy.get("resolved_clip_intents"))
     last_seats = [
         members[0]
-        for position, _name, members, status in sequence_rows(strategy.get("resolved_clip_intents"))
+        for position, _name, members, status in rows
         if position == "last" and status == "resolved" and len(members) == 1
     ]
+    pinned_spots = {
+        position
+        for position, _name, members, status in rows
+        if position in ("first", "last") and status == "resolved" and members
+    }
     return PlanFacts(
         last_clip_id=str(last_seats[-1]) if last_seats else None,
+        sequence_pinned_spots=tuple(sorted(pinned_spots)),
         clip_ids=tuple(str(c) for c in clip_ids),
         title=str(title) if title else None,
         per_clip_text=per_clip,
@@ -1843,6 +1994,7 @@ def plan_facts_from_strategy(
             str(c) for c in (strategy.get("ordering_fallback_clip_ids") or [])
         ),
         sequence_conflicts=_strategy_sequence_conflicts(strategy),
+        sequence_replaced=_strategy_sequence_replaced(strategy),
         sequence_unlocated=tuple(row["code"] for row in creator_omission_outcomes(strategy)),
         sequence_unlocated_intent_ids=tuple(
             row["intent_id"] for row in creator_omission_outcomes(strategy)
@@ -1862,6 +2014,12 @@ def plan_facts_from_strategy(
         caption_style=str(caption_style) if caption_style else None,
         audio_strategy=str(audio_strategy) if audio_strategy else None,
         song_sync=str(strategy["song_sync"]) if strategy.get("song_sync") else None,
+        # KRI-1578: a Talking draft's song is the upload its manifest offers (no strategy field).
+        **(
+            {"user_song_attached": manifest.has_user_song}
+            if manifest is not None and manifest.edit_format == "subtitled" and _talking_song_lane()
+            else {}
+        ),
         speech_occurrence_answers=tuple(
             dict(a)
             for a in strategy.get("choice_answers") or []
@@ -2035,6 +2193,19 @@ def _sequence_problems(record: Mapping[str, Any], codes: tuple[str | None, ...])
     return tuple(out)
 
 
+def _strategy_sequence_replaced(strategy: Mapping[str, Any]) -> bool:
+    """True when every order row the strategy carries was seated by an earlier turn."""
+    rows = [
+        row
+        for row in strategy.get("resolved_clip_intents") or []
+        if isinstance(row, Mapping)
+        and row.get("op") == "order"
+        and not row.get("order_by")
+        and not row.get("placeholder")
+    ]
+    return bool(rows) and all(row.get("already_seated") for row in rows)
+
+
 def _strategy_sequence_conflicts(strategy: Mapping[str, Any]) -> tuple[str, ...]:
     """Draft-time twin of ``_sequence_problems(record, ("conflict",))`` (KRI-764).
 
@@ -2101,6 +2272,7 @@ def plan_facts_from_unified_montage(record: Mapping[str, Any] | None) -> PlanFac
     )
     return PlanFacts(
         clip_ids=tuple(str(c) for c in record.get("clip_ids") or []),
+        photo_placement=planned_photo_placement(record),
         title=str(title) if title else None,
         title_source=str(title_source) if title_source else None,
         repeat_label_clip_ids=repeats,
@@ -2134,6 +2306,10 @@ def plan_facts_from_unified_montage(record: Mapping[str, Any] | None) -> PlanFac
         sequence_unconfirmed=_sequence_problems(record, ("member_order_unknown",)),
         sequence_absent=_sequence_problems(record, ("absent", "unresolved")),
         sequence_conflicts=_sequence_problems(record, ("conflict",)),
+        sequence_replaced=any(
+            isinstance(row, Mapping) and row.get("op") == "order" and row.get("code") == "replaced"
+            for row in record.get("intent_outcomes") or []
+        ),
         sequence_unlocated=tuple(
             str(row.get("code"))
             for row in record.get("intent_outcomes") or []
@@ -2521,6 +2697,13 @@ NARRATED_ALIGNMENT_FIELD = "narrated_alignment"
 NARRATED_ALIGNED_BASES = frozenset({"spoken_word_alignment", "guide_script_alignment"})
 
 
+def _record_seconds(value: Any) -> float:
+    """A record's seconds field, 0.0 when absent or not a number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value)
+
+
 def plan_facts_from_narrated_alignment(record: Mapping[str, Any] | None) -> PlanFacts:
     """Read verifiable facts off a phone Voiceover render record (KRI-533).
 
@@ -2557,6 +2740,8 @@ def plan_facts_from_narrated_alignment(record: Mapping[str, Any] | None) -> Plan
                 text=" ".join(str(row.get("text") or "").split()),
                 out_of_sequence=row.get("out_of_sequence") is True,
                 moment=moment,
+                clip=str(row.get("clip") or ""),
+                source_start_s=_record_seconds(row.get("source_start_s")),
             )
         )
     basis = record.get("ordering_basis")
@@ -2781,6 +2966,15 @@ def _title_look_text_of(rows: object) -> str | None:
     return title_look_text(live) or None
 
 
+def _intro_plain_text_of(rows: object) -> str | None:
+    """KRI-1611: an intro scene's lines read as her slashless title (``None`` for any other)."""
+    if not isinstance(rows, (list, tuple)) or not rows:
+        return None
+    from app.pipeline.phone_title_look import intro_plain_text  # noqa: PLC0415
+
+    return intro_plain_text([r for r in rows if isinstance(r, Mapping) and not r.get("removed")])
+
+
 def plan_facts_from_editor_payload(
     payload: Mapping[str, Any] | None,
     text_diff: Iterable[Mapping[str, Any]] | None = None,
@@ -2882,8 +3076,11 @@ def plan_facts_from_editor_payload(
     look_text = _title_look_text_of(timing_rows)
     if look_text:
         strings.append(look_text)
+        plain = _intro_plain_text_of(timing_rows)
+        if plain:
+            strings.append(plain)
         if title is not None and title == (look_text.split(" / ", 1)[0]):
-            title = look_text
+            title = plain or look_text
     strings.extend(_cta_joined_texts(timing_rows))
     for entry in text_diff or ():
         if not isinstance(entry, Mapping) or not isinstance(entry.get("after"), str):
@@ -2935,6 +3132,8 @@ def plan_facts_from_editor_payload(
             else None
         ),
         clip_output_durations=_editor_clip_durations(payload),
+        photo_clip_durations=_photo_clip_durations(payload),
+        photo_overlay_durations=_photo_overlay_durations(payload),
         closing_arrow=_has_closing_arrow(payload),
     )
 
@@ -3004,6 +3203,54 @@ def _has_closing_arrow(payload: Mapping[str, Any]) -> bool:
         if window and window[0] < closing[1] and closing[0] < window[1]:
             return True
     return False
+
+
+def _photo_clip_durations(payload: Mapping[str, Any]) -> tuple[float, ...] | None:
+    slots = payload.get("timeline_slots")
+    if not isinstance(slots, list):
+        revision = payload.get("guided_edit_revision")
+        if not isinstance(revision, Mapping):
+            return None
+        kinds = {
+            row.get("media_id"): row.get("kind")
+            for row in revision.get("sources") or []
+            if isinstance(row, Mapping)
+        }
+        slots = [
+            {**row, "media_kind": kinds.get(row.get("media_id"))}
+            for row in revision.get("segments") or []
+            if isinstance(row, Mapping)
+        ]
+    values = []
+    for row in slots:
+        if not isinstance(row, Mapping) or row.get("removed"):
+            continue
+        if row.get("media_kind") == "image":
+            duration = _finite_number(row.get("duration_s"))
+            if duration is None or duration <= 0:
+                return None
+            values.append(duration)
+    return tuple(values) or None
+
+
+def _photo_overlay_durations(payload: Mapping[str, Any]) -> tuple[float, ...] | None:
+    rows = [
+        row
+        for key in ("media_overlays", "phone_timed_cards")
+        for row in (payload.get(key) or [])
+        if isinstance(row, Mapping)
+    ]
+    if not rows:
+        return None
+    values = []
+    for row in rows:
+        if not isinstance(row, Mapping) or row.get("kind") != "image":
+            continue
+        start, end = _finite_number(row.get("start_s")), _finite_number(row.get("end_s"))
+        if start is None or end is None or end <= start:
+            return None
+        values.append(end - start)
+    return tuple(values) or None
 
 
 def _editor_clip_durations(payload: Mapping[str, Any]) -> tuple[float, ...] | None:
@@ -3224,9 +3471,15 @@ def plan_facts_from_phone_variant(variant: Mapping[str, Any] | None) -> PlanFact
     base = plan_facts_from_editor_payload(
         _with_narrated_text_rows(variant), canonical_duration_s=_phone_output_duration(variant)
     )
+    # KRI-1598: a montage-with-voiceover render ("voiceover") plays the voice from its first
+    # frame, so its receipt's times are on the output clock too; its beats are sound only.
+    archetype = variant.get("resolved_archetype")
     changes = _phone_receipt_facts(
-        variant.get("phone_beat_receipt"), timed=variant.get("resolved_archetype") == "narrated"
+        variant.get("phone_beat_receipt"), timed=archetype in ("narrated", "voiceover")
     )
+    if archetype == "voiceover" and changes:
+        changes["beats_sound_only"] = True
+        changes["reaction_beats_available"] = False  # sounds only: no picture on this edit
     measured = _finite_number(variant.get("measured_export_duration_s"))
     if (
         measured is not None
@@ -3279,6 +3532,12 @@ def plan_facts_from_phone_variant(variant: Mapping[str, Any] | None) -> PlanFact
         )  # KRI-1486
     if _rendered_music(variant):
         changes["music_in_render"] = True  # KRI-1164: "No music" is judged against it
+    talking_music = variant.get("talking_music")
+    if isinstance(talking_music, Mapping):
+        changes["talking_music"] = talking_music  # KRI-1562: why an asked song is missing
+    sfx_choice = variant.get("phone_sfx_choice_receipt")
+    if isinstance(sfx_choice, Mapping):
+        changes["sfx_choice"] = sfx_choice  # KRI-1561: what the chooser placed, or why not
     receipt = variant.get("clip_sound")
     if isinstance(receipt, Mapping):
         changes["clip_sound"] = receipt  # KRI-842
@@ -3316,6 +3575,9 @@ def _rendered_music(variant: Mapping[str, Any]) -> bool:
     "reference_only"`, `song_reference`) is not in the file, so it is never music here."""
     if variant.get("smart_music_treatment") or variant.get("background_music_treatment"):
         return True
+    own_song = variant.get("talking_song")
+    if isinstance(own_song, Mapping) and own_song.get("removed") is not True:
+        return True  # KRI-1578: her own song under a phone Talking edit
     return bool(variant.get("music_track_id")) and variant.get("music_playback_mode") != (
         "reference_only"
     )
@@ -3861,6 +4123,7 @@ _MONTAGE_ORDER_FIELDS = (
     "sequence_conflicts",
     "sequence_unlocated",
     "sequence_unlocated_intent_ids",
+    "sequence_replaced",
     "sequence_clip_moments",
     "sequence_spots_met",
     "route_start",
@@ -3914,6 +4177,11 @@ def _rendered_non_video_ids(variant: Mapping[str, Any]) -> tuple[str, ...] | Non
             return None
         if row["kind"] != "video":
             photos.append(str(row.get("media_id") or row["kind"]))
+    photos.extend(
+        str(row.get("media_id") or "image")
+        for row in variant.get("phone_timed_cards") or []
+        if isinstance(row, Mapping) and row.get("kind") == "image"
+    )
     return tuple(dict.fromkeys(photos))
 
 
@@ -4020,6 +4288,7 @@ def plan_facts_from_rendered_montage(
         clip_ids=clip_ids,
         rendered_output=True,
         rendered_montage=True,
+        photo_placement=rendered_photo_placement(record, variant),
         closing_speech=_held_closing_line(record, clip_ids, cuts[-1] if cuts else None),
         closing_quote_status=plan.closing_quote_status,
         closing_quote_text=plan.closing_quote_text,
@@ -4125,9 +4394,9 @@ def _check_per_clip_text(req: BriefRequirement, facts: PlanFacts) -> Requirement
                 "partial",
                 say(
                     en=(
-                        "{len_bad} of {len_facts_per_clip_text} labels still show more than "
-                        "the hour. A re-render can't reformat them; ask me again to change "
-                        "them in the editor."
+                        "{len_bad} of {len_facts_per_clip_text} labels still show more than the "
+                        "hour. Making the video again can't reformat them; ask me again to "
+                        "change them in the editor."
                     ),
                     tr=(
                         "{len_facts_per_clip_text} etiketin {len_bad} tanesi hâlâ saatten "
@@ -4484,6 +4753,28 @@ _ORDER_RULE_NOT_APPLIED = (
     "I can't verify this ordering rule, and the clips are not in an order I can show matches it."
 )
 _ORDER_VERIFIED_ELSEWHERE = frozenset({"song_time", "confirmed", "editor", "attachment_order"})
+# Toroko: what the creator did not say about the order inside a described group is the order
+# they added the clips (`KRIA_UNSTATED_ORDER_DEFAULT_ENABLED`); said on the card, a lowercase
+# clause like the "group first" one below it.
+_UNSTATED_ORDER_DEFAULTED = "where you didn't say, the clips play in the order you added them"
+# ... and once the creator has moved the clips themselves (a drag, an edit, a message) what they
+# did not say stays in the order they have them now, not the order they were added in.
+_UNSTATED_ORDER_KEPT = "where you didn't say, the clips play in the order you have them now"
+# KRIA_STORY_SEQUENCER_ENABLED: ... and when the story sequencer chose those places, the receipt
+# says the choice was the AI's, never the creator's own or the upload order.
+_UNSTATED_ORDER_STORY = (
+    "where you didn't say, I put the clips in the order that tells the story best"
+)
+# KRIA_CLIP_ORDER_LEDGER_ENABLED: an order the creator described earlier was applied then, and a
+# later order of theirs (a drag, an edit, a message) replaced it; the newest statement stands.
+_ORDER_SET_SINCE = "you set the order yourself since, and the order you set is the one that plays"
+# KRI-1592: with `KRIA_UNSTATED_ORDER_DEFAULT_ENABLED` an order ask that nothing in the draft
+# commits to (no writer vouches for it before render, the render contract pins none) is a limit of
+# that kind of video, said plainly, never a hold (`approval_readiness._order_not_promised`). It
+# names no order on purpose: the Talking, voiceover and Visuals writers each play their own.
+_ORDER_NOT_PROMISED = (
+    "I can't promise the clip order on this kind of video yet, so it may not match what you asked"
+)
 _PREFERENCE_STRENGTHS = frozenset({"preference", "prefer", "optional", "soft", "nice_to_have"})
 
 
@@ -4610,6 +4901,22 @@ def _check_random_order(req: BriefRequirement, facts: PlanFacts) -> RequirementR
     return _receipt(req, "met", None)
 
 
+def _narrated_order_promised(req: BriefRequirement, facts: PlanFacts) -> bool:
+    """Tahini (prod job 1d062f21): a stated first / last clip on a phone Voiceover draft.
+
+    That draft has no ordering basis (the voice sets when each clip plays), so the order checker
+    could only say "I can't confirm the order this draft uses" and approval was held. The worker
+    pins exactly the clips the draft's resolved ``first`` / ``last`` order intents seat, and the
+    finished video's record judges the seat (`_check_narrated_order`). So when every spot the
+    ask names is seated that way, the draft promises that seat, and only it: the order inside
+    an opening group and "while I say the first two sentences" are the alignment agent's, read
+    by nothing. A filming-order key (the caller) or a spot nothing seats keeps today's answer."""
+    if not (_narrated_draft(facts) and _narrated_draft_promises_on()):
+        return False
+    spots = [spot for key, spot, _verb in _ORDER_ANCHOR_FACTS if req.facts.get(key)]
+    return bool(spots) and all(spot in facts.sequence_pinned_spots for spot in spots)
+
+
 def _check_order(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     """A required order is met, partly met (an honest fallback), or FAILED. Neutral
     (unchecked) is only for an optional preference, and for a draft that has not been
@@ -4666,14 +4973,43 @@ def _check_order(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     key = str(req.facts.get("key") or req.facts.get("by") or "").casefold()
     required = facts.strict_order and _order_is_required(req)
     unmet = "not_possible" if required else "partial"
+    if (
+        facts.sequence_replaced
+        and key not in _CAPTURE_ORDER_KEYS
+        and not facts.sequence_unmet
+        and not facts.sequence_absent
+        and not facts.sequence_conflicts
+        and facts.ordering_basis not in {"random", "capture_time"}
+    ):
+        # The described order was applied earlier and a newer order of the creator's stands: an
+        # old ask is never judged against what they did since (`clip_order_ledger`).
+        return _receipt(req, "met", _ORDER_SET_SINCE)
     if not facts.ordering_basis:
         if required and facts.rendered_output:
             return _receipt(req, "not_possible", _ORDER_NOT_RECORDED)
+        if not key and _narrated_order_promised(req, facts):
+            return _receipt(req, "partial", _NARRATED_ORDER_PLAN)
         return _receipt(req, "partial", _CANT_CONFIRM_ORDER)
     basis = facts.ordering_basis
     reversed_reason = _route_reversed_reason(req, facts)
     if reversed_reason is not None:
         return _receipt(req, "partial", reversed_reason)
+    if (
+        basis == "attachment_order"
+        and key not in _CAPTURE_ORDER_KEYS
+        and key != "attachment"  # a stated basis: `choice_questions.ATTACHMENT_ORDER_KEY`
+        and not facts.sequence_statuses
+        and unstated_order_default_on()
+    ):
+        # A draft that pins the upload order under a described sequence (the render contract's
+        # default for what the creator left unsaid; the phone verifier refuses any other order).
+        if facts.sequence_unlocated:
+            return _receipt(req, "partial", _unlocated_moments_reason(facts))
+        if facts.order_story:
+            return _receipt(req, "met", _UNSTATED_ORDER_STORY)
+        return _receipt(
+            req, "met", _UNSTATED_ORDER_KEPT if facts.order_confirmed else _UNSTATED_ORDER_DEFAULTED
+        )
     if basis == _CREATOR_LIST_BASIS and key not in _CAPTURE_ORDER_KEYS:
         # KRI-1112: the creator listed every clip the edit shows, one at a time, and the render
         # contract pins that list (`creator_render_contract._creator_listed_order`).
@@ -5591,6 +5927,23 @@ _FRAME_WORDS = {
 }
 
 
+def _corner_words(fact: SpeakerBackgroundFact) -> tuple[str, str] | None:
+    """The corner the speaker sits in as (en, tr) words; "in some parts" when she is small only in
+    the parts a layout per section draws small (KRI-1558)."""
+    corner = _FRAME_WORDS.get(fact.frame or "")
+    if corner is None or not fact.frame_in_parts:
+        return corner
+    return (f"{corner[0]} in some parts", f"bazı bölümlerde {corner[1]}")
+
+
+def _small_part_preset(doc: Mapping[str, Any]) -> str | None:
+    """KRI-1558: the corner of the first part a layout per section draws small, else None."""
+    for window in doc.get("layout_windows") or ():
+        if isinstance(window, Mapping) and window.get("layout") == "small":
+            return _frame_preset_name(window.get("speaker_frame"))
+    return None
+
+
 def _sb(text: str, suffix: str = ".") -> str:
     """A static background reason in the chat's language (its Turkish twin is in `_REASON_TR`)."""
     return say(en=text, tr=_REASON_TR[text]) + suffix
@@ -5713,7 +6066,7 @@ def _check_background_color(
         # One photo repeated in every window does not take turns with anything.
         en += "; one photo or video sits over it"
         tr += "; üstünde tek bir fotoğraf ya da video duruyor"
-    corner = _FRAME_WORDS.get(fact.frame or "")
+    corner = _corner_words(fact)
     if corner:
         en += f"; you're {corner[0]}"
         tr += f"; sen {corner[1]}sın"
@@ -5928,7 +6281,7 @@ def _check_speaker_background_core(req: BriefRequirement, facts: PlanFacts) -> R
                 asked=asked,
             ),
         )
-    corner = _FRAME_WORDS.get(fact.frame or "")
+    corner = _corner_words(fact)
     if not _background_never_changes(fact):
         shown = _background_media_shown(fact)
         en = f"{shown} photos or videos take turns behind you"
@@ -6443,8 +6796,8 @@ def _ending_clip_why(code: str | None) -> str:
         )
     if code == "media_lanes_disabled":
         return say(
-            en="This iPhone render can't place pictures and videos around your talk yet",
-            tr="Bu iPhone oluşturması konuşmanın çevresine resim ve video koyamıyor henüz",
+            en="Your iPhone can't place pictures and videos around your talk yet",
+            tr="iPhone'un konuşmanın çevresine henüz resim ve video koyamıyor",
         )
     if code == "audio_mix_not_verified":
         return say(
@@ -6597,8 +6950,9 @@ def _insert_clip_why(code: str | None) -> str:
             tr="İstediğin önceki klibe çok yakın olurdu",
         ),
         "too_long": say(
-            en="That clip is over 5 minutes, the longest a clip in your video can be",
-            tr="Bu klip 5 dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir",
+            en="That clip is over {minutes:g} minutes, the longest a clip in your video can be",
+            tr="Bu klip {minutes:g} dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir",
+            minutes=source_length_max("talking_clip") / 60,
         ),
         "too_many": say(
             en="A talk can pause for at most 20 clips, and that is more than that",
@@ -7098,12 +7452,24 @@ _FOOTAGE_SOUND_LOOSE = (
 # footage") are left out: "the clips under my voiceover" is which pictures play.
 _BED_BARE_SOURCE = r"(?:crowd|wind|traffic|street)"
 _OWN_VOICE = r"(?:my|the|our) (?:voice(?:[ -]?over)?|narration)"
+# Tahini (prod job 1d062f21): any other source named with "sounds" / "noises" ("Keep kitchen
+# sounds quiet under my voice."), on the same terms as the bare sources. Only the source word is
+# consumed (the noun is a lookahead), so every match the pattern made before is still made; a
+# voice ("my voice sounds clear"), a pronoun ("it sounds quiet") or music is never the footage's
+# sound. Counted only with
+# `narrated_draft_promises_enabled` (`_names_footage_sound`).
+_BED_SOURCE_WORD = (
+    r"(?!(?:voice\w*|narration|music|songs?|it|this|that|everything|something|nothing"
+    r"|which|what|who|he|she|they|i|you|we)\b)[^\W\d_]+(?= (?:sounds|noises)\b)"
+)
 # The named sound first, so "crowd noise" is never the ``bare`` group; the bare alternatives
 # consume only their own word, so a named sound later in the sentence is still found.
 _BED_NOISE_RE = re.compile(
     rf"\b{_FOOTAGE_SOUND_LOOSE}\b|\bg[üu]r[üu]lt[üu]"
     rf"|(?P<bare>\b{_BED_BARE_SOURCE}\b(?=.*\b{_OWN_VOICE}\b)"
     rf"|\b{_OWN_VOICE}\b(?=.*\b{_BED_BARE_SOURCE}\b))"
+    rf"|(?P<sounds>\b{_BED_SOURCE_WORD}(?=.*\b{_OWN_VOICE}\b)"
+    rf"|\b{_OWN_VOICE}\b(?=.*\b{_BED_SOURCE_WORD}))"
 )
 _BED_NAMED_RE = re.compile(rf"\b{_FOOTAGE_SOUND_STRICT}\b")
 # Quiet wording about the bed. Bare adjectives ("soft", "calm") only count with
@@ -7134,8 +7500,15 @@ SOURCE_MUTED_INTENT = "source_muted"
 # nothing about the footage's own sound (that is `source_muted`), so none of the bed readers
 # below claim it; `_check_no_music` does.
 NO_MUSIC_INTENT = "no_music"
+# KRI-1562: "with some chill music." typed the same way; `_check_music_ask` judges it on a phone
+# Talking edit, and a live `no_music` always wins over it.
+MUSIC_INTENT = "music"
 # KRI-1405: "No sound effects." typed the same way; `_check_no_sound_effects` judges it.
 NO_SOUND_EFFECTS_INTENT = "no_sound_effects"
+# KRI-1561: "add sound effects where they fit" typed the same way (taught while `sfx_ask_taught`);
+# `_check_sfx_ask` judges it against the worker's `phone_sfx_choice_receipt`. A live
+# `no_sound_effects` is its opposite and is removed by the brief writer, never both live.
+SOUND_EFFECTS_INTENT = "sound_effects"
 
 
 def _typed_audio_intent(req: BriefRequirement) -> str | None:
@@ -7153,9 +7526,17 @@ def _names_footage_sound(req: BriefRequirement, text: str) -> bool:
     the creator's own voice in the sentence) counts only on a row the brief filed as `audio`
     (the crowd in a `style` or `select` row is a picture) and never beside mute wording (a
     mute is `_wants_bed_muted`'s, KRI-821).
+
+    Tahini: "kitchen sounds" (the ``sounds`` group) counts on the same terms as a bare source,
+    with `narrated_draft_promises_enabled`; off, its matches are dropped, which leaves exactly
+    the matches the pattern made before it had the group.
     """
-    found = list(_BED_NOISE_RE.finditer(text))
-    if any(match.group("bare") is None for match in found):
+    found = [
+        match
+        for match in _BED_NOISE_RE.finditer(text)
+        if match.group("sounds") is None or _narrated_draft_promises_on()
+    ]
+    if any(match.group("bare") is None and match.group("sounds") is None for match in found):
         return True
     return bool(found) and req.kind == "audio" and not _BED_MUTE_RE.search(text)
 
@@ -7228,6 +7609,25 @@ def wants_no_music(req: BriefRequirement) -> bool:
     return req.kind == "audio" and _typed_audio_intent(req) == NO_MUSIC_INTENT
 
 
+def wants_music(req: BriefRequirement) -> bool:
+    """KRI-1562: "with some chill music" as the brief writer typed it (``audio_intent: music``,
+    taught while `music_ask_taught`). Only the typed fact counts, never the words (KRI-667)."""
+    return req.kind == "audio" and _typed_audio_intent(req) == MUSIC_INTENT
+
+
+def wants_sound_effects(req: BriefRequirement) -> bool:
+    """KRI-1561: "add sound effects where they fit" as the brief writer typed it
+    (``audio_intent: sound_effects``, taught while `sfx_ask_taught`). Only the typed fact counts,
+    never the words (KRI-667)."""
+    return req.kind == "audio" and _typed_audio_intent(req) == SOUND_EFFECTS_INTENT
+
+
+def music_mood(req: BriefRequirement) -> str | None:
+    """The kind of music the creator named for a `wants_music` ask ("chill"), in their words."""
+    value = req.facts.get("music_mood") if isinstance(req.facts, Mapping) else None
+    return " ".join(value.split())[:60] if isinstance(value, str) and value.strip() else None
+
+
 def wants_no_sound_effects(req: BriefRequirement) -> bool:
     """KRI-1405: "No sound effects." as the brief writer typed it (``no_sound_effects``).
 
@@ -7282,6 +7682,94 @@ def _check_no_music(req: BriefRequirement, facts: PlanFacts) -> RequirementRecei
             say(en="No music, as asked.", tr="İstediğin gibi müzik yok."),
         )
     return _receipt(req, "partial", _NO_CHECKER)
+
+
+def _check_music_ask(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
+    """KRI-1562: "with some chill music" on a phone Talking edit.
+
+    A finished video is judged by its pinned recipe (`recipe_music`): met only when a song
+    plays there, never because a treatment is stored. With the rollout closed a Talking video
+    can't add one (the answer it gave before). Missing, it says why (the worker's
+    `talking_music` receipt), else that there is none. A draft promises the creator's own
+    uploaded song (KRI-1578); with none uploaded it asks for it, unless the library lane
+    (``TALKING_LIBRARY_MUSIC_ENABLED``) may still pick one.
+    """
+    from app.services import talking_music  # noqa: PLC0415
+    from app.services.phone_rollout import talking_music_supported  # noqa: PLC0415
+
+    if facts.rendered_variant and facts.recipe_music:
+        return _receipt(req, "met", None, stage="checked")
+    if not talking_music_supported(require_client=False):
+        return _receipt(req, "not_possible", _TALKING_NO_SUCH_EDIT)
+    if facts.rendered_variant:
+        if facts.recipe_music is None:
+            return _receipt(req, "partial", _NO_CHECKER)
+        reason = {
+            talking_music.APP_TOO_OLD: _MUSIC_APP_TOO_OLD,
+            talking_music.EMPTY_LIBRARY: _MUSIC_EMPTY_LIBRARY,
+            talking_music.NO_MATCH: _MUSIC_NO_MATCH,
+            talking_music.SONG_UNAVAILABLE: _MUSIC_SONG_UNAVAILABLE,
+            talking_music.NO_UPLOAD: _MUSIC_SEND_SONG,
+        }.get(str((facts.talking_music or {}).get("reason") or ""), _MUSIC_NOT_PLAYED)
+        return _receipt(req, "not_possible", reason, stage="checked")
+    if facts.user_song_attached:
+        return _receipt(req, "partial", _MUSIC_PLAN_OWN_SONG)
+    if facts.user_song_attached is False and not talking_music.library_music_enabled():
+        return _receipt(req, "not_possible", _MUSIC_SEND_SONG)
+    return _receipt(req, "partial", _MUSIC_PLAN)
+
+
+def _sfx_placed(count: int) -> str:
+    if count == 1:
+        return say(en="I added 1 sound effect", tr="1 ses efekti ekledim")
+    return say(en="I added {count} sound effects", tr="{count} ses efekti ekledim", count=count)
+
+
+def _check_sfx_ask(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
+    """KRI-1561: "add sound effects where they fit" on a phone Talking, Voiceover or montage edit.
+
+    A finished video is judged by the worker's receipt (`sfx_choice`): met only when it placed
+    effects (and says how many), else not possible with the REAL reason, the closed gate or the
+    chooser's decline (`sfx_capability.limit_line`), never "A Talking video can't do this". A
+    Talking or Voiceover render with no receipt had no ask to serve. A draft promises the
+    effects while the writer's gate is open and names the gate when it is not. Any other
+    format has no way to judge it here (neutral, as before).
+
+    Only a worker writes the receipt, so one present is read on every writer (KRI-1598): the
+    montage with a voiceover and the speech-cut writers set neither rendered flag, and their
+    receipts were never read.
+    """
+    from app.services.sfx_capability import (  # noqa: PLC0415
+        guided_sfx_limit,
+        limit_line,
+        subtitled_sfx_limit,
+        voiceover_sfx_limit,
+    )
+    from app.services.sfx_chooser import SfxLimit  # noqa: PLC0415
+
+    choice = facts.sfx_choice
+    if choice is not None:
+        placed = choice.get("placed")
+        if isinstance(placed, list) and placed:
+            return _receipt(req, "met", _sfx_placed(len(placed)), stage="checked")
+        try:
+            reason = limit_line(SfxLimit(str(choice.get("declined"))))
+        except ValueError:
+            reason = _SFX_NOT_PLACED
+        return _receipt(req, "not_possible", reason, stage="checked")
+    if facts.phone_talking:
+        limit = subtitled_sfx_limit()
+    elif facts.phone_narrated:
+        limit = voiceover_sfx_limit()
+    elif facts.phone_montage:
+        limit = guided_sfx_limit()
+    else:
+        return _receipt(req, "partial", _NO_CHECKER)
+    if facts.rendered_variant or facts.rendered_montage:
+        return _receipt(req, "not_possible", _SFX_NOT_PLACED, stage="checked")
+    if limit is not None:
+        return _receipt(req, "not_possible", limit_line(limit), stage="checked")
+    return _receipt(req, "partial", _SFX_PLAN_MONTAGE if facts.phone_montage else _SFX_PLAN)
 
 
 def _check_voice_only(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
@@ -7448,6 +7936,9 @@ _SONG_NOT_USED = "This draft doesn't use your song."
 _SONG_IN_BACKGROUND = (
     "This draft plays your song in the background; your clips aren't matched to its words."
 )
+_SONG_TALKING_NO_LIPSYNC = (
+    "Lip-sync needs a Lip-sync video; on a Talking video your song plays quietly under your voice."
+)
 # Start of the reason on a "mute the footage sound" ask the voiceover mix cannot fully meet
 # (the footage sound is a quiet bed under the voice, never off): a limit of the format.
 _BED_STILL_PLAYS = "The footage sound still plays"
@@ -7467,15 +7958,32 @@ _CLEANUP_SEVERAL_TAKES = (
 )
 # Qendresa 13 (TIGHT_PAUSE_CUT_ENABLED): "cut out all my pauses so it's tight". Only said when the
 # flag is on and the ask wants every pause gone; the draft promises 0.3 s, the finished video
-# reports what the render measured.
+# reports what the render measured. KRI-1524: the render skips the 0.3 s cut on a take with loud
+# background sound (`tight_pause_cut.take_noise`) and the draft cannot hear the take yet, so every
+# promise names that exception before approval (Cusco DJI T1 learned it after the render). Each
+# stays short: tight + a named line + a restart, joined, must fit one 300-character receipt.
 _TIGHT_PLANNED = (
+    "Speech cleanup cuts every pause to about 0.3 s unless a take is noisy, and I'll tell you "
+    "after if any stay longer"
+)
+_TIGHT_AT_APPROVAL = (
+    "Choose Clean up speech when you approve: every pause is cut to about 0.3 s unless a take "
+    "is noisy"
+)
+_TIGHT_IF_OFFERED = (
+    "If Clean up speech is offered when you approve, choose it: every pause is cut to about "
+    "0.3 s unless a take is noisy"
+)
+# KRI-1524: the same three promises before the noisy-take exception. Drafts stored with them
+# (written before this change, approved after) are still render promises and format limits.
+_TIGHT_PLANNED_PRE_1524 = (
     "Speech cleanup cuts every pause down to about 0.3 s, and I'll tell you after if any "
     "stay longer"
 )
-_TIGHT_AT_APPROVAL = (
+_TIGHT_AT_APPROVAL_PRE_1524 = (
     "Choose Clean up speech when you approve and every pause is cut down to about 0.3 s"
 )
-_TIGHT_IF_OFFERED = (
+_TIGHT_IF_OFFERED_PRE_1524 = (
     "If Clean up speech is offered when you approve, choose it and every pause is cut down "
     "to about 0.3 s"
 )
@@ -7501,6 +8009,9 @@ _TIGHT_STATIC_LINES: tuple[str, ...] = (
     _TIGHT_PLANNED,
     _TIGHT_AT_APPROVAL,
     _TIGHT_IF_OFFERED,
+    _TIGHT_PLANNED_PRE_1524,
+    _TIGHT_AT_APPROVAL_PRE_1524,
+    _TIGHT_IF_OFFERED_PRE_1524,
     _TIGHT_KIND_LONG_ONLY,
     _TIGHT_RENDER_LONG_ONLY,
     _TIGHT_UNMEASURED,
@@ -7583,6 +8094,13 @@ _TEXT_CURVED = "curved"
 _SKIPPED_CLIP_PLAYS = "The clip you asked to skip is still in the video"
 # KRI-1488: an untyped `select` row met by an edit made from the one video attached.
 _EDIT_USES_YOUR_TAKE = "This video is made from the one video you attached"
+# KRI-1523: a pick among several of the creator's videos the server cannot tell (an untyped
+# `select` row, or ids that name no own video) on a phone Talking edit. Not a format limit: the
+# creator can remove a clip or name one. Before, it read `_TALKING_NO_SUCH_EDIT`.
+_TALKING_WHICH_CLIP = (
+    "I can't tell which clip you mean: remove the clips you don't want from this chat and I'll "
+    "make it from the rest"
+)
 _PHOTO_IN_CLIPS_ONLY = "The video still has a photo in it"
 # KRI-828: the freeze is planned, but no analysed moment of the clips matches the creator's
 # words for it (or two do), so no frame is guessed.
@@ -7641,6 +8159,33 @@ _NO_CLIP_SOUND_UNDER_VOICE = "No clip's own sound plays under your voice"
 # outside what it can draw. Static strings: `is_judged` / `is_format_limit` read them by prefix.
 _TALKING_NO_SUCH_EDIT = "A Talking video can't do this, so it stays as filmed"
 _TALKING_NO_SPOKEN_TEXT = "A Talking video can't show text at a word you say yet"
+# KRI-1562: "with some chill music" on a phone Talking edit. The plan is a render promise; the
+# rest say why the finished video has no song (`talking_music` receipt reasons).
+_MUSIC_PLAN = "I'll pick a song from the music library and play it quietly under your voice"
+# KRI-1561: the sound effects the writer will choose, and the finished video with none.
+_SFX_PLAN = "I'll place sound effects where your speech and pauses call for them"
+# A montage has no speech: its effects land on the cuts between the clips.
+_SFX_PLAN_MONTAGE = "I'll place sound effects on the cuts where your clips change"
+_SFX_NOT_PLACED = "The finished video has no sound effects"
+_MUSIC_NOT_PLAYED = "The finished video has no music"
+_MUSIC_APP_TOO_OLD = "Your iPhone app is too old to play music under your voice; update it first"
+_MUSIC_EMPTY_LIBRARY = "The music library has no song I can add yet, so the video has no music"
+_MUSIC_NO_MATCH = "I couldn't pick a song from the music library, so the video has no music"
+_MUSIC_SONG_UNAVAILABLE = "The song I picked is no longer available, so the video has no music"
+# KRI-1578: the song is the creator's own upload; the library is closed to new songs.
+_MUSIC_PLAN_OWN_SONG = "I'll play your song quietly under your voice"
+_MUSIC_SEND_SONG = (
+    "I can't add songs from the music library. Send me the song you want and I'll play it "
+    "quietly under your voice"
+)
+_MUSIC_MISSING: tuple[str, ...] = (
+    _MUSIC_NOT_PLAYED,
+    _MUSIC_APP_TOO_OLD,
+    _MUSIC_EMPTY_LIBRARY,
+    _MUSIC_NO_MATCH,
+    _MUSIC_SONG_UNAVAILABLE,
+    _MUSIC_SEND_SONG,
+)
 _TALKING_OPENING_CUT_PLAN = (
     "I'll start the video at that line if I find it in your take; if not, it opens at the start"
 )
@@ -7696,6 +8241,8 @@ _TALKING_LIST_LABEL_PLAN = (
 # voiceover yet, so it is a promise, not "met"; the finished render's beat receipt decides
 # (placed = met, never heard = "I never heard ... in your voice").
 _NARRATED_BEAT_PLAN = "I'll show it when I hear those words in your voiceover"
+# KRI-1598: a voiceover montage's sound cue waits for the voice the same way (sound only).
+_MONTAGE_SOUND_CUE_PLAN = "I'll play it when I hear those words in your voiceover"
 # KRI-1489: moments the creator described rather than quoted ("Vela's 2 posts"), which the plan's
 # other pop-ins may answer on the words she actually says. Only their count matches; nothing
 # says which picture stands for which moment (or that any does), so the line claims no match:
@@ -7720,6 +8267,18 @@ _NARRATED_CAPTIONS_PLAN = (
     "A voiceover edit always shows captions of what you say, and I'll check them against "
     "your request in the finished video"
 )
+# Tahini (prod job 1d062f21, 2026-11-17): "Keep my whole voiceover" on a phone Voiceover DRAFT
+# (`_whole_voiceover_receipt`). That writer plays the recorded voiceover whole and cuts the
+# footage to it; only a speech cleanup the creator turns on at approval, or a line they asked
+# to cut, takes anything out, so the finished video is judged by what its cleanup did.
+_NARRATED_WHOLE_VOICEOVER_PLAN = "Your whole voiceover plays and the pictures are cut to it"
+_VOICEOVER_CUT = "Some pauses or lines were cut from your voiceover, so it doesn't play whole."
+# Tahini: a first / last clip on a phone Voiceover DRAFT that the draft's resolved order intents
+# pin (`_narrated_order_promised`). The worker seats them (`_narrated_brief_labels`) and the
+# finished video's record judges the seat (`_check_narrated_order`).
+_NARRATED_ORDER_PLAN = (
+    "I'll put the clips you named first or last as you asked, and check it in the finished video"
+)
 # KRI-1235: what a draft promises the render (or the approval card's Clean up speech choice)
 # does with an ask, and says after: never a shortfall to hold the first draft over. Approval
 # readiness approves a checked partial receipt whose reason is only these, each part exact and
@@ -7734,14 +8293,24 @@ RENDER_PROMISE_REASONS: tuple[str, ...] = (
     _CLEANUP_IF_OFFERED,
     _NAMED_CUT_AT_RENDER,
     _RESTART_CUT_AT_APPROVAL,
-    # Qendresa 13: every pause cut down to about 0.3 s.
+    # Qendresa 13: every pause cut down to about 0.3 s (KRI-1524: unless a take is noisy).
     _TIGHT_PLANNED,
     _TIGHT_AT_APPROVAL,
     _TIGHT_IF_OFFERED,
+    _TIGHT_PLANNED_PRE_1524,
+    _TIGHT_AT_APPROVAL_PRE_1524,
+    _TIGHT_IF_OFFERED_PRE_1524,
     # Qendresa 14: the arrow beside the "comment WORD" ending.
     _CLOSING_ARROW_PLAN,
     # KRI-1346: the colour card after the last word.
     _CC_PLAN,
+    # KRI-1562: the library song under the talk.
+    _MUSIC_PLAN,
+    # KRI-1561: the sound effects the writer chooses for a general ask.
+    _SFX_PLAN,
+    _SFX_PLAN_MONTAGE,
+    # KRI-1578: the creator's own song under the talk.
+    _MUSIC_PLAN_OWN_SONG,
     # KRI-1322: the picture above the opening title.
     _TITLE_PICTURE_PLAN,
     # KRI-1304 leftover: the zoom onto the recordings' text.
@@ -7757,10 +8326,14 @@ RENDER_PROMISE_REASONS: tuple[str, ...] = (
     # KRI-1356 / KRI-1357: a phone Voiceover draft's word cues wait for the voice.
     _NARRATED_BEAT_PLAN,
     _NARRATED_FOOTAGE_CUE_PLAN,
+    _MONTAGE_SOUND_CUE_PLAN,
     # KRI-1489: described moments answered only by a count of the other pop-ins.
     _DESCRIBED_POPINS_PLAN,
     # KRI-1465: a phone Voiceover draft's captions wait for the render too.
     _NARRATED_CAPTIONS_PLAN,
+    # Tahini: its whole voiceover and its pinned first / last clips as well.
+    _NARRATED_WHOLE_VOICEOVER_PLAN,
+    _NARRATED_ORDER_PLAN,
 )
 # KRI-793: what a phone Talking draft says about a captions ask naming a language or words
 # to spell: the writer captions everything said in the take (an off-camera voice too), and
@@ -7934,6 +8507,10 @@ _REASON_TR: dict[str, str] = {
     _TEXT_CURVED: "kavisli",
     _SKIPPED_CLIP_PLAYS: "Çıkarmanı istediğin klip hâlâ videoda",
     _EDIT_USES_YOUR_TAKE: "Bu video eklediğin tek videodan yapılıyor",
+    _TALKING_WHICH_CLIP: (
+        "Hangi klibi kastettiğini anlayamadım: istemediğin klipleri bu sohbetten çıkar, "
+        "kalanlardan yapayım"
+    ),
     _PHOTO_IN_CLIPS_ONLY: "Videoda hâlâ bir fotoğraf var",
     _NO_FREEZE_FRAME: (
         "Bu düzenlemede henüz bir kareyi donduramıyorum, o yüzden o an normal akıyor"
@@ -7994,14 +8571,26 @@ _REASON_TR: dict[str, str] = {
         "Konuşma temizliği bu proje için henüz yok, o yüzden duraklamalar kalıyor"
     ),
     _TIGHT_PLANNED: (
-        "Konuşma temizliği her duraklamayı yaklaşık 0,3 sn'ye kadar kısaltır, daha uzun kalan "
-        "olursa sonra sana söylerim"
+        "Konuşma temizliği her duraklamayı yaklaşık 0,3 sn'ye kadar kısaltır (gürültülü "
+        "çekimler hariç), daha uzun kalan olursa sonra sana söylerim"
     ),
     _TIGHT_AT_APPROVAL: (
         "Onaylarken \u201cKonuşmayı temizle\u201d seçeneğini seç, her duraklama yaklaşık "
-        "0,3 sn'ye kadar kısalır"
+        "0,3 sn'ye kadar kısalır (gürültülü çekimler hariç)"
     ),
     _TIGHT_IF_OFFERED: (
+        "Onaylarken \u201cKonuşmayı temizle\u201d çıkarsa onu seç, her duraklama yaklaşık "
+        "0,3 sn'ye kadar kısalır (gürültülü çekimler hariç)"
+    ),
+    _TIGHT_PLANNED_PRE_1524: (
+        "Konuşma temizliği her duraklamayı yaklaşık 0,3 sn'ye kadar kısaltır, daha uzun kalan "
+        "olursa sonra sana söylerim"
+    ),
+    _TIGHT_AT_APPROVAL_PRE_1524: (
+        "Onaylarken \u201cKonuşmayı temizle\u201d seçeneğini seç, her duraklama yaklaşık "
+        "0,3 sn'ye kadar kısalır"
+    ),
+    _TIGHT_IF_OFFERED_PRE_1524: (
         "Onaylarken \u201cKonuşmayı temizle\u201d çıkarsa onu seç, her duraklama yaklaşık "
         "0,3 sn'ye kadar kısalır"
     ),
@@ -8070,8 +8659,33 @@ _REASON_TR: dict[str, str] = {
         "Bu düzenlemede kliplerin ne kadar aydınlık ya da karanlık göründüğünü henüz "
         "değiştiremiyorum, o yüzden kendi ışıklarıyla kalıyorlar"
     ),
-    _TALKING_NO_SUCH_EDIT: "Konuşmalı videoda bunu yapamıyorum, çekimde olduğu gibi kalır",
+    # KRI-1561: "Konuşmalı videoda" read as "in a video with speech". The Talking format is not
+    # the reason (nothing stops sound or a change over speech), so the line says "this edit".
+    _TALKING_NO_SUCH_EDIT: "Bu düzenlemede bunu yapamıyorum, o kısım çekildiği gibi kalıyor",
     _TALKING_NO_SPOKEN_TEXT: "Konuşmalı video söylediğin bir kelimede yazı gösteremiyor",
+    _MUSIC_PLAN: "Müzik kütüphanesinden bir şarkı seçip sesinin altında kısık çalarım",
+    _SFX_PLAN: "Ses efektlerini konuşmana ve duraklara göre uygun yerlere koyarım",
+    _SFX_PLAN_MONTAGE: "Ses efektlerini kliplerin değiştiği geçişlere uygun şekilde koyarım",
+    _SFX_NOT_PLACED: "Bitmiş videoda ses efekti yok",
+    _MUSIC_PLAN_OWN_SONG: "Şarkını sesinin altında kısık çalarım",
+    _SONG_TALKING_NO_LIPSYNC: (
+        "Dudak senkronu için Lip-sync videosu gerekiyor; konuşmalı videoda şarkın sesinin "
+        "altında kısık çalar."
+    ),
+    # KRI-1578: the first sentence is `creator_song_rule.withheld_song_notice`'s.
+    _MUSIC_SEND_SONG: (
+        "Müzik kütüphanesinden şarkı ekleyemiyorum. İstediğin şarkıyı gönder, sesinin altında "
+        "kısık çalayım"
+    ),
+    _MUSIC_NOT_PLAYED: "Bitmiş videoda müzik yok",
+    _MUSIC_APP_TOO_OLD: (
+        "iPhone uygulaman sesinin altında müzik çalmak için çok eski; önce güncelle"
+    ),
+    _MUSIC_EMPTY_LIBRARY: (
+        "Müzik kütüphanesinde henüz ekleyebileceğim bir şarkı yok, o yüzden videoda müzik yok"
+    ),
+    _MUSIC_NO_MATCH: "Müzik kütüphanesinden bir şarkı seçemedim, o yüzden videoda müzik yok",
+    _MUSIC_SONG_UNAVAILABLE: "Seçtiğim şarkı artık kullanılamıyor, o yüzden videoda müzik yok",
     _TALKING_OPENING_CUT_PLAN: (
         "Videoyu o cümlenin başladığı yerden başlatırım; çekiminde bulamazsam baştan açılır"
     ),
@@ -8114,6 +8728,7 @@ _REASON_TR: dict[str, str] = {
         "Konuşmanda o bölüm başladığında gösteririm; nerede başladığını duymazsam çıkmaz"
     ),
     _NARRATED_BEAT_PLAN: "Seslendirmende o sözleri duyduğumda gösteririm",
+    _MONTAGE_SOUND_CUE_PLAN: "Seslendirmende o sözleri duyduğumda çalarım",
     _DESCRIBED_POPINS_PLAN: (
         "Görselleri ekledim ama hangi anlara denk geldiklerini doğrulayamadım, görselleri ve "
         "zamanlamalarını kontrol et"
@@ -8125,6 +8740,14 @@ _REASON_TR: dict[str, str] = {
     _NARRATED_CAPTIONS_PLAN: (
         "Seslendirmeli düzenleme söylediklerini her zaman altyazı olarak gösterir, bitmiş "
         "videoda da isteğine uyup uymadıklarını kontrol edeceğim"
+    ),
+    _NARRATED_WHOLE_VOICEOVER_PLAN: "Seslendirmenin tamamı oynar, görüntüler ona göre kesilir",
+    _VOICEOVER_CUT: (
+        "Seslendirmenden bazı duraklamalar ya da cümleler kesildi, o yüzden tamamı oynamıyor."
+    ),
+    _NARRATED_ORDER_PLAN: (
+        "Adını verdiğin klipleri istediğin gibi başa ya da sona koyacağım ve bitmiş videoda "
+        "kontrol edeceğim"
     ),
     _TALKING_CAPTIONS_EVERY_VOICE: (
         "Çekimindeki her ses altyazıya girer, kamera dışındaki sesler de"
@@ -8207,6 +8830,12 @@ _REASON_TR: dict[str, str] = {
         "video ekli değil. Onları Visuals'a ekle"
     ),
 }
+# KRI-1592: after the literal (its first entries are pinned in order by test_copy_routing), and
+# before the format-limit list below reads it (`reasons_in_every_language`).
+_REASON_TR[_ORDER_NOT_PROMISED] = (
+    "Bu tür bir videoda klip sırasını henüz garanti edemiyorum, o yüzden sıra istediğin gibi "
+    "olmayabilir"
+)
 
 
 def _loc(reason: str) -> str:
@@ -8317,6 +8946,8 @@ _FORMAT_LIMIT_EN: tuple[str, ...] = (
     _MOMENTS_NOT_LOCATED,
     _MOMENTS_CREATOR_CALL,
     _MOMENT_NOT_IN_CLIP,
+    # KRI-1592: an order the kind of video can't promise is its limit, never a simpler plan.
+    _ORDER_NOT_PROMISED,
     _FREEZE_NEEDS_FRAME,
     _FREEZE_FIRST_FRAME,
     _LIGHT_UNAVAILABLE,
@@ -8336,12 +8967,26 @@ _FORMAT_LIMIT_EN: tuple[str, ...] = (
     _NO_CLIP_SOUND_UNDER_VOICE,
     _CLIP_SOUND_NEEDS_PHONE_VOICEOVER,
     *_TALKING_HONEST_EN,
+    # KRI-1562: why a requested song is missing is the library's or the app's, not a choice.
+    *_MUSIC_MISSING,
+    # KRI-1561: that a finished video has no sound effects is the writer's, not a simpler plan.
+    _SFX_NOT_PLACED,
+    # KRI-1598: why the chooser placed none (a closed gate, an old app, no catalogue, the footage)
+    # is the format's too (`sfx_capability.FORMAT_LIMIT_LINES`; "you asked for none" is not).
+    *(en for en, _tr in _SFX_FORMAT_LIMIT_LINES),
     _VOICEOVER_SPOKEN_TEXT_PLAN,
     # KRI-1465: that a Voiceover edit always captions is the format's, never a simpler plan.
     _NARRATED_CAPTIONS_PLAN,
+    # Tahini: so is its whole voiceover and where its pinned clips sit.
+    _NARRATED_WHOLE_VOICEOVER_PLAN,
+    _NARRATED_ORDER_PLAN,
     *_SB_FORMAT_LIMITS,
 )
-_FORMAT_LIMIT_REASON_PREFIXES: tuple[str, ...] = reasons_in_every_language(_FORMAT_LIMIT_EN)
+_FORMAT_LIMIT_REASON_PREFIXES: tuple[str, ...] = (
+    *reasons_in_every_language(_FORMAT_LIMIT_EN),
+    # Their Turkish is `limit_line`'s own `tr=` text, not a `_REASON_TR` twin.
+    *(tr for _en, tr in _SFX_FORMAT_LIMIT_LINES),
+)
 
 
 def is_format_limit(reason: str | None) -> bool:
@@ -8442,6 +9087,9 @@ def _one_clip_take_receipt(req: BriefRequirement, facts: PlanFacts) -> Requireme
 def _check_whole_take(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     """A single-clip subtitled edit renders its one clip full-length; a one-clip plan with
     known windows is judged on what they keep (Qendresa case 2)."""
+    voiceover = _whole_voiceover_receipt(req, facts)
+    if voiceover is not None:
+        return voiceover
     judged = _one_clip_take_receipt(req, facts)
     if judged is not None:
         return judged
@@ -8481,19 +9129,58 @@ def _check_whole_take(req: BriefRequirement, facts: PlanFacts) -> RequirementRec
             ),
         )
     if facts.speech_cleanup_enabled:
-        return _receipt(
-            req,
-            "partial",
-            say(
-                # KRI-551: consented cleanup cuts pauses and filler sounds, never a retake.
-                en="Speech cleanup is on, so some long pauses or filler sounds may be cut.",
-                tr=(
-                    "Konuşma temizliği açık, o yüzden bazı uzun duraklamalar ya da dolgu "
-                    "sesleri kesilebilir."
-                ),
-            ),
-        )
+        return _cleanup_may_cut(req)
     return _receipt(req, "met", None)
+
+
+def _cleanup_may_cut(req: BriefRequirement) -> RequirementReceipt:
+    return _receipt(
+        req,
+        "partial",
+        say(
+            # KRI-551: consented cleanup cuts pauses and filler sounds, never a retake.
+            en="Speech cleanup is on, so some long pauses or filler sounds may be cut.",
+            tr=(
+                "Konuşma temizliği açık, o yüzden bazı uzun duraklamalar ya da dolgu "
+                "sesleri kesilebilir."
+            ),
+        ),
+    )
+
+
+def _whole_voiceover_receipt(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    """Tahini (prod job 1d062f21, 2026-11-17): "Keep my whole voiceover" on a Voiceover edit.
+
+    The brief writer types one generic ``keep_whole_take`` for any take kept whole, and KRI-971
+    reads only the fact, never the words. What tells the recorded voiceover from a clip is the
+    row's kind: an ``audio`` row is about sound, so on a Voiceover edit it is the voiceover. The
+    phone Voiceover writer plays it whole and cuts the pictures to it; only a speech cleanup or a
+    line the creator asked to cut takes anything out. Before the render that is a promise; after
+    it, the render's cleanup outcome decides. A Voiceover edit is never sent to a Talking edit
+    for this ask (the old `_CUTS_FOOTAGE` sentence). None = not this ask, or nothing to judge it
+    by (the usual checks answer)."""
+    from app.config import settings  # noqa: PLC0415
+
+    if not settings.narrated_whole_voiceover_promise_enabled or req.kind != "audio":
+        return None
+    if _fact_flag(req, "speech_cleanup") is True:
+        return None
+    if _narrated_draft(facts):
+        if facts.speech_cleanup_enabled:
+            return _cleanup_may_cut(req)
+        return _receipt(req, "partial", _NARRATED_WHOLE_VOICEOVER_PLAN)
+    if facts.rendered_variant and facts.edit_format in NARRATED_EDIT_FORMATS:
+        if facts.speech_cleanup_outcome == "applied" or any(
+            cut.status == "applied" for cut in facts.explicit_speech_cuts
+        ):
+            return _receipt(req, "partial", _VOICEOVER_CUT)
+        if facts.speech_cleanup_outcome in {"not_run", "no_change"}:
+            return _receipt(req, "met", None)
+        return None
+    if not facts.editor and _is_voiceover_edit(facts):
+        # A Voiceover draft another writer renders: unknown here, said as "can't check".
+        return _receipt(req, "partial", _CANT_CHECK_TAKE)
+    return None
 
 
 def _unheard_for(facts: PlanFacts, names: Sequence[str]) -> list[str]:
@@ -8990,7 +9677,7 @@ def _timed_card_problem(card: TimedCardFact) -> str:
             name=name,
         )
     return say(
-        en="The small card of {name} couldn't be drawn on this render",
+        en="The small card of {name} couldn't be drawn on this video",
         tr="{name} küçük kartı bu videoya çizilemedi",
         name=name,
     )
@@ -9473,7 +10160,7 @@ def _check_reaction_beats_core(req: BriefRequirement, facts: PlanFacts) -> Requi
         # verdict below ("No pop-in for ..."); every other problem of the row is still said.
         unsaid_names = _unsaid_cue_names(req, facts) or []
         unsaid = _unsaid_sentence(unsaid_names) if unsaid_names else None
-        if not facts.reaction_beats_available:
+        if not facts.reaction_beats_available and not facts.beats_sound_only:
             problems.append(
                 say(
                     en="Photo and sound pop-ins timed to your words aren't available for this "
@@ -9526,9 +10213,13 @@ def _check_reaction_beats_core(req: BriefRequirement, facts: PlanFacts) -> Requi
                     )
                     if facts.dropped_beat_triggers
                     else sequence_problem
-                    or say(
-                        en="This draft has no pop-ins timed to your words",
-                        tr="Bu taslakta sözlerine göre çıkan görsel yok",
+                    or (
+                        _sound_only_picture_problem()
+                        if facts.beats_sound_only and _VISUAL_RE.search(_req_text(req))
+                        else say(
+                            en="This draft has no pop-ins timed to your words",
+                            tr="Bu taslakta sözlerine göre çıkan görsel yok",
+                        )
                     )
                 )
                 delivered = bool(sequence_problem) and not facts.dropped_beat_triggers
@@ -9641,7 +10332,9 @@ def _check_reaction_beats_core(req: BriefRequirement, facts: PlanFacts) -> Requi
                     and not room  # KRI-547: the dropped card is the reason, told above
                 ):
                     problems.append(
-                        say(
+                        _sound_only_picture_problem()
+                        if facts.beats_sound_only
+                        else say(
                             en="None of the pop-ins shows a photo or sticker",
                             tr="Çıkan görsellerin hiçbiri fotoğraf ya da çıkartma göstermiyor",
                         )
@@ -9655,7 +10348,10 @@ def _check_reaction_beats_core(req: BriefRequirement, facts: PlanFacts) -> Requi
                         problems.append(_display_problem(asked_display, [b.trigger for b in wrong]))
     if wants_closing:
         if facts.closing_visual_id is None:
-            if facts.closing_requested:
+            if facts.beats_sound_only:
+                # KRI-1598: the closing shot is a picture, which this edit cannot show.
+                problems.append(_sound_only_picture_problem())
+            elif facts.closing_requested:
                 problems.append(
                     say(
                         en="I couldn't find the closing photo you named",
@@ -9707,12 +10403,30 @@ def _check_reaction_beats_core(req: BriefRequirement, facts: PlanFacts) -> Requi
         ):
             # KRI-1356: no voice has been matched against the cue yet.
             promises.insert(0, _NARRATED_BEAT_PLAN)
+        elif (
+            by_name
+            and placements
+            and facts.beats_sound_only
+            and not facts.rendered_variant
+            and not facts.editor
+            and _narrated_beat_promise_on()
+        ):
+            # KRI-1598: the same wait on a voiceover montage, whose cues are sounds.
+            promises.insert(0, _MONTAGE_SOUND_CUE_PLAN)
         if promises:
             return _receipt(req, "partial", "; ".join(_loc(p) for p in promises))
         return _receipt(req, "met", _placement_reason(placements) if by_name else None)
     problems.extend(_loc(p) for p in promises)
     status = "partial" if delivered else "not_possible"
     return _receipt(req, status, "; ".join(problems) + ".")
+
+
+def _sound_only_picture_problem() -> str:
+    """KRI-1598: a photo or sticker asked at a word on an edit whose beats play sound only."""
+    return say(
+        en="Photos and stickers can't pop up on your words in this edit yet, only sounds",
+        tr="Bu düzenlemede sözlerine göre fotoğraf ya da çıkartma henüz çıkamıyor, sadece ses",
+    )
 
 
 def _narrated_beat_promise_on() -> bool:
@@ -10835,7 +11549,12 @@ def _check_caption_look(
     from app.config import settings  # noqa: PLC0415
 
     if (
-        facts.caption_words_at_render
+        (
+            facts.caption_words_at_render
+            # Tahini: the phone Voiceover writer draws the same stamped look
+            # (`generation_caption_look` in its caption compile) and records the same receipt.
+            or (_narrated_draft(facts) and _narrated_draft_promises_on())
+        )
         and not facts.editor
         and settings.phone_text_styling_enabled
         and facts.caption_style != "none"
@@ -10922,6 +11641,13 @@ def _narrated_caption_promise_on() -> bool:
     from app.config import settings  # noqa: PLC0415
 
     return bool(settings.narrated_caption_render_promise_enabled)
+
+
+def _narrated_draft_promises_on() -> bool:
+    """Tahini: the caption look, the "<x> sounds" bed and the pinned order on a Voiceover draft."""
+    from app.config import settings  # noqa: PLC0415
+
+    return bool(settings.narrated_draft_promises_enabled)
 
 
 def _stated_voice_language(requirements: Iterable[BriefRequirement]) -> str | None:
@@ -12057,6 +12783,12 @@ _ANIMATION_UNAVAILABLE = (
     "animated text isn't available on this phone build yet, so the text will appear "
     "without animation"
 )
+_REASON_TR[_UNSTATED_ORDER_DEFAULTED] = "söylemediğin yerlerde klipler eklediğin sırayla oynar"
+_REASON_TR[_UNSTATED_ORDER_KEPT] = "söylemediğin yerlerde klipler şu an olduğu sırayla oynar"
+_REASON_TR[_UNSTATED_ORDER_STORY] = (
+    "söylemediğin yerlerde klipleri hikâyeyi en iyi anlatan sıraya ben koydum"
+)
+_REASON_TR[_ORDER_SET_SINCE] = "sırayı sonradan kendin belirledin, oynayan senin belirlediğin sıra"
 _REASON_TR[_ANIMATION_PLANNED] = (
     "yazı belirirken animasyonlu girecek; bitmiş videoda kontrol edeceğim"
 )
@@ -13582,6 +14314,38 @@ def _check_asset_hold(req: BriefRequirement, row: Mapping[str, Any]) -> Requirem
 
 
 def _check_timing(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
+    photo_target = req.facts.get("photo_hold_s")
+    overlay_target = req.facts.get("photo_overlay_hold_s")
+    if photo_target is None and overlay_target is None and _has_duration_target(req):
+        from app.agents.edit_copilot import recognize_standalone_photo_hold  # noqa: PLC0415
+
+        timing = recognize_standalone_photo_hold(req.description or "")
+        if timing is not None and timing[1] == req.facts["duration_s"]:
+            scope, seconds = timing
+            if scope == "overlay":
+                overlay_target = seconds
+            else:
+                photo_target = seconds
+    target = overlay_target if overlay_target is not None else photo_target
+    if isinstance(target, (int, float)) and not isinstance(target, bool) and target > 0:
+        durations = (
+            facts.photo_overlay_durations
+            if overlay_target is not None
+            else facts.photo_clip_durations
+        )
+        if durations is None and overlay_target is None:
+            from app.pipeline.unified_montage import GROUP_STILL_HOLD_ID  # noqa: PLC0415
+
+            group_holds = [
+                _finite_number(row.get("rendered_s"))
+                for row in facts.asset_holds or ()
+                if row.get("requirement_id") == GROUP_STILL_HOLD_ID
+            ]
+            if group_holds and all(value is not None for value in group_holds):
+                durations = tuple(value for value in group_holds if value is not None)
+        if durations and all(abs(duration - target) <= 1e-6 for duration in durations):
+            return _receipt(req, "met", None)
+        return _receipt(req, "partial", _CANT_CHECK_TIMING)
     hold_row = _hold_row(req, facts)
     if hold_row is not None:
         # A creator-stamped photo length the plan applied (KRI-824). Any other clip-scoped
@@ -15079,13 +15843,14 @@ def _check_title(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
         return _receipt(req, "partial", _CANT_CHECK_TITLE)
     if facts.title_source in _TITLE_SOURCES_THE_CREATOR_OWNS:
         return _receipt(req, "met", None)
-    return _receipt(
-        req,
-        "partial",
-        say(
-            en="I used a plain default title because none was given.",
-            tr="Başlık vermediğin için sade bir varsayılan başlık kullandım.",
-        ),
+    return _receipt(req, "partial", default_title_reason())
+
+
+def default_title_reason() -> str:
+    """`_check_title`'s reason for a default title, in the turn's language (KRI-1563 reads it)."""
+    return say(
+        en="I used a plain default title because none was given.",
+        tr="Başlık vermediğin için sade bir varsayılan başlık kullandım.",
     )
 
 
@@ -15605,6 +16370,18 @@ def _check_research(req: BriefRequirement, facts: PlanFacts) -> RequirementRecei
         return None
     if prepared.status == "failed":
         return research_preview.blocker_receipt(prepared, req)
+    if prepared.waived:
+        # CA-5: the creator saw the sourced facts and kept none; the ask is settled as they chose.
+        return _receipt(
+            req,
+            "met",
+            say(
+                en="You chose to continue without the sourced facts.",
+                tr="Kaynaklı bilgiler olmadan devam etmeyi seçtin.",
+            ),
+            verification="checked",
+            stage="applied",
+        )
     if not prepared.texts and not prepared.layers:
         return None
     return _receipt(req, "met", None, verification="checked", stage="applied")
@@ -15836,6 +16613,7 @@ def judged_at_render(req: BriefRequirement) -> bool:
     """
     return (
         _wants_one_of_duplicates(req)
+        or requirement_photo_placement(req) is not None
         or _wants_closing_speech(req)
         or _wants_whole_line(req)
         # KRI-558: a look (title animation, label corner, font, colour) and a per-clip length
@@ -15858,7 +16636,21 @@ def judged_at_render(req: BriefRequirement) -> bool:
         # Review of #2129: keep-whole is judged again on the finished montage's cuts; a stored
         # plan receipt can be stale (a freeze or speed changes the cuts).
         or _wants_whole_take(req)
+        # Tahini run: a typed cut pace is read off the finished Voiceover cut's steps.
+        or _judged_on_narrated_render(req)
     )
+
+
+def _judged_on_narrated_render(req: BriefRequirement) -> bool:
+    from app.kria.narrated_render_checks import judged_on_narrated_render  # noqa: PLC0415
+
+    return judged_on_narrated_render(req)
+
+
+def _narrated_render_receipt(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    from app.kria.narrated_render_checks import check_narrated_render_ask  # noqa: PLC0415
+
+    return check_narrated_render_ask(req, facts)
 
 
 def _asks_landscape_fit(req: BriefRequirement) -> bool:
@@ -16228,6 +17020,12 @@ def wants_lipsync(req: BriefRequirement) -> bool:
 def _check_lipsync(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
     if facts.user_song_attached is None:
         return _receipt(req, "partial", _NO_CHECKER)
+    if facts.phone_talking:
+        from app.services.phone_rollout import talking_music_supported  # noqa: PLC0415
+
+        if talking_music_supported(require_client=False):
+            # KRI-1578: a Talking edit plays her song under her voice, never in sync with her.
+            return _receipt(req, "not_possible", _loc(_SONG_TALKING_NO_LIPSYNC))
     if not facts.user_song_attached:
         return _receipt(req, "not_possible", _loc(_SONG_NOT_ATTACHED))
     if facts.audio_strategy != "user_song":
@@ -16442,6 +17240,10 @@ def _has_checker(req: BriefRequirement) -> bool:
         return True  # KRI-1161 / item 16: judged against the plan's / render's background
     if wants_no_music(req):
         return True  # KRI-1164: judged against the plan's / render's music
+    if wants_music(req):
+        return True  # KRI-1562: judged on a phone Talking edit against its recipe's song
+    if wants_sound_effects(req):
+        return True  # KRI-1561: judged against the worker's receipt for the ask
     if wants_no_sound_effects(req):
         return True  # KRI-1405: judged against the plan's / render's sound pop-ins
     if caption_look_ask(req) is not None:
@@ -16452,6 +17254,8 @@ def _has_checker(req: BriefRequirement) -> bool:
         return True  # KRI-842
     if asks_if_unclear(req):
         return True  # KRI-849: the unclear-word line (``_with_unclear_word``)
+    if requirement_photo_placement(req) is not None:
+        return True
     if _timed_card_ask(req) is not None:
         return True  # an exact-timed small card, judged against the draft or the render
     if asks_clip_speed(req):
@@ -16880,6 +17684,79 @@ def _check_freeze(req: BriefRequirement, freeze: Mapping[str, Any]) -> Requireme
     return _receipt(req, "not_possible", _NO_FREEZE_FRAME)
 
 
+def _talking_facts(facts: PlanFacts) -> bool:
+    return facts.phone_talking or (facts.edit_format or "") in _TALKING_FORMATS
+
+
+def _check_chosen_videos(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    """KRI-1523: a typed "use only the second clip" ask (`selected_media_ids`) on a Talking edit,
+    against the creator's own videos the plan uses or the finished phone render was made from.
+
+    Met only when exactly the named videos are used; another own video that still plays, or a
+    named one that is missing, is `partial`. None (not judged) off Talking (a montage keeps its
+    clip intents), on an editor turn with no render, when either video list is unknown, or when
+    the ids name no own video for sure.
+    """
+    if (
+        not _talking_facts(facts)
+        or (facts.editor and not facts.rendered_variant)
+        or facts.own_video_ids is None
+        or facts.used_video_ids is None
+    ):
+        return None
+    own = facts.own_video_ids
+    chosen = chosen_video_ids(req, own)
+    if chosen is None:
+        return None
+    used = [media_id for media_id in own if media_id in set(facts.used_video_ids)]
+    others = [media_id for media_id in used if media_id not in chosen]
+    if any(media_id not in used for media_id in chosen):
+        reason = say(
+            en="The clip you picked isn't in this edit", tr="Seçtiğin klip bu düzenlemede yok"
+        )
+        return _receipt(req, "partial", reason, verification="checked", stage="checked")
+    if others:
+        reason = (
+            say(
+                en="Clip {n} still plays too",
+                tr="{n}. klip de hâlâ oynuyor",
+                n=own.index(others[0]) + 1,
+            )
+            if len(others) == 1
+            else say(
+                en="{count} other clips still play too",
+                tr="{count} klip daha hâlâ oynuyor",
+                count=len(others),
+            )
+        )
+        return _receipt(req, "partial", reason, verification="checked", stage="checked")
+    if len(own) == 1:
+        # The only video attached: KRI-1488's sentence, never "clip 1 of your 1".
+        return _receipt(
+            req,
+            "met",
+            say(en=_EDIT_USES_YOUR_TAKE, tr=_REASON_TR[_EDIT_USES_YOUR_TAKE]),
+            verification="checked",
+            stage="checked",
+        )
+    reason = (
+        say(
+            en="Only clip {n} of your {total} is used",
+            tr="{total} klibinden sadece {n}. klip kullanılıyor",
+            n=own.index(chosen[0]) + 1,
+            total=len(own),
+        )
+        if len(chosen) == 1
+        else say(
+            en="Only the {count} clips you picked of your {total} are used",
+            tr="{total} klibinden sadece seçtiğin {count} klip kullanılıyor",
+            count=len(chosen),
+            total=len(own),
+        )
+    )
+    return _receipt(req, "met", reason, verification="checked", stage="checked")
+
+
 def _check_select_typed(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
     """A `select` ask the finished timeline proves or disproves (KRI-994); None = not judged.
 
@@ -17226,11 +18103,113 @@ def _check_all_clips_used(req: BriefRequirement, facts: PlanFacts) -> Requiremen
     )
 
 
+def _check_own_voiceover(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    """KRI-1517: "Use my recorded Turkish voiceover." on a finished phone Voiceover render.
+
+    Met when the render's own record says its narration is the recorded file, the row types
+    nothing but the file's language, and the language the record heard in the file is that one.
+    A row that also asks about the bed, the clip sound or the pauses keeps its readers; a file
+    heard in another language, a record with no heard language (the worker clears it when caption
+    compilation fails) and a row whose language cannot be read keep today's answer (None).
+    """
+    typed = req.facts if isinstance(req.facts, Mapping) else {}
+    if (
+        not facts.voiceover_file_narration
+        or req.kind != "audio"
+        or not typed
+        or not set(typed) <= set(_VOICE_LANGUAGE_FACT_KEYS)
+        or _wants_bed_under_voice(req)
+        or _wants_bed_muted(req)
+        or _wants_cleanup(req)
+    ):
+        return None
+    asked = next(
+        (code for key in _VOICE_LANGUAGE_FACT_KEYS if (code := _language_code(typed.get(key)))),
+        None,
+    )
+    heard = _language_code(facts.voiceover_file_language)
+    if asked is None or heard is None or asked != heard:
+        return None
+    return _receipt(req, "met", None, verification="checked", stage="checked")
+
+
+def _check_photo_placement(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    placement = requirement_photo_placement(req)
+    evidence = facts.photo_placement
+    if placement is None or evidence is None:
+        return None
+    if not evidence.expected:
+        return _receipt(
+            req,
+            "not_possible",
+            say(
+                en="There are no selected photos to place.",
+                tr="Yerleştirilecek seçili fotoğraf yok.",
+            ),
+        )
+    if placement == "overlay" and not evidence.overlay_available:
+        reason = evidence.unavailable_reason
+        if reason == "not_enough_base_video":
+            message = say(
+                en="There isn't enough video to show all the photos on top.",
+                tr="Tüm fotoğrafları üzerinde gösterecek kadar video yok.",
+            )
+        elif reason == "photo_not_ready":
+            message = say(
+                en="Some selected photos are not ready.", tr="Bazı seçili fotoğraflar hazır değil."
+            )
+        elif reason == "photo_timing_unavailable":
+            message = say(
+                en="I can't fit the requested photo timing over the video.",
+                tr="İstediğin fotoğraf süresini videonun üzerine sığdıramıyorum.",
+            )
+        else:
+            message = say(
+                en="I can't put the photos over the video in this edit.",
+                tr="Bu düzenlemede fotoğrafları videonun üzerine yerleştiremiyorum.",
+            )
+        return _receipt(req, "not_possible", message)
+    if evidence.draft:
+        return _receipt(
+            req,
+            "met",
+            say(
+                en="The photos will play on top of the videos, not as separate clips.",
+                tr="Fotoğraflar ayrı klip olarak değil, videoların üzerinde görünecek.",
+            )
+            if placement == "overlay"
+            else say(
+                en="The photos will play as separate clips.",
+                tr="Fotoğraflar ayrı klipler olarak görünecek.",
+            ),
+        )
+    required = evidence.expected
+    actual = evidence.overlay_ids if placement == "overlay" else evidence.sequence_ids
+    other = evidence.sequence_ids if placement == "overlay" else evidence.overlay_ids
+    if required <= actual and not required & other:
+        return _receipt(req, "met", None)
+    return _receipt(
+        req,
+        "partial",
+        say(
+            en="The edit doesn't place every selected photo in the requested layer.",
+            tr="Düzenleme seçilen her fotoğrafı istediğin katmana yerleştirmiyor.",
+        ),
+    )
+
+
 def _check_requirement(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
+    if (placement := _check_photo_placement(req, facts)) is not None:
+        return placement
     if req.kind == "text_sequence" and compose_unmet_with_ops():
         return _check_text_sequence(req, facts)
-    # KRI-1515: the typed format and whole-set asks own their rows.
-    typed = _check_format_ask(req, facts) or _check_all_clips_used(req, facts)
+    # KRI-1515: the typed format and whole-set asks own their rows (KRI-1517: and a finished
+    # Voiceover's "use my recorded voiceover").
+    typed = (
+        _check_format_ask(req, facts)
+        or _check_all_clips_used(req, facts)
+        or _check_own_voiceover(req, facts)
+    )
     if typed is not None:
         return typed
     if _insert_clip_fact(req) and facts.edit_format in _TALKING_FORMATS:
@@ -17264,6 +18243,11 @@ def _check_requirement(req: BriefRequirement, facts: PlanFacts) -> RequirementRe
         # KRI-1164: the typed "no music" is judged against the plan's / render's music, ahead of
         # the bed and source-sound readers (it says nothing about the footage's own sound).
         return _check_no_music(req, facts)
+    if wants_music(req) and facts.phone_talking:
+        # KRI-1562: the song under a phone Talking edit, read from the recipe it pinned.
+        return _check_music_ask(req, facts)
+    if wants_sound_effects(req):
+        return _check_sfx_ask(req, facts)
     if wants_no_sound_effects(req):
         return _check_no_sound_effects(req, facts)
     clip_sound = requirement_clip_sound(req)
@@ -17382,6 +18366,9 @@ def _check_requirement(req: BriefRequirement, facts: PlanFacts) -> RequirementRe
                     return seated
             return _check_closing_speech(req, facts)
     if req.kind == "select":
+        chosen = _check_chosen_videos(req, facts)
+        if chosen is not None:
+            return chosen
         pointer = _check_single_take_pointer(req, facts)
         if pointer is not None:
             return pointer
@@ -17397,6 +18384,10 @@ def _check_requirement(req: BriefRequirement, facts: PlanFacts) -> RequirementRe
         return _check_whole_line(req, facts)
     if req.kind != "timing" and _wants_whole_take(req):
         return _check_whole_take(req, facts)
+    if (narrated := _narrated_render_receipt(req, facts)) is not None:
+        # Tahini run: a clip named on a word, or a typed cut pace, read off the finished
+        # Voiceover cut's own steps (render-time only), ahead of the generic style check.
+        return narrated
     if req.kind == "text":
         req = _as_list_label(req, facts)  # KRI-1471: the example, not clip text
         researched = None if req.literal else _check_research(req, facts)
@@ -17856,6 +18847,32 @@ def _check_single_take_pointer(
     )
 
 
+def _pick_not_told_apart(req: BriefRequirement, facts: PlanFacts) -> bool:
+    """KRI-1523: a `select` row picking among SEVERAL of the creator's own videos that the server
+    cannot tell: untyped (`untyped_select`, "Use only the good take." filed with no fact), or typed
+    ids that name no own video. A typed row whose videos are not known claims nothing here."""
+    if not chosen_clips_on() or req.kind != "select":
+        return False
+    if names_chosen_videos(req):
+        own = facts.own_video_ids
+        return own is not None and len(own) > 1 and chosen_video_ids(req, own) is None
+    if not untyped_select(req):
+        return False
+    count = next(
+        (
+            n
+            for n in (
+                len(facts.own_video_ids) if facts.own_video_ids is not None else None,
+                facts.attached_video_count,
+                facts.video_clip_count,
+            )
+            if n is not None
+        ),
+        None,
+    )
+    return count is not None and count > 1
+
+
 def _talking_honest_receipt(
     req: BriefRequirement, receipt: RequirementReceipt, facts: PlanFacts
 ) -> RequirementReceipt:
@@ -17971,6 +18988,16 @@ def _talking_honest_receipt(
     # not keep an engine-noise ask silent.
     speech_unjudgeable = _wants_speech(req) and facts.speech_sections is None
     if _has_checker(req) and not bed_ask and not speech_unjudgeable:
+        return receipt
+    if _pick_not_told_apart(req, facts):
+        # KRI-1523: Talking keeps only the clips a pick names (`clip_scope.apply_chosen_videos`),
+        # so "can't" was never true; what is missing is which clip. Say how to pick one.
+        return _receipt(
+            req, "not_possible", _TALKING_WHICH_CLIP, verification="checked", stage="checked"
+        )
+    if chosen_clips_on() and names_chosen_videos(req):
+        # KRI-1523: a typed pick whose videos are not known here (no media snapshot) was never
+        # shown impossible: it stays unjudged ("have a look"), never "A Talking video can't".
         return receipt
     return _receipt(req, "not_possible", _TALKING_NO_SUCH_EDIT)
 
@@ -18865,6 +19892,7 @@ __all__ = [
     "needs_creator_choice",
     "SpeechSectionFact",
     "plan_facts_from_editor_payload",
+    "narrated_media_use_facts",
     "plan_facts_from_narrated_alignment",
     "plan_facts_from_phone_variant",
     "plan_facts_from_rendered_montage",

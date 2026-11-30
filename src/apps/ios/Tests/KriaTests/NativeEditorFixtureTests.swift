@@ -10,7 +10,7 @@ final class NativeEditorFixtureTests: XCTestCase {
 
     func testAllAccountFreeFixtureShapesAreDeterministic() {
         let shapes = NativeEditorUITestFixtures.Shape.allCases
-        XCTAssertEqual(shapes.map(\.rawValue), ["legacy-visuals", "caption-visuals", "projected-captions", "source-text", "selection-boundary", "gameday-add", "two-text", "boundary", "all-lanes", "stress-71", "unknown-sections", "autoscroll-extend", "guided-text", "talking-captions", "song-captions", "retimed-clips", "song-trim", "drawing", "rail-six-tools", "speaker-background", "reorder-clips", "talking-range"])
+        XCTAssertEqual(shapes.map(\.rawValue), ["legacy-visuals", "caption-visuals", "projected-captions", "source-text", "selection-boundary", "gameday-add", "photo-hold", "two-text", "boundary", "all-lanes", "stress-71", "unknown-sections", "autoscroll-extend", "guided-text", "talking-captions", "song-captions", "retimed-clips", "song-trim", "drawing", "rail-six-tools", "speaker-background", "reorder-clips", "talking-range"])
         for shape in shapes {
             let first = NativeEditorUITestFixtures.draft(for: shape)
             let second = NativeEditorUITestFixtures.draft(for: shape)
@@ -53,6 +53,64 @@ final class NativeEditorFixtureTests: XCTestCase {
         for key in expected { XCTAssertNotNil(sections[key], "Missing fixture section \(key)") }
         XCTAssertEqual(Self.array(sections["sound_effects"])?.count, 1)
         XCTAssertEqual(Self.array(sections["media_overlays"])?.count, 1)
+    }
+
+    @MainActor func testTimedPhotoCardsStaySeparateFromGenericOverlaysAcrossSaveAndReopen() throws {
+        let snapshot: [String: JSONValue] = ["editor_capabilities": .object(["timed_overlay": .object(["editable": .bool(true)])]), "editor_payload": .object(["sections": .object([
+            "timeline_slots": .array([.object(["slot_id": .string("base"), "clip_index": .number(0), "in_s": .number(0), "duration_s": .number(3)])]),
+            "media_overlays": .array([.object(["id": .string("generic"), "start_s": .number(0), "end_s": .number(1)])]),
+            "phone_timed_cards": .array([.object(["id": .string("photo"), "media_id": .string("m1"), "gcs_path": .string("fixtures/photo.jpg"), "generation": .string("1"), "kind": .string("image"), "start_s": .number(0.25), "end_s": .number(1.25), "x_frac": .number(0.4), "y_frac": .number(0.6), "scale": .number(0.3)])]),
+        ])])]
+        let session = NativeEditorSession(draft: EditorDraft(projectID: UUID(), clips: [], text: [],
+            captions: .init(enabled: false, style: "sentence"), music: nil, revision: 0, serverSnapshot: snapshot))
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), ["generic"])
+        XCTAssertEqual(session.document.phoneTimedCards.map(\.id), ["photo"])
+
+        let baseline = session.document
+        XCTAssertTrue(session.beginTimedEdgeTrim(kind: .mediaOverlay, id: "photo", edge: .trailing))
+        session.updateTimedEdgeTrim(by: 0.125)
+        session.updateTimedEdgeTrim(by: 0.25)
+        XCTAssertEqual(session.document.phoneTimedCards.first?.endS, 1.5)
+        session.updateTimedEdgeTrim(by: 0)
+        session.endTimedEdgeTrim()
+        XCTAssertEqual(session.document, baseline)
+        XCTAssertFalse(session.canUndo)
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.beginTimedBodyMove(kind: .mediaOverlay, id: "photo")
+        session.updateTimedBodyMove(by: 0.125)
+        session.updateTimedBodyMove(by: 0)
+        session.endTimedBodyMove()
+        XCTAssertEqual(session.document, baseline)
+        XCTAssertFalse(session.canUndo)
+        XCTAssertFalse(session.hasUnsavedChanges)
+
+        session.beginTimedBodyMove(kind: .mediaOverlay, id: "photo")
+        session.updateTimedBodyMove(by: 0.125)
+        session.updateTimedBodyMove(by: 0.25)
+        session.endTimedBodyMove()
+        XCTAssertTrue(session.canUndo)
+        XCTAssertEqual(session.document.phoneTimedCards.first?.startS, 0.5)
+        XCTAssertEqual(session.document.phoneTimedCards.first?.endS, 1.5)
+        XCTAssertEqual(session.document.mediaOverlays, baseline.mediaOverlays)
+        session.setMediaOverlayPosition(id: "photo", x: 0.3, y: 0.4)
+        session.setMediaOverlayScale(id: "photo", scale: 0.5)
+        XCTAssertTrue(session.isDirty(.phoneTimedCards))
+        XCTAssertFalse(session.isDirty(.mediaOverlays))
+        let document = session.document
+        let saved = document.encodeSnapshot()
+        let sections = try XCTUnwrap(Self.sections(in: saved))
+        XCTAssertEqual(Self.array(sections["media_overlays"])?.first?.objectValue?["id"], .string("generic"))
+        let card = try XCTUnwrap(Self.array(sections["phone_timed_cards"])?.first?.objectValue)
+        XCTAssertEqual(card["media_id"], .string("m1")); XCTAssertEqual(card["gcs_path"], .string("fixtures/photo.jpg")); XCTAssertEqual(card["generation"], .string("1")); XCTAssertEqual(card["start_s"], .number(0.5))
+        XCTAssertEqual(card["scale"], .number(0.5))
+        XCTAssertEqual(card["x_frac"], .number(0.3))
+        let reopened = EditorDocument(snapshot: saved)
+        XCTAssertEqual(reopened.phoneTimedCards.first?.startS, document.phoneTimedCards.first?.startS)
+        XCTAssertEqual(reopened.phoneTimedCards.first?.endS, document.phoneTimedCards.first?.endS)
+        XCTAssertEqual(reopened.phoneTimedCards.first?.raw["scale"], document.phoneTimedCards.first?.raw["scale"])
+        XCTAssertEqual(reopened.mediaOverlays, document.mediaOverlays)
+        XCTAssertEqual(reopened.encodeSnapshot(), saved)
     }
 
     func testStressFixtureMatchesThe71SlotAnd43AssetShape() throws {

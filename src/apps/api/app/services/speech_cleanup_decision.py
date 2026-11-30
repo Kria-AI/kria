@@ -60,14 +60,14 @@ _SPEECH_CLEANUP_CONFLICT_COPY_EN: dict[str, str] = {
         "The speech check is still running. I'll ask again once it finishes."
     ),
     "speech_cleanup_failed": (
-        "The speech check didn't finish. Approve again to render without it, "
-        "or ask me to check again."
+        "The speech check didn't finish. Approve again to make the video without it, or ask me "
+        "to check again."
     ),
     "speech_cleanup_choice_not_allowed": (
         "No pauses or filler words were found, so there's no cleanup choice to make. Approve again."
     ),
     "speech_cleanup_choice_required": (
-        "Choose how to handle the pauses and filler words before I render."
+        "Choose how to handle the pauses and filler words before I make the video."
     ),
     "speech_cleanup_retakes_consent_required": (
         "This speech check also found restarted sentences. Update the app to review that cleanup "
@@ -397,7 +397,11 @@ def resolve_next_audio_mode(strategy: Any, item: PlanItem) -> str | None:
         # KRI-374: the creator's own song. No attached song => None, handled by
         # the caller exactly like the `voiceover_required` case (the policy has
         # already refused a song-less `user_song` strategy before approval).
-        return "song" if getattr(item, "song_gcs_path", None) else None
+        if not getattr(item, "song_gcs_path", None):
+            return None
+        # KRI-1578: on a Talking edit the song plays under the voice, which stays the item's
+        # soundtrack policy (the speech fingerprint its cleanup consent is bound to).
+        return "original" if getattr(item, "edit_format", None) == "subtitled" else "song"
     if item.voiceover_gcs_path:
         return "voiceover"
     return None

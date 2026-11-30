@@ -7,8 +7,6 @@ enum NativeTextPanelTab: String, CaseIterable { case edit = "Edit text", style =
 /// What a host changes about the real Text panel. The defaults ARE the video editor's panel, so the
 /// native path passes nothing. Slide posts hide the timeline-only controls and keep their own test ids.
 struct NativeTextPanelConfiguration {
-    /// Start/End fields under the text box (video timeline only).
-    var hidesTiming = false
     /// The Animation tab (video text animations only).
     var hidesAnimation = false
     var doneIdentifier = "native-editor-text-inspector-done"
@@ -23,6 +21,8 @@ struct NativeTextPanelConfiguration {
     /// a one-line bar that grows with the words; the host gets the box's line count (`nil` when the
     /// box has no keyboard) so it can give the room to the preview and hide its own chrome.
     var onTypingChange: ((Int?) -> Void)?
+    /// KRI-1633: set by the video editor for a title row the server opened intro styles for; adds the entry row to Style.
+    var onOpenIntroStyles: (() -> Void)?
 }
 
 /// Sizes of the Text panel while its box has the keyboard (KRI-508). The editor reserves
@@ -145,19 +145,6 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                         .frame(height: compactTyping ? TextEditBar.fieldHeight(lines: boxLines) : nil)
                         .padding(compactTyping ? 0 : 8)
                         .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 10))
-                        if configuration.hidesTiming {
-                            EmptyView()
-                        } else if usesAccessibilityLayout {
-                            VStack(spacing: 8) {
-                                timingField(String(localized: "Start", comment: "Text timing field: when the text appears"), isStart: true)
-                                timingField(String(localized: "End", comment: "Text timing field: when the text disappears"), isStart: false)
-                            }
-                        } else {
-                            HStack {
-                                timingField(String(localized: "Start", comment: "Text timing field: when the text appears"), isStart: true)
-                                timingField(String(localized: "End", comment: "Text timing field: when the text disappears"), isStart: false)
-                            }
-                        }
                     case .style: styleControls
                     case .animation: animationControls
                     }
@@ -218,28 +205,9 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
         return value
     }
 
-    private func timingField(_ title: String, isStart: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(String(localized: "\(title) (seconds)")).font(KriaFont.body(12))
-            TextField(title, value: Binding(
-                get: {
-                    guard let item else { return 0 }
-                    return session.timelineProjection.projectBaseTime(isStart ? item.startS : item.endS)
-                },
-                set: { value in
-                    let base = session.timelineProjection.unprojectOutputTime(value)
-                    session.updateTextTiming(id: id, startS: isStart ? base : nil, endS: isStart ? nil : base)
-                }
-            ), format: .number.precision(.fractionLength(0...2)))
-            .keyboardType(.decimalPad)
-            .padding(10)
-            .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityIdentifier("native-editor-text-time-" + (isStart ? "start" : "end"))
-        }
-    }
-
     private var styleControls: some View {
         VStack(spacing: 4) {
+            if let open = configuration.onOpenIntroStyles { NativeIntroStylesEntryRow(action: open) }
             VStack(alignment: .leading, spacing: 6) {
                 Menu {
                     ForEach(["Simple", "Bold", "Highlight"], id: \.self) { preset in
@@ -308,10 +276,11 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                 }
             )
             VStack(alignment: .leading, spacing: 2) {
-                sliderRow(
-                    String(localized: "Bend", comment: "Slider: curve the text along an arc"), accessibilityName: String(localized: "Text bend"), value: bend, range: -100...100, step: 1,
+                NativeLabeledSlider(
+                    session: session, title: String(localized: "Bend", comment: "Slider: curve the text along an arc"),
+                    accessibilityName: String(localized: "Text bend"), value: bend, in: -100...100, step: 1,
                     valueText: shown > 0 ? "+\(shown)" : "\(shown)", accessibilityValue: "\(shown)",
-                    identifier: "native-editor-text-bend"
+                    identifier: "native-editor-text-bend", layout: .inline, usesAccessibilityLayout: usesAccessibilityLayout
                 )
                 .disabled(reason != nil)
                 if let reason {
@@ -342,10 +311,11 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                 session.updateTextRaw(id: id, key: "rotation_deg", value: .number(Self.snappedRotation(next)))
             }
         )
-        return sliderRow(
-            String(localized: "Rotation"), accessibilityName: String(localized: "Text rotation"), value: rotation, range: -180...180, step: 1,
+        return NativeLabeledSlider(
+            session: session, title: String(localized: "Rotation"), accessibilityName: String(localized: "Text rotation"),
+            value: rotation, in: -180...180, step: 1,
             valueText: "\(degrees)°", accessibilityValue: String(localized: "\(degrees) degrees"),
-            identifier: "native-editor-text-rotation"
+            identifier: "native-editor-text-rotation", layout: .inline, usesAccessibilityLayout: usesAccessibilityLayout
         )
     }
 
@@ -359,42 +329,6 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
     static func snappedRotation(_ degrees: Double) -> Double {
         for target in [-180.0, -90.0, 0.0, 90.0, 180.0] where abs(degrees - target) <= 2 { return target }
         return degrees
-    }
-
-    /// One labelled slider row: title, slider, monospaced value. Reflows to two lines at
-    /// accessibility sizes, like `propertyRow`. The slider keeps the 44pt hit target.
-    private func sliderRow(
-        _ title: String, accessibilityName: String, value: Binding<Double>, range: ClosedRange<Double>,
-        step: Double, valueText: String, accessibilityValue: String, identifier: String
-    ) -> some View {
-        // No `step:` on the slider itself: iOS draws a row of tick marks under a stepped slider. The value is
-        // rounded to `step` as it is written instead, so the control behaves the same without the line.
-        let quantized: Binding<Double> = Binding<Double>(
-            get: { value.wrappedValue },
-            set: { (next: Double) in value.wrappedValue = (next / step).rounded() * step }
-        )
-        let slider = NativeEditorSlider(session: session, value: quantized, in: range) { Text(title) }
-            .frame(minHeight: 44)
-            .accessibilityLabel(accessibilityName)
-            .accessibilityValue(accessibilityValue)
-            .accessibilityIdentifier(identifier)
-        let readout = Text(valueText).font(KriaFont.body(14)).monospacedDigit().frame(minWidth: 52, alignment: .trailing)
-            .accessibilityHidden(true)
-        return Group {
-            if usesAccessibilityLayout {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                    HStack(spacing: 12) { slider; readout }
-                }
-            } else {
-                HStack(spacing: 12) {
-                    Text(title).frame(width: 78, alignment: .leading)
-                    slider
-                    readout
-                }
-            }
-        }
-        .frame(minHeight: 44)
     }
 
     private func fontMenu(expanded: Bool) -> some View {
@@ -479,6 +413,7 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                         .overlay(Circle().stroke(string("color", "#FFFFFF") == hex ? KriaColor.sky : KriaColor.line, lineWidth: 2))
                         .frame(width: 28, height: 28).frame(minWidth: 44, minHeight: 44)
                 }.accessibilityLabel("Text color \(hex)")
+                .accessibilityAddTraits(string("color", "#FFFFFF") == hex ? .isSelected : [])
             }
             ColorPicker("Custom color", selection: colorBinding("color", fallback: "#FFFFFF"), supportsOpacity: false)
                 .labelsHidden().frame(minWidth: 44, minHeight: 44).accessibilityLabel("Custom text color")
@@ -570,17 +505,19 @@ struct NativeEditorTextPanel<Session: NativeTextEditing>: View {
                 session.moveText(id: id, x: key == "x_frac" ? next : nil, y: key == "y_frac" ? next : nil)
             }
         )
-        return sliderRow(
-            key == "x_frac" ? String(localized: "Horizontal") : String(localized: "Vertical"), accessibilityName: key == "x_frac" ? String(localized: "Text horizontal position") : String(localized: "Text vertical position"),
-            value: position, range: 0...1, step: 0.01, valueText: "\(percent)%",
-            accessibilityValue: String(localized: "\(percent) percent"), identifier: "native-editor-text-position-" + axis
+        return NativeLabeledSlider(
+            session: session, title: key == "x_frac" ? String(localized: "Horizontal") : String(localized: "Vertical"),
+            accessibilityName: key == "x_frac" ? String(localized: "Text horizontal position") : String(localized: "Text vertical position"),
+            value: position, in: 0...1, step: 0.01, valueText: "\(percent)%",
+            accessibilityValue: String(localized: "\(percent) percent"), identifier: "native-editor-text-position-" + axis,
+            layout: .inline, usesAccessibilityLayout: usesAccessibilityLayout
         )
     }
 
     private var animationControls: some View {
         NativeAnimationPhasePicker(
             session: session, clock: previewClock, phases: phases, identifierPrefix: "native-editor-text-animation",
-            speedNote: String(localized: "Changes motion speed. Text timing stays the same."), usesAccessibilityLayout: usesAccessibilityLayout,
+            usesAccessibilityLayout: usesAccessibilityLayout,
             onEffect: { session.setTextPhase(id: id, phase: $0, effect: $1) },
             onSpeed: { session.setTextAnimationSpeed(id: id, speed: $0) }
         )

@@ -20,7 +20,7 @@ Without named roles, use explicit `model` + `reasoning_effort="medium"`, `fork_t
 
 Hard budget: **38,000 chars**, enforced by CI (`scripts/check_claude_md_size.sh`).
 
-Keep inline: invariants, guard-test names, run commands, file pointers. Move out: incident narratives → `agents/DECISIONS.md`; feature internals → `docs/pipelines/` or `docs/runbooks/`. If the guard fails, move narrative out.
+Keep inline: invariants, guard-test names, run commands, file pointers. Move out: incident narratives → `agents/DECISIONS.md`; feature internals → `docs/pipelines/` or `docs/runbooks/`.
 
 ## Session workflow: isolate in a worktree
 
@@ -43,7 +43,7 @@ Rules:
 - Frontend: Next.js (src/apps/web/) — **frozen**; the web editor was removed (KRI-1398). Only landing, privacy/terms, /admin, and assets the iOS build reads (`public/fonts`, `public/plan/type-posters`, `public/landing/raw-story`) remain. Restore old code from branch `archive/web-editor-2026-11` (commit `560f1f3`).
 - Native: SwiftUI + AVFoundation (src/apps/ios/) — iOS 18, XcodeGen
 - Backend: Python FastAPI + Celery (src/apps/api/) — video processing pipeline
-- Queue: Redis (job queue for async processing)
+- Queue: Redis (async jobs)
 - Storage: GCS or S3 — raw uploads + processed outputs NEVER in git
 - DB: PostgreSQL (job metadata, user state)
 
@@ -71,13 +71,13 @@ cp .env.example .env            # fill in values
 ./scripts/dev-auto.sh            # single-command dev env with hot reload
 ```
 
-`dev-auto.sh` starts redis + postgres via `docker-compose up -d redis db` (infra only), runs migrations, launches API (`uvicorn --reload`), Celery worker (`watchfiles`), and Next.js (HMR) natively. Logs go to `.dev/<service>.log`. Do NOT restart servers manually (hot reload). Stop with `./scripts/dev-stop.sh`. A plan stuck in `generating` after a worker crash: `python3 scripts/dev/reset-stuck-plans.py` (local-only).
+`dev-auto.sh` starts redis + postgres via `docker-compose up -d redis db` (infra only), runs migrations, launches API (`uvicorn --reload`), Celery worker (`watchfiles`), and Next.js (HMR) natively. Logs: `.dev/<service>.log`. Never restart servers manually (hot reload). Stop with `./scripts/dev-stop.sh`. A plan stuck in `generating` after a worker crash: `python3 scripts/dev/reset-stuck-plans.py` (local-only).
 
 Alternatives:
-- `./scripts/dev-no-docker.sh` — same flow but assumes postgres@16 + redis already running
-- `docker-compose up` — full stack in containers; rarely needed since native is faster
+- `./scripts/dev-no-docker.sh` — same flow, postgres@16 + redis already running
+- `docker-compose up` — full stack in containers; rarely needed
 
-Production uses repo-root `Dockerfile` (Python 3.11 + FFmpeg/libheif/libmagic) deployed to Fly.io. Note: `src/apps/api/Dockerfile` and `src/apps/web/Dockerfile` are only referenced by docker-compose.
+Production uses repo-root `Dockerfile` (Python 3.11 + FFmpeg/libheif/libmagic) deployed to Fly.io; `src/apps/api/Dockerfile` and `src/apps/web/Dockerfile` are docker-compose only.
 
 ### Local sign-in (dev-login)
 Localhost sign-in bypasses Google consent via the `dev-login` NextAuth provider, gated behind `ALLOW_DEV_LOGIN=true` + `INTERNAL_API_KEY` in the repo-root `.env` (works in every worktree; `dev-auto.sh` sources it). NEVER set `ALLOW_DEV_LOGIN` in Vercel/Fly. Setup + gotchas: `docs/runbooks/local-dev-login.md`.
@@ -115,13 +115,13 @@ python scripts/admin.py --prod POST templates/abc/publish                     # 
 
 - Local uses `ADMIN_API_KEY`, `--prod` uses `ADMIN_PROD_API_KEY` (both in repo-root `.env`; example slots in `.env.example`).
 - Any `POST/PUT/PATCH/DELETE` against `--prod` prompts `Proceed? [y/N]` — pass `--yes` to skip in scripts you've reviewed.
-- `--dry-run` prints the resolved request without sending. `-v` shows headers (token always redacted).
+- `--dry-run` prints the resolved request without sending; `-v` shows redacted headers.
 - Exits 0 on 2xx, 1 otherwise. Stdlib-only: runs with any Python 3 outside the API venv.
 
 ## Domain context
 - Target output: 9:16 aspect ratio, sub-60s, H.264/AAC, 1080x1920
-- Hook window: first 2-3 seconds must create a question in the viewer's mind
-- Processing is ASYNC — a 5-min source video takes 2-5 min to process
+- Hook window: the first 2-3 seconds must raise a question
+- Processing is ASYNC: a 5-min source takes 2-5 min
 - Jobs polled via GET /jobs/:id/status or websocket
 - Read agents/VIDEO_CONTEXT.md for full video domain context and FFmpeg patterns
 - Read agents/DECISIONS.md for why key choices were made
@@ -165,7 +165,7 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - **Gemini metadata never becomes on-screen overlay text** (architectural invariant). Overlay substitution input is exclusively user-provided (`inputs.location`). `TestNoGeminiTextLeaks` in `tests/tasks/test_template_orchestrate.py` is the sentinel. See agents/DECISIONS.md (2026-05-13). Does NOT cover `copy_writer` captions.
 - Placeholder substitution: `_resolve_overlay_text()` + `_is_subject_placeholder()` in `template_orchestrate.py`. Literal overlays SHOULD set `"subject_substitute": False`; `tests/scripts/test_seed_overlays_literal.py` enforces this.
 - Font bundle: Playfair Display (Bold + Regular) in `assets/fonts/`, referenced via `fontsdir` in ASS subtitle filters.
-- See `docs/pipelines/template.md` for internals: font-cycle mechanics, cross-slot text merge, curtain-close minimum, label config, clip rotation, timing details, agentic pct-timing.
+- Internals: `docs/pipelines/template.md` (font cycle, cross-slot merge, curtain close, labels, rotation, timing, agentic pct-timing).
 
 ## Encoder policy (libx264 preset)
 - **Intermediate encodes** → `preset="ultrafast"` is fine. Call sites: `reframe_and_export`, `_build_overlay_cmd` in `reframe.py`; `render_color_hold` in `interstitials.py`; `image_clip` rendering; `drive_import` thumbnailing.
@@ -192,14 +192,13 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - `CLIP_EXPOSURE_FACT_ENABLED` — default `false` (KRI-680); measured brightness in clip records. `docs/pipelines/clip-understanding.md`.
 - `EDIT_PROPOSAL_SEMANTIC_ENABLED` — `false`; requires 0107 + v8 on API/workers. See `docs/pipelines/guided-edit.md`.
 - `ORIENTATION_NORMALIZE_ENABLED` — default `true`; `false` + worker restart = `normalize_orientation` no-op.
-- `LYRIC_DYNAMIC_CROSSFADE_ENABLED` — defaults `true`. **WARNING: `false` re-introduces the stacked-text bug — emergency rollback ONLY**, full narrative + apply command in agents/DECISIONS.md "Kill-switch incidents". Guard: `tests/pipeline/test_lyric_injector_no_stacking.py::test_kill_switch_disabled_reproduces_pre_fix_output`.
-- `TIKTOK_DEEP_ANALYSIS_ENABLED` — default `true`; `false` ⇒ no TikTok analysis in persona/plan/hook prompts (byte-identical). Apply: fly secret + restart.
-- `PLAN_SYNC_DISPATCH_ENABLED` — default `true`. Generate mints the Job in-request (`dispatch_item_render_for`: FOR-UPDATE lock; duplicate ⇒ 200; publish-fail ⇒ `processing_failed`). `false` ⇒ legacy `.delay()`+409. plans/014; apply: fly secret + restart.
-- `NARRATIVE_CLIP_ORDER_ENABLED` — default `true`. Plan-item edits follow the filming guide's shot order (`content_plan_build._narrative_clip_order`), read at render time. `false` ⇒ greedy matching. Apply: fly secret + restart.
+- `LYRIC_DYNAMIC_CROSSFADE_ENABLED` — defaults `true`. **`false` brings back the stacked-text bug: emergency rollback ONLY**; apply: DECISIONS.md "Kill-switch incidents". Guard: `tests/pipeline/test_lyric_injector_no_stacking.py::test_kill_switch_disabled_reproduces_pre_fix_output`.
+- `TIKTOK_DEEP_ANALYSIS_ENABLED` — default `true`; `false` ⇒ no TikTok analysis in persona/plan/hook prompts. Apply: fly secret + restart.
+- `PLAN_SYNC_DISPATCH_ENABLED` — default `true`: Generate mints the Job in-request; `false` ⇒ legacy `.delay()`+409. plans/014; detail: DECISIONS.md "CLAUDE.md flag detail".
+- `NARRATIVE_CLIP_ORDER_ENABLED` — default `true`: plan-item edits follow the filming guide's shot order; `false` ⇒ greedy matching. Detail: DECISIONS.md "CLAUDE.md flag detail".
 - `EDITORIAL_SEQUENCE_ENABLED` — default `true`; `false` ⇒ legacy static cluster, byte-identical. Guard: `tests/tasks/test_generative_build_sequence.py`. Apply: fly secret + restart. Detail: DECISIONS.md "CLAUDE.md flag detail".
-- `SMART_MUSIC_BED_ENABLED` — default `true`. Kill switch for the v2 music bed; off = no new treatments, reburns skip it.
+- `SMART_MUSIC_BED_ENABLED` / `SMART_MUSIC_BED_REQUIRES_REQUEST_ENABLED` — default `true`: v2 bed kill switch; KRI-20 creator-chosen only. `TALKING_MUSIC_ENABLED` — default `false` (KRI-1562): song under Talking/Voiceover, ducked; needs `speechDuck`+`musicBed`+`audioMix`, protocol 53. Talking: upload; library: `TALKING_LIBRARY_MUSIC_ENABLED` (off, KRI-1578).
 - `SPEECH_EXCERPT_MONTAGE_ENABLED` — default `true`; false = legacy. `docs/pipelines/speech-excerpt-montage.md`
-- `SMART_MUSIC_BED_REQUIRES_REQUEST_ENABLED` — default `true` (KRI-20). Bed resolver only returns a creator-selected treatment; never auto-matches. `false` = pre-fix.
 - `SOUND_EFFECTS_ENABLED` / `MEDIA_OVERLAYS_ENABLED` — default **`false`**; gate SFX/overlay lane routes (404 off). **Dual-flag trap:** `NEXT_PUBLIC_` twins; web on + API off ⇒ saves 404. Fly first, then Vercel. Detail: DECISIONS.md "CLAUDE.md flag detail".
 - `MEDIA_OVERLAY_ALPHA_ENABLED` — defaults **`false`**. When true, transparent image pip cards keep alpha; off is byte-identical JPEG flatten. Apply: fly secret + worker restart.
 - `FULLSCREEN_CUTAWAYS_ENABLED` — default **`false`**; AI fullscreen branch. Dual-flag with `NEXT_PUBLIC_FULLSCREEN_CUTAWAYS_ENABLED`: **Fly first, then Vercel**. Rollback = `MEDIA_OVERLAYS_ENABLED`. Guards: `tests/test_overlay_fullscreen_rules.py`, `tests/test_media_overlay_command.py`; plans/009.
@@ -207,22 +206,25 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - `SUBTITLED_ARCHETYPE_ENABLED` — **ON in prod** (code default `false`); off ⇒ montage. Dual-flag `NEXT_PUBLIC_SUBTITLED_ENABLED` (Vercel, build-time inlined ⇒ `vercel --prod`). Companions: `SUBTITLED_CAPTION_CORRECTION_ENABLED`, `CAPTION_CORRECTION_MODEL`. Rollback + detail: DECISIONS.md "CLAUDE.md flag detail".
 - `NARRATED_SELF_NARRATION_ENABLED` — default **`false`**; narrated items without a voiceover use the footage's own audio. SOLE gate, bypasses the archetype flags. Twin `NEXT_PUBLIC_NARRATED_SELF_NARRATION_ENABLED`; Fly first. Guards: `tests/tasks/test_generative_dispatch.py`. Detail: DECISIONS.md "CLAUDE.md flag detail".
 - `CAPTION_PUNCTUATION_ENABLED` — default `true`; restores punctuation/case onto timed words (fail-open). `false` ⇒ byte-identical. `docs/pipelines/smart-captions.md`. Apply: fly secret + restart.
-- `POSTER_ONDEMAND_REPAIR_ENABLED` / `POSTER_REPAIR_QUEUE` — default **`false`** / `celery`. **Set the queue FIRST** — needs `autoplace-jobs` (2GB), never `light` (1GB). Guards: `tests/tasks/test_poster_repair.py`, `tests/routes/test_me_jobs.py`. Apply order: DECISIONS.md "Storage retention incidents".
+- `POSTER_ONDEMAND_REPAIR_ENABLED` / `POSTER_REPAIR_QUEUE` — default **`false`** / `celery`. **Set the queue FIRST** — needs `autoplace-jobs` (2GB), never `light` (1GB). Guards: `test_poster_repair.py`, `test_me_jobs.py`. Apply order: DECISIONS.md "Storage retention incidents".
 - `RECONCILE_STUCK_VARIANTS_ENABLED` — default `true`. Kill switch for the stuck-variant watchdog (WRITES state). **Invariant:** every reaper jsonpath is param-bound and run against real Postgres by `tests/tasks/test_reaper_jsonpath.py`; migration 0099's index predicate must match `_STUCK_VARIANT_JSONPATH`. Apply: fly secret `…=false` + worker restart.
-- `SILENCE_CUT_ENABLED` / `RETAKE_CUT_ENABLED` — default `false`; speech paths only, fail-open. **"cleanup cut a word" is a guard bug, not this lever.** Runbook: `docs/runbooks/chat-speech-cleanup-rollout.md` (fingerprint levers: DECISIONS.md "CLAUDE.md flag detail"); pins `test_silence_cut*.py`; plans/010/019/021.
-- `PHONE_TALKING_HEAD_RENDERING_ENABLED` — default `false`. 2+-clip self-narration renders on the phone (speaker clip + muted cutaways). `docs/reviews/kri-132/phone-format-matrix.md`.
+- `SILENCE_CUT_ENABLED` / `RETAKE_CUT_ENABLED` — `false`; speech paths only, fail-open. **"cleanup cut a word" is a guard bug, not this lever.** Runbook: `docs/runbooks/chat-speech-cleanup-rollout.md` (fingerprint levers: DECISIONS.md "CLAUDE.md flag detail"); pins `test_silence_cut*.py`; plans/010/019/021.
+- `PHONE_TALKING_HEAD_RENDERING_ENABLED` — `false`. 2+-clip self-narration renders on the phone. `docs/reviews/kri-132/phone-format-matrix.md`.
 - `USER_SONG_MONTAGE_ENABLED` — default `true` (KRI-374). Creator song montages; off hides `media.song` + refuses `user_song`. Needs `musicBed`+`audioMix` verified. Apply: fly secret `…=false` (api+worker) + restart; `phone-rendering.md`. Same for `SONG_CAPTIONS_ENABLED` (lyrics) and `SONG_CAPTIONS_AVAILABLE_BY_DEFAULT` (unasked = hidden).
-- `KRIA_INTENT_REVIEW_ENABLED` / `_PAID_ENABLED` / `_REPAIR_ENABLED` / `_USER_IDS` — off / `[]` (KRI-1171): paid frame review of the finished video; a repair needs the creator's Approve tap. A child flag needs its parent; tier decided only in `kria/intent_review_tier.py`. Also `_MAX_USD`, `_CANARY_ID`, `AI_OPENAI_INTENT_REVIEW_BUDGET_USD`. Rollout and kill: `docs/runbooks/intent-review-rollout.md`.
+- `KRIA_INTENT_REVIEW_ENABLED` / `_PAID_ENABLED` / `_REPAIR_ENABLED` / `_USER_IDS` — off / `[]` (KRI-1171): paid frame review of the finished video; a repair needs the creator's Approve tap. A child flag needs its parent; tier decided only in `kria/intent_review_tier.py`. Also `_MAX_USD`, `_CANARY_ID`, `AI_OPENAI_INTENT_REVIEW_BUDGET_USD`. `docs/runbooks/intent-review-rollout.md`.
 - `CAPTION_ANIMATION_ENABLED` — default `true` (KRI-1007): caption entrance/exit/loop (protocol 24, `authoredText`); off = old captions. `phone-rendering.md`.
 - `SPEAKER_BACKGROUND_ENABLED` — default **`false`**; token/protocol: `speakerBackground` 27, `speakerBackgroundWindows` 32, `speakerBackgroundColor` 34. `docs/pipelines/speaker-background.md`.
 - `MEDIA_TILT_ENABLED` — default **`false`** (KRI-1134). Clip tilt + backdrop; needs `clipTilt` verified + protocol ≥28. phone-rendering.md.
+- `CLIP_DIM_ENABLED` — default **`false`**. Phone-only clip dim under text; needs `clipDim` verified + `CLIP_DIM_PROTOCOL`. phone-rendering.md.
 - `COLOR_MOMENTS_ENABLED` — default **`false`** (KRI-1350). Chat-set B&W/warm/faded windows, flash/dip edges, end fade; needs `colorMoments` verified + protocol ≥48. phone-rendering.md.
-- `CREATOR_EDITORIAL_TASTE_ENABLED` / `_USER_IDS` — default `false` / `[]` (empty admits nobody; `["*"]` = every account; ENABLED stays the kill switch). Personalizes nothing until a creator confirms a profile. `docs/runbooks/editorial-taste-calibration.md`.
+- `INFORMATIVE_TEXT_DESIGNS_ENABLED` — default `false` (KRI-1585): hook/research roles, creator > design > prefs styles; stamped per job. Guard: `test_kri1579_creator_edits_win.py`.
+- `CREATOR_EDITORIAL_TASTE_ENABLED` / `_USER_IDS` — `false` / `[]` (`["*"]` = all accounts; ENABLED = kill switch). `docs/runbooks/editorial-taste-calibration.md`.
+- `INTRO_SCENE_ENABLED` / `_USER_IDS` / `_MODEL_ENABLED` / `_SOUND_ENABLED`, `INTRO_CARDS_ENABLED` — off / `[]` / off / off, off (KRI-1611/12/13/15). `docs/pipelines/intro-scene.md`.
 - `SLIDE_POSTS_ENABLED` — defaults `true`. Mixed-media posts; pipelines/slide-post.md. Rollback: fly secret `…=false` + restart (api+worker). `SLIDE_POST_STICKERS_ENABLED` (protocol `8`, KRI-647): default `true`; old builds 426 on save; sticker images never slides.
 - `FREEHAND_DRAWING_ENABLED` (min protocol `6`) / `SLIDE_POST_DRAWING_ENABLED` (`7`) — default `true`, KRI-589 kill switches. Video needs `freehandDrawing` in `PHONE_RENDER_VERIFIED_FEATURES`, old builds 426 (slides never). `false` ⇒ no new drawings; never roll code back. `docs/pipelines/drawing.md`.
 - `SLIDE_POST_RICH_TEXT_ENABLED` / `SLIDE_POST_CHAT_EDIT_ENABLED` — default `false`. Styled slide text (off = drawtext) / slide chat-edit route (404 off; needs rich text); caps `slide_post_*`.
-- `KRIA_SUGGESTION_CHIPS_ENABLED` / `_USER_IDS` — default `false` / `[]` (KRI-756, iOS only): footage-aware chat chips; `KRIA_SUGGESTER_MAX_RUNS_PER_THREAD=0` ⇒ template labels. Fly secret + restart api+worker. `docs/pipelines/suggestion-chips.md`.
-- `REVIEWER_LOGIN_ENABLED` — default `false`; gates `POST /auth/mobile/reviewer-login` (404 off), Apple review demo login. Email/hash are Fly-secrets only: `docs/runbooks/testflight.md`.
+- `KRIA_SUGGESTION_CHIPS_ENABLED` / `_USER_IDS` — default `false` / `[]` (KRI-756, iOS): footage-aware chat chips; `KRIA_SUGGESTER_MAX_RUNS_PER_THREAD=0` ⇒ template labels. `docs/pipelines/suggestion-chips.md`.
+- `REVIEWER_LOGIN_ENABLED` — `false`; gates `POST /auth/mobile/reviewer-login` (404 off). Secrets: `docs/runbooks/testflight.md`.
 
 ## Agent evals
 - Per-agent quality eval harness lives at `src/apps/api/tests/evals/`. Covers the Big 5 (`template_recipe`, `clip_metadata`, `creative_direction`, `song_classifier`, `music_matcher`) plus the in-pipeline `transcript`, `platform_copy`, `audio_template`, and `template_text` agents.
@@ -250,7 +252,7 @@ Use subprocess FFmpeg directly; patterns in agents/VIDEO_CONTEXT.md.
 - Production URL: https://nova-video.vercel.app
 - Framework: Next.js (auto-detected)
 - Root directory: `src/apps/web/`
-- Deploy: auto-deploys on push to `main` via GitHub integration. **Do NOT run `vercel --prod` from a feature branch** — it pushes your local working tree to production. For an emergency manual deploy: `git checkout main && git pull`, then `cd src/apps/web && vercel --prod`.
+- Deploy: auto-deploys on push to `main` via GitHub integration. **Do NOT run `vercel --prod` from a feature branch** — it ships your local tree to production. Emergency manual deploy: `git checkout main && git pull`, then `cd src/apps/web && vercel --prod`.
 - Env vars: set via `vercel env` CLI (NEXT_PUBLIC_API_URL, NEXT_PUBLIC_WS_URL, NEXT_PUBLIC_DEFAULT_TEMPLATE_ID, NEXTAUTH_SECRET, ADMIN_BASIC_AUTH_USER, ADMIN_BASIC_AUTH_PASSWORD).
 - **`ADMIN_BASIC_AUTH_USER` + `ADMIN_BASIC_AUTH_PASSWORD` are MANDATORY.** They gate `/admin/*` and `/api/admin/*` via `src/apps/web/src/middleware.ts`. Without them, every admin page returns 503 — fail-closed by design.
 - Preview deploys: full API access via regex CORS (`allow_origin_regex` in `main.py`)

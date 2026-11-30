@@ -130,7 +130,7 @@ def test_genuine_success_with_ops_is_untouched() -> None:
 
     assert _honest_outcome(output, ops) == (
         "proposed",
-        "I prepared this edit for the editor to validate and stage.",
+        "I prepared this edit. The editor will check it and apply it.",
     )
     output = EditCopilotOutput(
         intent="edit", ops=[], confidence=0.9, reply="Sounds good, a tighter pace works."

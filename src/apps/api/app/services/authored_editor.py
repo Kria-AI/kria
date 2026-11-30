@@ -68,6 +68,7 @@ def sync_talking_source_lanes(
         speech_basis_entry,
         sync_speech_basis,
     )
+    from app.pipeline.title_family import retime_title_stacks
     from app.services.editor_deletions import canonical_caption_rows
 
     new_sections = (variant.get("user_timeline") or {}).get("split_screen_sections") or []
@@ -187,6 +188,8 @@ def sync_talking_source_lanes(
                 captions=field == "caption_cues",
                 canvas_slots=new_canvas,
             )
+            if field == "text_elements":
+                variant[field] = retime_title_stacks(variant[field])
     variant["speech_timing_basis"] = basis
     return payload, unresolved
 
@@ -239,6 +242,7 @@ def prepare_authored_editor_commit(
         _find_variant,
         _prepare_editor_commit,
         _require_caption_animation_client,
+        _require_clip_dim_gates,
         _require_clip_tilt_gates,
         require_editor_clock_reader,
         variant_render_baseline,
@@ -265,6 +269,7 @@ def prepare_authored_editor_commit(
         }
     _require_caption_animation_client(job, variant, payload)
     _require_clip_tilt_gates(job, variant, payload)
+    _require_clip_dim_gates(job, variant, payload)
     if not is_authored_timeline(variant) and (
         payload.timeline_slots is None or not any(not row.removed for row in payload.timeline_slots)
     ):
@@ -399,7 +404,9 @@ def _source_end_for_authored_slot(
     if source_end is None:
         return duration, None
     if source.get("kind") != "video":
-        raise HTTPException(422, detail={"code": "phone_edit_unsupported"})
+        raise HTTPException(
+            422, detail={"code": "phone_edit_unsupported", "reason": "image_source_clock"}
+        )
     source_end = float(source_end)
     bound = source.get("duration_s")
     if (
@@ -653,7 +660,9 @@ def resolve_authored_phone_slots(
         if source["kind"] == "image" and (
             not math.isclose(rate, 1.0) or slot.source_end_s is not None
         ):
-            raise HTTPException(422, detail={"code": "phone_edit_unsupported"})
+            raise HTTPException(
+                422, detail={"code": "phone_edit_unsupported", "reason": "image_source_clock"}
+            )
         duration, source_end = _source_end_for_authored_slot(
             slot,
             old=old,
@@ -676,17 +685,21 @@ def resolve_authored_phone_slots(
             slot.look_preset not in (None, "none", "golden_hour")
             or slot.look_adjustments is not None
         ):
-            raise HTTPException(422, detail={"code": "phone_edit_unsupported"})
+            raise HTTPException(
+                422, detail={"code": "phone_edit_unsupported", "reason": "authored_clip_look"}
+            )
         total += duration
         tilt = slot.tilt if "tilt" in slot.model_fields_set else old.get("tilt")
+        dim = slot.dim if "dim" in slot.model_fields_set else old.get("dim")
         resolved.append(
             {
-                **slot.model_dump(mode="json", exclude={"tilt"}),
+                **slot.model_dump(mode="json", exclude={"tilt", "dim"}),
                 # A photo has no source clock. The phone still moves `in_s` for the right half
                 # of a cut and for a left trim, and the recipe compile refuses a photo that
                 # does not start at 0 (KRI-1423).
                 **({"in_s": 0.0} if source["kind"] == "image" else {}),
                 **({"tilt": tilt} if tilt is not None else {}),
+                **({"dim": dim} if dim is not None else {}),
                 "slot_id": slot.slot_id or str(uuid.uuid4()),
                 # A new placement has no look. Stored as null it fails the timeline response,
                 # and a saved edit is read back as these rows.

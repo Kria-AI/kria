@@ -23,7 +23,7 @@ final class SongRangeQuestionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20))
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["drawer-new-chat"])
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         return app
     }
 
@@ -106,8 +106,8 @@ final class SongRangeQuestionUITests: XCTestCase {
         let app = launch(mode: "1")
         askTheQuestion(app)
         waitForTheCard(app)
-        XCTAssertGreaterThanOrEqual(app.buttons["song-range-card-use"].frame.height, 44)
-        XCTAssertGreaterThanOrEqual(app.buttons["song-range-card-whole"].frame.height, 44)
+        assertTouchTarget(app.buttons["song-range-card-use"].frame.height)
+        assertTouchTarget(app.buttons["song-range-card-whole"].frame.height)
         XCTAssertEqual(wheel(app, "song-range-card-from").value as? String, "0:00", "From starts at the beginning")
         XCTAssertEqual(wheel(app, "song-range-card-to").value as? String, "1:30", "To starts at the song's end")
         XCTAssertTrue(app.buttons["song-range-card-use"].isEnabled)

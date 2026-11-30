@@ -19,28 +19,18 @@ struct NativeEditorYourSongRow: View {
                 Image(systemName: "music.note").frame(width: 44, height: 44)
                     .background(KriaColor.sage, in: RoundedRectangle(cornerRadius: 12))
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(song.title).font(KriaFont.body(15).weight(.semibold))
-                    Text(song.window).font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
-                    if let mode = song.mode {
-                        Text(mode).font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
-                    }
-                }
+                Text(song.title).font(KriaFont.body(15).weight(.semibold))
                 Spacer(minLength: 0)
             }
             .frame(minHeight: 44)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(song.accessibilitySummary)
+            .accessibilityLabel(song.title)
             .accessibilityIdentifier("native-editor-your-song")
             if let controls = session.yourSongControls {
                 volume(controls)
                 start(controls)
                 if controls.canRemove { removeButton }
             }
-            Label(NativeEditorYourSong.helperCopy, systemImage: "speaker.slash")
-                .font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("native-editor-your-song-note")
         }
         // Leaving the Sounds panel (or removing the song) ends any audition in progress.
         .onDisappear { session.songAudition.cancel() }
@@ -51,22 +41,13 @@ struct NativeEditorYourSongRow: View {
     }
 
     private func volume(_ controls: NativeEditorYourSongControls) -> some View {
-        VStack(spacing: 4) {
-            HStack {
-                Text("Volume").font(KriaFont.body(14))
-                Spacer()
-                Text("\(Int((controls.volume * 100).rounded()))%").font(KriaFont.body(14).weight(.bold))
-            }
-            HStack(spacing: 10) {
-                Text("0%").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                NativePaperSlider(session: session, value: volumeBinding, bounds: 0...1, step: 0.01, label: String(localized: "Song volume"))
-                    .frame(height: 44)
-                Text("100%").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-            }
-            .disabled(!controls.canEditVolume)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("native-editor-your-song-volume")
+        let percent = Int((controls.volume * 100).rounded())
+        return NativeLabeledSlider(
+            session: session, title: String(localized: "Song"), accessibilityName: String(localized: "Song volume"),
+            value: volumeBinding, in: 0...1, step: 0.01, valueText: "\(percent)%", accessibilityValue: "\(percent)%",
+            identifier: "native-editor-your-song-volume"
+        )
+        .disabled(!controls.canEditVolume)
     }
 
     @ViewBuilder
@@ -110,7 +91,8 @@ struct NativeEditorYourSongRow: View {
         .buttonStyle(KriaSecondaryButtonStyle())
         .foregroundStyle(KriaColor.failureText)
         .accessibilityIdentifier("native-editor-your-song-remove")
-        .accessibilityHint("Your camera audio plays instead. You can undo this before saving.")
+        .accessibilityHint(session.songPlaysUnderVoice ? Text("Your voice plays on its own. You can undo this before saving.")
+                                                       : Text("Your camera audio plays instead. You can undo this before saving."))
     }
 }
 

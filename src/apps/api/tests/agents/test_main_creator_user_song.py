@@ -118,11 +118,16 @@ pytestmark = pytest.mark.journey("kri-586-hook-copy")
 # 4ad9471f… / 68d42cab…).
 # KRI-1405: the brief section teaches `no_sound_effects` and restating a kept ask: the two
 # brief-on hashes re-pinned (before: 1dd7c57f… / 389e0842…); brief-off unchanged.
+# KRI-1413: the brief section also routes informative text about a public place or route to the
+# typed `research` fact; the two brief-on hashes re-pinned (before: c017d2f4… / 42af559e…).
+# KRI-1651: photo holds are separate from total duration. Only brief-on hashes change.
+# KRI-1601: the base prompt gains the VOICE rules for creator-facing text: all four re-pinned
+# (before: 05f0b6f7… / cb60cf55… / 67797ad5… / 40c62fe6…).
 PRE_CHANGE_PROMPT_SHA = {
-    (True, True): "c017d2f4a74f003fcc6f6d0550d15ff81550adea85353283afff1c7e27f29ebb",
-    (True, False): "67797ad5d4390601c8802c280fe68759ecdd697c64d2093aede2f1a7c4c063d1",
-    (False, True): "42af559e0ce1c14a60b9cedb4f88e0b89f8e152c43caeacfe8f82845ab5c8017",
-    (False, False): "05f0b6f7a774d08fa47fe57ebc60baaab793b0cda14625cfbdef91d03bac09c2",
+    (True, True): "b034358ff7b7bdd564c46deaf384be12fca64ed2c4d6775c7cbd72fc6f2d84df",
+    (True, False): "0a365856ae4cbe20621183eb29bce5d527b1c732c2c98d6e5d99f8819c52eacd",
+    (False, True): "106824749346162aceb39aa3ae3b7d98577b2fc3e27e7e914cac5e80d648735e",
+    (False, False): "f1cdd52406a6d8d89bcb0ef5b98ecd04829c80eff5b73caec60e1a59c485c747",
 }
 
 

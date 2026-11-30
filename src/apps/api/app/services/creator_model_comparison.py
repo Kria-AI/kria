@@ -285,7 +285,7 @@ def prepare_case(case, arm, *, allow_holdout=False):
     validated = agent.Input.model_validate(case["input"])
     prompt = agent.render_prompt(validated)
     tool_request = agent.tool_request(validated)
-    from app.services.ai_cost_control import PRICE_VERSION, estimate_call_cost_usd
+    from app.services.ai_cost_control import estimate_call_cost_usd, price_version_for_model
 
     models = (agent.spec.model, *agent.spec.fallback_models)
     estimate = sum(
@@ -311,7 +311,9 @@ def prepare_case(case, arm, *, allow_holdout=False):
         "prompt_version": agent.spec.prompt_version,
         "spec_sha256": digest(asdict(agent.spec)),
         "runtime_sha256": runtime_digest(),
-        "price_version": PRICE_VERSION,
+        "price_version": "+".join(
+            dict.fromkeys(price_version_for_model(model) for model in models)
+        ),
         "output_mode": (
             "prompt_json_guarded"
             if arm.output_mode == "json_guarded" and arm.model.startswith("claude")

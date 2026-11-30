@@ -75,6 +75,7 @@ _DIRECT_SECTIONS = (
     "orientation",
     "sound_effects",
     "media_overlays",
+    "phone_timed_cards",
     "visual_blocks",
     "motion_scenes",
     "motion_runtime_hash",

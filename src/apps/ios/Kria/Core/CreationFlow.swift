@@ -65,9 +65,17 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// Server may ask "show me your moments" (`moment_order_question` payloads) and accepts the answer as
     /// `moment_order` on a turn (KRI-723). Nil/false (older server, or the 999 kill switch) = the text only, no card.
     var momentOrderQuestions: Bool? = nil
+    /// Server sends `clip_order_card` payloads (the decided clip order as a strip) and accepts `clip_order_ops` on a
+    /// turn (KRI-1591). Cards come from the thread's own events; this only says whether a confirm will be taken.
+    /// Nil (older server) = unknown, treated as available; an explicit false (kill switch) = a read-only strip.
+    var clipOrderCards: Bool? = nil
+    /// CA-5: the server offers the pick of sourced facts on a research draft.
+    var researchSelections: Bool? = nil
     /// Server sends `choice_question` payloads (tappable options for a conflict in the instructions) and accepts
     /// `choice_selection` on a turn (KRI-282). Nil/false = the plain text question only.
     var choiceQuestions: Bool? = nil
+    /// CA-8: overlays are asked for, answered and made in the chat (`overlay_set` events). Off = the six-screen sheet.
+    var overlaySets: Bool? = nil
     /// The feedback route accepts the `wrong_facts` reason (an idea's researched facts were wrong). Nil/false (older
     /// server) = no such choice: the older route rejects the whole judgment for an unknown reason.
     var wrongFactFeedback: Bool? = nil
@@ -115,7 +123,16 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// the server only advertises it when the feature is on for this account and this app's protocol.
     var songLimit: CreationMediaLimit? { media?[CreationMediaRole.song.capabilityKey] }
     var songUploadEnabled: Bool { songLimit != nil }
+    /// Whether "Add song" is offered for `format`. Montage and lip-sync cut to or sing along with the song; a Talking
+    /// edit plays it quietly under the speaker's voice (KRI-1578). This is the one place that decides which formats take
+    /// a song: `media.song` is the server's only song signal today, so Talking follows it.
+    func songAttachAvailable(for format: CreationFormat?) -> Bool {
+        guard songUploadEnabled, let format else { return false }
+        return format.runsAsMontage || format == .talkingToCamera
+    }
     var choiceQuestionsEnabled: Bool { choiceQuestions == true }
+    var researchSelectionsEnabled: Bool { researchSelections == true }
+    var overlaySetsEnabled: Bool { overlaySets == true }
     var voiceoverScriptCardsEnabled: Bool { voiceoverScriptCards == true }
     var wrongFactFeedbackEnabled: Bool { wrongFactFeedback == true }
     var ideaExampleFeedbackEnabled: Bool { ideaExampleFeedback == true }
@@ -154,7 +171,10 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case songRangeQuestions = "song_range_questions"
         case protectedRegionMarks = "protected_region_marks"
         case momentOrderQuestions = "moment_order_questions"
+        case clipOrderCards = "clip_order_cards"
+        case researchSelections = "research_selections"
         case choiceQuestions = "choice_questions"
+        case overlaySets = "overlay_sets"
         case voiceoverScriptCards = "voiceover_script_cards"
         case wrongFactFeedback = "wrong_fact_feedback", ideaExampleFeedback = "idea_example_feedback"
         case creationMode = "creation_mode", minimumClientProtocol = "minimum_client_protocol"
@@ -203,7 +223,10 @@ extension CreationCapabilities {
         songRangeQuestions = try container.decodeIfPresent(Bool.self, forKey: .songRangeQuestions)
         protectedRegionMarks = try container.decodeIfPresent(Bool.self, forKey: .protectedRegionMarks)
         momentOrderQuestions = try container.decodeIfPresent(Bool.self, forKey: .momentOrderQuestions)
+        clipOrderCards = try? container.decodeIfPresent(Bool.self, forKey: .clipOrderCards)
+        researchSelections = try? container.decodeIfPresent(Bool.self, forKey: .researchSelections)
         choiceQuestions = try container.decodeIfPresent(Bool.self, forKey: .choiceQuestions)
+        overlaySets = try container.decodeIfPresent(Bool.self, forKey: .overlaySets)
         voiceoverScriptCards = try container.decodeIfPresent(Bool.self, forKey: .voiceoverScriptCards)
         wrongFactFeedback = try container.decodeIfPresent(Bool.self, forKey: .wrongFactFeedback)
         ideaExampleFeedback = try container.decodeIfPresent(Bool.self, forKey: .ideaExampleFeedback)
@@ -247,12 +270,42 @@ struct CreationMediaLimit: Codable, Equatable, Sendable {
     let max: Int
     let maxFileBytes: JSONValue
     let contentTypes: [String]
-    enum CodingKeys: String, CodingKey { case max; case maxFileBytes = "max_file_bytes", contentTypes = "content_types" }
+    /// KRI-1554: the longest source this role takes, in seconds — a number, or `{"video": …}` for Visuals.
+    /// Nil from a server that predates it: nothing is checked here and upload registration still refuses.
+    var maxDurationS: JSONValue? = nil
+    enum CodingKeys: String, CodingKey {
+        case max; case maxFileBytes = "max_file_bytes", contentTypes = "content_types", maxDurationS = "max_duration_s"
+    }
     func byteLimit(contentType: String) -> Int64? {
         if case .number(let value) = maxFileBytes { return Int64(value) }
         if case .object(let values) = maxFileBytes,
            case .number(let value) = values[contentType.hasPrefix("image/") ? "image" : "video"] { return Int64(value) }
         return nil
+    }
+    /// Seconds, or nil when this file kind has no length limit (a photo) or the server sent none.
+    func durationLimit(isImage: Bool) -> Double? {
+        guard !isImage else { return nil }
+        if case .number(let value) = maxDurationS { return value }
+        if case .object(let values) = maxDurationS, case .number(let value) = values["video"] { return value }
+        return nil
+    }
+    /// This limit with a format's own length limit for `role` in place of the role's default.
+    func withDurationLimit(_ seconds: Double, role: CreationMediaRole) -> CreationMediaLimit {
+        var copy = self
+        copy.maxDurationS = role == .visual ? .object(["video": .number(seconds)]) : .number(seconds)
+        return copy
+    }
+}
+
+extension CreationCapabilities {
+    /// KRI-1554: `media[role]` with the chosen format's own length limit (`formats[].max_duration_s`),
+    /// so the picker refuses a recording that format can never use before anything uploads.
+    func mediaLimit(for role: CreationMediaRole, format: CreationFormat?) -> CreationMediaLimit? {
+        guard let base = media?[role.capabilityKey] else { return nil }
+        guard let format,
+              let row = formats.first(where: { CreationFormat(serverValue: $0.id) == format }),
+              let seconds = row.maxDurationS?[role.durationLimitKey] else { return base }
+        return base.withDurationLimit(seconds, role: role)
     }
 }
 
@@ -260,6 +313,8 @@ enum CreationMediaRole: String, Codable, CaseIterable, Sendable {
     case clip, visual, voiceover, song
     var title: String { switch self { case .clip: String(localized: "Footage"); case .visual: String(localized: "Visuals"); case .voiceover: String(localized: "Voiceover"); case .song: String(localized: "Song", comment: "Media role: a music track") } }
     var capabilityKey: String { switch self { case .clip: "clips"; case .visual: "visuals"; case .voiceover: "voiceover"; case .song: "song" } }
+    /// The key of this role in a format's `max_duration_s` (KRI-1554).
+    var durationLimitKey: String { switch self { case .clip: "clip"; case .visual: "visual_video"; case .voiceover: "voiceover"; case .song: "song" } }
     /// Audio roles upload their full file as an audio attachment (never an analysis proxy).
     var isAudio: Bool { self == .voiceover || self == .song }
     func accepts(_ contentType: String) -> Bool {
@@ -591,7 +646,8 @@ extension CreationThread {
             "assistant_render_failed", "agent_assistant_render_failed", "assistant_error", "agent_assistant_error",
             "draft_applied", "user_message",
         ]
-        return !events.contains { $0.sequence > approved.sequence && settlingTypes.contains($0.eventType) }
+        // A clip-order drag is a gesture, not the creator speaking: it does not mean the render has been dispatched.
+        return !events.contains { $0.sequence > approved.sequence && settlingTypes.contains($0.eventType) && !$0.isClipOrderDrag }
     }
 
     /// True while a newly proposed plan hasn't been confirmed or declined yet,

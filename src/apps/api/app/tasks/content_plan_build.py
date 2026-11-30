@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import copy
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, Literal
@@ -56,6 +56,7 @@ from app.services.slide_post_generation_receipts import (
     lookup_receipt,
     record_publication,
 )
+from app.services.source_length_policy import exceeds, max_duration_s
 from app.services.tiktok_style_observations import effective_persona_style
 from app.worker import celery_app
 
@@ -767,9 +768,21 @@ class DispatchResult:
 # a Job ever exists. Keep the two in sync if either wording changes.
 # The live `subtitled_clip_count_unsupported` sentence while multi-clip Talking is on; a
 # template so the chat copy (`kria_runtime._phone_gate_refusal_copy`) keys it once.
+# KRI-1554: the Talking clip limit comes from `source_length_policy`; a template so the Turkish and
+# German lines (keyed by this English text) follow the number.
+TALKING_CLIP_TOO_LONG_MESSAGE = (
+    "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip "
+    "(up to {limit_minutes:g} minutes) and try again. No other video was made instead."
+)
+
+
+def talking_clip_limit_minutes() -> float:
+    return max_duration_s("talking_clip") / 60
+
+
 TALKING_MULTI_CLIP_COUNT_MESSAGE = (
-    "Talking-to-camera videos render on your iPhone with up to {max_clips} clips. Remove the "
-    "extra clips and try again. No fallback edit was rendered."
+    "Talking-to-camera videos made on your iPhone can use up to {max_clips} clips. Remove the "
+    "extra clips and try again. No other video was made instead."
 )
 
 
@@ -787,6 +800,12 @@ class _PhoneGateMessages(dict[str, tuple[str, str]]):
     _KEY = "subtitled_clip_count_unsupported"
 
     def _live(self, key: object, stored: tuple[str, str]) -> tuple[str, str]:
+        if key == "subtitled_clip_too_long":
+            # KRI-1554: the limit as the policy states it now, not as it was at import.
+            return (
+                stored[0],
+                TALKING_CLIP_TOO_LONG_MESSAGE.format(limit_minutes=talking_clip_limit_minutes()),
+            )
         if key != self._KEY:
             return stored
         from app.services.phone_rollout import (  # noqa: PLC0415
@@ -813,16 +832,18 @@ class _PhoneGateMessages(dict[str, tuple[str, str]]):
 _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     "device_render_unsupported": (
         "device_render_unsupported",
-        "This project cannot render entirely on this iPhone. Its existing video is unchanged.",
+        "This iPhone can't make every part of this project. Your existing video hasn't changed.",
     ),
     "not_enrolled": (
         "phone_not_enrolled",
-        "This project's footage lives on your iPhone and can't be rendered from "
-        "this account right now.",
+        (
+            "This project's clips are on your iPhone, and this account can't make videos from "
+            "them right now."
+        ),
     ),
     "unapproved_guided": (
         "phone_plan_unapproved",
-        "This edit plan needs approving again before it can render on your iPhone.",
+        "Approve this plan again so your iPhone can make the video.",
     ),
     # KRI-132: this copy used to hard-code "Only Montage videos" — no longer
     # true now that `subtitled` (talking-to-camera) and the `narrated*`
@@ -833,15 +854,19 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # that set changes with rollout flags and this string does not.
     "unsupported_format": (
         "phone_format_unavailable",
-        "This kind of video can't render on your iPhone right now. Choose a format "
-        "that renders on this iPhone (Montage, or Talking to camera / Narrated "
-        "where available). No fallback edit was rendered.",
+        (
+            "Your iPhone can't make this kind of video right now. Choose a format it can make "
+            "(Montage, or Talking to camera / Narrated where available). No other video was "
+            "made instead."
+        ),
     ),
     "voiceover_unavailable": (
         "phone_voiceover_unavailable",
-        "A voiceover can't render on your iPhone yet, and this project's videos "
-        "render on this iPhone. Ask for this edit without a voiceover. No fallback "
-        "edit was rendered.",
+        (
+            "Videos in this project are made on this iPhone, and it can't make a video with a "
+            "voiceover yet. Ask for this edit without a voiceover. No other video was made "
+            "instead."
+        ),
     ),
     # The guided-story narration lane (`GUIDED_VOICEOVER_CONTRACT`) has no
     # phone compiler and no rollout flag — reuses the same user-facing
@@ -850,9 +875,11 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # something the creator needs to know.
     "guided_voiceover_unavailable": (
         "phone_voiceover_unavailable",
-        "A voiceover can't render on your iPhone yet, and this project's videos "
-        "render on this iPhone. Ask for this edit without a voiceover. No fallback "
-        "edit was rendered.",
+        (
+            "Videos in this project are made on this iPhone, and it can't make a video with a "
+            "voiceover yet. Ask for this edit without a voiceover. No other video was made "
+            "instead."
+        ),
     ),
     # KRI-132: a narrated/narrated_planned/narrated_ready item WITH a
     # recorded voiceover, but `phone_narrated_rendering_enabled` /
@@ -864,9 +891,11 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # rollout), so the copy is deliberately identical to `voiceover_unavailable`.
     "narrated_voiceover_unavailable": (
         "phone_voiceover_unavailable",
-        "A voiceover can't render on your iPhone yet, and this project's videos "
-        "render on this iPhone. Ask for this edit without a voiceover. No fallback "
-        "edit was rendered.",
+        (
+            "Videos in this project are made on this iPhone, and it can't make a video with a "
+            "voiceover yet. Ask for this edit without a voiceover. No other video was made "
+            "instead."
+        ),
     ),
     # KRI-132: `subtitled` ("Talking to camera") is phone-supported, but only
     # for exactly one clip — the uploader already caps new subtitled items at
@@ -874,16 +903,16 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # already carrying more (or fewer) clips.
     "subtitled_clip_count_unsupported": (
         "phone_format_unavailable",
-        "Talking-to-camera videos render on your iPhone with exactly one clip. "
-        "Remove the extra clips (or add one) and try again. No fallback edit was "
-        "rendered.",
+        (
+            "Talking-to-camera videos made on your iPhone need exactly one clip. Remove the "
+            "extra clips (or add one) and try again. No other video was made instead."
+        ),
     ),
     # KRI-283: a subtitled clip over the compiler's 5-minute cap can never
     # render; refuse at dispatch instead of minting a Job that fails post-approval.
     "subtitled_clip_too_long": (
         "phone_format_unavailable",
-        "This clip is too long for talking-to-camera on your iPhone. Use a shorter "
-        "clip (under 5 minutes) and try again. No fallback edit was rendered.",
+        TALKING_CLIP_TOO_LONG_MESSAGE.format(limit_minutes=talking_clip_limit_minutes()),
     ),
     # KRI-118 L1 item 3: self-narration (no recorded voiceover) across 2+
     # clips has no phone compiler (`talking_head` isn't phone-supported).
@@ -900,8 +929,10 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # exists rather than silently rendering without the creator's song.
     "user_song_unavailable": (
         "phone_user_song_unavailable",
-        "Your own song can only be used in videos made on your iPhone right now. "
-        "Ask for this edit without your song. No fallback edit was rendered.",
+        (
+            "Your own song can only be used in videos made on your iPhone right now. Ask for "
+            "this edit without your song. No other video was made instead."
+        ),
     ),
 }
 PHONE_GATE_MESSAGES: dict[str, tuple[str, str]] = _PhoneGateMessages(_PHONE_GATE_MESSAGES_STORED)
@@ -1439,6 +1470,23 @@ def _creator_selected_clip_paths(
     return [path_by_id[media_id] for media_id in selected if media_id in path_by_id]
 
 
+def _ledger_ordered_paths(
+    item: PlanItem, clip_paths: list[str], order_ids: Sequence[str]
+) -> list[str]:
+    """``clip_paths`` in the order the creator has the clips now (``order_ids``: media ids from
+    the approved snapshot's ledger order, `clip_order_ledger.snapshot_order`), so the worker, the
+    phone preflight and the render contract all start from the SAME order and seat the creator's
+    rows on top of it. A path the order does not list keeps its place after the listed ones."""
+    from app.services.clip_order_ledger import ordered_by_ids  # noqa: PLC0415
+
+    media_by_path = {
+        str(row.get("gcs_path")): str(row.get("media_id"))
+        for row in (item.clip_assignments or [])
+        if isinstance(row, dict) and row.get("gcs_path") and row.get("media_id")
+    }
+    return ordered_by_ids(clip_paths, order_ids, key=lambda path: media_by_path.get(path, ""))
+
+
 def _collapse_duplicate_uploads(
     item: PlanItem,
     clip_paths: list[str],
@@ -1510,19 +1558,20 @@ def order_paths_by_resolved_intents(
     or duplicated.
     """
 
+    from app.services.clip_order_sequence import seats_now  # noqa: PLC0415
+
     if not isinstance(resolved_intents, list) or not clip_paths:
         return clip_paths, 0
     known = set(clip_paths)
     claimed: set[str] = set()
     buckets: dict[str, list[str]] = {"first": [], "mid": [], "last": []}
     for intent in resolved_intents:
-        if not isinstance(intent, dict) or intent.get("op") != "order":
+        # The one rule of which rows place clips now (KRI-1594): an already seated row does not.
+        if not isinstance(intent, dict) or not seats_now(intent):
             continue
-        if intent.get("order_by") or intent.get("status", "resolved") != "resolved":
+        if intent.get("status", "resolved") != "resolved":
             continue
         position = intent.get("position")
-        if position not in (None, "first", "last"):
-            continue
         members: set[str] = set()
         for assignment in intent.get("assignments") or []:
             if not isinstance(assignment, dict):
@@ -1740,6 +1789,7 @@ def _dispatch_item_render(
     creator_guided_attempt_id: str | None = None,
     creator_render_shape: dict | None = None,
     creator_client_protocol: int | None = None,
+    creator_client_features: list[str] | None = None,
     speech_cleanup_contract: str | None = None,
     speech_cleanup_analysis_id: str | None = None,
     speech_cleanup_choice: str | None = None,
@@ -1833,7 +1883,13 @@ def _dispatch_item_render(
         audio_mode = "kria"
     # KRI-374: the creator's own song. `song_gcs_path` is set only through the
     # attach route, so an "audio_mode == song" row without it is treated as no song.
-    has_user_song = audio_mode == "song" and bool(getattr(item, "song_gcs_path", None))
+    # KRI-1578: a Talking edit reads its song off the item at render time and plays the talk
+    # without it when the lane is off, so it never takes the montage song gate below.
+    has_user_song = (
+        audio_mode == "song"
+        and bool(getattr(item, "song_gcs_path", None))
+        and getattr(item, "edit_format", None) != "subtitled"
+    )
     guided_applicable = guided_edit_applicable(
         getattr(item, "edit_format", None),
         has_voiceover=(audio_mode == "voiceover" and bool(item.voiceover_gcs_path)),
@@ -2158,6 +2214,13 @@ def _dispatch_item_render(
             from app.kria.duplicate_uploads import collapse_strategy  # noqa: PLC0415
 
             intent_strategy = collapse_strategy(creator_strategy, duplicate_aliases)
+    from app.services.clip_order_ledger import snapshot_order  # noqa: PLC0415
+
+    ledger_order = snapshot_order((creator_brief_binding or {}).get("media_snapshot"))
+    if ledger_order:
+        # KRIA_CLIP_ORDER_LEDGER_ENABLED: the approved draft was planned on the order the creator
+        # has the clips in now; the preflight (`phone_montage_preflight`) starts from the same one.
+        clip_paths = _ledger_ordered_paths(item, clip_paths, ledger_order)
     intent_order_placed = 0
     if not creator_clip_order:
         # An explicit preserved-order revision fence wins; otherwise the resolved
@@ -2467,10 +2530,6 @@ def _dispatch_item_render(
                     raise ValueError("phone rendering does not yet support voiceover edits")
             phone_sources = bind_phone_sources(list(item.clip_assignments or []), clip_paths)
             if phone_subtitled_eligible and phone_sources:
-                from app.pipeline.phone_subtitled_plan import (  # noqa: PLC0415
-                    _MAX_CLIP_DURATION_S as _SUBTITLED_MAX_CLIP_S,
-                )
-
                 # KRI-719: a multi-clip declared Talking item checks EVERY
                 # source (any over-cap clip dooms the render); anything else
                 # keeps the first-source-only check byte-identical.
@@ -2482,7 +2541,7 @@ def _dispatch_item_render(
                 for _source in _checked_sources:
                     _original = getattr(_source, "original", None)
                     _duration = getattr(_original, "duration_s", None)
-                    if isinstance(_duration, int | float) and _duration > _SUBTITLED_MAX_CLIP_S:
+                    if isinstance(_duration, int | float) and exceeds(_duration, "talking_clip"):
                         # Deterministic compiler reject otherwise: fail closed
                         # before minting a Job that can never render.
                         phone_gate = "subtitled_clip_too_long"
@@ -2636,6 +2695,13 @@ def _dispatch_item_render(
             job.all_candidates = {
                 **(job.all_candidates or {}),
                 "creator_client_protocol": int(creator_client_protocol),
+            }
+        if creator_client_features:
+            # KRI-1558: what that build advertised (`X-Kria-Client-Features`); the speaker's
+            # layout per section is planned only for a build that names `speakerSections`.
+            job.all_candidates = {
+                **(job.all_candidates or {}),
+                "creator_client_features": sorted({str(f) for f in creator_client_features}),
             }
         # Pin one immutable identity for this Creator-confirmed render before
         # the worker is queued.  Native variants historically received no
@@ -2820,6 +2886,11 @@ def _dispatch_item_render(
 
         # Qendresa item 20: her stacked title's look asks, pinned once (no-op with it off).
         stamp_title_look(job)
+        from app.pipeline.intro_scene_pick import stamp_intro_scene  # noqa: PLC0415
+
+        # KRI-1611: a fitted intro scene's candidates, pinned from the two stamps above (no-op
+        # with INTRO_SCENE_ENABLED off, an account not in INTRO_SCENE_USER_IDS, or her own look).
+        stamp_intro_scene(job, session=session)
     except ValueError as exc:
         log.warning(
             "plan_item_render.invalid_clips",
@@ -3085,7 +3156,7 @@ def _dispatch_item_render(
             return DispatchResult("dispatched", job_id=job_id)
         locked_job.status = "processing_failed"
         locked_job.failure_reason = "dispatch_publish_failed"
-        locked_job.error_detail = "The render couldn't be handed to the queue. Give it another go."
+        locked_job.error_detail = "Your video couldn't be started. Give it another go."
         session.commit()
         if slide_post_request is not None:
             record_publication(slide_post_request.client_request_id, published=False)
@@ -3143,6 +3214,7 @@ def dispatch_item_render_for(
     creator_guided_attempt_id: str | None = None,
     creator_render_shape: dict | None = None,
     creator_client_protocol: int | None = None,
+    creator_client_features: list[str] | None = None,
     speech_cleanup_contract: str | None = None,
     speech_cleanup_action: str | None = None,
     speech_cleanup_analysis_id: str | None = None,
@@ -3495,6 +3567,11 @@ def dispatch_item_render_for(
             **(
                 {"creator_client_protocol": creator_client_protocol}
                 if creator_client_protocol is not None
+                else {}
+            ),
+            **(
+                {"creator_client_features": creator_client_features}
+                if creator_client_features
                 else {}
             ),
             speech_cleanup_contract=speech_cleanup_contract,

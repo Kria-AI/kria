@@ -28,7 +28,7 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
     let phases: [String: JSONValue]
     /// `native-editor-text-animation` gives `…-phase-In` tabs and `…-preview-toggle`.
     let identifierPrefix: String
-    let speedNote: String
+    var speedNote: String?
     let usesAccessibilityLayout: Bool
     let onEffect: (_ phase: String, _ effect: String) -> Void
     let onSpeed: (Double) -> Void
@@ -64,9 +64,11 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
                     speedControl
                 }
             }
-            Text(speedNote)
-                .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            if let speedNote {
+                Text(speedNote)
+                    .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .onAppear { startPreviewIfAllowed() }
         .onDisappear { clock.pauseForLifecycle() }

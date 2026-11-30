@@ -500,7 +500,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let video = try XCTUnwrap(displayed.tracks.first { $0.kind == .video })
         XCTAssertFalse(video.clips.isEmpty)
         XCTAssertTrue(video.clips.allSatisfy { $0.volume == 0 }, "camera audio must never play over the song")
-        XCTAssertEqual(older.yourSong, NativeEditorYourSong(title: "Your song", window: "Plays 0:01 – 0:03", mode: nil))
+        XCTAssertEqual(older.yourSong, NativeEditorYourSong(title: "Your song"))
         // Preparing again is memoized: the recipe is not fetched twice for one generation.
         await older.prepareFixtureSourcePreview(url: sourceURL)
         XCTAssertEqual(fake.deviceRenderCallCount, 1)
@@ -510,8 +510,7 @@ final class NativeEditorSessionTests: XCTestCase {
             "duration_s": .number(214), "window_start_s": .number(108), "window_end_s": .number(123)])
         let (current, _) = await session(variant: authoritative)
         await current.prepareFixtureSourcePreview(url: sourceURL)
-        XCTAssertEqual(current.yourSong, NativeEditorYourSong(title: "Midnight Drive", window: "Plays 1:48 – 1:50",
-                                                              mode: "Lip-sync · master audio"))
+        XCTAssertEqual(current.yourSong, NativeEditorYourSong(title: "Midnight Drive"))
     }
 
     /// KRI-428: volume, start and remove edit the song in the document (undoable, dirty, committed as `user_song`),
@@ -537,7 +536,7 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.document.userSong, EditorUserSongState(volume: 0.4))
         session.setUserSongStart(1.5)
         XCTAssertEqual(session.document.userSong, EditorUserSongState(volume: 0.4, windowStartS: 1.5))
-        XCTAssertEqual(session.yourSong?.window, "Plays 0:02 – 0:04", "the row shows the edited window")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 0:02 – 0:04", "the Trim bar shows the edited window")
         await session.prepareFixtureSourcePreview(url: sourceURL)
         let edited = try XCTUnwrap(song(session))
         XCTAssertEqual(edited.volume, 0.4, accuracy: 0.001, "preview plays the volume the server will write")
@@ -580,6 +579,59 @@ final class NativeEditorSessionTests: XCTestCase {
         session.redo()
         await session.save()
         XCTAssertEqual(fake.lastRequest?.userSong, EditorCommitUserSong(removed: true))
+    }
+
+    /// KRI-1578: a Talking edit's song is a bed under the speaker's voice. The editor finds it on the music-role
+    /// track, keeps the voice (camera audio) playing, shows the row with its controls, and Save/Remove send the same
+    /// `user_song` section as any creator song.
+    func testTalkingSongKeepsTheVoiceAndEditsAndRemovesLikeAnyCreatorSong() async throws {
+        let (session, fake, sourceURL) = try await userSongSession(
+            mode: "background", caps: ["volume": true, "window": true, "remove": true], talking: true)
+        await session.prepareFixtureSourcePreview(url: sourceURL)
+        func cameraLevels() throws -> [Double] {
+            try XCTUnwrap(session.displayedSourcePreviewRecipe).tracks.first { $0.kind == .video }?.clips.map(\.volume) ?? []
+        }
+        func songClip() throws -> TimelineClip? {
+            try XCTUnwrap(session.displayedSourcePreviewRecipe).tracks.first { $0.kind == .audio && $0.clips.contains { $0.id == "song" } }?.clips.first
+        }
+        XCTAssertTrue(session.songPlaysUnderVoice)
+        XCTAssertEqual(session.deviceSongBed?.assetID, "song-item", "the song is found on the music-role track")
+        XCTAssertNotNil(session.yourSong)
+        XCTAssertEqual(session.yourSongControls?.canEditVolume, true)
+        XCTAssertEqual(session.yourSongControls?.canRemove, true)
+        XCTAssertNotNil(try songClip(), "the song plays in the preview")
+        XCTAssertTrue(try cameraLevels().allSatisfy { $0 > 0 }, "the voice is the camera audio and stays audible")
+        XCTAssertEqual(session.originalAudioLevel, 1, "a Talking song does not silence the voice by default")
+
+        session.setUserSongVolume(0.4)
+        await session.prepareFixtureSourcePreview(url: sourceURL)
+        XCTAssertEqual(try songClip()?.volume ?? -1, 0.4, accuracy: 0.001, "the song level is baked into the clip, not the player")
+        XCTAssertFalse(session.liveSongVolumeActive, "a player-wide level would scale the voice too")
+        XCTAssertTrue(try cameraLevels().allSatisfy { $0 > 0 }, "the voice stays audible while the level moves")
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
+            sections: EditorCommitSections(textElements: false, captionMeta: false, timeline: false, mix: false),
+            revisionNumber: 2, revisionHash: "h2", expectedDuration: nil)
+        await session.save()
+        XCTAssertEqual(fake.lastRequest?.userSong, EditorCommitUserSong(volume: 0.4, windowStartS: nil, removed: false))
+
+        session.removeUserSong()
+        XCTAssertNil(session.yourSong)
+        await session.prepareFixtureSourcePreview(url: sourceURL)
+        XCTAssertNil(try songClip(), "no song once removed")
+        XCTAssertTrue(try cameraLevels().allSatisfy { $0 > 0 })
+        await session.save()
+        XCTAssertEqual(fake.lastRequest?.userSong, EditorCommitUserSong(removed: true))
+    }
+
+    /// The control for the test above: a montage song still silences the camera, so the Talking branch is not a
+    /// general change to creator songs.
+    func testMontageSongStillSilencesTheCameraByDefault() async throws {
+        let (session, _, sourceURL) = try await userSongSession(mode: "background", caps: ["volume": true])
+        await session.prepareFixtureSourcePreview(url: sourceURL)
+        XCTAssertFalse(session.songPlaysUnderVoice)
+        XCTAssertEqual(session.originalAudioLevel, 0)
+        let video = try XCTUnwrap(session.displayedSourcePreviewRecipe).tracks.first { $0.kind == .video }?.clips ?? []
+        XCTAssertTrue(video.allSatisfy { $0.volume == 0 })
     }
 
     /// The Sounds tab's Original audio control and the per-clip audio button: a creator-song video plays the
@@ -875,7 +927,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let controls = try XCTUnwrap(session.yourSongControls)
         XCTAssertEqual(controls.windowLengthS, 1, accuracy: 0.001, "the window shrinks to the song that is left")
         XCTAssertTrue(controls.songEndsBeforeVideo)
-        XCTAssertEqual(session.yourSong?.window, "Plays 3:33 – 3:34", "the label ends where the song ends, not where the video would")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 3:33 – 3:34", "the label ends where the song ends, not where the video would")
         fake.commitResponse = okResponse("generation-2")
         await session.save()
         XCTAssertEqual(try XCTUnwrap(fake.lastRequest?.userSong?.windowStartS), 213, accuracy: 0.001)
@@ -885,7 +937,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let roomy = try XCTUnwrap(session.yourSongControls)
         XCTAssertEqual(roomy.windowLengthS, 14.347, accuracy: 0.001)
         XCTAssertFalse(roomy.songEndsBeforeVideo)
-        XCTAssertEqual(session.yourSong?.window, "Plays 1:40 – 1:54")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 1:40 – 1:54")
     }
 
     /// The song follows the video as it changes, with no Save: the label's end tracks the video, and a pending
@@ -900,7 +952,7 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.duration, 3.5, accuracy: 0.001)
         XCTAssertEqual(session.yourSongControls?.windowLengthS ?? 0, 3.5, accuracy: 0.001, "extending the video extends the window")
         XCTAssertEqual(session.yourSongControls?.startS ?? 0, 50, accuracy: 0.001, "and never moves the start")
-        XCTAssertEqual(session.yourSong?.window, "Plays 0:50 – 0:54")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 0:50 – 0:54")
         fake.commitResponse = okResponse("generation-2")
         await session.save()
         XCTAssertEqual(try XCTUnwrap(fake.lastRequest?.userSong?.windowStartS), 50, accuracy: 0.001)
@@ -1464,7 +1516,7 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.document.userSong, EditorUserSongState(windowEndS: 25))
         XCTAssertEqual(session.yourSongControls?.endS ?? 0, 25, accuracy: 1e-9)
         XCTAssertEqual(session.yourSongControls?.hasCreatorEnd, true)
-        XCTAssertEqual(session.yourSong?.window, "Plays 0:10 – 0:25")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 0:10 – 0:25")
 
         // Moving the start later keeps the end, and cannot pass it: at most a second before.
         session.setUserSongStart(40)
@@ -1581,7 +1633,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let after = try XCTUnwrap(session.yourSongControls)
         XCTAssertEqual(after.startS, 102.5, accuracy: 1e-6, "the song start follows the cuts")
         XCTAssertEqual(after.endS, 107.5, accuracy: 1e-6)
-        XCTAssertEqual(session.yourSong?.window, "Plays 1:43 – 1:48")
+        XCTAssertEqual(session.yourSongControls?.rangeLabel, "Plays 1:43 – 1:48")
 
         await session.prepareFixtureSourcePreview(url: sourceURL)
         let start = try XCTUnwrap(session.displayedSourcePreviewRecipe?.tracks.first { $0.id == "song" }?.clips.first).sourceStart
@@ -1638,6 +1690,7 @@ final class NativeEditorSessionTests: XCTestCase {
     private func userSongSession(mode: String, caps: [String: Bool], songDuration: Double = 200, videoDuration: Double = 2,
                                  originalAudio: Bool = false, savedOriginalLevel: Double? = nil,
                                  pool: NativeEditorSourcePool? = nil, chatSong: JSONValue? = nil,
+                                 talking: Bool = false,
                                  editVariant: ((inout [String: JSONValue]) -> Void)? = nil) async throws -> (NativeEditorSession, EditorCommitSpy, URL) {
         let threadID = UUID(), jobID = UUID()
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).wav")
@@ -1648,9 +1701,10 @@ final class NativeEditorSessionTests: XCTestCase {
                                         source: .song(planItemID: "item", generation: "3"))
         var recipe = deviceRenderRequest(jobID: jobID, revision: 1, digest: "a").recipe
         recipe.assets.append(MediaAsset(id: song.id, relativePath: song.id, fingerprint: fingerprint, duration: 4))
-        recipe.tracks.append(TimelineTrack(id: "song", kind: .audio, clips: [
-            TimelineClip(id: "song-bed", sourceAssetID: song.id, sourceStart: 1, sourceDuration: 2, volume: 1)]))
-        recipe.audio = AudioMixRecipe(musicAssetID: song.id, originalVolume: 0)
+        // A Talking edit's song is a music-role track under the voice, with no music bed id (KRI-1578).
+        recipe.tracks.append(TimelineTrack(id: talking ? "music" : "song", kind: .audio, clips: [
+            TimelineClip(id: "song-bed", sourceAssetID: song.id, sourceStart: 1, sourceDuration: 2, volume: 1)], role: talking ? .music : nil))
+        recipe.audio = talking ? AudioMixRecipe(originalVolume: 1) : AudioMixRecipe(musicAssetID: song.id, originalVolume: 0)
         recipe.assetManifest = RenderAssetManifest(assets: [song])
         let request = DeviceRenderRequest(identity: DeviceRenderIdentity(jobID: jobID, variantID: "variant", recipeRevision: 1,
             recipeDigest: String(repeating: "a", count: 64)), recipe: recipe)
@@ -1661,7 +1715,7 @@ final class NativeEditorSessionTests: XCTestCase {
         var authoritative = Self.variant(duration: videoDuration, generation: "generation-1")
         authoritative["render_destination"] = .string("device")
         authoritative["music_playback_mode"] = .string("reference_only")
-        authoritative["source_audio_preserved"] = .bool(false)
+        authoritative["source_audio_preserved"] = .bool(talking)
         authoritative["user_song"] = .object(["title": .string("Midnight Drive"), "mode": .string(mode),
             "duration_s": .number(songDuration), "window_start_s": .number(1), "window_end_s": .number(3)])
         if let savedOriginalLevel {
@@ -1682,7 +1736,7 @@ final class NativeEditorSessionTests: XCTestCase {
             draftSnapshot: chatSong.map { Self.chatSongHead($0, revision: 2, jobID: jobID.uuidString) }
                 ?? DraftSnapshot(draftID: "d", itemID: "item", variantKey: "variant", draftRevision: 1,
                     snapshotHash: "h", etag: "e", baseJobID: jobID.uuidString, baseGenerationID: "generation-1",
-                    snapshot: [:], canUndo: false, createdAt: .now),
+                    snapshot: talking ? ["edit_format": .string("subtitled")] : [:], canUndo: false, createdAt: .now),
             authoritativeVariant: authoritative
         )
         fake.sourcePoolResult = pool ?? NativeEditorSourcePool(clips: [], baseGeneration: "generation-1")
@@ -2136,6 +2190,76 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.previewSkippedMediaCount, 2)
     }
 
+    /// KRI-1615: the server's card look, from the iOS fixture the backend writes.
+    private static func introCardLook() throws -> (IntroStylesOffer, IntroStylesOffer.Option) {
+        let name = "KRI1633IntroStyles"
+        let url = Bundle(for: NativeEditorSessionTests.self).url(forResource: name, withExtension: "json")
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Fixtures/\(name).json")
+        let fixture = try XCTUnwrap(JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: url)).objectValue)
+        guard case .offer(let offer) = IntroStylesOffer.parse(try XCTUnwrap(fixture["offer_talking_cards"])) else { throw XCTSkip("no card offer") }
+        return (offer, try XCTUnwrap(offer.options.first { $0.cards.count == 2 }))
+    }
+
+    private static func showIntroCards(_ session: NativeEditorSession, offer: IntroStylesOffer) {
+        session.introStylesState = .ready(offer)
+        session.introStylesOfferContext = session.introStylesContext()
+    }
+
+    /// A card a look just added has no source-pool entry: its photo is her own Visuals photo, read by storage path. One
+    /// that cannot be fetched is skipped, never fatal; it stays in the edit.
+    func testAnIntroCardPhotoComesFromHerVisualsAndOneThatCannotLoadIsSkipped() async throws {
+        let (offer, look) = try Self.introCardLook()
+        let (session, _) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true,
+            visualPhotos: [(look.cards[0].gcsPath, true), (look.cards[1].gcsPath, false)])
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        Self.showIntroCards(session, offer: offer)
+        XCTAssertTrue(session.applyIntroStyle(look))
+        await session.prepareSourcePreview()
+
+        XCTAssertEqual(session.sourcePreviewState, .ready, "one unreadable photo never takes the live preview down")
+        XCTAssertEqual(session.document.mediaOverlays.map(\.id), look.cards.map(\.id), "the edit keeps both cards")
+        let drawn = session.displayedSourcePreviewRecipe?.tracks.first { $0.kind == .overlay }?.clips.map(\.id)
+        XCTAssertEqual(drawn, ["overlay:" + look.cards[0].id], "the card whose photo is on this iPhone is drawn")
+        XCTAssertEqual(session.previewSkippedMediaCount, 1)
+    }
+
+    /// A Save the server refuses (`intro_card_unavailable`: her photo's bytes are gone) keeps the look on screen and
+    /// unsaved, and Save can be tapped again; the cards went out in the contract's shape.
+    func testAnIntroCardSaveRefusalKeepsTheLookAndSaveCanRetry() async throws {
+        let (offer, look) = try Self.introCardLook()
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, title: true, introStyles: true,
+            visualPhotos: look.cards.map { ($0.gcsPath, true) })
+        Self.showIntroCards(session, offer: offer)
+        XCTAssertTrue(session.applyIntroStyle(look))
+        let applied = session.document
+        fake.commitThrow = APIError.requestFailed(status: 422, detail: RequestFailureDetail(nil, object: ["code": .string("intro_card_unavailable")]))
+
+        await session.save()
+        guard case .failed = session.saveState else { return XCTFail("the refusal is shown: \(session.saveState)") }
+        XCTAssertTrue(session.hasUnsavedChanges)
+        XCTAssertEqual(session.document, applied, "the look stays as she picked it")
+        let posted = try XCTUnwrap(fake.lastRequest?.mediaOverlays).compactMap(\.objectValue)
+        XCTAssertEqual(posted.map { $0["id"]?.stringValue }, look.cards.map(\.id))
+        XCTAssertTrue(posted.allSatisfy { Set($0.keys) == ["id", "kind", "src_gcs_path", "display_mode", "position", "x_frac", "y_frac",
+                                                           "scale", "start_s", "end_s", "z"] })
+
+        fake.commitThrow = nil
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false, mediaOverlays: true),
+            revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
+        await session.save()
+        XCTAssertEqual(fake.commitCount, 2, "Save is retryable")
+        XCTAssertEqual(try XCTUnwrap(fake.lastRequest?.mediaOverlays).compactMap { $0.objectValue?["id"]?.stringValue }, look.cards.map(\.id))
+
+        // This edit had no card lane when it opened: taking the look's cards away must still reach the server.
+        XCTAssertFalse(session.hasUnsavedChanges)
+        Self.showIntroCards(session, offer: offer)
+        XCTAssertTrue(session.applyIntroStyle(try XCTUnwrap(offer.options.last)))
+        await session.save()
+        XCTAssertEqual(fake.commitCount, 3)
+        XCTAssertEqual(fake.lastRequest?.mediaOverlays, [], "an empty lane, not an omitted one: the server keeps cards it is not told to drop")
+    }
+
     func testConcurrentPlaybackFailureReportsPreserveEveryEventAndDraftCall() async throws {
         let jobID = UUID()
         let fake = EditorCommitSpy(draftSnapshot: DraftSnapshot(
@@ -2538,12 +2662,35 @@ final class NativeEditorSessionTests: XCTestCase {
 
     /// `talkingCutaways`: KRI-719 receipt `cutaways` rows; the footage clip "street" (istanbul.mp4) joins the pool
     /// as clip 1 and the variant carries a `phone_talking_multi_clip` receipt with "source" as the one speaker.
+    /// `visualPhotos` (KRI-1615): her Visuals library, one ready photo per storage path; a `true` photo's bytes are on
+    /// this iPhone, a `false` one cannot be fetched. `introStyles` opens the intro styles capability.
     private static func phoneTalkingSession(lanesEditable: Bool, card: Bool = false, bindOriginal: Bool = true, title: Bool = false,
                                             unloadableCards: Bool = false, withholdPool: Bool = false,
                                             talkingCutaways: [JSONValue]? = nil,
-                                            insertedClips: [JSONValue]? = nil) async throws -> (NativeEditorSession, EditorCommitSpy) {
+                                            insertedClips: [JSONValue]? = nil,
+                                            introStyles: Bool = false,
+                                            visualPhotos: [(path: String, readable: Bool)] = []) async throws -> (NativeEditorSession, EditorCommitSpy) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
+        var visuals: [CreationVisual] = []
+        for (index, photo) in visualPhotos.enumerated() {
+            let id = "photo-\(index)"
+            let remote = try XCTUnwrap(URL(string: (photo.readable ? "https" : "http") + "://storage.example/\(id).jpg"))
+            if photo.readable {
+                let cache = NativePreviewAssetCache(project: project, jobID: jobID)
+                let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
+                try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 75, height: 100)).image { context in
+                    UIColor.systemTeal.setFill()
+                    context.fill(CGRect(x: 0, y: 0, width: 75, height: 100))
+                }.pngData()).write(to: download)
+                var image = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
+                    response: URLResponse(url: remote, mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+                image.naturalSize = MediaSize(width: 75, height: 100)
+                try cache.store(image, for: "media:7:\(id)")
+            }
+            visuals.append(CreationVisual(id: id, kind: "image", status: "ready", sourceFilename: nil, displayURL: nil, previewURL: nil,
+                                          retryable: nil, sourceGeneration: "7", gcsPath: photo.path, sourceURL: remote))
+        }
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
         try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")), to: input)
         defer { try? FileManager.default.removeItem(at: input) }
@@ -2577,7 +2724,7 @@ final class NativeEditorSessionTests: XCTestCase {
             "resolved_archetype": .string("subtitled"),
             "output_url": .string("file:///tmp/kria-editor-test.mp4"),
             "editor_capabilities": .object(["timeline": .bool(false), "text_elements": .bool(title), "mix": .bool(false),
-                "overlays": .bool(lanesEditable), "sfx": .bool(lanesEditable)]),
+                "overlays": .bool(lanesEditable), "sfx": .bool(lanesEditable)].merging(introStyles ? ["intro_styles": .bool(true)] : [:]) { $1 }),
             "caption_cues": .array([.object(["text": .string("Number three"), "start_s": .number(0.2), "end_s": .number(0.9)])]),
         ]
         if title {
@@ -2648,6 +2795,7 @@ final class NativeEditorSessionTests: XCTestCase {
         fake.deviceRenderResponse = DeviceRenderStatusResponse(
             phase: "published", request: deviceRenderRequest(jobID: jobID, revision: 1, digest: "a"), publishedGeneration: "generation-1"
         )
+        if !visualPhotos.isEmpty { fake.visualPool = visuals }
         let session = NativeEditorSession()
         await session.load(api: fake, threadID: threadID)
         return (session, fake)
@@ -3073,6 +3221,61 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertNil(NativeEditorSession.deviceTimelineDuration(proxyDuration: nil, localDuration: nil, minimum: 0.1))
     }
 
+    /// A reopened authored row carries a null optional endpoint, unlike a newly imported still.
+    /// Shortening a mixed split must not turn either photo into a video source window on Save.
+    func testReopenedPhotoWithNullSourceEndAndFreshPhotoSaveAfterSplitShortening() async throws {
+        let (session, uploads, target, fake) = try await Self.devicePlacementSessionWithSpy()
+        defer { session.setObserversVisible(false) }
+        var video = EditorTimelineSlot(id: UUID().uuidString, clipIndex: 0, inS: 0.5, durationS: 3,
+            raw: ["media_kind": .string("video"), "source_duration_s": .number(4), "source_end_s": .number(3.5), "playback_rate": .number(1)])
+        video.setSplitMembership(sectionID: "s", panelIndex: 0, offset: 0)
+        var legacyPhoto = EditorTimelineSlot(id: UUID().uuidString, clipIndex: 4, inS: 0, durationS: 3,
+            raw: ["source_kind": .string("image"), "source_duration_s": .null, "source_end_s": .null, "playback_rate": .null])
+        legacyPhoto.setSplitMembership(sectionID: "s", panelIndex: 1, offset: 0)
+        var baseline = session.document
+        baseline.clips = [video, legacyPhoto]
+        baseline.capabilities["timeline"] = .init(editable: true)
+        baseline.capabilities["split_screen"] = .init(editable: true)
+        baseline.revision.baseGeneration = target.baseGeneration
+        baseline.splitScreenSections = [.init(id: "s", durationS: 3, panelCount: 3)]
+        var hydrated = EditorDocument(snapshot: baseline.encodeSnapshot())
+        hydrated.capabilities = baseline.capabilities
+        session.replaceDocumentForTesting(hydrated)
+        let photoTarget = EditorSourceRegistrationTarget(itemID: target.itemID, variantID: target.variantID,
+            clientImportID: UUID(), baseGeneration: target.baseGeneration, guidedRevisionNumber: 7, sourceKind: .visual)
+        let placement = PendingEditorSourcePlacement(id: UUID(), target: photoTarget, lane: .timeline, visual: nil, localDurationS: nil,
+            splitPanel: .init(sectionID: "s", panel: 2, offset: 0))
+        uploads.beginEditorPlacement(placement)
+        try await session.placeEditorSource(placement, response: .init(importID: photoTarget.clientImportID, status: "ready", sourceID: "photo",
+            sourceIndex: 4, source: nil, error: nil, reasonCode: nil, retryable: false))
+        session.select(.init(kind: .clip, id: try XCTUnwrap(legacyPhoto.id)), seekToStart: false)
+        XCTAssertTrue(session.canEditSplitScreen)
+        XCTAssertEqual(session.selectedSplitScreenSectionID, "s")
+        session.setSplitScreenDuration(2)
+        XCTAssertEqual(session.document.clips.map(\.durationS), [2, 2, 2])
+        session.undo(); XCTAssertEqual(session.document.clips.map(\.durationS), [3, 3, 3])
+        session.redo()
+        session.addText(content: "Match day")
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        let wire = try JSONEncoder().encode(request)
+        let decoded = try JSONDecoder().decode(EditorCommitRequest.self, from: wire)
+        let rows = try XCTUnwrap(decoded.timelineSlots).compactMap(\.objectValue)
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows.map { $0["duration_s"]?.numberValue }, [2, 2, 2])
+        XCTAssertEqual(rows[0]["source_end_s"]?.numberValue, 2.5, "The video must still keep its exact trimmed source window")
+        for row in rows.dropFirst() {
+            XCTAssertNil(row["source_end_s"]?.numberValue, "A still's hold has no video endpoint")
+            XCTAssertEqual(row["in_s"]?.numberValue, 0)
+            XCTAssertEqual(row["playback_rate"]?.numberValue ?? 1, 1)
+        }
+        XCTAssertEqual(decoded.splitScreenSections?.first?.objectValue?["duration_s"]?.numberValue, 2)
+        XCTAssertTrue(decoded.textElements?.contains(where: { $0.objectValue?["text"] == .string("Match day") }) == true)
+        let attachment = XCTAttachment(data: wire, uniformTypeIdentifier: "public.json")
+        attachment.name = "mixed-photo-split-save-request.json"; attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo() async throws {
         let (session, uploads, footageTarget) = try await Self.devicePlacementSession()
         let target = EditorSourceRegistrationTarget(itemID: footageTarget.itemID, variantID: footageTarget.variantID,
@@ -3092,6 +3295,20 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(inserted.raw["media_kind"], .string("image"))
         session.undo(); XCTAssertEqual(session.document.clips.count, before)
         session.redo(); XCTAssertEqual(session.document.clips.count, before + 1)
+        let clip = try XCTUnwrap(session.timelineClips.last)
+        XCTAssertTrue(session.beginTrim(clipID: clip.id, edge: .trailing))
+        session.updateTrim(by: 2.25)
+        session.endTrim()
+        let extended = try XCTUnwrap(session.document.clips.last)
+        XCTAssertEqual(extended.durationS ?? 0, 5.25, accuracy: 1e-9)
+        XCTAssertEqual(extended.inS, 0)
+        XCTAssertNil(extended.raw["source_end_s"])
+        XCTAssertNil(extended.raw["playback_rate"])
+        XCTAssertEqual(extended.raw["editor_source_placement_id"], .string(placement.id.uuidString))
+        session.undo()
+        XCTAssertEqual(session.document.clips.last?.durationS, 3)
+        session.redo()
+        XCTAssertEqual(session.document.clips.last?.durationS, 5.25)
     }
 
     func testAdmittedSplitPanelPhotoIsAnImageWithoutFootageLengthAndCompilesWhenExtended() async throws {
@@ -3517,6 +3734,78 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertNil(session.cropBlockedReason(for: selection))
     }
 
+    func testAuthoredPhotoWithoutDownloadedOriginalDoesNotAcquireVideoClock() async throws {
+        let (session, fake) = await Self.footageSession(destination: "device", operationsEditable: true, slot: [
+            "source_kind": .string("image"), "source_duration_s": .null, "source_end_s": .null,
+        ])
+        defer { session.setObserversVisible(false) }
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        let selection = EditorSelection(kind: .clip, id: clip.id.uuidString)
+        session.select(selection, seekToStart: false)
+        XCTAssertTrue(session.beginTrim(clipID: clip.id, edge: .trailing))
+        session.updateTrim(by: -0.5)
+        session.endTrim()
+        await session.save()
+        let row = try XCTUnwrap(fake.lastRequest?.timelineSlots?.first?.objectValue)
+        XCTAssertEqual(row["duration_s"]?.numberValue, 1.5)
+        XCTAssertNil(row["source_end_s"]?.numberValue)
+    }
+
+    func testSavingRecoveredPhotoEditDoesNotResendOldVideoClock() async throws {
+        let (session, fake) = await Self.footageSession(destination: "device", operationsEditable: true, slot: [
+            "source_kind": .string("image"), "source_duration_s": .null, "source_end_s": .number(2),
+            "playback_rate": .number(2), "freeze_frame_s": .number(1.5), "freeze_hold_s": .number(0.5),
+        ])
+        defer { session.setObserversVisible(false) }
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        session.select(.init(kind: .clip, id: clip.id.uuidString), seekToStart: false)
+        session.duplicateSelectedClip()
+        XCTAssertEqual(session.document.clips.count, 2)
+        var mixed = session.document
+        mixed.clips.append(.init(id: UUID().uuidString, clipIndex: 1, inS: 1, durationS: 2,
+            raw: ["source_kind": .string("video"), "source_duration_s": .number(8), "source_end_s": .number(5), "playback_rate": .number(2)]))
+        session.replaceDocumentForTesting(mixed)
+        let opening = session.clipOrderItems.map(\.id)
+        XCTAssertEqual(opening.count, 3)
+        XCTAssertTrue(session.applyClipOrder(Array(opening.reversed()), opening: opening))
+        await session.save()
+        let rows = try XCTUnwrap(fake.lastRequest?.timelineSlots).compactMap(\.objectValue)
+        XCTAssertEqual(rows.map { $0["clip_index"]?.numberValue }, [1, 0, 0])
+        XCTAssertEqual(rows.first?["source_end_s"]?.numberValue, 5)
+        XCTAssertEqual(rows.first?["playback_rate"]?.numberValue, 2)
+        for row in rows.dropFirst() {
+            XCTAssertEqual(row["duration_s"]?.numberValue, 2, "Retain the creator's hold, not a video endpoint")
+            XCTAssertNil(row["source_end_s"]?.numberValue)
+            XCTAssertNil(row["freeze_frame_s"]?.numberValue)
+            XCTAssertNil(row["freeze_hold_s"]?.numberValue)
+            XCTAssertEqual(row["playback_rate"]?.numberValue ?? 1, 1)
+        }
+    }
+
+    func testReplacingVideoWithPhotoExplicitlyClearsInheritedSourceClockOnSave() async throws {
+        let (session, fake) = await Self.footageSession(destination: "device", operationsEditable: true, slot: [
+            "source_kind": .string("video"), "source_end_s": .number(3), "playback_rate": .number(2),
+            "freeze_frame_s": .number(3), "freeze_hold_s": .number(0.5),
+        ])
+        defer { session.setObserversVisible(false) }
+        let clip = try XCTUnwrap(session.timelineClips.first)
+        var document = session.document
+        document.clips.append(.init(id: UUID().uuidString, clipIndex: 1, inS: 0, durationS: 2,
+            raw: ["source_kind": .string("image"), "source_duration_s": .number(2)]))
+        session.replaceDocumentForTesting(document)
+        session.select(.init(kind: .clip, id: clip.id.uuidString), seekToStart: false)
+        session.replaceSelectedClipSource(clipIndex: 1)
+        XCTAssertEqual(session.document.clips.first?.clipIndex, 1)
+        XCTAssertEqual(session.document.clips.first?.durationS, 2)
+        await session.save()
+        let row = try XCTUnwrap(fake.lastRequest?.timelineSlots?.first?.objectValue)
+        XCTAssertEqual(row["media_kind"], .string("image"))
+        XCTAssertNil(row["source_end_s"]?.numberValue)
+        for field in ["playback_rate", "freeze_frame_s", "freeze_hold_s"] {
+            XCTAssertEqual(row[field], .null, "Omission would inherit the old video clock for \(field)")
+        }
+    }
+
     func testSpeedStaysClosedWhenAnUnprojectedTimedLaneIsPresent() async throws {
         let (session, _) = await Self.footageSession(destination: "device", operationsEditable: true)
         let selection = EditorSelection(kind: .clip, id: try XCTUnwrap(session.timelineClips.first).id.uuidString)
@@ -3638,6 +3927,36 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(cloud.draft.clips.count, 25)
         XCTAssertTrue(cloud.canAddTimelineMedia, "25 clips is under the 50 cap")
         XCTAssertNil(cloud.addClipUnavailableReason)
+    }
+
+    func testMultiAddHonorsRemainingTimelineCapacity() async throws {
+        let (session, spy) = await Self.footageSession(destination: "cloud", operationsEditable: true)
+        let template = try XCTUnwrap(session.document.clips.first)
+        session.transactDocument(section: .timeline) { document in
+            document.clips = (0..<49).map { _ in
+                var slot = template
+                slot.id = UUID().uuidString
+                return slot
+            }
+        }
+        XCTAssertEqual(session.remainingTimelineClipCapacity, 1)
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        try Data("clip-bytes".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        spy.reserveUploadResult = UploadReservation(uploadURL: URL(string: "https://storage.example/signed-put")!,
+            gcsPath: "users/u/generative/clip.mp4", kind: "video", contentType: "video/mp4", uploadHeaders: [:],
+            purpose: nil, reservationID: nil, retentionExpiresAt: nil)
+        spy.addClipResult = AddClipResult(jobID: UUID().uuidString, clipIndex: 1, kind: "video")
+        var readCount = 0
+        await session.addClips(sources: [
+            { readCount += 1; return url },
+            { readCount += 1; return url },
+        ], uploadSource: .photos)
+        XCTAssertEqual(readCount, 1)
+        XCTAssertEqual(session.document.clips.count, 50)
+        XCTAssertEqual(session.remainingTimelineClipCapacity, 0)
+        XCTAssertFalse(session.canAddTimelineMedia)
+        XCTAssertNotNil(session.addClipError)
     }
 
     func testCloudVariantKeepsCropSpeedAndLookEditable() async throws {
@@ -4784,7 +5103,216 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertFalse(session.session.isPlaying)
     }
 
-    private static func preparingSession() async throws -> (session: NativeEditorSession, spy: EditorCommitSpy, loading: Task<Void, Never>) {
+    /// A server answer that takes the text the creator typed.
+    private static var textSaved: EditorCommitResponse {
+        EditorCommitResponse(ok: true, generation: "g2",
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+            revisionNumber: 2, revisionHash: "h2", expectedDuration: nil)
+    }
+
+    /// KRI-1617: Save tapped while the editor was still preparing was dropped, and the button read "Save changes".
+    func testSaveTappedWhileTheEditorIsStillPreparingRunsOnceItIsReady() async throws {
+        let held = try await Self.preparingSession()
+        XCTAssertTrue(held.session.isLoadingEditor, "the load is still open, so this is the window the test is about")
+        held.spy.commitResponse = Self.textSaved
+        held.session.addText(content: "Typed while the preview prepares")
+        XCTAssertTrue(held.session.hasUnsavedChanges)
+        await held.session.save()
+        XCTAssertEqual(held.spy.commitCount, 0, "nothing is sent while the load is open")
+        XCTAssertEqual(headerSaveControl(held.session), .saving, "the creator asked for a save, so the button says one is on its way")
+        held.spy.resumeSourcePool()
+        _ = await held.loading.value
+        let saved = await waitUntil { headerSaveControl(held.session) == .saved }
+        XCTAssertTrue(saved, "the save she asked for runs once the editor is ready; commits \(held.spy.commitCount), \(held.session.saveState)")
+        XCTAssertEqual(held.spy.commitCount, 1)
+    }
+
+    /// The editor still opens when its sources cannot be read, so a Save kept for the end of that load still runs
+    /// and the button never stays on "Saving" with nothing in flight.
+    func testASaveKeptForALoadWhoseSourcesFailStillRuns() async throws {
+        let held = try await Self.preparingSession()
+        held.spy.commitResponse = Self.textSaved
+        held.session.addText(content: "Typed while the preview prepares")
+        await held.session.save()
+        XCTAssertEqual(headerSaveControl(held.session), .saving)
+        held.spy.sourcePoolError = .requestFailed(status: 503)
+        held.spy.resumeSourcePool()
+        _ = await held.loading.value
+        let settled = await waitUntil { headerSaveControl(held.session) != .saving }
+        XCTAssertTrue(settled, "the button is still on Saving: \(held.session.saveState)")
+        XCTAssertEqual(headerSaveControl(held.session), .saved)
+        XCTAssertEqual(held.spy.commitCount, 1)
+    }
+
+    /// An edit made while the editor prepares, with no Save tap, stays an unsaved edit: nothing saves on its own.
+    func testAnEditMadeWhileTheEditorPreparesIsNotSavedUnasked() async throws {
+        let held = try await Self.preparingSession()
+        held.session.addText(content: "Typed while the preview prepares")
+        XCTAssertEqual(headerSaveControl(held.session), .unsaved)
+        held.spy.resumeSourcePool()
+        _ = await held.loading.value
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(held.spy.commitCount, 0)
+        XCTAssertEqual(headerSaveControl(held.session), .unsaved)
+    }
+
+    /// A Save kept for one load does not ride into the next. A reload that replaces the document drops the edit the
+    /// Save was for, so an edit made after it is saved only when she taps Save again.
+    func testASaveKeptForALoadThatIsReplacedDoesNotSaveALaterEdit() async throws {
+        let held = try await Self.preparingSession()
+        held.spy.commitResponse = Self.textSaved
+        held.session.addText(content: "Typed while the preview prepares")
+        await held.session.save()
+        XCTAssertEqual(headerSaveControl(held.session), .saving)
+        held.spy.suspendNextDraft = true
+        let reload = Task { @MainActor in await held.session.load(api: held.spy, threadID: held.threadID) }
+        let reloadBegan = await waitUntil { held.spy.draftIsSuspended }
+        XCTAssertTrue(reloadBegan, "the reload is held at its draft read, so the first load is already replaced")
+        held.spy.resumeSourcePool()
+        _ = await held.loading.value
+        held.spy.suspendNextSourcePool = true
+        held.spy.resumeDraft()
+        let documentReplaced = await waitUntil { held.spy.sourcePoolIsSuspended }
+        XCTAssertTrue(documentReplaced)
+        XCTAssertFalse(held.session.hasUnsavedChanges, "the reload replaced the document, so the first edit is gone")
+        XCTAssertNotEqual(headerSaveControl(held.session), .saving, "nothing is left to save, so the button does not say a save is coming")
+        held.session.addText(content: "Typed after the reload, never saved")
+        XCTAssertEqual(headerSaveControl(held.session), .unsaved)
+        held.spy.resumeSourcePool()
+        _ = await reload.value
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(held.spy.commitCount, 0, "the earlier Save tap must not save an edit made after the reload")
+        XCTAssertEqual(headerSaveControl(held.session), .unsaved)
+    }
+
+    /// "Discard changes" on the leave prompt is her later answer. A Save kept for the load must not run after it.
+    func testASaveKeptForALoadIsNotSentAfterSheDiscardsHerChanges() async throws {
+        let held = try await Self.preparingSession()
+        held.spy.commitResponse = Self.textSaved
+        held.session.addText(content: "Typed while the preview prepares")
+        await held.session.save()
+        XCTAssertEqual(headerSaveControl(held.session), .saving)
+        XCTAssertTrue(held.session.discardChanges(), "the load holds isSaving as a fence only, so she can still discard")
+        XCTAssertNotEqual(headerSaveControl(held.session), .saving, "she chose to discard, so no save is coming")
+        held.spy.resumeSourcePool()
+        _ = await held.loading.value
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(held.spy.commitCount, 0, "a discarded edit must not be saved")
+    }
+
+    private static func sortedJSON(_ lanes: EditorCommitRequest) throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(lanes)
+    }
+
+    /// KRI-1625: the chat keeps its editor session after the editor closes, so "Discard changes" has to put the session
+    /// back on the saved edit. Left as it is, the next chat message saves the edit or sends it as the editor's state.
+    func testDiscardedChangesLeaveTheSavedEditAndNothingToSend() async throws {
+        let (session, fake, _) = try await userSongSession(mode: "background", caps: Self.allSongCaps)
+        let saved = session.document
+        let cleanLanes = try Self.sortedJSON(XCTUnwrap(session.exportEditorState()).lanes)
+        session.setUserSongVolume(0.7)
+        XCTAssertTrue(session.hasUnsavedChanges)
+        XCTAssertTrue(session.discardChanges())
+        XCTAssertEqual(session.document, saved, "the document is the saved edit again")
+        XCTAssertFalse(session.hasUnsavedChanges)
+        XCTAssertFalse(session.canUndo, "a discarded edit leaves no Undo step to bring it back")
+        XCTAssertFalse(session.canRedo)
+        XCTAssertEqual(try Self.sortedJSON(XCTUnwrap(session.exportEditorState()).lanes), cleanLanes, "the next turn carries no lanes")
+        await session.save()
+        XCTAssertEqual(fake.commitCount, 0, "a discarded edit is not saved by a later send")
+    }
+
+    /// An edit the chat staged lives in the server's draft head. Discarding it drops it from the editor and declares that
+    /// revision seen, so the same head is not staged again, while a newer head still is.
+    func testDiscardedChatStagedEditIsNotStagedAgainButANewerOneIs() async throws {
+        let chatSong: JSONValue = .object(["volume": .number(0.4), "removed": .bool(false)])
+        let (session, fake, _) = try await userSongSession(mode: "background", caps: Self.allSongCaps, chatSong: chatSong)
+        let jobID = try XCTUnwrap(fake.draftSnapshot.baseJobID)
+        XCTAssertTrue(session.hasOnlyChatStagedChanges)
+        XCTAssertTrue(session.discardChanges())
+        XCTAssertNil(session.document.userSong, "the chat's edit is gone from the editor")
+        XCTAssertFalse(session.hasUnsavedChanges)
+        await session.synchronizePromptRevision()
+        XCTAssertNil(session.document.userSong, "the same head is not staged twice")
+        let state = try XCTUnwrap(session.exportEditorState())
+        XCTAssertEqual(state.draftRevision, 2, "the turn declares the discarded revision seen")
+        XCTAssertNil(state.lanes.userSong)
+
+        fake.draftSnapshot = Self.chatSongHead(.object(["volume": .number(0.3), "removed": .bool(false)]), revision: 3, jobID: jobID)
+        await session.synchronizePromptRevision()
+        XCTAssertEqual(session.document.userSong, EditorUserSongState(volume: 0.3), "a newer chat edit still arrives")
+    }
+
+    /// KRI-1617: "Save and exit" tapped while the editor still prepares keeps the Save for the end of the load. The exit
+    /// follows that Save: the editor closes once it lands, and stays open, edit intact, when it fails.
+    func testSaveAndExitTappedWhileTheEditorPreparesLeavesOnceTheKeptSaveLands() async throws {
+        let held = try await Self.preparingSession()
+        held.spy.commitResponse = Self.textSaved
+        held.session.addText(content: "Typed while the preview prepares")
+        let exit = Task { @MainActor in await held.session.saveForExit() }
+        let kept = await waitUntil(timeout: .seconds(5)) { held.session.showsSavingIndicator }
+        XCTAssertTrue(kept, "setup: the Save is kept for the end of the load")
+        held.spy.resumeSourcePool()
+        _ = await held.loading.value
+        let mayLeave = await exit.value
+        XCTAssertEqual(held.spy.commitCount, 1)
+        XCTAssertFalse(held.session.hasUnsavedChanges)
+        XCTAssertTrue(mayLeave, "the edit is saved, so the editor closes")
+    }
+
+    func testSaveAndExitTappedWhileTheEditorPreparesStaysWhenTheKeptSaveFails() async throws {
+        let held = try await Self.preparingSession()
+        held.spy.commitThrow = URLError(.notConnectedToInternet)
+        held.session.addText(content: "Typed while the preview prepares")
+        let exit = Task { @MainActor in await held.session.saveForExit() }
+        let kept = await waitUntil(timeout: .seconds(5)) { held.session.showsSavingIndicator }
+        XCTAssertTrue(kept, "setup: the Save is kept for the end of the load")
+        held.spy.resumeSourcePool()
+        _ = await held.loading.value
+        let mayLeave = await exit.value
+        XCTAssertFalse(mayLeave, "the save failed, so the creator stays with her edit")
+        XCTAssertTrue(held.session.hasUnsavedChanges)
+    }
+
+    /// A Save in flight has sent the document already and its answer lands on it. Discarding then would turn the saved
+    /// edit into an unsaved revert, so the prompt does not offer it and the call refuses.
+    func testDiscardIsRefusedWhileASaveIsInFlight() async throws {
+        let (session, fake, _) = try await userSongSession(mode: "background", caps: Self.allSongCaps)
+        session.setUserSongVolume(0.7)
+        let edited = session.document
+        fake.commitResponse = okResponse("generation-2")
+        fake.suspendNextCommit = true
+        let saving = Task { await session.save() }
+        let suspended = await waitUntil(timeout: .seconds(5)) { fake.commitIsSuspended }
+        XCTAssertTrue(suspended, "setup: the commit is outstanding")
+        XCTAssertFalse(session.canDiscardChanges)
+        XCTAssertFalse(session.discardChanges())
+        XCTAssertEqual(session.document, edited)
+        fake.resumeCommit()
+        await saving.value
+        XCTAssertFalse(session.hasUnsavedChanges, "the save landed, and nothing reverted it")
+        XCTAssertEqual(session.yourSongControls?.volume, 0.7)
+        XCTAssertTrue(session.canDiscardChanges)
+    }
+
+    /// Text still being typed is part of what is discarded: it must not survive as a staged item that Done would add.
+    func testDiscardAlsoDropsTextBeingTyped() async throws {
+        let (session, _, _) = try await userSongSession(mode: "background", caps: Self.allSongCaps)
+        let saved = session.document
+        session.beginTextCreation()
+        session.updatePendingText("Never finished")
+        XCTAssertNotNil(session.pendingText, "setup: a new text is being typed")
+        XCTAssertTrue(session.discardChanges())
+        XCTAssertNil(session.pendingText)
+        XCTAssertEqual(session.document, saved)
+        XCTAssertFalse(session.hasUnsavedChanges)
+        XCTAssertNil(session.finishTextCreation(), "Done after a discard adds nothing")
+        XCTAssertEqual(session.document, saved)
+    }
+
+    private static func preparingSession() async throws -> (session: NativeEditorSession, spy: EditorCommitSpy, loading: Task<Void, Never>, threadID: UUID) {
         let jobID = UUID(), threadID = UUID()
         let good = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
         var stale = variant(duration: 2, generation: "g1")
@@ -4810,7 +5338,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let loading = Task { @MainActor in await session.load(api: spy, threadID: threadID) }
         _ = await waitUntil { spy.sourcePoolIsSuspended }
         XCTAssertTrue(spy.sourcePoolIsSuspended)
-        return (session, spy, loading)
+        return (session, spy, loading, threadID)
     }
 
     /// What NativeEditorProjectHeader renders for its Save button.
@@ -7061,7 +7589,7 @@ final class NativeEditorSessionTests: XCTestCase {
         session.selectClip(session.draft.clips[0].id)
         if focusOnly {
             XCTAssertFalse(session.hasUnsavedChanges, "The initial background is already saved")
-            XCTAssertTrue(session.setSpeakerBackgroundFocus(x: 0.2, zoom: 0.5))
+            XCTAssertTrue(session.setSpeakerBackgroundFocus(SpeakerBackgroundFocus(x: 0.2, y: 0.5, zoom: 0.5), barID: "fill-0"))
             fake.authoritativeVariant?["render_generation_id"] = .string("next")
             fake.authoritativeVariant?["speaker_background"] = session.speakerBackground?.json
         } else {
@@ -7131,7 +7659,7 @@ final class NativeEditorSessionTests: XCTestCase {
     func testNewerFocusSurvivesSuccessfulAndFailedSuspendedSaveReads() async throws {
         for fails in [false, true] {
             let edit = try await savedPhoneEditWithFinishedRender(focusOnly: true)
-            XCTAssertTrue(edit.session.setSpeakerBackgroundFocus(x: 0.4))
+            XCTAssertTrue(edit.session.setSpeakerBackgroundFocus(SpeakerBackgroundFocus(x: 0.4, y: 0.5, zoom: 0.5), barID: "fill-0"))
             var response = try XCTUnwrap(edit.fake.authoritativeVariant)
             response["render_generation_id"] = .string("next")
             response["speaker_background"] = edit.session.speakerBackground?.json
@@ -7144,7 +7672,7 @@ final class NativeEditorSessionTests: XCTestCase {
             let saving = Task { await edit.session.save() }
             let held = await waitUntil(timeout: .seconds(5)) { edit.fake.editorVariantIsSuspended }
             XCTAssertTrue(held)
-            XCTAssertTrue(edit.session.setSpeakerBackgroundFocus(x: 0.8))
+            XCTAssertTrue(edit.session.setSpeakerBackgroundFocus(SpeakerBackgroundFocus(x: 0.8, y: 0.5, zoom: 0.5), barID: "fill-0"))
             if fails { edit.fake.editorVariantError = .requestFailed(status: 503) }
             edit.fake.resumeEditorVariant()
             await saving.value
@@ -7163,7 +7691,7 @@ final class NativeEditorSessionTests: XCTestCase {
     func testFocusSaveReadCannotMutateReplacementEditorOnSuccessOrFailure() async throws {
         for (fails, sameTarget, renderStarted) in [false, true].flatMap({ fails in [false, true].flatMap { same in [false, true].map { (fails, same, $0) } } }) {
             let edit = try await savedPhoneEditWithFinishedRender(focusOnly: true)
-            XCTAssertTrue(edit.session.setSpeakerBackgroundFocus(x: 0.4))
+            XCTAssertTrue(edit.session.setSpeakerBackgroundFocus(SpeakerBackgroundFocus(x: 0.4, y: 0.5, zoom: 0.5), barID: "fill-0"))
             var response = try XCTUnwrap(edit.fake.authoritativeVariant)
             response["render_generation_id"] = .string("next")
             response["speaker_background"] = edit.session.speakerBackground?.json

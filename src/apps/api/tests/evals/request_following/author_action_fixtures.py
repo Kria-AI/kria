@@ -67,6 +67,8 @@ PHONE_CAPS: dict[str, Any] = {
     "caption_animation": True,
 }
 
+_DIM_CAPS: dict[str, Any] = {"caps": {"clips": {**PHONE_CAPS["clips"], "dim": {"editable": True}}}}
+
 TITLE = PlanText(id="title", role="title", text="Harbour run", start_s=0.0, end_s=2.5)
 
 
@@ -160,6 +162,33 @@ def _music(variant: dict[str, Any]) -> None:
 
 def _sfx(variant: dict[str, Any]) -> None:
     variant["sound_effects"] = []
+
+
+# KRI-1562: the library songs the planner lists for a phone Talking edit
+# (`planner._talking_song_rows`).
+MUSIC_LIBRARY = [
+    {"id": "song-calm", "title": "Slow Harbour", "mood": "calm, warm", "genre": "acoustic"},
+    {"id": "song-bright", "title": "Morning Run", "mood": "upbeat", "genre": "pop"},
+]
+TALKING_SONG = {
+    "context": {"music_library": MUSIC_LIBRARY},
+    "caps": {"background_music": True},
+    "patches": {"talking_song_open": lambda *_: True},
+}
+
+
+def _talking_song(variant: dict[str, Any]) -> None:
+    # A phone Talking edit on the subtitled Save path (never the authored compiler).
+    variant.pop("editor_timeline_mode", None)
+    variant["resolved_archetype"] = "subtitled"
+    variant["smart_music_treatment"] = {
+        "track_id": "song-bright",
+        "src_gcs_path": "music/song-bright/audio.m4a",
+        "section_start_s": 10.0,
+        "section_end_s": 30.0,
+        "gain_db": -18.0,
+        "speech_duck_db": -12.0,
+    }
 
 
 def _talking(variant: dict[str, Any]) -> None:
@@ -261,6 +290,34 @@ def _full_opening(variant: dict[str, Any]) -> None:
     variant["speaker_background"]["full_screen_windows"] = [
         {"start_s": 0.0, "end_s": 2.5},
         {"start_s": 20.0, "end_s": 23.0},
+    ]
+
+
+# KRI-1558: a three-topic talk (coffee, tea, water) as caption words, so the edit has sections.
+_SECTIONED_TALK = (
+    "Bugün size kahve hakkında konuşacağım. Kahve sabahları enerji verir. "
+    "Şimdi çay konusuna geçelim. Çay daha hafiftir. "
+    "Son olarak su içmeyi unutmayın. Takip etmeyi unutmayın!"
+)
+SECTIONS_OPEN = {**BACKGROUND_OPEN, "background_sections_open": lambda *_: True}
+
+
+def _sectioned(variant: dict[str, Any]) -> None:
+    _talking(variant)
+    from app.services.kria_editor_ops import background_duration_s  # noqa: PLC0415
+
+    duration = background_duration_s(variant)
+    words = _SECTIONED_TALK.split()
+    step = (duration - 1.0) / len(words)
+    cues = []
+    for index, word in enumerate(words):
+        start, end = round(0.3 + index * step, 3), round(0.3 + index * step + step * 0.8, 3)
+        timed = {"text": word, "start_s": start, "end_s": end}
+        cues.append({**timed, "words": [dict(timed)]})
+    variant["caption_cues"] = cues
+    variant["speaker_background"]["windows"] = [
+        {"media_id": "bg-1", "kind": "image", "source_start_s": 0.0, "start_s": 1.0, "end_s": 3.0},
+        {"media_id": "bg-2", "kind": "video", "source_start_s": 0.0, "start_s": 4.0, "end_s": 6.0},
     ]
 
 
@@ -483,6 +540,13 @@ SCENARIOS: list[Scenario] = [
         ],
     ),
     Scenario(
+        "clip_dim",
+        "Dim all the clips 40%.",
+        [{"op": "patch_slots", "field": "dim"}],
+        [{"op": "patch_slots", "selector": {"all": True}, "patch": {"dim": 0.4}}],
+        **_DIM_CAPS,
+    ),
+    Scenario(
         "clip_audio",
         "Mute the original sound.",
         [{"op": "set_mix"}],
@@ -645,9 +709,10 @@ SCENARIOS: list[Scenario] = [
         "music_swap",
         "Swap the music for something calmer.",
         [{"op": "swap_music"}],
-        [{"op": "swap_music", "track_id": "00000000-0000-0000-0000-000000000002"}],
-        variant=_music,
-        note="The snapshot never lists swap candidates; expected to fail.",
+        [{"op": "swap_music", "track_id": "song-calm"}],
+        variant=_talking_song,
+        note="A phone Talking edit picks its song from the library (KRI-1562).",
+        **TALKING_SONG,
     ),
     Scenario(
         "creator_song",
@@ -804,7 +869,18 @@ def _probe(group: str, op: dict[str, Any], **kwargs: Any) -> Scenario:
 # The ops of an `agent_ops` group that SCENARIOS (one plain request per group) does not exercise,
 # each on the phone snapshot it needs. test_editor_capability_parity runs SCENARIOS and these: every
 # op and named field the parity table claims must survive the real parser and compiler here.
+def _first_clip_dimmed(variant: dict[str, Any]) -> None:
+    variant["user_timeline"]["slots"][0]["dim"] = 0.5
+
+
 PHONE_OP_PROBES: list[Scenario] = [
+    _probe(
+        "clip_dim",
+        {"op": "patch_slots", "selector": {"slot_indexes": [0]}, "patch": {"dim": None}},
+        variant=_first_clip_dimmed,
+        **_DIM_CAPS,
+    ),
+    _probe("music_swap", {"op": "remove_music"}, variant=_talking_song, **TALKING_SONG),
     _probe("text_authoring", {"op": "add_text", "text": "Pier", "start_s": 3.0, "end_s": 5.0}),
     _probe(
         "text_authoring",
@@ -1073,6 +1149,48 @@ PHONE_OP_PROBES: list[Scenario] = [
         **_BACKGROUND,
     ),
     _probe("speaker_background", {"op": "clear_speaker_frame"}, variant=_cornered, **_BACKGROUND),
+    # KRI-1558: the speaker's layout per section and one timed background at a time.
+    _probe(
+        "speaker_background",
+        {"op": "arrange_sections", "asset_ids": ["bg-1", "bg-2"]},
+        variant=_sectioned,
+        context={"background_pool": BACKGROUND_POOL},
+        patches=SECTIONS_OPEN,
+    ),
+    _probe(
+        "speaker_background",
+        {"op": "set_section_layout", "speaker_layout": "own", "section_numbers": [2]},
+        variant=_sectioned,
+        context={"background_pool": BACKGROUND_POOL},
+        patches=SECTIONS_OPEN,
+    ),
+    _probe(
+        "speaker_background",
+        {
+            "op": "set_section_layout",
+            "speaker_layout": "small",
+            "preset": "small_bottom_left",
+            "start_s": 2.0,
+            "end_s": 5.0,
+        },
+        variant=_sectioned,
+        context={"background_pool": BACKGROUND_POOL},
+        patches=SECTIONS_OPEN,
+    ),
+    _probe(
+        "speaker_background",
+        {"op": "remove_background_window", "window_index": 2},
+        variant=_sectioned,
+        context={"background_pool": BACKGROUND_POOL},
+        patches=SECTIONS_OPEN,
+    ),
+    _probe(
+        "speaker_background",
+        {"op": "retime_background_window", "window_index": 1, "start_s": 0.5, "end_s": 3.5},
+        variant=_sectioned,
+        context={"background_pool": BACKGROUND_POOL},
+        patches=SECTIONS_OPEN,
+    ),
     _probe(
         "speaker_frame_by_hand",
         {

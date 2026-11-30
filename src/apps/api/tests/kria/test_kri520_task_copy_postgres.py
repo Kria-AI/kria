@@ -297,11 +297,11 @@ async def test_draft_card_and_ready_review_follow_the_chat_language(
     assert still_bound is None
     review = _last_event(ctx["thread_id"], event_type="assistant_review")
     if turkish:
-        assert review.content.startswith("Orijinal sesli versiyon hazır. Onayladığın video")
+        assert review.content.startswith("Orijinal sesli versiyon hazır. Açılışa, tempoya")
     else:
         assert review.content == (
-            "The original text cut is ready. The approved render finished; review the "
-            "opening, pacing, and text, then tell me what you want changed."
+            "The original text cut is ready. Watch the opening, the pacing and the text, then "
+            "tell me what you'd like to change."
         )
 
 
@@ -346,8 +346,8 @@ async def test_a_generic_dispatch_failure_is_worded_in_the_chat_language(
         assert event.content.startswith("Videoyu başlatamadım. Taslağın hâlâ kayıtlı")
     else:
         assert event.content == (
-            "I couldn't start the render. Your draft is still saved, "
-            "so you can retry without repeating the edit."
+            "I couldn't start your video. Your draft is still saved, so you can try again "
+            "without explaining the edit again."
         )
 
 
@@ -372,8 +372,8 @@ async def test_a_claim_that_finds_the_project_changed_says_so_in_the_chat_langua
         assert event.content.startswith("Videoyu başlatamadan önce proje değişti.")
     else:
         assert event.content == (
-            "The project changed before I could start that render. "
-            "I kept your draft; ask me to prepare it again."
+            "The project changed before I could start that video. I kept your draft. Ask me to "
+            "prepare it again."
         )
 
 
@@ -427,7 +427,7 @@ async def test_a_stale_approval_tells_the_chat_in_its_language_but_the_409_stays
     event = _last_event(ctx["thread_id"], event_type="assistant_error")
     assert event.payload["code"] == "approval_target_stale"
     if language == "tr":
-        assert event.content.startswith("Bu onay videonun eski bir sürümü için hazırlanmıştı")
+        assert event.content.startswith("Bu plan videonun eski bir sürümü içindi")
     else:
         assert event.content == kr_runtime_stale_copy()
     assert current_reply_language() is None
@@ -450,13 +450,13 @@ async def test_approving_an_expired_approval_closes_it_in_the_chat_language(
     with pytest.raises(RuntimeFailure) as failure:
         await _approve(ctx)
     assert failure.value.code == "approval_expired"
-    assert failure.value.message == "This approval expired. Ask Kria to prepare it again."
+    assert failure.value.message == "This plan timed out. Ask Kria to prepare it again."
 
     event = _last_event(ctx["thread_id"], event_type="assistant_error")
     assert event.content == (
-        "Bu onayın süresi doldu. Kria'dan yeniden hazırlamasını iste."
+        "Bu planın süresi doldu. Kria'dan yeniden hazırlamasını iste."
         if language == "tr"
-        else "This approval expired. Ask Kria to prepare it again."
+        else "This plan timed out. Ask Kria to prepare it again."
     )
 
 
@@ -479,11 +479,11 @@ async def test_the_lazy_expiry_before_a_new_message_uses_the_chat_language(
     event = _last_event(ctx["thread_id"], event_type="assistant_error")
     assert event.payload["code"] == "approval_expired"
     if language == "tr":
-        assert event.content.startswith("Bu onay karara bağlanmadan süresi doldu")
+        assert event.content.startswith("Bu planın süresi sen onaylamadan doldu")
     else:
         assert event.content == (
-            "That approval expired before it was decided, so nothing was rendered. "
-            "Tell me what you want and I'll prepare it again."
+            "That plan timed out before you approved it, so I didn't make a video. Tell me what "
+            "you want and I'll prepare it again."
         )
 
 
@@ -504,9 +504,9 @@ async def test_the_expiry_sweep_uses_the_chat_language(
     event = _last_event(ctx["thread_id"], event_type="assistant_error")
     assert event.payload["code"] == "approval_expired"
     if language == "tr":
-        assert event.content.startswith("Bu onay karara bağlanmadan süresi doldu")
+        assert event.content.startswith("Bu planın süresi sen onaylamadan doldu")
     else:
-        assert event.content.startswith("That approval expired before it was decided")
+        assert event.content.startswith("That plan timed out before you approved it")
 
 
 # -- the turn task: failures follow the language, and the binding is released ---------

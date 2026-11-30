@@ -19,6 +19,10 @@ tmp/
 
 # Pre-PR overlay-verify outputs (reports + montages from `make verify-overlays`)
 .overlay-verify/
+.intro-verify/
+.intro-variety/
+.intro-styles-verify/
+.intro-intake/
 .replace-media-e2e/
 
 # Talk-to-camera device bench output (`scripts/ios/talk-bench.sh`)
@@ -123,3 +127,6 @@ brand/social/dist/**/*.mov
 .ios-caption-verify/
 # Use take prewarm A/B runs (`scripts/ios/talk-usetake-ab.sh`)
 .talk-usetake/
+
+# KRI-1585 Kyoto fixture footage and proxy frames (scripts/kri1585_kyoto_fixture.py cache); creator footage never enters git
+/.cache/kri1585-kyoto/

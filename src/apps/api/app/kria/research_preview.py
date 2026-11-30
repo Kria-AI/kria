@@ -49,7 +49,7 @@ import hashlib
 import json
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
@@ -60,7 +60,7 @@ from app.config import settings
 from app.kria.brief import BriefRequirement, CreativeBrief
 from app.kria.reply_language import say
 from app.schemas.research import PreparedResearch
-from app.services.researched_text import ResearchRequest
+from app.services.researched_text import ResearchRequest, approval_text_designs
 
 log = structlog.get_logger()
 
@@ -146,6 +146,9 @@ def basis_digest(
         "length_plan": dict(media_snapshot).get("length_plan"),
         "analysis": dict(analysis) if analysis is not None else None,
     }
+    if approval_text_designs():
+        # KRI-1580: research for a design is written in another shape, so a flip re-researches.
+        payload["informative_text_designs"] = True
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode()
     ).hexdigest()
@@ -362,8 +365,10 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
     )
     from app.services.researched_text import (  # noqa: PLC0415
         ResearchUnavailable,
+        prepared_evidence_facts,
         prepared_layers,
         prepared_research_texts,
+        research_text_design,
         run_researched_revision,
         write_research_layers,
     )
@@ -414,12 +419,24 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         text_requirements=inputs.brief.live(),
         beat_windows=execution["beat_windows"],
     )
+    # KRI-1580: read when the research is written; the approved result keeps its shape after.
+    text_design = (
+        research_text_design(
+            snapshot.text_design, f"{request.request_quote}\n{inputs.creator_request}"
+        )
+        if approval_text_designs()
+        else None
+    )
     if research_needs_text_layers(inputs.brief.live()):
         # Words shown a piece at a time or a translated layer: footage explanations cannot be
         # either, so the creator approves the reviewed text layers the render will shape.
         try:
             written, evidence = write_research_layers(
-                request, utterance=inputs.creator_request, snapshot=model_snapshot, ctx=ctx
+                request,
+                utterance=inputs.creator_request,
+                snapshot=model_snapshot,
+                ctx=ctx,
+                text_design=text_design,
             )
         except ResearchUnavailable as exc:
             return _failed(request, requirement.id, basis, str(exc))
@@ -451,6 +468,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             layers=prepared_layers(written.layers, evidence, slots),
             retrieved_at=evidence.retrieved_at,
             search_entry_html=evidence.search_entry_html,
+            evidence_facts=evidence.facts if text_design is not None else [],
         )
     try:
         output = run_researched_revision(
@@ -459,6 +477,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
             snapshot=model_snapshot,
             ctx=ctx,
             handled_elsewhere=_handled_elsewhere(inputs.brief),
+            text_design=text_design,
         )
     except ResearchUnavailable as exc:
         return _failed(request, requirement.id, basis, str(exc))
@@ -499,6 +518,7 @@ def prepare(inputs: ResearchInputs, *, visuals: Any, ctx: Any = None) -> Prepare
         retrieved_at=str(first.get("retrieved_at") or ""),
         search_entry_html=str(first.get("search_entry_html") or ""),
         limitations=limitations.strip()[:1000],
+        evidence_facts=prepared_evidence_facts(output.ops),
     )
 
 
@@ -635,6 +655,80 @@ def _source_label(source: Any) -> str:
     return host
 
 
+@dataclass(frozen=True)
+class _Shown:
+    lines: list[str]
+    row: Any
+    members: tuple[int, ...]
+
+
+def _shown_texts(prepared: PreparedResearch) -> list[_Shown]:
+    """Each explanation as the creator reads it on screen: a design's heading and its detail
+    are one fact in one window (KRI-1582), listed once with both lines; anything else is one
+    row. ``row`` is the first row with the pair's sources merged; ``members`` index
+    ``prepared.texts``."""
+    shown: list[_Shown] = []
+    pairs: dict[int, int] = {}
+    for index, row in enumerate(prepared.texts):
+        tag = row.design
+        if tag is not None and tag.level in ("heading", "detail") and tag.pair is not None:
+            at = pairs.get(tag.pair)
+            if at is not None:
+                first = shown[at]
+                merged = list({s.url: s for s in [*first.row.sources, *row.sources]}.values())
+                detail = tag.level == "detail"
+                shown[at] = _Shown(
+                    lines=[*first.lines, row.text] if detail else [row.text, *first.lines],
+                    row=first.row.model_copy(update={"sources": merged}),
+                    members=(*first.members, index) if detail else (index, *first.members),
+                )
+                continue
+            pairs[tag.pair] = len(shown)
+        shown.append(_Shown(lines=[row.text], row=row, members=(index,)))
+    return shown
+
+
+def _fact_id(prepared: PreparedResearch, fact: _Shown) -> str:
+    # From the rows themselves, so a kept fact keeps its id in the narrowed draft.
+    rows = [prepared.texts[index].model_dump(mode="json") for index in fact.members]
+    return hashlib.sha256(
+        json.dumps(rows, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()[:16]
+
+
+def selectable(prepared: PreparedResearch) -> bool:
+    """Facts the creator can keep or drop: footage explanations, never text layers (a layer
+    answers an ask of its own, and a translation names its source layer by index)."""
+    return prepared.status == "ready" and bool(prepared.texts) and not prepared.layers
+
+
+def fact_ids(prepared: PreparedResearch) -> list[str]:
+    return [_fact_id(prepared, fact) for fact in _shown_texts(prepared)]
+
+
+def selection_id(prepared: PreparedResearch) -> str:
+    """The card a selection is made on: the research and the facts it shows. A narrowed draft
+    shows fewer facts, so its card has a new id and a late selection from an older card is
+    told apart from one made on the card the creator now sees."""
+    return hashlib.sha256(
+        json.dumps([prepared.basis_digest, fact_ids(prepared)]).encode()
+    ).hexdigest()
+
+
+def keep(prepared: PreparedResearch, kept_ids: Sequence[str]) -> PreparedResearch:
+    """``prepared`` with only the shown facts named in ``kept_ids``; an id it does not show is
+    ignored. None kept is the creator's waiver (``waived``)."""
+    wanted = set(kept_ids)
+    members = sorted(
+        index
+        for fact in _shown_texts(prepared)
+        if _fact_id(prepared, fact) in wanted
+        for index in fact.members
+    )
+    texts = [prepared.texts[index] for index in members]
+    return prepared.model_copy(update={"texts": texts, "waived": not texts})
+
+
 def preview_lines(prepared: PreparedResearch) -> str:
     """The sourced wording and its sources, for the reply before the approval card."""
     lines = [
@@ -643,10 +737,12 @@ def preview_lines(prepared: PreparedResearch) -> str:
             tr="Kaynaklı ekran açıklamaları (yalnızca bu taslağı onaylarsan eklenir):",
         )
     ]
-    for row in prepared.texts:
+    for fact in _shown_texts(prepared):
+        row = fact.row
         sources = ", ".join(dict.fromkeys(_source_label(source) for source in row.sources))
+        quoted = " / ".join(f"“{text}”" for text in fact.lines)
         lines.append(
-            f"- {_clock(row.start_s)}–{_clock(row.end_s)} · “{row.text}” · "
+            f"- {_clock(row.start_s)}–{_clock(row.end_s)} · {quoted} · "
             + say(en="Source", tr="Kaynak")
             + f": {sources}"
         )
@@ -661,19 +757,33 @@ def preview_lines(prepared: PreparedResearch) -> str:
     return "\n".join(lines)
 
 
-def preview_payload(prepared: PreparedResearch) -> dict[str, Any]:
-    """Structured preview for clients that draw a sources card."""
+def preview_payload(prepared: PreparedResearch, *, with_ids: bool = False) -> dict[str, Any]:
+    """Structured preview for clients that draw a sources card. ``with_ids`` (CA-5) names each
+    fact and the card showing them, for a client that sends ``research_selection``."""
     return {
         "version": 1,
         "retrieved_at": prepared.retrieved_at,
+        **({"selection_id": selection_id(prepared)} if with_ids else {}),
         "explanations": [
-            {
-                "text": row.text,
-                "start_s": row.start_s,
-                "end_s": row.end_s,
-                "sources": [source.model_dump(mode="json") for source in row.sources],
-            }
-            for row in [*prepared.texts, *prepared.layers]
+            *(
+                {
+                    **({"fact_id": _fact_id(prepared, fact)} if with_ids else {}),
+                    "text": "\n".join(fact.lines),
+                    "start_s": fact.row.start_s,
+                    "end_s": fact.row.end_s,
+                    "sources": [source.model_dump(mode="json") for source in fact.row.sources],
+                }
+                for fact in _shown_texts(prepared)
+            ),
+            *(
+                {
+                    "text": layer.text,
+                    "start_s": layer.start_s,
+                    "end_s": layer.end_s,
+                    "sources": [source.model_dump(mode="json") for source in layer.sources],
+                }
+                for layer in prepared.layers
+            ),
         ],
     }
 
@@ -782,6 +892,52 @@ def for_draft(
         prepared=result.model_copy(update={"requirement_id": requirement.id}),
         requirement=requirement,
     )
+
+
+def selection_basis_sync(
+    db: Any,
+    *,
+    document: Any,
+    item: Any,
+    creator_id: object,
+    source_event: Any,
+    language: str | None,
+) -> str | None:
+    """The basis ``for_draft`` gives the saved draft's pinned research now, from what the draft
+    and its turn persist (CA-5), or ``None`` when that research cannot be selected.
+
+    The draft commit offers a selection only when this reproduces the pinned basis, and a
+    selection is applied only while it still does, so a moved Visual or slot window is stale.
+    """
+    from app.services.phone_montage_preflight import _ready_visuals  # noqa: PLC0415
+    from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
+    from app.tasks.kria_runtime import _full_creator_request_sync  # noqa: PLC0415
+
+    binding = document.brief_binding
+    if binding is None or binding.prepared_research is None or source_event is None:
+        return None
+    pinned = PreparedResearch.model_validate(binding.prepared_research)
+    if not selectable(pinned):
+        return None
+    strategy = document.strategy or {}
+    payload = source_event.payload if isinstance(source_event.payload, dict) else {}
+    request = _full_creator_request_sync(
+        db, thread_id=uuid.UUID(binding.thread_id), through_sequence=int(source_event.sequence)
+    )
+    draft = for_draft(
+        binding.prepared_research,
+        brief=binding.resolve(),
+        strategy=document.strategy,
+        media_snapshot=binding.media_snapshot,
+        terms={"creator_request": request or "", "language": language},
+        creator_id=creator_id,
+        edit_format=strategy.get("edit_format") or item.edit_format,
+        visuals=lambda: _ready_visuals(
+            db, item=item, user_id=_uuid(creator_id), strategy=document.strategy
+        ),
+        client_protocol=stamped_client_protocol(payload.get("client_protocol")),
+    )
+    return draft.prepared.basis_digest if draft is not None and draft.ready else None
 
 
 def load_inputs_sync(planned: Any, snapshot: Mapping[str, Any], *, turn_id: uuid.UUID):  # noqa: ANN201

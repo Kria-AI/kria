@@ -92,12 +92,14 @@ from app.services.phone_rollout import (
     phone_timed_cards_supported,
     phone_timed_video_cards_supported,
     phone_user_song_supported,
+    phone_voiceover_montage_sound_cues_supported,
     phone_voiceover_reaction_beats_supported,
     speaker_background_color_supported,
     speaker_background_supported,
     speaker_background_windows_supported,
     speaker_full_opening_planned_for,
     speaker_full_opening_planned_reason,
+    talking_music_supported,
 )
 
 CAPABILITY_SET_ITEM_INTENT = "set_item_intent"
@@ -110,6 +112,16 @@ CAPABILITY_AUTOMATIC_CUT = "automatic_cut"
 # KRI-178: name/word-triggered photo/sticker + sound reaction beats on a
 # phone-rendered `subtitled` (Talking) edit.
 CAPABILITY_REACTION_BEATS = "reaction_beats"
+# KRI-1598: the same beats, sound only, on a phone montage-family edit WITH a recorded voiceover
+# (`phone_rollout.phone_voiceover_montage_sound_cues_supported()`). `reaction_beats` itself stays
+# unavailable there, so every reader that takes it to mean "a photo can pop up on a word" is
+# unchanged. Present in `capabilities` ONLY while open, so a flag-off manifest's dict and hashes
+# stay byte-identical. Turkish twin of the notice: `app.kria.strategy_policy._KNOWN_TR`.
+CAPABILITY_SOUND_CUES = "reaction_beats:sound_only"
+SOUND_CUES_PICTURES_LEFT_OUT_NOTICE = (
+    "Photos and stickers can't pop up on your words in this edit yet, so I left them out; "
+    "sounds can still play on your words."
+)
 # KRI-183: VIDEO Visuals eligible as (muted, trimmed) picture-in-picture
 # cards on a phone-rendered `subtitled` (Talking) edit -- a sibling signal
 # to `media_overlays` (KRI-176), which covers photo cards only. Only ever
@@ -127,6 +139,15 @@ CAPABILITY_MEDIA_OVERLAY_FULLSCREEN = "media_overlays:fullscreen"
 # Present in `capabilities` ONLY while the flag is on, so a flag-off manifest's dict and its
 # `context_hash` / `manifest_hash` stay byte-identical. Never the generic `media_overlays`
 # key: that still gates the cloud `overlays` treatment the phone compiler rejects.
+# KRI-1561: a general "add sound effects where they fit" ask. Advertised (and the planner taught
+# `sfx_ask`) only where a phone writer can choose and place the effects: Talking, Voiceover and
+# montage-with-a-recorded-voiceover, while `sfx_capability`'s gate for the writer is open. Absent
+# otherwise, so every manifest and hash with the gate closed is byte-identical. Turkish and
+# German twins of the notice: `app.kria.strategy_policy._KNOWN_TR` and `copy/de.json`.
+CAPABILITY_SFX_ASK = "sfx_ask"
+SFX_ASK_UNAVAILABLE_NOTICE = (
+    "Sound effects chosen for your edit aren't available for it yet; left them out."
+)
 CAPABILITY_TIMED_CARDS = "timed_cards"
 TIMED_CARDS_UNAVAILABLE_NOTICE = (
     "Small cards at an exact time aren't available for this edit yet; left them out."
@@ -212,6 +233,22 @@ TALKING_CLIP_INTENTS_DROPPED_NOTICE = (
     "Talking edits caption what you say, so I didn't add separate labels or captions "
     "to individual clips."
 )
+# KRI-1561: said when a general "add sound effects" ask on a phone edit that places sound only at
+# named moments (`reaction_beats`) names no moment. Turkish and German twins:
+# `app.kria.strategy_policy._KNOWN_TR` and `copy/de.json`.
+GENERIC_SOUND_EFFECT_NOTICE = (
+    "Sound effects on iPhone are placed only at spoken moments you name "
+    "(for example: \u201cwhen I say no, play a buzzer\u201d). No moment was "
+    "named, so no sound was added."
+)
+# KRI-1561: an optional treatment the manifest cannot render used to vanish from the plan with no
+# line at all. One fixed sentence per treatment (the Turkish twins are looked up by exact text).
+DROPPED_TREATMENT_NOTICES: dict[str, str] = {
+    "overlays": "Picture and video overlays aren't available for this edit yet; left them out.",
+    "sfx": "Sound effects aren't available for this edit yet; left them out.",
+    "transitions": "Transitions aren't available for this edit yet; left them out.",
+    "looks": "Wide looks aren't available for this edit yet; left them out.",
+}
 # Fixed wording on purpose (KRI-667): the time and the photo's name live in the receipt
 # (`brief_checks._check_timed_cards`), so the notice needs no variable parts and the Turkish
 # twin is an exact `_KNOWN_TR` lookup rather than a regex.
@@ -333,6 +370,40 @@ def _as_catalog_refs(
         value if isinstance(value, CreatorCatalogRef) else CreatorCatalogRef.model_validate(value)
         for value in values
     ]
+
+
+def _sfx_ask_open(
+    capabilities: dict[str, CapabilityAvailability],
+    *,
+    phone_source_media_ids: object,
+    normalized_format: str,
+    has_voiceover: bool,
+    is_phone_subtitled: bool,
+    is_phone_voiceover: bool,
+) -> bool:
+    """Can the phone writer for this edit choose and place effects for a general ask (KRI-1561)?
+
+    Each writer's own gate (`sfx_capability.*_sfx_limit`, the answer its worker reads) decides:
+    Talking, Voiceover (`narrated*` with its voiceover) and a guided-format montage with a
+    recorded voiceover, and (no speech, so the clips' moments are the evidence) a guided-format
+    montage without one.
+    """
+    from app.services.sfx_capability import (  # noqa: PLC0415
+        guided_sfx_limit,
+        subtitled_sfx_limit,
+        voiceover_sfx_limit,
+    )
+
+    phone_audio = capabilities.get(CAPABILITY_PHONE_SOURCE_AUDIO)
+    if phone_source_media_ids is None or phone_audio is None or not phone_audio.available:
+        return False
+    if is_phone_subtitled and not has_voiceover:
+        return subtitled_sfx_limit() is None
+    if is_phone_voiceover:
+        return voiceover_sfx_limit() is None
+    if normalized_format in GUIDED_EDIT_FORMATS:
+        return (voiceover_sfx_limit() if has_voiceover else guided_sfx_limit()) is None
+    return False
 
 
 def resolve_creator_manifest(
@@ -951,6 +1022,20 @@ def resolve_creator_manifest(
             "phone_talking_only",
             "reaction beats are only available on an iPhone talking-to-camera edit",
         )
+        # KRI-1598: the voiceover montage writer plays the beats' sounds only. Added only while
+        # open, so a closed gate leaves the dict and both hashes as they were.
+        if (
+            phone_source_media_ids is not None
+            and capabilities.get(CAPABILITY_PHONE_SOURCE_AUDIO) is not None
+            and capabilities[CAPABILITY_PHONE_SOURCE_AUDIO].available
+            and normalized_format in GUIDED_EDIT_FORMATS
+            and has_voiceover
+            and capabilities.get(
+                f"phone_format:{normalized_format}", _unavailable("x", "x")
+            ).available
+            and phone_voiceover_montage_sound_cues_supported()
+        ):
+            capabilities[CAPABILITY_SOUND_CUES] = _available()
     if getattr(settings, "phone_timed_cards_enabled", False):
         phone_on = (
             phone_source_media_ids is not None
@@ -985,6 +1070,15 @@ def resolve_creator_manifest(
             )
         else:
             capabilities[CAPABILITY_TIMED_CARDS] = _available()
+    if _sfx_ask_open(
+        capabilities,
+        phone_source_media_ids=phone_source_media_ids,
+        normalized_format=normalized_format,
+        has_voiceover=has_voiceover,
+        is_phone_subtitled=is_phone_subtitled,
+        is_phone_voiceover=is_phone_voiceover,
+    ):
+        capabilities[CAPABILITY_SFX_ASK] = _available()
     from app.services.phone_rollout import split_screen_planned_for
 
     if (
@@ -1122,8 +1216,9 @@ def _resolve_user_song(
     Writes ``capabilities[CAPABILITY_USER_SONG]`` only when a song is attached.
     Available only on a phone-rendered montage-family manifest with no recorded
     voiceover, while ``phone_user_song_supported()`` (kill switch + the two device
-    capabilities) holds. Everything is read via ``getattr`` so this works against
-    a PlanItem, a thread object or a test stub.
+    capabilities) holds; on a phone Talking manifest too while `talking_music_supported`
+    (KRI-1578: the song plays under the voice). Everything is read via ``getattr`` so this
+    works against a PlanItem, a thread object or a test stub.
     """
 
     if item is None or not getattr(item, "song_gcs_path", None):
@@ -1139,7 +1234,9 @@ def _resolve_user_song(
             "disabled_by_setting", "your own song is unavailable on this server right now"
         )
         return None
-    if normalized_format not in GUIDED_EDIT_FORMATS:
+    # KRI-1578: on a Talking edit the song plays under the voice, once that lane is rolled out.
+    talking = normalized_format == "subtitled" and talking_music_supported(require_client=False)
+    if normalized_format not in GUIDED_EDIT_FORMATS and not talking:
         capabilities[CAPABILITY_USER_SONG] = _unavailable(
             "unsupported_format", "your own song only works on montage edits"
         )
@@ -1150,7 +1247,7 @@ def _resolve_user_song(
         )
         return None
     guided = capabilities.get(CAPABILITY_DRAFT_GUIDED_PROPOSAL)
-    if guided is None or not guided.available:
+    if not talking and (guided is None or not guided.available):
         capabilities[CAPABILITY_USER_SONG] = _unavailable(
             "no_media", "attach source media before using your own song"
         )
@@ -1163,6 +1260,62 @@ def _resolve_user_song(
     return UserSongFacts(
         duration_s=max(0.0, min(duration_s, 3600.0)),
         has_lyrics=_song_has_lyrics(getattr(item, "song_analysis", None)),
+    )
+
+
+def sound_cues_apply(manifest: ResolvedCreatorManifest, strategy: object) -> bool:
+    """KRI-1598: does this strategy go to the voiceover montage writer with sound cues open?
+
+    The manifest advertises `reaction_beats:sound_only`, and the strategy stays a montage-family
+    edit outside the guided-voiceover contract (that plan is rendered by the guided writer,
+    which never reads beats)."""
+    capability = manifest.capabilities.get(CAPABILITY_SOUND_CUES)
+    return bool(
+        capability is not None
+        and capability.available
+        and getattr(strategy, "edit_format", None) in GUIDED_EDIT_FORMATS
+        and getattr(strategy, "execution_contract", None) != "guided_voiceover_v1"
+    )
+
+
+def _plays_sound_cues(manifest: ResolvedCreatorManifest, strategy: object) -> bool:
+    """KRI-1598: this voiceover montage keeps at least one named sound cue, so the sound the
+    creator tied to a moment is answered by the cue (repair (d) and the "sfx" treatment notice
+    treat it as the Talking beats lane)."""
+    return sound_cues_apply(manifest, strategy) and any(
+        getattr(beat, "sound", None) for beat in getattr(strategy, "reaction_beats", None) or ()
+    )
+
+
+def _repair_sound_only_beats(
+    manifest: ResolvedCreatorManifest, strategy: CreativeStrategy
+) -> tuple[CreativeStrategy, list[str]]:
+    """KRI-1598: the beats as the voiceover montage writer plays them -- each one's sound at its
+    words, nothing on screen. A beat keeps its sound (resolved against the catalog like any beat)
+    with its picture taken off; a picture-only or title beat, and the closing shot, are left out.
+    Anything left out is told once (`SOUND_CUES_PICTURES_LEFT_OUT_NOTICE`), never silently."""
+    beats = []
+    pictures_left_out = strategy.closing_media is not None
+    for beat in strategy.reaction_beats or []:
+        if beat.anchor == "title" or beat.sound is None:
+            pictures_left_out = True
+            continue
+        if beat.visual_id is not None or beat.following_clip_id is not None:
+            pictures_left_out = True
+        resolved = resolve_creator_sfx_catalog_ref(manifest, beat.sound)
+        beats.append(
+            beat.model_copy(
+                update={
+                    "visual_id": None,
+                    "display_mode": "pip",
+                    "following_clip_id": None,
+                    "sound": resolved.catalog_id if resolved is not None else beat.sound,
+                }
+            )
+        )
+    return (
+        strategy.model_copy(update={"reaction_beats": beats or None, "closing_media": None}),
+        [SOUND_CUES_PICTURES_LEFT_OUT_NOTICE] if pictures_left_out else [],
     )
 
 
@@ -1194,6 +1347,10 @@ def _repair_creator_reaction_beats(
 
     notices: list[str] = []
     reaction_beats_cap = manifest.capabilities.get(CAPABILITY_REACTION_BEATS)
+    if (reaction_beats_cap is None or not reaction_beats_cap.available) and sound_cues_apply(
+        manifest, strategy
+    ):
+        return _repair_sound_only_beats(manifest, strategy)
     if reaction_beats_cap is None or not reaction_beats_cap.available:
         notices.append(
             "Sound and photo pop-ins timed to your words aren't available for this "
@@ -1532,6 +1689,24 @@ def talking_footage_cutaways(
         sound=phone_talking_cutaway_sound_supported(),
     )
     return found if found.mention or found.sound else None
+
+
+def _repair_creator_sfx_ask(
+    manifest: ResolvedCreatorManifest, strategy: CreativeStrategy
+) -> tuple[CreativeStrategy, list[str]]:
+    """Repair (never reject) `sfx_ask` against the live manifest (KRI-1561).
+
+    The `sfx_ask` capability absent -> the ask is dropped with one plain notice, so a model that
+    sets it where no writer can place it (or a stale plan after a gate closed) is told, not
+    silently ignored. The schema already bounds the text and `max_placements`.
+    """
+
+    if strategy.sfx_ask is None:
+        return strategy, []
+    capability = manifest.capabilities.get(CAPABILITY_SFX_ASK)
+    if capability is None or not capability.available:
+        return strategy.model_copy(update={"sfx_ask": None}), [SFX_ASK_UNAVAILABLE_NOTICE]
+    return strategy, []
 
 
 def _repair_creator_timed_cards(
@@ -2092,6 +2267,37 @@ def _drop_talking_clip_intents(strategy: CreativeStrategy) -> tuple[CreativeStra
     return stripped, ([TALKING_CLIP_INTENTS_DROPPED_NOTICE] if len(kept) != len(intents) else [])
 
 
+def _dropped_treatment_notices(strategy: Any, manifest: Any) -> list[str]:
+    """One line for each optional treatment the manifest cannot render (KRI-1561).
+
+    A named-moment sound lane (`reaction_beats`) answers a sound ask in its own words (the
+    repair notice and `creator_sessions._generic_sound_effect_notice`), so "sfx" adds no
+    second sentence there."""
+    capabilities = {
+        "overlays": "media_overlays",
+        "sfx": "sound_effects",
+        "transitions": "transitions",
+        "looks": "wide_looks",
+    }
+    beats = manifest.capabilities.get(CAPABILITY_REACTION_BEATS)
+    beats_available = beats is not None and beats.available
+    ask = manifest.capabilities.get(CAPABILITY_SFX_ASK)
+    sfx_ask_available = ask is not None and ask.available
+    out: list[str] = []
+    for treatment in dict.fromkeys(strategy.optional_treatments or []):
+        capability = manifest.capabilities.get(
+            capabilities.get(treatment, ""), _unavailable("not_advertised", "not advertised")
+        )
+        if capability.available or treatment not in DROPPED_TREATMENT_NOTICES:
+            continue
+        if treatment == "sfx" and (
+            beats_available or sfx_ask_available or _plays_sound_cues(manifest, strategy)
+        ):
+            continue
+        out.append(DROPPED_TREATMENT_NOTICES[treatment])
+    return out
+
+
 def compile_strategy_to_plan(
     manifest: ResolvedCreatorManifest,
     strategy: CreativeStrategy,
@@ -2151,6 +2357,8 @@ def compile_strategy_to_plan(
     # and the receipts judge exactly what the worker will ground.
     strategy, timed_notices = _repair_creator_timed_cards(manifest, strategy)
     shape_notices = [*shape_notices, *timed_notices]
+    strategy, sfx_ask_notices = _repair_creator_sfx_ask(manifest, strategy)
+    shape_notices = [*shape_notices, *sfx_ask_notices]
     # KRI-374: validate/repair the uploaded-song fields. A no-op for every
     # strategy that is not `audio_strategy="user_song"`.
     try:
@@ -2201,7 +2409,9 @@ def compile_strategy_to_plan(
         )
         if not sound_effects.available:
             reaction_beats_cap = manifest.capabilities.get(CAPABILITY_REACTION_BEATS)
-            if reaction_beats_cap is not None and reaction_beats_cap.available:
+            if (
+                reaction_beats_cap is not None and reaction_beats_cap.available
+            ) or _plays_sound_cues(manifest, strategy):
                 # KRI-178 repair (d): the beats lane places sound at the exact
                 # moments the creator named -- drop the unavailable general
                 # sound-effect treatment instead of failing the whole strategy.
@@ -2396,6 +2606,7 @@ def compile_strategy_to_plan(
             _unavailable("not_advertised", "capability not advertised"),
         ).available
     ]
+    shape_notices = [*shape_notices, *_dropped_treatment_notices(strategy, manifest)]
     effective_strategy = strategy.model_copy(
         update={
             "edit_format": strategy_format,
@@ -2554,6 +2765,8 @@ repair_creator_timed_cards = _repair_creator_timed_cards
 
 
 __all__ = [
+    "CAPABILITY_SFX_ASK",
+    "SFX_ASK_UNAVAILABLE_NOTICE",
     "CAPABILITY_TIMED_CARDS",
     "TIMED_CARDS_UNAVAILABLE_NOTICE",
     "repair_creator_timed_cards",
@@ -2565,6 +2778,8 @@ __all__ = [
     "CAPABILITY_GUIDED_STORY",
     "CAPABILITY_NATIVE_RENDER",
     "CAPABILITY_REACTION_BEATS",
+    "CAPABILITY_SOUND_CUES",
+    "SOUND_CUES_PICTURES_LEFT_OUT_NOTICE",
     "CAPABILITY_SELECT_READY_VARIANT",
     "ENDING_CLIP_NOTICES",
     "CAPABILITY_SET_ITEM_INTENT",
@@ -2596,6 +2811,7 @@ __all__ = [
     "canonical_pool_media_id",
     "SPEAKER_BACKGROUND_STATE_KEY",
     "repair_creator_reaction_beats",
+    "sound_cues_apply",
     "resolve_creator_image_media_ref",
     "resolve_creator_visual_video_media_ref",
     "resolve_creator_manifest",

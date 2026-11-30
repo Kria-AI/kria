@@ -78,7 +78,7 @@ def _assert_asked_not_retried(error: dict, content: str, *, reason: str, alterna
     assert error["recovery"] == "ask_user" and error["retryable"] is False, error
     assert error["decline_reason"] == reason
     assert alternative in content, content
-    assert "retry without rebuilding" not in content
+    assert "try again without rebuilding" not in content
 
 
 def test_a_required_voice_with_no_recording_asks_for_the_recording(monkeypatch) -> None:

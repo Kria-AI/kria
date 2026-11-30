@@ -16,6 +16,7 @@ from app.config import settings
 from app.kria.clip_tilt_row import row_tilt_from_clip
 from app.kria.device_render import make_device_request
 from app.kria.recipes_v2 import EditRecipeV2
+from app.kria.render_assets import LibraryRenderAsset, SongRenderAsset
 from app.pipeline.editor_render_window import RenderWindowUnavailable
 from app.pipeline.guided_story import (
     USER_SONG_LIPSYNC_LOCKED,
@@ -48,9 +49,13 @@ from app.pipeline.phone_recipe_shared import (
     PhoneSongBed,
     apply_landscape_fit,
     clip_tilt_zoom,
+    music_bed_from_treatment,
+    music_bed_from_user_song,
+    parse_speech_source_windows,
     timeline_end_s,
     with_color_moments,
     with_drawings,
+    with_speech_windows,
 )
 from app.pipeline.phone_subtitled_lanes import (
     PhoneSubtitledLanes,
@@ -59,6 +64,7 @@ from app.pipeline.phone_subtitled_lanes import (
     SubtitledBackgroundFocus,
     SubtitledBackgroundWindow,
     SubtitledFullScreenWindow,
+    SubtitledLayoutWindow,
     SubtitledSpeakerFrame,
     lane_names,
 )
@@ -83,12 +89,19 @@ from app.services.creator_render_contract import (
     TextRequirement,
     decline_payload,
     read_render_contract,
+    visual_contract_media_id,
 )
-from app.services.device_render import CONTRACT_REVISIONS_FIELD, device_status, pin_device_request
+from app.services.device_render import (
+    CONTRACT_REVISIONS_FIELD,
+    DEVICE_RENDER_FIELD,
+    device_status,
+    pin_device_request,
+)
 from app.services.phone_editor_sources import (
     editor_source_bindings,
     editor_sources_for_variant,
     editor_visual_bindings,
+    phone_editor_source_revision,
 )
 from app.services.phone_rollout import (
     SINGLE_WORD_CAPTIONS_STAMP,
@@ -107,6 +120,7 @@ from app.services.phone_rollout import (
     phone_talking_cutaway_sound_supported,
     phone_talking_range_supported,
     phone_timed_cards_supported,
+    phone_user_song_supported,
     phone_voiceover_editor_lanes_supported,
     phone_voiceover_editor_media_supported,
     recipe_has_freeze_frame,
@@ -117,7 +131,11 @@ from app.services.phone_rollout import (
     speaker_background_color_client_supported,
     speaker_background_windows_client_supported,
     speaker_full_opening_client_supported,
+    speaker_sections_client_supported,
+    speech_duck_client_supported,
+    talking_music_supported,
     text_bend_client_supported,
+    text_designs_update_detail,
     validate_phone_pilot_recipe,
 )
 from app.services.phone_sources import (
@@ -139,10 +157,20 @@ from app.services.phone_subtitled_editor import (
     variant_carries_speaker_background_color,
     variant_carries_speaker_background_windows,
     variant_carries_speaker_full_opening,
+    variant_carries_speaker_sections,
 )
 from app.services.phone_voiceover_timeline import (
     narrated_timings_and_assignments,
     source_pool_paths,
+)
+from app.services.talking_music import SPEECH_DUCK_DB as TALKING_SPEECH_DUCK_DB
+from app.services.talking_music import (
+    TALKING_SONG_FIELD,
+    TalkingBedChoice,
+    UploadedSong,
+    talking_bed_choice,
+    talking_song,
+    variant_plays_song,
 )
 
 log = structlog.get_logger()
@@ -318,8 +346,10 @@ def _text_requirements_for_save(
         key = _normal_text(text)
         return [item for item in prior if _normal_text(item.text) == key] if key else []
 
+    from app.pipeline.phone_title_look import intro_stack_as_one_row  # noqa: PLC0415
+
     out: list[TextRequirement] = []
-    for row in rows:
+    for row in intro_stack_as_one_row(rows):  # KRI-1633: a picked look is ONE title text
         if not (isinstance(row, dict) and isinstance(row.get("text"), str) and row["text"].strip()):
             continue
         before = prior_elements.get(str(row.get("id")))
@@ -540,9 +570,11 @@ def _rebind_editor_render_contract(
         canonical_text = (prep.get("guided_revision") or {}).get(
             "text_elements", variant.get("text_elements") or []
         )
+        from app.pipeline.phone_title_look import intro_stack_as_one_row  # noqa: PLC0415
+
         prior_elements = {
             str(row.get("id")): row["text"]
-            for row in (previous_variant or {}).get("text_elements") or []
+            for row in intro_stack_as_one_row((previous_variant or {}).get("text_elements") or [])
             if isinstance(row, dict) and isinstance(row.get("text"), str)
         }
         changes["exact_texts"] = _text_requirements_for_save(
@@ -566,17 +598,35 @@ def _rebind_editor_render_contract(
             and duration > 0
         ):
             changes["duration_s"] = float(duration)
-        slots = (prep.get("guided_revision") or {}).get("segments") or []
+        revision = prep.get("guided_revision") or {}
         order = tuple(
-            str(row["media_id"]) for row in slots if isinstance(row, dict) and row.get("media_id")
+            str(row["media_id"])
+            for row in revision.get("segments") or []
+            if isinstance(row, dict) and row.get("media_id")
         )
         if not order and contract.order_required:
             # Authored cut (a deleted/trimmed/reordered guided story): the
             # resolved slots, not a client index, name each source.
             order = _authored_timeline_order(variant, prep)
+            if order:
+                revision = phone_editor_source_revision(staged, variant) or {}
         if order:
+            # The order contract names Visuals by their asset-prefixed identity,
+            # not the raw media id used by guided/authored editor slots.
+            source_order_ids = {
+                source["media_id"]: (
+                    visual_contract_media_id(source["media_id"])
+                    if source["lane"] == "asset"
+                    else source["media_id"]
+                )
+                for source in revision.get("sources") or []
+            }
             changes.update(
-                order_ids=_collapse_adjacent(order), order_required=True, order_basis="editor"
+                order_ids=_collapse_adjacent(
+                    tuple(source_order_ids[media_id] for media_id in order)
+                ),
+                order_required=True,
+                order_basis="editor",
             )
         elif contract.order_required:
             # The legacy slot form uses clip indices.  Mapping those indices
@@ -608,6 +658,8 @@ def _compile_editor_commit(
     variant_id: str,
     prep: dict,
     sfx_catalog_paths: Mapping[str, str] | None,
+    *,
+    uploaded_song: Any | None = None,
 ) -> None:
     """Recompile the staged variant onto the device and pin it (raises on a refusal)."""
     previous = device_status(job, variant_id).request
@@ -648,6 +700,7 @@ def _compile_editor_commit(
             prep=prep,
             previous=previous,
             sfx_catalog_paths=sfx_catalog_paths or {},
+            uploaded_song=uploaded_song,
         )
     elif is_phone_narrated_editor_variant(variant):
         _compile_narrated_editor_commit(
@@ -807,8 +860,12 @@ def prepare_phone_editor_commit(
     sfx_catalog_paths: Mapping[str, str] | None = None,
     creator_brief_binding: dict | None = None,
     learning_sections: set[str] | None = None,
+    uploaded_song: Any | None = None,
 ) -> dict:
-    """``sfx_catalog_paths`` maps a sound-effect catalog id to its
+    """``uploaded_song`` (KRI-1578, a `talking_music.UploadedSongRead`) is what the caller read
+    off the plan item for a Talking song; kept out of the returned prep, which a chat Save stores.
+
+    ``sfx_catalog_paths`` maps a sound-effect catalog id to its
     `SoundEffect.audio_gcs_path` for the phone Talking effects a Save carries
     over without a known storage path (the caller's async catalog read,
     `generative_jobs._phone_subtitled_sfx_paths`; Save itself never queries)."""
@@ -938,6 +995,32 @@ def prepare_phone_editor_commit(
                 "minimum_client_protocol": settings.color_moments_min_client_protocol,
             },
         )
+    staged_row = next(
+        (
+            v
+            for v in (staged.assembly_plan or {}).get("variants", [])
+            if isinstance(v, dict) and v.get("variant_id") == variant_id
+        ),
+        None,
+    )
+    if (
+        is_phone_subtitled_editor_variant(staged_row)
+        and variant_plays_song(staged_row)
+        and talking_music_supported(require_client=False)
+        and not speech_duck_client_supported()
+    ):
+        # KRI-1562: the Save this leaves behind still plays the creator's song, and an older
+        # build would play it at full level over her voice. A Save that removes it goes through.
+        from app.services.client_protocol import SPEECH_DUCK_PROTOCOL  # noqa: PLC0415
+
+        raise HTTPException(
+            426,
+            detail={
+                "code": "client_update_required",
+                "feature": "speech_duck",
+                "minimum_client_protocol": SPEECH_DUCK_PROTOCOL,
+            },
+        )
     stored_variant = next(
         (
             v
@@ -996,6 +1079,22 @@ def prepare_phone_editor_commit(
         )
     if (
         stored_variant is not None
+        and not speaker_sections_client_supported()
+        and variant_carries_speaker_sections(job.assembly_plan or {}, stored_variant)
+    ):
+        # KRI-1558: a recompile would pin `layout_windows`, which this app build cannot decode,
+        # or (compile strips them for such a build) silently put the speaker back in one layout.
+        # Nothing is committed.
+        raise HTTPException(
+            426,
+            detail={
+                "code": "client_update_required",
+                "feature": "speaker_sections",
+                "minimum_client_protocol": settings.speaker_sections_min_client_protocol,
+            },
+        )
+    if (
+        stored_variant is not None
         and not background_focus_client_supported()
         and variant_carries_background_focus(job.assembly_plan or {}, stored_variant)
     ):
@@ -1044,7 +1143,9 @@ def prepare_phone_editor_commit(
         relaxed: list[dict[str, str]] = []
         while True:
             try:
-                _compile_editor_commit(job, staged, variant_id, prep, sfx_catalog_paths)
+                _compile_editor_commit(
+                    job, staged, variant_id, prep, sfx_catalog_paths, uploaded_song=uploaded_song
+                )
                 break
             except (TextPlacementError, AudioChoiceError) as exc:
                 # KRI-736: a MANUAL editor Save is the creator's own choice, so it wins over
@@ -1107,6 +1208,11 @@ def prepare_phone_editor_commit(
         # KRI-646: the recompiled recipe pins bent text (`textLayers[].bend`) that this app
         # build cannot decode or draw; nothing is committed.
         raise HTTPException(426, detail={"code": "client_update_required", "feature": "text_bend"})
+    text_designs = text_designs_update_detail(device_status(staged, variant_id).request.recipe)
+    if text_designs is not None:
+        # KRI-1581: a Save that patches the pinned recipe (a Narrated caption edit) keeps the
+        # worker's designed layers as they are; this build cannot decode them.
+        raise HTTPException(426, detail=text_designs)
     if (
         getattr(device_status(staged, variant_id).request.recipe, "speaker_background", None)
         is not None
@@ -1151,6 +1257,20 @@ def prepare_phone_editor_commit(
                 "code": "client_update_required",
                 "feature": "speaker_full_opening",
                 "minimum_client_protocol": settings.speaker_full_opening_min_client_protocol,
+            },
+        )
+    if (
+        staged_background is not None
+        and staged_background.uses_layouts
+        and not speaker_sections_client_supported()
+    ):
+        # KRI-1558: the belt for a recompile that pinned layouts this build cannot decode.
+        raise HTTPException(
+            426,
+            detail={
+                "code": "client_update_required",
+                "feature": "speaker_sections",
+                "minimum_client_protocol": settings.speaker_sections_min_client_protocol,
             },
         )
     if (
@@ -1446,6 +1566,20 @@ def _background_lane(
         SubtitledFullScreenWindow(start_s=entry["start_s"], end_s=entry["end_s"])
         for entry in document.get("full_screen_windows") or ()
     )
+    # KRI-1558: the route validated the layout spans (sorted, disjoint, inside the edit).
+    layouts = tuple(
+        SubtitledLayoutWindow(
+            start_s=entry["start_s"],
+            end_s=entry["end_s"],
+            layout=entry["layout"],
+            speaker_frame=(
+                SubtitledSpeakerFrame(**entry["speaker_frame"])
+                if entry.get("speaker_frame")
+                else None
+            ),
+        )
+        for entry in document.get("layout_windows") or ()
+    )
     if is_color:
         # KRI-1173: a colour fill pins nothing; the document carries the (already uppercase) hex.
         return SubtitledBackground(
@@ -1454,6 +1588,7 @@ def _background_lane(
             windows=tuple(windows),
             speaker_frame=SubtitledSpeakerFrame(**frame) if frame else None,
             full_screen_windows=full_screen,
+            layout_windows=layouts,
         )
     return SubtitledBackground(
         media_id=binding.media_id,
@@ -1465,6 +1600,7 @@ def _background_lane(
         windows=tuple(windows),
         speaker_frame=SubtitledSpeakerFrame(**frame) if frame else None,
         full_screen_windows=full_screen,
+        layout_windows=layouts,
     )
 
 
@@ -1535,6 +1671,7 @@ def _compile_subtitled_editor_commit(
     prep: dict,
     previous: Any,
     sfx_catalog_paths: Mapping[str, str],
+    uploaded_song: Any | None = None,
 ) -> None:
     """The `resolved_archetype == "subtitled"` counterpart of the guided-story
     branch above: recompile `compile_phone_subtitled_plan` from the committed
@@ -1554,11 +1691,20 @@ def _compile_subtitled_editor_commit(
     if range_rows is not None and not phone_talking_range_supported():
         range_rows = None
     media_supported = phone_subtitled_editor_media_supported()
+    talking_music = talking_music_supported(require_client=False)
     allowed_sections = (
         _SUBTITLED_EDITOR_SECTIONS
         | (_SUBTITLED_TEXT_SECTIONS if phone_subtitled_title_supported() else frozenset())
         | (frozenset({"timeline"}) if range_rows is not None else frozenset())
         | (frozenset({"visual_blocks"}) if media_supported else frozenset())
+        # KRI-1562: the staged `smart_music_treatment` (the route already wrote it) compiles.
+        | (frozenset({"background_music"}) if talking_music else frozenset())
+        # KRI-1578: likewise her own song's staged `talking_song`.
+        | (
+            frozenset({"user_song"})
+            if talking_music and phone_user_song_supported()
+            else frozenset()
+        )
     )
     unsupported_sections = active_sections - allowed_sections
     if unsupported_sections:
@@ -1589,6 +1735,8 @@ def _compile_subtitled_editor_commit(
                 variant["color_moments"] = moved_moments
             else:
                 variant.pop("color_moments", None)
+    from app.services.intro_card_pool import CAPTION_CLEAR_ATTR  # noqa: PLC0415
+
     lanes = lanes_from_editor_sections(
         previous=previous_lanes,
         sound_effects=prep.get("sfx_override"),
@@ -1596,12 +1744,16 @@ def _compile_subtitled_editor_commit(
         visuals=visuals,
         background_touched=bool(prep.get("speaker_background_touched")),
         background=_background_lane(prep.get("speaker_background_override"), visuals),
+        caption_clear=getattr(staged, CAPTION_CLEAR_ATTR, None),
     )
     # KRI-1350: a colour moment's own sound always sits on its moment's edge, whatever moved.
+    # KRI-1613: an intro scene's sound sits on its title line's entrance in this Save's text.
     lanes = rebind_color_moment_sounds(lanes, variant.get("color_moments"))
+    lanes = rebind_intro_scene_sounds(lanes, variant.get("text_elements"))
     if isinstance(variant.get("sound_effects"), list):
-        variant["sound_effects"] = rebind_color_moment_sound_rows(
-            variant["sound_effects"], variant.get("color_moments")
+        variant["sound_effects"] = rebind_intro_scene_sound_rows(
+            rebind_color_moment_sound_rows(variant["sound_effects"], variant.get("color_moments")),
+            variant.get("text_elements"),
         )
 
     _require_card_edits_supported(previous_lanes, lanes)
@@ -1693,6 +1845,34 @@ def _compile_subtitled_editor_commit(
             variant.get(SPEAKER_FRAMING_FIELD), landscape_fit=landscape_fit
         )
 
+    # KRI-1562: the creator's song rides every Save (a caption or sound Save never drops it), on
+    # the transcript's spoken windows, which a deleted caption line never moves. A "no music" in
+    # the brief this Save is bound to takes off a song carried from before; one the creator picks
+    # in this very Save is their later choice and plays. KRI-1578: her own upload first
+    # (`talking_bed_choice`), re-pinned when she replaced it on the item since.
+    drop_song = (
+        talking_music
+        and not active_sections & {"background_music", "user_song"}
+        and variant_plays_song(variant)
+        and _bound_brief_asks_no_music(assembly, prep.get("generation"), variant_id)
+    )
+    uploaded = _save_uploaded_song(uploaded_song, variant, previous.recipe)
+    bed_choice = (
+        talking_bed_choice(variant, uploaded, no_music=drop_song, adopt=False)
+        if talking_music
+        else TalkingBedChoice()
+    )
+    music = (
+        music_bed_from_user_song(
+            bed_choice.song,
+            _talking_song_source(previous.recipe, bed_choice.song, uploaded),
+            speech_duck_db=TALKING_SPEECH_DUCK_DB,
+        )
+        if bed_choice.song is not None
+        else music_bed_from_treatment(bed_choice.treatment, _saved_music_pin(previous.recipe))
+        if bed_choice.treatment is not None
+        else None
+    )
     recipe = compile_phone_subtitled_plan(
         (speaker,),
         caption_cues=caption_cues,
@@ -1700,6 +1880,16 @@ def _compile_subtitled_editor_commit(
         visuals=visuals,
         lanes=lanes,
         duck_sfx_under_speech=settings.phone_sfx_speech_duck_enabled,
+        **(
+            {
+                "music": music,
+                "speech_source_windows": parse_speech_source_windows(
+                    variant.get("speech_source_windows")
+                ),
+            }
+            if music is not None
+            else {}
+        ),
         keep_segments=keep_segments,
         caption_look=caption_look,
         cutaways=cutaways,
@@ -1729,6 +1919,7 @@ def _compile_subtitled_editor_commit(
             else {}
         ),
     )
+    recipe = _with_previous_clip_dims(recipe, previous.recipe)
     recipe = with_drawings(recipe, variant.get("drawings"))
     recipe = with_color_moments(recipe, variant.get("color_moments"))
     # KRI-1142: added pictures are rebuilt from the saved blocks on EVERY Talking Save, not only a
@@ -1811,6 +2002,19 @@ def _compile_subtitled_editor_commit(
         row["render_status"] = "awaiting_device"
         row["render_destination"] = "device"
         row["duration_s"] = recipe.duration
+        if drop_song:
+            row["smart_music_treatment"] = None
+            if talking_song(row) is not None:
+                row[TALKING_SONG_FIELD] = {"removed": True}
+        elif bed_choice.song is not None:
+            # The choices this recipe plays, for the upload it pinned (a replaced song re-pins).
+            row[TALKING_SONG_FIELD] = bed_choice.song.model_dump(mode="json")
+        elif talking_music and uploaded is None and talking_song(row) is not None:
+            # Her song is no longer on the item: nothing is left for these choices to play.
+            row.pop(TALKING_SONG_FIELD, None)
+        if drop_song or active_sections & {"background_music", "user_song"}:
+            # The worker's record of how the asked song turned out no longer describes this one.
+            row.pop("talking_music", None)
         if caption_cues_overridden:
             row["caption_cues"] = caption_cues
         if framing_receipt is not None:
@@ -1832,6 +2036,107 @@ def _compile_subtitled_editor_commit(
         _persist_lane_state(
             row, lanes, labels, paths, caption_style=caption_style, duck_receipt=duck_receipt
         )
+
+
+def _bound_brief_asks_no_music(
+    assembly: Mapping[str, Any], generation: object, variant_id: str
+) -> bool:
+    """KRI-1562: does the newest brief this edit is bound to hold a live "no music"? This
+    Save's generation, else the one it replaces (a chat turn binds the brief it read to the
+    generation it saved), else the approved one. Unreadable reads as no."""
+    from app.kria.brief_binding import BriefBinding  # noqa: PLC0415
+    from app.kria.draft_sound_carry import asks_no_music  # noqa: PLC0415
+
+    bindings = assembly.get("creator_brief_bindings")
+    bindings = bindings if isinstance(bindings, Mapping) else {}
+    record = (assembly.get(DEVICE_RENDER_FIELD) or {}).get(variant_id)
+    replaced = record.get("base_generation") if isinstance(record, Mapping) else None
+    raw = next(
+        (bindings[key] for key in (str(generation), str(replaced)) if key in bindings),
+        assembly.get("creator_brief_binding"),
+    )
+    try:
+        brief = BriefBinding.model_validate(raw).resolve()
+    except (ValueError, TypeError):
+        return False
+    return asks_no_music(brief)
+
+
+def _save_uploaded_song(read: Any, variant: dict, previous: Any) -> UploadedSong | None:
+    """KRI-1578: the item's uploaded song as this Save knows it. A caller that read the item
+    (`talking_music.UploadedSongRead`) says; one that did not leaves the song the pinned recipe
+    already plays standing in for it (kept as pinned, never re-pinned, never added)."""
+    if read is not None:
+        return read.song
+    stored = talking_song(variant)
+    if stored is None or _pinned_creator_song(previous, stored) is None:
+        return None
+    return UploadedSong(
+        plan_item_id=stored.plan_item_id,
+        gcs_path="",
+        generation=stored.generation,
+        duration_s=stored.duration_s,
+    )
+
+
+def _pinned_creator_song(previous: Any, song: Any) -> SongRenderAsset | None:
+    if not isinstance(previous, EditRecipeV2):
+        return None
+    return next(
+        (
+            asset
+            for asset in previous.asset_manifest.assets
+            if isinstance(asset, SongRenderAsset)
+            and asset.plan_item_id == song.plan_item_id
+            and asset.generation == str(song.generation)
+        ),
+        None,
+    )
+
+
+def _talking_song_source(previous: Any, song: Any, uploaded: UploadedSong | None) -> Any:
+    """KRI-1578: how a Save pins her song. The upload the pinned recipe already plays keeps its
+    receipt (Save never re-hashes it); a new or replaced upload is hashed once, like a newly
+    chosen library song (`_saved_music_pin`)."""
+    from app.pipeline.phone_recipe_shared import CreatorSongSource  # noqa: PLC0415
+
+    asset = _pinned_creator_song(previous, song)
+    if asset is None:
+        if uploaded is None or not uploaded.gcs_path or uploaded.generation != song.generation:
+            raise ValueError("your song changed since this edit was saved; add it again")
+        from app.services.phone_voiceover import inspect_song_asset  # noqa: PLC0415
+
+        asset = inspect_song_asset(
+            uploaded.gcs_path,
+            asset_id=f"song-{uploaded.plan_item_id}",
+            plan_item_id=uploaded.plan_item_id,
+            expected_generation=uploaded.generation,
+        )
+    return CreatorSongSource(
+        plan_item_id=asset.plan_item_id, generation=asset.generation, fingerprint=asset.fingerprint
+    )
+
+
+def _saved_music_pin(previous: Any) -> Callable[[str, str], tuple[Any, float | None]]:
+    """KRI-1562: how a Save pins the creator's song. The song the pinned recipe already plays
+    keeps its receipt (Save never re-hashes it); a newly chosen one, whose catalog row the route
+    checked, is hashed once, like a newly added sound effect (`lanes_from_editor_sections`)."""
+
+    def pin(track_id: str, path: str) -> tuple[Any, float | None]:
+        if isinstance(previous, EditRecipeV2):
+            durations = {asset.id: asset.duration for asset in previous.assets}
+            for asset in previous.asset_manifest.assets:
+                if (
+                    isinstance(asset, LibraryRenderAsset)
+                    and asset.catalog == "music"
+                    and asset.catalog_id == track_id
+                ):
+                    return asset, durations.get(asset.id)
+        from app.services.render_library import inspect_music_track  # noqa: PLC0415
+
+        return inspect_music_track(track_id, path), None
+
+    return pin
 
 
 def _apply_talking_range(
@@ -1881,20 +2186,21 @@ def _color_moment_edges(stored: Any) -> dict[str, float]:
     return edges
 
 
-def rebind_color_moment_sounds(lanes: Any, stored: Any) -> Any:
-    """Pin every colour-moment sound in ``lanes`` to its moment's edge; drop one whose moment
-    is gone. Sounds the creator placed themselves are never touched (KRI-1350)."""
-    from app.kria.portable_color_moments import SOUND_ID_PREFIX  # noqa: PLC0415
-
+def _pin_owned_sounds(
+    lanes: Any, prefix: str, positions_of: Callable[[], Mapping[str, float]]
+) -> Any:
+    """Every sound in ``lanes`` whose id starts with ``prefix`` moved to its position in
+    ``positions_of()``, or dropped when its id is not there. Every other sound is left as it
+    is; with no such sound, ``lanes`` comes back untouched and nothing is derived."""
     if lanes is None or not any(
-        effect.request.id.startswith(SOUND_ID_PREFIX) for effect in lanes.sound_effects
+        effect.request.id.startswith(prefix) for effect in lanes.sound_effects
     ):
         return lanes
-    edges = _color_moment_edges(stored)
+    positions = positions_of()
     effects = []
     for effect in lanes.sound_effects:
-        if effect.request.id.startswith(SOUND_ID_PREFIX):
-            at = edges.get(effect.request.id)
+        if effect.request.id.startswith(prefix):
+            at = positions.get(effect.request.id)
             if at is None:
                 continue
             if effect.request.at_s != at:
@@ -1904,25 +2210,61 @@ def rebind_color_moment_sounds(lanes: Any, stored: Any) -> Any:
     return lanes.model_copy(update={"sound_effects": effects})
 
 
-def rebind_color_moment_sound_rows(rows: list, stored: Any) -> list:
-    """`rebind_color_moment_sounds` for the variant's stored ``sound_effects`` editor rows."""
-    from app.kria.portable_color_moments import SOUND_ID_PREFIX  # noqa: PLC0415
-
+def _pin_owned_sound_rows(
+    rows: list, prefix: str, positions_of: Callable[[], Mapping[str, float]]
+) -> list:
+    """`_pin_owned_sounds` for the variant's stored ``sound_effects`` editor rows."""
     if not any(
-        isinstance(row, dict) and str(row.get("id") or "").startswith(SOUND_ID_PREFIX)
-        for row in rows
+        isinstance(row, dict) and str(row.get("id") or "").startswith(prefix) for row in rows
     ):
         return rows
-    edges = _color_moment_edges(stored)
+    positions = positions_of()
     kept = []
     for row in rows:
-        if isinstance(row, dict) and str(row.get("id") or "").startswith(SOUND_ID_PREFIX):
-            at = edges.get(str(row["id"]))
+        if isinstance(row, dict) and str(row.get("id") or "").startswith(prefix):
+            at = positions.get(str(row["id"]))
             if at is None:
                 continue
             row = {**row, "at_s": at}
         kept.append(row)
     return kept
+
+
+def rebind_color_moment_sounds(lanes: Any, stored: Any) -> Any:
+    """Pin every colour-moment sound in ``lanes`` to its moment's edge; drop one whose moment
+    is gone. Sounds the creator placed themselves are never touched (KRI-1350)."""
+    from app.kria.portable_color_moments import SOUND_ID_PREFIX  # noqa: PLC0415
+
+    return _pin_owned_sounds(lanes, SOUND_ID_PREFIX, lambda: _color_moment_edges(stored))
+
+
+def rebind_color_moment_sound_rows(rows: list, stored: Any) -> list:
+    """`rebind_color_moment_sounds` for the variant's stored ``sound_effects`` editor rows."""
+    from app.kria.portable_color_moments import SOUND_ID_PREFIX  # noqa: PLC0415
+
+    return _pin_owned_sound_rows(rows, SOUND_ID_PREFIX, lambda: _color_moment_edges(stored))
+
+
+def _intro_cue_times(text_rows: Any) -> dict[str, float]:
+    from app.pipeline.title_family import intro_sound_cues  # noqa: PLC0415
+
+    return {cue.id: cue.at_s for cue in intro_sound_cues(text_rows or [])}
+
+
+def rebind_intro_scene_sounds(lanes: Any, text_rows: Any) -> Any:
+    """KRI-1613: pin every intro-scene sound in ``lanes`` to the entrance its title line declares
+    now (`title_family.intro_sound_cues`); drop one whose line is gone or no longer declares it.
+    A Save never adds one, so a sound she deleted stays deleted."""
+    from app.pipeline.title_family import INTRO_SOUND_ID_PREFIX  # noqa: PLC0415
+
+    return _pin_owned_sounds(lanes, INTRO_SOUND_ID_PREFIX, lambda: _intro_cue_times(text_rows))
+
+
+def rebind_intro_scene_sound_rows(rows: list, text_rows: Any) -> list:
+    """`rebind_intro_scene_sounds` for the variant's stored ``sound_effects`` editor rows."""
+    from app.pipeline.title_family import INTRO_SOUND_ID_PREFIX  # noqa: PLC0415
+
+    return _pin_owned_sound_rows(rows, INTRO_SOUND_ID_PREFIX, lambda: _intro_cue_times(text_rows))
 
 
 def _restale_protected_text(
@@ -2047,6 +2389,8 @@ def _swap_voiceover_cut(
         # A cleared tilt was the compile's instruction; the stored row is simply upright.
         if "tilt" in slot and slot["tilt"] is None:
             del slot["tilt"]
+        if "dim" in slot and slot["dim"] is None:
+            del slot["dim"]
     return swapped
 
 
@@ -2419,6 +2763,10 @@ def _compile_voiceover_montage_editor_commit(
             ),
             visuals=_assembly_visuals(assembly) + editor_visual_bindings(variant),
         )
+        # KRI-1562: a longer cut plays more of the voice; the bed must duck under it too.
+        recipe = with_speech_windows(
+            recipe, parse_speech_source_windows(variant.get("speech_source_windows"))
+        )
     fit_override = prep.get("landscape_fit_override")
     if fit_override is not None:
         fit_bindings, _pool = _voiceover_sources(staged, assembly)
@@ -2479,6 +2827,27 @@ def _previous_clip_tilts(recipe: Any) -> dict[str, dict]:
                 if (tilt := row_tilt_from_clip(clip, zoom=zoom)) is not None:
                     tilts[clip.id] = tilt
     return tilts
+
+
+def _with_previous_clip_dims(recipe: EditRecipeV2, previous: Any) -> EditRecipeV2:
+    """``recipe`` with each main-track clip's dim from ``previous`` (same clip id), so a lane
+    Save that recompiles the speaker clips keeps what the creator dimmed."""
+    dims = {
+        clip.id: clip.dim
+        for track in getattr(previous, "tracks", None) or []
+        if track.kind == "video" and track.id in FIT_VIDEO_TRACK_IDS
+        for clip in track.clips
+        if clip.dim is not None
+    }
+    if not dims:
+        return recipe
+    payload = recipe.model_dump(mode="json")
+    for track in payload["tracks"]:
+        if track["kind"] == "video" and track["id"] in FIT_VIDEO_TRACK_IDS:
+            for clip in track["clips"]:
+                if (dim := dims.get(clip["id"])) is not None:
+                    clip["dim"] = dim
+    return EditRecipeV2.model_validate(payload)
 
 
 def _without_insert_splits(

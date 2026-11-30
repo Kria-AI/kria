@@ -4,11 +4,15 @@ from fastapi import HTTPException
 
 from app.kria.split_screen import is_blank_row, layout_split_timeline
 from app.services.client_protocol import (
+    MONTAGE_LAYOUTS_FEATURE,
+    MONTAGE_LAYOUTS_PROTOCOL,
     SPLIT_BLANK_PANEL_PROTOCOL,
     SPLIT_COLLAPSE_PROTOCOL,
     SPLIT_SCREEN_PROTOCOL,
 )
 from app.services.phone_rollout import (
+    montage_layouts_client_supported,
+    montage_layouts_supported,
     split_blank_client_supported,
     split_blank_supported,
     split_collapse_client_supported,
@@ -74,6 +78,19 @@ def require_split_screen_commit(variant, payload):
                 "minimum_client_protocol": SPLIT_BLANK_PANEL_PROTOCOL,
             },
         )
+    creative = any(section.get("presentation") is not None for section in saved) or any(
+        section.presentation is not None for section in proposed or []
+    )
+    if creative and not montage_layouts_client_supported():
+        raise HTTPException(
+            426,
+            detail={
+                "code": "client_update_required",
+                "feature": "montage_layouts",
+                "minimum_client_protocol": MONTAGE_LAYOUTS_PROTOCOL,
+                "required_client_feature": MONTAGE_LAYOUTS_FEATURE,
+            },
+        )
     if variant.get("render_destination") != "device":
         raise HTTPException(422, detail={"code": "split_screen_requires_device"})
     if (proposed or proposed_policies or saved_policies) and not split_screen_supported(
@@ -84,6 +101,8 @@ def require_split_screen_commit(variant, payload):
         raise HTTPException(422, detail={"code": "split_collapse_unavailable"})
     if proposes_blank and not split_blank_supported(require_client=False):
         raise HTTPException(422, detail={"code": "split_blank_panel_unavailable"})
+    if creative and not montage_layouts_supported(require_client=False):
+        raise HTTPException(422, detail={"code": "montage_layouts_unavailable"})
     if proposed is not None and payload.timeline_slots is None:
         raise HTTPException(422, detail={"code": "split_screen_requires_timeline"})
     if payload.timeline_slots is not None:

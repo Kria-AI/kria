@@ -103,7 +103,7 @@ def test_tight_ask_adds_cuts_and_keeps_every_consented_removal(monkeypatch, take
         assert removal in plan.removed
     assert plan.time_saved_s > consented.time_saved_s
     # The editor rebuilds the take from this record: the tight cuts are in it.
-    summary = gb._phone_cut_summary(plan, probe_s=take[2], original_s=take[2])
+    summary = gb._phone_cut_summary(plan, original_s=take[2])
     assert len(summary["removed"]) == len(plan.removed)
 
 
@@ -135,7 +135,7 @@ def _stub_cutter(monkeypatch) -> None:
     """A cutter that adds one 0.2 s silence cut at 5.0 s (the full-job fixture's audio is not
     a real file; the cutter itself is proven in tests/pipeline/test_tight_pause_cut.py)."""
 
-    def apply(plan, _path, _words, _duration):
+    def apply(plan, _path, _words, _duration, *, relative_noise=False):
         added = sc.Removal(5.0, 5.2, sc.REASON_SILENCE)
         keeps = [
             seg

@@ -130,13 +130,31 @@ def readiness_plan_blockers(
     clip-speed and keep-whole asks come back (KRI-1295: any recorded kind, including style).
     A renderer limit stays the after-render note it was; order and
     length keep readiness's own checks. Fails open like ``phone_montage_blockers``.
+
+    KRI-1592: with ``KRIA_UNSTATED_ORDER_DEFAULT_ENABLED`` readiness approves an order ask nothing
+    pins (a montage showing Visuals) as "can't promise", while this plan's worker, after approval,
+    renders a plan whose order receipt misses and only says so in a note (KRI-129). So order asks
+    come back too: a plan that misses the order holds the draft before approval instead of
+    rendering in the wrong order.
     """
     from app.kria.brief_checks import _wants_whole_take, needs_creator_choice  # noqa: PLC0415
+    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
     from app.kria.speed_ask import asks_clip_speed  # noqa: PLC0415
+    from app.services.order_mode import unstated_order_default_on  # noqa: PLC0415
 
     if brief is None:
         return []
-    planned_ids = {req.id for req in brief.live() if asks_clip_speed(req) or _wants_whole_take(req)}
+    orders = unstated_order_default_on()
+    planned_ids = {
+        req.id
+        for req in brief.live()
+        if (
+            asks_clip_speed(req)
+            or _wants_whole_take(req)
+            or requirement_photo_placement(req) is not None
+            or (orders and req.kind == "order")
+        )
+    }
     if not planned_ids:
         return []
     return [
@@ -183,11 +201,16 @@ def montage_blockers(
     # The worker only refuses a draft whose brief was bound at approval.
     if brief is None or not settings.brief_binding_for(creator_id):
         return None
+    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
     from app.kria.speed_ask import asks_clip_speed  # noqa: PLC0415
     from app.kria.text_shape_ask import CURVED, text_shape  # noqa: PLC0415
 
     judged: dict[str, BriefRequirement] = {
-        req.id: req for req in brief.live() if req.kind in PREFLIGHT_KINDS or _wants_whole_take(req)
+        req.id: req
+        for req in brief.live()
+        if req.kind in PREFLIGHT_KINDS
+        or _wants_whole_take(req)
+        or requirement_photo_placement(req) is not None
     }
     # KRI-689: a clip-speed ask is settled by the same plan (which cuts, which rate, or why
     # not). Its receipt is returned whatever its status, so the draft says "Done: ... (clips 1
@@ -223,6 +246,9 @@ def montage_blockers(
         return None
     plan, aliases = planned
     record = plan.record()
+    if plan.photo_placement == "overlay":
+        if problem := _photo_overlay_preflight_problem(plan, strategy or {}, media_snapshot):
+            record["photo_placement_unavailable"] = problem
     # Review of #2129: the plan's FINAL cuts (after freezes, speeds and slides), so keep-whole
     # is judged on what plays.
     record[FINAL_SOURCE_CUTS] = montage_final_source_cuts(plan)
@@ -236,6 +262,79 @@ def montage_blockers(
         if (receipt.requirement_id in judged and needs_creator_choice(receipt))
         or (receipt.requirement_id in speed_asks and receipt.verification == "checked")
     ]
+
+
+def _photo_overlay_preflight_problem(
+    plan: Any, strategy: Mapping[str, Any], media_snapshot: Mapping[str, Any] | None
+) -> str | None:
+    from app.agents._schemas.reaction_beats import TimedCard  # noqa: PLC0415
+    from app.kria.photo_placement import schedule_photo_windows  # noqa: PLC0415
+    from app.pipeline.unified_montage import selected_visual_ids  # noqa: PLC0415
+    from app.services.editor_limits import FRAME_S  # noqa: PLC0415
+    from app.services.phone_rollout import phone_timed_cards_supported  # noqa: PLC0415
+
+    if not phone_timed_cards_supported():
+        return "lane_unavailable"
+    selected = selected_visual_ids(strategy)
+    expected = {
+        str(row["media_id"])
+        for row in (media_snapshot or {}).get("visuals") or []
+        if isinstance(row, Mapping)
+        and row.get("kind") == "image"
+        and row.get("media_id")
+        and (selected is None or row["media_id"] in selected)
+    }
+    planned = set(plan.photo_overlay_ids)
+    if expected and planned != expected:
+        return "photo_not_ready"
+    if not planned:
+        return "photo_not_ready"
+
+    media = {row.media_id: row.kind for row in plan.snapshot.media}
+    windows: list[tuple[float, float]] = []
+    clip_starts: dict[str, float] = {}
+    cursor = 0.0
+    for cut in plan.snapshot.fast_cuts or ():
+        end = cursor + cut.output_duration_s
+        if media.get(cut.media_id) == "video":
+            windows.append((cursor, end))
+            clip_starts.setdefault(cut.media_id, cursor)
+        cursor = end
+    occupied: list[tuple[float, float]] = []
+    already_placed: dict[str, float] = {}
+    for raw in strategy.get("timed_cards") or []:
+        try:
+            card = TimedCard.model_validate(raw)
+        except ValueError:
+            continue
+        start = card.at_s
+        if start is None:
+            start = clip_starts.get(str(card.clip_id))
+            if start is not None:
+                start += card.offset_s
+        if start is None or start >= cursor:
+            if card.visual_id in planned:
+                return "photo_timing_unavailable"
+            continue
+        end = min(cursor, start + card.hold_s)
+        occupied.append((start, end))
+        already_placed[card.visual_id] = end - start
+    pending = []
+    for pin in plan.photo_overlay_pins:
+        requested = float(pin["hold_s"]) if "hold_s" in pin else None
+        if pin["manifest_id"] in already_placed:
+            if (
+                requested is not None
+                and abs(already_placed[pin["manifest_id"]] - requested) >= FRAME_S
+            ):
+                return "photo_timing_unavailable"
+        else:
+            pending.append((pin["media_id"], requested))
+    try:
+        schedule_photo_windows(pending, video_windows=windows, occupied=occupied)
+    except ValueError:
+        return "not_enough_base_video"
+    return None
 
 
 def preflight_montage_plan(
@@ -284,6 +383,7 @@ def preflight_montage_plan(
         _collapse_duplicate_uploads,
         _creator_intent_clip_order,
         _creator_selected_clip_paths,
+        _ledger_ordered_paths,
     )
     from app.tasks.generative_build import (  # noqa: PLC0415
         _plan_phone_unified_montage,
@@ -324,6 +424,12 @@ def preflight_montage_plan(
         owner, paths, strategy, brief_binding={"brief": brief.model_dump(mode="json")}
     )
     planned_strategy = collapse_strategy(strategy, aliases) if aliases else strategy
+    from app.services.clip_order_ledger import snapshot_order  # noqa: PLC0415
+
+    ledger_order = snapshot_order(media)
+    if ledger_order:
+        # The order the creator has the clips in now (dispatch starts from the same one).
+        paths = _ledger_ordered_paths(owner, paths, ledger_order)
     paths, _placed = _creator_intent_clip_order(owner, paths, planned_strategy)
     if not paths:
         return None

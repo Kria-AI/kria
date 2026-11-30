@@ -41,11 +41,21 @@ from app.pipeline.cloud_render_evidence import normalize_text
 from app.pipeline.narrated_title import TITLE_FONT_FAMILY, narrated_title_placement
 from app.pipeline.phone_subtitled_lanes import CAPTION_BAND_TOP_FRAC
 from app.pipeline.render_geometry import NormalizedBox
+from app.pipeline.title_family import (  # noqa: F401
+    _MIN_LINES,
+    TITLE_FAMILY_IDS,
+    TITLE_LOOK_PARAM,
+    _look_params,
+    is_title_look_row,
+    title_family_of,
+    title_look_line_ids,
+    title_stack_rows,
+    title_window,
+)
+from app.text_fold import fold_text
 
 log = structlog.get_logger(__name__)
 
-TITLE_LOOK_PARAM = "title_look"
-_MIN_LINES = 2
 _MAX_LINES = 5
 _MIN_LINE_CHARS = 2
 
@@ -133,16 +143,6 @@ def split_title_lines(title: str | None) -> list[str] | None:
     return parts
 
 
-def _look_params(row: Mapping[str, Any]) -> Mapping[str, Any] | None:
-    params = row.get("source_params")
-    look = params.get(TITLE_LOOK_PARAM) if isinstance(params, Mapping) else None
-    return look if isinstance(look, Mapping) else None
-
-
-def is_title_look_row(row: Mapping[str, Any]) -> bool:
-    return _look_params(row) is not None
-
-
 def title_look_text(rows: Sequence[Mapping[str, Any]]) -> str | None:
     """Her title in typed form (`` / `` between lines), or ``None`` without look rows."""
     look_rows = [row for row in rows if is_title_look_row(row)]
@@ -150,6 +150,133 @@ def title_look_text(rows: Sequence[Mapping[str, Any]]) -> str | None:
         return None
     look_rows.sort(key=lambda row: int(_look_params(row).get("line") or 0))  # type: ignore[union-attr]
     return " / ".join(str(row.get("text") or "") for row in look_rows)
+
+
+def intro_plain_text(rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """Her title as she wrote it (words joined by spaces) when every look row is an intro-scene
+    line (KRI-1611: the scene sets her slashless words as several rows), else ``None``."""
+    look_rows = [row for row in rows if is_title_look_row(row)]
+    if not look_rows or not all(
+        str((_look_params(row) or {}).get("style") or "").startswith("intro_") for row in look_rows
+    ):
+        return None
+    look_rows.sort(key=lambda row: int(_look_params(row).get("line") or 0))  # type: ignore[union-attr]
+    return " ".join(str(row.get("text") or "") for row in look_rows)
+
+
+assert TITLE_FAMILY_IDS[0] == title_mod.TALKING_TITLE_ELEMENT_ID
+
+
+def intro_stack_as_one_row(rows: Sequence[Any]) -> list[Any]:
+    """KRI-1633: ``rows`` with an intro scene's lines (2-5 look rows of one title family, every
+    style ``intro_*``) folded into ONE row carrying her whole title (`intro_plain_text`), so the
+    render contract treats a picked look as one text, not as line 1's words. Anything that is not
+    such a stack (a typed " / " stack, a plain title, any other row) is returned as it was."""
+    live = [row for row in rows if isinstance(row, Mapping) and not row.get("removed")]
+    stack = [row for row in live if is_title_look_row(row) and title_family_of(row.get("id"))]
+    plain = intro_plain_text(stack) if len(stack) >= 2 else None
+    if plain is None or len({title_family_of(row.get("id")) for row in stack}) != 1:
+        return list(rows)
+    ordered = sorted(stack, key=lambda row: int((_look_params(row) or {}).get("line") or 0))
+    first = ordered[0]
+    gone = {id(row) for row in ordered[1:]}
+    start, end = title_window(ordered)  # KRI-1618: line 1 may be a late accent
+    one = {**first, "text": plain, "start_s": start, "end_s": end}
+    return [one if row is first else row for row in rows if id(row) not in gone]
+
+
+def collapse_title_look(
+    live: Sequence[dict[str, Any]], targeted: Sequence[dict[str, Any]]
+) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+    """A whole-title text rewrite of a stacked title (KRI-1611 review: an intro scene's lines or
+    her typed " / " stack). ``live`` are every live row; ``targeted`` the rows the edit hit.
+
+    Only when the edit hits EVERY line of one stack does it mean "this is the title now": the
+    first line becomes her one plain row (she typed those words, so no generated capitals or
+    scene styling decide how they read) and the other lines are returned to be removed. Hitting
+    some lines is a line edit and returns ``None``, as does any title that is not a stack."""
+    look = [row for row in live if is_title_look_row(row)]
+    hit = {id(row) for row in targeted}
+    if len(look) < 2 or any(id(row) not in hit for row in look):
+        return None
+    look.sort(key=lambda row: int(_look_params(row).get("line") or 0))  # type: ignore[union-attr]
+    first, rest = look[0], look[1:]
+    if all("start_s" in row and "end_s" in row for row in look):
+        # KRI-1618: the title keeps its own window, not that of a late accent on line 1.
+        first["start_s"], first["end_s"] = title_window(look)
+    params = dict(first.get("source_params") or {})
+    params[TITLE_LOOK_PARAM] = {"line": 1, "lines": 1, "style": "plain"}
+    first["source_params"] = params
+    first.pop("text_case", None)
+    return first, rest
+
+
+def _case_blind(value: object) -> str:
+    """``normalize_text`` without letter case, Turkish-safe: a caps face draws "bu yılın" as
+    "BU YILIN" and "trendi" as "TRENDİ", and no stock casefold maps those back ("İ" lowers to
+    "i" plus a combining dot). The dotted and dotless i all read as "i" here."""
+    return fold_text(normalize_text(value))
+
+
+def _shown_together(
+    starts: Sequence[float], ends: Sequence[float], *, tolerance_s: float
+) -> tuple[float, float] | None:
+    """``(start, end)`` of lines shown as one title, or ``None``. They leave together; each enters
+    with the first or one issued stagger after it (KRI-1618), never at any other time. The title
+    starts at its first entrance (the stagger is part of its entrance), ends at the shared exit."""
+    from app.pipeline.title_family import issued_delay  # noqa: PLC0415
+
+    first = min(starts)
+    if max(ends) - min(ends) > tolerance_s:
+        return None
+    if not all(issued_delay(start - first, tolerance_s=tolerance_s) for start in starts):
+        return None
+    return first, min(ends)
+
+
+def _intro_stack_matches(
+    pool: Sequence[Mapping[str, Any]], wanted: str, *, tolerance_s: float
+) -> list[dict]:
+    """KRI-1611: ``wanted`` (her slashless title) drawn as an intro scene's stacked lines: 2-5
+    rows shown together (their start and end within ``tolerance_s``), strictly top to bottom,
+    that read as exactly her words in order. A recipe layer carries no element id, so this reads
+    text, time and ``anchor_y`` only, like the typed-stack check. Case is style: the scene's
+    caps faces draw her lowercase words in capitals (`text_case`), so the words are compared
+    without it; spelling, order and spacing still must match."""
+    target = _case_blind(re.sub(r"\s+/\s+", " ", wanted))
+    timed: list[tuple[float, float, float, Mapping[str, Any]]] = []
+    for row in pool:
+        text = _case_blind(row.get("text", ""))
+        if not text or text not in target:
+            continue
+        try:
+            timed.append((float(row["anchor_y"]), float(row["start_s"]), float(row["end_s"]), row))
+        except (KeyError, TypeError, ValueError):
+            continue
+    timed.sort(key=lambda item: item[0])
+    for first in range(len(timed)):
+        for last in range(first + _MIN_LINES, min(len(timed), first + _MAX_LINES) + 1):
+            window = timed[first:last]
+            ys = [item[0] for item in window]
+            starts = [item[1] for item in window]
+            ends = [item[2] for item in window]
+            if any(lower <= upper for upper, lower in zip(ys, ys[1:], strict=False)):
+                continue
+            shown = _shown_together(starts, ends, tolerance_s=tolerance_s)
+            if shown is None:
+                continue
+            if _case_blind(" ".join(str(item[3].get("text", "")) for item in window)) != target:
+                continue
+            return [
+                {
+                    "text": wanted,
+                    "start_s": shown[0],
+                    "end_s": shown[1],
+                    "role": None,
+                    "stacked_lines": [str(item[3].get("element_id")) for item in window],
+                }
+            ]
+    return []
 
 
 # --- her ask -----------------------------------------------------------------------------
@@ -416,11 +543,70 @@ def title_block_box(rows: Sequence[Mapping[str, Any]], *, canvas: _Canvas) -> No
     )
 
 
-def _stack(boxes: Sequence[NormalizedBox], top: float) -> list[NormalizedBox]:
+def _row_metrics(row: Mapping[str, Any], canvas: _Canvas) -> tuple[float, float, float]:
+    """(ascent, descent, cap height) in canvas px, at the size the renderer fits ``row`` to."""
+    import skia  # noqa: PLC0415
+
+    from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
+    from app.pipeline import text_overlay_skia as cloud  # noqa: PLC0415
+    from app.pipeline.generative_overlays import build_overlays_from_text_elements  # noqa: PLC0415
+
+    [overlay] = build_overlays_from_text_elements(
+        [TextElement.model_validate(dict(row))],
+        video_duration_s=max(float(row["end_s"]), 0.1),
+        independent_box_alignment=True,
+    )
+    size = cloud.measure_text_overlay_box(overlay, render_canvas=canvas, resolved_size=True)
+    metrics = skia.Font(cloud._typeface_for_overlay(overlay), float(size["size_px"])).getMetrics()
+    return -metrics.fAscent, metrics.fDescent, metrics.fCapHeight
+
+
+def _tuck_gaps(rows: Sequence[Mapping[str, Any]], canvas: _Canvas) -> list[float | None]:
+    """KRI-1618: per pair of adjacent lines, the gap between their line boxes (fraction of the
+    canvas height, negative when they overlap) that a declared tuck sets, or ``None`` (the
+    caller's own gap). A tuck is a script (accent) line directly above a serif (solid) line, both
+    declaring the same ``stack``: the script baseline sits ``tuck_caps`` serif cap heights above
+    the serif baseline. A line box spans first baseline - ascent to last baseline + descent
+    (`text_overlay_skia._measure_block`), so this holds for a wrapped line too."""
+    gaps: list[float | None] = []
+    for upper, lower in zip(rows, rows[1:], strict=False):
+        caps = tuck_of(upper, lower)
+        if caps is None:
+            gaps.append(None)
+            continue
+        _ascent, descent_above, _cap = _row_metrics(upper, canvas)
+        ascent_below, _descent, cap_below = _row_metrics(lower, canvas)
+        gaps.append((caps * cap_below - ascent_below - descent_above) / canvas.height)
+    return gaps
+
+
+def tuck_of(upper: Mapping[str, Any], lower: Mapping[str, Any]) -> float | None:
+    """The ``tuck_caps`` of the tuck two adjacent lines declare (a script accent line directly
+    above a serif solid line, the same ``stack`` on both), else ``None``."""
+    from app.pipeline.intro_scene import STACKS  # noqa: PLC0415
+
+    above, below = _look_params(upper) or {}, _look_params(lower) or {}
+    stack = STACKS.get(str(above.get("stack")))
+    if (
+        stack is None
+        or below.get("stack") != above.get("stack")
+        or (above.get("style"), below.get("style")) != ("intro_accent", "intro_solid")
+    ):
+        return None
+    return stack.tuck_caps
+
+
+def _line_gaps(rows: Sequence[Mapping[str, Any]], canvas: _Canvas) -> list[float]:
+    return [_GAP_FRAC if gap is None else gap for gap in _tuck_gaps(rows, canvas)]
+
+
+def _stack(
+    boxes: Sequence[NormalizedBox], top: float, gaps: Sequence[float]
+) -> list[NormalizedBox]:
     stacked = []
-    for box in boxes:
+    for box, gap in zip(boxes, [*gaps, 0.0], strict=True):
         stacked.append(NormalizedBox(box.left, top, box.right, top + box.height))
-        top += box.height + _GAP_FRAC
+        top += box.height + gap
     return stacked
 
 
@@ -548,7 +734,12 @@ def _squeeze(
         heights = [
             box.height - top - bottom for box, (top, bottom) in zip(layout, insets, strict=True)
         ]
-        height = sum(heights) + gap * (len(heights) - 1)
+        # A tuck is a gap between line boxes; ink to ink it also spans both insets between.
+        ink_gaps = [
+            gap if tuck is None else tuck + insets[index][1] + insets[index + 1][0]
+            for index, tuck in enumerate(_tuck_gaps(sized, canvas))
+        ]
+        height = sum(heights) + sum(ink_gaps)
         for kind, top in _candidates(
             height, faces, position, logo=reserve_logo, avoid=avoid, top_band=top_band
         ):
@@ -556,9 +747,9 @@ def _squeeze(
                 continue
             inks: list[NormalizedBox] = []
             cursor = top
-            for box, ink_h in zip(layout, heights, strict=True):
+            for box, ink_h, ink_gap in zip(layout, heights, [*ink_gaps, 0.0], strict=True):
                 inks.append(NormalizedBox(box.left, cursor, box.right, cursor + ink_h))
-                cursor += ink_h + gap
+                cursor += ink_h + ink_gap
             padded = [
                 NormalizedBox(b.left - pad, b.top - pad, b.right + pad, b.bottom + pad)
                 for b in inks
@@ -671,10 +862,11 @@ def place_title_look(
         for size_rank, factor in enumerate(_SHRINK):
             sized = _sized(base, factor)
             measured = [_measure(r, canvas) for r in sized]
-            height = sum(b.height for b in measured) + _GAP_FRAC * (len(measured) - 1)
+            gaps = _line_gaps(sized, canvas)
+            height = sum(b.height for b in measured) + sum(gaps)
             spots = _candidates(height, faces, position, logo=reserve_logo, avoid=avoid)
             for spot_rank, (kind, top) in enumerate(spots):
-                boxes = _stack(measured, top)
+                boxes = _stack(measured, top, gaps)
                 if not _inside(boxes):
                     continue
                 coverage = _worst(boxes, hard)
@@ -771,7 +963,7 @@ def place_title_look(
             if best is None:
                 sized = _sized(base, _SHRINK[-1])
                 measured = [_measure(r, canvas) for r in sized]
-                boxes = _stack(measured, _BLOCK_TOP)
+                boxes = _stack(measured, _BLOCK_TOP, _line_gaps(sized, canvas))
                 factor, coverage = _SHRINK[-1], _worst(boxes, hard)
             else:
                 _, _, factor, sized, boxes = best
@@ -958,12 +1150,12 @@ def stacked_title_matches(
 ) -> list[dict]:
     """The rendered stack that shows ``wanted`` line by line, or ``[]``.
 
-    Needs a distinct non-caption row per line with her exact words, all starting (and all
-    ending) together, stacked top to bottom in line order."""
+    Needs a distinct non-caption row per line with her exact words, shown together
+    (`_shown_together`), stacked top to bottom in line order."""
     lines = split_title_lines(wanted)
-    if lines is None:
-        return []
     pool = [row for row in rows if not str(row.get("element_id") or "").startswith("caption-")]
+    if lines is None:
+        return _intro_stack_matches(pool, wanted, tolerance_s=tolerance_s)
     options = [
         [r for r in pool if normalize_text(r.get("text", "")) == normalize_text(line)]
         for line in lines
@@ -979,15 +1171,16 @@ def stacked_title_matches(
             ys = [float(r["anchor_y"]) for r in combo]
         except (KeyError, TypeError, ValueError):
             continue
-        if max(starts) - min(starts) > tolerance_s or max(ends) - min(ends) > tolerance_s:
+        shown = _shown_together(starts, ends, tolerance_s=tolerance_s)
+        if shown is None:
             continue
         if any(lower <= upper for upper, lower in zip(ys, ys[1:], strict=False)):
             continue
         return [
             {
                 "text": wanted,
-                "start_s": starts[0],
-                "end_s": min(ends),
+                "start_s": shown[0],
+                "end_s": shown[1],
                 "role": None,
                 "stacked_lines": [str(r.get("element_id")) for r in combo],
             }

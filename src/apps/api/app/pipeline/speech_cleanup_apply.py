@@ -32,12 +32,14 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
 from app.pipeline.silence_cut import CutPlan, is_filler_token, plan_summary, remap_words
 from app.pipeline.speech_cleanup_analysis import (
     SpeechCleanupAnalysisResult,
     SpeechCleanupMultiTakeResult,
 )
 from app.pipeline.transcribe import Transcript, Word
+from app.services.source_length_policy import speech_analysis_window_s
 
 SpeechCleanupSourceKind = Literal["voiceover", "embedded_spine"]
 SpeechCleanupAnalysisView = Literal["full_clip", "talking_head_spine_capped"]
@@ -48,7 +50,6 @@ MULTI_TAKE_SNAPSHOT_SCHEMA_VERSION = 2
 PREFLIGHT_JOB_CONTRACT_FIELD = "speech_cleanup_preflight_contract"
 PREFLIGHT_JOB_CONTRACT_VALUE = "snapshot_v1"
 SUPPORTED_SNAPSHOT_ENGINE_VERSIONS = frozenset({"preflight-v1-2026-09-05"})
-MAX_SNAPSHOT_WINDOW_S = 300.0
 AUDIO_APPLY_TIMEOUT_S = 300
 _FLOAT_TOLERANCE_S = 1e-3
 _FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -317,7 +318,8 @@ def hydrate_speech_cleanup_snapshot(value: object) -> HydratedSpeechCleanupSnaps
     )
 
     source = _required_mapping(outer.get("source"), detail="source")
-    if set(source) != _SOURCE_KEYS:
+    talking = source.get("kind") == "embedded_spine" and source.get("renderer") == "subtitled"
+    if set(source) != (_SOURCE_KEYS | {"renderer"} if talking else _SOURCE_KEYS):
         raise SpeechCleanupSnapshotError("source_schema")
     kind = source.get("kind")
     if kind not in {"voiceover", "embedded_spine"}:
@@ -327,10 +329,13 @@ def hydrate_speech_cleanup_snapshot(value: object) -> HydratedSpeechCleanupSnaps
     generation = _required_token(source.get("generation"), detail="generation", maximum=256)
     window_start = _required_float(source.get("window_start_s"), detail="window_start")
     window_end = _required_float(source.get("window_end_s"), detail="window_end")
+    limit = speech_analysis_window_s(talking=talking)
+    if talking:
+        limit += PROXY_ORIGINAL_DURATION_TOLERANCE_S
     if (
         window_start < 0
         or window_end <= window_start
-        or window_end - window_start > MAX_SNAPSHOT_WINDOW_S + _FLOAT_TOLERANCE_S
+        or window_end - window_start > limit + _FLOAT_TOLERANCE_S
     ):
         raise SpeechCleanupSnapshotError("source_window")
     fingerprint = _required_token(
@@ -442,7 +447,12 @@ def _hydrate_multi_take_snapshot(outer: Mapping[str, Any]) -> HydratedSpeechClea
 
     takes: list[HydratedSpeechCleanupTake] = []
     for take in result.takes:
-        if take.window_end_s - take.window_start_s > MAX_SNAPSHOT_WINDOW_S + _FLOAT_TOLERANCE_S:
+        if (
+            take.window_end_s - take.window_start_s
+            > speech_analysis_window_s(talking=True)
+            + PROXY_ORIGINAL_DURATION_TOLERANCE_S
+            + _FLOAT_TOLERANCE_S
+        ):
             raise SpeechCleanupSnapshotError("source_window")
         take_snapshot = None
         if take.analysis is not None:

@@ -117,6 +117,9 @@ enum NativeEditorRenderError: Error, Equatable {
         // audio up (Sounds > Original audio): then the camera plays WITH the song at that level
         // (the song keeps its own level). An unset level, or an explicit 0, keeps the camera silent.
         let creatorHearsCameraWithSong = hasExplicitOriginalGain && originalGain > 0
+        // A Talking edit's voice IS the camera audio, so a creator song never mutes it: the song is a music-role
+        // bed that ducks under the spoken windows, like the library bed below (KRI-1578).
+        let songUnderVoice = document.editFormat == "subtitled"
         func slot(for clip: EditorClip, index: Int) -> EditorTimelineSlot? {
             if let id = clip.slotID, let value = activeSlots.first(where: { $0.id == id }) { return value }
             return activeSlots.indices.contains(index) ? activeSlots[index] : nil
@@ -298,7 +301,7 @@ enum NativeEditorRenderError: Error, Equatable {
             video.append(TimelineClip(id: clip.slotID ?? clip.id.uuidString, sourceAssetID: id,
                 sourceStart: sourceStart, sourceDuration: consumedSourceDuration, timelineStart: clip.start,
                 rate: requestedRate, transition: transition,
-                volume: audioSources[Self.songSourceKey] != nil && !creatorHearsCameraWithSong ? 0 : cameraLevel, look: authoredSlot?.lookPreset == "golden_hour" ? .goldenHour : nil,
+                volume: audioSources[Self.songSourceKey] != nil && !creatorHearsCameraWithSong && !songUnderVoice ? 0 : cameraLevel, look: authoredSlot?.lookPreset == "golden_hour" ? .goldenHour : nil,
                 holdDuration: holdDuration > 0 ? holdDuration : nil,
                 sourceCrop: try Self.sourceCrop(authoredSlot?.raw["source_crop"])))
             if let raw = authoredSlot?.raw["speaker_frame_override"], raw != .null {
@@ -349,6 +352,7 @@ enum NativeEditorRenderError: Error, Equatable {
                 let framing = video[video.count - 1].transform.scale
                 video[video.count - 1].transform.scale = tilt.recipeScale(framing: framing)
             }
+            video[video.count - 1].dim = try Self.clipDim(authoredSlot?.raw["dim"])?.strength
         }
         // The video track is the composition's clock. Without it text and
         // captions clip to nothing, yet an unclamped media overlay still makes
@@ -360,7 +364,8 @@ enum NativeEditorRenderError: Error, Equatable {
         let splitProjection = NativeEditorInteraction.timelineProjection(slots: document.clips, carousel: document.carouselMoment, splitSections: document.splitScreenSections)
         let videoEnd = video.map { $0.timelineStart + $0.duration }.max() ?? 0
         let total = document.splitScreenSections.isEmpty ? videoEnd : max(videoEnd, splitProjection.totalDuration)
-        func addAudio(id: String, lane: String, start: Double, length: Double, gain: Double, timelineStart: Double = 0, catalog: RenderAssetCatalog = .music) throws {
+        func addAudio(id: String, lane: String, start: Double, length: Double, gain: Double, timelineStart: Double = 0, catalog: RenderAssetCatalog = .music,
+                      role: TimelineTrackRole? = nil, repeatingUntil end: Double? = nil) throws {
             guard length > 0, let source = audioSources[id], let fingerprint = source.asset.fingerprint,
                   let available = source.asset.duration, start >= 0, start + length <= available + 0.01 else {
                 #if DEBUG
@@ -373,10 +378,18 @@ enum NativeEditorRenderError: Error, Equatable {
             references[alias] = RenderAssetReference(id: alias, fingerprint: try RenderFingerprint(fingerprint),
                 source: .library(catalog: catalog, catalogID: id, generation: fingerprint.hex))
             urls[alias] = source.url
-            audioTracks.append(TimelineTrack(id: lane, kind: .audio, clips: [
-                TimelineClip(id: lane, sourceAssetID: alias, sourceStart: start, sourceDuration: length, timelineStart: timelineStart, volume: gain)
-            ]))
+            var clips = [TimelineClip(id: lane, sourceAssetID: alias, sourceStart: start, sourceDuration: length, timelineStart: timelineStart, volume: gain)]
+            if let end {
+                var cursor = timelineStart + length
+                while end - cursor > 0.05 {
+                    let piece = min(length, end - cursor)
+                    clips.append(TimelineClip(id: "\(lane)-\(clips.count + 1)", sourceAssetID: alias, sourceStart: start, sourceDuration: piece, timelineStart: cursor, volume: gain))
+                    cursor += piece
+                }
+            }
+            audioTracks.append(TimelineTrack(id: lane, kind: .audio, clips: clips, role: role))
         }
+        var speechWindows: [SpeechWindow] = []
         if let narration = audioSources["narration"] {
             guard let fingerprint = narration.asset.fingerprint, let available = narration.asset.duration,
                   available.isFinite, available > 0 else { throw MediaEngineError.missingAsset("narration") }
@@ -406,7 +419,10 @@ enum NativeEditorRenderError: Error, Equatable {
             // KRI-561: the creator may have stopped the music earlier (absolute song second `endS`).
             let natural = min(total, available - start)
             let creatorEndApplies = bed.endS.map { $0 - start < natural - 0.05 } ?? false
-            let length = creatorEndApplies ? max(0, (bed.endS ?? 0) - start) : natural
+            // A song under a Talking edit loops its window under the whole video, like a library bed (the server's
+            // `music_bed_from_user_song`): the window is start..creator end (or the song's end), repeated.
+            let loopSection = songUnderVoice ? max(0, min(bed.endS ?? available, available) - start) : 0
+            let length = songUnderVoice ? min(loopSection, total) : creatorEndApplies ? max(0, (bed.endS ?? 0) - start) : natural
             if length > 0 {
                 let id = Self.songTrackID
                 assets[id] = MediaAsset(id: id, relativePath: id, fingerprint: fingerprint, duration: available)
@@ -417,10 +433,28 @@ enum NativeEditorRenderError: Error, Equatable {
                 clip.audioFadeIn = bed.fadeIn.map { min($0, length / 2) }
                 // The server fades a creator-stopped song out over 1.5 s; a song that merely runs out keeps the
                 // recipe's own fade.
-                clip.audioFadeOut = creatorEndApplies
+                clip.audioFadeOut = creatorEndApplies && !songUnderVoice
                     ? min(NativeEditorSongBed.creatorEndFadeOut, length / 2)
                     : bed.fadeOut.map { min($0, length / 2) }
-                audioTracks.append(TimelineTrack(id: id, kind: .audio, clips: [clip]))
+                var songClips = [clip]
+                if songUnderVoice, loopSection > 0.05 {
+                    // Consecutive pieces of the window, one per repeat; only the last may be cut short by the video's end.
+                    var cursor = length
+                    while total - cursor > 0.05 {
+                        let piece = min(loopSection, total - cursor)
+                        var repeated = TimelineClip(id: "\(id)-\(songClips.count)", sourceAssetID: id, sourceStart: start, sourceDuration: piece,
+                                                    timelineStart: cursor, volume: bed.volume)
+                        repeated.audioFadeIn = nil
+                        songClips.append(repeated)
+                        cursor += piece
+                    }
+                    songClips[0].audioFadeOut = nil
+                    songClips[songClips.count - 1].audioFadeOut = bed.fadeOut.map { min($0, songClips[songClips.count - 1].sourceDuration / 2) }
+                }
+                // The windows come from the cues the creator sees, as for the library bed below.
+                let windows = songUnderVoice ? Self.speechWindows(cues: document.captionCues, items: items, total: total) : []
+                speechWindows = windows
+                audioTracks.append(TimelineTrack(id: id, kind: .audio, clips: songClips, role: windows.isEmpty ? nil : .music))
             } else {
                 // No song plays (its window is past the end of the file): the camera is not muted for nothing.
                 for index in video.indices { video[index].volume = cameraLevelWithoutSong[index] }
@@ -437,7 +471,13 @@ enum NativeEditorRenderError: Error, Equatable {
         if !referenceOnlyMusic, let bed = document.backgroundMusic, bed.enabled, !bed.muted, let id = bed.trackID {
             let start = bed.startS ?? 0
             let length = min(total, max(0, (bed.endS ?? (start + total)) - start))
-            try addAudio(id: id, lane: "background-music", start: start, length: length, gain: pow(10, (bed.gainDB ?? -18) / 20))
+            // The preview's windows come from the cues the creator sees, so after a caption line is deleted they can
+            // differ from the server's transcript windows. The exported file always follows the server recipe.
+            let windows = document.editFormat == "subtitled"
+                ? Self.speechWindows(cues: document.captionCues, items: items, total: total) : []
+            try addAudio(id: id, lane: "background-music", start: start, length: length, gain: pow(10, (bed.gainDB ?? -18) / 20),
+                         role: windows.isEmpty ? nil : .music, repeatingUntil: windows.isEmpty ? nil : total)
+            speechWindows = windows
         }
         // KRI-1350: the stored colour moments on the current Range edit (the server moves them the same way at Save),
         // and each moment's own sound re-pinned to its edge, dropped when its moment is gone.
@@ -522,13 +562,13 @@ enum NativeEditorRenderError: Error, Equatable {
         let orderedCards: [EditorTimedEffect]
         if cardsFollowDeviceRecipe {
             func z(_ card: EditorTimedEffect) -> Double { card.raw["z"]?.numberValue ?? 0 }
-            let fullscreenCards = document.mediaOverlays.filter(isFullscreenCard)
+            let fullscreenCards = document.previewMediaOverlays.filter(isFullscreenCard)
                 .sorted { ($0.startS, $0.endS, $0.id) < ($1.startS, $1.endS, $1.id) }
-            let pipCards = document.mediaOverlays.filter { !isFullscreenCard($0) }
+            let pipCards = document.previewMediaOverlays.filter { !isFullscreenCard($0) }
                 .sorted { (z($0), $0.startS, $0.id) < (z($1), $1.startS, $1.id) }
             orderedCards = fullscreenCards + pipCards
         } else {
-            orderedCards = document.mediaOverlays.sorted(by: { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) })
+            orderedCards = document.previewMediaOverlays.sorted(by: { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) })
         }
         for overlay in orderedCards {
             let id = "overlay:" + overlay.id
@@ -555,8 +595,9 @@ enum NativeEditorRenderError: Error, Equatable {
             references[id] = RenderAssetReference(id: id, fingerprint: try RenderFingerprint(fingerprint), source: .original(mediaID: source.mediaID))
             urls[id] = source.url
             let editorStyle = try Self.visualEditorStyle(overlay.raw["editor_style"])
-            let fadeIn = overlay.raw["entrance_token"] == .string("fade")
-            let fadeOut = overlay.raw["exit_token"] == .string("fade")
+            let timedFade = document.phoneTimedCards.contains { $0.id == overlay.id } && overlay.raw["fade"]?.boolValue == true
+            let fadeIn = timedFade || overlay.raw["entrance_token"] == .string("fade")
+            let fadeOut = timedFade || overlay.raw["exit_token"] == .string("fade")
             let fullscreen = overlay.raw["display_mode"]?.stringValue == "fullscreen"
             let width = Double(canvas.width), height = Double(canvas.height)
             let coverWidth = size.width * max(width / size.width, height / size.height)
@@ -596,7 +637,7 @@ enum NativeEditorRenderError: Error, Equatable {
                 visualPlacement: editorStyle.map { VisualMediaPlacement(order: 0, contain: $0.fitMode == "contain", zoom: $0.zoom,
                     widthFraction: fullscreen ? nil : overlay.raw["scale"]?.numberValue ?? 0.35, xFraction: x, yFraction: y,
                     windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: $0) },
-                overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.mediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,
+                overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.previewMediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,
                 sourceCrop: try Self.sourceCrop(overlay.raw["source_crop"]),
                 overlayFadeIn: editorStyle == nil && fadeIn ? true : nil,
                 overlayFadeOut: editorStyle == nil && fadeOut ? true : nil))
@@ -737,6 +778,10 @@ enum NativeEditorRenderError: Error, Equatable {
                 legacyEffect: [.typewriter, .streamIn, .smoothType, .inkReveal].contains(PortableTextLayer.Effect(rawValue: legacy) ?? .none) ? PortableTextLayer.Effect(rawValue: legacy)! : .none,
                 motion: explicitPhases ? nil : try Self.normalizedMotion(effect: legacy, raw: raw["motion"]))
             layout.behindSubject = behindSubject
+            let scrim = try textScrim(raw["scrim"], canvas: canvas)
+            let srgbBlend: Bool? = scrim != nil || raw["shadow_blur"]?.numberValue != nil ? true : nil
+            layout.scrim = PortableTextLayer.scrimSupported(effect: layout.effect) ? scrim : nil
+            layout.srgbBlend = srgbBlend
             if explicitPhases || ["typewriter", "stream-in", "smooth-type", "ink-reveal"].contains(legacy) {
                 text.append(layout)
             } else {
@@ -749,7 +794,9 @@ enum NativeEditorRenderError: Error, Equatable {
                     background: layout.background,
                     // `layout` was compiled as a plain effect; the real effect decides whether the arc survives.
                     bend: PortableTextLayer.bendSupported(effect: legacyEffect) ? layout.bend : nil,
-                    behindSubject: behindSubject))
+                    behindSubject: behindSubject,
+                    scrim: PortableTextLayer.scrimSupported(effect: legacyEffect) ? scrim : nil,
+                    srgbBlend: srgbBlend))
             }
         }
         if !document.captionCues.isEmpty && document.captionMeta["enabled"] != .bool(false) {
@@ -1128,7 +1175,8 @@ enum NativeEditorRenderError: Error, Equatable {
         }
         var recipe = KriaMediaEngine.EditRecipe(schemaVersion: 2, rendererVersion: "kria-ios-2", canvas: canvas,
             assets: assets.values.sorted { $0.id < $1.id }, tracks: videoTracks + (overlays.isEmpty ? [] : [TimelineTrack(id: "overlays", kind: .overlay, clips: overlays)]) + audioTracks,
-            audio: AudioMixRecipe(originalVolume: originalGain, muteWindows: muteWindows),
+            audio: AudioMixRecipe(originalVolume: originalGain, muteWindows: muteWindows, speechWindows: speechWindows,
+                                  speechDuckGain: speechWindows.isEmpty ? nil : Self.speechDuckGain),
             assetManifest: RenderAssetManifest(assets: references.values.sorted { $0.id < $1.id }), textLayers: text, cameraPulses: cameraPulses, motionScenes: motionProgram, visualFills: visualFills, speakerBackground: speakerBackground)
         recipe.splitScreenSections = document.splitScreenSections.compactMap { section in
             guard let index = document.clips.firstIndex(where: { $0.splitSectionID == section.id }),
@@ -1141,7 +1189,9 @@ enum NativeEditorRenderError: Error, Equatable {
             }
             return SplitScreenSection(id: section.id, start: start, end: start + section.durationS,
                                       panelWeights: section.panelWeights, gutter: section.gutter, backgroundColor: section.backgroundColor,
-                                      collapseEmptyPanels: section.collapseEmptyPanels, blanks: blanks)
+                                      collapseEmptyPanels: section.collapseEmptyPanels, blanks: blanks,
+                                      presentation: section.presentation, revealPanel: section.revealPanel,
+                                      panelOffsets: section.panelOffsets)
         }
         // KRI-589: drawings follow the timeline the cuts left them (the projected window), then take the
         // same clamp the server's `compile_drawing_layers` applies; both are pinned by compile_v1.json.
@@ -1153,6 +1203,43 @@ enum NativeEditorRenderError: Error, Equatable {
         (recipe.colorMoments, recipe.endFade) = Self.colorMoments(colorMomentLane, duration: TimelineMath.totalDuration(of: recipe))
         try recipe.validate()
         return NativeEditorRenderProgram(recipe: recipe, assetURLs: urls)
+    }
+
+    /// Mirrors `_SPEECH_WORD_BRIDGE_S` (app/pipeline/phone_subtitled_plan.py): word gaps shorter than this read as one window.
+    static let speechWordBridge = 0.25
+    /// Gain a Talking bed falls to under speech: -12 dB, the server's `speech_duck_db`.
+    static let speechDuckGain = 0.25
+
+    /// KRI-1562: where the speaker talks, from the caption cues (per-word timings in `raw["words"]`, else the cue span),
+    /// on the timeline the cue's item sits at. Mirrors `speech_windows_from_cues`: malformed or empty spans are skipped.
+    static func speechWindows(cues: [EditorCaptionCue], items: [NativeEditorTimelineItem], total: Double) -> [SpeechWindow] {
+        var itemByCue: [String: NativeEditorTimelineItem] = [:]
+        for item in items where item.kind == .captionCue { itemByCue[item.id] = item }
+        var spans: [(Double, Double)] = []
+        for cue in cues {
+            var place: (Double) -> Double = { $0 }
+            if let item = itemByCue[cue.id], cue.endS > cue.startS {
+                let scale = (item.end - item.start) / (cue.endS - cue.startS)
+                place = { item.start + ($0 - cue.startS) * scale }
+            }
+            var sources: [(Double?, Double?)] = [(cue.startS, cue.endS)]
+            if case .array(let words)? = cue.raw["words"], !words.isEmpty {
+                sources = words.map { ($0.objectValue?["start_s"]?.numberValue, $0.objectValue?["end_s"]?.numberValue) }
+            }
+            for case (let begin?, let finish?) in sources where begin.isFinite && finish.isFinite && finish > begin && begin >= 0 {
+                let start = max(0, place(begin)), end = min(total, place(finish))
+                if end > start { spans.append((start, end)) }
+            }
+        }
+        var merged: [SpeechWindow] = []
+        for (start, end) in spans.sorted(by: { $0.0 < $1.0 }) {
+            if let last = merged.last, start - last.end < speechWordBridge {
+                merged[merged.count - 1].end = max(last.end, end)
+            } else {
+                merged.append(SpeechWindow(start: start, end: end))
+            }
+        }
+        return merged
     }
 
     /// KRI-1350: the stored colour-moments lane for the PREVIEW, clamped to this edit's length exactly as the server's
@@ -1213,6 +1300,10 @@ enum NativeEditorRenderError: Error, Equatable {
         do { return try ClipTilt(row: raw) } catch { throw RecipeError.invalidTimeline }
     }
 
+    static func clipDim(_ raw: JSONValue?) throws -> ClipDim? {
+        do { return try ClipDim(row: raw) } catch { throw RecipeError.invalidTimeline }
+    }
+
     static func sourceCrop(_ raw: JSONValue?) throws -> NormalizedSourceRect? {
         guard let raw, raw != .null else { return nil }
         guard let object = raw.objectValue,
@@ -1256,7 +1347,7 @@ enum NativeEditorRenderError: Error, Equatable {
     }
 
     private static func displayText(_ element: EditorTextElement) -> String {
-        KriaTextCase.apply(element.text, element.raw["text_case"]?.stringValue)
+        KriaTextCase.apply(element.text, element.raw["text_case"]?.stringValue, language: element.raw["text_language"]?.stringValue)
     }
 
     static func projectSentenceCaptions(
@@ -1502,12 +1593,14 @@ enum NativeEditorRenderError: Error, Equatable {
         let raw = element.raw
         var shadows: [TextBlurLayer] = []
         if raw["shadow_enabled"] != .bool(false) {
-            if raw["shadow_style"]?.stringValue == "high_visibility" && ["stroke_color", "shadow_color", "shadow_opacity"].allSatisfy({ raw[$0] == nil || raw[$0] == .null }) {
+            if raw["shadow_style"]?.stringValue == "high_visibility" && ["stroke_color", "shadow_color", "shadow_opacity", "shadow_blur", "shadow_offset_y"].allSatisfy({ raw[$0] == nil || raw[$0] == .null }) {
                 shadows = [TextBlurLayer(color: try ink(nil, fallback: "#000000", alpha: 115.0 / 255), sigma: 14, dx: 0, dy: 8),
                            TextBlurLayer(color: try ink(nil, fallback: "#000000", alpha: 200.0 / 255), sigma: 3, dx: 0, dy: 2)]
             } else {
+                // KRI-1581: `shadow_blur` / `shadow_offset_y` mirror the cloud `_text_shadow_style` (12 / 6 unset).
                 shadows.append(TextBlurLayer(color: try ink(raw["shadow_color"], fallback: "#000000",
-                    alpha: ((raw["shadow_opacity"]?.numberValue ?? (160.0 / 255)) * 255).rounded(.toNearestOrEven) / 255), sigma: 12, dx: 0, dy: 6))
+                    alpha: ((raw["shadow_opacity"]?.numberValue ?? (160.0 / 255)) * 255).rounded(.toNearestOrEven) / 255),
+                    sigma: max(0, raw["shadow_blur"]?.numberValue ?? 12), dx: 0, dy: raw["shadow_offset_y"]?.numberValue ?? 6))
             }
         }
         if let strength = raw["glow_strength"]?.numberValue, strength > 0, let glow = raw["glow_color"]?.stringValue {
@@ -1686,6 +1779,24 @@ enum NativeEditorRenderError: Error, Equatable {
             if let url = fontURLs[name] { return url }
         }
         throw NativeEditorRenderError.missingFont(family)
+    }
+
+    /// KRI-1581: a row's `scrim` (`top_frac`, `opacity`, `color`) as the layer's gradient. Mirrors the cloud
+    /// `portable_text_layout._stamp_design_paint` and `text_overlay.scrim_stops`: transparent at the top, the peak
+    /// opacity at `scrimRampFraction` of the span, flat to the canvas bottom.
+    static let scrimRampFraction = 0.6
+    private func textScrim(_ value: JSONValue?, canvas: KriaMediaEngine.Canvas) throws -> TextScrim? {
+        guard let spec = value?.objectValue, let topFrac = spec["top_frac"]?.numberValue,
+              let opacity = spec["opacity"]?.numberValue, topFrac.isFinite, opacity.isFinite,
+              (0...0.95).contains(topFrac), opacity > 0, opacity <= 1 else { return nil }
+        let top = topFrac * Double(canvas.height)
+        let clear = try ink(spec["color"], fallback: "#000000", alpha: 0)
+        let peak = try ink(spec["color"], fallback: "#000000", alpha: opacity)
+        return TextScrim(top: top, height: Double(canvas.height) - top, stops: [
+            TextGradientStop(position: 0, color: clear),
+            TextGradientStop(position: Self.scrimRampFraction, color: peak),
+            TextGradientStop(position: 1, color: peak),
+        ])
     }
 
     private func ink(_ value: JSONValue?, fallback: String, alpha: Double = 1) throws -> TextInk {

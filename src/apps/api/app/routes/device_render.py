@@ -104,15 +104,20 @@ from app.services.phone_rollout import (
     card_style_client_supported,
     card_tilt_client_supported,
     clip_backdrop_media_client_supported,
+    clip_dim_client_supported,
     clip_tilt_client_supported,
     color_moments_client_supported,
+    edge_bleed_client_supported,
     freehand_drawing_client_supported,
     freeze_frame_client_supported,
     recipe_has_clip_backdrop_media,
+    recipe_has_clip_dim,
     recipe_has_clip_tilt,
     recipe_has_color_moments,
+    recipe_has_edge_bleed,
     recipe_has_freeze_frame,
     recipe_has_single_word_text,
+    recipe_has_speech_duck,
     recipe_has_styled_card,
     recipe_has_tilted_card,
     single_word_text_client_supported,
@@ -120,6 +125,7 @@ from app.services.phone_rollout import (
     speaker_background_color_client_supported,
     speaker_background_windows_client_supported,
     speaker_full_opening_client_supported,
+    speech_duck_client_supported,
     text_behind_subject_phone_client_supported,
     text_bend_client_supported,
 )
@@ -561,8 +567,14 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
     newer than the one that declined is not necessarily new enough for the recipe.
     """
     from app.services.client_protocol import (  # noqa: PLC0415
+        MONTAGE_LAYOUTS_FEATURE,
+        MONTAGE_LAYOUTS_PROTOCOL,
+        SPEAKER_SECTIONS_FEATURE,
+        SPEAKER_SECTIONS_PROTOCOL,
+        SPEECH_DUCK_PROTOCOL,
         SPLIT_BLANK_PANEL_PROTOCOL,
         SPLIT_COLLAPSE_PROTOCOL,
+        current_client_features,
     )
 
     protocol = _caller_protocol()
@@ -584,6 +596,27 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "split_blank_panel",
             "minimum_client_protocol": SPLIT_BLANK_PANEL_PROTOCOL,
+        }
+    if "montageLayouts" in recipe.required_capabilities and (
+        protocol < MONTAGE_LAYOUTS_PROTOCOL
+        or MONTAGE_LAYOUTS_FEATURE not in current_client_features()
+    ):
+        return {
+            "code": "client_update_required",
+            "feature": "montage_layouts",
+            "minimum_client_protocol": MONTAGE_LAYOUTS_PROTOCOL,
+        }
+    # KRI-1558: an older build would click at every layout change and could flash the uncut frame;
+    # a build that does not advertise the feature (another branch's build with the same number)
+    # has no sections renderer at all.
+    if "speakerSections" in recipe.required_capabilities and (
+        protocol < SPEAKER_SECTIONS_PROTOCOL
+        or SPEAKER_SECTIONS_FEATURE not in current_client_features()
+    ):
+        return {
+            "code": "client_update_required",
+            "feature": "speaker_sections",
+            "minimum_client_protocol": SPEAKER_SECTIONS_PROTOCOL,
         }
     from app.agents._schemas.text_animation_phases import DESIGNED_TEXT_EDGES
 
@@ -652,6 +685,13 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "feature": "text_behind_subject",
             "minimum_client_protocol": settings.text_behind_subject_phone_min_client_protocol,
         }
+    from app.services.phone_rollout import text_designs_update_detail  # noqa: PLC0415
+
+    text_designs = text_designs_update_detail(recipe)
+    if text_designs is not None:
+        # KRI-1581: an older build rejects a layer's `scrim` / `srgb_blend` and would fail the
+        # render as `renderer_outdated`, a gap nothing re-pins once the creator updates.
+        return text_designs
     if recipe_has_color_moments(recipe) and not color_moments_client_supported():
         # KRI-1350: an older build rejects `color_moments` / `end_fade` as unknown recipe keys (and
         # the `colorMoments` token) and would FAIL the whole render.
@@ -659,6 +699,14 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "color_moments",
             "minimum_client_protocol": settings.color_moments_min_client_protocol,
+        }
+    if recipe_has_speech_duck(recipe) and not speech_duck_client_supported():
+        # KRI-1562: an older build decodes the recipe but ignores `audio.speech_windows`, so the
+        # music would play at full level over the creator's voice. Tell it to update.
+        return {
+            "code": "client_update_required",
+            "feature": "speech_duck",
+            "minimum_client_protocol": SPEECH_DUCK_PROTOCOL,
         }
     if (
         getattr(recipe, "speaker_background", None) is not None
@@ -740,6 +788,24 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
             "code": "client_update_required",
             "feature": "card_tilt",
             "minimum_client_protocol": settings.media_card_tilt_min_client_protocol,
+        }
+    if not edge_bleed_client_supported() and recipe_has_edge_bleed(recipe):
+        # KRI-1616: a card she dragged past the frame on a newer build. An older build's engine
+        # refuses a placement centred outside [0, 1] and would fail the whole recipe.
+        from app.services.client_protocol import INTRO_EDGE_BLEED_PROTOCOL  # noqa: PLC0415
+
+        return {
+            "code": "client_update_required",
+            "feature": "edge_bleed",
+            "minimum_client_protocol": INTRO_EDGE_BLEED_PROTOCOL,
+        }
+    if not clip_dim_client_supported() and recipe_has_clip_dim(recipe):
+        # An older build cannot decode the `clipDim` token, so the whole recipe would fail
+        # instead of rendering the clip undimmed.
+        return {
+            "code": "client_update_required",
+            "feature": "clip_dim",
+            "minimum_client_protocol": settings.clip_dim_min_client_protocol,
         }
     if not clip_tilt_client_supported() and recipe_has_clip_tilt(recipe):
         # KRI-1134: an older build cannot decode the `clipTilt` capability token, so the whole
@@ -1336,22 +1402,21 @@ async def _song_download_url(
     song is a bare ``PlanItem`` column, so ownership is already established by
     ``_owned_job``'s lock chain and the item is looked up by the JOB's own
     ``content_plan_item_id`` (the asset's ``plan_item_id`` is only cross-checked
-    against it: another item => 404). The item must still be in ``song`` audio mode
-    with the recipe's exact generation attached, so a removed or replaced song fails
-    closed (409) instead of granting different bytes. The device re-hashes the
-    download against the pinned SHA-256.
+    against it: another item => 404). The item's song must still be one that plays there
+    (`talking_music.uploaded_song`: ``song`` audio mode, or a Talking item, KRI-1578) with the
+    recipe's exact generation attached, so a removed or replaced song fails closed (409)
+    instead of granting different bytes. The device re-hashes the download against the
+    pinned SHA-256.
     """
+    from app.services.talking_music import uploaded_song  # noqa: PLC0415
+
     if job.content_plan_item_id is None or str(job.content_plan_item_id) != asset.plan_item_id:
         raise HTTPException(404, "Song unavailable")
     item = await db.get(PlanItem, job.content_plan_item_id, populate_existing=True)
-    if (
-        item is None
-        or getattr(item, "audio_mode", None) != "song"
-        or not getattr(item, "song_gcs_path", None)
-        or str(getattr(item, "song_generation", None) or "") != asset.generation
-    ):
+    song = uploaded_song(item)
+    if song is None or str(song.generation) != asset.generation:
         raise HTTPException(409, "Song changed; refresh the recipe")
-    path = str(item.song_gcs_path)
+    path = song.gcs_path
     await db.rollback()
     try:
         return await asyncio.to_thread(

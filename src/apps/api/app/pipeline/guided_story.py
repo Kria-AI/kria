@@ -237,6 +237,8 @@ class GuidedStoryMoment(BaseModel):
     # KRI-1136: the creator's tilt (`app.kria.clip_tilt.ClipTilt.row()`). Omitted when unset so
     # every stored plan keeps its exact dump. Honoured by the phone compiler only.
     tilt: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: not value)
+    # The creator's dim (`app.kria.clip_dim`). Omitted when unset, like the tilt.
+    dim: float | None = Field(default=None, gt=0, le=1, exclude_if=lambda value: value is None)
     playback_rate: float | None = Field(default=None, ge=PLAYBACK_RATE_MIN, le=PLAYBACK_RATE_MAX)
     # The creator silenced this moment's own (camera) sound in the editor. Omitted when
     # unset so every stored plan keeps its exact dump. Honoured by the phone compiler.
@@ -1634,6 +1636,13 @@ def _text_elements(
     ]
 
 
+# The opening title's size in each projection below: beside the clip labels of a fast montage, in a
+# fast montage without them, and in a story direction. KRI-1660's "Just the title" tile reads them.
+TITLE_PX_LABELLED = 76
+TITLE_PX_FAST = 92
+TITLE_PX_STORY = 104
+
+
 def _base_text_elements(
     snapshot: EditProposalSnapshot,
     beat_windows: list[dict],
@@ -1807,9 +1816,9 @@ def _base_text_elements(
                     role="generative_intro",
                     position="custom",
                     x_frac=0.5,
-                    y_frac=title_y(0.16, snapshot.opening_title, 76, 0.84),
+                    y_frac=title_y(0.16, snapshot.opening_title, TITLE_PX_LABELLED, 0.84),
                     font_family=snapshot.font_family or "Fraunces",
-                    size_px=76,
+                    size_px=TITLE_PX_LABELLED,
                     color=snapshot.text_color or "#FFF8F0",
                     highlight_color="#D9FF70",
                     stroke_width=0,
@@ -1993,12 +2002,12 @@ def _base_text_elements(
                         role="generative_intro",
                         position="custom" if compiler_version >= 3 else "top",
                         x_frac=0.5 if compiler_version >= 3 else None,
-                        y_frac=title_y(0.16, snapshot.title, 92, 0.8)
+                        y_frac=title_y(0.16, snapshot.title, TITLE_PX_FAST, 0.8)
                         if compiler_version >= 3
                         else None,
                         font_family=snapshot.font_family
                         or ("Fraunces" if compiler_version >= 3 else "Inter-Bold"),
-                        size_px=(92 if compiler_version >= 3 else 78),
+                        size_px=(TITLE_PX_FAST if compiler_version >= 3 else 78),
                         color=snapshot.text_color
                         or ("#FFF8F0" if compiler_version >= 3 else "#FFFFFF"),
                         highlight_color="#D9FF70" if compiler_version >= 3 else "#6FE7F7",
@@ -2088,10 +2097,13 @@ def _base_text_elements(
                 position="custom",
                 x_frac=0.5,
                 y_frac=title_y(
-                    0.16, snapshot.title, 92 if snapshot.direction == "fast_montage" else 104, 0.8
+                    0.16,
+                    snapshot.title,
+                    TITLE_PX_FAST if snapshot.direction == "fast_montage" else TITLE_PX_STORY,
+                    0.8,
                 ),
                 font_family=snapshot.font_family or "Fraunces",
-                size_px=92 if snapshot.direction == "fast_montage" else 104,
+                size_px=TITLE_PX_FAST if snapshot.direction == "fast_montage" else TITLE_PX_STORY,
                 color=snapshot.text_color or "#FFF8F0",
                 highlight_color="#D9FF70",
                 stroke_width=0,
@@ -3764,6 +3776,7 @@ def compile_guided_runtime_plan(
                         else {}
                     ),
                     **({"tilt": segment["tilt"]} if segment.get("tilt") else {}),
+                    **({"dim": segment["dim"]} if segment.get("dim") else {}),
                     **(
                         {"playback_rate": float(segment["playback_rate"])}
                         if segment.get("playback_rate") is not None

@@ -191,6 +191,68 @@ private extension String {
     var nilIfEmpty: String? { isEmpty ? nil : self }
 }
 
+/// Decides which receipt rows still add information below an authoritative review paragraph.
+/// A review can carry the same checked outcome in both its prose and its structured rows. Keep a
+/// row unless the prose names its request and either its outcome or its evidence, so a truncated
+/// or differently-worded review cannot hide a distinct result.
+enum ReviewReceiptPresentation {
+    static func rowsNotAlreadyExplained(
+        _ receipts: [RequirementReceiptItem],
+        requirements: [String: CreativeBriefRequirement],
+        prose: String
+    ) -> [RequirementReceiptItem] {
+        let lines = prose.split(whereSeparator: { $0.isNewline }).map { normalized(String($0)) }
+        return receipts.filter { receipt in
+            guard let rawTitle = requirements[receipt.requirementID]?.chipTitle, !rawTitle.isEmpty else { return true }
+            let title = normalized(rawTitle)
+            let reason = receipt.reason.map { normalized($0).trimmingCharacters(in: CharacterSet(charactersIn: ".")) }
+            if receipt.isUnchecked {
+                let expected: String? = receipt.hasNeutralUncheckedReason ? title : reason.map { "\(title) (\($0))" }
+                guard let expected else { return true }
+                var inUncheckedSection = false
+                for line in lines {
+                    if uncheckedHeaders.contains(line) { inUncheckedSection = true; continue }
+                    if !line.hasPrefix("- ") { inUncheckedSection = false }
+                    if inUncheckedSection && line == "- " + expected { return false }
+                }
+                return true
+            }
+            let prefixes = outcomeLabels(receipt.outcome).map { normalized($0) + ": " + title }
+            return !lines.contains { line in
+                let row = line.hasPrefix("- ") ? String(line.dropFirst(2)) : line
+                return prefixes.contains { prefix in
+                    if let reason, !reason.isEmpty {
+                        return row == "\(prefix) (\(reason))" || row == "\(prefix). \(reason)."
+                    }
+                    return row == prefix
+                }
+            }
+        }
+    }
+
+    // Exact server-rendered review headings, not new app copy. A project's reply language can
+    // differ from the phone's preferred language.
+    private static let uncheckedHeaders = [
+        "Have a look at these in the video:",
+        "Bunlara videoda bir göz at:",
+        "Schau dir diese Stellen im Video an:",
+    ].map(normalized)
+
+    private static func outcomeLabels(_ outcome: RequirementOutcome) -> [String] {
+        switch outcome {
+        case .met: ["Done", "Yapıldı", "Erledigt"]
+        case .partial: ["Partly", "Kısmen", "Teilweise"]
+        case .notPossible: ["Couldn't", "Yapamadım", "Ging nicht"]
+        }
+    }
+
+    private static func normalized(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .split(whereSeparator: { $0.isWhitespace })
+            .joined(separator: " ")
+    }
+}
+
 /// Under an assistant reply that carries receipts: one static row per requirement (outcome icon + the
 /// reason, always visible), an optional muted "Also:" line, then the guessed names.
 /// Type is Inter (`KriaFont.body`) throughout — never the display serif on new UI.
@@ -207,8 +269,15 @@ struct RequirementChipsView: View {
     /// each reason. False (old server, or a review turn whose prose still lists them): the rows are just
     /// outcome + request title, never a second copy of the reasons the prose already gives.
     var showsReasons: Bool = true
+    /// A review fallback names a lone unmatched request, even when its row is otherwise singular.
+    var alwaysShowTitles = false
+    /// A neutral unchecked fallback has no evidence beyond the prose's existing "Have a look" prompt.
+    var hideNeutralUncheckedReason = false
     /// Nil where correcting isn't possible (no composer): the guessed-names row is then omitted.
     let correct: ((InferredLabel) -> Void)?
+    /// Original receipt labels when a review's prose already explains all of its outcome rows.
+    /// Corrections remain available even when those repeated rows are omitted.
+    var inferredLabels: [InferredLabel]? = nil
 
     /// One row per requirement id, first receipt wins (a duplicate id would collide in the list).
     private var uniqueReceipts: [RequirementReceiptItem] {
@@ -218,7 +287,7 @@ struct RequirementChipsView: View {
 
     private var guessedNames: [InferredLabel] {
         var seen = Set<String>()
-        return receipts.flatMap(\.inferredLabels)
+        return (inferredLabels ?? receipts.flatMap(\.inferredLabels))
             .filter { seen.insert($0.id).inserted }
             .sorted { ($0.clipIndex ?? .max) < ($1.clipIndex ?? .max) }
     }
@@ -226,14 +295,15 @@ struct RequirementChipsView: View {
     var body: some View {
         let rows = uniqueReceipts
         // A lone receipt under a lead needs no title, so it never waits for the brief.
-        let showsTitles = !showsReasons || rows.count > 1
-        if titlesReady || !showsTitles {
+        let showsTitles = alwaysShowTitles || !showsReasons || rows.count > 1
+        let hasCorrection = correct != nil && !guessedNames.isEmpty
+        if !rows.isEmpty || !alsoChanged.isEmpty || hasCorrection, titlesReady || !showsTitles {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(rows.enumerated()), id: \.element.requirementID) { offset, receipt in
                     RequirementReceiptRow(
                         receipt: receipt,
                         title: showsTitles ? (requirements[receipt.requirementID]?.chipTitle ?? String(localized: "Request \(offset + 1)")) : nil,
-                        showsReason: showsReasons
+                        showsReason: showsReasons && !(hideNeutralUncheckedReason && receipt.hasNeutralUncheckedReason)
                     )
                 }
                 if !alsoChanged.isEmpty {
@@ -300,6 +370,18 @@ private struct RequirementReceiptRow: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(spokenLabel)
         .accessibilityIdentifier("requirement-chip-\(receipt.requirementID)")
+    }
+}
+
+extension RequirementReceiptItem {
+    var hasNeutralUncheckedReason: Bool {
+        guard isUnchecked else { return false }
+        let reason = self.reason?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return reason == nil || [
+            "I can't verify this one automatically yet.",
+            "Bunu henüz otomatik olarak doğrulayamıyorum.",
+            "Das kann ich noch nicht automatisch prüfen.",
+        ].contains(reason ?? "")
     }
 }
 

@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
+import structlog
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.kria.asset_holds import hold_seconds
@@ -53,6 +54,7 @@ from app.kria.freeze_ask import (
 )
 from app.kria.reply_language import current_reply_language, say
 from app.pipeline.best_parts import edit_cap_s
+from app.pipeline.canvas import PORTRAIT, Canvas
 from app.services.clip_facts import (
     CAPTURE_ORDER_KEYS,
     capture_from_assignment,
@@ -64,6 +66,8 @@ from app.services.order_mode import order_mode
 
 if TYPE_CHECKING:
     from app.services.length_policy import DurationBound
+
+log = structlog.get_logger(__name__)
 
 CHOICE_QUESTION_VERSION = 1
 MAX_CHOICE_OPTIONS = 6
@@ -375,7 +379,8 @@ def build_choice_question(
         # Replay key: which conflict this answers. Old/other clients ignore it.
         "conflict": candidate.conflict_id,
         "options": options,
-        "allow_free_text": True,
+        # The intro looks are the whole choice, so its card offers no "Type my own".
+        "allow_free_text": candidate.kind != CONFLICT_INTRO_LOOK,
     }
     # Additive fields (clients ignore unknown keys): the collector kind and the digest
     # that scopes the answer to the exact inputs this question was asked about.
@@ -447,9 +452,9 @@ def choice_question_text(candidate: ConflictCandidate) -> str:
         only = options[0]
         return say(
             en=(
-                "{candidate_intro} Unfortunately {after_connector_candidate_reason} "
-                "The most I can do is: "
-                '{only_label}. Reply "{only_label}" to go with that, or change your request.'
+                "{candidate_intro} Unfortunately {after_connector_candidate_reason} The most I "
+                'can do is: {only_label}. Reply "{only_label}" to go with that, or change '
+                "your request."
             ),
             tr=(
                 "{candidate_intro} Maalesef {after_connector_candidate_reason} "
@@ -467,8 +472,8 @@ def choice_question_text(candidate: ConflictCandidate) -> str:
         lines = [
             say(
                 en=(
-                    "{candidate_intro} Unfortunately {after_connector_candidate_reason} "
-                    "Which do you prefer?"
+                    "{candidate_intro} Unfortunately {after_connector_candidate_reason} Which "
+                    "do you prefer?"
                 ),
                 tr=(
                     "{candidate_intro} Maalesef {after_connector_candidate_reason} "
@@ -928,6 +933,8 @@ _ANSWER_PAYLOAD_KEYS = (
     "moment_order",
     "song_order",
     "song_range",
+    "clip_order_ops",
+    "research_selection",
 )
 
 
@@ -986,6 +993,12 @@ CONFLICT_UNCLEAR_WORD = "unclear_word"
 OPT_UPDATE_FOOTAGE = "update_footage"
 # KRI-990: the no-footage way forward of a source-coverage question that can name the clips to drop.
 OPT_LEAVE_OUT_SOURCES = "leave_out_sources"
+# KRI-1582: which informative text design (A1, A2, A3, B1) sourced facts are written and drawn
+# in. Not a conflict: an optional look with a default, asked last and never at approval.
+CONFLICT_TEXT_DESIGN = "text_design"
+# KRI-1660: which intro look a Talking video opens with. Like the text design, an optional look
+# asked last and never at approval; unanswered, the title is today's.
+CONFLICT_INTRO_LOOK = "intro_look"
 # Fixed priority: an answer can change a later detector's inputs, so exactly one question
 # is asked per turn, in this order. The take lines come before any length question: the part
 # of the take they keep is what a length is judged against.
@@ -1004,7 +1017,11 @@ CONFLICT_PRIORITY = (
     CONFLICT_VOICE_VS_DURATION,
     CONFLICT_LENGTH_VS_NATURAL,
     CONFLICT_UNCLEAR_WORD,
+    CONFLICT_TEXT_DESIGN,
+    CONFLICT_INTRO_LOOK,
 )
+# Asked once, never at approval: unanswered, the look Kria would draw anyway stands.
+_OPTIONAL_LOOK_KINDS = frozenset({CONFLICT_TEXT_DESIGN, CONFLICT_INTRO_LOOK})
 
 OPT_EXTEND = "extend"
 OPT_FEWER = "fewer"
@@ -1052,6 +1069,12 @@ class ChoiceCapability:
     # KRI-898: the app build that sent the message (stamped at submit). A freeze is only
     # asked about for a build that can play the hold; ``None`` = unknown, never asked.
     client_protocol: int | None = None
+    # KRI-1582: the creator's own messages, which the design default reads exactly as the
+    # research writer does ("alt yazı" anywhere in her request means a running guide).
+    creator_request: str = ""
+    # KRI-1660: the chat this draft belongs to. The intro looks are seeded from it, so every turn
+    # offers the same ones; ``None`` (the approval backstop) asks no intro look.
+    thread_id: object = None
 
 
 @dataclass(frozen=True)
@@ -1369,7 +1392,7 @@ def _duration_vs_count(
         field_path="target_duration_s",
         requirement_ids=tuple(requirement_ids),
         intro=say(
-            en='Your brief says "{said}" and this edit uses {count} clips.',
+            en='Your request says "{said}" and this edit uses {count} clips.',
             tr='İsteğinde "{said}" yazıyor ama bu düzenlemede {count} klip var.',
             said=said,
             count=count,
@@ -1497,8 +1520,10 @@ def _holds_vs_length(
         field_path="target_duration_s",
         requirement_ids=tuple(dict.fromkeys([*total_ids, *hold_ids])),
         intro=say(
-            en='Your brief says "{said}" and the photos you timed take {clean_seconds_held} '
-            "seconds.",
+            en=(
+                'Your request says "{said}" and the photos you timed take '
+                "{clean_seconds_held} seconds."
+            ),
             tr='İsteğinde "{said}" yazıyor ve süre verdiğin fotoğraflar '
             "{clean_seconds_held} saniye tutuyor.",
             said=said,
@@ -1558,14 +1583,20 @@ _UNORDERED_TR_ALIASES = (
 
 
 def _placed_sequence(strategy: Mapping[str, Any]) -> bool:
-    """Did the server already place the creator's described sequence ("start with X")?"""
+    """Did the server already place the creator's described sequence ("start with X")?
+
+    Read through the one row reader the render contract's own "placed" check uses
+    (`clip_order_sequence.sequence_rows` with ``seated=True``, KRI-1594): a row an earlier turn
+    already seated was placed (it only seats nothing now), and a basis order (``order_by``:
+    filming time, route) is not a described sequence, so neither side counts it.
+    """
+    from app.services.clip_order_sequence import sequence_rows  # noqa: PLC0415
 
     return any(
-        isinstance(i, Mapping)
-        and i.get("op") == "order"
-        and i.get("status", "resolved") == "resolved"
-        and i.get("assignments")
-        for i in strategy.get("resolved_clip_intents") or []
+        status == "resolved" and members
+        for _position, _name, members, status in sequence_rows(
+            strategy.get("resolved_clip_intents"), seated=True
+        )
     )
 
 
@@ -2013,6 +2044,302 @@ def title_text_choice(requirement_ids: Iterable[str]) -> UnresolvedChoice:
             ),
         ),
         input_digest=_digest(CONFLICT_TITLE_TEXT, ids),
+    )
+
+
+# ── Which informative text design (KRI-1582) ──────────────────────────────────
+
+TEXT_DESIGN_IDS = ("A1", "A2", "A3", "B1")
+
+
+def _text_design_options(default: str) -> tuple[ConflictOption, ...]:
+    """The four designs in the teardown's order, the agent's default recommended."""
+
+    return (
+        _option(
+            "A1",
+            label=("Editorial serif", "Editoryal serif"),
+            description=(
+                "A serif title, then small capitals over a serif line for each fact.",
+                "Serif bir başlık, ardından her bilgi için serif bir satırın üstünde küçük "
+                "büyük harfler.",
+            ),
+            recommended=default == "A1",
+            aliases=("A1",),
+        ),
+        _option(
+            "A2",
+            label=("Bold on a soft shade", "Yumuşak gölgede kalın"),
+            description=(
+                "A bold title, then a yellow heading over a small line, on a soft dark fade.",
+                "Kalın bir başlık, ardından yumuşak bir karartmanın üstünde sarı başlık ve "
+                "küçük bir satır.",
+            ),
+            recommended=default == "A2",
+            aliases=("A2",),
+        ),
+        _option(
+            "A3",
+            label=("Centred display serif", "Ortalanmış serif"),
+            description=(
+                "A large serif title and headings, each with a small line under it, centred.",
+                "Büyük serif başlık ve ara başlıklar, her birinin altında küçük bir satır, ortada.",
+            ),
+            recommended=default == "A3",
+            aliases=("A3",),
+        ),
+        _option(
+            "B1",
+            label=("Running guide", "Akan anlatım"),
+            description=(
+                "A title, then one line on every clip, as if you were telling it.",
+                "Bir başlık, ardından her klipte sanki sen anlatıyormuşsun gibi bir satır.",
+            ),
+            recommended=default == "B1",
+            aliases=("B1",),
+        ),
+    )
+
+
+def text_design_answer(strategy: Mapping[str, Any] | None) -> str | None:
+    """The design the creator picked (`choice_answers`, server-owned), or None."""
+
+    rows = (strategy or {}).get("choice_answers")
+    for row in rows if isinstance(rows, list) else ():
+        if (
+            isinstance(row, Mapping)
+            and row.get("kind") == CONFLICT_TEXT_DESIGN
+            and row.get("option") in TEXT_DESIGN_IDS
+        ):
+            return str(row["option"])
+    return None
+
+
+def _text_design(
+    strategy: Mapping[str, Any],
+    brief: Any,
+    rows: list[Any],
+    cap: ChoiceCapability,
+    *,
+    clip_paths: Sequence[Any] = (),
+) -> UnresolvedChoice | None:
+    """Which look the sourced facts get: asked once, before research writes them.
+
+    Asked only where the pick is drawn: the flag is on, the approval will stamp the job for
+    designs, the app build draws them, the draft renders through the unified phone montage
+    (the only route research is written for before approval) and the brief asks for
+    researched footage explanations. Research writes a different shape per design (heading and
+    detail, or one line per clip), so the pick must come before it. Unanswered, the agent's
+    default stands: the recommended option, the design research would write without a pick.
+    """
+
+    from app.services.phone_rollout import text_designs_planned_for  # noqa: PLC0415
+
+    if cap.creator_id is None or not text_designs_planned_for(cap.client_protocol):
+        return None
+    from app.services.researched_text import (  # noqa: PLC0415
+        approval_text_designs,
+        research_text_design,
+    )
+
+    if not approval_text_designs():
+        return None
+    from app.kria.research_preview import research_requirement  # noqa: PLC0415
+
+    found = research_requirement(brief)
+    if found is None:
+        return None
+    from app.services.creation_text_composition import (  # noqa: PLC0415
+        research_needs_text_layers,
+    )
+
+    if research_needs_text_layers(_live(brief)):
+        return None  # text layers are her own asked texts at her asked spots, not a design
+    audio = strategy.get("montage_audio")
+    if (
+        isinstance(audio, Mapping)
+        and audio.get("preserve_source_audio")
+        and audio.get("source_media_ids")
+    ):
+        return None  # the speech-excerpt lane cannot research before approval
+    from app.kria.brief_checks import defers_to_unified_montage  # noqa: PLC0415
+
+    if not defers_to_unified_montage(
+        creator_id=cap.creator_id,
+        edit_format=strategy.get("edit_format") or "montage",
+        audio_strategy=strategy.get("audio_strategy"),
+        clip_paths=clip_paths,
+    ):
+        return None
+    requirement, request = found
+    default = research_text_design(None, f"{request.request_quote}\n{cap.creator_request}")
+    return UnresolvedChoice(
+        kind=CONFLICT_TEXT_DESIGN,
+        conflict_id=CONFLICT_TEXT_DESIGN,
+        field_path="text_design",
+        # The look of the facts, not the research ask itself: a delegated pick must not mark
+        # the ask as delegated (`approval_readiness`).
+        requirement_ids=(),
+        intro=say(
+            en="I'll add the sourced facts as on-screen text.",
+            tr="Kaynaklı bilgileri ekrana yazı olarak ekleyeceğim.",
+        ),
+        reason=say(
+            en="Which look should the text have?",
+            tr="Yazılar hangi görünümde olsun?",
+        ),
+        options=_text_design_options(default),
+        # The research ask's own id: the brief keeps it while the ask is reworded (an answer
+        # tap reaches the brief extractor as a message), so the pick is not asked again.
+        input_digest=_digest(CONFLICT_TEXT_DESIGN, requirement.id),
+    )
+
+
+# ── Which intro look (KRI-1660) ───────────────────────────────────────────────
+
+# The names "Try intro styles" gives the same looks in the app (`IntroStyles.swift`).
+_INTRO_LOOK_NAMES: dict[str, tuple[str, str]] = {
+    "grotesk_hand": ("Bold + handwritten", "Kalın + el yazısı"),
+    "serif_italic": ("Serif + italic", "Serif + italik"),
+    "grotesk_loop": ("Bold + loop script", "Kalın + kıvrımlı yazı"),
+    "script_serif": ("Serif + script", "Serif + zarif yazı"),
+    "young_serif": ("Soft serif", "Yumuşak serif"),
+    "grotesk_pen": ("Bold + marker", "Kalın + kalem"),
+}
+
+
+def intro_look_answer(
+    strategy: Mapping[str, Any] | None, *, title: str, seed: str
+) -> tuple[str, dict[str, Any]] | None:
+    """The look she picked for ``title`` (`intro_look_fit.look_target`'s), as ``(option,
+    detail)`` (``intro_look_fit.PLAIN`` for "Just the title"), or ``None``: unanswered, or
+    answered for another title."""
+
+    data = strategy or {}
+    digest = _digest(CONFLICT_INTRO_LOOK, title, seed)
+    rows = data.get("choice_answers")
+    for row in rows if isinstance(rows, list) else ():
+        if (
+            isinstance(row, Mapping)
+            and row.get("kind") == CONFLICT_INTRO_LOOK
+            and row.get("input_digest") == digest
+            and isinstance(row.get("option"), str)
+        ):
+            detail = row.get("detail")
+            return row["option"], dict(detail) if isinstance(detail, Mapping) else {}
+    return None
+
+
+@dataclass(frozen=True)
+class IntroLookOffer:
+    """What the intro-look question offers, read once for the question and its previews."""
+
+    title: str
+    seed: str
+    language: str | None
+    policy: dict[str, Any] | None  # `asked_text_policy`: the plain title is styled under it
+    looks: tuple[Any, ...]  # `intro_look_fit.IntroLook`, at least two
+    family: str = "talking"  # the title family that draws it (`intro_look_fit.LookTarget`)
+    route: str = "talking_head"  # the route that draws it
+    canvas: Canvas = PORTRAIT
+
+
+def intro_look_offer(
+    strategy: Mapping[str, Any],
+    media_snapshot: Mapping[str, Any] | None,
+    cap: ChoiceCapability,
+    brief: Any = None,
+) -> IntroLookOffer | None:
+    """The looks to offer for her title, or ``None`` where none is asked: no phone route that
+    draws an opening title for it (`intro_look_fit.look_target`), where the worker would not draw
+    the pick (`intro_scene_pick.intro_look_applies`), or with fewer than two looks fitted. Never
+    raises."""
+
+    from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
+    from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
+    from app.services.phone_text_styling import asked_text_policy  # noqa: PLC0415
+
+    if (
+        cap.creator_id is None
+        or cap.thread_id is None
+        or not pick.intro_look_open(cap.creator_id, cap.client_protocol)
+    ):
+        return None
+
+    try:
+        target = fit.look_target(
+            creator_id=cap.creator_id,
+            strategy=strategy,
+            brief=brief,
+            media=media_snapshot,
+        )
+        if target is None:
+            return None
+        title = target.title
+        policy = asked_text_policy(
+            dict(strategy), cap.creator_request, client_protocol=cap.client_protocol
+        )
+        if not pick.intro_look_applies(
+            route=target.family,
+            user_id=cap.creator_id,
+            title=title,
+            policy=policy,
+            strategy=strategy,
+            client_protocol=cap.client_protocol,
+        ):
+            return None
+        seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
+        language = pick.language_of(title, current_reply_language())
+        looks = fit.fitted_intro_looks(
+            title, seed, language, pick.excluded_font_families(policy), target.family, target.canvas
+        )
+    except Exception:  # noqa: BLE001 - an intro look never holds up the turn
+        log.exception("kria_intro_look_ask_failed")
+        return None
+    if len(looks) < 2:
+        return None
+    return IntroLookOffer(
+        title=title,
+        seed=seed,
+        language=language,
+        policy=policy,
+        looks=looks,
+        family=target.family,
+        route=target.route,
+        canvas=target.canvas,
+    )
+
+
+def _intro_look(
+    strategy: Mapping[str, Any],
+    brief: Any,
+    rows: list[Any],
+    cap: ChoiceCapability,
+    *,
+    snapshot: Mapping[str, Any] | None = None,
+) -> UnresolvedChoice | None:
+    """Which intro look her title opens with: asked once, before the first render. Each option
+    is a look fitted to her title (`intro_look_offer`), the last one her plain title. None is
+    recommended: unanswered, the title is today's."""
+
+    offer = intro_look_offer(strategy, snapshot, cap, brief)
+    if offer is None:
+        return None
+    from app.pipeline.intro_look_fit import PLAIN  # noqa: PLC0415
+
+    return UnresolvedChoice(
+        kind=CONFLICT_INTRO_LOOK,
+        conflict_id=CONFLICT_INTRO_LOOK,
+        field_path="intro_look",
+        requirement_ids=(),
+        intro=say(en="Your video opens with your title.", tr="Videon başlığınla açılıyor."),
+        reason=say(en="Which look should it have?", tr="Hangi görünümde olsun?"),
+        options=(
+            *(_option(look.key, label=_INTRO_LOOK_NAMES[look.key]) for look in offer.looks),
+            _option(PLAIN, label=("Just the title", "Sadece başlık")),
+        ),
+        input_digest=_digest(CONFLICT_INTRO_LOOK, offer.title, offer.seed),
+        answer_detail={look.key: look.detail() for look in offer.looks},
     )
 
 
@@ -2813,7 +3140,7 @@ def _voice_vs_duration(
         if not options:
             return None
         intro = say(
-            en='Your brief says "{said}" and your voice runs {voice_s} seconds.',
+            en='Your request says "{said}" and your voice runs {voice_s} seconds.',
             tr='İsteğinde "{said}" yazıyor ve sesin {voice_s} saniye sürüyor.',
             said=said,
             voice_s=voice_s,
@@ -3298,61 +3625,70 @@ def _take_window_choice(
 # (KRI-1408). The Turkish keeps its one template with the ``{source_tr}`` noun.
 _SOURCE_INTRO: dict[str, tuple[str, str]] = {
     "song": (
-        'Your brief says "{said}", but the available song is {capacity_s} seconds.',
+        'Your request says "{said}", but the available song is {capacity_s} seconds.',
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
     "voiceover": (
-        'Your brief says "{said}", but the available voiceover with the selected footage is '
-        "{capacity_s} seconds.",
+        (
+            'Your request says "{said}", but the available voiceover with the selected '
+            "footage is {capacity_s} seconds."
+        ),
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
     "take": (
-        'Your brief says "{said}", but the available spoken take is {capacity_s} seconds.',
+        ('Your request says "{said}", but the available spoken take is {capacity_s} seconds.'),
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
     "footage": (
-        'Your brief says "{said}", but the available footage is {capacity_s} seconds.',
+        'Your request says "{said}", but the available footage is {capacity_s} seconds.',
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
 }
 _SOURCE_AT_MOST: dict[str, tuple[str, str]] = {
     "song": (
-        "That song cannot make an edit of at most {asked_s} seconds without changing the "
-        "source timing.",
+        "That song can't make an edit of at most {asked_s} seconds without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
     "voiceover": (
-        "That voiceover with the selected footage cannot make an edit of at most {asked_s} "
-        "seconds without changing the source timing.",
+        (
+            "That voiceover with the selected footage can't make an edit of at most {asked_s} "
+            "seconds without changing its timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
     "take": (
-        "That spoken take cannot make an edit of at most {asked_s} seconds without changing "
-        "the source timing.",
+        (
+            "That spoken take can't make an edit of at most {asked_s} seconds without changing "
+            "its timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
     "footage": (
-        "That footage cannot make an edit of at most {asked_s} seconds without changing the "
-        "source timing.",
+        (
+            "That footage can't make an edit of at most {asked_s} seconds without changing its "
+            "timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
 }
 _SOURCE_EXACT: dict[str, tuple[str, str]] = {
     "song": (
-        "That song cannot make a {asked_s}-second edit without changing the source timing.",
+        "That song can't make a {asked_s}-second edit without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
     "voiceover": (
-        "That voiceover with the selected footage cannot make a {asked_s}-second edit without "
-        "changing the source timing.",
+        (
+            "That voiceover with the selected footage can't make a {asked_s}-second edit "
+            "without changing its timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
     "take": (
-        "That spoken take cannot make a {asked_s}-second edit without changing the source timing.",
+        "That spoken take can't make a {asked_s}-second edit without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
     "footage": (
-        "That footage cannot make a {asked_s}-second edit without changing the source timing.",
+        "That footage can't make a {asked_s}-second edit without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
 }
@@ -3784,22 +4120,30 @@ def _source_coverage(
         ceiling = envelope.get("target_duration_bound") == "at_most"
         reason = (
             say(
-                en="A video of at most {requested:g} seconds cannot include these clips with "
-                "their approved holds. Choose fewer clips or change those holds before "
-                "rendering.",
-                tr="En fazla {requested:g} saniyelik bir video, onaylı bekleme süreleriyle bu "
-                "klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme "
-                "sürelerini değiştir.",
+                en=(
+                    "A video of at most {requested:g} seconds can't fit these clips at the "
+                    "lengths you approved. Choose fewer clips or change those lengths before I "
+                    "make the video."
+                ),
+                tr=(
+                    "En fazla {requested:g} saniyelik bir video, bu klipleri onayladığın "
+                    "uzunluklarda sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o "
+                    "uzunlukları değiştir."
+                ),
                 requested=requested,
             )
             if ceiling
             else say(
-                en="The requested {requested:g} seconds cannot include these clips with "
-                "their approved holds. Choose fewer clips or change those holds before "
-                "rendering.",
-                tr="İstenen {requested:g} saniye, onaylı bekleme süreleriyle bu klipleri "
-                "kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme "
-                "sürelerini değiştir.",
+                en=(
+                    "The {requested:g} seconds you asked for can't fit these clips at the "
+                    "lengths you approved. Choose fewer clips or change those lengths before I "
+                    "make the video."
+                ),
+                tr=(
+                    "İstediğin {requested:g} saniye, bu klipleri onayladığın uzunluklarda "
+                    "sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o uzunlukları "
+                    "değiştir."
+                ),
                 requested=requested,
             )
         )
@@ -4475,6 +4819,8 @@ def collect_conflicts(
         _voice_vs_duration,
         functools.partial(_length_vs_natural, snapshot=media_snapshot),
         functools.partial(_unclear_word, snapshot=media_snapshot, clip_paths=clip_paths),
+        functools.partial(_text_design, clip_paths=clip_paths),
+        functools.partial(_intro_look, snapshot=media_snapshot),
     ):
         result = detector(data, brief, rows, cap)
         if isinstance(result, list):
@@ -4510,7 +4856,8 @@ def open_conflicts(
     return [
         c
         for c in collect_conflicts(strategy, brief, media_snapshot, capability)
-        if c.conflict_id not in answered
+        # An unanswered text design or intro look is a default, never a reason to hold approval.
+        if (c.kind not in _OPTIONAL_LOOK_KINDS and c.conflict_id not in answered)
         or (
             c.kind == CONFLICT_UNCLEAR_WORD
             and not any(
@@ -5252,10 +5599,10 @@ _WAITING_KINDS = _TIMING_KINDS | {CONFLICT_HOLDS_VS_LENGTH}
 
 
 def _ask_limit(choice: UnresolvedChoice) -> int:
-    """How many times this conflict may be asked: once for a length, else the question and
-    one re-ask."""
+    """How many times this conflict may be asked: once for a length, a text design or an intro
+    look (left unanswered, its default stands), else the question and one re-ask."""
 
-    return 1 if choice.kind in _TIMING_KINDS else MAX_ASKS_PER_QUESTION
+    return 1 if choice.kind in _TIMING_KINDS | _OPTIONAL_LOOK_KINDS else MAX_ASKS_PER_QUESTION
 
 
 def _reask_after_refusal(

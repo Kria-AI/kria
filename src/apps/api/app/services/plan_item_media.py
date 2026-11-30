@@ -49,9 +49,9 @@ def current_detector_policy() -> str:
     """Return the stable policy token included in every source fingerprint."""
 
     from app.config import settings  # noqa: PLC0415
+    from app.services.source_length_policy import speech_analysis_window_s
     from app.services.speech_cleanup_preflight import (
         SPEECH_CLEANUP_ENGINE_VERSION,
-        SPEECH_CLEANUP_MAX_DURATION_S,
         SPEECH_CLEANUP_MIXED_GAP_MODE,
         SPEECH_CLEANUP_OVER_BUDGET_POLICY,
     )
@@ -63,7 +63,7 @@ def current_detector_policy() -> str:
             DETECTOR_VERSION,
             f"mixed-gap={SPEECH_CLEANUP_MIXED_GAP_MODE}",
             f"over-budget={SPEECH_CLEANUP_OVER_BUDGET_POLICY}",
-            f"max-duration={SPEECH_CLEANUP_MAX_DURATION_S:g}",
+            f"max-duration={speech_analysis_window_s():g}",
             # The removal cap changes the plan for identical media, so it is
             # policy identity: flipping the operator switch must invalidate
             # every analysis produced under the previous value.
@@ -80,6 +80,11 @@ def current_detector_policy() -> str:
             # Trimming stretched heads and straddling runs changes them too (KRI-1512).
             "stretched-words="
             f"{'enabled' if settings.speech_cleanup_stretched_words_enabled else 'off'}",
+            # Trimming a stretched pair's tail and head changes them too (KRI-1627).
+            "stretched-pairs="
+            f"{'enabled' if settings.speech_cleanup_stretched_pairs_enabled else 'off'}",
+            # Cutting a stuttered repeat adds a retake-kind cut (KRI-1626).
+            f"repeats={'enabled' if settings.speech_cleanup_repeat_cut_enabled else 'off'}",
         )
     )
 
@@ -142,6 +147,10 @@ def _registered_clips(item: PlanItem) -> tuple[RegisteredNarrationMedia, ...]:
             or value.get("generation")
             or value.get("duration_probe_generation")
         )
+        contract = value.get("upload_contract") or {}
+        proxy = contract.get("proxy") if isinstance(contract, dict) else None
+        original = proxy.get("original") if isinstance(proxy, dict) else None
+        original_duration = original.get("duration_s") if isinstance(original, dict) else None
         registered.append(
             RegisteredNarrationMedia(
                 media_id=_media_id(value, index),
@@ -161,6 +170,9 @@ def _registered_clips(item: PlanItem) -> tuple[RegisteredNarrationMedia, ...]:
                 ),
                 manifest_identity=str(value.get("manifest_identity") or _media_id(value, index)),
                 foreground=value.get("foreground", True) is not False,
+                original_duration_s=(
+                    float(original_duration) if isinstance(original_duration, int | float) else None
+                ),
             )
         )
     return tuple(registered)

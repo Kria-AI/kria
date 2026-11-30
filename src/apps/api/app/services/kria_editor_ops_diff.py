@@ -27,6 +27,7 @@ from app.agents._schemas.text_animation_phases import (
     LEGACY_EFFECT_ENTRANCE,
     TEXT_ANIMATION_VOCAB,
 )
+from app.kria.clip_dim import stored_row_dim
 from app.kria.clip_tilt import ClipTilt
 from app.kria.reply_language import say
 
@@ -263,7 +264,12 @@ def snapshot_before(state: Any) -> BeforeState:
         captions=copy.deepcopy(state.captions),
         camera=copy.deepcopy(state.camera_effects),
         sfx=copy.deepcopy(state.sound_effects),
-        overlays=copy.deepcopy(getattr(state, "media_overlays", [])),
+        overlays=copy.deepcopy(
+            [
+                *(getattr(state, "media_overlays", None) or []),
+                *(getattr(state, "phone_timed_cards", None) or []),
+            ]
+        ),
         split_screen_sections=tuple(copy.deepcopy(getattr(state, "split_screen_sections", []))),
     )
 
@@ -432,6 +438,7 @@ _SLOT_FIELDS = (
     ("playback_rate", "timeline", lambda r: _r(r.get("playback_rate") or 1.0, 2)),
     ("source_crop", "timeline", lambda r: r.get("source_crop")),
     ("tilt", "timeline", lambda r: ClipTilt.from_row(r.get("tilt")).row()),
+    ("dim", "timeline", lambda r: stored_row_dim(r.get("dim"))),
     (
         "transition_after",
         "transition",
@@ -605,6 +612,156 @@ def _scalar(lane: str, field_name: str, label: str, old: Any, new: Any) -> DiffE
     return DiffEntry(lane, field_name, (DiffTarget(field_name, label, None, label, old, new),))
 
 
+def _fill_of(document: Mapping[str, Any] | None) -> tuple[Any, ...] | None:
+    if not isinstance(document, Mapping):
+        return None
+    if document.get("color"):
+        return ("color", document.get("color"))
+    if document.get("media_id"):
+        return (document.get("kind"), document.get("media_id"))
+    return None
+
+
+def _window_pictures(document: Mapping[str, Any] | None) -> tuple[str, ...]:
+    windows = document.get("windows") if isinstance(document, Mapping) else None
+    return tuple(
+        str(window.get("media_id"))
+        for window in windows or ()
+        if isinstance(window, Mapping) and window.get("media_id")
+    )
+
+
+def _focuses(document: Mapping[str, Any] | None) -> list[Any]:
+    if not isinstance(document, Mapping):
+        return []
+    return [document.get("focus")] + [
+        window.get("focus") for window in document.get("windows") or () if isinstance(window, dict)
+    ]
+
+
+def _background_entries(job: Any, variant: dict[str, Any], state: Any) -> list[DiffEntry]:
+    """KRI-1563: what the bundle changed behind a Talking speaker. The pictures behind them, the
+    fill, the corner they sit in and the full-screen windows reach the video, so each one has an
+    entry (the reply named none of them, so turn 2 of thread 1b8974a0 never said it shrank her)."""
+    if "speaker_background" not in (getattr(state, "changed", None) or ()):
+        return []
+    from app.services.kria_editor_ops import (  # noqa: PLC0415 - the compiler imports this module
+        background_current,
+        background_frame_preset,
+    )
+
+    before = background_current(job, variant)
+    after = getattr(state, "speaker_background", None)
+    if not isinstance(after, Mapping) or not _fill_of(after):
+        after = None
+
+    def entry(name: str, old: Any, new: Any) -> DiffEntry:
+        return DiffEntry(
+            "speaker_background", name, (DiffTarget(name, "speaker", None, "you", old, new),)
+        )
+
+    if before is not None and after is None:
+        return [entry("removed", _fill_of(before), None)]
+    out: list[DiffEntry] = []
+    old_windows, new_windows = _window_pictures(before), _window_pictures(after)
+    if old_windows != new_windows:
+        out.append(entry("windows", len(set(old_windows)), len(set(new_windows))))
+    if _fill_of(before) != _fill_of(after) and not (before is None and new_windows):
+        # A first set of timed pictures picks its own fill: the windows entry already says it.
+        out.append(entry("fill", _fill_of(before), _fill_of(after)))
+    old_frame = background_frame_preset((before or {}).get("speaker_frame"))
+    new_frame = background_frame_preset((after or {}).get("speaker_frame"))
+    if old_frame != new_frame or (
+        new_frame == "custom"
+        and (before or {}).get("speaker_frame") != (after or {}).get("speaker_frame")
+    ):
+        out.append(entry("speaker_frame", old_frame, new_frame))
+    if _focuses(before) != _focuses(after) and old_windows == new_windows:
+        out.append(entry("focus", None, None))
+    if (before or {}).get("full_screen_windows") != (after or {}).get("full_screen_windows"):
+        out.append(entry("full_screen", None, None))
+    old_layouts = list((before or {}).get("layout_windows") or ())
+    new_layouts = list((after or {}).get("layout_windows") or ())
+    framed = any(e.field == "speaker_frame" for e in out)
+    if old_layouts != new_layouts and not (framed and not new_layouts):
+        # KRI-1558: where she is in each part (a corner, full size, the picture alone). A
+        # one-part change is named by its part; dropping every part layout for one corner is
+        # already said by the speaker_frame entry.
+        out.extend(_layout_entries(variant, before, after))
+    return out
+
+
+def _drawn(document: Mapping[str, Any] | None, t: float) -> tuple[str, str | None]:
+    """(layout, corner) the background draws the speaker in at ``t``, ignoring full-screen
+    windows (their own entry). No background: her own take. No part layout there: the layer's
+    corner, else the cut-out at full size over the background."""
+    from app.pipeline.talking_sections import drawn_layout  # noqa: PLC0415
+    from app.services.kria_editor_ops import background_frame_preset  # noqa: PLC0415
+
+    if document is None:
+        return ("own", None)
+    layout, frame = drawn_layout(document.get("layout_windows") or (), t)
+    if not layout:
+        frame = document.get("speaker_frame")
+        layout = "small" if frame else "full"
+    return (layout, background_frame_preset(frame) if layout == "small" else None)
+
+
+def _layout_entries(
+    variant: dict[str, Any],
+    before: Mapping[str, Any] | None,
+    after: Mapping[str, Any] | None,
+) -> list[DiffEntry]:
+    """One entry per new layout, its targets the parts (or, with no section list, the stretches
+    of the video) that now draw her that way and did not before."""
+    from app.services.kria_editor_ops import (  # noqa: PLC0415
+        background_duration_s,
+        speaker_sections_for,
+    )
+
+    sections = speaker_sections_for(variant)
+    spans: list[tuple[str, float, float, int | None]] = []
+    if sections:
+        spans = [(f"part-{s.index}", s.start_s, s.end_s, s.index) for s in sections]
+    else:
+        edges = {0.0, background_duration_s(variant)}
+        for row in [
+            *((before or {}).get("layout_windows") or ()),
+            *(after or {})["layout_windows"],
+        ]:
+            edges |= {float(row["start_s"]), float(row["end_s"])}
+        cuts = sorted(edge for edge in edges if edge >= 0)
+        spans = [(f"t-{a:g}", a, b, None) for a, b in zip(cuts, cuts[1:], strict=False) if b > a]
+    groups: dict[tuple[str, str | None], list[DiffTarget]] = {}
+    for key, start, end, number in spans:
+        middle = (start + end) / 2
+        old, new = _drawn(before, middle), _drawn(after, middle)
+        if old == new:
+            continue
+        rows = groups.setdefault(new, [])
+        if number is None and rows and abs(rows[-1].extra[1] - start) < 1e-6:
+            last = rows[-1]
+            rows[-1] = last._replace(extra=(last.extra[0], end))
+            continue
+        extra = (number, len(sections)) if number is not None else (start, end)
+        rows.append(DiffTarget(key, "section", None, key, old, new, extra))
+    return [
+        DiffEntry("speaker_background", "layout", tuple(targets)) for targets in groups.values()
+    ]
+
+
+def _color_moment_entries(state: Any) -> list[DiffEntry]:
+    if "color_moments" not in (getattr(state, "changed", None) or ()):
+        return []
+    return [
+        DiffEntry(
+            "color_moments",
+            "changed",
+            (DiffTarget("color_moments", "video", None, "the video", None, None),),
+        )
+    ]
+
+
 def diff_compiled_state(
     job: Any,
     variant: dict[str, Any],
@@ -647,10 +804,15 @@ def diff_compiled_state(
                 "media_overlays",
                 "overlay",
                 before.overlays,
-                getattr(state, "media_overlays", []),
+                [
+                    *(getattr(state, "media_overlays", None) or []),
+                    *(getattr(state, "phone_timed_cards", None) or []),
+                ],
                 ignore=frozenset({"z"}),
             ),
         ),
+        ("speaker_background", lambda: _background_entries(job, variant, state)),
+        ("color_moments", lambda: _color_moment_entries(state)),
     ]
     for name, build in lanes:
         try:
@@ -690,6 +852,15 @@ def diff_compiled_state(
             "audio", "remove_music", (DiffTarget("music", "music", None, "music", None, None),)
         )
         if state.remove_music
+        else None,
+        # KRI-1563: a phone Talking song added, swapped or removed (KRI-1562) reaches the video
+        # through `background_track_id`, which no other entry reads.
+        DiffEntry(
+            "audio",
+            "remove_music" if state.background_track_id is None else "music_track",
+            (DiffTarget("music", "music", None, "music", None, state.background_track_id),),
+        )
+        if getattr(state, "song_changed", False)
         else None,
         _scalar("title", "title", "title", None, state.title)
         if state.title is not None
@@ -1084,6 +1255,7 @@ _LANE_WORDS = {
     "user_song.volume": ("Changed the volume of your song", "Şarkının ses düzeyi değişti"),
     "user_song.window": ("Changed where your song plays", "Şarkının çalan kısmı değişti"),
     "layers.order": ("Changed which picture is on top", "Hangi görselin üstte olduğu değişti"),
+    "color_moments.changed": ("Changed the colour moments", "Renk anları değişti"),
     "video.orientation": ("Changed the video's shape", "Videonun biçimi değişti"),
     "video.landscape_fit": (
         "Changed how sideways clips fill the frame",
@@ -1106,6 +1278,11 @@ def _describe_caption_meta(entry: DiffEntry) -> str:
     is_number = isinstance(after, (int, float)) and not isinstance(after, bool)
     if name == "y_frac" and is_number:
         _horizontal, vertical = _where(None, float(after))
+        return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
+    placed = _num(after.get("position_y_frac")) if isinstance(after, Mapping) else None
+    if name == "appearance" and placed is not None:
+        # KRI-1563: every line moved to one place reads as where, not "changed where".
+        _horizontal, vertical = _where(None, placed)
         return say(en=_CAPTIONS_MOVED_TO[vertical][0], tr=_CAPTIONS_MOVED_TO[vertical][1])
     if name == "enabled" and isinstance(after, bool):
         if after:
@@ -1150,6 +1327,159 @@ def _describe_caption_meta(entry: DiffEntry) -> str:
         en, tr = _CAPTION_META_WORDS[name]
         return say(en=en, tr=tr)
     return say(en="Updated the captions", tr="Altyazılar güncellendi")
+
+
+_SPEAKER_CORNERS = {
+    "small_bottom_right": (
+        "Made you small in the bottom-right corner",
+        "Sağ alt köşede küçük gösteriliyorsun",
+    ),
+    "small_bottom_left": (
+        "Made you small in the bottom-left corner",
+        "Sol alt köşede küçük gösteriliyorsun",
+    ),
+    "small_top_right": (
+        "Made you small in the top-right corner",
+        "Sağ üst köşede küçük gösteriliyorsun",
+    ),
+    "small_top_left": (
+        "Made you small in the top-left corner",
+        "Sol üst köşede küçük gösteriliyorsun",
+    ),
+}
+
+
+def _describe_background(entry: DiffEntry) -> str:
+    """KRI-1563: the background behind a Talking speaker, in creator words."""
+    name, first = entry.field, entry.targets[0]
+    if name == "removed":
+        return say(en="Removed the background behind you", tr="Arkandaki arka plan kaldırıldı")
+    if name == "windows":
+        before, after = _num(first.before) or 0, _num(first.after) or 0
+        if after and not before:
+            return say(
+                en="Put {what} behind you",
+                tr="Arkana {what} kondu",
+                what=_plural(int(after), "picture", "görsel"),
+            )
+        if before and not after:
+            return say(
+                en="Removed the changing pictures behind you",
+                tr="Arkandaki değişen görseller kaldırıldı",
+            )
+        return say(en="Changed the pictures behind you", tr="Arkandaki görseller değişti")
+    if name == "fill":
+        after = first.after
+        if isinstance(after, tuple) and after and after[0] == "color":
+            return say(en="Put a plain colour behind you", tr="Arkana düz bir renk kondu")
+        return say(en="Put a new picture behind you", tr="Arkana yeni bir görsel kondu")
+    if name == "speaker_frame":
+        if first.after is None:
+            return say(en="Put you back full screen", tr="Tekrar tam ekrandasın")
+        corner = _SPEAKER_CORNERS.get(str(first.after))
+        if corner is not None:
+            return say(en=corner[0], tr=corner[1])
+        return say(en="Changed where you sit on screen", tr="Ekrandaki yerin değişti")
+    if name == "focus":
+        return say(
+            en="Changed how the pictures behind you are framed",
+            tr="Arkandaki görsellerin kadrajı değişti",
+        )
+    if name == "full_screen":
+        return say(
+            en="Changed when you're shown full screen",
+            tr="Tam ekran göründüğün anlar değişti",
+        )
+    if name == "layout":
+        return _describe_layout(entry)
+    return say(en="Changed the background behind you", tr="Arkandaki arka plan değişti")
+
+
+def _layout_where(targets: tuple[DiffTarget, ...]) -> str:
+    """The parts (or stretches) a part-layout entry covers, in creator words."""
+    first = targets[0]
+    if first.id.startswith("part-"):
+        numbers = [int(t.extra[0]) for t in targets]
+        if len(numbers) == int(first.extra[1]):
+            return say(en="for the whole video", tr="videonun tamamında")
+        if len(numbers) == 1:
+            return say(en="in part {number}", tr="{number}. bölümde", number=numbers[0])
+        return say(
+            en="in parts {numbers}",
+            tr="{numbers} numaralı bölümlerde",
+            numbers=", ".join(str(n) for n in numbers),
+        )
+    return "; ".join(
+        say(
+            en="from {start}s to {end}s",
+            tr="{start}. saniyeden {end}. saniyeye kadar",
+            start=f"{round(float(t.extra[0]), 1):g}",
+            end=f"{round(float(t.extra[1]), 1):g}",
+        )
+        for t in targets
+    )
+
+
+def _describe_layout(entry: DiffEntry) -> str:
+    """KRI-1558: "Made you small in the bottom-left corner in part 1"."""
+    layout, corner = entry.targets[0].after
+    where = _layout_where(entry.targets)
+    if layout == "own":
+        return say(en="Put you full screen {where}", tr="{where} tam ekrandasın", where=where)
+    if layout == "full":
+        return say(
+            en="Put you full size over the background {where}",
+            tr="{where} arka planın önünde tam boy gösteriliyorsun",
+            where=where,
+        )
+    if layout == "picture":
+        return say(
+            en="Showed the picture alone {where}",
+            tr="{where} sadece görsel gösteriliyor",
+            where=where,
+        )
+    if corner == "small_bottom_right":
+        return say(
+            en="Made you small in the bottom-right corner {where}",
+            tr="{where} sağ alt köşede küçük gösteriliyorsun",
+            where=where,
+        )
+    if corner == "small_bottom_left":
+        return say(
+            en="Made you small in the bottom-left corner {where}",
+            tr="{where} sol alt köşede küçük gösteriliyorsun",
+            where=where,
+        )
+    if corner == "small_top_right":
+        return say(
+            en="Made you small in the top-right corner {where}",
+            tr="{where} sağ üst köşede küçük gösteriliyorsun",
+            where=where,
+        )
+    if corner == "small_top_left":
+        return say(
+            en="Made you small in the top-left corner {where}",
+            tr="{where} sol üst köşede küçük gösteriliyorsun",
+            where=where,
+        )
+    return say(
+        en="Made you small on screen {where}",
+        tr="{where} ekranda küçük gösteriliyorsun",
+        where=where,
+    )
+
+
+def _describe_dim(entry: DiffEntry, who: str) -> str:
+    """The receipt for a dim: "Dimmed clip 2 40%", "Removed the dim from 3 clips"."""
+    afters = {t.after for t in entry.targets}
+    if afters == {None}:
+        return say(en="Removed the dim from {who}", tr="{who} karartması kaldırıldı", who=who)
+    if len(afters) != 1:
+        return say(en="Changed the dim of {who}", tr="{who} karartması değişti", who=who)
+    percent = round(next(iter(afters)) * 100)
+    return say(
+        en="Dimmed {who} {percent}%", tr="{who} %{percent} karartıldı", who=who, percent=percent
+    )
 
 
 def _describe_tilt(entry: DiffEntry, who: str) -> str:
@@ -1284,6 +1614,8 @@ def describe_entry(entry: DiffEntry, *, live_text_count: int = 0) -> str:
             return say(en="Re-cropped {who}", tr="{who} yeniden kırpıldı", who=who)
         if name == "tilt":
             return _describe_tilt(entry, who)
+        if name == "dim":
+            return _describe_dim(entry, who)
         if name == "muted":
             return say(
                 en=(f"Muted {who}" if first.after else f"Unmuted {who}"),
@@ -1376,6 +1708,8 @@ def describe_entry(entry: DiffEntry, *, live_text_count: int = 0) -> str:
             tr=_ADDED_REMOVED[verb][1],
             what=_plural(len(entry.targets), "picture", "görsel"),
         )
+    if lane == "speaker_background":
+        return _describe_background(entry)
     if lane == "visual_media":
         return say(en="Removed visual items", tr="Görsel öğeler kaldırıldı")
     if lane == "speech_cut":
@@ -1388,7 +1722,7 @@ def describe_entry(entry: DiffEntry, *, live_text_count: int = 0) -> str:
 
 
 def describe_diff(
-    entries: Iterable[DiffEntry], *, live_text_count: int = 0, limit: int = 4
+    entries: Iterable[DiffEntry], *, live_text_count: int = 0, limit: int | None = 4
 ) -> list[str]:
     """Short sentences for the deliberate entries (derived side effects are left out)."""
     out: list[str] = []

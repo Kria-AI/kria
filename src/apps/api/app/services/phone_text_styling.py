@@ -98,15 +98,30 @@ def approval_text_policy(strategy: dict) -> dict | None:
     branch the worker never takes. The creator's saved direction is left out: it only
     narrows the fonts the role-scoped pass picks after the plan.
     """
+    from app.services.client_protocol import current_client_protocol
+
+    return asked_text_policy(strategy, "", client_protocol=current_client_protocol())
+
+
+def asked_text_policy(strategy: dict, request: str, *, client_protocol: int | None) -> dict | None:
+    """What `stamp_phone_text_style` will pin from a draft's own inputs: her words for this video
+    (``request``, which can ask for a title look) and the approving build's informative-text
+    stamp. KRI-1660 asks an intro look only where the pinned policy will let the worker draw it.
+    The creator's saved direction is left out (see `approval_text_policy`)."""
     from app.config import settings
 
     if not settings.phone_text_styling_enabled:
         return None
-    return {
-        "version": PHONE_TEXT_STYLE_VERSION,
-        "preferences": {"all_text": {}},
-        "requested": requested_style(strategy or {}, ""),
-    }
+    from app.pipeline.informative_text import stamp_policy
+
+    return stamp_policy(
+        {
+            "version": PHONE_TEXT_STYLE_VERSION,
+            "preferences": {"all_text": {}},
+            "requested": requested_style(strategy or {}, request),
+        },
+        client_protocol=client_protocol,
+    )
 
 
 def stamp_phone_text_style(job) -> None:
@@ -159,7 +174,13 @@ def stamp_phone_text_style(job) -> None:
             ask = ask.without_shape()
     if ask is not None:
         stamped["caption_ask"] = ask.as_dict()
-    current[PHONE_TEXT_STYLE_FIELD] = stamped
+    from app.pipeline.informative_text import stamp_policy
+    from app.services.phone_rollout import stamped_client_protocol
+
+    current[PHONE_TEXT_STYLE_FIELD] = stamp_policy(
+        stamped,
+        client_protocol=stamped_client_protocol(candidates.get("creator_client_protocol")),
+    )
     job.assembly_plan = current
 
 
@@ -214,6 +235,8 @@ def style_rows(
         return copy.deepcopy(rows)
     if policy.get("version") != PHONE_TEXT_STYLE_VERSION:
         raise ValueError("This text styling version is not supported")
+    from app.pipeline.informative_text import policy_enabled, shapes_enabled
+
     return resolve_phone_text_style(
         rows,
         preferences=policy.get("preferences"),
@@ -222,29 +245,58 @@ def style_rows(
         canvas=canvas or PORTRAIT,
         excluded_boxes=excluded_boxes,
         background_frames=background_frames,
+        informative=policy_enabled(policy),
+        shapes=shapes_enabled(policy),
     )
+
+
+# The agent prompt's rule: script and handwritten faces only for one to three short words.
+SCRIPT_CATEGORIES = frozenset({"script", "handwriting"})
+SCRIPT_MAX_WORDS = 3
 
 
 def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str = "") -> dict:
     from app.agents._model_client import default_client
     from app.agents._runtime import RunContext
-    from app.agents.phone_typography import PhoneTypographyAgent, PhoneTypographyInput
+    from app.agents.phone_typography import (
+        LegacyPhoneTypographyAgent,
+        PhoneTypographyAgent,
+        PhoneTypographyInput,
+    )
+    from app.pipeline.informative_text import CREATOR_FIELDS_KEY, authored_fields, policy_enabled
     from app.pipeline.phone_text_style import _covers, coverage_text, text_role
     from app.services.pipeline_trace import record_pipeline_event
 
-    roles = {}
+    # KRI-1584: on a stamped job this is the one font owner. Favourites are ranked, not a
+    # filter; the footage, not the edit type, is the mood; a font a design or the creator set
+    # is never re-picked; and every role's decision is traced with its reason.
+    informative = policy_enabled(policy)
+    if informative:
+        mood = str(policy.get("_footage_mood") or "")
+    roles, decisions, short = {}, {}, {}
     preferences, requested = policy.get("preferences") or {}, policy.get("requested") or {}
     for role in sorted({text_role(row) for row in rows}):
         rule = effective_text_rule(preferences, requested, role)
-        if rule.get("font_family"):
+        role_rows = [row for row in rows if text_role(row) == role]
+        open_rows = [row for row in role_rows if "font_family" not in authored_fields(row)]
+        if rule.get("font_family") and (open_rows or not informative):
+            decisions[role] = {
+                "font": rule["font_family"],
+                "source": "saved_rule",
+                "reason": "A saved or requested text rule names this font.",
+            }
             continue
-        texts = [
-            coverage_text(row)
-            for row in rows
-            if text_role(row) == role
-            and "font_family"
-            not in ((row.get("source_params") or {}).get("creator_style_fields") or [])
-        ]
+        if informative and not open_rows:
+            mine = any(
+                "font_family" in ((row.get("source_params") or {}).get(CREATOR_FIELDS_KEY) or [])
+                for row in role_rows
+            )
+            decisions[role] = {
+                "fonts": sorted({str(row.get("font_family")) for row in role_rows}),
+                "source": "creator" if mine else "design",
+            }
+            continue
+        texts = [coverage_text(row) for row in open_rows]
         eligible = [
             font
             for font in dict.fromkeys([*rule.get("favorite_fonts", []), *CURATED_PHONE_FONTS])
@@ -252,34 +304,192 @@ def select_fonts(rows: list[dict], policy: dict, *, mood: str = "", job_id: str 
             and all(_covers(font, text) for text in texts)
         ]
         favorites = [font for font in rule.get("favorite_fonts", []) if font in eligible]
-        roles[role] = {"eligible_fonts": favorites or eligible, "wording": " ".join(texts)[:1200]}
+        roles[role] = {
+            "eligible_fonts": eligible if informative else favorites or eligible,
+            "wording": " ".join(texts)[:1200],
+        }
+        if not informative:
+            continue
+        if favorites:
+            roles[role]["preferred_fonts"] = favorites
+        if hint := _earlier_font(open_rows, eligible):
+            roles[role]["hint"] = hint
+        short[role] = all(len(text.split()) <= SCRIPT_MAX_WORDS for text in texts)
     if not roles:
+        _record_font_decision(policy, decisions, mood, informative=informative)
         return {}
     try:
-        result = PhoneTypographyAgent(default_client()).run(
-            PhoneTypographyInput(roles=roles, mood=mood[:300]), ctx=RunContext(job_id=job_id)
+        agent = PhoneTypographyAgent if informative else LegacyPhoneTypographyAgent
+        result = agent(default_client()).run(
+            PhoneTypographyInput(
+                roles=roles,
+                mood=mood[:300],
+                fonts=_font_traits(roles) if informative else {},
+            ),
+            ctx=RunContext(job_id=job_id),
         )
-        return {
+        chosen = {
             role: font
             for role, font in result.fonts.items()
             if role in roles and font in roles[role]["eligible_fonts"]
         }
-    except Exception:  # noqa: BLE001 - bounded best-effort aesthetic selection
+        for role, font in chosen.items():
+            decisions[role] = {
+                "font": font,
+                "source": "agent",
+                "reason": result.reasons.get(role, ""),
+            }
+        _record_font_decision(policy, decisions, mood, informative=informative)
+        return chosen
+    except Exception as exc:  # noqa: BLE001 - bounded best-effort aesthetic selection
         record_pipeline_event(
             "text",
             "font_selection_fallback",
             {"roles": list(roles), "version": PHONE_TEXT_STYLE_VERSION},
         )
-        return {}
+        if not informative:
+            return {}
+        fallback = _fallback_fonts(roles, short)
+        failed = f"The font pick failed ({type(exc).__name__})"
+        for role in roles:
+            decisions[role] = {
+                "font": fallback.get(role),
+                "source": "fallback",
+                "reason": f"{failed}; the hint or her first readable favourite is kept."
+                if role in fallback
+                else f"{failed}; the resolver's own font order decides.",
+            }
+        _record_font_decision(policy, decisions, mood, informative=informative)
+        return fallback
+
+
+def _fallback_fonts(roles: dict, short: dict) -> dict:
+    """A stamped job's fonts when the pick fails: the earlier layer's font, else her first
+    drawable favourite, never a script or handwritten face on wording longer than a few words.
+
+    Captions get none, and neither does a role with no hint and no favourite: the resolver's own
+    order (the caption face for captions) decides those.
+    """
+    from app.pipeline.font_coverage import _registry
+
+    registry = _registry().get("fonts") or {}
+
+    def readable(font: str, role: str) -> bool:
+        category = str(registry.get(font, {}).get("category") or "")
+        return short[role] or category not in SCRIPT_CATEGORIES
+
+    fallback = {}
+    for role, entry in roles.items():
+        if role == "caption" or not (entry.get("hint") or entry.get("preferred_fonts")):
+            continue
+        hint = entry.get("hint")
+        ranked = [hint] if hint and readable(hint, role) else []
+        ranked += [font for font in entry.get("preferred_fonts") or [] if readable(font, role)]
+        ranked += [font for font in entry["eligible_fonts"] if readable(font, role)]
+        if ranked:
+            fallback[role] = ranked[0]
+    return fallback
+
+
+def _earlier_font(rows: list[dict], eligible: list[str]) -> str | None:
+    """The font an earlier writer chose for these rows, as a hint for the one decision.
+
+    Only a chat ``add_text`` row records which of its fields are defaults, so only its font is a
+    known choice, and only when it is not the Playfair default. A guided row's font is a copy of
+    the proposal's, which under a phone policy is a provisional face (``_fit_typography``), and
+    the proposal itself is no hint for the same reason.
+    """
+    from app.pipeline.informative_text import DEFAULT_FIELDS_KEY
+
+    for row in rows:
+        source = row.get("source_params") or {}
+        if DEFAULT_FIELDS_KEY not in source or "font_family" in source[DEFAULT_FIELDS_KEY]:
+            continue
+        if row.get("font_family") in eligible:
+            return row["font_family"]
+    return None
+
+
+def _font_traits(roles: dict) -> dict:
+    from app.pipeline.font_coverage import _registry
+
+    registry = _registry().get("fonts") or {}
+    return {
+        font: {
+            "category": str(registry.get(font, {}).get("category") or ""),
+            "vibe": str(registry.get(font, {}).get("vibe") or ""),
+        }
+        for role in roles.values()
+        for font in role["eligible_fonts"]
+    }
+
+
+def _record_font_decision(policy: dict, decisions: dict, mood: str, *, informative: bool) -> None:
+    """Trace the generation's font decisions so far. The caption pick is its own selection call
+    (decision 4.9), so each event carries every role decided earlier in the generation and the
+    last event alone is the whole decision."""
+    if not informative or not decisions:
+        return
+    from app.services.pipeline_trace import record_pipeline_event
+
+    so_far = policy.setdefault("_font_decisions", {})
+    so_far.update(copy.deepcopy(decisions))
+    record_pipeline_event(
+        "text",
+        "font_decision",
+        {"version": 1, "mood": mood[:300], "roles": copy.deepcopy(so_far)},
+    )
+
+
+def footage_mood(snapshot: dict) -> str:
+    """What the approved footage looks like, from its clip analysis, for the font choice."""
+    from app.services.clip_understanding import clip_record
+
+    proposal = (snapshot.get("guided_edit") or {}).get("approved_proposal") or {}
+    selected = set(proposal.get("selected_media_ids") or [])
+    phrases: list[str] = []
+    for media in proposal.get("media") or []:
+        if not isinstance(media, dict) or (selected and media.get("media_id") not in selected):
+            continue
+        record = clip_record(media.get("analysis"), kind=str(media.get("kind") or "video"))
+        phrases += [record.setting, record.subject, record.activity, record.visibility]
+    return _join_mood(phrases)
+
+
+def _join_mood(phrases) -> str:
+    return "; ".join(dict.fromkeys(p.strip() for p in phrases if p and p.strip()))[:300]
+
+
+def register_generation_footage(clip_metas) -> None:
+    """The footage mood for a writer whose snapshot has no approved proposal (the voiceover
+    montage), from its own clip analysis. Stamped jobs only; a proposal's mood is kept."""
+    from app.pipeline.informative_text import policy_enabled
+
+    policy = _POLICY.get()
+    if not policy or not policy_enabled(policy) or policy.get("_footage_mood"):
+        return
+    policy["_footage_mood"] = _join_mood(
+        str(getattr(meta, name, "") or "")
+        for meta in clip_metas or []
+        for name in ("setting", "detected_subject", "activity")
+    )
 
 
 @contextmanager
 def phone_text_policy_scope(policy: dict | None):
+    from app.pipeline.informative_text import (
+        informative_text_scope,
+        policy_enabled,
+        shapes_enabled,
+    )
     from app.pipeline.phone_text_style import phone_text_measurement_scope
 
     token = _POLICY.set(copy.deepcopy(policy))
     try:
-        with phone_text_measurement_scope():
+        with (
+            phone_text_measurement_scope(),
+            informative_text_scope(policy_enabled(policy), shapes=shapes_enabled(policy)),
+        ):
             yield
     finally:
         _POLICY.reset(token)
@@ -310,6 +520,10 @@ def _scoped_generation(function, job_id, snapshot, *args, **kwargs):
         from app.services.phone_sources import PHONE_SOURCES_FIELD
 
         policy["_source_bindings"] = snapshot.get(PHONE_SOURCES_FIELD) or []
+        from app.pipeline.informative_text import policy_enabled
+
+        if policy_enabled(policy):
+            policy["_footage_mood"] = footage_mood(snapshot)
     return function(job_id, snapshot, *args, **kwargs)
 
 
@@ -608,6 +822,12 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
                         mark[3] / canvas.height,
                     ),
                     "watermark",
+                ),
+                # Tahini run: a narrated title styled first (`narrated_title_readable`) keeps
+                # its top spot; the captions keep off it. None registered: as before.
+                *(
+                    Obstacle(tuple(title["box"]), "text")
+                    for title in policy.get("_title_boxes") or []
                 ),
             ]
             _place(
@@ -1224,10 +1444,15 @@ def _beside_corner_speaker(look, cues: list[dict], canvas):
 
     policy = _POLICY.get()
     layout = policy.get("_speaker_layout") or {}
-    if layout.get("frame") is None or not settings.speaker_frame_caption_faces_enabled:
+    if (
+        layout.get("frame") is None and not layout.get("layouts")
+    ) or not settings.speaker_frame_caption_faces_enabled:
         return None
     canvas = canvas or PORTRAIT
-    spans = layout.get("full_screen") or []
+    # KRI-1558: with layout windows she sits in a corner only in their `small` sections (and,
+    # with a layer frame, where no layout covers); everywhere else is treated like a full-screen
+    # span here: a caption that starts there keeps its x.
+    spans = _not_in_corner(layout) if layout.get("layouts") else layout.get("full_screen") or []
     faces = [f for f in policy.get("_face_boxes") or [] if isinstance(f, dict)]
     # Her face where the corner frame draws it: every box outside a full-screen span.
     corner = [f for f in faces if not _inside(float(f["start_s"]), float(f["end_s"]), spans)]
@@ -1685,6 +1910,24 @@ def _record_speaker_layout(policy: dict, background) -> None:
         else {"width": frame.width_fraction, "x": frame.x_fraction, "y": frame.y_fraction},
         "full_screen": [{"start_s": float(s.start_s), "end_s": float(s.end_s)} for s in spans],
     }
+    layouts = getattr(background, "layout_windows", None) or ()
+    if layouts:
+        # KRI-1558: how she is drawn per section; absent while unused (byte-identical policy).
+        policy["_speaker_layout"]["layouts"] = [
+            {
+                "start_s": float(w.start_s),
+                "end_s": float(w.end_s),
+                "layout": str(w.layout),
+                "frame": None
+                if w.speaker_frame is None
+                else {
+                    "width": w.speaker_frame.width_fraction,
+                    "x": w.speaker_frame.x_fraction,
+                    "y": w.speaker_frame.y_fraction,
+                },
+            }
+            for w in layouts
+        ]
     if policy.get("_environment_sampled") and "_face_boxes_raw" in policy:
         before = policy.get("_face_boxes")
         policy["_face_boxes"] = _faces_where_drawn(policy["_face_boxes_raw"], policy)
@@ -1762,7 +2005,11 @@ def _faces_where_drawn(boxes: list[dict], policy: dict) -> list[dict]:
 
     layout = policy.get("_speaker_layout") or {}
     frame = layout.get("frame")
-    if not boxes or frame is None or not settings.speaker_frame_caption_faces_enabled:
+    if not boxes or not settings.speaker_frame_caption_faces_enabled:
+        return list(boxes)
+    if layout.get("layouts"):
+        return _faces_by_layout(boxes, layout)
+    if frame is None:
         return list(boxes)
     spans = layout.get("full_screen") or []
     mapped: list[dict] = []
@@ -1776,6 +2023,89 @@ def _faces_where_drawn(boxes: list[dict], policy: dict) -> list[dict]:
         for piece_start, piece_end in _outside(start, end, spans) if spans else [(start, end)]:
             mapped.append({**face, "start_s": piece_start, "end_s": piece_end, "box": box})
     return mapped
+
+
+def _drawn_at(layout: dict, t: float) -> tuple[str, dict | None]:
+    """KRI-1558: how she is drawn at ``t`` per the recorded layout: ``("full", None)``,
+    ``("frame", frame)`` or ``("hidden", None)`` (a ``picture`` section: no face on screen).
+    Full-screen spans win, then the layout windows, then the layer frame."""
+    if any(span["start_s"] <= t < span["end_s"] for span in layout.get("full_screen") or []):
+        return "full", None
+    for window in layout.get("layouts") or []:
+        if window["start_s"] <= t < window["end_s"]:
+            if window["layout"] == "picture":
+                return "hidden", None
+            if window["layout"] == "small" and window.get("frame") is not None:
+                return "frame", window["frame"]
+            return "full", None
+    frame = layout.get("frame")
+    return ("frame", frame) if frame is not None else ("full", None)
+
+
+def _layout_pieces(
+    layout: dict, start: float, end: float
+) -> list[tuple[float, float, str, dict | None]]:
+    """``[start, end)`` cut where the way she is drawn changes (KRI-1558), each piece with
+    `_drawn_at` its middle; neighbours drawn alike merged."""
+    cuts = {start, end}
+    for span in [*(layout.get("full_screen") or []), *(layout.get("layouts") or [])]:
+        for point in (float(span["start_s"]), float(span["end_s"])):
+            if start < point < end:
+                cuts.add(point)
+    points = sorted(cuts)
+    pieces: list[tuple[float, float, str, dict | None]] = []
+    for a, b in zip(points, points[1:], strict=False):
+        if b - a <= 1e-3:
+            continue
+        how, frame = _drawn_at(layout, (a + b) / 2)
+        if pieces and pieces[-1][2:] == (how, frame) and abs(pieces[-1][1] - a) <= 1e-3:
+            pieces[-1] = (pieces[-1][0], b, how, frame)
+        else:
+            pieces.append((a, b, how, frame))
+    return pieces
+
+
+def _faces_by_layout(boxes: list[dict], layout: dict) -> list[dict]:
+    """KRI-1558: ``boxes`` where the phone draws them per section: mapped into a ``small``
+    section's frame (dropped when that lands off the canvas), full-frame in an ``own`` / ``full``
+    section or a full-screen span, and gone in a ``picture`` section (she is not drawn)."""
+    mapped: list[dict] = []
+    for face in boxes:
+        for start, end, how, frame in _layout_pieces(
+            layout, float(face["start_s"]), float(face["end_s"])
+        ):
+            if how == "hidden":
+                continue
+            if how == "full" or frame is None:
+                mapped.append({**face, "start_s": start, "end_s": end})
+                continue
+            box = _in_frame(face["box"], frame)
+            if box[2] > 0 and box[0] < 1 and box[3] > 0 and box[1] < 1:
+                mapped.append({**face, "start_s": start, "end_s": end, "box": box})
+    return mapped
+
+
+# KRI-1558: the end of "the rest of the video" for a span computed without the edit's length.
+_LAYOUT_OPEN_END_S = 1800.0
+
+
+def _not_in_corner(layout: dict) -> list[dict]:
+    """KRI-1558: the spans where she is NOT drawn small in a corner (full-screen spans, ``own`` /
+    ``full`` / ``picture`` sections and, without a layer frame, time no layout covers), as
+    ``{"start_s", "end_s"}`` rows like the full-screen spans `_beside_corner_speaker` reads."""
+    corner: list[tuple[float, float]] = []
+    for start, end, how, _frame in _layout_pieces(layout, 0.0, _LAYOUT_OPEN_END_S):
+        if how == "frame":
+            corner.append((start, end))
+    out: list[dict] = []
+    cursor = 0.0
+    for start, end in corner:
+        if start > cursor + 1e-3:
+            out.append({"start_s": cursor, "end_s": start})
+        cursor = max(cursor, end)
+    if cursor < _LAYOUT_OPEN_END_S - 1e-3:
+        out.append({"start_s": cursor, "end_s": _LAYOUT_OPEN_END_S})
+    return out
 
 
 def _segments(spec: dict, until: float) -> list[tuple[float, float, dict]]:
@@ -2126,6 +2456,46 @@ def generation_title_frames() -> list:
     ]
 
 
+def narrated_title_readable(row: dict, *, canvas) -> dict:
+    """Tahini run (`NARRATED_TITLE_LEGIBILITY_ENABLED`, checked by the caller): the styled phone
+    narrated title ``row`` made readable on the footage it lands on.
+
+    * White, not the automatic fill's mid grey (#767676 over food and hands), unless the creator
+      set the title's colour (her saved or asked rule, or the row's ``creator_style_fields``).
+    * A dark outline where its block still reads under 4.5:1 on the sampled frames
+      (`phone_title_legibility.narrated_title_outline`; receipt ``variant["title_legibility"]``).
+    * Its final block recorded so the captions, styled after it, keep off it while it is up
+      (`generation_caption_look`).
+
+    No policy: ``row`` unchanged."""
+    policy = _POLICY.get()
+    if not policy:
+        return row
+    from app.pipeline.phone_text_style import animation_box, measure_box
+    from app.pipeline.phone_title_legibility import narrated_title_outline
+
+    row = copy.deepcopy(row)
+    authored = set((row.get("source_params") or {}).get("creator_style_fields") or [])
+    rule = effective_text_rule(
+        policy.get("preferences") or {}, policy.get("requested") or {}, "title"
+    )
+    if "color" not in rule and "color" not in authored:
+        row["color"] = "#FFFFFF"
+    row, receipt = narrated_title_outline(row, generation_title_frames(), canvas=canvas)
+    register_title_legibility(receipt)
+    boxes = [box for box in policy.get("_title_boxes") or [] if box["id"] != row["id"]]
+    boxes.append(
+        {
+            "id": row["id"],
+            "start_s": float(row["start_s"]),
+            "end_s": float(row["end_s"]),
+            "box": animation_box(row, measure_box(row, canvas), canvas),
+        }
+    )
+    policy["_title_boxes"] = boxes
+    return row
+
+
 def register_title_legibility(receipt: dict | None) -> None:
     """Hold the title legibility receipt `generation_style_fields` writes as
     ``variant["title_legibility"]``."""
@@ -2205,11 +2575,11 @@ def style_guided_generation(plan, bindings, *, job_id: str) -> dict:
     raw = plan.model_dump(mode="json", exclude_none=False)
     lanes = ("text_elements", "context_label_text_elements", "narration_label_text_elements")
     rows = [row for lane in lanes for row in raw.get(lane) or []]
-    from app.pipeline.phone_text_style import text_role
+    from app.pipeline.phone_text_style import TITLE_LIKE_ROLES, text_role
 
     for lane in lanes[1:]:
         for row in raw.get(lane) or []:
-            if text_role(row) == "title":
+            if text_role(row) in TITLE_LIKE_ROLES:
                 row["source_params"] = {
                     **(row.get("source_params") or {}),
                     "phone_text_role": "label",
@@ -2228,7 +2598,8 @@ def style_guided_generation(plan, bindings, *, job_id: str) -> dict:
                     3,
                 )
                 for row in rows
-                if text_role(row) in {"title", "label", "pinned", "caption", "lyric"}
+                if text_role(row)
+                in {"title", "label", "pinned", "caption", "lyric", "research", "hook"}
                 for fraction in (0.02, 0.25, 0.5, 0.75, 0.98)
             }
         )
@@ -2288,6 +2659,8 @@ def style_guided_generation(plan, bindings, *, job_id: str) -> dict:
             record_pipeline_event("text", "styling_face_sample", {"decision": "unavailable"})
     if policy is not None:
         policy["_background_frames"] = frames
+        # KRI-1660: her intro look is placed after this pass (`_guided_creator_look`).
+        policy["_guided_face_boxes"] = boxes
     styled = generation_style_rows(
         rows,
         canvas=canvas_for_orientation(plan.output_orientation),

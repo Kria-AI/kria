@@ -313,6 +313,8 @@ def test_create_turn_returns_202_and_publishes_committed_turn(
         "manual_edits": None,
         "protected_region": None,
         "moment_order": None,
+        "clip_order_ops": None,
+        "research_selection": None,
     }
     publish.assert_called_once_with(str(turn_id))
     db.rollback.assert_not_awaited()
@@ -808,7 +810,7 @@ def test_decide_approval_returns_typed_failure_and_rolls_back(
         side_effect=RuntimeFailure(
             409,
             "approval_expired",
-            "This approval expired. Ask Kria to prepare it again.",
+            "This plan timed out. Ask Kria to prepare it again.",
             phase="approval",
             recovery="refresh_replan",
             current_revision=11,

@@ -140,7 +140,6 @@ final class DrawingJourneyUITests: XCTestCase {
             XCTAssertEqual(watched.map { tile($0).frame }, rest, "picking \(entrance) must not move any tile")
             XCTAssertEqual(speed.frame, speedFrame, "nor the speed row (picking \(entrance))")
             XCTAssertEqual(speed.isEnabled, entrance == "entrance-draw", "the speed only applies to the Draw entrance")
-            XCTAssertEqual(app.staticTexts["Draw only"].exists, entrance != "entrance-draw", "the readout says so in the same row")
             if entrance == "entrance-fade" { attach(app, "Animation tab, entrance Fade (nothing moved)") }
         }
         tile("exit-fade").tap()

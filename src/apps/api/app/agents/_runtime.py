@@ -221,6 +221,16 @@ class ProviderOutcomeUnknownError(TerminalError):
     """Provider work may still be running; retrying could double-charge."""
 
 
+class PaidCallAlreadySettledError(ProviderOutcomeUnknownError):
+    """The ledger already holds this exact call, and it finished.
+
+    Nothing is running at the provider, so this is not a timeout: the caller re-sent a call it
+    already paid for under an unchanged key (prod cc3e380b: a second text compose and a worker
+    retry sent the same research search). Same fence as its parent, but it is our defect, so
+    chat must not say "the AI took too long" and the worker must not retry it unchanged.
+    """
+
+
 class ProviderDeadlineExceededError(ProviderOutcomeUnknownError):
     """Our own per-call deadline fired while the provider was still working.
 
@@ -397,6 +407,13 @@ class ModelInvocation:
     tokens_tool: int = 0
     token_details: dict[str, Any] = field(default_factory=dict)
     finish_status: str = "completed"
+    # Gemini keeps model_used as its fallback pricing identity when SDK metadata is absent.
+    # False distinguishes that fallback from a provider report; None is for other clients.
+    model_version_reported: bool | None = None
+
+    @property
+    def resolved_model(self) -> str | None:
+        return None if self.model_version_reported is False else self.model_used
 
 
 @dataclass(slots=True)
@@ -1103,8 +1120,8 @@ class Agent(ABC, Generic[InputT, OutputT]):
 
             if provider is not None:
                 from app.services.ai_cost_control import (  # noqa: PLC0415
-                    PRICE_VERSION,
                     UsageMeter,
+                    price_version_for_model,
                     settle_paid_call,
                 )
 
@@ -1118,11 +1135,12 @@ class Agent(ABC, Generic[InputT, OutputT]):
                         tokens_tool=inv.tokens_tool,
                         token_details=inv.token_details,
                         provider_request_id=inv.provider_request_id,
-                        resolved_model=inv.model_used or model,
+                        resolved_model=inv.resolved_model,
+                        requested_model=model,
                     ),
                 )
                 stats.settled_cost_usd += metered_cost
-                stats.price_version = stats.price_version or PRICE_VERSION
+                stats.price_version = stats.price_version or price_version_for_model(model)
 
             stats.tokens_in += inv.tokens_in
             stats.tokens_out += inv.tokens_out

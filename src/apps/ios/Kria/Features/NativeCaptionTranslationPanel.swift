@@ -65,17 +65,11 @@ struct NativeCaptionTranslationPanel: View {
                 }
                 .padding(.horizontal, 12)
                 .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 12))
-            } else {
-                Text("Add a smaller line under your captions in a second language. Pick the language:")
-                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             languagePicker
             statusLine
             if track != nil {
-                ForEach(Array(cues.enumerated()), id: \.element.id) { index, cue in
-                    lineRow(cue, number: index + 1)
-                }
+                ForEach(cues, id: \.id) { lineRow($0) }
             }
         }
     }
@@ -86,27 +80,21 @@ struct NativeCaptionTranslationPanel: View {
         let languages = session.captionTranslationLanguages.map(Language.init(rawValue:))
         let current = Language(rawValue: track?.language ?? "")
         let layout = stacksControls ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-        return VStack(alignment: .leading, spacing: 6) {
-            layout {
-                Text("Language").frame(width: stacksControls ? nil : 74, alignment: .leading)
-                NativeEditorPanelTabs(
-                    tabs: languages,
-                    selection: Binding(get: { current }, set: { picked in
-                        guard picked != current || track == nil else { return }
-                        Task { await session.translateCaptions(to: picked.rawValue) }
-                    }),
-                    accessibilityPrefix: "native-editor-translation-language",
-                    identifier: { "native-editor-translation-language-" + $0.rawValue },
-                    isEnabled: { _ in !isTranslating },
-                    title: { NativeEditorSession.captionLanguageName($0.rawValue) }
-                )
-            }
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            if let spoken = session.spokenCaptionLanguage {
-                Text("Captions are in \(NativeEditorSession.captionLanguageName(spoken)).")
-                    .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-            }
+        return layout {
+            Text("Language").frame(width: stacksControls ? nil : 74, alignment: .leading)
+            NativeEditorPanelTabs(
+                tabs: languages,
+                selection: Binding(get: { current }, set: { picked in
+                    guard picked != current || track == nil else { return }
+                    Task { await session.translateCaptions(to: picked.rawValue) }
+                }),
+                accessibilityPrefix: "native-editor-translation-language",
+                identifier: { "native-editor-translation-language-" + $0.rawValue },
+                isEnabled: { _ in !isTranslating },
+                title: { NativeEditorSession.captionLanguageName($0.rawValue) }
+            )
         }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
     }
 
     private var isTranslating: Bool {
@@ -126,11 +114,6 @@ struct NativeCaptionTranslationPanel: View {
             .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("native-editor-translation-status")
-        case .finished(_, let dropped) where dropped > 0:
-            Text("\(dropped) lines couldn’t be translated, so they show no translated line.")
-                .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityIdentifier("native-editor-translation-status")
         case .finished:
             EmptyView()
         case .failed(let language, let reason):
@@ -154,11 +137,9 @@ struct NativeCaptionTranslationPanel: View {
         }
     }
 
-    private func lineRow(_ cue: EditorCaptionCue, number: Int) -> some View {
+    private func lineRow(_ cue: EditorCaptionCue) -> some View {
         let selected = session.selection == EditorSelection(kind: .captionTranslation, id: cue.id)
         return HStack(alignment: .top, spacing: 10) {
-            Text(String(number)).font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
-                .frame(minWidth: 22, alignment: .leading)
             VStack(alignment: .leading, spacing: 4) {
                 Text(cue.text).font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -170,22 +151,17 @@ struct NativeCaptionTranslationPanel: View {
                 .foregroundStyle(KriaColor.ink)
                 .focused($focusedLine, equals: cue.id)
                 .submitLabel(.done)
-                .accessibilityLabel(String(localized: "Translated line \(number)"))
+                .accessibilityLabel(String(localized: "Translated line", comment: "Panel title: the smaller translated caption line"))
                 .accessibilityIdentifier("native-editor-translation-line-" + cue.id)
                 if session.captionTranslationIsStale(id: cue.id) {
-                    HStack(spacing: 8) {
-                        Text("The caption changed. This translation may be out of date.")
-                            .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Button {
-                            Task { await session.retranslateCaption(id: cue.id) }
-                        } label: {
-                            Text("Re-translate").font(KriaFont.body(13).weight(.semibold))
-                                .frame(minHeight: 44).contentShape(Rectangle())
-                        }
-                        .disabled(isTranslating)
-                        .accessibilityIdentifier("native-editor-translation-retranslate-" + cue.id)
+                    Button {
+                        Task { await session.retranslateCaption(id: cue.id) }
+                    } label: {
+                        Text("Re-translate")
                     }
+                    .buttonStyle(KriaButtonStyle(role: .primary, size: .medium, fullWidth: true))
+                    .disabled(isTranslating)
+                    .accessibilityIdentifier("native-editor-translation-retranslate-" + cue.id)
                 }
             }
         }
@@ -232,16 +208,17 @@ struct NativeCaptionTranslationPanel: View {
                     accessibilityID: "native-editor-translation-font"
                 ) { session.setCaptionTranslationFont($0) }
             }
-            HStack(spacing: 12) {
-                Text(String(localized: "Outline", comment: "Caption text outline")).frame(width: 66, alignment: .leading)
-                NativePaperSlider(session: session, value: Binding(
+            let stroke = Int(track?.strokeWidth ?? CaptionTranslationLook.defaultStroke(spoken: spokenStroke))
+            NativeLabeledSlider(
+                session: session, title: String(localized: "Outline", comment: "Caption text outline"),
+                accessibilityName: String(localized: "Translated line outline"),
+                value: Binding(
                     get: { track?.strokeWidth ?? CaptionTranslationLook.defaultStroke(spoken: spokenStroke) },
                     set: { session.setCaptionTranslationStroke($0) }
-                ), bounds: 0...12, step: 1, label: String(localized: "Translated line outline"))
-                Text("\(Int(track?.strokeWidth ?? CaptionTranslationLook.defaultStroke(spoken: spokenStroke))) px")
-                    .monospacedDigit().frame(width: 44, alignment: .trailing)
-            }
-            .frame(minHeight: 44)
+                ),
+                in: 0...12, step: 1, valueText: "\(stroke)", accessibilityValue: String(localized: "\(stroke) pixels"),
+                identifier: "native-editor-translation-outline"
+            )
         }
     }
 
@@ -276,18 +253,21 @@ struct NativeCaptionTranslationPanel: View {
                 isEnabled: { $0 == all || line != nil },
                 title: { $0 == all ? String(localized: "All lines") : (line.map { String(localized: "Line \($0.number)") } ?? String(localized: "One line")) }
             )
-            Text(line == nil ? String(localized: "To change one line, tap it on the video or in Lines first.")
-                 : scope == .all ? String(localized: "Changes every translated line.") : String(localized: "Only this line changes."))
-                .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
-            HStack {
-                Text("Size").frame(width: 66, alignment: .leading)
-                NativePaperSlider(session: session, value: Binding(
+            if line == nil {
+                Text("To change one line, tap it on the video or in Lines first.")
+                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
+            }
+            let size = Int(session.captionTranslationSize(scope))
+            NativeLabeledSlider(
+                session: session, title: String(localized: "Size"),
+                accessibilityName: String(localized: "Translated line size in output pixels"),
+                value: Binding(
                     get: { session.captionTranslationSize(scope) },
                     set: { session.setCaptionTranslationSize(scope, size: $0) }
-                ), bounds: CaptionTranslationLook.sizeRange, step: 1, label: String(localized: "Translated line size in output pixels"))
-                Text("\(Int(session.captionTranslationSize(scope))) px").monospacedDigit().frame(width: 62)
-            }
-            .frame(minHeight: 44)
+                ),
+                in: CaptionTranslationLook.sizeRange, step: 1, valueText: "\(size)", accessibilityValue: String(localized: "\(size) pixels"),
+                identifier: "native-editor-translation-size"
+            )
             Text("Position")
             let attached = session.captionTranslationIsAttached(scope)
             Button { session.placeCaptionTranslation(scope, y: nil) } label: {
@@ -308,8 +288,6 @@ struct NativeCaptionTranslationPanel: View {
                         .accessibilityIdentifier("native-editor-translation-position-" + key)
                 }
             }
-            Text("You can also drag or pinch a translated line on the video.")
-                .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
         }
     }
 }

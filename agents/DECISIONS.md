@@ -123,6 +123,7 @@ These are the "why" behind invariants stated tersely in CLAUDE.md's pipeline sec
 ### [2026-05-13] Gemini metadata never becomes on-screen overlay text
 **Incident:** job `a1091488` (Rule of Thirds) rendered "pilot in cockpit" — Gemini's `detected_subject` from a cockpit clip — in place of "The"/"Thirds".
 **Fix:** removed the `_consensus_subject(clip_metas)` fallback and the empty-hook `clip_meta.hook_text` fallback. Overlay substitution input is now exclusively user-provided (`inputs.location`). Sentinel: `TestNoGeminiTextLeaks`. Does NOT cover `copy_writer` (captions are a separate trust surface).
+**Amended 2026-11-22 (KRI-1560, signed off by Emir in DM, answer 1A):** the rule stands for any text applied without the creator's approval. A title OFFERED for her approval may quote or paraphrase her own speech: it shows the line and time it rests on, every name and number in it must be in that line (`opening_titles.check_title`), and it becomes her text only when she taps it (`creative_copy_decisions._picked_candidate`). See the 2026-11-22 entry below.
 
 ### [2026-05] Dockerfile / .dockerignore coupling (PR #118/#119)
 **Incident:** PR #118 (`f156c19`, v0.4.7.0) added `COPY src/apps/api/tests/evals/rubrics ./tests/evals/rubrics` for the Loop B online judge. Local pytest + the `test-api` CI job both passed (they run against the source tree, not the image). The deploy then failed on Fly with "not found in build context" because `.dockerignore` excluded the source path — the two files don't track each other and nothing local flags the mismatch. PR #119 (`121a6e9`) hotfixed `.dockerignore` with negation patterns to let the rubrics through.
@@ -4086,3 +4087,193 @@ entry, or a caption/label early after a `straddle` late run: `SPEECH_CLEANUP_STR
 **What it holds:** `FLY_API_TOKEN` in that cloud environment's variables, a deploy token for `nova-video` only (`fly tokens create deploy -a nova-video`). The environment's network settings must allow `nova-video.fly.dev` and `api.machines.dev`; without them the proxy refuses the request and the routine reports "could not reach" (this happened on its first run). Anyone who can edit the environment can read the token, and every routine on it gets it. To revoke: `fly tokens list -a nova-video`, then `fly tokens revoke`.
 **Limits:** hourly is the fastest a routine can run, so worst-case detection is the staleness threshold plus about an hour. The start call has never been exercised (that needs a stopped production machine), and the routine's own permission check may refuse it; the Slack message then gives the manual commands. A machine that stops again each hour is started again each hour, with a message each time. The routine lives outside this repository: its prompt is the source of truth for its behaviour.
 **Reversal condition:** false alarms, or a restart that hides a crash loop. Pause the routine; `beat-health.yml` keeps working without it.
+
+## [2026-11-20] CLAUDE.md flag detail moved out for `TALKING_MUSIC_ENABLED` (KRI-1562)
+
+CLAUDE.md was already 77 bytes over its 38,000 budget on main when KRI-1562 needed its flag line. The two music-bed lines were merged with the new one and three other flag lines were shortened; their full original text, preserved verbatim:
+
+- `SMART_MUSIC_BED_ENABLED` — default `true`. Kill switch for the v2 music bed; off = no new treatments, reburns skip it.
+
+- `SMART_MUSIC_BED_REQUIRES_REQUEST_ENABLED` — default `true` (KRI-20). Bed resolver only returns a creator-selected treatment; never auto-matches. `false` = pre-fix.
+
+- `PLAN_SYNC_DISPATCH_ENABLED` — default `true`. Generate mints the Job in-request (`dispatch_item_render_for`: FOR-UPDATE lock; duplicate ⇒ 200; publish-fail ⇒ `processing_failed`). `false` ⇒ legacy `.delay()`+409. plans/014; apply: fly secret + restart.
+
+- `NARRATIVE_CLIP_ORDER_ENABLED` — default `true`. Plan-item edits follow the filming guide's shot order (`content_plan_build._narrative_clip_order`), read at render time. `false` ⇒ greedy matching. Apply: fly secret + restart.
+
+- `TIKTOK_DEEP_ANALYSIS_ENABLED` — default `true`; `false` ⇒ no TikTok analysis in persona/plan/hook prompts (byte-identical). Apply: fly secret + restart.
+
+## [2026-11-27] CLAUDE.md flag detail moved out for `INTRO_CARDS_ENABLED` (KRI-1615)
+
+CLAUDE.md was at its 38,000 budget when KRI-1615 stage B needed its flag line, so the intro-scene line took the new flag and lost its description; its full original text, preserved verbatim:
+
+- `INTRO_SCENE_ENABLED` / `_USER_IDS` / `_MODEL_ENABLED` / `_SOUND_ENABLED` — off / `[]` / off / off (KRI-1611/12/13): Talking intro scene, stamped at dispatch; MODEL picks it; SOUND plays its own sound. `docs/pipelines/intro-scene.md`.
+
+`INTRO_CARDS_ENABLED` (default off) is the kill switch for photo cards in "Try intro styles" and for the Save pinning their photos; keep it off until the iPhone build that applies cards (stage C) ships. Detail: `docs/pipelines/intro-scene.md` ("Photo cards in the offer").
+
+## [2026-11-21] A typed music ask on a phone Talking edit picks a library song (KRI-1562 PR3)
+
+**Decision:** with `TALKING_MUSIC_ENABLED` on, "talking video with some chill music" / "arkada sakin bir müzik olsun" is a typed `audio_intent: music` (+ `music_mood`) on the brief. The Talking worker reads it from the approved brief and, with no song stored on the variant, ranks the library with `music_matcher` (the mood as the creator's ask) and plays the winner's rank-1 section. Chat's `swap_music` adds or swaps and `remove_music` removes the song through the Talking Save's `background_music` section. One owner: `app/services/talking_music.py` (eligibility, treatment, chat rows, "does the recipe play a song"). The receipt reads the pinned recipe, never the stored treatment.
+**"No music" wins:** a live `no_music` in the brief stops the worker (even over a stored song), empties chat's candidate list and refuses `swap_music` in words, and a Save bound to that brief takes off a song carried from before. A song the creator picks in that Save's own music section plays: it is their later choice.
+**Open for the owner:** the 2026-11-01 song rule says a creator job never gets a catalog song it did not upload (`creator_song_rule`, both kill switches on). This path lets the matcher pick a library song for a creator who asked for music. It is gated only by `TALKING_MUSIC_ENABLED` (default off) and touches neither song-rule switch, so it needs an explicit owner yes before the flag is flipped. The phone Voiceover writer still never asks the matcher (`phone_catalog_song_match_blocked` has no ask exception); a Voiceover music ask is a follow-up.
+**Not verified:** no live model run. The brief writer and copilot answers in the replay (`tests/kria/test_talking_music_requests.py`) are authored, so whether the models emit the fact and ops for these sentences is unmeasured; `action_music_swap` lost its recording when its snapshot changed.
+
+## [2026-11-22] Opening titles are offered from what the creator said, several in one question (KRI-1560)
+
+**Context:** Alanur wrote "başlık koy" on a finished Talking draft (prod thread `1b8974a0`). The chat-edit model wrote "Renk Kavgası" itself and put it on the video with no question, and the reply said no title was added because she gave no wording, though her full transcript was there. Three rules stood between her transcript and an opening: a wording question carried one candidate (only the main planner made one, so chat edits never asked), the hook suggestion card carried one model wording that may not echo the transcript, and on-screen text could not come from her speech.
+**Decision (Emir, DM 2026-11-22: 1A, 2A, 3B, 4A):**
+1. A title shown for her approval may quote or paraphrase her own speech (see the amended 2026-05-13 entry). One agent (`nova.compose.opening_title`) reads her numbered sentences and proposes up to three; the server keeps only titles whose names and numbers are in the sentences they cite, that share a content word with them, and that pass the bait and language checks. Thin evidence gives fewer titles, never invented ones; no title left means the older "do you have an idea?" question.
+2. The titles are one choice question (`kind: creative_copy_candidates`): each title is an answer block with "0:12 · “her line”" under it and a pencil that puts its words in the composer (quoted, so what she sends back is her own wording); then "No title". Her opening already hooking: "No title" is recommended and at most two titles follow.
+3. A title asked for in her first message is asked before the draft is made; the draft uses her pick.
+4. The hook chip says "Find an opening title" and asks for these titles. The words-on-the-card hook (`KRIA_SUGGESTION_HOOK_COPY_ENABLED`) should be switched off in production, since it shows one ungrounded wording and applies it on tap.
+**Where:** first message and re-plans (`planner._copy_question_turn`), the draft gate and the brief's wordless-title check (`planner._open_title_question`), and a chat ask on a finished draft (`planner._chat_title_turn`, before the editor model runs; that turn's other asks wait for her answer, and the editor turn her answer starts does them).
+**Not changed:** the main planner prompt still forbids the planner itself from putting transcript words on screen (its title wording, if any, is replaced by the grounded titles); the hook card's own copy gate. `TestNoGeminiTextLeaks` is unchanged.
+**Kill switch:** `KRIA_OPENING_TITLE_OPTIONS_ENABLED=false` (default `true`; fly secret + restart api and worker) asks the older "do you have an idea?" question again and makes no extra model call.
+**Reversal condition:** creators report titles that misquote them, or the evidence check lets a fabricated title through. Narrow `check_title` first; the kill switch stops offering titles entirely.
+**Amended 2026-11-23 (Tadic's #prs review):** a bare name opening a title no longer slips through. Sentence case capitalises every first word, so the old check read no first word as a name and "Paris changed my plans" could be offered over a line that never says Paris. Now the first word (and the first after a colon or full stop) must be a small word, a word of the cited line in any form (same 4-letter stem), or a word she says in lower case somewhere in her talk; else it counts as an invented name (`opening_titles._invents_a_name`). German capitalises every noun, so there a capital past the first word is a name only after a preposition or conjunction ("in Berlin"); "Pläne" for "geplant" passes. The line-link check now runs before the name check, so an unrelated title is reported as `not_about_that_line`. Known misses: an ordinary first word she never says in any form ("Coffee first" over a line without coffee) is dropped; a German name after an article ("Mein Paris") is not caught. Production flag unchanged, no prompt change. Guards: `test_a_bare_name_opening_a_title_must_be_in_her_line`, `test_german_capitalised_nouns_are_not_taken_for_names` in `tests/kria/test_kri1560_opening_titles_postgres.py`.
+**Amended 2026-11-24 (Tadic's #prs review):** a title asked with another edit in one message ("Başlık koy ve altyazıları büyüt") lost the other edit. Her answer turn handed the editor model only her answer (the title's words, or "Başlık olmasın") with the title still open, so the caption ask could be dropped, the model's own title reached the video, and after "No title" a model-written title made the server ask the titles question again. Now the editor turn her answer starts is handed the message that asked for the title plus a note of what she settled; the server drops every opening-title op the model writes and sets her exact words (or none), so the title lands once and the other edit is drafted and reported in that turn only (`planner._title_answer_in`, `_with_settled_title`). Guard: `test_a_title_and_a_caption_size_asked_together_apply_once_after_her_choice[pick_a_title|no_title]`.
+
+## [2026-11-22] An order the creator did not state defaults to upload order and never blocks (`KRIA_UNSTATED_ORDER_DEFAULT_ENABLED`)
+
+**Context:** prod threads 666b996f and de471354 (Toroko, 19 clips): the creator ordered groups of clips ("the map video first, then the train entry, ...") and said nothing about the order inside a group. The draft was held on "you didn't say what order the clips in ... should play in" and offered a "simpler version" that dropped the whole ordering. Behind that first hold sat a second one (Leverkusen M1 run 2, KRI-1080): with the marker set but no pinned order, readiness could not confirm the order either.
+**Decision (owner, final):** anything the creator specifies is kept exactly. What they did not specify (the order inside a named group, clips not mentioned) is the order they added the clips, deterministic, disclosed on the card in plain words, never a hold and never a reason to offer a simpler version. The marker is stamped by the planner hook, the render contract pins the full order as `attachment_order`, and readiness credits it for the phone unified montage only; `unconfirmed_order_groups` is empty while the flag is on so saved drafts and reopened receipts read as defaulted. Detail: `docs/pipelines/kria-agent-runtime.md` (Unstated clip order never blocks).
+**Why a flag and why upload order, not filming time:** upload order is what the planner already does with no basis (`unified_montage._order`); filming time is the creator's explicit ask, not a default. Default `false`, byte-identical off.
+**Open decision:** an unset marker cannot tell a creator's listed order (KRI-941) from a group, so with the flag on a legacy listed row plays in upload order and reads `met` after render. Decide before the flag is flipped (see the runtime doc).
+**Known limits:** edits that show Visuals photos, non-phone writers and the native program are not pinned (readiness holds them on "can't confirm" instead of the group question). Later changes (story ordering by the model, a ledger, draggable cards) build on this default and are not here.
+**Reversal condition:** a creator reads the disclosure and the cut surprises them; or a phone render is refused on the pinned order (`order_required`).
+
+## [2026-11-22] The clip order is one live ledger the AI reads and changes (`KRIA_CLIP_ORDER_LEDGER_ENABLED`)
+
+**Context:** after PR 1 (`KRIA_UNSTATED_ORDER_DEFAULT_ENABLED`) a creator's order still lived in three places that could disagree: the upload order, the `order` rows re-resolved and re-applied on every plan from the whole request, and the rendered timeline. A drag or message after a render was not in the AI's view, and an old row could undo it on the next re-plan.
+**Decision (owner, final):** the order is ONE live state the AI always sees and can change when asked. A creator's drag or message is the newest statement, not a lock; a later one replaces it. Anything specified is honoured exactly, the rest is upload order. The AI never reorders on its own. No visible string shows an id or file name. Implementation and the rules: `docs/pipelines/kria-agent-runtime.md` (The clip order is one live, AI-aware state).
+**Why this shape:** event-folded entries (the `song_order` precedent) need no migration; one carrier (`clip_order_ids` on the approval-bound snapshot) keeps the planner, contract, readiness and the worker's plan on one order; "applied once" is read from the brief (a requirement unsaved at planning time is this turn's statement) because order intents carry no requirement link.
+**Deviations from the plan, and why:** an order row is marked `already_seated` only when the order has moved away from it (a row the order still satisfies seats as a no-op, so every receipt keeps judging it); the contract keeps the `attachment_order` basis string for the pin and `confirmed` is expressed as the snapshot key and the receipt wording; an order the model writes before a render is not stripped (the phone montage ignores `selected_media_ids` order; the native program still reads it).
+**Known limits:** a turn that restates ANY order ask re-seats every old row on the current order; relative moves, swaps and undo before a render are not served by the copilot (no rendered variant to read); no live model was run, so whether the copilot emits the ops for these sentences, and uses `previous_order`, is unmeasured.
+**Reversal condition:** a render is refused on a pinned order the worker does not play (`order_required`), or a creator's hand reorder is undone by a re-plan.
+
+## [2026-11-22] One OpenCV distribution: `opencv-contrib-python` (KRI-1534)
+
+**Decision:** The API names `opencv-contrib-python` as its only OpenCV distribution. The lock excludes the other three (`[tool.uv] exclude-dependencies`), and every pip install of the API, the production Dockerfile included, runs `scripts/ci/opencv-install.py --only opencv-contrib-python`, which removes every OpenCV distribution and puts that one back alone.
+**Why:** The four OpenCV distributions unpack into one `cv2/` directory and no installer knows they overlap. The image held three (the project's headless one, scenedetect's `opencv-python`, mediapipe's contrib), with the last one written on top. Under uv's parallel unpack that varied: about 1 CI install in 12 to 45 had a `cv2` without `CascadeClassifier` (2026-11-21). Contrib, because mediapipe requires it by name and only it has the classifier in OpenCV 5. A fresh build of main's Dockerfile had contrib on top (run 45024112564, 2026-11-22; the running image itself was not inspected), and the new image loads the same `cv2` binary. A venv that lives on (local pip installs) is not repaired: the next plain `pip install` brings `opencv-python` back on top.
+**Revisit if:** scenedetect or mediapipe stop requiring an OpenCV distribution by name (the exclusion and the pip repair can then go), or production installs from the lock (the Dockerfile repair can then go).
+
+## [2026-11-22] The clip-order card: a strip in the draft message and a drag that never refuses (`KRIA_CLIP_ORDER_LEDGER_ENABLED` + protocol 54)
+
+**Context:** PR 2 made the order one ledger the AI reads. The creator still had no way to SEE the order Kria decided for them (upload order, or the inner order of a described group) or to change it without typing. KRI-1590 is the server half; the iPhone cards are a separate change.
+**Decision (owner, final):** the draft message shows a numbered clip strip only when something was decided for the creator and there are two or more clips, with two buttons (change the order, use this order). A drag is the newest statement: one `creator_drag` ledger entry, no lock, no model call, no chat message, never a 409/422 (a stale offer or a non-permutation is rebased by media id). Older builds get no card and no 426: the order is listed as plain text in the draft message and chat reorder still works. Wire contract and rules: `docs/pipelines/kria-agent-runtime.md` (The clip-order card).
+**Why this shape:** the card is a projection of the ledger on the assistant event (like `song_order_question`), not state of its own, so nothing is stored and `moved` / `confirmed` are read back from the newest card. A drag is completed inline in `submit_turn` (the inert-turn precedent), because a worker turn would queue behind a pending approval and run after the old order had rendered. The card event has its own event type (`clip_order_card`) that closes no open question.
+**Deviations from the brief, and why:** `spoken_roles` is not a ledger actor, so it is never a card `source` (`ai_story` is); a drag after a video exists, while it is being made or once its render was approved is not recorded (the timeline is the order and would overrule it on the next turn) and the card says `editable: false`; an approval prepared before a drag is rewritten in place at approve time (a drag is never a hard bound); it is closed with `409 clip_order_changed` only as the fallback when the rewrite cannot be proven safe.
+**Known limits:** the approve-time rewrite edits the unrendered head draft in place (same revision, new hash) rather than minting a revision, because the approval and the client pin the revision; it needs a brief binding on the draft; post-render card drags are not an editor op; the card is not on editor drafts that request no render (they write no ledger entry either).
+**Rollout:** the ledger flag is already on in prod and no build declares protocol 54, so on deploy every current build gets the order listed as text on an unstated-order draft; `CLIP_ORDER_CARD_MIN_CLIENT_PROTOCOL=999` keeps that text, only the ledger flag removes it.
+**Reversal condition:** `CLIP_ORDER_CARD_MIN_CLIENT_PROTOCOL=999` (text only for every build) if a build mis-draws the strip; a drag the creator made is rendered in the old order (`clip_order_changed` should have fired).
+
+## [2026-11-22] A phone Talking edit's song is the creator's own upload; the library moves behind a flag (KRI-1578)
+
+**Decision (owner):** Talking music comes from the song the creator uploaded, mixed by Kria: a `role="music"` track of `song`-kind clips from the song's start, looped to the video end (same 100-clip cap and `music_section_too_short` refusal as the library bed), 0.5 s fades, -18 dB gap level, -12 dB duck on the same speech windows, her voice at full level, never `audio.music_asset_id` (the engine would play it a second time, KRI-481). One bed model with two sources (`PhoneMusicBed.source`: library or creator song); one precedence rule for the worker and the Save (`talking_music.talking_bed_choice`): a live "no music", then her song unless she took it off, then a library song already stored. Her choices live on the variant as `talking_song` (a background `UserSongPlan`, or `{"removed": true}`) and are projected as `variants[].user_song`. The library matcher, chat's library candidates and a new library song at Save need `TALKING_LIBRARY_MUSIC_ENABLED` (default off); a stored library song keeps playing. Closed, a music ask without an upload is answered "send me the song you want" (receipt and chat, EN/TR). Lip-sync on Talking is refused in words.
+**Why a Talking item keeps `audio_mode = "original"`:** `audio_mode` is part of the speech fingerprint the creator's cleanup consent is bound to (`active_narration_source`), so flipping it to `song` on attach would supersede that consent. The song on a Talking item is the upload alone (`talking_music.uploaded_song`, shared by the worker, the Save and the device grant); attach, removal and approval never move a Talking item off `original`. Editor or chat removal is therefore recorded on the variant, not on the plan item.
+**Not verified:** no device export and no live model run; the planner's Talking song section and the copilot's `library_closed` rule (copilot prompt v132) are replayed with authored answers. `media.song` stays the only "Add song" signal and is format-agnostic, so a Talking upload is refused at upload time (404 `song_unavailable`) when the Talking song lane or protocol 53 is missing rather than taken and left silent.
+**Chat:** `set_user_song` changes or removes her song; "no music" (`remove_music`) over her song takes it off; a song she uploads after the render shows as YOUR SONG "not on this edit yet" and `set_user_song` (any fields, or none) puts it on, so "send me the song" holds after a render too. YOUR SONG on a Talking edit needs a sending build at protocol 53. A new library song at Save while the library is closed, or over her song, is the mapped `unsupported_phone_edit` with a reason (no new save code for the app). Only a `subtitled` item plays its upload: a self-narrated item shares the writer, not the lane.
+**Not flag-gated (byte changes with the flags off):** the Talking upload 404, attach and removal never moving a Talking item off `original`, the dispatch song gate skipping `subtitled`, and copilot prompt v132.
+**Guards:** `tests/kria/test_talking_creator_song.py` (worker, Save, chat, receipts, policy, upload gate), `tests/pipeline/test_creator_song_bed.py` (track shape, loop, pre-change digests), the Talking cases in `tests/routes/test_device_render.py`.
+**Reversal condition:** creators want catalog music under a talk (flip `TALKING_LIBRARY_MUSIC_ENABLED`), or a Talking song masks speech on device (`TALKING_MUSIC_ENABLED=false`).
+
+## [2026-11-23] Researched copy is no longer name-checked before approval
+
+**Decision (owner):** `ungrounded_terms` (every capitalised word of a hook, heading, detail or line had to match a word of its cited facts by stem) is removed from `app/services/researched_text.py`, with its helpers (`_stems_match`, `_SUFFIX`, `_FRAMING_OPENERS`, `_CONTRACTION`) and the German bypass (`_german_copy`, `names=`). `ungrounded_numbers` replaces it: a number or decimal in the copy must be stated by its cited facts ("7,3" and "7.3" are one number, "3 km" over "7.3 km" is rejected). The writer prompt lost one sentence that only served the old opener rule ("Open it with a framing word ... or with a name those facts state"); the instruction to use only cited facts' names and numbers stays.
+**Why:** prod thread ff5935f8-db2b-4f55-b419-d105ddafdbf1 (2026-11-23). The creator asked for informative Turkish captions on the Kyoto Toroko train. The search facts were English ("The Kyoto Toroko train, officially known as the Sagano Scenic Railway ..."), and the writer's caption "Tren Sagano Scenic Railway adıyla da biliniyor." was correct. The check read "Tren" (Turkish for train) as a name, looked it up in English facts, found nothing, and held the draft with "states what its cited facts do not: Tren". The creator had to drop the captions. A stem match cannot work across languages, so it wrongly rejected correct copy whenever the copy and its facts were in different languages (see docs/reviews/kri-1585/decisions.md 2.14, 2.33, 2.34 for the earlier false rejections).
+**Remaining guards:** the claim reviewer (`ResearchReviewAgent`, still told to reject a name or heading its cited fact does not state), number grounding, the "Label: claim" colon check, citation and evidence-id checks, and the window, length and row-budget checks.
+**Prompt versions:** `rc-`, `rl-` and `rr-` are fingerprints of this file, so they changed with it. Nothing asserts them by value (only provenance notes in the recorded fixtures and run logs name older ones, left as recorded); the flag-off prompt hashes in `tests/pipeline/test_kri1580_kyoto_research_copy.py` are unchanged because flag-off text did not change.
+**Guards:** `test_the_prod_caption_over_an_english_fact_passes`, `test_a_hook_passes_the_deterministic_check_whatever_word_opens_it`, `test_grounding_reads_numbers_not_names`, `test_the_claim_reviewer_still_runs_and_its_rejection_holds_a_designed_answer` in `tests/pipeline/test_kri1580_kyoto_research_copy.py`.
+**Reversal condition:** a live run shows a fabricated place or person name reaching a shipped caption. Re-add a name check that compares across languages (the cited fact's names against the copy's, by script-aware name match or a translation-aware reviewer field), not by stem.
+
+## [2026-11-24] Clean up speech trims a stretched pair: both words whisper stretched into one pause (KRI-1627)
+
+Context. Cusco T3 "Sticker 1" (job a4f7b702) kept a 1.65 s mid-sentence pause (source 42.00–43.65 s)
+after KRI-1512. whisper-1 stretched the tail of "Dağları'nın" (voice to 42.031 s) AND the head of
+"bayırlarında" (voice from 43.593 s) into the silence 42.028–43.617 s; the stamps meet at 42.76 s,
+so the stamped gap is 0. KRI-1512's head trim refused it as "both edges in one pause", the shape
+rule 0 calls ambiguous (F6) because it has only silencedetect.
+
+Decision. With the KRI-1017 voicing detector as the second witness the shape is not ambiguous.
+`find_stretched_heads(pairs=True)` takes the previous word as a stretched tail (`tail=True`) when it
+reaches into the same span by >= 0.3 s, ends no later than the next word starts, overlaps no other
+long span, and holds its syllables before the span (>= 0.3 s, <= 12 syllables/s);
+`realign_stretched_heads` then also needs its voice to end within 0.2 s before the span and >= 30%
+voice in its stamp before the span, on top of every head gate. Both stamps go to the silence edges;
+either side failing moves neither. Switch `SPEECH_CLEANUP_STRETCHED_PAIRS_ENABLED` (default on, in
+the policy fingerprint, needs `SPEECH_CLEANUP_STRETCHED_WORDS_ENABLED`; off is byte-identical to
+KRI-1512), `DETECTOR_VERSION` → `mixed-gap-v12-stretched-pairs`. Real-audio replays: T3 gains the
+cut (42.153–43.492 s), Çiğdem S4 two (32.002–33.385 s, 67.382–68.141 s), T2, Çiğdem S2 and every
+Don Julio pass unchanged; every new cut sits within 4.2 dB of the floor and local whisper.cpp hears
+only its near-silence hallucination on it. Guards: `tests/tasks/test_kri1627_cusco_t3_pause_replay.py`,
+`tests/pipeline/test_late_word_realign.py` (`p*`). Failure modes:
+`docs/reviews/kri-1627-stretched-pairs-failure-modes.md`.
+
+Reversal condition. "Cleanup clipped the end of a word" traced to a `tail: true` entry in
+`diagnostics.stretched_heads`: `SPEECH_CLEANUP_STRETCHED_PAIRS_ENABLED=false` + api and worker
+restart (analyses redo through the fingerprint).
+
+## [2026-11-24] The AI picks the order nobody stated, as a separate ranking agent (`KRIA_STORY_SEQUENCER_ENABLED`, KRI-1593)
+
+**Context:** the live clip order (KRI-1586) keeps what the creator says and defaults the rest to upload order. Owner direction for the rest: "the AI decides what fits the story; if it can't, upload order". Nothing was labelled `ai_story` before a render.
+**Decision:** on a first draft, a small separate model ranks the clips nobody placed; the server lays the ranking over the order span by span, so a creator-placed clip keeps its exact position and a clip never leaves the group the creator described. The order is one `ai_story` ledger entry (marked by `story_ids`), rides the same snapshot carrier as a creator's order plus `clip_order_story`, and is said to be the AI's on the card, in the plain-text list and on the order receipt. Any failure or "cannot decide" is upload order, never a hold. Detail: `docs/pipelines/kria-agent-runtime.md` (The AI picks the order nobody stated).
+**Why this shape:** a separate agent leaves the Main Creator prompt and its fingerprint alone; the model ranks and the server constrains, so no answer can break the owner rules; eligibility is asked, not copied: the render contract must pin the order and the worker's own phone montage plan must play it (`one_order`), on every draft that would carry it, so a story order exists only where the card, the pin and the render are that order (KRI-503).
+**Changed after an independent review of the first version:** eligibility is re-checked on every draft and the order is taken back (`withdraw_story`, a `server_default` entry) when a draft can no longer carry it, because the creator picking the upload order still played the AI's order; the worker's plan is asked too, because the contract alone pinned an order the worker would not play (a dropped filming-order ask); text given by position (`shot_labels`, route labels) keeps the order it was written against; a later run only seats clips nobody looked at, so a seen or confirmed order is not reshuffled when a clip is added; the step runs after the choice gate, so a turn that ends in a question writes nothing.
+**Deviations from the issue, and why:** it runs after the draft is planned, so the Main Creator's own summary was written against upload order (it never promised an order there); "when asked" is not a trigger because the brief has no typed key for a story-order ask and wording is never parsed (KRI-667); the tappable "better order" suggestion is not built.
+**Measured (one live run, 2026-11-24, 15 Gemini Flash calls, $0.025):** on the 14 hand-written held-out cases the played order satisfied every precedence pair, mean 1.00 against 0.47 for upload order (`tests/evals/baselines/story_sequencer/heldout_run.json`, re-scored in CI). The cases are clean and have an obvious chronology, so this shows the model follows a clear story, not how it does on real, thin clip records; on the one "nothing to decide" case it still moved a clip.
+**Not verified:** no device render of a story-ordered draft. A restated-strategy suggestion tap re-plans without the order keys (the same gap a creator's own order has): close it before the flag is turned on.
+**Reversal condition:** a creator-placed clip moves, a render is refused on a story order (`order_required`), or a new recorded run stops beating upload order. Flag off stops new story orders; ones already written stay (the creator saw them) and are still taken back when a draft cannot carry them.
+
+## [2026-11-23] A push to `main` starts the iOS Mac lane only when an iPhone or release input changed (KRI-1547)
+
+**Context:** every merge ran `ios.yml`'s push lane on a Mac (build, the whole unit suite, the UI smoke tests, about 37 minutes) and dispatched TestFlight, whatever it changed: about 11,200 Mac-minutes for `ios.yml` and 3,400 for TestFlight in 2026-11-05..19, and 15 of 46 sampled TestFlight runs spent about 4 Mac-minutes deciding there was nothing to release. Pull requests already start a Mac only when they change an iPhone input (KRI-1534).
+**Decision:** this narrows "pushes to `main` always run everything" (the KRI-1534 entry: "nightly, manual and push-to-`main` runs are unchanged") for the native lane only. On a push, `ios.yml` asks the selector (`push_native_selection`) whether a `main_push_input` changed between the commit of the newest green `ios.yml` push run on `main` that is an ancestor and the pushed commit. The input set is the PR rule's `native_input` plus TestFlight's release inputs, which moved to `scripts/ios/release_inputs.py` and are read from there by both `testflight.yml` and the selector. No change: the Mac leg is dropped from the matrix, so there is no smoke run and no TestFlight dispatch; the Linux contract leg still runs. Every suite is still selected and `ci.yml` never asks, so Linux push CI is byte-identical.
+**Why the last green run, not the parent commit:** a pending push run is cancelled when a newer push replaces it, and runs fail. Diffing against the parent would let the next API-only push skip a change that never had a green Mac on `main`.
+**Also:** when the newest TestFlight run on `main` ended without success, the push runs the Mac lane to dispatch the release again; before, every push did that implicitly. While TestFlight is red every push therefore still runs the Mac (it was, 2026-11-22 13:57 to 2026-11-23, until KRI-1597).
+**Fail closed:** no green ancestor run, an API, `gh` or git error, a missing repository name or commit, an unclassifiable path: the Mac runs. Only an explicit `ios_native=false` drops it.
+**Evidence:** replay over 2026-11-06..22 (run list and local git, no paid call): compared per commit, 123 of 358 pushes (34%) change no input; on the real queued history, where one run covered 2 to 13 commits, 30 of 352 (9%). Detail: `docs/runbooks/change-based-ci.md` ("When a push to `main` gets a Mac").
+**Gap:** the nightly becomes the only full native run on unchanged inputs. A PR that changes a file the iPhone build reads but `IOS_NATIVE_INPUTS` does not list (the KRI-1534 gap) is now caught by the next nightly or the next iPhone change, not by its merge. Merge only after three green `iOS` nightlies in a row.
+**Reversal condition:** a red nightly traced to a merge this rule gave no Mac (add the path to `IOS_NATIVE_INPUTS`; if the cause is not one path, set the kill switch), or the nightly red again for several nights.
+**Kill switch:** repository variable `CI_MAC_SELECTION=full`, shared with the PR rule: every push starts the Mac again from the next run.
+**Guards:** `scripts/ci/test_select_tests.py` (`MainPushMacTests`, failure modes in its docstring; `test_non_pr_suites_stay_full_and_only_the_main_push_mac_narrows`), `scripts/ios/tests/test_testflight_release.py` (`ReleaseInputTests`).
+
+## [2026-11-29] A word said twice by accident is cut like a restart; a doubled word never splits a caption (`SPEECH_CLEANUP_REPEAT_CUT_ENABLED`, KRI-1626)
+
+Context. Cusco T1 (job d988bb99, take 2): "…artık son", a 0.7 s hesitation, "son kısımlarındayız".
+Clean up speech kept both copies (a stutter is no filler, no pause, and no restart the retake agent
+flags), and the caption splitter broke between them: whisper writes the stutter as "son, son", and
+a comma plus a pause is its cheapest break. Proven on the kit clip: two voiced bursts (3.825-4.045,
+4.785-4.965 s) around a voiceless gap; with both word fixes off the analysis reproduces prod's
+three cuts for the take exactly.
+
+Decision. (1) `speech_repeat.find_stuttered_repeats` + `confirm_stuttered_repeats` hand the FIRST
+copy to the planner as a one-word retake span (same snapping, voice-guard exemption, receipts and
+consent fence; no new reason string reaches the phone). Deterministic, no model, no prompt change:
+the same word exactly twice, a stamped gap of up to 3 s that one silence span covers for at least
+0.4 s and up to the kept copy, the first copy mid-sentence, the kept copy unpunctuated and carrying
+straight on, room for each copy's syllables, a voiced run in each stamp and none between, never a
+digit, a filler or a keep-list word (intensifiers, yes/no, greetings, interjections in EN/TR/DE).
+The cut is a `must_verify` target of the re-listen: it stays only when the kept copy and both
+neighbours are still heard; lost or unverifiable (no transcriber, over the cap) puts the word back
+and keeps the silence part of the cut. Switch `SPEECH_CLEANUP_REPEAT_CUT_ENABLED`, default **off**
+like the slate cut because it removes a spoken word; in the policy fingerprint; needs both retake
+switches and the filler check. `DETECTOR_VERSION` → `mixed-gap-v13-repeats`. (2) No switch:
+`captions._split_sentence_by_budget` and `phone_captions._split_cue_in_time` never break between
+two copies of one word (`text_fold.same_word`) while another split exists.
+
+Evidence (no paid call). Real-audio replay of T1_02 with local whisper.cpp as the re-listen: one
+cut 3.76-4.671 s, heard before "Artık son Son kısımlarındayız", after "artık son kısımlarındayız";
+Cusco T2 and T3 on their audio are identical with the switch on. 201 doubled-word pairs in the 222
+recorded word lists under `tests/`: none is taken even with every stamped gap counted as silence
+("Maximo. Maximo.", "Lucas. Lucas, yeah", "leche, leche condensada", "1810, 1810", "Tamam. Tamam.").
+Guards: `tests/tasks/test_kri1626_cusco_t1_stutter_replay.py`, `tests/pipeline/test_speech_repeat.py`
+(`r*`), `tests/pipeline/test_caption_repeat_break.py` (`c*`); every gate mutated, each caught.
+Failure modes: `docs/reviews/kri-1626-stuttered-repeat-failure-modes.md`.
+
+Known gaps. A list item ending on the word the next one starts with, read with a 0.4 s breath
+between them, and an emphasised content word outside the keep list ("big… big trouble") have the
+stutter's shape: the word is then said once. A repeat that opens a sentence is never cut. Row
+wrapping inside one caption and the cloud 14-word splitter are unchanged.
+
+Reversal condition. "Cleanup cut a word I repeated on purpose" traced to a `diagnostics.repeats`
+entry: `SPEECH_CLEANUP_REPEAT_CUT_ENABLED=false` + api and worker restart (analyses redo through
+the fingerprint).

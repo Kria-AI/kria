@@ -99,11 +99,25 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # Re-pinned for the model-owned chat language: every Main Creator prompt now ends its turn with
 # the CHAT LANGUAGE line (`conversation_language`); the values before it were abe644f4 /
 # 05b2007d / d5b8a2cf / 271524fd.
+# Re-pinned for KRI-1561 (the `sfx_ask` section, appended because these manifests advertise the
+# capability); masking that one section reproduces the values before it: 7cd34ba1 / 7a6d9f5e /
+# b31e1b83 / 2dba7829.
+# Re-pinned again for KRI-1561 PR 6 (the typed `sound_effects` brief fact, taught while a writer's
+# gate is open); masking that one sentence reproduces the values before it: c9391bb9 / 33304ad0 /
+# 98ebf115 / 4cc5fdd1.
+# Re-pinned for KRI-1561 PR 5b (the general sound-effect section also names what each clip shows,
+# taught for a montage with no voiceover); replacing that one section with its previous text
+# reproduces the values before it, for all four prompts.
+# Re-pinned for KRI-1523 (these several-clip Talking manifests are taught the typed
+# `selected_media_ids` select fact, `CHOSEN_VIDEOS_BRIEF_SENTENCE`); masking that one sentence
+# reproduces the values before it: 5df476e6 / 6e96cdb6 / 3ffcb200 / f40fa3c9.
+# KRI-1651: removing the new six-line per-photo/overlay duration paragraph restores all four
+# previous digests; the insert/cutaway lane gates are unchanged.
 MAIN_PROMPT_SHA = {
-    "neither": "3731664d04a3721259f88cc6429c51fc9f8b618144574b5bcee1fb1255f4fa43",
-    (True, True): "12f7087f5535d26d8c25a23f58a3b390653c4bd1aaf3bbced3f350a003e2efa3",
-    (True, False): "bcc90d2467a7b44da54e911b21db5fc44713cd98bc68251af45343fdef04d9b2",
-    (False, True): "823890fc955fa42dc3fde8f10296ab80b4c3ddab22b681b748bfe798f1fc8a9f",
+    "neither": "cd507b79d0ab681d35cbb6ccc273ee47bd1c8dea95a52e55e9361f4eff3784a5",
+    (True, True): "79401a5b7ae232334b1491e05669f2189bf69db83580865fafcd6355cb3200fc",
+    (True, False): "542737f38d7e9391b758b4e0f6e4a0570bc081be7c6805d1222755987070bc42",
+    (False, True): "753af38f184c5638fd1784898b3a95c39f34d3e298432a5301944f898dbeddd9",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

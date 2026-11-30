@@ -529,21 +529,19 @@ struct NativeCaptionPanel: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("native-editor-caption-style-scope")
-                Text(stylesOneLine ? String(localized: "Only this line changes.") : String(localized: "Replaces size or position for every caption in this video. Other styling stays unchanged."))
-                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
             }
-            HStack {
-                Text("Size").frame(width: 66, alignment: .leading)
-                NativePaperSlider(session: session, value: Binding(
+            let size = Int(session.captionStyleSize(styleScope))
+            NativeLabeledSlider(
+                session: session, title: String(localized: "Size"), accessibilityName: String(localized: "Caption font size in output pixels"),
+                value: Binding(
                     get: { session.captionStyleSize(styleScope) },
                     set: { value in
                         if session.offersCaptionStyleScope { session.setCaptionStyleSize(styleScope, size: value) }
                         else { session.setCaptionSize(value) }
-                    }), bounds: 36...160, step: 1, label: String(localized: "Caption font size in output pixels"))
-                Text("\(Int(session.captionStyleSize(styleScope))) px").monospacedDigit().frame(width: 62)
-            }.frame(minHeight: 44)
-            Text("Output pixels on a \(NativeEditorRenderCompiler.canvas(for: session.document).width) × \(NativeEditorRenderCompiler.canvas(for: session.document).height) canvas. The preview scales to fit; letter height varies by font.")
-                .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
+                    }),
+                in: 36...160, step: 1, valueText: "\(size)", accessibilityValue: String(localized: "\(size) pixels"),
+                identifier: "native-editor-caption-size"
+            )
             if session.offersCaptionStyleScope {
                 Text("Position")
                 ForEach([[NativeTextBlockPlacement.left, .center, .right], [.top, .middle, .bottom]], id: \.self) { placements in
@@ -616,7 +614,6 @@ struct NativeCaptionPanel: View {
             NativeAnimationPhasePicker(
                 session: session, clock: animationPreviewClock, phases: session.captionAnimationPhases(scope),
                 identifierPrefix: "native-editor-caption-animation",
-                speedNote: String(localized: "Changes motion speed. Caption timing stays the same."),
                 usesAccessibilityLayout: stacksControls,
                 onEffect: { session.setCaptionPhase(scope, phase: $0, effect: $1) },
                 onSpeed: { session.setCaptionAnimationSpeed(scope, speed: $0) }

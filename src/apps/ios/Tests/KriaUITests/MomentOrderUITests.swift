@@ -32,7 +32,7 @@ final class MomentOrderUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20))
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["drawer-new-chat"])
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let send = app.buttons["Send clips"]
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         send.tap()
@@ -132,7 +132,7 @@ final class MomentOrderUITests: XCTestCase {
         let send = app.buttons["moment-order-send"]
         bringIntoView(send, in: app)
         XCTAssertTrue(send.isEnabled)
-        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        assertTouchTarget(send.frame.height)
         attach(app, "Moments answered")
         send.tap()
 

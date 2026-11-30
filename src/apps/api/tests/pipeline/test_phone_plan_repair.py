@@ -127,7 +127,7 @@ def test_unqualified_font_is_swapped_for_a_qualified_default_with_a_note(monkeyp
 
     result = compile_phone_guided_repaired(plan, bindings)
 
-    assert result.notes == ["Changed a text font to Inter so it renders on your iPhone"]
+    assert result.notes == ["Changed a text font to Inter so it shows on your iPhone"]
     assert result.plan.text_elements[0].font_family == "Inter"
     assert plan.text_elements[0].font_family == "Outfit"
     font_ids = {run.font_asset_id for layer in result.recipe.text_layers for run in layer.runs}

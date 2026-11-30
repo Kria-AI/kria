@@ -1049,7 +1049,7 @@ async def test_fm18_a_render_in_flight_is_said_plainly_and_nothing_changes(world
     _refused_untouched(
         seeded,
         before,
-        reply="Your edit is still rendering \u2014 give it a moment, then ask again.",
+        reply="Your video is still being made. Give it a moment, then ask again.",
     )
 
 

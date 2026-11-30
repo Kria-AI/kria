@@ -26,6 +26,8 @@ struct RecipeVideoLayer: @unchecked Sendable {
     var overlayPreserveAlpha: Bool? = nil
     var overlayCenter: CGPoint = .zero
     var panelViewport: CGRect? = nil
+    /// A postcard card wraps the panel source with a white border and rotates the whole card in canvas space.
+    var postcard: PostcardPlacement? = nil
     var visualPlacement: VisualMediaPlacement? = nil
     /// Clockwise degrees a PLACED card (a clip with a `visualPlacement`) is turned about its centre: the clip's
     /// `transform.rotationDegrees`, which the placement path otherwise ignores. See `TimelineClip.placementTiltDegrees`.
@@ -34,6 +36,8 @@ struct RecipeVideoLayer: @unchecked Sendable {
     var overlayDissolve: NativeDissolveRenderer? = nil
     var sourceCrop: NormalizedSourceRect? = nil
     var backdrop: ClipBackdrop? = nil
+    /// The clip's `TimelineClip.dim`, applied to its picture and backdrop before any fade or transition blend.
+    var dim: Double? = nil
     /// Set only on a layer that exists to be a clip's `.media` backdrop: the pool visual id it draws. Such a layer
     /// is never composed onto the canvas itself; `composeVideoLayer` reads it under the clips that name it.
     var backdropAssetID: String? = nil
@@ -43,6 +47,13 @@ struct RecipeVideoLayer: @unchecked Sendable {
     /// Set only when the recipe has a `speakerBackground` (KRI-1116).
     var speakerRole: SpeakerBackgroundRole? = nil
     var speakerFrameOverride: SpeakerFrameOverride? = nil
+    /// KRI-1558: shared by the pieces of one take split with nothing removed (`ShotContinuity`), so the speaker's
+    /// cut-out carries on across the split; nil keys the matte by `clipID` as before.
+    var shotKey: String? = nil
+    func contains(_ seconds: Double) -> Bool {
+        let frame = RecipeInstructionTiming.time(seconds)
+        return frame >= RecipeInstructionTiming.time(start) && frame < RecipeInstructionTiming.time(end)
+    }
     func fadeAlpha(at time: Double) -> Double {
         fadeIn > 0 ? min(1, max(0, (time - (fadeStart ?? start)) / fadeIn)) : 1
     }
@@ -193,6 +204,8 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
     /// Qendresa item 16: spans (edit seconds) where the speaker's own take is drawn full-frame, unmasked, with no background. Decided
     /// per frame by `time` in `composeBelowText`, never by this instruction's range, so the edges are frame-exact (S81).
     let fullScreenWindows: [SpeakerFullScreenWindow]
+    /// KRI-1558: the speaker's layout per section, decided per frame like `fullScreenWindows` (which win over these).
+    let layoutWindows: [SpeakerLayoutWindow]
     /// `.whole` everywhere except the editor's speaker-manipulation stills.
     let speakerSlice: SpeakerSlice
     let speakerSliceClipID: String?
@@ -201,7 +214,7 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
     let playbackRevision: UUID?
     /// KRI-1350: tone windows and the end fade, decided per frame by `time` (never by this instruction's range).
     let colorMoments: ColorMomentProgram?
-    init(timeRange: CMTimeRange, layers: [RecipeVideoLayer], text: [RecipeTextLayer], canvas: CGSize, cameraPulses: [CameraPulse] = [], motionScenes: NativeMotionPainter? = nil, textStore: NativeTextLayerStore? = nil, drawings: NativeDrawingStore? = nil, transparentBackground: Bool = false, subjectMatte: NativeSubjectMatte? = nil, speakerMatte: SpeakerMatte? = nil, speakerFrame: SpeakerFrame? = nil, fullScreenWindows: [SpeakerFullScreenWindow] = [], speakerSlice: SpeakerSlice = .whole, speakerSliceClipID: String? = nil, playbackRevision: UUID? = nil, colorMoments: ColorMomentProgram? = nil) {
+    init(timeRange: CMTimeRange, layers: [RecipeVideoLayer], text: [RecipeTextLayer], canvas: CGSize, cameraPulses: [CameraPulse] = [], motionScenes: NativeMotionPainter? = nil, textStore: NativeTextLayerStore? = nil, drawings: NativeDrawingStore? = nil, transparentBackground: Bool = false, subjectMatte: NativeSubjectMatte? = nil, speakerMatte: SpeakerMatte? = nil, speakerFrame: SpeakerFrame? = nil, fullScreenWindows: [SpeakerFullScreenWindow] = [], layoutWindows: [SpeakerLayoutWindow] = [], speakerSlice: SpeakerSlice = .whole, speakerSliceClipID: String? = nil, playbackRevision: UUID? = nil, colorMoments: ColorMomentProgram? = nil) {
         self.playbackRevision = playbackRevision
         self.colorMoments = colorMoments
         self.speakerSlice = speakerSlice
@@ -212,6 +225,7 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
         self.speakerMatte = speakerMatte
         self.speakerFrame = speakerFrame
         self.fullScreenWindows = fullScreenWindows
+        self.layoutWindows = layoutWindows
         self.cameraPulses = cameraPulses
         self.motionScenes = motionScenes
         self.timeRange = timeRange
@@ -233,7 +247,35 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
             cameraPulses: cameraPulses, motionScenes: motionScenes, textStore: textStore, drawings: drawings,
             transparentBackground: part == .speakerOnly || part == .aboveSpeaker,
             subjectMatte: part == .aboveSpeaker ? nil : subjectMatte, speakerMatte: speakerMatte,
-            speakerFrame: speakerFrame, fullScreenWindows: fullScreenWindows, speakerSlice: part, speakerSliceClipID: clipID,
+            speakerFrame: speakerFrame, fullScreenWindows: fullScreenWindows, layoutWindows: layoutWindows, speakerSlice: part, speakerSliceClipID: clipID,
+            colorMoments: colorMoments)
+    }
+    /// KRI-1558: the layout window drawing `time`, unless a full-screen window (which wins) covers it.
+    func layout(at time: Double) -> SpeakerLayoutWindow? {
+        guard !layoutWindows.isEmpty, !SpeakerBackgroundLayer.fullScreen(fullScreenWindows, at: time) else { return nil }
+        return SpeakerBackgroundLayer.layout(layoutWindows, at: time)
+    }
+    /// The speaker's default frame at `time`: a `small` layout's frame, nil (full size) for a `full` one, else the layer's.
+    func speakerFrame(at time: Double) -> SpeakerFrame? {
+        guard let window = layout(at: time) else { return speakerFrame }
+        return window.layout == .small ? window.frame : nil
+    }
+    /// The speaker's own take is drawn untouched at `time`: a full-screen window or an `own` layout.
+    func drawsOwnTake(at time: Double) -> Bool {
+        SpeakerBackgroundLayer.fullScreen(fullScreenWindows, at: time) || layout(at: time)?.layout == .own
+    }
+    /// The picture alone at `time` (a `picture` layout): the speaker is not drawn.
+    func hidesSpeaker(at time: Double) -> Bool { layout(at: time)?.layout == .picture }
+    /// This instruction with the layout windows resolved for the frame at `time`: the default frame is the layout's, and an
+    /// `own` / `picture` layout is kept as the only window so `drawsOwnTake` / `hidesSpeaker` still answer. Self when unused.
+    func resolvingLayout(at time: Double) -> RecipeVideoInstruction {
+        guard let window = layout(at: time) else { return self }
+        let kept = window.layout == .own || window.layout == .picture ? [window] : []
+        return RecipeVideoInstruction(timeRange: timeRange, layers: layers, text: text, canvas: canvas.size,
+            cameraPulses: cameraPulses, motionScenes: motionScenes, textStore: textStore, drawings: drawings,
+            transparentBackground: transparentBackground, subjectMatte: subjectMatte, speakerMatte: speakerMatte,
+            speakerFrame: speakerFrame(at: time), fullScreenWindows: fullScreenWindows, layoutWindows: kept,
+            speakerSlice: speakerSlice, speakerSliceClipID: speakerSliceClipID, playbackRevision: playbackRevision,
             colorMoments: colorMoments)
     }
     /// The framed speaker is on screen at `time`: a frame is set and one of this range's speaker clips is active
@@ -241,9 +283,9 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
     /// Inside a full-screen window (Qendresa item 16) the speaker fills the canvas, so there is no framed speaker to select.
     func showsFramedSpeaker(at time: Double) -> Bool {
         speakerMatte != nil
-            && !SpeakerBackgroundLayer.fullScreen(fullScreenWindows, at: time)
-            && layers.contains { $0.speakerRole == .speaker && $0.effectiveSpeakerFrame(speakerFrame) != nil && time >= $0.start && time < $0.end }
-            && layers.contains { $0.speakerRole == .background && time >= $0.start && time < $0.end }
+            && !drawsOwnTake(at: time) && !hidesSpeaker(at: time)
+            && layers.contains { $0.speakerRole == .speaker && $0.effectiveSpeakerFrame(speakerFrame(at: time)) != nil && $0.contains(time) }
+            && layers.contains { $0.speakerRole == .background && $0.contains(time) }
     }
     /// More than one matte per frame (split panels, per-clip speaker frames): the frame draws alone, as the serial queue did.
     var drawsSpeakersOneFrameAtATime: Bool {
@@ -254,14 +296,14 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
         return text.filter { $0.portable == nil && time >= $0.start && time < $0.end }
             + (try textStore.activeLayers(at: time))
     }
-    /// The person mask for `scene` (the composited frame below the text), or nil when no active text layer
-    /// is flagged or the matte declines (nobody in frame, frame swallowed, unstable, segmenter error).
-    func subjectOcclusion(scene: CIImage, activeText: [RecipeTextLayer], time: Double) -> CIImage? {
+    /// The person mask for the picture `scene` returns, or nil when no active text layer is flagged or the matte
+    /// declines (nobody in frame, frame swallowed, unstable, segmenter error).
+    func subjectOcclusion(activeText: [RecipeTextLayer], time: Double, scene: () throws -> CIImage) rethrows -> CIImage? {
         guard let subjectMatte, activeText.contains(where: { $0.portable?.behindSubject == true }) else { return nil }
         // Keyed by the primary clip(s) under this frame: a hard cut resets the temporal state (F6).
-        let key = layers.filter { $0.isPrimary && $0.trackID != nil && time >= $0.start && time < $0.end }
+        let key = layers.filter { $0.isPrimary && $0.trackID != nil && $0.contains(time) }
             .map { $0.clipID ?? String($0.trackID ?? -1) }.joined(separator: "|")
-        return subjectMatte.mask(for: scene, at: time, canvas: canvas, cutKey: key)
+        return subjectMatte.mask(for: try scene(), at: time, canvas: canvas, cutKey: key)
     }
 }
 
@@ -282,6 +324,30 @@ final class PreviewPlaybackFrameReceipt: @unchecked Sendable {
         lock.unlock()
         pending.callback(time)
     }
+}
+
+/// One frame's speaker matte answers, in the order each matte was asked, so a replayed below-text pass draws the
+/// same cut-outs without asking a matte or tracing again.
+final class SpeakerAnswers {
+    private var asked: [ObjectIdentifier: [SpeakerMatte.Answer]] = [:]
+    private var replayed: [ObjectIdentifier: Int] = [:]
+    private var replaying = false
+
+    func replay() { replaying = true }
+
+    func answer(of matte: SpeakerMatte, asking ask: () -> SpeakerMatte.Answer) -> SpeakerMatte.Answer {
+        let key = ObjectIdentifier(matte)
+        let index = replayed[key, default: 0]
+        if replaying, let answers = asked[key], index < answers.count {
+            replayed[key] = index + 1
+            return answers[index]
+        }
+        let answer = ask()
+        asked[key, default: []].append(answer)
+        return answer
+    }
+
+    func trace(_ record: () -> Void) { if !replaying { record() } }
 }
 
 class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
@@ -340,10 +406,12 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             }
             let time = request.compositionTime.seconds
             if let fault = Self.frameFault, let error = fault(time) { request.finish(with: error); return }
-            var frame = CIImage(color: instruction.transparentBackground ? .clear : .black).cropped(to: instruction.canvas)
-            let belowText = instruction.layers.filter { time >= $0.start && time < $0.end && !$0.overlayAboveText }
+            let base = CIImage(color: instruction.transparentBackground ? .clear : .black).cropped(to: instruction.canvas)
+            let belowText = instruction.layers.filter { $0.contains(time) && !$0.overlayAboveText }
+            let answers = SpeakerAnswers()
             let composeStart = DispatchTime.now().uptimeNanoseconds
-            do { frame = try composeBelowText(belowText, onto: frame, instruction: instruction, request: request, time: time, turn: turn) }
+            var frame = base
+            do { frame = try composeBelowText(belowText, onto: base, instruction: instruction, request: request, time: time, turn: turn, answers: answers) }
             catch { request.finish(with: error); return }
             EngineSignpost.stage("talk.stage.composeBelowText", since: composeStart)
             // Text, drawings and motion keep their frame-order state: from here on frames take turns.
@@ -362,18 +430,31 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
                 do { frame = try ColorMomentPainter.image(frame, sample: moment, canvas: instruction.canvas) }
                 catch { request.finish(with: error); return }
             }
+            var motionImage: CIImage?
             if let motion = instruction.motionScenes {
-                do { frame = try motion.image(at: time).composited(over: frame) }
+                do { motionImage = try motion.image(at: time) }
                 catch { request.finish(with: error); return }
             }
+            if let motionImage { frame = motionImage.composited(over: frame) }
             let activeText: [RecipeTextLayer]
             do {
                 activeText = try instruction.activeText(at: time)
             } catch { request.finish(with: error); return }
-            let occlusion = instruction.subjectOcclusion(scene: frame, activeText: activeText, time: time)
+            let occlusion: CIImage?
+            do {
+                occlusion = try instruction.subjectOcclusion(activeText: activeText, time: time) {
+                    guard belowText.contains(where: { $0.dim != nil }) else { return frame }
+                    answers.replay()
+                    var scene = try composeBelowText(belowText.map { var layer = $0; layer.dim = nil; return layer }, onto: base,
+                                                     instruction: instruction, request: request, time: time, answers: answers)
+                    if let moment { scene = try ColorMomentPainter.image(scene, sample: moment, canvas: instruction.canvas) }
+                    if let motionImage { scene = motionImage.composited(over: scene) }
+                    return scene
+                }
+            } catch { request.finish(with: error); return }
             do { frame = try Self.paintText(activeText, over: frame, canvas: instruction.canvas, time: time, occlusion: occlusion) }
             catch { request.finish(with: error); return }
-            for layer in instruction.layers where time >= layer.start && time < layer.end && layer.overlayAboveText {
+            for layer in instruction.layers where layer.contains(time) && layer.overlayAboveText {
                 do { frame = try composeVideoLayer(layer, onto: frame, instruction: instruction, request: request, time: time) }
                 catch { request.finish(with: error); return }
             }
@@ -402,10 +483,12 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     /// clip on the same track is untouched.
     private func composeBelowText(_ candidates: [RecipeVideoLayer], onto canvas: CIImage, instruction: RecipeVideoInstruction,
                                   request: AVAsynchronousVideoCompositionRequest, time: Double,
-                                  turn: RecipeFramePipeline.Frame? = nil) throws -> CIImage {
+                                  turn: RecipeFramePipeline.Frame? = nil, answers: SpeakerAnswers) throws -> CIImage {
         let layers = candidates.filter { $0.backdropAssetID == nil }
+        // KRI-1558: the section's layout decides the default frame (and own take / picture alone) for this frame only.
+        let instruction = instruction.resolvingLayout(at: time)
         if layers.contains(where: { $0.speakerRole == .speaker && $0.panelViewport != nil }) {
-            return try composePanelSpeakers(layers, onto: canvas, instruction: instruction, request: request, time: time)
+            return try composePanelSpeakers(layers, onto: canvas, instruction: instruction, request: request, time: time, answers: answers)
         }
         var frame = canvas
         func compose(_ layer: RecipeVideoLayer) throws { frame = try composeVideoLayer(layer, onto: frame, instruction: instruction, request: request, time: time) }
@@ -416,10 +499,20 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         // failed or slow mask can never show here), no background and no frame; every other layer draws as usual. The
         // editor never slices here (`showsFramedSpeaker` is false inside a window), so only the whole scene or the part
         // "below" paints anything.
-        if !instruction.fullScreenWindows.isEmpty, SpeakerBackgroundLayer.fullScreen(instruction.fullScreenWindows, at: time) {
+        if instruction.drawsOwnTake(at: time) {
             guard slice == .whole || slice == .belowSpeaker else { return frame }
-            recordInOrder(turn) { instruction.speakerMatte?.trace.record(.fullScreen, at: time) }
+            answers.trace { recordInOrder(turn) { instruction.speakerMatte?.trace.record(.fullScreen, at: time) } }
             for layer in layers where layer.speakerRole != .background { try compose(layer) }
+            return frame
+        }
+        // KRI-1558: a `picture` layout draws the picture alone (the window covering the time, else the fill) where the
+        // speaker would be, and every other layer as usual; her voice plays on. No matte is asked.
+        if instruction.hidesSpeaker(at: time) {
+            guard slice == .whole || slice == .belowSpeaker else { return frame }
+            let first = layers.firstIndex(where: { $0.speakerRole != nil }) ?? layers.endIndex
+            for layer in layers[..<first] where layer.speakerRole == nil { try compose(layer) }
+            if let background = backgrounds.first(where: \.speakerBackgroundWindow) ?? backgrounds.first { try compose(background) }
+            for layer in layers[first...] where layer.speakerRole == nil { try compose(layer) }
             return frame
         }
         guard let matte = instruction.speakerMatte,
@@ -431,13 +524,13 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             // A background is part of the edit but no clip can ever be cut out of it: say so instead of drawing the room
             // silently. A speaker-less stretch of an edit that does have speaker clips (the ending clip) is not this.
             if slice == .whole, let matte = instruction.speakerMatte, !backgrounds.isEmpty, matte.trace.hasNoSpeakerClips {
-                recordInOrder(turn) { matte.trace.record(.noSpeakerLayer, at: time) }
+                answers.trace { recordInOrder(turn) { matte.trace.record(.noSpeakerLayer, at: time) } }
             }
             for layer in layers where layer.speakerRole != .background { try compose(layer) }
             return frame
         }
         if layers.contains(where: { $0.speakerRole == .speaker && $0.speakerFrameOverride != nil && $0.speakerFrameOverride?.mode != .inherit }) {
-            return try composeOccurrenceSpeakers(layers, onto: canvas, instruction: instruction, request: request, time: time)
+            return try composeOccurrenceSpeakers(layers, onto: canvas, instruction: instruction, request: request, time: time, answers: answers)
         }
         if slice == .aboveSpeaker {
             for layer in layers[first...] where layer.speakerRole == nil { try compose(layer) }
@@ -454,9 +547,18 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
         var speaker = CIImage(color: .clear).cropped(to: instruction.canvas)
         let speakerStart = DispatchTime.now().uptimeNanoseconds
         for layer in speakers { speaker = try composeVideoLayer(layer, onto: speaker, instruction: instruction, request: request, time: time) }
+        // The person mask is found on the undimmed picture, so a dark (or black) speaker keeps the same cut-out.
+        var maskSource = speaker
+        if speakers.contains(where: { $0.dim != nil }) {
+            maskSource = CIImage(color: .clear).cropped(to: instruction.canvas)
+            for var layer in speakers {
+                layer.dim = nil
+                maskSource = try composeVideoLayer(layer, onto: maskSource, instruction: instruction, request: request, time: time)
+            }
+        }
         EngineSignpost.stage("talk.stage.speakerLayer", since: speakerStart)
-        let key = speakers.map { $0.clipID ?? String($0.trackID ?? -1) }.joined(separator: "|")
-        switch matte.answer(for: speaker, at: time, canvas: instruction.canvas, clipKey: key, backgroundStaysDrawn: instruction.speakerFrame != nil, frame: turn) {
+        let key = speakers.map { $0.shotKey ?? $0.clipID ?? String($0.trackID ?? -1) }.joined(separator: "|")
+        switch answers.answer(of: matte, asking: { matte.answer(for: maskSource, at: time, canvas: instruction.canvas, clipKey: key, backgroundStaysDrawn: instruction.speakerFrame != nil, frame: turn) }) {
         case .cutout(let mask):
             if slice != .speakerOnly { try compose(background) }
             // The mask was computed on the full-size speaker layer; only then is the cut-out moved into its frame (S27).
@@ -480,7 +582,7 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
 
     private func composePanelSpeakers(_ layers: [RecipeVideoLayer], onto initial: CIImage,
                                       instruction: RecipeVideoInstruction, request: AVAsynchronousVideoCompositionRequest,
-                                      time: Double) throws -> CIImage {
+                                      time: Double, answers: SpeakerAnswers) throws -> CIImage {
         var frame = initial
         var drawn = Set<String>()
         let backgrounds = layers.filter { $0.speakerRole == .background }
@@ -522,9 +624,10 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
                 layers: localBackgrounds + speakers + instruction.layers.filter { $0.backdropAssetID != nil }, text: [], canvas: viewport.size,
                 cameraPulses: instruction.cameraPulses, transparentBackground: true,
                 speakerMatte: instruction.speakerMatte?.forPanel(key), speakerFrame: instruction.speakerFrame,
-                fullScreenWindows: instruction.fullScreenWindows, speakerSlice: localSlice, speakerSliceClipID: instruction.speakerSliceClipID)
+                fullScreenWindows: instruction.fullScreenWindows, layoutWindows: instruction.layoutWindows,
+                speakerSlice: localSlice, speakerSliceClipID: instruction.speakerSliceClipID)
             let picture = try composeBelowText(localBackgrounds + speakers,
-                onto: CIImage(color: .clear).cropped(to: localCanvas), instruction: localInstruction, request: request, time: time)
+                onto: CIImage(color: .clear).cropped(to: localCanvas), instruction: localInstruction, request: request, time: time, answers: answers)
             frame = picture.cropped(to: localCanvas)
                 .transformed(by: CGAffineTransform(translationX: viewport.minX, y: viewport.minY))
                 .cropped(to: viewport).composited(over: frame).cropped(to: instruction.canvas)
@@ -535,7 +638,8 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
     /// Mask and frame each occurrence before its transition is blended, so two simultaneous
     /// subjects never inherit each other's placement or segmentation history.
     private func composeOccurrenceSpeakers(_ layers: [RecipeVideoLayer], onto canvas: CIImage,
-        instruction: RecipeVideoInstruction, request: AVAsynchronousVideoCompositionRequest, time: Double) throws -> CIImage {
+        instruction: RecipeVideoInstruction, request: AVAsynchronousVideoCompositionRequest, time: Double,
+        answers: SpeakerAnswers) throws -> CIImage {
         let bounds = instruction.canvas
         let backgrounds = layers.filter { $0.speakerRole == .background }
         let speakers = layers.filter { $0.speakerRole == .speaker }
@@ -561,11 +665,14 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
                 let solo = RecipeVideoInstruction(timeRange: instruction.timeRange,
                     layers: backgrounds + [raw] + instruction.layers.filter { $0.backdropAssetID != nil }, text: [], canvas: instruction.canvas.size,
                     cameraPulses: instruction.cameraPulses, transparentBackground: true,
-                    speakerMatte: instruction.speakerMatte?.forPanel("occurrence:" + (layer.clipID ?? "")),
+                    // One speaker on screen draws through the composition's own matte, so a layout change on a split
+                    // with nothing removed keeps the cut-out's state (KRI-1558); overlapping speakers keep a panel each.
+                    speakerMatte: speakers.count == 1 ? instruction.speakerMatte
+                        : instruction.speakerMatte?.forPanel("occurrence:" + (layer.shotKey ?? layer.clipID ?? "")),
                     speakerFrame: layer.effectiveSpeakerFrame(instruction.speakerFrame),
                     speakerSlice: whole ? .whole : .speakerOnly)
                 let picture = try composeBelowText(backgrounds + [raw], onto: CIImage(color: .clear).cropped(to: bounds),
-                    instruction: solo, request: request, time: time)
+                    instruction: solo, request: request, time: time, answers: answers)
                 let alpha = layer.fadeAlpha(at: time)
                 if alpha < 1 && layer.transitionKind != .crossfade {
                     result = try NativeClipTransitionPainter.image(incoming: picture, outgoing: result,
@@ -647,6 +754,7 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             }
             if let under { positioned = positioned.composited(over: under).cropped(to: canvas) }
         }
+        if let dim = layer.dim { positioned = Self.dimmed(positioned, by: dim) }
         if layer.overlayPopIn {
             let scale = 0.82 + 0.18 * min(1, max(0, (time - layer.start) / 0.18))
             positioned = positioned.transformed(by: CGAffineTransform(translationX: -layer.overlayCenter.x, y: -layer.overlayCenter.y))
@@ -682,11 +790,53 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             frame = positioned.composited(over: frame).cropped(to: canvas)
         }
         if let viewport = layer.panelViewport {
-            return frame.cropped(to: canvas)
+            let panel = frame.cropped(to: canvas)
                 .transformed(by: CGAffineTransform(translationX: viewport.minX, y: viewport.minY))
-                .cropped(to: viewport).composited(over: background).cropped(to: instruction.canvas)
+                .cropped(to: viewport)
+            if let postcard = layer.postcard {
+                let card = CIImage(color: .white).cropped(to: postcard.cardRect)
+                let angle = postcard.rotationDegrees * .pi / 180
+                let rotated = panel.composited(over: card).cropped(to: postcard.cardRect)
+                    .transformed(by: CGAffineTransform(translationX: -postcard.cardRect.midX, y: -postcard.cardRect.midY))
+                    .transformed(by: CGAffineTransform(rotationAngle: angle))
+                    .transformed(by: CGAffineTransform(translationX: postcard.cardRect.midX, y: postcard.cardRect.midY))
+                return rotated.cropped(to: instruction.canvas).composited(over: background).cropped(to: instruction.canvas)
+            }
+            return panel.composited(over: background).cropped(to: instruction.canvas)
         }
         return frame
+    }
+
+    /// `image` with every encoded sRGB channel times `1 - dim` and its alpha kept, so 0.5 halves the pixel values
+    /// an export writes. The compositor works in linear light, so the multiply runs on encoded values.
+    static func dimmed(_ image: CIImage, by dim: Double) -> CIImage {
+        let keep = CGFloat(1 - min(max(dim, 0), 1))
+        return image.applyingFilter("CILinearToSRGBToneCurve")
+            .applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": CIVector(x: keep, y: 0, z: 0, w: 0),
+                "inputGVector": CIVector(x: 0, y: keep, z: 0, w: 0),
+                "inputBVector": CIVector(x: 0, y: 0, z: keep, w: 0),
+            ])
+            .applyingFilter("CISRGBToneCurveToLinear")
+    }
+
+    /// A `TextScrim` as a canvas-space image: one linear gradient per pair of stops, each cropped to its
+    /// own whole-pixel band so the bands meet without a seam. Mirrors the cloud `_draw_scrim`.
+    static func scrimImage(_ scrim: TextScrim, canvas: CGRect) -> CIImage {
+        let top = canvas.height - scrim.top
+        var image = CIImage.empty()
+        for (upper, lower) in zip(scrim.stops, scrim.stops.dropFirst()) {
+            let y0 = top - upper.position * scrim.height, y1 = top - lower.position * scrim.height
+            let band = CGRect(x: canvas.minX, y: y1.rounded(), width: canvas.width, height: y0.rounded() - y1.rounded())
+            guard band.height > 0 else { continue }
+            let gradient = CIFilter(name: "CILinearGradient", parameters: [
+                "inputPoint0": CIVector(x: 0, y: y0), "inputColor0": CIColor(cgColor: upper.color.cgColor),
+                "inputPoint1": CIVector(x: 0, y: y1), "inputColor1": CIColor(cgColor: lower.color.cgColor),
+            ])?.outputImage
+            guard let gradient else { continue }
+            image = gradient.cropped(to: band).composited(over: image)
+        }
+        return image
     }
 
     /// `occlusion`: the canvas-space person mask (1 = subject) for this frame; a layer with
@@ -742,7 +892,18 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
                     // Text behind people: the multiply happens AFTER placement, in canvas space, where the
                     // mask lives (F1). No mask this frame = plain text, never a missing layer (F3, F13).
                     if layer.behindSubject == true, let occlusion { placed = SubjectOcclusion.apply(to: placed, mask: occlusion) }
-                    frame = opacity(placed, state.alpha).composited(over: frame)
+                    // KRI-1581: a designed layer (and its scrim) blends in sRGB-encoded values, as the cloud burn
+                    // and the approved mock-ups do. In this compositor's linear working space black at 0.6 only
+                    // darkens the picture to 0.66, and a 0.55 shadow about half as much as in the cloud. The scrim
+                    // fades with the text but stays put while the text moves.
+                    if layer.srgbBlend == true || layer.scrim != nil {
+                        var encoded = frame.applyingFilter("CILinearToSRGBToneCurve")
+                        if let scrim = layer.scrim { encoded = opacity(scrimImage(scrim, canvas: canvas), state.alpha).composited(over: encoded) }
+                        encoded = opacity(placed.applyingFilter("CILinearToSRGBToneCurve"), state.alpha).composited(over: encoded)
+                        frame = encoded.applyingFilter("CISRGBToneCurveToLinear")
+                    } else {
+                        frame = opacity(placed, state.alpha).composited(over: frame)
+                    }
                 } catch { throw error }
                 continue
             }

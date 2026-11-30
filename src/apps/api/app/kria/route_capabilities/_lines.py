@@ -13,6 +13,7 @@ from app.kria.animation_ask import animates_text_kind
 from app.kria.brief import BriefRequirement
 from app.kria.reply_language import say
 from app.kria.route_capabilities._types import Builder, WithAsks
+from app.services.sfx_capability import FORMAT_UNSUPPORTED_EN, FORMAT_UNSUPPORTED_TR
 
 # Carriers for ``Applied(via=...)``: the shared function that reads a field off the strategy
 # outside a route's own files. The grader accepts only these shared ones (each must read the
@@ -207,10 +208,37 @@ def overlay(value: Any, _s: Mapping[str, Any]) -> str | None:
 def sfx(value: Any, _s: Mapping[str, Any]) -> str | None:
     if not value:
         return None
-    return say(
-        en="I can't add sound effects on this video yet, so none will be played",
-        tr="Bu videoya henüz ses efekti ekleyemiyorum, hiçbiri çalmayacak",
-    )
+    from app.services.sfx_capability import limit_line  # noqa: PLC0415
+    from app.services.sfx_chooser import SfxLimit  # noqa: PLC0415
+
+    return limit_line(SfxLimit.format_unsupported)
+
+
+def sfx_unless(limit_of: Callable[[], Any]) -> Builder:
+    """`sfx` for a route whose writer plays the licensed effect when its gates are open (KRI-1561).
+
+    ``limit_of`` is the route's gate answer (`services.sfx_capability`): None when the writer
+    plays the effect, else the closed gate, which the line names. With
+    ``KRIA_HONEST_REPLY_LINES_ENABLED`` off it is `sfx`, byte-identical (the KRI-1347 switch)."""
+
+    def build(value: Any, strategy: Mapping[str, Any]) -> str | None:
+        if not value:
+            return None
+        from app.kria.brief_checks import honest_reply_lines  # noqa: PLC0415
+
+        if not honest_reply_lines():
+            return sfx(value, strategy)
+        try:
+            limit = limit_of()
+        except Exception:  # noqa: BLE001 - unknown means the old line stays
+            return sfx(value, strategy)
+        if limit is None:
+            return None
+        from app.services.sfx_capability import limit_line  # noqa: PLC0415
+
+        return limit_line(limit)
+
+    return build
 
 
 def title_animation(value: Any, _s: Mapping[str, Any]) -> str | None:
@@ -414,6 +442,22 @@ def asks_text_animation(req: BriefRequirement) -> bool:
     return animates_text_kind(req) and bool(req.facts.get("animation"))
 
 
+def asks_sound_effects(req: BriefRequirement) -> bool:
+    """A typed general sound-effect ask (``audio_intent: sound_effects``, KRI-1561)."""
+    from app.kria.brief_checks import wants_sound_effects  # noqa: PLC0415
+
+    return wants_sound_effects(req)
+
+
+def sfx_ask_decline() -> str:
+    """KRI-1598: a general sound-effect ask on a route whose writer has no effects lane. The
+    finished video's receipt says the same sentence (`SfxLimit.format_unsupported`)."""
+    from app.services.sfx_capability import limit_line  # noqa: PLC0415
+    from app.services.sfx_chooser import SfxLimit  # noqa: PLC0415
+
+    return limit_line(SfxLimit.format_unsupported)
+
+
 def asks_captions_on(req: BriefRequirement) -> bool:
     """A typed ``captions`` fact that turns speech captions on ("on" or "word_by_word")."""
     from app.kria.brief_checks import _caption_fact  # noqa: PLC0415
@@ -510,6 +554,8 @@ DECLINE_PREFIXES: tuple[str, ...] = (
     TITLE_ENTRANCE_TAKEN_DECLINE_TR,
     TITLE_ENTRANCE_FADE_DECLINE_EN,
     TITLE_ENTRANCE_FADE_DECLINE_TR,
+    FORMAT_UNSUPPORTED_EN,
+    FORMAT_UNSUPPORTED_TR,
 )
 
 

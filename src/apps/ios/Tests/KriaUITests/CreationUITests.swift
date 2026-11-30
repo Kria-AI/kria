@@ -187,6 +187,84 @@ final class CreationUITests: XCTestCase {
         attach(app, "Handoff - Undo restores NEW title inspect pixels")
     }
 
+    /// KRI-1625: "Discard changes" in an editor opened from the chat leaves the saved edit behind, not the unsaved one.
+    /// The chat owns the editor session, so a discard that only leaves would hand the edit to the next message: saved
+    /// by the send, or posted as the turn's editor state.
+    func testDiscardingChangesInAChatOpenedEditorKeepsThemOutOfTheNextMessage() {
+        assertADiscardedEditNeverLeavesThePhone(editorStateTurns: false)
+    }
+
+    func testDiscardingChangesInAChatOpenedEditorKeepsThemOutOfTheNextEditorStateTurn() {
+        assertADiscardedEditNeverLeavesThePhone(editorStateTurns: true)
+    }
+
+    private func assertADiscardedEditNeverLeavesThePhone(editorStateTurns: Bool) {
+        let capture = FileManager.default.temporaryDirectory.appendingPathComponent("kri1625-requests-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: capture) }
+        var environment = ["KRIA_CHAT_REQUEST_CAPTURE": capture.path, "KRIA_CHAT_SEND_DELAY": "0"]
+        if editorStateTurns { environment["KRIA_CHAT_EDITOR_STATE_TURNS"] = "1" }
+        let app = launchEditorAIActivityFixture(reduceMotion: true, extraEnvironment: environment)
+        defer { app.terminate() }
+        let control = app.buttons["native-editor-conversation"]
+        guard waitForEditorIdle(control: control) else { return }
+        let note = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Text: DISCARDED NOTE")).firstMatch
+        guard addTextInEditor("DISCARDED NOTE", app: app), note.waitForExistence(timeout: 5) else {
+            XCTFail("the edit to discard must be on the canvas first")
+            return
+        }
+        XCTAssertTrue(app.buttons["native-editor-undo"].isEnabled)
+
+        let discard = app.buttons["Discard changes"]
+        for _ in 0..<3 where !discard.exists {
+            app.buttons["native-editor-back"].tap()
+            _ = discard.waitForExistence(timeout: 3)
+        }
+        guard discard.exists else { return XCTFail("leaving with an unsaved edit asks what to do with it") }
+        discard.tap()
+
+        let reopen = app.buttons["Open editor"]
+        guard reopen.waitForExistence(timeout: 15) else { return XCTFail("Discard changes leaves the editor") }
+        reopen.tap()
+        guard waitForEditorIdle(control: control) else { return }
+        XCTAssertFalse(note.exists, "the reopened editor shows the saved edit, not the discarded text")
+        XCTAssertFalse(app.buttons["native-editor-undo"].isEnabled, "nothing is left to undo after a discard")
+        app.buttons["native-editor-back"].tap()
+        // A clean editor leaves at once; only a run that kept the edit asks again.
+        if discard.waitForExistence(timeout: 2) { discard.tap() }
+        guard control.waitForNonExistence(timeout: 15) else { return XCTFail("the editor closes") }
+
+        let composer = app.textFields["Message Kria"]
+        guard composer.waitForExistence(timeout: 10) else { return XCTFail("the chat is back") }
+        composer.tap()
+        composer.typeText("Make the title bigger")
+        app.buttons["chat-send-message"].tap()
+        let sent = eventually(timeout: 20) { self.requests(capture).contains { $0.hasSuffix("/turns") || $0.hasSuffix("/messages") } }
+        XCTAssertTrue(sent, "the message goes out")
+        XCTAssertFalse(requests(capture).contains { $0.hasSuffix("/editor-commit") }, "a discarded edit is never saved by the send")
+        let text = (try? String(contentsOf: capture, encoding: .utf8)) ?? ""
+        XCTAssertFalse(text.contains("DISCARDED NOTE"), "a discarded edit is never sent as the editor's state")
+    }
+
+    /// The routes of the editor-commit and chat-turn POSTs the app sent, oldest first.
+    private func requests(_ capture: URL) -> [String] {
+        guard let text = try? String(contentsOf: capture, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap {
+            (try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any])?["path"] as? String
+        }
+    }
+
+    private func addTextInEditor(_ content: String, app: XCUIApplication) -> Bool {
+        app.buttons["native-editor-tool-text"].tap()
+        let input = app.descendants(matching: .any)["native-editor-new-text-input"].firstMatch
+        guard input.waitForExistence(timeout: 3) else { return false }
+        input.tap(); input.typeText(content)
+        app.buttons["native-editor-text-done"].tap()
+        let done = app.buttons["native-editor-text-inspector-done"]
+        guard done.waitForExistence(timeout: 3) else { return false }
+        done.tap()
+        return true
+    }
+
     func testEditorAIActivityStopsOnRejectedPromptAndKeepsTheDraft() {
         let app = launchEditorAIActivityFixture(reduceMotion: true, rejects: true)
         let message = "Keep this rejected editor instruction"
@@ -220,7 +298,8 @@ final class CreationUITests: XCTestCase {
 
     private func launchEditorAIActivityFixture(reduceMotion: Bool, opaque: Bool = false,
                                                rejects: Bool = false, holdsTurn: Bool = false,
-                                               completingFollowup: Bool = false, changedHandoff: Bool = false) -> XCUIApplication {
+                                               completingFollowup: Bool = false, changedHandoff: Bool = false,
+                                               extraEnvironment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat", "-perf-reset"]
         app.launchEnvironment = [
@@ -230,6 +309,7 @@ final class CreationUITests: XCTestCase {
             "UI_TEST_REDUCE_TRANSPARENCY": opaque ? "1" : "0",
         ]
         if changedHandoff { app.launchEnvironment["KRIA_EDITOR_CHANGED_HANDOFF"] = "1" }
+        app.launchEnvironment.merge(extraEnvironment) { _, new in new }
         if rejects { app.launchEnvironment["KRIA_CHAT_SEND_FAILURE"] = "reject" }
         if holdsTurn || completingFollowup {
             app.launchEnvironment["KRIA_CHAT_PLAN_BLOCKS_FOLLOWUP"] = "1"
@@ -311,7 +391,7 @@ final class CreationUITests: XCTestCase {
             XCTAssertTrue(count.waitForExistence(timeout: 5))
             let decision = app.buttons["text-learning-\(action)-learning-position"]
             scrollIntoView(decision, in: app)
-            XCTAssertGreaterThanOrEqual(decision.frame.height, 44)
+            assertTouchTarget(decision.frame.height)
             XCTAssertLessThan(decision.frame.maxY, app.textFields["Message Kria"].frame.minY)
             let screenshot = XCTAttachment(screenshot: app.screenshot())
             screenshot.name = "Finished-edit chat suggestion before \(action)"
@@ -538,7 +618,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(prompt.waitForExistence(timeout: 20))
         XCTAssertTrue(app.buttons["Open projects"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.textFields["Message Kria"].waitForExistence(timeout: 3))
-        // + is always there. Before a video format is chosen it opens the tray with Record and Upload greyed out
+        // + is always there. Before a video format is chosen it opens the tray with Upload greyed out
         // and says why, instead of opening Add media.
         let plus = app.buttons["Attach footage"]
         XCTAssertTrue(plus.exists)
@@ -547,7 +627,7 @@ final class CreationUITests: XCTestCase {
         let reason = app.staticTexts["attach-tray-reason"]
         XCTAssertTrue(reason.waitForExistence(timeout: 5))
         XCTAssertEqual(reason.label, "Choose a video format first.")
-        XCTAssertFalse(app.buttons["attach-record"].isEnabled)
+        XCTAssertFalse(app.buttons["attach-record"].exists)
         XCTAssertFalse(app.buttons["attach-upload"].isEnabled)
         app.buttons["attach-upload"].tap()
         XCTAssertFalse(app.buttons["upload-source-photos"].exists, "a greyed-out Upload does not open the sources")
@@ -616,10 +696,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launch()
         createFreshChat(in: app)
-        let card = app.buttons["format-montage"]
-        if !card.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        app.chooseFormat("montage")
         let chooseVideos = app.buttons["choose-videos"]
         XCTAssertTrue(chooseVideos.waitForExistence(timeout: 5))
         chooseVideos.tap()
@@ -633,15 +710,13 @@ final class CreationUITests: XCTestCase {
         let photos = app.buttons["upload-source-photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 3))
         photos.tap()
-        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if permission.waitForExistence(timeout: 10) { XCTAssertTrue(allowFullAccess(permission)) }
 
         let tile0 = app.buttons["gallery-tile-0"], tile1 = app.buttons["gallery-tile-1"], tile2 = app.buttons["gallery-tile-2"]
-        XCTAssertTrue(tile0.waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), app.debugDescription)
         XCTAssertTrue(tile2.exists)
         let count = app.staticTexts["gallery-count"]
-        // The gallery leads with a Record cell and a Files switch; Add stays disabled until something is picked.
-        XCTAssertTrue(app.buttons["gallery-record"].exists)
+        // The montage gallery has a Files switch; Add stays disabled until something is picked.
+        XCTAssertFalse(app.buttons["gallery-record"].exists)
         XCTAssertTrue(app.buttons["gallery-files"].exists)
         XCTAssertFalse(app.buttons["photos-picker-done"].isEnabled)
         // Slide across three tiles: all selected, numbered in touch order.
@@ -654,10 +729,12 @@ final class CreationUITests: XCTestCase {
             )
         XCTAssertTrue(eventually { count.label.hasPrefix("3 of") }, count.label)
         XCTAssertEqual(tile1.value as? String, "Selected, 2")
-        // A slide that starts on a selected tile deselects.
+        // A slide that starts on a selected tile deselects. It moves off at once, as a finger does, and ends one tile
+        // away, still within the first tile's tap reach: that used to end in a tap that put the first tile back
+        // (KRI-1550, every time from a 0.05 s press; at 0.1 s only now and then, on a busy runner).
         tile1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(
-                forDuration: 0.1,
+                forDuration: 0.05,
                 thenDragTo: tile2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
                 withVelocity: .slow,
                 thenHoldForDuration: 0.1
@@ -690,10 +767,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launch()
         createFreshChat(in: app)
-        let card = app.buttons["format-montage"]
-        if !card.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        app.chooseFormat("montage")
         let chooseVideos = app.buttons["choose-videos"]
         XCTAssertTrue(chooseVideos.waitForExistence(timeout: 5))
         chooseVideos.tap()
@@ -707,11 +781,9 @@ final class CreationUITests: XCTestCase {
         let photos = app.buttons["upload-source-photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 3))
         photos.tap()
-        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if permission.waitForExistence(timeout: 10) { XCTAssertTrue(allowFullAccess(permission)) }
 
         let tile0 = app.buttons["gallery-tile-0"]
-        XCTAssertTrue(tile0.waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         tile0.tap()
         XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
@@ -739,10 +811,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launch()
         createFreshChat(in: app)
-        let card = app.buttons["format-montage"]
-        if !card.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        app.chooseFormat("montage")
         func allowFullAccess(_ alert: XCUIElement) -> Bool {
             guard alert.buttons.count == 3 else { return false }
             alert.buttons.element(boundBy: 1).tap()
@@ -754,7 +823,8 @@ final class CreationUITests: XCTestCase {
         let plus = app.buttons["chat-attach"]
         XCTAssertTrue(plus.waitForExistence(timeout: 10))
         plus.tap()
-        XCTAssertTrue(app.buttons["attach-record"].waitForExistence(timeout: 5), "the tray leads with Record")
+        XCTAssertTrue(app.buttons["attach-upload"].waitForExistence(timeout: 5), "the montage tray offers Upload")
+        XCTAssertFalse(app.buttons["attach-record"].exists)
         let upload = app.buttons["attach-upload"]
         XCTAssertTrue(upload.exists)
         XCTAssertFalse(app.buttons["upload-source-photos"].exists, "Photos only appears once Upload is chosen")
@@ -763,11 +833,9 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(photos.waitForExistence(timeout: 5), "Upload asks where from")
         XCTAssertTrue(app.buttons["upload-source-files"].exists)
         photos.tap()
-        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if permission.waitForExistence(timeout: 10) { XCTAssertTrue(allowFullAccess(permission)) }
 
         let tile0 = app.buttons["gallery-tile-0"]
-        XCTAssertTrue(tile0.waitForExistence(timeout: 40), "choosing Photos in the tray presents the gallery at once\n\(app.debugDescription)")
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: tile0, timeout: 50), "choosing Photos in the tray presents the gallery at once\n\(app.debugDescription)")
         let count = app.staticTexts["gallery-count"]
         tile0.tap()
         XCTAssertTrue(eventually { count.label.hasPrefix("1 of") }, count.label)
@@ -796,6 +864,92 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25), app.debugDescription)
     }
 
+    func testTalkingBatchRetryKeepsThreeSuccessfulClipsAndAddsFiveMore() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
+        app.launchEnvironment["KRIA_CHAT_PARTIAL_UPLOADS"] = "1"
+        app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "8"
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("talking_to_camera")
+
+        let plus = app.buttons["chat-attach"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        plus.tap()
+        app.buttons["attach-upload"].tap()
+        app.buttons["upload-source-photos"].tap()
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        let count = app.staticTexts["gallery-count"]
+        for index in 0..<8 {
+            let tile = app.buttons["gallery-tile-\(index)"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 20))
+            if !tile.isHittable { app.swipeUp() }
+            tile.tap()
+            let expected = "\(index + 1) of"
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+                tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
+        }
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        capture("Eight synthetic clips selected")
+        app.buttons["photos-picker-done"].tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10))
+
+        let ready = app.descendants(matching: .any)["footage-ready-count"]
+        let failure = app.staticTexts["5 files couldn’t upload"]
+        func reveal(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+            eventually(timeout: timeout) {
+                if element.exists && element.isHittable { return true }
+                app.swipeDown()
+                return false
+            }
+        }
+        XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
+        XCTAssertEqual(ready.label, "3 clips ready")
+        capture("Three ready and five failed")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
+
+        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-media-"))
+        func collect(_ wanted: Int) -> Set<String> {
+            var ids = Set<String>()
+            for _ in 0..<12 {
+                ids.formUnion(receipts.allElementsBoundByIndex.map(\.identifier))
+                if ids.count >= wanted { break }
+                app.swipeUp()
+            }
+            return ids
+        }
+        let first = collect(3)
+        XCTAssertEqual(first.count, 3)
+        XCTAssertTrue(reveal(failure, timeout: 15))
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips ready" }, app.debugDescription)
+        XCTAssertFalse(failure.exists)
+        _ = reveal(ready, timeout: 15)
+        let all = collect(8)
+        XCTAssertEqual(all.count, 8)
+        XCTAssertTrue(all.allSatisfy { $0.hasPrefix("chat-media-analysis-proxy-") }, "The phone must upload analysis proxies")
+        XCTAssertTrue(first.isSubset(of: all), "Retry must keep the original three receipt IDs")
+        _ = reveal(ready, timeout: 15)
+        capture("Eight unique clips ready after Retry")
+    }
+
     /// KRI-1351: fifteen videos picked through the composer's +, then a long prompt typed and sent with the keyboard
     /// up. The sent prompt and the clips above it stay on screen. Before the fix the fifteen receipts were one lazy
     /// row far taller than the chat left visible above the keyboard, and Send left the transcript blank (top bar
@@ -815,10 +969,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_SEND_DELAY"] = "4"
         app.launch()
         createFreshChat(in: app)
-        let card = app.buttons["format-montage"]
-        if !card.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        app.chooseFormat("montage")
         func allowFullAccess(_ alert: XCUIElement) -> Bool {
             guard alert.buttons.count == 3 else { return false }
             alert.buttons.element(boundBy: 1).tap()
@@ -842,9 +993,8 @@ final class CreationUITests: XCTestCase {
         let photos = app.buttons["upload-source-photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 5))
         photos.tap()
-        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if permission.waitForExistence(timeout: 10) { XCTAssertTrue(allowFullAccess(permission)) }
 
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         for index in 0..<picks {
             let tile = app.buttons["gallery-tile-\(index)"]
@@ -898,8 +1048,22 @@ final class CreationUITests: XCTestCase {
             let bottom = min(plus.frame.minY, composer.frame.minY)
             return CGRect(x: 0, y: top, width: app.frame.width, height: max(bottom - top, 0))
         }
-        func isInView(_ element: XCUIElement) -> Bool {
-            element.exists && element.frame.intersection(visibleTranscript()).height >= 16
+        // Whether a text that `matches` is drawn at least 16 pt inside that strip, read from one snapshot of the screen.
+        // Separate queries for the text, the header and the composer took 4.4 s on the CI runner right after Send, while
+        // the chat was still scrolling to the new turn: their frames came from different moments, and one check
+        // outlasted the whole 3 s wait (KRI-1550, run 44764112232). `within`: only texts under that container.
+        func textInView(within container: String? = nil, _ matches: (XCUIElementSnapshot) -> Bool) -> Bool {
+            guard let screen = try? app.snapshot() else { return false }
+            func nodes(_ node: XCUIElementSnapshot) -> [XCUIElementSnapshot] { [node] + node.children.flatMap(nodes) }
+            let all = nodes(screen)
+            guard let header = all.first(where: { $0.identifier == "workspace-menu-toggle" }),
+                  let attach = all.first(where: { $0.identifier == "chat-attach" }),
+                  let field = all.first(where: { [.textField, .textView].contains($0.elementType) && $0.label == "Message Kria" })
+            else { return false }
+            let top = header.frame.maxY
+            let strip = CGRect(x: 0, y: top, width: screen.frame.width, height: max(min(attach.frame.minY, field.frame.minY) - top, 0))
+            let scope = container.flatMap { name in all.first { $0.label == name } }.map(nodes) ?? all
+            return scope.contains { $0.elementType == .staticText && matches($0) && $0.frame.intersection(strip).height >= 16 }
         }
         let send = app.buttons["chat-send-message"]
         XCTAssertTrue(eventually(timeout: 10) { send.isEnabled })
@@ -908,15 +1072,15 @@ final class CreationUITests: XCTestCase {
         // While the turn is still on its way (the fixture answers four seconds late), the sent prompt is drawn
         // inside the visible chat.
         let sent = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "word by word")).firstMatch
-        XCTAssertTrue(eventually(timeout: 3) { isInView(sent) },
+        // 5 s: the app was busy for 3.3 s after the tap on the CI runner before the first check could start.
+        XCTAssertTrue(eventually(timeout: 5) { textInView { $0.label.contains("word by word") } },
                       "the sent prompt is in the visible chat: \(sent.exists ? "\(sent.frame)" : "not drawn") vs \(visibleTranscript())\n\(app.debugDescription)")
         snapshot("2-after-send")
         // And once Kria's reply has landed, the chat is still drawn, with the keyboard still up.
         let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'direction I'")).firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 30), "Kria's reply arrived\n\(app.debugDescription)")
         // The chat follows the reply's end, so its opening line may have scrolled up: any of the transcript's text counts.
-        let transcriptText = app.otherElements["Conversation history"].descendants(matching: .staticText)
-        XCTAssertTrue(eventually(timeout: 5) { transcriptText.allElementsBoundByIndex.contains(where: isInView) },
+        XCTAssertTrue(eventually(timeout: 5) { textInView(within: "Conversation history") { _ in true } },
                       "the transcript is drawn in the visible chat \(visibleTranscript())\n\(app.debugDescription)")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         snapshot("3-after-reply")
@@ -934,10 +1098,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_TALKING_MAX_CLIPS"] = "1"
         app.launch()
         createFreshChat(in: app)
-        let card = app.buttons["format-talking_to_camera"]
-        if !card.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        app.chooseFormat("talking_to_camera")
         let chooseVideos = app.buttons["choose-videos"]
         XCTAssertTrue(chooseVideos.waitForExistence(timeout: 5))
         chooseVideos.tap()
@@ -954,11 +1115,9 @@ final class CreationUITests: XCTestCase {
         let photos = app.buttons["upload-source-photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 3))
         photos.tap()
-        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if permission.waitForExistence(timeout: 10) { XCTAssertTrue(allowFullAccess(permission)) }
 
         let done = app.buttons["photos-picker-done"]
-        XCTAssertTrue(done.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: done, timeout: 20))
         // Add stays disabled until something is picked, so leaving with nothing is Cancel.
         XCTAssertFalse(done.isEnabled)
         app.buttons["gallery-cancel"].tap()
@@ -1033,10 +1192,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         app.launch()
         createFreshChat(in: app)
-        let card = app.buttons["format-talking_to_camera"]
-        if !card.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        app.chooseFormat("talking_to_camera")
         XCTAssertTrue(app.staticTexts["Record yourself talking, or upload that video. Add clips to show while you talk."].waitForExistence(timeout: 5),
                       app.debugDescription)
         XCTAssertTrue(app.staticTexts["Up to 10 clips"].exists)
@@ -1054,11 +1210,9 @@ final class CreationUITests: XCTestCase {
         let photos = app.buttons["upload-source-photos"]
         XCTAssertTrue(photos.waitForExistence(timeout: 3))
         photos.tap()
-        let permission = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
-        if permission.waitForExistence(timeout: 10) { XCTAssertTrue(allowFullAccess(permission)) }
 
         let tiles = (0..<3).map { app.buttons["gallery-tile-\($0)"] }
-        XCTAssertTrue(tiles[0].waitForExistence(timeout: 40), app.debugDescription)
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: tiles[0], timeout: 50), app.debugDescription)
         let count = app.staticTexts["gallery-count"]
         XCTAssertTrue(eventually { count.label.hasPrefix("0 of 10") }, count.label)
         for (index, tile) in tiles.enumerated() {
@@ -1089,7 +1243,7 @@ final class CreationUITests: XCTestCase {
             app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
             app.launch()
             createFreshChat(in: app)
-            app.buttons["format-montage"].tap()
+            app.chooseFormat("montage")
             let next = app.buttons["Send clips"]
             XCTAssertTrue(next.waitForExistence(timeout: 5))
             next.tap()
@@ -1115,7 +1269,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_RENDER_SHAPE_EXPECT"] = expect
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5), file: file, line: line)
         next.tap()
@@ -1130,10 +1284,9 @@ final class CreationUITests: XCTestCase {
         if offered {
             let blackBars = app.buttons["video-shape-fit-fit"]
             XCTAssertTrue(vertical.isSelected && blackBars.isSelected, "\(runtime): seeded from the server default (Vertical + Black bars)", file: file, line: line)
-            // The picker sits inside the approval card at a fractional y, so a 44 pt row can read
-            // 43.99999999999994 (KRI-1538); the app still asks for minHeight 44.
-            XCTAssertGreaterThanOrEqual(vertical.frame.height, 43.9, "44pt touch target", file: file, line: line)
-            XCTAssertGreaterThanOrEqual(app.buttons["video-shape-orientation-landscape"].frame.height, 43.9, file: file, line: line)
+            // The picker sits inside the approval card at a fractional y (KRI-1538); the app asks for minHeight 44.
+            assertTouchTarget(vertical.frame.height, "Vertical", file: file, line: line)
+            assertTouchTarget(app.buttons["video-shape-orientation-landscape"].frame.height, file: file, line: line)
             XCTAssertEqual(vertical.label, "Video shape: Vertical 9:16", file: file, line: line)
             let capture = XCTAttachment(screenshot: app.screenshot())
             capture.name = "video-shape-confirm-\(runtime)"
@@ -1172,7 +1325,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_FIXTURE_BRIEF"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -1258,7 +1411,7 @@ final class CreationUITests: XCTestCase {
 
         let mic = app.buttons["chat-dictate"]
         XCTAssertTrue(mic.waitForExistence(timeout: 10), "The mic appears once the server advertises voice_dictation")
-        XCTAssertGreaterThanOrEqual(mic.frame.height, 44)
+        assertTouchTarget(mic.frame.height)
         let composer = app.textFields["Message Kria"]
         mic.tap()
 
@@ -1288,7 +1441,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
 
         let send = app.buttons["Send clips"]
         XCTAssertTrue(send.waitForExistence(timeout: 5))
@@ -1309,7 +1462,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
 
         let banner = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "won\u{2019}t be sent", "couldn\u{2019}t be")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 8))
@@ -1335,7 +1488,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "record"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
 
         let banner = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "couldn\u{2019}t upload", "couldn\u{2019}t be")).firstMatch
         XCTAssertTrue(banner.waitForExistence(timeout: 8))
@@ -1439,7 +1592,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_PLAN_BLOCKS"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let send = app.buttons["Send clips"]
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         send.tap()
@@ -1509,7 +1662,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
 
         let receipt = app.descendants(matching: .any)["chat-media-fixture-clip"]
         XCTAssertTrue(receipt.waitForExistence(timeout: 5))
@@ -1543,7 +1696,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_CLIP_QUESTION"] = capability
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -1664,6 +1817,12 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(eventually { self.selectedCount(app) != "0 of 48 selected" })
         let count = Int(selectedCount(app).split(separator: " ").first ?? "0") ?? 0
         XCTAssertGreaterThan(count, 8, "auto-scroll kept selecting as rows passed under the finger: \(count)")
+        // The hold outlasts the grid at any redraw speed (KRI-1602). The finger rests on the last column, so every
+        // row that passed under it has that column's clip selected, down to the last one.
+        XCTAssertTrue(tileButton(app, 47).exists, "the grid scrolled to its last row")
+        for n in [47, 44, 41, 38, 35] where tileButton(app, n).exists {
+            XCTAssertEqual(tileButton(app, n).value as? String, "Selected", "clip \(n + 1): no row passes under the finger unseen")
+        }
     }
 
     /// KRI-693: a Visuals photo in the picker shows its thumbnail and reads as a photo in the chat's language,
@@ -1908,7 +2067,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -1931,7 +2090,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(second.label, "About 0.8 seconds")
         XCTAssertEqual(third.label, "About 0.5 seconds")
         XCTAssertEqual(other.label, "Type my own")
-        for chip in [first, second, third, other] { XCTAssertGreaterThanOrEqual(chip.frame.height, 44, chip.identifier) }
+        for chip in [first, second, third, other] { assertTouchTarget(chip.frame.height, chip.identifier) }
         // The prose above the chips is unchanged (old builds rely on it).
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Kria: The clips are about 1.3 seconds each")).firstMatch.exists)
         attachScreenshot(app, "reply-option-chips")
@@ -2025,6 +2184,31 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["requirement-also-changed"].exists, "the prose already says what else changed")
     }
 
+    /// A render-ready review keeps its complete prose when it has no short lead. Its rows only
+    /// supplement facts that prose did not name, so an unchecked hook never appears twice.
+    func testRenderReviewShowsEachCheckedAndUncheckedFactOnce() {
+        let app = launchReplyFixture("review-no-lead")
+        let review = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Kria: - Done: Keep the London skyline shot"))
+        XCTAssertTrue(review.firstMatch.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label == %@", "Kria: Have a look at these in the video.")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["I can't verify this one automatically yet."].exists)
+        for request in ["Must visit night out spot in London", "Keep the crowd noise low", "Keep the London skyline shot"] {
+            XCTAssertEqual(
+                app.descendants(matching: .any).matching(
+                    NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "requirement-chip-", request)
+                ).count,
+                0,
+                "The review prose names \(request) once."
+            )
+            XCTAssertEqual(
+                app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Kria:", request)).count,
+                1,
+                "The substantive review retains \(request)."
+            )
+        }
+        attachScreenshot(app, "render-review-deduplicated")
+    }
+
     // MARK: one reply, two questions (KRI-802)
 
     private func launchQuestionBatchFixture() -> XCUIApplication {
@@ -2037,7 +2221,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -2105,11 +2289,63 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
         return app
+    }
+
+    func testCreativeCopyQuestionShowsOneQuestionAndCompactReturnLink() {
+        let app = launchChoiceQuestionFixture(capability: "creative-copy")
+        let card = app.descendants(matching: .any)["choice-card"]
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        let prompt = "Do you have an idea, or would you like me to write one?"
+        let prose = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Kria: " + prompt)).firstMatch
+        XCTAssertEqual(prose.label, "Kria: " + prompt, "the options belong to the card, not a second prose list")
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", prompt)).count, 1, "the question appears as a single visible text row")
+        for key in ["write_my_own", "generate", "cancel"] {
+            XCTAssertEqual(app.buttons.matching(identifier: "choice-option-\(key)").count, 1)
+        }
+        let jump = app.buttons["chat-answering-question"]
+        XCTAssertTrue(jump.exists, "the composer offers a compact return to the active question")
+        XCTAssertLessThanOrEqual(app.descendants(matching: .any)["chat-answering"].frame.height, 52)
+        attachScreenshot(app, "creative-copy-question-once")
+
+        let generate = app.buttons["choice-option-generate"]
+        let conversation = app.descendants(matching: .any)["Conversation history"].firstMatch
+        conversation.swipeDown(velocity: .slow)
+        conversation.swipeDown(velocity: .slow)
+        XCTAssertTrue(jump.exists, "the return link stays available when reading earlier messages")
+        XCTAssertFalse(generate.isHittable, "the question was actually scrolled away")
+        jump.tap()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: generate)], timeout: 5) == .completed)
+        scrollIntoView(app.buttons["answer-type-my-own"], in: app)
+        app.buttons["answer-type-my-own"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["You: Type my own"].exists)
+        let composer = app.textFields["Message Kria"].exists ? app.textFields["Message Kria"] : app.textViews["Message Kria"]
+        composer.typeText("A midnight snack worth trying")
+        app.buttons["chat-send-message"].tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "typed[A midnight snack worth trying]")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["chat-answering-question"].exists)
+    }
+
+    func testCreativeCopyWithoutChoiceCapabilityKeepsTextOptions() {
+        let app = launchChoiceQuestionFixture(capability: "creative-copy-legacy")
+        let fallback = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "I have an idea · Generate one · Skip it")).firstMatch
+        XCTAssertTrue(fallback.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.descendants(matching: .any)["choice-card"].exists)
+    }
+
+    func testCreativeCopyOptionStillSendsOneStructuredAnswer() {
+        let app = launchChoiceQuestionFixture(capability: "creative-copy")
+        let button = app.buttons["choice-option-generate"]
+        XCTAssertTrue(button.waitForExistence(timeout: 15))
+        button.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "choice[generate]")).firstMatch.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.descendants(matching: .any)["choice-card-answered"].exists)
+        XCTAssertFalse(app.buttons["choice-option-generate"].exists)
     }
 
     func testChoiceQuestionShowsRecommendedOptionAndSendsStructuredAnswerOnce() {
@@ -2121,8 +2357,8 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(chronological.exists)
         XCTAssertEqual(grouped.label, "Group by sport, chronological inside each sport, Each sport plays as one block., recommended")
         XCTAssertEqual(chronological.label, "Keep it strictly chronological; sports may interleave")
-        XCTAssertGreaterThanOrEqual(grouped.frame.height, 44)
-        XCTAssertGreaterThanOrEqual(chronological.frame.height, 44)
+        assertTouchTarget(grouped.frame.height)
+        assertTouchTarget(chronological.frame.height)
         attachScreenshot(app, "choice-question-blocks")
         grouped.tap()
         // Answered: the "You chose" capsule is the one place the choice shows. The echoed bubble carries the same
@@ -2139,6 +2375,31 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.buttons["choice-option-chronological"].exists)
     }
 
+    func testARefusedChoiceAnswerSaysSoAndTryAgainSendsTheSameAnswerOnce() {
+        let app = launchChoiceQuestionFixture(capability: "refuse-first")
+        let chronological = app.buttons["choice-option-chronological"]
+        XCTAssertTrue(chronological.waitForExistence(timeout: 15))
+        chronological.tap()
+        let failure = app.descendants(matching: .any)["answer-send-failed"]
+        XCTAssertTrue(failure.waitForExistence(timeout: 10), "the refusal reads as a red failure on the card")
+        XCTAssertEqual(failure.label, "Couldn’t send your answer.")
+        XCTAssertTrue(app.descendants(matching: .any)["choice-card"].exists, "the card stays open")
+        XCTAssertFalse(app.descendants(matching: .any)["choice-card-answered"].exists)
+        attachScreenshot(app, "choice-send-failed")
+        let retry = app.buttons["answer-try-again"]
+        XCTAssertTrue(retry.exists)
+        assertTouchTarget(retry.frame.height)
+        retry.tap()
+        let echo = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "choice[chronological]")).firstMatch
+        XCTAssertTrue(echo.waitForExistence(timeout: 10), "the retry carried the same structured answer")
+        XCTAssertTrue(app.descendants(matching: .any)["choice-card-answered"].waitForExistence(timeout: 5))
+        XCTAssertFalse(failure.exists)
+        let once = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "accepted[1]")).firstMatch
+        XCTAssertTrue(once.exists, "the server took the answer once, after refusing the first send")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "accepted[2]")).firstMatch.exists)
+        attachScreenshot(app, "choice-answered-after-retry")
+    }
+
     func testSlowDirectionAndPreJobFailureNeverReturnToUploading() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"]
@@ -2147,7 +2408,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_SLOW_CREATION"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -2242,11 +2503,11 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_CHAT_EXPIRED_APPROVAL"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
             let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
-        XCTAssertTrue(app.staticTexts["This approval expired. Send a message to request an updated direction."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["This plan timed out. Send a message and Kria will prepare a new one."].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Create this video"].exists)
     }
 
@@ -2332,7 +2593,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertGreaterThan(lipsync.frame.minX, slider.frame.minX, "Lip-sync is the far-right card, after Slider")
         for _ in 0..<5 where !lipsync.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
         XCTAssertTrue(lipsync.isHittable, "the far-right card can be scrolled to")
-        lipsync.tap()
+        app.chooseFormatCard(lipsync)
 
         let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Let’s make a lip-sync video")).firstMatch
         XCTAssertTrue(bubble.waitForExistence(timeout: 10), "choosing the card posts its sentence")
@@ -2368,10 +2629,7 @@ final class CreationUITests: XCTestCase {
         // transcript control — the format card should still select immediately.
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        let card = app.buttons["format-montage"]
-        if !card.isHittable { app.scrollViews["format-carousel"].swipeLeft() }
-        XCTAssertTrue(card.waitForExistence(timeout: 5))
-        card.tap()
+        app.chooseFormat("montage")
         XCTAssertTrue(app.buttons["choose-videos"].waitForExistence(timeout: 5))
     }
 
@@ -2412,7 +2670,7 @@ final class CreationUITests: XCTestCase {
             let chip = app.buttons["Use suggestion: \(suggestion)"]
             XCTAssertTrue(chip.waitForExistence(timeout: 5))
             XCTAssertTrue(chip.isHittable)
-            XCTAssertGreaterThanOrEqual(chip.frame.height, 44)
+            assertTouchTarget(chip.frame.height)
             chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
             let applied = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", suggestion), object: composer)
             XCTAssertEqual(XCTWaiter.wait(for: [applied], timeout: 3), .completed, "Edge tap on '\(suggestion)' was ignored")
@@ -2431,7 +2689,7 @@ final class CreationUITests: XCTestCase {
                                  "KRIA_SUGGESTION_CHIPS": "1", "KRIA_SUGGESTION_CHIPS_PENDING": "hold"]
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         XCTAssertTrue(app.buttons["Let Kria decide"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Add captions"].exists)
         XCTAssertFalse(app.buttons["Add sound effects"].exists)
@@ -2449,7 +2707,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_SUGGESTION_CHIPS_PENDING"] = "0"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
 
         // Pending rendering is checked separately with a held server response. Polling may
         // finish before XCUITest observes it; this journey starts with the delivered set.
@@ -2464,8 +2722,8 @@ final class CreationUITests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any)["suggestion-chip-0"].label, "Let Kria decide")
         XCTAssertLessThan(defaultEdit.frame.minX, hook.frame.minX + 1, "Chip #1 stays first")
         for chip in [defaultEdit, hook, app.buttons["Add captions"], app.buttons["Add sound effects"]] {
-            // The chips scroll with the transcript, so a fractional y can round a 44 pt chip to 43.99999.
-            XCTAssertGreaterThanOrEqual(chip.frame.height, 43.5)
+            // The chips scroll with the transcript, so they sit at a fractional y.
+            assertTouchTarget(chip.frame.height, chip.label)
         }
         // A chip is a real send, not a fill of the composer: the message is the chip's `message`, not its label.
         defaultEdit.tap()
@@ -2505,7 +2763,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_SUGGESTION_CHIPS_PENDING"] = "0"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
 
         let chip = app.buttons["Let Kria decide"]
         XCTAssertTrue(chip.waitForExistence(timeout: 10))
@@ -2550,7 +2808,7 @@ final class CreationUITests: XCTestCase {
             app.launchEnvironment["KRIA_SUGGESTION_CHIPS_PENDING"] = "0"
             app.launch()
             createFreshChat(in: app)
-            app.buttons["format-montage"].tap()
+            app.chooseFormat("montage")
             let chip = app.buttons["Let Kria decide"]
             XCTAssertTrue(chip.waitForExistence(timeout: 10), name)
             XCTAssertFalse(app.staticTexts["Recommended"].exists, "no Recommended tag on a chip (\(name))")
@@ -2572,7 +2830,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment["KRIA_SUGGESTION_CHIPS_ECHO"] = "1"
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
 
         let captions = app.buttons["Add captions"]
         XCTAssertTrue(captions.waitForExistence(timeout: 15))
@@ -2629,7 +2887,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "0.04")).firstMatch.exists, "no price anywhere")
         XCTAssertFalse(app.buttons["suggestion-card-0-dismiss"].exists, "a chip has no dismiss button")
         XCTAssertFalse(app.buttons["suggestion-chip-0"].exists, "cards replace the chip row")
-        for index in 0..<5 { XCTAssertGreaterThanOrEqual(app.buttons["suggestion-card-\(index)"].frame.height, 44, "chip \(index) is a 44 pt target") }
+        for index in 0..<5 { assertTouchTarget(app.buttons["suggestion-card-\(index)"].frame.height, "chip \(index) is a 44 pt target") }
         keepScreenshot(app, "Suggestion chips in the chat's ready stage")
 
         guard let composer = editorConversationComposer(in: app) else { return }
@@ -2764,7 +3022,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(hook.waitForExistence(timeout: 30))
         XCTAssertTrue(hook.label.contains("Şu manzarayı kaçırıyordum neredeyse, ışıklar yanınca ıslak taşlar parladı"))
         XCTAssertTrue(hook.label.contains("İlk saniyeye bir kanca ekle"))
-        XCTAssertGreaterThanOrEqual(hook.frame.height, 44)
+        assertTouchTarget(hook.frame.height)
         keepScreenshot(app, "Turkish hook chip at accessibility text size")
         XCTAssertTrue(eventually(timeout: 10) { hook.isHittable })
         hook.tap()
@@ -2807,7 +3065,7 @@ final class CreationUITests: XCTestCase {
         app.launchEnvironment.merge(environment) { _, new in new }
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -2882,7 +3140,7 @@ final class CreationUITests: XCTestCase {
         if let cancel { app.launchEnvironment["KRIA_CHAT_PLAN_BLOCKS_CANCEL"] = cancel }
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
@@ -2968,7 +3226,7 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Making your video"].waitForExistence(timeout: 10))
         let stop = app.buttons["plan-feed-stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 10))
-        XCTAssertGreaterThanOrEqual(stop.frame.height, 44)
+        assertTouchTarget(stop.frame.height)
         XCTAssertFalse(app.buttons["plan-feed-review-cta"].exists, "no Review CTA while sections are still being decided")
         XCTAssertFalse(app.buttons["Create this video"].exists || app.staticTexts["Create this video"].exists, "Create already happened")
         XCTAssertTrue(eventually(timeout: 20) { self.planBlockValue(app, "title") == "deciding" || self.planBlockValue(app, "title").hasPrefix("decided") })
@@ -3151,7 +3409,7 @@ final class CreationUITests: XCTestCase {
         let app = launchLivePlanFeed(reduceMotion: true, device: true)
         let stop = app.buttons["plan-feed-stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 30))
-        XCTAssertFalse(app.staticTexts["This render can’t be stopped any more."].exists)
+        XCTAssertFalse(app.staticTexts["This video can’t be stopped any more."].exists)
         stop.tap()
         // A stopped device render hands over to the status card (retry / find originals), not a server 409 message.
         XCTAssertTrue(app.descendants(matching: .any)["device-render-status"].firstMatch.waitForExistence(timeout: 20))
@@ -3167,7 +3425,7 @@ final class CreationUITests: XCTestCase {
         let app = launchLivePlanFeed(reduceMotion: true)
         let stop = app.buttons["plan-feed-stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 30))
-        XCTAssertGreaterThanOrEqual(stop.frame.height, 44)
+        assertTouchTarget(stop.frame.height)
         XCTAssertTrue(eventually(timeout: 20) { self.planBlockValue(app, "title") != "" })
         stop.tap()
         XCTAssertTrue(eventually(timeout: 20) { !app.otherElements["plan-feed"].exists }, "a stopped render leaves the feed")
@@ -3394,7 +3652,7 @@ final class CreationUITests: XCTestCase {
                                  "KRIA_CHAT_FIXTURE_MEDIA": "1", "KRIA_CHAT_SEND_DELAY": "15"]
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         composer.tap()
@@ -3578,7 +3836,7 @@ final class CreationUITests: XCTestCase {
                                  "KRIA_CHAT_SEND_FAILURE": mode]
         app.launch()
         createFreshChat(in: app)
-        app.buttons["format-montage"].tap()
+        app.chooseFormat("montage")
         let composer = app.textFields["Message Kria"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         composer.tap()
@@ -3590,7 +3848,7 @@ final class CreationUITests: XCTestCase {
         } else if mode == "offline" {
             let retry = app.buttons["chat-retry-message"]
             XCTAssertTrue(retry.waitForExistence(timeout: 15))
-            XCTAssertGreaterThanOrEqual(retry.frame.height, 44)
+            assertTouchTarget(retry.frame.height)
             XCTAssertNotEqual(composer.value as? String, "Keep my first clip")
             assertSubmissionStatusVisible(in: app, composer: composer)
             attach(app, "Unconfirmed message keyboard open")
@@ -3626,6 +3884,19 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20))
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: app.buttons["drawer-new-chat"])
         XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed)
+    }
+
+    /// Waits for `element` and answers the Photos access prompt (Allow Full Access) whenever it shows meanwhile. The
+    /// prompt can come long after the Photos tap: on the CI simulator it appeared about 18 s later (nightly
+    /// 2026-11-15, run 43707825608), after a fixed 10 s wait for it had given up, and then covered the gallery for
+    /// the rest of the wait (KRI-1550). Picked by position: the alert is in the simulator's language.
+    private func waitAnsweringPhotosAccess(for element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+        return eventually(timeout: timeout) {
+            if element.exists { return true }
+            if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
+            return false
+        }
     }
 
     /// Re-checks `condition` until it holds or `timeout` passes. XCTWaiter polls an

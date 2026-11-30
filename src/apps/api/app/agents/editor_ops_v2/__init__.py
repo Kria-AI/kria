@@ -39,6 +39,7 @@ LANES: tuple[str, ...] = (
     "audio",
     "slides",
     "overlays",
+    "timed_overlays",
     "background",
     "split_screen",
     "color_moments",
@@ -56,6 +57,7 @@ SURFACE_ONLY_LANES: dict[str, str] = {"slides": "slide_post"}
 # (KRI-661). Keyed by the family in `snapshot["allowed_op_families"]`.
 FAMILY_FRAGMENTS: dict[str, str] = {
     "overlay": "overlay_cards.txt",
+    "timed_overlay": "timed_overlays.txt",
     "caption": "captions.txt",
     # KRI-1117: only while the snapshot offers the background family (the capability is open).
     "background": "speaker_background.txt",
@@ -63,6 +65,8 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     "background_windows": "speaker_background_windows.txt",
     # Qendresa item 18: aim / zoom the recordings, only while the focus gate is open.
     "background_focus": "speaker_background_focus.txt",
+    # KRI-1558: the speaker's layout per section, only while the sections gate is open.
+    "speaker_sections": "speaker_sections.txt",
     # KRI-1350: colour moments, only while the colour-moments gate is open.
     "color_moments": "color_moments.txt",
     # KRI-1394: the creator's own song, only on an edit that has one and the editor's capability.
@@ -71,6 +75,8 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     "caption_lines": "caption_lines.txt",
     # KRI-1394: portrait / landscape and bars / crop, only where the editor opens an axis.
     "video_shape": "video_shape.txt",
+    # KRI-1562: the library song under a phone Talking edit, only while chat may pick one.
+    "music_library": "talking_music.txt",
 }
 # KRI-1137: fragments appended only while `snapshot["timeline_patch_capabilities"]` opens the named
 # patch_slots field (and the `clip` family is offered), so a closed gate leaves every prompt
@@ -83,6 +89,7 @@ FIELD_FRAGMENTS: dict[str, str] = {
     "tilt_backdrop_media": "clip_tilt_media.txt",
     # KRI-1169: appended last, only while the zoom is open too.
     "tilt_zoom": "clip_tilt_zoom.txt",
+    "dim": "clip_dim.txt",
 }
 # KRI-1141: appended only while the `overlay` family is offered AND `snapshot["overlays"]["tilt"]`
 # is true (`editor_capabilities.media_overlay_tilt`), so a closed gate leaves the prompt identical.
@@ -93,6 +100,7 @@ SLIDE_TILT_ZOOM_FRAGMENT = "slide_tilt_zoom.txt"
 _FRAGMENT_DIR = Path(__file__).resolve().parents[3] / "prompts" / "edit_copilot_ops"
 # Lanes whose `<lane>.txt` is appended only by `family_fragments` (never by `prompt_fragments`).
 _GATED_LANES = (
+    "timed_overlays",
     "split_screen",
     "color_moments",
     "user_song",

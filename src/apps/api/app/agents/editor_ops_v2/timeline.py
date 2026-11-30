@@ -23,6 +23,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.agents.editor_ops_v2 import OpSpec
+from app.kria.clip_dim import parse_row_dim, stored_row_dim
 from app.kria.clip_tilt import MAX_ZOOM, MIN_ZOOM, ClipTilt, clamp_zoom, wrap_degrees
 from app.kria.recipes import ClipBackdrop
 from app.kria.reply_language import say
@@ -58,17 +59,43 @@ _PATCH_KEYS = frozenset(
         "transition_duration_s",
         "source_crop",
         "tilt",
+        "dim",
         "removed",
         "muted",
         "source_audio_volume",
     }
 )
+_GATED_PATCH_KEYS = {"dim": "dim", "tilt": "tilt", "muted": "muted", "source_audio_volume": "muted"}
 _TILT_KEYS = frozenset({"rotation_deg", "rotation_delta_deg", "zoom", "zoom_delta", "backdrop"})
 _TILT_ZOOM_KEYS = ("zoom", "zoom_delta")
 _TILT_MAX_TURN_DEG = 360.0
 _TILT_MAX_ZOOM_ASK = 1000.0
 _STRATEGIES = ("proportional", "uniform", "trim_tail")
 _FAMILY = frozenset({"clip", "clips", "timeline"})
+
+
+def offered_patch_keys(snapshot: dict) -> frozenset[str]:
+    """The ``patch_slots`` keys this edit opens; ``_coerce_patch_slots`` refuses the rest."""
+    capabilities = snapshot.get("timeline_patch_capabilities")
+    capabilities = capabilities if isinstance(capabilities, dict) else {}
+
+    def is_open(key: str) -> bool:
+        if key in _GATED_PATCH_KEYS:
+            return capabilities.get(_GATED_PATCH_KEYS[key]) is True
+        return capabilities.get(key) is not False
+
+    return frozenset(key for key in _PATCH_KEYS if is_open(key))
+
+
+def offered_tilt_parts(snapshot: dict | None) -> dict[str, bool]:
+    """Whether this edit opens a ``patch_slots`` ``tilt``'s ``zoom`` (``zoom`` / ``zoom_delta``)
+    and its ``media_backdrop``; ``_coerce_patch_slots`` refuses a closed one."""
+    capabilities = (snapshot or {}).get("timeline_patch_capabilities")
+    capabilities = capabilities if isinstance(capabilities, dict) else {}
+    return {
+        "zoom": capabilities.get("tilt_zoom") is True,
+        "media_backdrop": capabilities.get("tilt_backdrop_media") is True,
+    }
 
 
 # ── Parser coercion ───────────────────────────────────────────────────────────
@@ -226,19 +253,16 @@ def _clean_tilt(
 
 
 def _media_backdrop_offered(snapshot: dict | None, asset_id: str | None) -> bool:
-    capabilities = (snapshot or {}).get("timeline_patch_capabilities")
     pool = (snapshot or {}).get("tilt_backdrop_pool")
     return bool(
-        isinstance(capabilities, dict)
-        and capabilities.get("tilt_backdrop_media") is True
+        offered_tilt_parts(snapshot)["media_backdrop"]
         and isinstance(pool, list)
         and any(isinstance(row, dict) and row.get("id") == asset_id for row in pool)
     )
 
 
 def _media_backdrop_note(snapshot: dict | None) -> str:
-    capabilities = (snapshot or {}).get("timeline_patch_capabilities")
-    if not (isinstance(capabilities, dict) and capabilities.get("tilt_backdrop_media") is True):
+    if not offered_tilt_parts(snapshot)["media_backdrop"]:
         return say(
             en="I can't put a photo or video behind a clip on this edit.",
             tr="Bu videoda bir klibin arkasına fotoğraf ya da video koyamıyorum.",
@@ -273,6 +297,20 @@ def _zoom_limit_note() -> str:
     )
 
 
+def _clean_dim(value: object, state: Any) -> tuple[bool, float | None]:
+    """(valid, dim). ``None`` (or 0) removes the dim; otherwise a strength 0.01..1."""
+    try:
+        return True, parse_row_dim(value)
+    except ValueError:
+        state.invalid_value(
+            say(
+                en="A dim is a strength from 0 to 1: 0.4 is 40% darker, 1 is black.",
+                tr="Karartma 0 ile 1 arasında bir güçtür: 0.4 yüzde 40 daha koyu, 1 siyahtır.",
+            )
+        )
+        return False, None
+
+
 def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None:
     from app.agents import edit_copilot as ec  # noqa: PLC0415
 
@@ -302,6 +340,13 @@ def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) ->
             cleaned = value if isinstance(value, bool) else None
         elif key == "source_audio_volume":
             cleaned = _num(value, 0.0, 2.0)
+        elif key == "dim":
+            # None removes the dim, so it cannot ride the check below either.
+            valid, dim = _clean_dim(value, state)
+            if not valid:
+                return None
+            clean[key] = dim
+            continue
         elif key == "tilt":
             # None is a valid value here ("straighten"), so it cannot ride the check below.
             valid, tilt = _clean_tilt(value, state, snapshot)
@@ -315,19 +360,15 @@ def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) ->
             state.invalid_value()
             return None
         clean[key] = cleaned
-    capabilities = snapshot.get("timeline_patch_capabilities")
-    if {"muted", "source_audio_volume"}.intersection(clean) and not (
-        isinstance(capabilities, dict) and capabilities.get("muted") is True
-    ):
+    closed = set(clean) - offered_patch_keys(snapshot)
+    if {"muted", "source_audio_volume"} & closed:
         state.reject(
             op=name,
             reason="capability_unavailable",
             detail="Source audio is unavailable for these clips",
         )
         return None
-    if "tilt" in clean and not (
-        isinstance(capabilities, dict) and capabilities.get("tilt") is True
-    ):
+    if "tilt" in closed:
         unavailable = say(
             en="I can't tilt clips on this edit.",
             tr="Bu videoda klipleri eğemiyorum.",
@@ -335,10 +376,18 @@ def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) ->
         state.reject(op=name, reason="capability_unavailable", detail=unavailable)
         state.reply_notes.append(unavailable)
         return None
+    if "dim" in closed:
+        unavailable = say(
+            en="I can't dim clips on this edit.",
+            tr="Bu videoda klipleri karartamıyorum.",
+        )
+        state.reject(op=name, reason="capability_unavailable", detail=unavailable)
+        state.reply_notes.append(unavailable)
+        return None
     if (
         isinstance(clean.get("tilt"), dict)
         and any(key in clean["tilt"] for key in _TILT_ZOOM_KEYS)
-        and not (isinstance(capabilities, dict) and capabilities.get("tilt_zoom") is True)
+        and not offered_tilt_parts(snapshot)["zoom"]
     ):
         unavailable = say(
             en="I can't zoom clips on this edit.",
@@ -347,16 +396,15 @@ def _coerce_patch_slots(name: str, payload: dict, snapshot: dict, state: Any) ->
         state.reject(op=name, reason="capability_unavailable", detail=unavailable)
         state.reply_notes.append(unavailable)
         return None
-    if isinstance(capabilities, dict):
-        unavailable = [key for key in clean if capabilities.get(key) is False]
-        if unavailable:
-            state.invalid_value()
-            state.reject(
-                op=name,
-                reason="capability_unavailable",
-                detail="unsupported timeline field: " + ", ".join(unavailable),
-            )
-            return None
+    unavailable = [key for key in clean if key in closed]
+    if unavailable:
+        state.invalid_value()
+        state.reject(
+            op=name,
+            reason="capability_unavailable",
+            detail="unsupported timeline field: " + ", ".join(unavailable),
+        )
+        return None
     preservation = _preservation_fields(payload, state)
     if preservation is None:
         return None
@@ -454,6 +502,29 @@ def _coerce_reorder_clips_by(name: str, payload: dict, snapshot: dict, state: An
     if criterion == "custom":
         live = [index for index, slot in enumerate(slots) if not slot.get("removed")]
         order = payload.get("order")
+        from app.services.clip_order_ledger import (  # noqa: PLC0415
+            apply_order,
+            clip_order_ledger_on,
+        )
+
+        if (
+            clip_order_ledger_on()
+            and isinstance(order, list)
+            and all(isinstance(i, int) and not isinstance(i, bool) for i in order)
+            and sorted(order) not in (live, list(range(len(slots))))
+        ):
+            # KRIA_CLIP_ORDER_LEDGER_ENABLED: an order that omits clips (or names one that is no
+            # longer there) is completed, never rejected: the clips it names lead in its sequence,
+            # the rest keep the order they had (`clip_order_ledger.apply_order`).
+            named = [index for index in dict.fromkeys(order) if index in set(live)]
+            if len(named) != len(set(order)):
+                state.reply_notes.append(
+                    say(
+                        en="A clip you named is no longer in the edit, so I left it out.",
+                        tr="Adını verdiğin bir klip artık videoda yok, onu dışarıda bıraktım.",
+                    )
+                )
+            order = apply_order(live, named)
         if (
             not isinstance(order, list)
             or any(isinstance(i, bool) or not isinstance(i, int) for i in order)
@@ -753,6 +824,8 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
         raise _err("Cropping is not available for this edit")
     if "tilt" in patch and not _clip_capability(state, "tilt", default=False):
         raise _err("Tilting clips isn't available for this edit")
+    if "dim" in patch and not _clip_capability(state, "dim", default=False):
+        raise _err("Dimming clips isn't available for this edit")
     if (
         isinstance(patch.get("tilt"), dict)
         and any(key in patch["tilt"] for key in _TILT_ZOOM_KEYS)
@@ -770,6 +843,7 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
     last_active = active[-1] if active else -1
     applied = 0
     tilt_unchanged = False
+    dim_unchanged = False
     duration_only_on_cut = False
     for index in indexes:
         row = rows[index]
@@ -893,6 +967,12 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
                 raise _err("A photo shown as a card can't be cropped")
             row["source_crop"] = patch["source_crop"]
             applied += 1
+        if "dim" in patch and row.get("media_kind") != "blank":
+            if patch["dim"] == stored_row_dim(row.get("dim")):
+                dim_unchanged = True
+            else:
+                row["dim"] = patch["dim"]
+                applied += 1
         if "tilt" in patch:
             tilted = _tilted(row, patch, clip_number=active.index(index) + 1)
             if tilted == ClipTilt.from_row(row.get("tilt")).row():
@@ -931,6 +1011,12 @@ def _op_patch_slots(state: Any, op: dict[str, Any]) -> None:
 
         layout_split_timeline(rows, state.split_screen_sections)
     if not applied:
+        if dim_unchanged:
+            raise _err(
+                "Those clips have no dim to remove"
+                if patch["dim"] is None
+                else "Those clips are already dimmed that much"
+            )
         if tilt_unchanged:
             raise _err(
                 "Those clips are already upright"
@@ -1127,6 +1213,39 @@ def _op_set_total_duration(state: Any, op: dict[str, Any]) -> None:
     _write_durations(state, idx, d)
 
 
+def _rebased_permutation(
+    rows: list[dict[str, Any]], permutation: list[int], media_ids: list[str]
+) -> list[int] | None:
+    """The permutation of ``rows`` a reorder written against an EARLIER timeline asks for, by
+    media id (KRIA_CLIP_ORDER_LEDGER_ENABLED), or None to keep the "timeline changed" refusal.
+
+    The clips the bundle knew take its requested sequence in the slots those clips hold now; a
+    clip added since keeps its slot and a removed one is dropped. Only for a plain timeline where
+    every live slot names its own clip (no legacy row without a media id, no split take)."""
+    from app.services.clip_order_ledger import apply_order, clip_order_ledger_on  # noqa: PLC0415
+
+    if not clip_order_ledger_on() or any(
+        isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(media_ids)
+        for i in permutation
+    ):
+        return None
+    live = [index for index, row in enumerate(rows) if not row.get("removed")]
+    current = [str(rows[index].get("media_id") or "") for index in live]
+    if (
+        not current
+        or any(not media_id for media_id in current)
+        or len(set(current)) != len(current)
+        or any(row.get("split_section_id") for row in rows if not row.get("removed"))
+    ):
+        return None
+    wanted = [media_ids[i] for i in permutation if media_ids[i]]
+    seated = apply_order(current, wanted, known={m for m in media_ids if m})
+    result = list(range(len(rows)))
+    for position, media_id in zip(live, seated, strict=True):
+        result[position] = live[current.index(media_id)]
+    return result
+
+
 def _op_reorder_clips_by(state: Any, op: dict[str, Any]) -> None:
     permutation = op.get("permutation")
     media_ids = op.get("media_ids")
@@ -1134,14 +1253,19 @@ def _op_reorder_clips_by(state: Any, op: dict[str, Any]) -> None:
     if (
         not isinstance(permutation, list)
         or not isinstance(media_ids, list)
-        or len(permutation) != len(rows)
-        or len(media_ids) != len(rows)
-        or sorted(permutation) != list(range(len(rows)))
+        or len(permutation) != len(media_ids)
+        or sorted(permutation) != list(range(len(media_ids)))
         or any(isinstance(i, bool) or not isinstance(i, int) for i in permutation)
     ):
         raise _err("The timeline changed before this reorder could be drafted")
-    if any(str(row.get("media_id") or "") != media_ids[i] for i, row in enumerate(rows)):
-        raise _err("The timeline changed before this reorder could be drafted")
+    if len(media_ids) != len(rows) or any(
+        str(row.get("media_id") or "") != media_ids[i] for i, row in enumerate(rows)
+    ):
+        # The timeline moved since the bundle was written (a clip added, removed or reordered).
+        rebased = _rebased_permutation(rows, permutation, media_ids)
+        if rebased is None:
+            raise _err("The timeline changed before this reorder could be drafted")
+        permutation = rebased
     criterion = op.get("criterion")
     if criterion not in _ORDER_CRITERIA:
         raise _err("That ordering is not supported")
