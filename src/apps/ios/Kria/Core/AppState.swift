@@ -48,7 +48,7 @@ enum ProfileFetchState: Equatable, Sendable {
             return lastKnownLocalIdentity
         }
         guard let session, let subject = Self.jwtSubject(in: session.accessToken) else { lastKnownLocalIdentity = nil; return nil }
-        let identity = SHA256.hash(data: Data(subject.utf8)).map { String(format: "%02x", $0) }.joined()
+        let identity = AccountSnapshots.owner(subject: subject)
         lastKnownLocalIdentity = identity
         return identity
     }

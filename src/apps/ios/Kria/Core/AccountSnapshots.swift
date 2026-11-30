@@ -19,7 +19,7 @@ actor AccountSnapshots {
 
     nonisolated static let defaultRoot = URL.applicationSupportDirectory.appending(path: "AccountSnapshots", directoryHint: .isDirectory)
 
-    /// The local storage identity for a token subject, the same value `AuthStore.localStorageIdentity` derives.
+    /// The local storage identity for a token subject. `AuthStore.localStorageIdentity` uses it too, so the folder sign-out deletes is the one launch saved to.
     nonisolated static func owner(subject: String) -> String {
         SHA256.hash(data: Data(subject.utf8)).map { String(format: "%02x", $0) }.joined()
     }
