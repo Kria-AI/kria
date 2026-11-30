@@ -2285,6 +2285,40 @@ def _dispatch_item_render(
     if not clip_paths:
         log.warning("plan_item_render.no_clips", plan_item_id=str(item.id))
         return DispatchResult("invalid_clips")
+    if (
+        phone_speech_cleanup_unattended
+        and creator_strategy
+        and creator_strategy.get("render_program") == "native"
+        and item.edit_format == "subtitled"
+        and preflight_snapshot is not None
+    ):
+        from app.kria.media_sources import is_analysis_proxy_path  # noqa: PLC0415
+
+        source = preflight_snapshot["source"]
+        checked_path = source["storage_path"]
+        if (
+            source["kind"] == "embedded_spine"
+            and is_analysis_proxy_path(checked_path)
+            and checked_path in item_clip_paths
+            and checked_path not in clip_paths
+        ):
+            if speech_cleanup_contract == "required_v1":
+                # The approved subset leaves out this check's source. Never bind its cuts to
+                # another take or add footage back to make the checked source available.
+                log.info(
+                    "plan_item_render.speech_cleanup_source_not_selected", plan_item_id=str(item.id)
+                )
+                return DispatchResult("speech_cleanup_unavailable_on_phone")
+            if (
+                speech_cleanup_choice == "keep_original"
+                and speech_cleanup_contract == "off_v1"
+                and preflight_outcome is not None
+                and preflight_outcome["status"] == "declined"
+            ):
+                # A decline is a decision, not a cut plan. Preserve its receipt without
+                # binding the dropped take (or its private timed words) to this Job.
+                outcome_analysis_id = preflight_snapshot["analysis_id"]
+                preflight_snapshot = None
     if speech_cleanup_contract is None:
         try:
             speech_cleanup_contract = contract_for_item(
