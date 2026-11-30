@@ -8366,6 +8366,10 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func mediaOverlay(id: String) -> EditorTimedEffect? {
+        Self.mediaOverlay(id: id, in: document)
+    }
+
+    private static func mediaOverlay(id: String, in document: EditorDocument) -> EditorTimedEffect? {
         document.phoneTimedCards.first { $0.id == id } ?? document.mediaOverlays.first { $0.id == id }
     }
 
@@ -10690,7 +10694,7 @@ enum EditorOpenIntent { case warm, open }
         case .text: guard let item = document.textElements.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .captionCue: guard let item = document.captionCues.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .soundEffect: guard let item = document.soundEffects.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
-        case .mediaOverlay: guard let item = mediaOverlay(id: selection.id) else { return nil }; return (item.startS, item.endS)
+        case .mediaOverlay: guard let item = Self.mediaOverlay(id: selection.id, in: document) else { return nil }; return (item.startS, item.endS)
         case .visualBlock: guard let item = document.visualBlocks.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .motionScene: guard let item = document.motionScenes.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
         case .cameraEffect: guard let item = document.cameraEffects.first(where: { $0.id == selection.id }) else { return nil }; return (item.startS, item.endS)
