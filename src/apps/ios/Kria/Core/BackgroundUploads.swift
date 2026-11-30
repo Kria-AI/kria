@@ -310,6 +310,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Backoff for a busy server (429/503) on reserve/attach. The sleep is a seam so tests don't wait.
     var transientRetryPolicy = TransientRetryPolicy()
     var backoffSleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// How long a pick must stay chosen before its reservation is sent. There is no endpoint that cancels a
+    /// reservation, so an untick inside this window has to find the pick still local.
+    static let pickSettleDelay: Duration = .milliseconds(500)
+    /// Waits until a pick's settle deadline. A seam so tests can park a pick there or skip the wait.
+    var pickSettle: @MainActor (ContinuousClock.Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }
     /// Re-runs the intake of a clip that never got an upload record because the server stayed busy
     /// (nothing for `retryUpload(recordID:)` to find). Keyed by the failure's id; only honored while
     /// that failure is still listed.
@@ -449,7 +454,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// clip's `enqueue` would erase an earlier clip's failure before anyone saw it. Callers that
     /// want a clean slate call `clearLastError()` once per batch.
     @discardableResult
-    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil) async -> Bool {
+    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil) async -> Bool {
         var recoveryCopy: URL?
         var accepted = false
         var staged = false
@@ -546,6 +551,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // Cancellation checkpoint 2 of 2, and the load-bearing one: the last moment before any
             // server state (a reservation row) exists. Past this line an un-chosen clip is a real
             // upload that has to be cancelled or detached, not merely abandoned.
+            if let settlesAt { try await pickSettle(settlesAt) }
             try Task.checkCancellation()
             // A busy server (429/503) is waited out, and an admission slot still held is handed back while
             // waiting so other clips keep preparing instead of queueing behind a sleeping one.
@@ -763,9 +769,10 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let attachedMediaIDs: Set<String>
     }
 
-    /// Starts preparing one chosen asset at once. Everything before the reservation is local and
-    /// cancellable, so a tap-then-untap costs no request. Choosing an asset that is already chosen is
-    /// a no-op, which is the dedup.
+    /// Starts preparing one chosen asset at once, and sends its reservation only once it has stayed
+    /// chosen for `pickSettleDelay` since the tap. Everything before the reservation is local and
+    /// cancellable, so an untick inside that window costs no request. Choosing an asset that is
+    /// already chosen is a no-op, which is the dedup.
     ///
     /// The work lives here, not in the view, because `AttachmentSheet` applies `.id(role)` to the
     /// picker: switching Footage↔Visuals destroys the view and any `Task` it owned mid-upload.
@@ -773,7 +780,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Returns the work it started (through enqueue, or the failure it records), or nil when the choice
     /// started nothing. The picker ignores it; a test awaits it instead of polling for its effects.
     @discardableResult
-    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
+    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, settlesAt: ContinuousClock.Instant = ContinuousClock.now + BackgroundUploadCoordinator.pickSettleDelay, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
         let key = Self.selectionKey(request.projectID, request.role, request.itemID, request.assetIdentifier)
         guard selectionTasks[key] == nil else { return nil }
         // Already failed and still shown as failed: a picker re-diff must not redo the whole export,
@@ -804,7 +811,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 if request.role == .clip || request.role == .visual, let capture = await ClipCaptureReader.read(assetIdentifier: request.assetIdentifier, fileURL: url) {
                     ClipCaptureStore.shared.set(capture, for: recordID)
                 }
-                let accepted = await self.enqueue(fileURL: url, projectID: request.projectID, source: .photos, consentGiven: true, purpose: request.purpose, role: request.role, itemID: request.itemID, limit: request.limit, recordID: recordID, failureKey: key)
+                let accepted = await self.enqueue(fileURL: url, projectID: request.projectID, source: .photos, consentGiven: true, purpose: request.purpose, role: request.role, itemID: request.itemID, limit: request.limit, recordID: recordID, failureKey: key, settlesAt: settlesAt)
                 loaded = nil   // `enqueue` owns the file from here (it renames or links it)
                 if !accepted {
                     self.releaseSelection(recordID: recordID, projectID: request.projectID)
@@ -812,7 +819,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // exported file is gone, and a re-pick is also what a failed key allows again).
                     if self.failures.contains(where: { $0.id == recordID && $0.cause == .uploadFailed }) {
                         self.intakeRetries[recordID] = { [weak self] in
-                            _ = self?.select(request, montageFootage: montageFootage, loadFile: loadFile)
+                            _ = self?.select(request, montageFootage: montageFootage, settlesAt: settlesAt, loadFile: loadFile)
                         }
                     }
                 }

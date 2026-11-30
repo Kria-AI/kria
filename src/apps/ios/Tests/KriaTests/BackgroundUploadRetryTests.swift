@@ -986,6 +986,7 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
         let configuration = UploadRetryProtocol.configuration()
         let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
         coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion(), maxConcurrentCloudPreparations: cloudSlots)
+        coordinator.pickSettle = { _ in }
         // Weak: the harness is a test's local and can be gone before tearDown clears the handler.
         UploadRetryProtocol.handler = { [weak self] transport in
             guard let self, transport.request.httpMethod != "PUT" else { return }
@@ -1000,6 +1001,26 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
     /// It never ends while a selection is stuck with no request on its way; that is a hang, not a pass.
     func requests(_ count: Int) async {
         while received < count, selectionsRunning > 0 {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    /// Picks parked at their settle deadline, each with the time it still had to wait when it arrived.
+    private(set) var settling: [Duration] = []
+
+    /// Parks every pick at its settle deadline until its selection is cancelled: an untick inside the window.
+    func parkPicksAtTheirSettleDeadline() {
+        coordinator.pickSettle = { [weak self] deadline in
+            self?.settling.append(deadline - ContinuousClock.now)
+            self?.wake()
+            try await Task.sleep(for: .seconds(3600))
+        }
+    }
+
+    /// Returns once `count` picks are parked at their settle deadline, a request reached the server, or every
+    /// selection ended.
+    func parkedOrSent(_ count: Int) async {
+        while settling.count < count, received == 0, selectionsRunning > 0 {
             await withCheckedContinuation { waiters.append($0) }
         }
     }
@@ -1157,6 +1178,36 @@ extension BackgroundUploadRetryTests {
         XCTAssertTrue(h.coordinator.photoSelections.isEmpty)
         XCTAssertNil(h.coordinator.lastError, "un-choosing is not an error")
         XCTAssertTrue(h.coordinator.failures.isEmpty)
+    }
+
+    /// KRI-1674: the export starts at the tap, but no reservation is sent until the pick has stayed chosen for
+    /// `pickSettleDelay`. A cloud clip or a visual is ready long before then, so an untick inside the window finds it
+    /// still local and costs no request (no endpoint cancels a reservation).
+    func testUntickingAReadyPickInsideItsSettleWindowSendsNoRequest() async throws {
+        let key = "kria.test.select.\(UUID().uuidString)"
+        let h = harness(key: key)
+        h.parkPicksAtTheirSettleDeadline()
+        try h.select("clip")
+        try h.select("visual", role: .visual, itemID: "item-1")
+
+        await h.parkedOrSent(2)
+
+        XCTAssertEqual(h.received, 0, "a ready pick waits for the settle window before reserving")
+        XCTAssertEqual(h.settling.count, 2, "both the cloud clip and the visual wait")
+        for remaining in h.settling {
+            XCTAssertLessThanOrEqual(remaining, BackgroundUploadCoordinator.pickSettleDelay, "the window runs from the tap, not from when the pick was ready")
+        }
+        let clip = await h.deselect("clip")
+        let visual = await h.deselect("visual", role: .visual, itemID: "item-1")
+        await h.finishSelections()
+
+        XCTAssertEqual(clip, .discarded)
+        XCTAssertEqual(visual, .discarded)
+        XCTAssertEqual(h.received, 0)
+        XCTAssertTrue(h.coordinator.records.isEmpty)
+        XCTAssertTrue(h.coordinator.failures.isEmpty)
+        XCTAssertTrue(h.coordinator.photoSelections.isEmpty)
+        XCTAssertTrue(persistedPreparing(key).isEmpty, "the staged copy is cleaned up")
     }
 
     func testUnchoosingWhileUploadingCancelsItAndCleansUp() async throws {
