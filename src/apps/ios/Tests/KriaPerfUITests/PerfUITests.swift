@@ -370,6 +370,41 @@ final class PerfUITests: XCTestCase {
                              always: ["send.enabledWhilePutBlocked", "send.readWhilePutHeld", "put.holdMs"])
     }
 
+    // MARK: Zero-wait: one request per delta
+
+    private static let deltaAlways = ["delta.eventful", "delta.followReads", "delta.approvalReady", "delta.projectionCurrent"] + commonAlways
+
+    /// A message sent in an open chat; the reply, its draft and its approval request come back on the next `/delta`.
+    /// Counts the projection, approval and draft-head reads that delta is followed by (`delta.followReads`), and
+    /// whether the approval card and the projection were current once it was handled. `carry` is the fixture
+    /// server's `KRIA_CHAT_DELTA_CARRY`: `1` offers and carries the state, `omit` offers it and never carries any.
+    private func deltaFollowReads(_ test: String, carry: String) {
+        continueAfterFailure = false
+        let app = makeApp(reset: true, ["KRIA_CHAT_SEED_THREADS": "3", "KRIA_CHAT_LONG_HISTORY": "12", "KRIA_CHAT_DELTA_CARRY": carry])
+        app.launch()
+        waitForTranscript(app)
+        waitForQuiet(app)
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "The composer never appeared")
+        composer.tap()
+        composer.typeText("Make the opening quicker")
+        app.buttons["chat-send-message"].tap()
+        _ = countersWhen(app, timeout: 60) { ($0["delta.eventful"] ?? 0) >= 1 }
+        let reading = waitForQuiet(app)
+        XCTAssertGreaterThanOrEqual(reading["delta.eventful"] ?? 0, 1, "No delta brought the reply")
+        app.terminate()
+        var book = CounterBook()
+        book.add(reading)
+        book.report(test, prefixes: ["delta.", "net "] + Self.commonPrefixes, always: Self.deltaAlways)
+    }
+
+    /// C3: the server offers and carries the state, so the delta that brings the reply is the only request.
+    func testDeltaWithEventsRequests() { deltaFollowReads("testDeltaWithEventsRequests", carry: "1") }
+
+    /// C3's negative control: offered but never carried (the account's flag is off), so the separate reads happen and
+    /// the approval card still arrives.
+    func testDeltaCarriedStateOmitted() { deltaFollowReads("testDeltaCarriedStateOmitted", carry: "omit") }
+
     // MARK: Opening chats
 
     /// Functional guard for the persisted transcript: after a chat has been opened once, relaunching shows its

@@ -50,6 +50,8 @@ REOPEN = "testEditorOpenFromDisk"
 LAUNCH = "testColdLaunchCapabilitiesSlow"
 GALLERY = "testGalleryOpenSlowList"
 IMAGES = "testReopenImageFetches"
+DELTA = "testDeltaWithEventsRequests"
+DELTA_OMITTED = "testDeltaCarriedStateOmitted"
 
 # What each scenario's `main.stalls250` covers. The stall probe starts when the chat workspace first appears
 # (`PerfCountersWindow.installIfNeeded`, from its `onAppear`), so launch work before that is never counted.
@@ -68,6 +70,8 @@ STALL_SCOPE = {
     LAUNCH: "per launch, workspace to transcript",
     GALLERY: "per launch, workspace to first rows",
     IMAGES: "sum of three launches (session totals)",
+    DELTA: "one launch, workspace to settled reply",
+    DELTA_OMITTED: "one launch, workspace to settled reply",
 }
 
 VARIES = object()
@@ -221,6 +225,14 @@ GATES = [
     Gate("C2C", "0 chat thumbnail fetches when a chat is opened again",
          [c(IMAGES, "chat.reopen.imageFetches", "==", 0)],
          [c(IMAGES, "chat.first.mediaRows", ">=", 1), c(IMAGES, "chat.first.imageFetches", ">=", 1)]),
+    Gate("C3", "a delta that brings events is the only request: 0 projection, approval or draft-head reads after it",
+         [c(DELTA, "delta.followReads", "<=", 0)],
+         [c(DELTA, "delta.eventful", ">=", 1), c(DELTA, "delta.approvalReady", "==", 1),
+          c(DELTA, "delta.projectionCurrent", "==", 1),
+          # Negative control: offered but not carried, the separate reads still happen and still land.
+          c(DELTA_OMITTED, "delta.followReads", ">=", 1), c(DELTA_OMITTED, "delta.approvalReady", "==", 1),
+          c(DELTA_OMITTED, "delta.projectionCurrent", "==", 1)],
+         note="chat with the editor closed; with it open the draft head's editor-variant read still follows (not carried)"),
 ] + [
     # R1:<test>, one row per scenario, each requirable on its own.
     Gate(f"R1:{test}", f"main.stalls250 == 0 ({scope})", [c(test, "main.stalls250", "==", 0)])

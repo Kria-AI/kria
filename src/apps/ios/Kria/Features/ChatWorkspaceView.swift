@@ -3835,6 +3835,19 @@ private struct CreationWorkspaceView: View {
         threadRevision = ThreadRevisionOrder.advance(current: threadRevision, incoming: delta.threadRevision)
         let known = Set(events.map(\.id))
         let fresh = delta.events.filter { !known.contains($0.id) }
+        #if DEBUG
+        let followReadsBefore = fresh.isEmpty ? nil : Self.deltaFollowReadCount()
+        defer {
+            if let followReadsBefore {
+                PerfCounters.shared.increment("delta.eventful")
+                PerfCounters.shared.increment("delta.followReads", by: Self.deltaFollowReadCount() - followReadsBefore)
+                if fresh.contains(where: { $0.eventType == "approval_requested" }) {
+                    PerfCounters.shared.set("delta.approvalReady", approval == nil ? 0 : 1)
+                }
+                PerfCounters.shared.set("delta.projectionCurrent", (fullThread?.revision ?? -1) >= delta.threadRevision ? 1 : 0)
+            }
+        }
+        #endif
         // KRI-1403: a draft that arrives with its approval request is shown together with its card. Merged
         // first, the draft drew as a plain message for one round trip and was then swapped for the card, so
         // the chat jumped twice (and a tall card swapped in at the end blanked it). A failed read falls back
@@ -4017,6 +4030,16 @@ private struct CreationWorkspaceView: View {
     private static let approvalTerminalTypes: Set<String> = ["approval_approved", "approval_denied", "approval_cancelled", "approval_expired"]
 
     /// The newest `approval_requested` in `events` that no later event closed, with its approval id.
+    #if DEBUG
+    /// Requests for the reads a delta with events used to be followed by (projection, approval, draft head), so the
+    /// C3 bench can count what one event-bearing delta costs beyond itself.
+    private static func deltaFollowReadCount() -> Int {
+        let counts = PerfCounters.shared.snapshot()
+        return ["GET /creation-threads/:id", "GET /creation-threads/:id/approvals/:id", "GET /creation-threads/:id/draft"]
+            .reduce(0) { $0 + (counts["net \($1)"] ?? 0) }
+    }
+    #endif
+
     private static func pendingApprovalRequest(in events: [ThreadEvent]) -> (event: ThreadEvent, id: UUID)? {
         guard let request = events.last(where: { $0.eventType == "approval_requested" }),
               !events.contains(where: { $0.sequence > request.sequence && approvalTerminalTypes.contains($0.eventType) }),

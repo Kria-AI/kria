@@ -215,7 +215,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: result.1)
+        client?.urlProtocol(self, didLoad: DeltaCarryFixture.carry(served, status: result.0, body: result.1))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() { delayedResponse?.cancel() }
@@ -227,6 +227,54 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         PerfCounters.shared.increment(status.map { "http \($0 / 100)xx" } ?? "http dropped")
     }
 }
+/// KRI-1682 (`KRIA_CHAT_DELTA_CARRY=1`): a `/delta` that asks with `carry=` gets `carried` built from this fixture's
+/// own answers to the separate reads, under the server's rules: the approval its newest `approval_requested` names,
+/// the draft head when asked and events came, the full projection when events came or the revision passed
+/// `known_revision` (or none was sent). A part whose read does not answer 200 is left out.
+enum DeltaCarryFixture {
+    static func carry(_ request: URLRequest, status: Int, body: Data) -> Data {
+        guard ProcessInfo.processInfo.environment["KRIA_CHAT_DELTA_CARRY"] == "1", status == 200,
+              request.httpMethod ?? "GET" == "GET", let url = request.url, url.lastPathComponent == "delta",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let asked = items.first(where: { $0.name == "carry" })?.value?.split(separator: ",").map(String.init),
+              var delta = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return body }
+        let threadPath = url.deletingLastPathComponent().path
+        let events = delta["events"] as? [[String: Any]] ?? []
+        let knownRevision = items.first(where: { $0.name == "known_revision" })?.value.flatMap(Int.init)
+        var carried: [String: Any] = [:]
+        if asked.contains("approval"),
+           let approvalID = (events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any])?["approval_id"] as? String,
+           let approval = read(request, path: "\(threadPath)/approvals/\(approvalID)") {
+            carried["approval"] = approval
+        }
+        if asked.contains("projection"),
+           !events.isEmpty || knownRevision.map({ (delta["thread_revision"] as? Int ?? 0) > $0 }) ?? true,
+           let projection = read(request, path: threadPath, query: [URLQueryItem(name: "projection", value: "full")]) {
+            carried["projection"] = projection
+        }
+        if asked.contains("draft"), !events.isEmpty, let draft = read(request, path: "\(threadPath)/draft") {
+            carried["draft"] = draft
+        }
+        guard !carried.isEmpty else { return body }
+        delta["carried"] = carried
+        return (try? JSONSerialization.data(withJSONObject: delta)) ?? body
+    }
+
+    /// What this fixture answers a separate GET of `path`, through the same chain `ChatUITestURLProtocol` uses.
+    private static func read(_ original: URLRequest, path: String, query: [URLQueryItem] = []) -> Any? {
+        var components = URLComponents(url: original.url!, resolvingAgainstBaseURL: false)!
+        components.path = path
+        components.queryItems = query.isEmpty ? nil : query
+        var request = original
+        request.url = components.url
+        request.httpMethod = "GET"
+        let answer: (Int, Data)? = (DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? PerfFixture.respond(request))
+            .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
+        guard let answer, answer.0 == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: answer.1)
+    }
+}
+
 /// KRI-1625 (`KRIA_CHAT_REQUEST_CAPTURE=<path>`): every editor-commit and chat-turn POST the app sends is appended to
 /// the file as one `{"path": ..., "body": ...}` line, so a UI test (another process) can read what left the phone.
 enum ChatRequestCapture {
@@ -606,6 +654,11 @@ final class CreationChatFixture: @unchecked Sendable {
             let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
                 ?? (ProcessInfo.processInfo.environment["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" ? "1" : "0")
             if heldSend == "1" { capabilities["held_send"] = true }
+            // KRI-1682: `KRIA_CHAT_DELTA_CARRY=1` offers `delta_carries_state` and carries the state (`DeltaCarryFixture`);
+            // `omit` offers it but the delta never carries anything, as from a server whose flag is off for the account.
+            if ["1", "omit"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_DELTA_CARRY"] ?? "") {
+                capabilities["delta_carries_state"] = true
+            }
             // `KRIA_CHAT_PLAN_BLOCKS_VERSION=2`: the server speaks live-plan contract v2 (structured payloads,
             // 8 sections including post_caption, Review entry points). Absent = an older feed-only server.
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1",
