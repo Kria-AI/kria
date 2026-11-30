@@ -65,6 +65,85 @@ import KriaMediaEngine
         add(attachment)
     }
 
+    func testTitleOnlyMixedMontageReopensAndExportsTheSameFootageAudioAndLabel() async throws {
+        let fixture = try await makeFixture(video: true, duration: 1.9, withAudio: true)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        let words = "A midnight plate worth crossing town for"
+        let label: JSONValue = .object([
+            "id": .string("clip-label-existing"), "text": .string("Existing location label"),
+            "role": .string("label"), "start_s": .number(4), "end_s": .number(6),
+            "font_family": .string("Inter"), "size_px": .number(48), "color": .string("#FFFFFF"),
+            "effect": .string("static"), "alignment": .string("center"), "position": .string("bottom")
+        ])
+        let title: JSONValue = .object([
+            "id": .string("kria-title"), "text": .string(words), "role": .string("title"),
+            "start_s": .number(0), "end_s": .number(3), "font_family": .string("Playfair Display"),
+            "size_px": .number(72), "color": .string("#FFFFFF"), "alignment": .string("center"),
+            "position": .string("middle"), "effect": .string("static")
+        ])
+        var base = fixture.session.document.encodeSnapshot()
+        var payload = try XCTUnwrap(base["editor_payload"]?.objectValue)
+        var sections = try XCTUnwrap(payload["sections"]?.objectValue)
+        sections["text_elements"] = .array([label])
+        sections["mix"] = .object(["original_level": .number(0.5)])
+        payload["sections"] = .object(sections)
+        payload["base_generation"] = .string("g1")
+        base["kind"] = .string("editor")
+        base["editor_payload"] = .object(payload)
+        let slots = try XCTUnwrap(sections["timeline_slots"])
+        let variant: [String: JSONValue] = [
+            "render_generation_id": .string("g1"), "text_elements": .array([label]),
+            "resolved_archetype": .string("montage"), "audio_mix": .object(["original_level": .number(0.5)]),
+            "user_timeline": .object(["slots": slots])
+        ]
+        let head = DraftSnapshot(draftID: "title-only", itemID: "fixture", variantKey: "montage",
+            draftRevision: 1, snapshotHash: "h", etag: "e", baseJobID: nil, baseGenerationID: "g1",
+            snapshot: ["kind": .string("editor"), "editor_payload": .object([
+                "base_generation": .string("g1"), "text_elements": .array([label, title])
+            ])], canUndo: true, createdAt: .now)
+        let staged = try XCTUnwrap(head.stagedChatEdit(over: base, variant: variant, appliedRevision: nil))
+        XCTAssertEqual(staged.sections, [.text])
+        func session(_ wire: [String: JSONValue]) -> NativeEditorSession {
+            NativeEditorSession(draft: DraftSnapshot(draftID: "fixture", itemID: "fixture", variantKey: "montage",
+                draftRevision: 1, snapshotHash: "h", etag: "e", baseJobID: nil, baseGenerationID: "g1",
+                snapshot: wire, canUndo: false, createdAt: .now).editorDraft(projectID: UUID()))
+        }
+        let beforeSession = session(base)
+        let stagedSession = session(staged.snapshot)
+        let reopened = session(stagedSession.document.encodeSnapshot())
+        XCTAssertEqual(reopened.document.clips, beforeSession.document.clips)
+        XCTAssertEqual(reopened.document.mix, beforeSession.document.mix)
+        XCTAssertEqual(reopened.document.textElements.map(\.text), ["Existing location label", words])
+        let before = try compile(Fixture(directory: fixture.directory, session: beforeSession, sources: fixture.sources))
+        let after = try compile(Fixture(directory: fixture.directory, session: reopened, sources: fixture.sources))
+        XCTAssertEqual(after.recipe.tracks, before.recipe.tracks)
+        XCTAssertEqual(after.recipe.audio, before.recipe.audio)
+        XCTAssertEqual(after.recipe.tracks.first { $0.kind == .video }?.clips.map(\.sourceAssetID), ["source-0", "source-1"])
+        XCTAssertEqual(TimelineMath.totalDuration(of: after.recipe), 6.9, accuracy: 0.001)
+        let renderedTitle = try XCTUnwrap(after.recipe.textLayers.first { $0.id == "kria-title" })
+        XCTAssertEqual(renderedTitle.start, 0, accuracy: 0.001)
+        XCTAssertEqual(renderedTitle.end, 3, accuracy: 0.001)
+        XCTAssertEqual(renderedTitle.runs.map(\.text).joined(separator: " ").split(separator: " ").joined(separator: " "), words)
+        XCTAssertEqual(after.recipe.textLayers.filter { $0.id == "clip-label-existing" }, before.recipe.textLayers)
+        let output = fixture.directory.appendingPathComponent("title-only-mixed.mp4")
+        _ = try await AVFoundationLocalExporter(
+            stateStore: FileExportStateStore(directory: fixture.directory.appendingPathComponent("title-export-state")), branding: .none
+        ).export(recipe: after.recipe, assetURLs: after.assetURLs, outputURL: output)
+        let asset = AVURLAsset(url: output)
+        let exportedDuration = try await asset.load(.duration).seconds
+        let exportedAudio = try await asset.loadTracks(withMediaType: .audio)
+        XCTAssertEqual(exportedDuration, 6.9, accuracy: 0.04)
+        XCTAssertFalse(exportedAudio.isEmpty)
+        let preview = try await LivePreviewComposition(recipe: after.recipe, assetURLs: after.assetURLs)
+        let generator = AVAssetImageGenerator(asset: preview.preview.playerItem.asset)
+        generator.videoComposition = preview.preview.playerItem.videoComposition
+        let frame = try await generator.image(at: CMTime(seconds: 1, preferredTimescale: 600)).image
+        let previewAttachment = XCTAttachment(image: UIImage(cgImage: frame))
+        previewAttachment.name = "title-only-native-preview"; previewAttachment.lifetime = .keepAlways; add(previewAttachment)
+        let attachment = XCTAttachment(contentsOfFile: output)
+        attachment.name = "title-only-mixed-montage.mp4"; attachment.lifetime = .keepAlways; add(attachment)
+    }
+
     func testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo() async throws {
         let fixture = try await makeFixture(video: true, duration: 1.9)
         defer { try? FileManager.default.removeItem(at: fixture.directory) }
@@ -280,15 +359,19 @@ import KriaMediaEngine
             sources: fixture.sources)
     }
 
-    private func makeFixture(video: Bool, duration: Double = 1.92) async throws -> Fixture {
+    private func makeFixture(video: Bool, duration: Double = 1.92, withAudio: Bool = false) async throws -> Fixture {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let first = directory.appendingPathComponent("red.png")
         try image(.red).write(to: first)
         let second = directory.appendingPathComponent(video ? "blue.mp4" : "blue.png")
-        if video { try await writeVideo(second) } else { try image(.blue).write(to: second) }
+        if video && withAudio {
+            let silent = directory.appendingPathComponent("blue-silent.mp4")
+            try await writeVideo(silent)
+            try await muxTone(video: silent, output: second)
+        } else if video { try await writeVideo(second) } else { try image(.blue).write(to: second) }
         let assetDuration = video ? try await AVURLAsset(url: second).load(.duration).seconds : nil
-        if let assetDuration { XCTAssertEqual(assetDuration, 1.92, accuracy: 1e-9) }
+        if let assetDuration { XCTAssertEqual(assetDuration, 1.92, accuracy: withAudio ? 0.04 : 1e-9) }
         let slots: [JSONValue] = [
             .object(["slot_id": .string("first"), "clip_index": .number(0), "in_s": .number(0), "duration_s": .number(5)]),
             .object(["slot_id": .string("second"), "clip_index": .number(1), "in_s": .number(0),
@@ -313,6 +396,34 @@ import KriaMediaEngine
         try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).image { context in
             color.setFill(); context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
         }.pngData())
+    }
+
+    private func muxTone(video: URL, output: URL) async throws {
+        let source = AVURLAsset(url: video)
+        let duration = try await source.load(.duration)
+        let toneURL = output.deletingLastPathComponent().appendingPathComponent("tone.caf")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let frames = AVAudioFrameCount((duration.seconds * 44_100).rounded(.up))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+        for i in 0..<Int(frames) { samples[i] = 0.25 * Float(sin(2 * Double.pi * 440 * Double(i) / 44_100)) }
+        do {
+            let file = try AVAudioFile(forWriting: toneURL, settings: format.settings)
+            try file.write(from: buffer)
+        }
+        let tone = AVURLAsset(url: toneURL)
+        let composition = AVMutableComposition()
+        let videoTrack = try XCTUnwrap(composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let audioTrack = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let sourceVideoTracks = try await source.loadTracks(withMediaType: .video)
+        let sourceAudioTracks = try await tone.loadTracks(withMediaType: .audio)
+        let sourceVideo = try XCTUnwrap(sourceVideoTracks.first)
+        let sourceAudio = try XCTUnwrap(sourceAudioTracks.first)
+        try videoTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: sourceVideo, at: .zero)
+        try audioTrack.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: sourceAudio, at: .zero)
+        let exporter = try XCTUnwrap(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality))
+        try await exporter.export(to: output, as: .mp4)
     }
 
     private func writeVideo(_ url: URL) async throws {

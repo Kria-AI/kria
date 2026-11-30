@@ -4216,13 +4216,19 @@
     },
     {
       "id": "kri-1560-opening-titles",
-      "needs_native": false,
+      "needs_native": true,
       "api_tests": "tests/kria/test_kri1560_opening_titles_postgres.py tests/services/test_creative_copy_decisions.py tests/kria/test_creative_copy_planner.py",
+      "xctests": [
+        "KriaTests/ChatDraftStagingTests/testTitleOnlyChatDraftAppearsInNativeTextLane",
+        "KriaTests/RenderedOriginalClockTests/testTitleOnlyMixedMontageReopensAndExportsTheSameFootageAudioAndLabel"
+      ],
       "paths": [
         "src/apps/api/app/agents/opening_title.py",
         "src/apps/api/app/services/opening_titles.py",
         "src/apps/api/tests/kria/test_kri1560_opening_titles_postgres.py",
-        "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/"
+        "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/",
+        "src/apps/ios/Tests/KriaTests/ChatDraftStagingTests.swift",
+        "src/apps/ios/Tests/KriaTests/RenderedOriginalClockTests.swift"
       ]
     },
     {
