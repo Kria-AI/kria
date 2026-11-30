@@ -7,13 +7,16 @@ struct CachedPosterImage<Content: View>: View {
     let url: URL
     /// Stable identity of the picture (`ProjectSummary.posterCacheKey`), never the URL.
     let key: String
+    /// Only the image cache, never `url`: a row restored from an earlier launch, whose signed URL may have expired.
+    var cacheOnly = false
     let content: (AsyncImagePhase) -> Content
     @State private var phase: AsyncImagePhase
     @State private var shownKey: String?
 
-    init(url: URL, key: String, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
+    init(url: URL, key: String, cacheOnly: Bool = false, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
         self.url = url
         self.key = key
+        self.cacheOnly = cacheOnly
         self.content = content
         // A picture already decoded in memory is on the first frame, with no placeholder in between.
         if let hit = SlidePostImageCache.library.cachedImage(assetID: key, variant: .poster) {
@@ -26,12 +29,19 @@ struct CachedPosterImage<Content: View>: View {
     }
 
     var body: some View {
-        content(phase).task(id: key) { await load() }
+        content(phase).task(id: "\(key)|\(cacheOnly)") { await load() }
     }
 
     private func load() async {
         guard shownKey != key else { return }
         phase = .empty
+        if cacheOnly {
+            if let image = await SlidePostImageCache.library.storedImage(assetID: key, variant: .poster) {
+                phase = .success(Image(uiImage: image))
+                shownKey = key
+            }
+            return
+        }
         do {
             let image = try await SlidePostImageCache.library.image(assetID: key, variant: .poster, url: url)
             phase = .success(Image(uiImage: image))

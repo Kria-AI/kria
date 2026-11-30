@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.66.0] - 2026-11-30
+
+### Changed
+- perf(ios): picked clips start at the tap and attach without waiting (KRI-1674) (#2598) <!-- release-pr: 2598 -->
+
+## [0.91.65.0] - 2026-11-30
+
+### Changed
+- fix(kria): preserve original speech on approved take subsets (KRI-1692) (#2604) <!-- release-pr: 2604 -->
+
 ## [0.91.64.0] - 2026-11-30
 
 ### Changed

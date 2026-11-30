@@ -5075,3 +5075,96 @@ def test_phone_gate_subtitled_second_clip_length_ignored_flag_off(
         bound_sources=(_bound_source(20.0), _bound_source(601.0)),
     )
     assert result.outcome == "dispatched"
+
+
+@pytest.mark.parametrize("choice", ["keep_original", "clean"])
+@pytest.mark.parametrize("include_checked_source", [False, True])
+def test_talking_cleanup_respects_the_approved_native_clip_subset(
+    monkeypatch: pytest.MonkeyPatch, choice: str, include_checked_source: bool
+) -> None:
+    from app.config import settings
+    from tests._prod_profile import apply_prod_profile
+
+    apply_prod_profile(monkeypatch)
+    monkeypatch.setattr(settings, "talking_multi_clip_enabled", True)
+
+    item = _cleanup_dispatch_item()
+    item.audio_mode = "original"
+    paths = [f"users/u/plan/i/analysis-proxy-take-{index}.mp4" for index in range(5)]
+    item.clip_gcs_paths = paths
+    item.clip_assignments = [
+        {"media_id": f"take-{index}", "gcs_path": path} for index, path in enumerate(paths)
+    ]
+    row = _cleanup_analysis(item)
+    row.source_media_identity = "take-0"
+    indices = [0, 2, 3] if include_checked_source else [2, 3, 4]
+    session = MagicMock()
+    session.get.return_value = row
+    plan = SimpleNamespace(
+        id=uuid.uuid4(), user_id=uuid.uuid4(), preference_summary="", ownership_epoch=0
+    )
+
+    monkeypatch.setattr(settings, "speech_cleanup_mode", "opt_in")
+    monkeypatch.setattr(settings, "speech_cleanup_preflight_mode", "enforce")
+    monkeypatch.setattr(settings, "subtitled_archetype_enabled", True)
+    monkeypatch.setattr(
+        "app.services.plan_item_media.resolve_item_narration",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            source=SimpleNamespace(
+                storage_path=paths[0],
+                source_policy_fingerprint=row.source_policy_fingerprint,
+                takes=tuple(paths),
+            )
+        ),
+    )
+    job = SimpleNamespace(id=uuid.uuid4(), assembly_plan={}, all_candidates={})
+
+    def build(**kwargs):
+        clip_paths = kwargs["clip_paths"]
+        assert clip_paths == [paths[index] for index in indices]
+        job.all_candidates = {"clip_paths": clip_paths}
+        return job
+
+    with (
+        patch("app.services.smart_captions.resolve_smart_captions_context_sync", return_value=None),
+        patch("app.services.generative_jobs.build_generative_job", side_effect=build),
+        patch("app.services.phone_sources.bind_phone_sources", return_value=("bound-source",)),
+        patch("app.services.job_dispatch.enqueue_orchestrator_sync") as enqueue,
+    ):
+        result = _dispatch_item_render(
+            session,
+            item,
+            plan,
+            {"tone": "direct", "content_pillars": []},
+            ownership_epoch=0,
+            bypass_guided_edit_gate=True,
+            allow_phone_unapproved_montage=True,
+            phone_speech_cleanup_unattended=True,
+            creator_strategy={
+                "edit_format": "subtitled",
+                "render_program": "native",
+                "audio_strategy": "original_audio",
+                "selected_media_ids": [f"take-{index}" for index in indices],
+            },
+            speech_cleanup_analysis_id=str(row.id),
+            speech_cleanup_choice=choice,
+        )
+
+    if choice == "clean" and not include_checked_source:
+        assert result.outcome == "speech_cleanup_unavailable_on_phone"
+        session.add.assert_not_called()
+        enqueue.assert_not_called()
+        return
+
+    assert result.outcome == "dispatched"
+    assert job.all_candidates["clip_paths"] == [paths[index] for index in indices]
+    assert job.assembly_plan["speech_cleanup_contract"] == (
+        "required_v1" if choice == "clean" else "off_v1"
+    )
+    cleanup_internal = job.assembly_plan["_speech_cleanup_internal"]
+    if include_checked_source:
+        assert cleanup_internal["source_binding"]["source_slot"] == 0
+    else:
+        assert cleanup_internal == {"outcome_analysis_id": str(row.id)}
+        assert job.assembly_plan["speech_cleanup_outcome"]["status"] == "declined"
+    enqueue.assert_called_once()

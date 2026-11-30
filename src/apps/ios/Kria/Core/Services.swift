@@ -251,6 +251,9 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func creationCapabilities() async throws -> CreationCapabilities
     /// KRI-640: the last capabilities read for this session if it is at most `maxAge` seconds old, else nil. Never touches the network.
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities?
+    /// The last capabilities this account read, of any age and from an earlier launch too (saved on disk), or nil.
+    /// Never touches the network and is never authoritative: only for showing something before a fresh read lands.
+    func lastKnownCreationCapabilities() async -> CreationCapabilities?
     /// KRI-640: reads capabilities ahead of time so opening a chat and its format picker don't wait on them.
     func prefetchCreationCapabilities() async
     /// KRI-207: the creator's current requirements and how each was handled.
@@ -594,6 +597,7 @@ extension KriaAPIClient {
 
     func creationCapabilities() async throws -> CreationCapabilities { throw APIError.unsupported }
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities? { nil }
+    func lastKnownCreationCapabilities() async -> CreationCapabilities? { nil }
     func prefetchCreationCapabilities() async {}
     func songAudio(threadID: UUID, generation: Int?) async throws -> SongAudioLink { throw APIError.unsupported }
     func creationBrief(threadID: UUID) async throws -> CreativeBrief { throw APIError.unsupported }
@@ -1561,20 +1565,36 @@ private actor MobileSessionRefreshCoordinator {
 /// KRI-640: remembers the last `creation-threads/capabilities` read (per sign-in)
 /// and shares one in-flight read between callers, so tapping New chat doesn't
 /// pay for a capabilities round trip the format picker is about to repeat.
+///
+/// Each read is also saved for the account (`AccountSnapshots`), so the next launch has a last-known answer before its
+/// own read lands. That copy only answers `lastKnown`: a bounded `recent` window always means a read from this launch.
 actor CreationCapabilitiesCache {
     /// Capabilities change only on a server rollout, so a read this recent stands in for a fresh one.
     static let reuseWindow: TimeInterval = 300
     private var entry: (owner: String, value: CreationCapabilities, readAt: Date)?
     private var inFlight: (owner: String, task: Task<CreationCapabilities, Error>)?
+    private let snapshots: AccountSnapshots?
+
+    init(snapshots: AccountSnapshots? = .shared) { self.snapshots = snapshots }
 
     func recent(owner: String, maxAge: TimeInterval) -> CreationCapabilities? {
         guard let entry, entry.owner == owner, Date().timeIntervalSince(entry.readAt) <= maxAge else { return nil }
         return entry.value
     }
 
+    /// `storageOwner`: the account's local storage identity, nil when the session has no subject (nothing is saved).
+    func lastKnown(owner: String, storageOwner: String?) async -> CreationCapabilities? {
+        if let entry, entry.owner == owner { return entry.value }
+        guard let storageOwner, let snapshots else { return nil }
+        let saved = await snapshots.load(CreationCapabilities.self, owner: storageOwner, name: .capabilities)
+        // A read that landed during the disk load is newer.
+        if let entry, entry.owner == owner { return entry.value }
+        return saved
+    }
+
     func forget() { entry = nil }
 
-    func fetch(owner: String, _ load: @escaping @Sendable () async throws -> CreationCapabilities) async throws -> CreationCapabilities {
+    func fetch(owner: String, storageOwner: String?, currentStorageOwner: @Sendable () -> String?, _ load: @escaping @Sendable () async throws -> CreationCapabilities) async throws -> CreationCapabilities {
         let task: Task<CreationCapabilities, Error>
         if let inFlight, inFlight.owner == owner {
             task = inFlight.task
@@ -1586,6 +1606,8 @@ actor CreationCapabilitiesCache {
             let value = try await task.value
             entry = (owner, value, Date())
             if inFlight?.owner == owner { inFlight = nil }
+            // Saved under the account still signed in once the answer lands: a sign-out meanwhile must not leave a copy.
+            if let storageOwner, currentStorageOwner() == storageOwner { await snapshots?.save(value, owner: storageOwner, name: .capabilities) }
             return value
         } catch {
             if inFlight?.owner == owner { inFlight = nil }
@@ -1598,7 +1620,7 @@ struct KriaAPI: KriaAPIClient {
     let baseURL: URL
     let tokenStore: TokenStore
     let session: URLSession
-    private let capabilitiesCache = CreationCapabilitiesCache()
+    private let capabilitiesCache: CreationCapabilitiesCache
     /// Who the cached capabilities belong to. The account (`sub`) rather than the refresh token: that token rotates on
     /// every refresh, and a rotation between two concurrent callers made the second one miss the first one's
     /// in-flight read and repeat it.
@@ -1606,6 +1628,12 @@ struct KriaAPI: KriaAPIClient {
         guard let session = try? tokenStore.read() else { return "" }
         let claims = Self.jwtClaims(session.accessToken)
         return ["sub", "user_id", "email"].compactMap { claims?[$0] as? String }.first ?? session.refreshToken
+    }
+    /// Where this account's capabilities are saved across launches: the subject's local storage identity, the folder
+    /// sign-out deletes. Nil without a subject.
+    private var capabilitiesStorageOwner: String? {
+        guard let session = try? tokenStore.read(), let subject = Self.jwtClaims(session.accessToken)?["sub"] as? String else { return nil }
+        return AccountSnapshots.owner(subject: subject)
     }
     /// Compile-time integration seam generated from the server-owned OpenAPI
     /// subset. Handwritten request policy currently wraps it with Keychain
@@ -1632,10 +1660,11 @@ struct KriaAPI: KriaAPIClient {
         Operations.getGenerativeJobStatus.id,
         Operations.commitPlanItemEditor.id,
     ]
-    init(baseURL: URL = AppConfiguration.current.apiBaseURL, tokenStore: TokenStore = KeychainTokenStore(), session: URLSession = .shared) {
+    init(baseURL: URL = AppConfiguration.current.apiBaseURL, tokenStore: TokenStore = KeychainTokenStore(), session: URLSession = .shared, snapshots: AccountSnapshots? = .shared) {
         self.baseURL = baseURL
         self.tokenStore = tokenStore
         self.session = session
+        self.capabilitiesCache = CreationCapabilitiesCache(snapshots: snapshots)
         self.checkedClient = Client(serverURL: baseURL, transport: URLSessionTransport())
         self.refreshCoordinator = .shared
         _ = Self.checkedEditorOperationIDs
@@ -1717,13 +1746,18 @@ struct KriaAPI: KriaAPIClient {
         try await request(path: "plan-items/\(itemID)/generated-media/\(operationID)/accept", method: "POST", bodyData: JSONEncoder().encode(body), decode: GeneratedMediaOperation.self)
     }
     func creationCapabilities() async throws -> CreationCapabilities {
-        try await capabilitiesCache.fetch(owner: capabilitiesOwner) { try await fetchCreationCapabilities() }
+        try await capabilitiesCache.fetch(owner: capabilitiesOwner, storageOwner: capabilitiesStorageOwner, currentStorageOwner: { capabilitiesStorageOwner }) {
+            try await fetchCreationCapabilities()
+        }
     }
     private func fetchCreationCapabilities() async throws -> CreationCapabilities {
         try await request(path: "creation-threads/capabilities", method: "GET", bodyData: nil, decode: CreationCapabilities.self)
     }
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities? {
         await capabilitiesCache.recent(owner: capabilitiesOwner, maxAge: maxAge)
+    }
+    func lastKnownCreationCapabilities() async -> CreationCapabilities? {
+        await capabilitiesCache.lastKnown(owner: capabilitiesOwner, storageOwner: capabilitiesStorageOwner)
     }
     func prefetchCreationCapabilities() async {
         // Opening the drawer prefetches too; a read from the last minute is fresh enough.
