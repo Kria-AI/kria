@@ -9237,7 +9237,7 @@ def _native_timeline_source(
 ) -> dict | None:
     """`generation` is the storage generation of `path` that the source row recorded."""
     sign_url = sign_url or _timeline_url_signer()
-    pin = bool(settings.editor_source_identity_cache_enabled)
+    pin = settings.editor_source_identity_cache_for(getattr(job, "user_id", None))
     from app.kria.media_sources import is_analysis_proxy_path
     from app.services.phone_editor_sources import editor_source_bindings
     from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding

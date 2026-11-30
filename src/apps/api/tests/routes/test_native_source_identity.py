@@ -8,7 +8,7 @@ from app import storage
 from app.routes import generative_jobs as routes
 
 PATH = "users/7/uploads/clip.mp4"
-JOB = SimpleNamespace(assembly_plan={})
+JOB = SimpleNamespace(assembly_plan={}, user_id=7)
 
 
 def unpinned(path, ttl):
@@ -33,6 +33,22 @@ def test_flag_off_leaves_the_source_unchanged(monkeypatch, pinned_calls):
     url = f"https://signed/{PATH}"
     assert source == {"media_id": "m1", "source_url": url, "local_required": False}
     assert pinned_calls == []
+
+
+@pytest.fixture(autouse=True)
+def admit_everyone(monkeypatch):
+    monkeypatch.setattr(routes.settings, "editor_source_identity_cache_user_ids", ["*"])
+
+
+def test_an_account_off_the_allowlist_gets_the_unchanged_source(monkeypatch, pinned_calls):
+    monkeypatch.setattr(routes.settings, "editor_source_identity_cache_enabled", True)
+    monkeypatch.setattr(routes.settings, "editor_source_identity_cache_user_ids", ["8"])
+    source = routes._native_timeline_source(JOB, PATH, "m1", sign_url=unpinned, generation="42")
+    assert "object_generation" not in source
+    assert pinned_calls == []
+    monkeypatch.setattr(routes.settings, "editor_source_identity_cache_user_ids", ["7"])
+    source = routes._native_timeline_source(JOB, PATH, "m1", sign_url=unpinned, generation="42")
+    assert source["object_generation"] == "42"
 
 
 def test_flag_on_pins_the_url_to_the_recorded_generation(monkeypatch, pinned_calls):

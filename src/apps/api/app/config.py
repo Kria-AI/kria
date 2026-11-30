@@ -1014,7 +1014,16 @@ class Settings(BaseSettings):
     # source row records, which the response names as `object_generation`; the app
     # then files downloaded clips by that identity, so Save and reopen reuse them.
     # Off (default) = path-only URLs and no new field, byte-identical to before.
+    # Per-account JSON list; ["*"] admits every account (ENABLED stays the kill switch).
     editor_source_identity_cache_enabled: bool = False
+    editor_source_identity_cache_user_ids: list[str] = []
+
+    def editor_source_identity_cache_for(self, user_id: object) -> bool:
+        if not self.editor_source_identity_cache_enabled:
+            return False
+        allowed = {value.strip() for value in self.editor_source_identity_cache_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # KRI-282: thumbnail clip-picker questions. The server attaches `clip_question` to a
     # "couldn't verify clips for X" question and honours the app's `clip_selection`
     # answer as authoritative. Default TRUE; kill switch = false + restart (the field
