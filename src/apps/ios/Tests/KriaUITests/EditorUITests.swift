@@ -170,7 +170,7 @@ final class EditorUITests: XCTestCase {
         clip.tap()
         XCTAssertTrue(adjust.waitForExistence(timeout: 5))
         adjust.tap()
-        XCTAssertTrue(app.navigationBars["Adjust"].waitForExistence(timeout: 5), "Toolbar actions still open their inspector")
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch.waitForExistence(timeout: 5), "Toolbar actions still open the Clip panel")
     }
 
     func testNativeEditorStagesLocalEditsAndGatesUnavailableTools() {
@@ -577,9 +577,9 @@ final class EditorUITests: XCTestCase {
         XCTAssertLessThan(first.frame.minY, note.frame.minY)
         XCTAssertLessThan(note.frame.minY, second.frame.minY)
         XCTAssertTrue(second.label.contains("Dolmabahçe Palace"))
-        XCTAssertTrue(second.label.contains("Clip 2"))
+        XCTAssertFalse(second.label.contains("Clip 2"), "a row shows the text only, not its kind or time range")
 
-        // One tap opens the block on its words.
+        // One tap opens the block on its words, and the playhead moves into it: the canvas draws that text below.
         second.tap()
         let content = app.textViews["native-editor-text-content"]
         XCTAssertTrue(content.waitForExistence(timeout: 3))

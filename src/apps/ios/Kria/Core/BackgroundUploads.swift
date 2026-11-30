@@ -245,6 +245,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     @Published private(set) var progress: [UUID: Double] = [:]
     @Published private(set) var lastError: String?
     @Published private(set) var attachedThreads: [UUID: CreationThread] = [:]
+    /// Device-local display order. The server still owns the two source pools and montage planning.
+    @Published private(set) var montageFootageOrder: [String: [String]] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
     /// the chat, exactly as an attach does: the workspace applies it through its stale-revision guard.
     func publishUpdatedThread(_ thread: CreationThread, projectID: UUID) {
@@ -335,6 +337,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         records = Self.restoreRecords(key: defaultsKey)
         pendingEditorPlacements = Self.restoreEditorPlacements(key: defaultsKey)
         photoSelections = Self.restorePhotoSelections(key: defaultsKey)
+        montageFootageOrder = UserDefaults.standard.object(forKey: defaultsKey + ".montage-footage-order") as? [String: [String]] ?? [:]
         pruneOrphanedClaims()
         let configuration = sessionConfiguration ?? URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)
         configuration.isDiscretionary = false
@@ -477,11 +480,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // `URLSessionTask`. Balanced on every exit path via `defer`, including
         // thrown errors. `role == .clip` only: that's the only path with a slow
         // AVFoundation import/transcode worth protecting.
-        var backgroundTaskID: UIBackgroundTaskIdentifier?
+        var backgroundHandle: BackgroundAssertionHandle?
         defer {
-            if let backgroundTaskID {
+            if let backgroundHandle {
                 activePreparationIDs.remove(recordID)
-                backgroundActivity.end(backgroundTaskID)
+                backgroundHandle.end(using: backgroundActivity)
             }
         }
         do {
@@ -508,9 +511,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 staged = true
                 probeAndCacheFootageDuration(at: copy, recordID: recordID)
                 activePreparationIDs.insert(recordID)
-                backgroundTaskID = backgroundActivity.begin(name: Self.preparationBackgroundTaskName) { [weak self] in
-                    Task { @MainActor in self?.markPreparationExpired(recordID: recordID) }
-                }
+                backgroundHandle = beginPreparationActivity(recordID: recordID)
                 // Wait for a slot only AFTER staging: with a Photos pick that is now a rename, so a
                 // clip queued behind others is already durable and crash-resumable rather than
                 // sitting in tmp where a force-quit would lose it. Throws if cancelled while queued.
@@ -765,7 +766,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Returns the work it started (through enqueue, or the failure it records), or nil when the choice
     /// started nothing. The picker ignores it; a test awaits it instead of polling for its effects.
     @discardableResult
-    func select(_ request: PhotoSelectionRequest, debounce: Duration = .milliseconds(500), loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
+    func select(_ request: PhotoSelectionRequest, debounce: Duration = .milliseconds(500), montageFootage: Bool = false, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
         let key = Self.selectionKey(request.projectID, request.role, request.itemID, request.assetIdentifier)
         guard selectionTasks[key] == nil else { return nil }
         // Already failed and still shown as failed: a picker re-diff must not redo the whole export,
@@ -776,6 +777,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             return nil
         }
         let recordID = UUID()
+        if montageFootage { rememberMontageFootage([recordID.uuidString], projectID: request.projectID) }
         claim(request, recordID: recordID)
         let work = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -804,7 +806,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // exported file is gone, and a re-pick is also what a failed key allows again).
                     if self.failures.contains(where: { $0.id == recordID && $0.cause == .uploadFailed }) {
                         self.intakeRetries[recordID] = { [weak self] in
-                            _ = self?.select(request, debounce: .zero, loadFile: loadFile)
+                            _ = self?.select(request, debounce: .zero, montageFootage: montageFootage, loadFile: loadFile)
                         }
                     }
                 }
@@ -1031,6 +1033,23 @@ struct PreparingUpload: Codable, Sendable, Equatable {
 
     func clearInFlight(_ recordID: UUID) { inFlight[recordID] = nil }
 
+    func rememberMontageFootage(_ keys: [String], projectID: UUID) {
+        let project = projectID.uuidString
+        var order = montageFootageOrder[project] ?? []
+        for key in keys where !order.contains(key) { order.append(key) }
+        montageFootageOrder[project] = order
+        UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+    }
+
+    private func bindMontageFootageOrder(record: UploadRecoveryRecord, to mediaID: String) {
+        let project = record.projectID.uuidString
+        guard var order = montageFootageOrder[project],
+              let index = order.firstIndex(of: record.id.uuidString) else { return }
+        order[index] = mediaID
+        montageFootageOrder[project] = order
+        UserDefaults.standard.set(montageFootageOrder, forKey: defaultsKey + ".montage-footage-order")
+    }
+
     func reportFailure(id: UUID = UUID(), projectID: UUID, role: CreationMediaRole, filename: String, message: String, cause: UploadFailure.Cause = .unreadable) {
         recordFailure(id: id, projectID: projectID, role: role, filename: filename, message: message, cause: cause, replacesMediaID: records.first(where: { $0.id == id })?.replacesMediaID)
         if cause != .unreadable, let index = records.firstIndex(where: { $0.id == id }) {
@@ -1187,12 +1206,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// user to choose the file again. Call once at launch, before
     /// `restorePendingTasks()`. Returns the spawned resume tasks so tests can
     /// await them deterministically; production callers can ignore the result.
-    /// Minimum time since `lastHeartbeatAt` before an orphaned entry is resumed
-    /// again. `recoverInterruptedPreparations()` runs on every `openWorkspace()`,
-    /// so without this a device that's offline would re-run the full
-    /// import/transcode on every workspace open. Not applied to the
-    /// active-in-this-process / same-launch-token bucket (those are never
-    /// touched at all) or to the missing-staged-file bucket (nothing to retry).
+    /// Minimum time since a transient resume failure before trying again.
+    /// Workspace opens must not repeatedly transcode the same clip while offline.
     private static let resumeBackoffInterval: TimeInterval = 60
 
     @discardableResult
@@ -1230,9 +1245,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 inFlight[entry.id] = InFlightUpload(projectID: entry.projectID, role: entry.role,
                                                    durationS: entry.durationS, replacesMediaID: entry.replacesMediaID)
             }
-            guard now.timeIntervalSince(entry.lastHeartbeatAt) >= Self.resumeBackoffInterval else {
-                // Too soon since the last attempt/heartbeat -- leave it exactly as
-                // it is; it'll be reconsidered once the backoff elapses.
+            guard entry.state != .retryLater || now.timeIntervalSince(entry.lastHeartbeatAt) >= Self.resumeBackoffInterval else {
+                // Only a failed resume backs off. A previous process that died mid-preparation is safe to resume now.
                 toKeep.append(entry)
                 continue
             }
@@ -1259,9 +1273,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let recordID = entry.id
         activePreparationIDs.insert(recordID)
         inFlight[recordID] = InFlightUpload(projectID: entry.projectID, role: entry.role, durationS: entry.durationS, replacesMediaID: entry.replacesMediaID)
-        let backgroundTaskID = backgroundActivity.begin(name: Self.preparationBackgroundTaskName) { [weak self] in
-            Task { @MainActor in self?.markPreparationExpired(recordID: recordID) }
-        }
+        let backgroundHandle = beginPreparationActivity(recordID: recordID)
         let gate = entry.purpose == .analysisProxy ? proxyGate : cloudGate
         let task = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -1273,7 +1285,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     && Self.restorePreparingUploads(key: self.defaultsKey).contains { $0.id == recordID }
                 if !waitingReplacement { self.inFlight[recordID] = nil }
                 self.resumeTasks[recordID] = nil
-                self.backgroundActivity.end(backgroundTaskID)
+                backgroundHandle.end(using: self.backgroundActivity)
             }
             // A relaunch can resume many interrupted clips at once; share the live-upload limit.
             // Cancelled while queued means the user un-chose it: `deselect` clears the staged upload.
@@ -1401,6 +1413,19 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         uploads[index].lastHeartbeatAt = Date()
         uploads[index].launchToken = UUID()
         Self.persistPreparingUploads(uploads, key: defaultsKey)
+    }
+
+    private func beginPreparationActivity(recordID: UUID) -> BackgroundAssertionHandle {
+        let activity = backgroundActivity
+        let handle = BackgroundAssertionHandle()
+        handle.set(activity.begin(name: Self.preparationBackgroundTaskName) { [weak self] in
+            // UIKit invokes the expiration handler on the main thread. End before returning or iOS may terminate the app.
+            MainActor.assumeIsolated {
+                self?.markPreparationExpired(recordID: recordID)
+                handle.end(using: activity)
+            }
+        })
+        return handle
     }
 
     /// Background-task expiration handler: the app is very likely about to be
@@ -1669,6 +1694,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // it; no creation-thread attachment is part of this path.
                     return
                 }
+                bindMontageFootageOrder(record: record, to: visual.id)
                 attachedThreads[record.projectID] = try await api.project(threadID: record.projectID)
                 bindSelection(recordID: record.id, projectID: record.projectID, mediaID: reservationID)
                 CreationMediaPreview.discard(recordID: record.id)   // visuals show the server's own preview
@@ -1761,6 +1787,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     previewVersion += 1
                 }
                 await retainLibraryOriginal(in: attachedThread, record: record, mediaID: mediaID, ownerAtStart: libraryOwnerAtStart)
+                bindMontageFootageOrder(record: record, to: mediaID)
                 attachedThreads[record.projectID] = attachedThread
                 // Hand the asset's identity from the (about to be deleted) record to the ledger, so
                 // the clip still shows as chosen the next time the picker opens.

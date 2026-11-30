@@ -117,6 +117,84 @@ def test_order_is_attachment_when_the_brief_did_not_ask():
     assert plan.ordering_basis == "attachment"
 
 
+def test_explicit_photo_overlay_keeps_images_off_the_primary_timeline_and_records_pins():
+    photo = UnifiedClip(
+        media_id="photo-row",
+        manifest_id="asset-photo-row",
+        proxy_path="users/u/plan/pool/photo.jpg",
+        generation="42",
+        duration_s=0,
+        lane="asset",
+        kind="image",
+    )
+    plan = plan_unified_montage(
+        [clip(0), clip(1)], BriefView(photo_placement="overlay"), visuals=[photo]
+    )
+
+    assert plan.clip_ids == ["c0", "c1"]
+    assert plan.record()["photo_placement"] == "overlay"
+    assert plan.record()["photo_placement_photo_ids"] == ["asset-photo-row"]
+    assert plan.record()["photo_overlay_ids"] == ["asset-photo-row"]
+    assert plan.record()["photo_overlay_pins"] == [
+        {
+            "media_id": "photo-row",
+            "manifest_id": "asset-photo-row",
+            "kind": "image",
+            "gcs_path": "users/u/plan/pool/photo.jpg",
+            "generation": "42",
+        }
+    ]
+
+
+def test_global_overlay_request_with_eighteen_videos_and_nine_photos():
+    from app.kria.photo_placement import schedule_photo_windows
+
+    photos = [
+        UnifiedClip(
+            media_id=f"photo-{i}",
+            manifest_id=f"asset-photo-{i}",
+            proxy_path=f"synthetic/{i}.jpg",
+            generation="1",
+            duration_s=0,
+            lane="asset",
+            kind="image",
+        )
+        for i in range(9)
+    ]
+    plan = plan_unified_montage(
+        [clip(i) for i in range(18)], BriefView(photo_placement="overlay"), visuals=photos
+    )
+    assert len(plan.snapshot.fast_cuts) == 18
+    assert len(plan.photo_overlay_pins) == 9
+    assert all(cut.media_id.startswith("c") for cut in plan.snapshot.fast_cuts)
+    windows = schedule_photo_windows(
+        [(pin["media_id"], None) for pin in plan.photo_overlay_pins],
+        video_windows=[(0, plan.duration_s)],
+    )
+    assert len(windows) == 9
+    assert all(0 <= start < end <= plan.duration_s for start, end in windows.values())
+
+
+def test_explicit_photo_sequence_stays_on_the_primary_timeline_and_records_no_overlay_ids():
+    photo = UnifiedClip(
+        media_id="photo-row",
+        manifest_id="asset-photo-row",
+        proxy_path="users/u/plan/pool/photo.jpg",
+        generation="42",
+        duration_s=0,
+        lane="asset",
+        kind="image",
+    )
+    plan = plan_unified_montage(
+        [clip(0), clip(1)], BriefView(photo_placement="sequence"), visuals=[photo]
+    )
+
+    assert "photo-row" in plan.clip_ids
+    assert plan.record()["photo_placement"] == "sequence"
+    assert plan.record()["photo_placement_photo_ids"] == ["asset-photo-row"]
+    assert plan.record()["photo_overlay_ids"] == []
+
+
 def test_fewer_than_two_capture_times_falls_back_to_attachment():
     plan = plan_unified_montage(
         [clip(0, minutes=5), clip(1), clip(2)], BriefView(order_by_capture=True)

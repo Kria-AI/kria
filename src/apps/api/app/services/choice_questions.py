@@ -54,6 +54,7 @@ from app.kria.freeze_ask import (
 )
 from app.kria.reply_language import current_reply_language, say
 from app.pipeline.best_parts import edit_cap_s
+from app.pipeline.canvas import PORTRAIT, Canvas
 from app.services.clip_facts import (
     CAPTURE_ORDER_KEYS,
     capture_from_assignment,
@@ -451,9 +452,9 @@ def choice_question_text(candidate: ConflictCandidate) -> str:
         only = options[0]
         return say(
             en=(
-                "{candidate_intro} Unfortunately {after_connector_candidate_reason} "
-                "The most I can do is: "
-                '{only_label}. Reply "{only_label}" to go with that, or change your request.'
+                "{candidate_intro} Unfortunately {after_connector_candidate_reason} The most I "
+                'can do is: {only_label}. Reply "{only_label}" to go with that, or change '
+                "your request."
             ),
             tr=(
                 "{candidate_intro} Maalesef {after_connector_candidate_reason} "
@@ -471,8 +472,8 @@ def choice_question_text(candidate: ConflictCandidate) -> str:
         lines = [
             say(
                 en=(
-                    "{candidate_intro} Unfortunately {after_connector_candidate_reason} "
-                    "Which do you prefer?"
+                    "{candidate_intro} Unfortunately {after_connector_candidate_reason} Which "
+                    "do you prefer?"
                 ),
                 tr=(
                     "{candidate_intro} Maalesef {after_connector_candidate_reason} "
@@ -1391,7 +1392,7 @@ def _duration_vs_count(
         field_path="target_duration_s",
         requirement_ids=tuple(requirement_ids),
         intro=say(
-            en='Your brief says "{said}" and this edit uses {count} clips.',
+            en='Your request says "{said}" and this edit uses {count} clips.',
             tr='İsteğinde "{said}" yazıyor ama bu düzenlemede {count} klip var.',
             said=said,
             count=count,
@@ -1519,8 +1520,10 @@ def _holds_vs_length(
         field_path="target_duration_s",
         requirement_ids=tuple(dict.fromkeys([*total_ids, *hold_ids])),
         intro=say(
-            en='Your brief says "{said}" and the photos you timed take {clean_seconds_held} '
-            "seconds.",
+            en=(
+                'Your request says "{said}" and the photos you timed take '
+                "{clean_seconds_held} seconds."
+            ),
             tr='İsteğinde "{said}" yazıyor ve süre verdiğin fotoğraflar '
             "{clean_seconds_held} saniye tutuyor.",
             said=said,
@@ -2206,13 +2209,14 @@ _INTRO_LOOK_NAMES: dict[str, tuple[str, str]] = {
 
 
 def intro_look_answer(
-    strategy: Mapping[str, Any] | None, *, seed: str
+    strategy: Mapping[str, Any] | None, *, title: str, seed: str
 ) -> tuple[str, dict[str, Any]] | None:
-    """The look she picked for her title, as ``(option, detail)`` (``intro_look_fit.PLAIN`` for
-    "Just the title"), or ``None``: unanswered, or answered for another title."""
+    """The look she picked for ``title`` (`intro_look_fit.look_target`'s), as ``(option,
+    detail)`` (``intro_look_fit.PLAIN`` for "Just the title"), or ``None``: unanswered, or
+    answered for another title."""
 
     data = strategy or {}
-    digest = _digest(CONFLICT_INTRO_LOOK, data.get("opening_title"), seed)
+    digest = _digest(CONFLICT_INTRO_LOOK, title, seed)
     rows = data.get("choice_answers")
     for row in rows if isinstance(rows, list) else ():
         if (
@@ -2235,38 +2239,48 @@ class IntroLookOffer:
     language: str | None
     policy: dict[str, Any] | None  # `asked_text_policy`: the plain title is styled under it
     looks: tuple[Any, ...]  # `intro_look_fit.IntroLook`, at least two
+    family: str = "talking"  # the title family that draws it (`intro_look_fit.LookTarget`)
+    route: str = "talking_head"  # the route that draws it
+    canvas: Canvas = PORTRAIT
 
 
 def intro_look_offer(
     strategy: Mapping[str, Any],
     media_snapshot: Mapping[str, Any] | None,
     cap: ChoiceCapability,
+    brief: Any = None,
 ) -> IntroLookOffer | None:
-    """The looks to offer for her title, or ``None`` where none is asked: off a phone Talking
-    edit, where the worker would not draw the pick (`intro_scene_pick.intro_look_applies`), or
-    with fewer than two looks fitted. Never raises."""
+    """The looks to offer for her title, or ``None`` where none is asked: no phone route that
+    draws an opening title for it (`intro_look_fit.look_target`), where the worker would not draw
+    the pick (`intro_scene_pick.intro_look_applies`), or with fewer than two looks fitted. Never
+    raises."""
 
-    if cap.creator_id is None or cap.thread_id is None:
-        return None
-    from app.kria.brief_checks import defers_caption_words_to_phone_render  # noqa: PLC0415
-
-    if strategy.get("edit_format") != "subtitled" or not defers_caption_words_to_phone_render(
-        creator_id=cap.creator_id,
-        edit_format="subtitled",
-        audio_strategy=strategy.get("audio_strategy"),
-        clip_paths=(media_snapshot or {}).get("clip_paths") or (),
-    ):
-        return None
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
     from app.services.phone_text_styling import asked_text_policy  # noqa: PLC0415
 
-    title = strategy.get("opening_title")
+    if (
+        cap.creator_id is None
+        or cap.thread_id is None
+        or not pick.intro_look_open(cap.creator_id, cap.client_protocol)
+    ):
+        return None
+
     try:
+        target = fit.look_target(
+            creator_id=cap.creator_id,
+            strategy=strategy,
+            brief=brief,
+            media=media_snapshot,
+        )
+        if target is None:
+            return None
+        title = target.title
         policy = asked_text_policy(
             dict(strategy), cap.creator_request, client_protocol=cap.client_protocol
         )
         if not pick.intro_look_applies(
+            route=target.family,
             user_id=cap.creator_id,
             title=title,
             policy=policy,
@@ -2274,16 +2288,26 @@ def intro_look_offer(
             client_protocol=cap.client_protocol,
         ):
             return None
-        assert isinstance(title, str)
         seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
         language = pick.language_of(title, current_reply_language())
-        looks = fit.fitted_intro_looks(title, seed, language, pick.excluded_font_families(policy))
+        looks = fit.fitted_intro_looks(
+            title, seed, language, pick.excluded_font_families(policy), target.family, target.canvas
+        )
     except Exception:  # noqa: BLE001 - an intro look never holds up the turn
         log.exception("kria_intro_look_ask_failed")
         return None
     if len(looks) < 2:
         return None
-    return IntroLookOffer(title=title, seed=seed, language=language, policy=policy, looks=looks)
+    return IntroLookOffer(
+        title=title,
+        seed=seed,
+        language=language,
+        policy=policy,
+        looks=looks,
+        family=target.family,
+        route=target.route,
+        canvas=target.canvas,
+    )
 
 
 def _intro_look(
@@ -2298,7 +2322,7 @@ def _intro_look(
     is a look fitted to her title (`intro_look_offer`), the last one her plain title. None is
     recommended: unanswered, the title is today's."""
 
-    offer = intro_look_offer(strategy, snapshot, cap)
+    offer = intro_look_offer(strategy, snapshot, cap, brief)
     if offer is None:
         return None
     from app.pipeline.intro_look_fit import PLAIN  # noqa: PLC0415
@@ -3116,7 +3140,7 @@ def _voice_vs_duration(
         if not options:
             return None
         intro = say(
-            en='Your brief says "{said}" and your voice runs {voice_s} seconds.',
+            en='Your request says "{said}" and your voice runs {voice_s} seconds.',
             tr='İsteğinde "{said}" yazıyor ve sesin {voice_s} saniye sürüyor.',
             said=said,
             voice_s=voice_s,
@@ -3601,61 +3625,70 @@ def _take_window_choice(
 # (KRI-1408). The Turkish keeps its one template with the ``{source_tr}`` noun.
 _SOURCE_INTRO: dict[str, tuple[str, str]] = {
     "song": (
-        'Your brief says "{said}", but the available song is {capacity_s} seconds.',
+        'Your request says "{said}", but the available song is {capacity_s} seconds.',
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
     "voiceover": (
-        'Your brief says "{said}", but the available voiceover with the selected footage is '
-        "{capacity_s} seconds.",
+        (
+            'Your request says "{said}", but the available voiceover with the selected '
+            "footage is {capacity_s} seconds."
+        ),
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
     "take": (
-        'Your brief says "{said}", but the available spoken take is {capacity_s} seconds.',
+        ('Your request says "{said}", but the available spoken take is {capacity_s} seconds.'),
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
     "footage": (
-        'Your brief says "{said}", but the available footage is {capacity_s} seconds.',
+        'Your request says "{said}", but the available footage is {capacity_s} seconds.',
         'İsteğinde "{said}" yazıyor ama mevcut {source_tr} {capacity_s} saniye.',
     ),
 }
 _SOURCE_AT_MOST: dict[str, tuple[str, str]] = {
     "song": (
-        "That song cannot make an edit of at most {asked_s} seconds without changing the "
-        "source timing.",
+        "That song can't make an edit of at most {asked_s} seconds without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
     "voiceover": (
-        "That voiceover with the selected footage cannot make an edit of at most {asked_s} "
-        "seconds without changing the source timing.",
+        (
+            "That voiceover with the selected footage can't make an edit of at most {asked_s} "
+            "seconds without changing its timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
     "take": (
-        "That spoken take cannot make an edit of at most {asked_s} seconds without changing "
-        "the source timing.",
+        (
+            "That spoken take can't make an edit of at most {asked_s} seconds without changing "
+            "its timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
     "footage": (
-        "That footage cannot make an edit of at most {asked_s} seconds without changing the "
-        "source timing.",
+        (
+            "That footage can't make an edit of at most {asked_s} seconds without changing its "
+            "timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden en fazla {asked_s} saniyelik bir video yapamam.",
     ),
 }
 _SOURCE_EXACT: dict[str, tuple[str, str]] = {
     "song": (
-        "That song cannot make a {asked_s}-second edit without changing the source timing.",
+        "That song can't make a {asked_s}-second edit without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
     "voiceover": (
-        "That voiceover with the selected footage cannot make a {asked_s}-second edit without "
-        "changing the source timing.",
+        (
+            "That voiceover with the selected footage can't make a {asked_s}-second edit "
+            "without changing its timing."
+        ),
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
     "take": (
-        "That spoken take cannot make a {asked_s}-second edit without changing the source timing.",
+        "That spoken take can't make a {asked_s}-second edit without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
     "footage": (
-        "That footage cannot make a {asked_s}-second edit without changing the source timing.",
+        "That footage can't make a {asked_s}-second edit without changing its timing.",
         "kaynağın zamanlamasını değiştirmeden {asked_s} saniyelik bir video yapamam.",
     ),
 }
@@ -4087,22 +4120,30 @@ def _source_coverage(
         ceiling = envelope.get("target_duration_bound") == "at_most"
         reason = (
             say(
-                en="A video of at most {requested:g} seconds cannot include these clips with "
-                "their approved holds. Choose fewer clips or change those holds before "
-                "rendering.",
-                tr="En fazla {requested:g} saniyelik bir video, onaylı bekleme süreleriyle bu "
-                "klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme "
-                "sürelerini değiştir.",
+                en=(
+                    "A video of at most {requested:g} seconds can't fit these clips at the "
+                    "lengths you approved. Choose fewer clips or change those lengths before I "
+                    "make the video."
+                ),
+                tr=(
+                    "En fazla {requested:g} saniyelik bir video, bu klipleri onayladığın "
+                    "uzunluklarda sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o "
+                    "uzunlukları değiştir."
+                ),
                 requested=requested,
             )
             if ceiling
             else say(
-                en="The requested {requested:g} seconds cannot include these clips with "
-                "their approved holds. Choose fewer clips or change those holds before "
-                "rendering.",
-                tr="İstenen {requested:g} saniye, onaylı bekleme süreleriyle bu klipleri "
-                "kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme "
-                "sürelerini değiştir.",
+                en=(
+                    "The {requested:g} seconds you asked for can't fit these clips at the "
+                    "lengths you approved. Choose fewer clips or change those lengths before I "
+                    "make the video."
+                ),
+                tr=(
+                    "İstediğin {requested:g} saniye, bu klipleri onayladığın uzunluklarda "
+                    "sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o uzunlukları "
+                    "değiştir."
+                ),
                 requested=requested,
             )
         )

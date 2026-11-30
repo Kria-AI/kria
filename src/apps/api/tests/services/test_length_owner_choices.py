@@ -328,4 +328,4 @@ def test_turkish_chat_gets_no_english_in_the_length_question():
     assert "konuşma kaydı" in found.intro and "51.6" in found.intro
     assert "Maalesef kaynağın" in text
     english = choice(strategy, snapshot, 40)
-    assert english.intro.startswith("Your brief says")
+    assert english.intro.startswith("Your request says")

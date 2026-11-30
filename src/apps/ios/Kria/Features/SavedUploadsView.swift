@@ -19,6 +19,7 @@ struct SavedUploadsView: View {
     let onAdded: () -> Void
     /// Offered on the empty state: close this list and pick from Photos instead. Nil hides the button.
     var onChoosePhotos: (() -> Void)? = nil
+    var montagePhotoCapacity: Int? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var selectionBudget: Int?
     @State private var localIDs: Set<UUID> = []
@@ -57,14 +58,24 @@ struct SavedUploadsView: View {
     private var api: any KriaAPIClient { uploads.libraryAPI }
     private var owner: String? { api.mediaLibraryOwner }
     private var busy: Bool { committing || restoring }
-    private var filterKind: String? { role.isAudio ? "audio" : role == .clip ? "video" : kind == "all" ? nil : kind }
-    private var budget: Int { max(1, min(selectionBudget ?? capacity, capacity + added.count)) }
+    private var filterKind: String? {
+        if role.isAudio { return "audio" }
+        if role == .clip && montagePhotoCapacity == nil { return "video" }
+        return kind == "all" ? nil : kind
+    }
+    private var totalCapacity: Int { capacity + (montagePhotoCapacity ?? 0) }
+    private var budget: Int { max(1, min(selectionBudget ?? totalCapacity, totalCapacity + added.count)) }
     private var searchIdentity: String { "\(query)|\(kind)|\(reload)" }
+    private var emptyMessage: String {
+        montagePhotoCapacity != nil
+            ? String(localized: "Choose photos or videos from Photos or Files.")
+            : String(localized: "Add media to a post from Photos or Files. Your uploads will appear here for reuse.")
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if role == .visual {
+                if role == .visual || montagePhotoCapacity != nil {
                     Picker("Media type", selection: $kind) {
                         Text("All").tag("all")
                         Text("Photos").tag("image")
@@ -86,7 +97,7 @@ struct SavedUploadsView: View {
                     Button("Done") { Task { await commit() } }.disabled(busy).accessibilityIdentifier("saved-uploads-done")
                 }
             }
-            .onAppear { if selectionBudget == nil { selectionBudget = capacity } }
+            .onAppear { if selectionBudget == nil { selectionBudget = totalCapacity } }
             .task(id: searchIdentity) {
                 // Typing is debounced; opening the sheet is not.
                 if hasLoadedOnce { do { try await Task.sleep(for: .milliseconds(200)) } catch { return } }
@@ -124,13 +135,13 @@ struct SavedUploadsView: View {
                 Group {
                     if query.isEmpty, let onChoosePhotos {
                         KriaEmptyState(title: String(localized: "No saved uploads yet"),
-                                       message: String(localized: "Add media to a post from Photos or Files. Your uploads will appear here for reuse."),
+                                       message: emptyMessage,
                                        action: String(localized: "Choose from Photos"), actionRole: .secondary, titleStyle: .heading, onAction: onChoosePhotos)
                     } else {
                         ContentUnavailableView(
                             query.isEmpty ? String(localized: "No saved uploads yet") : String(localized: "No matching uploads"),
                             systemImage: "square.stack",
-                            description: Text(query.isEmpty ? String(localized: "Add media to a post from Photos or Files. Your uploads will appear here for reuse.") : String(localized: "Try another filename."))
+                            description: Text(query.isEmpty ? emptyMessage : String(localized: "Try another filename."))
                         )
                     }
                 }
@@ -214,9 +225,15 @@ struct SavedUploadsView: View {
     }
 
     private func hasLocal(_ asset: SavedMediaAsset) -> Bool { localIDs.contains(asset.id) }
+    private func targetRole(_ asset: SavedMediaAsset) -> CreationMediaRole {
+        montagePhotoCapacity != nil && asset.kind == "image" ? .visual : role
+    }
+    private func targetDestination(_ asset: SavedMediaAsset) -> ProjectUploadDestination {
+        montagePhotoCapacity != nil && asset.kind == "image" ? .phoneVisuals([.image]) : destination
+    }
     /// KRI-822: the tile text, its state and the Add action all read this one decision.
     private func eligibility(_ asset: SavedMediaAsset) -> SavedMediaEligibility {
-        SavedMediaEligibility.evaluate(asset, role: role, destination: destination, signedIn: owner != nil, hasLocalOriginal: hasLocal(asset))
+        SavedMediaEligibility.evaluate(asset, role: targetRole(asset), destination: targetDestination(asset), signedIn: owner != nil, hasLocalOriginal: hasLocal(asset))
     }
     /// A device-only video reaches Visuals through its own full original, never a new proxy.
     private func addsOriginalToVisuals(_ asset: SavedMediaAsset) -> Bool {
@@ -268,7 +285,16 @@ struct SavedUploadsView: View {
             localIDs.insert(asset.id)
             error = nil; notice = nil
             if tileState(updated) == .selectable, !selected.contains(updated.id), selected.count < budget { selected.append(updated.id) }
-        } catch { self.error = String(localized: "This file must match the original video. \(error.localizedDescription)"); loadFailed = false }
+        } catch {
+            if montagePhotoCapacity == nil {
+                self.error = String(localized: "This file must match the original video. \(error.localizedDescription)")
+            } else if error is SavedMediaError {
+                self.error = String(localized: "Choose the matching original photo or video from Files.")
+            } else {
+                self.error = String(localized: "Choose the matching original photo or video from Files. \(error.localizedDescription)")
+            }
+            loadFailed = false
+        }
     }
 
     private func replace(_ updated: SavedMediaAsset) {
@@ -288,9 +314,13 @@ struct SavedUploadsView: View {
             return Set(try await api.visuals(itemID: itemID).assets.compactMap(\.libraryAssetID))
         }
         let thread = try await api.project(threadID: projectID)
-        return Set(CreationAttachedMedia.parse(thread.state ?? [:]).filter { media in
+        let attachments = Set(CreationAttachedMedia.parse(thread.state ?? [:]).filter { media in
             role == .song ? media.isSong : role == .voiceover ? media.isVoiceover : media.kind == "video"
         }.compactMap(\.libraryAssetID))
+        if montagePhotoCapacity != nil, let itemID {
+            return attachments.union(try await api.visuals(itemID: itemID).assets.compactMap(\.libraryAssetID))
+        }
+        return attachments
     }
 
     private func load(more: Bool) async {
@@ -305,7 +335,7 @@ struct SavedUploadsView: View {
             let attachedIDs = try await attached
             guard loadID == identity, searchIdentity == search, !Task.isCancelled else { return }
             if let attachedIDs { alreadyAttached = attachedIDs; loadedAttached = true }
-            let allowed = page.assets.filter { role != .visual || $0.kind != "audio" }
+            let allowed = page.assets.filter { (role != .visual && montagePhotoCapacity == nil) || $0.kind != "audio" }
             assets = more ? assets + allowed.filter { candidate in !assets.contains { $0.id == candidate.id } } : allowed
             for asset in allowed { pool[asset.id] = asset }
             refreshLocal(allowed)
@@ -326,12 +356,24 @@ struct SavedUploadsView: View {
         guard !ids.isEmpty else { dismiss(); return }
         committing = true; error = nil; notice = nil
         defer { committing = false; progress = nil }
+        // The grid displays one total; enforce both server pools when confirming the ordered picks.
+        var mixedBudget = montagePhotoCapacity.map { MontageFootageBudget(videos: capacity, photos: $0) }
+        var exceededPool = false
         for (index, id) in ids.enumerated() {
             guard let asset = pool[id] else { selected.removeAll { $0 == id }; continue }
+            if mixedBudget?.accept(targetRole(asset)) == false {
+                exceededPool = true
+                selected.removeAll { $0 == id }
+                continue
+            }
             progress = ids.count > 1 ? String(localized: "Adding \(index + 1) of \(ids.count)…") : String(localized: "Adding…")
             if eligibility(asset).action == .uploadOriginal { progress = String(localized: "Uploading full-quality original…") }
             guard await add(asset) else { return }
             selected.removeAll { $0 == id }
+        }
+        if exceededPool {
+            notice = String(localized: "Some picks didn’t fit. This edit has separate limits for photos and videos.")
+            return
         }
         if selected.isEmpty { dismiss() }
     }
@@ -342,11 +384,14 @@ struct SavedUploadsView: View {
         guard adding == nil, !added.contains(asset.id), !alreadyAttached.contains(asset.id), let owner, eligibility(asset).canAdd else { return false }
         adding = asset.id; error = nil; loadFailed = false
         defer { adding = nil }
+        let role = targetRole(asset)
+        let destination = targetDestination(asset)
         let source = asset.bindableSource(for: role, destination: destination)
         let mediaID = mediaIDs[asset.id] ?? (source?.role == "analysis_proxy" ? "analysis-proxy-" : "") + UUID().uuidString
         mediaIDs[asset.id] = mediaID
         do {
             let thread = try await SavedMediaReuse.attach(asset: asset, threadID: projectID, itemID: itemID, role: role, destination: destination, mediaID: mediaID, owner: owner, api: api)
+            if montagePhotoCapacity != nil { uploads.rememberMontageFootage(["saved-\(asset.id.uuidString)"], projectID: projectID) }
             uploads.acceptSavedMediaThread(thread)
             added.insert(asset.id)
             onAdded()

@@ -388,7 +388,7 @@ async def test_a_resend_while_the_draft_waits_for_approval_points_at_the_approva
     assert copy.status == "completed"
     answers = _duplicate_answers(thread_id, uuid.UUID(first.turn_id))
     assert len(answers) == 1
-    assert "approval" in answers[0].content
+    assert "approve it" in answers[0].content
     assert [t.status for t in _turns(thread_id)] == ["awaiting_approval", "completed"]
 
 

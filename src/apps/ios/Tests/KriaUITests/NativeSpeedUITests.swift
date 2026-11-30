@@ -12,37 +12,38 @@ final class NativeSpeedUITests: XCTestCase {
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20))
         clip.tap()
-        app.buttons["native-editor-adjust"].tap()
         let slider = app.sliders["native-editor-playback-rate"]
-        XCTAssertTrue(app.navigationBars["Adjust"].exists)
-        XCTAssertTrue(app.buttons["Slide source earlier"].exists)
-        func revealSpeed() {
-            for _ in 0..<3 where !slider.exists || !slider.isHittable {
-                app.collectionViews.firstMatch.swipeUp()
-            }
+        let reset = app.buttons["native-editor-playback-reset"]
+        func openSpeed() {
+            app.buttons["native-editor-adjust"].tap()
+            XCTAssertTrue(app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(app.buttons["Slide source earlier"].exists, "the nudge buttons are gone; the timeline and Range cover them")
+            app.buttons["native-editor-clip-tab-Speed"].tap()
             XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
         }
-        revealSpeed()
-        XCTAssertTrue(slider.isEnabled)
-        func verifyRate(_ rate: String, duration: String) {
-            XCTAssertEqual(slider.value as? String, rate)
-            let label = app.descendants(matching: .any)["native-editor-speed-duration"].firstMatch
-            XCTAssertEqual(label.value as? String, duration)
+        // The timeline sits behind the open panel, so the clip's length is read with the panel closed.
+        func verify(rate: String, duration: String, line: UInt = #line) {
+            XCTAssertEqual(slider.value as? String, rate, line: line)
+            app.buttons["native-editor-clip-done"].tap()
+            XCTAssertEqual(clip.value as? String, duration, "the clip lasts 6 s divided by the speed", line: line)
+            openSpeed()
         }
-        verifyRate("1.00x", duration: "00:06.0")
+        openSpeed()
+        XCTAssertTrue(slider.isEnabled)
+        XCTAssertFalse(reset.exists, "Reset to 1× appears only once the speed is not 1×")
+        verify(rate: "1.00x", duration: "6.000")
         dragSpeedSlider(slider, toMaximum: false, in: app)
-        verifyRate("0.25x", duration: "00:24.0")
+        verify(rate: "0.25x", duration: "24.000")
         dragSpeedSlider(slider, toMaximum: true, in: app)
-        verifyRate("4.00x", duration: "00:01.5")
-        let reset = app.buttons["Reset speed"]
-        if !reset.isHittable { app.collectionViews.firstMatch.swipeUp() }
+        verify(rate: "4.00x", duration: "1.500")
+        XCTAssertTrue(reset.waitForExistence(timeout: 5))
         reset.tap()
-        verifyRate("1.00x", duration: "00:06.0")
-        app.buttons["native-editor-inspector-done"].tap()
+        XCTAssertFalse(reset.exists)
+        verify(rate: "1.00x", duration: "6.000")
+        app.buttons["native-editor-clip-done"].tap()
         app.buttons["native-editor-undo"].tap()
-        app.buttons["native-editor-adjust"].tap()
-        revealSpeed()
-        verifyRate("4.00x", duration: "00:01.5")
+        openSpeed()
+        verify(rate: "4.00x", duration: "1.500")
         let capture = XCTAttachment(screenshot: app.screenshot())
         capture.name = "Phone clip speed after slower, faster, reset and undo"
         capture.lifetime = .keepAlways
@@ -57,38 +58,32 @@ final class NativeSpeedUITests: XCTestCase {
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20))
         clip.tap()
-        app.buttons["native-editor-adjust"].tap()
         let slider = app.sliders["native-editor-playback-rate"]
-        let duration = app.descendants(matching: .any)["native-editor-speed-duration"].firstMatch
-        func revealSpeed() {
-            for _ in 0..<3 where !slider.exists || !slider.isHittable {
-                app.collectionViews.firstMatch.swipeUp()
-            }
+        func openSpeed() {
+            app.buttons["native-editor-adjust"].tap()
+            app.buttons["native-editor-clip-tab-Speed"].tap()
             XCTAssertTrue(slider.waitForExistence(timeout: 5), app.debugDescription)
         }
-        revealSpeed()
+        openSpeed()
         slider.adjust(toNormalizedSliderPosition: 0.5)
         let chosenRate = try XCTUnwrap(slider.value as? String)
-        let chosenDuration = try XCTUnwrap(duration.value as? String)
         XCTAssertTrue(chosenRate.hasSuffix("x"), "Pre-Reset rate must include its unit: \(chosenRate)")
         let numericRate = try XCTUnwrap(Double(chosenRate.dropLast()))
         XCTAssertGreaterThan(numericRate, 1, "The creator must choose a faster clip before Reset")
         XCTAssertLessThanOrEqual(numericRate, 4, "Pre-Reset rate must stay within the supported range")
-        let expectedDuration = String(format: "00:%04.1f", 6 / numericRate)
-        XCTAssertEqual(chosenDuration, expectedDuration, "The six-second clip must shorten consistently with the chosen rate \(chosenRate)")
-        app.buttons["Reset speed"].tap()
+        app.buttons["native-editor-playback-reset"].tap()
         XCTAssertEqual(slider.value as? String, "1.00x")
-        XCTAssertEqual(duration.value as? String, "00:06.0")
-        app.buttons["native-editor-inspector-done"].tap()
-        XCTAssertFalse(app.navigationBars["Adjust"].exists)
+        app.buttons["native-editor-clip-done"].tap()
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch.exists)
+        XCTAssertEqual(clip.value as? String, "6.000")
         let undo = app.buttons["native-editor-undo"]
-        XCTAssertTrue(undo.isEnabled, "Closing the inspector must commit its pending edit")
+        XCTAssertTrue(undo.isEnabled, "Closing the panel must commit its pending edit")
         undo.tap()
-        app.buttons["native-editor-adjust"].tap()
-        revealSpeed()
+        let chosenDuration = try XCTUnwrap(Double(try XCTUnwrap(clip.value as? String)))
+        XCTAssertEqual(chosenDuration, 6 / numericRate, accuracy: 0.05, "The six-second clip must shorten consistently with the chosen rate \(chosenRate)")
+        openSpeed()
         XCTAssertEqual(slider.value as? String, chosenRate, "One Undo must restore the speed immediately before Reset")
-        XCTAssertEqual(duration.value as? String, chosenDuration, "Undo must restore rate and duration together")
-        print("KRIA_NATIVE_TEST_PROOF speed-reset-close-undo-v4 direct_capture=true requested_normalized=0.5 chosen_rate=\(chosenRate) chosen_duration=\(chosenDuration) expected_duration=\(expectedDuration)")
+        print("KRIA_NATIVE_TEST_PROOF speed-reset-close-undo-v5 direct_capture=true requested_normalized=0.5 chosen_rate=\(chosenRate) chosen_duration=\(chosenDuration)")
     }
 
     private func dragSpeedSlider(_ slider: XCUIElement, toMaximum: Bool, in app: XCUIApplication) {

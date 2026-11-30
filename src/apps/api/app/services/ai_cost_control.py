@@ -34,7 +34,9 @@ from app.config import settings
 
 log = structlog.get_logger()
 
+# The OpenAI intent-review preregistration pins this unchanged table identity.
 PRICE_VERSION = "multi-provider-2026-11-02.v6"
+GEMINI_PRICE_VERSION = "google-gemini-2026-11-29.v7"
 DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 _IMAGE_TILE_SIZE_PX = 768
 _IMAGE_TOKENS_PER_TILE = 258
@@ -57,6 +59,11 @@ _INTENT_REVIEW_FEATURE = "intent_review"
 _CANARY_PURPOSES = frozenset({"release_canary", "internal_canary"})
 
 
+def price_version_for_model(model: str) -> str:
+    """Version the tariff's provider table without invalidating unrelated price pins."""
+    return GEMINI_PRICE_VERSION if provider_of(model) == "google" else PRICE_VERSION
+
+
 @dataclass(frozen=True, slots=True)
 class UsageMeter:
     tokens_in: int = 0
@@ -67,6 +74,8 @@ class UsageMeter:
     token_details: dict[str, Any] = field(default_factory=dict)
     provider_request_id: str | None = None
     resolved_model: str | None = None
+    # Fallback for unreserved calls, distinct from the provider-reported identity.
+    requested_model: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +98,8 @@ class PaidCallRequest:
     ctx: RunContext
     provider: str = "google"
     cached_behavior_available: bool = False
-    price_version: str = PRICE_VERSION
+    # Explicit overrides still identify fixed-cost or independently versioned tariffs.
+    price_version: str | None = None
     capability: str | None = None
 
 
@@ -716,6 +726,7 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
     now = datetime.now(UTC)
     environment = settings.ai_usage_environment
     estimate = max(0.000001, float(request.estimated_cost_usd))
+    price_version = request.price_version or price_version_for_model(request.model)
     period_start = _month_start(now)
     reset_at = _next_month(now)
 
@@ -1092,7 +1103,7 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
                 "test_run_id": test_run_id,
                 "canary_id": request.ctx.release_canary_id,
                 "estimate": estimate,
-                "price_version": request.price_version,
+                "price_version": price_version,
                 "budget_metadata": json.dumps(
                     {"_budget_capability": capability} if capability else {}
                 ),
@@ -1150,7 +1161,7 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
                 feature=request.feature,
                 requested_model=request.model,
                 estimated_cost_usd=estimate,
-                price_version=request.price_version,
+                price_version=price_version,
             )
     except (AiBudgetExceededError, AiCostControlPolicyError, ProviderOutcomeUnknownError):
         raise
@@ -1165,9 +1176,10 @@ def reserve_paid_call(request: PaidCallRequest) -> ReservationReceipt | None:
 
 
 def settle_paid_call(receipt: ReservationReceipt | None, usage: UsageMeter) -> float:
+    requested_model = receipt.requested_model if receipt else usage.requested_model
+    cost = calculate_cost_usd(usage.resolved_model or requested_model or "gemini", usage)
     if receipt is None:
-        return calculate_cost_usd(usage.resolved_model or "gemini", usage)
-    cost = calculate_cost_usd(usage.resolved_model or receipt.requested_model, usage)
+        return cost
     try:
         from app.database import sync_engine  # noqa: PLC0415
 
@@ -1192,7 +1204,7 @@ def settle_paid_call(receipt: ReservationReceipt | None, usage: UsageMeter) -> f
                 {
                     "id": str(receipt.id),
                     "cost": cost,
-                    "resolved_model": usage.resolved_model or receipt.requested_model,
+                    "resolved_model": usage.resolved_model,
                     "provider_request_id": usage.provider_request_id,
                     "usage_json": json.dumps(
                         {
@@ -1423,6 +1435,8 @@ def google_usage_meter(response: Any, *, requested_model: str) -> UsageMeter:
                 continue
             details[name] = _json_safe_usage_detail(value)
     request_id = getattr(response, "response_id", None) or getattr(response, "request_id", None)
+    reported = getattr(response, "model_version", None)
+    resolved_model = reported.strip() if isinstance(reported, str) and reported.strip() else None
     return UsageMeter(
         tokens_in=int(getattr(usage, "prompt_token_count", 0) or 0) if usage else 0,
         tokens_out=int(getattr(usage, "candidates_token_count", 0) or 0) if usage else 0,
@@ -1431,7 +1445,8 @@ def google_usage_meter(response: Any, *, requested_model: str) -> UsageMeter:
         tokens_tool=(int(getattr(usage, "tool_use_prompt_token_count", 0) or 0) if usage else 0),
         token_details=details,
         provider_request_id=str(request_id)[:200] if request_id else None,
-        resolved_model=str(getattr(response, "model_version", None) or requested_model),
+        resolved_model=resolved_model,
+        requested_model=requested_model,
     )
 
 

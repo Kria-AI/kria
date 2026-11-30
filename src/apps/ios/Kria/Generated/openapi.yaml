@@ -3609,6 +3609,7 @@
                 "splitScreen",
                 "splitCollapse",
                 "splitBlankPanel",
+                "montageLayouts",
                 "clipTilt",
                 "clipBackdropMedia",
                 "clipDim",
@@ -3763,6 +3764,7 @@
                 "splitScreen",
                 "splitCollapse",
                 "splitBlankPanel",
+                "montageLayouts",
                 "clipTilt",
                 "clipBackdropMedia",
                 "clipDim",
@@ -4532,6 +4534,17 @@
             "nullable": true,
             "title": "Orientation",
             "type": "string"
+          },
+          "phone_timed_cards": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Phone Timed Cards",
+            "type": "array"
           },
           "remove_music": {
             "default": false,
@@ -5437,6 +5450,17 @@
             "nullable": true,
             "title": "Orientation",
             "type": "string"
+          },
+          "phone_timed_cards": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Phone Timed Cards",
+            "type": "array"
           },
           "remove_music": {
             "default": false,
@@ -9476,6 +9500,30 @@
         "title": "OriginalRenderAsset",
         "type": "object"
       },
+      "PanelOffset": {
+        "additionalProperties": false,
+        "description": "A postcard panel's fractional displacement from its standard split cell.",
+        "properties": {
+          "x": {
+            "maximum": 0.25,
+            "minimum": -0.25,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 0.25,
+            "minimum": -0.25,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "title": "PanelOffset",
+        "type": "object"
+      },
       "PersonaResponse": {
         "properties": {
           "error_detail": {
@@ -10886,6 +10934,15 @@
             "title": "Id",
             "type": "string"
           },
+          "panel_offsets": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/PanelOffset"
+            },
+            "nullable": true,
+            "title": "Panel Offsets",
+            "type": "array"
+          },
           "panel_weights": {
             "items": {
               "type": "number"
@@ -10894,6 +10951,24 @@
             "minItems": 2,
             "title": "Panel Weights",
             "type": "array"
+          },
+          "presentation": {
+            "default": null,
+            "enum": [
+              "postcards",
+              "contact_sheet_reveal"
+            ],
+            "nullable": true,
+            "title": "Presentation",
+            "type": "string"
+          },
+          "reveal_panel": {
+            "default": null,
+            "maximum": 2,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Reveal Panel",
+            "type": "integer"
           },
           "start": {
             "minimum": 0,
@@ -13530,6 +13605,15 @@
             "title": "Panel Count",
             "type": "integer"
           },
+          "panel_offsets": {
+            "default": null,
+            "items": {
+              "$ref": "#/components/schemas/PanelOffset"
+            },
+            "nullable": true,
+            "title": "Panel Offsets",
+            "type": "array"
+          },
           "panel_weights": {
             "items": {
               "type": "number"
@@ -13538,6 +13622,24 @@
             "minItems": 2,
             "title": "Panel Weights",
             "type": "array"
+          },
+          "presentation": {
+            "default": null,
+            "enum": [
+              "postcards",
+              "contact_sheet_reveal"
+            ],
+            "nullable": true,
+            "title": "Presentation",
+            "type": "string"
+          },
+          "reveal_panel": {
+            "default": null,
+            "maximum": 2,
+            "minimum": 0,
+            "nullable": true,
+            "title": "Reveal Panel",
+            "type": "integer"
           }
         },
         "required": [
@@ -15510,6 +15612,13 @@
             },
             "title": "Look Presets",
             "type": "array"
+          },
+          "montage_layout_suggestion": {
+            "additionalProperties": true,
+            "default": null,
+            "nullable": true,
+            "title": "Montage Layout Suggestion",
+            "type": "object"
           },
           "native_assets": {
             "items": {

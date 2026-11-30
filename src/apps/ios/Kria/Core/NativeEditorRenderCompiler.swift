@@ -562,13 +562,13 @@ enum NativeEditorRenderError: Error, Equatable {
         let orderedCards: [EditorTimedEffect]
         if cardsFollowDeviceRecipe {
             func z(_ card: EditorTimedEffect) -> Double { card.raw["z"]?.numberValue ?? 0 }
-            let fullscreenCards = document.mediaOverlays.filter(isFullscreenCard)
+            let fullscreenCards = document.previewMediaOverlays.filter(isFullscreenCard)
                 .sorted { ($0.startS, $0.endS, $0.id) < ($1.startS, $1.endS, $1.id) }
-            let pipCards = document.mediaOverlays.filter { !isFullscreenCard($0) }
+            let pipCards = document.previewMediaOverlays.filter { !isFullscreenCard($0) }
                 .sorted { (z($0), $0.startS, $0.id) < (z($1), $1.startS, $1.id) }
             orderedCards = fullscreenCards + pipCards
         } else {
-            orderedCards = document.mediaOverlays.sorted(by: { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) })
+            orderedCards = document.previewMediaOverlays.sorted(by: { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) })
         }
         for overlay in orderedCards {
             let id = "overlay:" + overlay.id
@@ -595,8 +595,9 @@ enum NativeEditorRenderError: Error, Equatable {
             references[id] = RenderAssetReference(id: id, fingerprint: try RenderFingerprint(fingerprint), source: .original(mediaID: source.mediaID))
             urls[id] = source.url
             let editorStyle = try Self.visualEditorStyle(overlay.raw["editor_style"])
-            let fadeIn = overlay.raw["entrance_token"] == .string("fade")
-            let fadeOut = overlay.raw["exit_token"] == .string("fade")
+            let timedFade = document.phoneTimedCards.contains { $0.id == overlay.id } && overlay.raw["fade"]?.boolValue == true
+            let fadeIn = timedFade || overlay.raw["entrance_token"] == .string("fade")
+            let fadeOut = timedFade || overlay.raw["exit_token"] == .string("fade")
             let fullscreen = overlay.raw["display_mode"]?.stringValue == "fullscreen"
             let width = Double(canvas.width), height = Double(canvas.height)
             let coverWidth = size.width * max(width / size.width, height / size.height)
@@ -636,7 +637,7 @@ enum NativeEditorRenderError: Error, Equatable {
                 visualPlacement: editorStyle.map { VisualMediaPlacement(order: 0, contain: $0.fitMode == "contain", zoom: $0.zoom,
                     widthFraction: fullscreen ? nil : overlay.raw["scale"]?.numberValue ?? 0.35, xFraction: x, yFraction: y,
                     windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: $0) },
-                overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.mediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,
+                overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.previewMediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,
                 sourceCrop: try Self.sourceCrop(overlay.raw["source_crop"]),
                 overlayFadeIn: editorStyle == nil && fadeIn ? true : nil,
                 overlayFadeOut: editorStyle == nil && fadeOut ? true : nil))
@@ -1188,7 +1189,9 @@ enum NativeEditorRenderError: Error, Equatable {
             }
             return SplitScreenSection(id: section.id, start: start, end: start + section.durationS,
                                       panelWeights: section.panelWeights, gutter: section.gutter, backgroundColor: section.backgroundColor,
-                                      collapseEmptyPanels: section.collapseEmptyPanels, blanks: blanks)
+                                      collapseEmptyPanels: section.collapseEmptyPanels, blanks: blanks,
+                                      presentation: section.presentation, revealPanel: section.revealPanel,
+                                      panelOffsets: section.panelOffsets)
         }
         // KRI-589: drawings follow the timeline the cuts left them (the projected window), then take the
         // same clamp the server's `compile_drawing_layers` applies; both are pinned by compile_v1.json.

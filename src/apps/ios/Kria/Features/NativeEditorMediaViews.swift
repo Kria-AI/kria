@@ -245,7 +245,7 @@ struct NativeVideoPreview: View {
                     detail: effect.map { nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Sound effect")) }
                 )
             case .mediaOverlay:
-                let overlay = document.mediaOverlays.first { $0.id == item.id }
+                let overlay = document.previewMediaOverlays.first { $0.id == item.id }
                 return NativeEditorPreviewObject(
                     item: item, text: nil,
                     position: overlay.map { renderedCardPosition($0) },
@@ -560,7 +560,7 @@ struct NativeVideoPreview: View {
             lastTapPoint = nil
             // Inside a split section a tap on a panel selects it. Only a tap outside every panel falls through.
             if !session.isPlaying, let context = session.splitContextAtPlayhead,
-               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context) {
+               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context, time: session.currentTime) {
                 NativeSplitPreviewOverlay.choose(panel: panel, context: context, session: session, pick: $splitPanelPick)
                 return
             }
@@ -831,7 +831,7 @@ struct NativeVideoPreview: View {
                 landed = CGPoint(x: x.value, y: y.value)
             }
             if object.item.kind == .mediaOverlay,
-               let raw = session.document.mediaOverlays.first(where: { $0.id == object.item.id })?.raw {
+               let raw = session.mediaOverlay(id: object.item.id)?.raw {
                 landed.y = clampedCardY(landed.y, raw: raw)
                 // KRI-1616: past the side of the frame a drag carries on to the engine's bound, where the card stops.
                 let across = session.mediaOverlayXRange(raw)
@@ -958,7 +958,7 @@ struct NativeVideoPreview: View {
         case .text:
             return session.canEdit(.text)
         case .mediaOverlay:
-            return !object.fullscreen && session.canEdit(.mediaOverlays)
+            return !object.fullscreen && session.canEdit(session.mediaOverlaySection(id: object.item.id))
         case .visualBlock:
             guard !object.fullscreen,
                   session.canEdit(.visualBlocks),
@@ -983,7 +983,7 @@ struct NativeVideoPreview: View {
             return { point in session.setTextPosition(id: object.item.id, x: point.x, y: point.y) }
         case .mediaOverlay:
             return { point in
-                let raw = session.document.mediaOverlays.first { $0.id == object.item.id }?.raw ?? [:]
+                let raw = session.mediaOverlay(id: object.item.id)?.raw ?? [:]
                 session.setMediaOverlayPosition(id: object.item.id, x: point.x, y: clampedCardY(point.y, raw: raw))
             }
         case .visualBlock:
@@ -3059,6 +3059,13 @@ struct NativeMiniStrip: View {
         }
     }
 
+    /// The background bar's span at full precision, for UI tests only (see `NativeTimelineBar.preciseSpan`).
+    private func uiTestingBackgroundBarSpan(_ item: NativeEditorTimelineItem) -> String? {
+        guard item.kind == .speakerBackgroundWindow, ProcessInfo.processInfo.arguments.contains("-ui-testing-editor"),
+              let span = session.speakerBackground?.barSpan(id: item.id, duration: session.backgroundBarDuration) else { return nil }
+        return String(format: "start=%.3f;end=%.3f", span.start, span.end)
+    }
+
     private func itemName(_ item: NativeEditorTimelineItem, laneTitle: String) -> String {
         switch item.kind {
         case .text:
@@ -3078,7 +3085,7 @@ struct NativeMiniStrip: View {
             let effect = session.document.soundEffects.first { $0.id == item.id }
             return effect.map { String(localized: "SFX: \(nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Sound effect")))") } ?? laneTitle
         case .mediaOverlay:
-            let overlay = session.document.mediaOverlays.first { $0.id == item.id }
+            let overlay = session.mediaOverlay(id: item.id)
             return overlay.map { String(localized: "Media: \(nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Overlay")))") } ?? laneTitle
         case .visualBlock:
             let block = session.document.visualBlocks.first { $0.id == item.id }
@@ -3139,6 +3146,9 @@ struct NativeMiniStrip: View {
     }
 
     private func canEditTimedOperation(_ item: NativeEditorTimelineItem, operation: String) -> Bool {
+        if item.kind == .mediaOverlay, session.mediaOverlaySection(id: item.id) == .phoneTimedCards {
+            return session.canEdit(.phoneTimedCards)
+        }
         guard let keys = timedOperationKeys(for: item.kind, operation: operation) else { return false }
         // KRI-1656: a visible piece of the fill moves and trims only in bars mode; a window follows the timed-background gate.
         if item.kind == .speakerBackgroundWindow { return session.canEditBackgroundBarTiming(id: item.id) }
@@ -3290,7 +3300,8 @@ struct NativeMiniStrip: View {
                         if commit { session.endTimedEdgeTrim(gestureID: token) } else { session.cancelTimingGesture(gestureID: token) }
                         endTrimHaptics(); endAutoScroll()
                     },
-                    onDragXChange: { x in updateAutoScrollX(x) }
+                    onDragXChange: { x in updateAutoScrollX(x) },
+                    preciseSpan: uiTestingBackgroundBarSpan(item)
                 )
             }
         }
@@ -3730,6 +3741,8 @@ private struct NativeTimelineBar: View {
     let onTrimChange: (TimeInterval, NativeTimelineGestureID) -> Void
     let onTrimEnd: (NativeTimelineGestureID, Bool) -> Void
     var onDragXChange: ((CGFloat) -> Void)? = nil
+    /// UI testing only: the bar's span at full precision (`start=2.500;end=5.000`), which the spoken timing rounds to a tenth of a second.
+    var preciseSpan: String? = nil
     @State private var isMoving = false
     /// Global x of the finger when the long press was recognized. The move is
     /// measured from here, not from the sequenced drag's `translation`: SwiftUI
@@ -3747,6 +3760,12 @@ private struct NativeTimelineBar: View {
 
     private var timing: String {
         String(localized: "\(nativeTimecode(item.start)) to \(nativeTimecode(item.end))")
+    }
+
+    private var spokenValue: String {
+        let spoken = isSelected ? String(localized: "\(timing), selected") : timing
+        guard let preciseSpan else { return spoken }
+        return spoken + ";" + preciseSpan
     }
 
     private var hitWidth: CGFloat { max(44, frame.width) }
@@ -3777,7 +3796,7 @@ private struct NativeTimelineBar: View {
             .buttonStyle(.plain)
             .frame(width: hitWidth, height: 44)
             .accessibilityLabel(name)
-            .accessibilityValue(isSelected ? String(localized: "\(timing), selected") : timing)
+            .accessibilityValue(spokenValue)
             .accessibilityIdentifier("native-editor-timeline-\(item.kind.rawValue)-\(item.id)")
             .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
             .accessibilityAction(named: String(localized: "Select \(name.lowercased())")) { onSelect() }

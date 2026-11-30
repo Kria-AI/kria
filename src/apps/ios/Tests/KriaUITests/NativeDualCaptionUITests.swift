@@ -208,4 +208,47 @@ final class NativeDualCaptionUITests: XCTestCase {
         wait("the preview shows the Portuguese line") { (self.translated(app).label).contains("estratégias") }
         shot(app, "language-pt")
     }
+
+    /// Controls-only Translation panel (KRI-1665). Ways this breaks:
+    ///  1. the Re-translate button shows while the line is fresh, or never shows after the spoken caption changed;
+    ///  2. the stale explanation text comes back beside the button;
+    ///  3. Re-translate leaves the stale state behind, so the button stays after it was used;
+    ///  4. a slider's own label row loses its value (Size, Outline), or the "N px" readout returns beside the label.
+    func testRetranslateAppearsOnlyForAStaleLineAndTheSlidersCarryTheirValue() {
+        let app = launch()
+        app.buttons["native-editor-tool-captions"].tap()
+        let row = app.buttons["native-editor-caption-row-native-caption-0"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        app.buttons["native-editor-caption-translation"].tap()
+        XCTAssertTrue(app.buttons["native-editor-translation-done"].waitForExistence(timeout: 5))
+        let line = "native-editor-translation-retranslate-native-caption-0"
+        XCTAssertFalse(app.buttons[line].exists, "a fresh translation offers no Re-translate")
+        shot(app, "translation-lines-fresh")
+        XCTAssertFalse(app.staticTexts["The caption changed. This translation may be out of date."].exists)
+        app.buttons["native-editor-translation-tab-Style"].tap()
+        let outline = app.sliders["native-editor-translation-outline"]
+        XCTAssertTrue(outline.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH ' px'")).firstMatch.exists, "no px readout")
+        shot(app, "translation-style")
+        app.buttons["native-editor-translation-tab-Position"].tap()
+        XCTAssertTrue(app.sliders["native-editor-translation-size"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Only this line changes."].exists)
+        shot(app, "translation-position")
+        app.buttons["native-editor-translation-done"].tap()
+
+        app.buttons["native-editor-tool-captions"].tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let field = app.textViews["native-editor-caption-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 3))
+        field.typeText(" again")
+        app.buttons["native-editor-caption-edit-done"].tap()
+        app.buttons["native-editor-caption-translation"].tap()
+        let retranslate = app.buttons[line]
+        XCTAssertTrue(retranslate.waitForExistence(timeout: 5), "a changed caption offers Re-translate")
+        XCTAssertFalse(app.staticTexts["The caption changed. This translation may be out of date."].exists, "the button needs no sentence")
+        shot(app, "translation-lines-stale")
+        retranslate.tap()
+        wait("Re-translate clears the stale state") { !retranslate.exists }
+    }
 }

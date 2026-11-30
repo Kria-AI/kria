@@ -138,7 +138,7 @@ async def test_nonfitting_preserved_text_asks_without_mutating_head_or_execution
         assert len(replies) == 1
         assert replies[0].payload["turn_value"] == "question"
         assert "12.9" in replies[0].content
-        assert "text timing" in replies[0].content
+        assert "retime the text" in replies[0].content
         assert (
             db.scalars(
                 select(CreatorAgentExecution).where(

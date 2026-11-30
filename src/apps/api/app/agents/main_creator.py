@@ -37,7 +37,11 @@ from app.agents._schemas.creator_policy import (
     UserSongUnavailableError,
     native_voiceover_only,
 )
-from app.agents._schemas.edit_format import CLIP_INTENT_FREE_EDIT_FORMATS, NARRATED_EDIT_FORMATS
+from app.agents._schemas.edit_format import (
+    CLIP_INTENT_FREE_EDIT_FORMATS,
+    GUIDED_EDIT_FORMATS,
+    NARRATED_EDIT_FORMATS,
+)
 from app.agents._skills import load_skill
 from app.agents._writing_context import turkish_audience_instruction
 from app.agents.model_registry import cross_provider_fallback
@@ -986,6 +990,18 @@ BRIEF_RECORD_SENTENCE = (
     " you would have to guess waits for the answer."
 )
 
+PHOTO_PLACEMENT_BRIEF_SECTION = """
+For a montage, when the creator asks that photos play OVER the videos instead of between them
+("place the photos on top of the videos, never between them", "fotoğrafları videoların üstüne koy,
+aralarına koyma"), add a separate `style` requirement with global scope and
+{"photo_placement": "overlay"}. When they ask for photos as standalone cuts BETWEEN the videos
+instead, use {"photo_placement": "sequence"}. This is a binding placement rule for the photo
+group, not a crop, layout, or exact-timed card. Do not infer it from an ordinary request to include
+photos or a request for one named photo at a particular moment. A later explicit change to
+placement replaces the prior placement requirement.
+""".strip()
+
+
 # KRI-188: Creative Brief extraction. Rendered into the `$brief_section` slot
 # (appended to the clip-intents line, so "" adds no bytes) ONLY when
 # `MainCreatorInput.brief_enabled` is true; flag off is byte-identical.
@@ -1580,6 +1596,7 @@ def brief_prompt_section(
     insert_clips_open: bool = False,
     full_opening_open: bool = False,
     chosen_videos_open: bool = False,
+    photo_placement_open: bool = False,
 ) -> str:
     section = (
         with_insert_clip_brief(_BRIEF_PROMPT_SECTION)
@@ -1596,6 +1613,8 @@ def brief_prompt_section(
         section = with_sfx_ask_brief(section)
     if speaker_parts_taught():
         section = with_speaker_parts_brief(section)
+    if photo_placement_open:
+        section += "\n\n" + PHOTO_PLACEMENT_BRIEF_SECTION
     return with_full_opening_brief(section) if full_opening_open else section
 
 
@@ -1885,6 +1904,7 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                     bool(insert_clip_candidates(input.capability_manifest)),
                     speaker_full_opening_taught(input.capability_manifest),
                     chosen_videos_taught(input.capability_manifest),
+                    photo_placement_open=photo_placement_taught(input.capability_manifest),
                 )
                 if input.brief_enabled
                 else ""
@@ -2759,6 +2779,15 @@ def _timed_cards_available(manifest: ResolvedCreatorManifest) -> bool:
 
     capability = manifest.capabilities.get(CAPABILITY_TIMED_CARDS)
     return bool(capability is not None and capability.available)
+
+
+def photo_placement_taught(manifest: ResolvedCreatorManifest | None) -> bool:
+    return bool(
+        manifest
+        and manifest.edit_format in GUIDED_EDIT_FORMATS
+        and not manifest.has_voiceover
+        and _timed_cards_available(manifest)
+    )
 
 
 def _title_look_on() -> bool:

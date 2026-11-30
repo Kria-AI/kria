@@ -15,16 +15,25 @@ enum NativeEditorPanel: Equatable {
     case drawing(String)
     /// KRI-1335: split screen create / fill / layout.
     case split
+    /// The selected music lane's alignment, start and levels. Opened from the timeline; Sounds stays its tool.
+    case music
+    /// The selected carousel moment's Intro / Middle / Outro position. Opened from the timeline; Visuals stays its tool.
+    case carousel
+    /// One selected Talk-to-camera background bar (its id): Crop, Replace and Remove, or the colour. Opened from the timeline.
+    case backgroundBar(String)
+    /// The selected clip's Edit / Speed / Transition / Sound controls, opened from the context strip. No rail tool owns it, so none lights up.
+    case clip
 
-    var tool: NativeEditorTool {
+    var tool: NativeEditorTool? {
         switch self {
         case .text, .textCreation, .introStyles: return .text
         case .captions, .translation: return .captions
-        case .visuals: return .visuals
-        case .background, .speaker: return .background
-        case .sounds: return .sounds
+        case .visuals, .carousel: return .visuals
+        case .background, .speaker, .backgroundBar: return .background
+        case .sounds, .music: return .sounds
         case .drawing: return .draw
         case .split: return .split
+        case .clip: return nil
         }
     }
 }

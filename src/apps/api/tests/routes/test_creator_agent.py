@@ -3950,16 +3950,20 @@ async def test_planning_names_phone_media_rejection_honestly(
             # format-agnostic (talking_head itself still has no phone
             # compiler under any settings combination, so this case's outcome
             # is unchanged -- only the wording is).
-            "This kind of video can't render on your iPhone right now. Choose a format "
-            "that renders on this iPhone (Montage, or Talking to camera / Narrated "
-            "where available). No fallback edit was rendered.",
+            (
+                "Your iPhone can't make this kind of video right now. Choose a format it can "
+                "make (Montage, or Talking to camera / Narrated where available). No other "
+                "video was made instead."
+            ),
         ),
         (
             {"edit_format": "montage", "audio_strategy": "voiceover"},
             "phone_voiceover_unavailable",
-            "A voiceover can't render on your iPhone yet, and this project's videos "
-            "render on this iPhone. Ask for this edit without a voiceover. "
-            "No fallback edit was rendered.",
+            (
+                "Videos in this project are made on this iPhone, and it can't make a video with "
+                "a voiceover yet. Ask for this edit without a voiceover. No other video was "
+                "made instead."
+            ),
         ),
     ],
 )

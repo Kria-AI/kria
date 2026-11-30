@@ -39,9 +39,33 @@ class SplitLayout(BaseModel):
         return self
 
 
+class PanelOffset(BaseModel):
+    """A postcard panel's fractional displacement from its standard split cell."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    x: float = Field(ge=-0.25, le=0.25)
+    y: float = Field(ge=-0.25, le=0.25)
+
+
 class SplitScreenSection(SplitLayout):
     duration_s: float = Field(ge=EDITOR_MIN_CLIP_S, le=1800)
     panel_count: Literal[2, 3]
+    # Omitted sections retain the standard stacked-band presentation exactly.
+    presentation: Literal["postcards", "contact_sheet_reveal"] | None = None
+    reveal_panel: int | None = Field(default=None, ge=0, le=2, strict=True)
+    panel_offsets: list[PanelOffset] | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_legacy_creative_fields(self, handler):
+        payload = handler(self)
+        if not self.collapse_empty_panels:
+            payload.pop("collapse_empty_panels", None)
+        if self.presentation is None:
+            payload.pop("presentation", None)
+            payload.pop("reveal_panel", None)
+            payload.pop("panel_offsets", None)
+        return payload
 
     @model_validator(mode="before")
     @classmethod
@@ -54,6 +78,23 @@ class SplitScreenSection(SplitLayout):
     def matching_panels(self):
         if len(self.panel_weights) != self.panel_count:
             raise ValueError("panel weights must match panel count")
+        if self.presentation is None:
+            if self.reveal_panel is not None or self.panel_offsets is not None:
+                raise ValueError("creative fields require a presentation")
+            return self
+        if self.panel_count != 3:
+            raise ValueError("creative presentations require exactly three panels")
+        if self.collapse_empty_panels:
+            raise ValueError("creative presentations cannot collapse panels")
+        if self.presentation == "contact_sheet_reveal":
+            if self.reveal_panel is None:
+                raise ValueError("contact sheet reveal requires a reveal panel")
+            if self.panel_offsets is not None:
+                raise ValueError("contact sheet reveal cannot offset panels")
+        elif self.reveal_panel is not None:
+            raise ValueError("only contact sheet reveal has a reveal panel")
+        elif self.panel_offsets is None or len(self.panel_offsets) != 3:
+            raise ValueError("postcards requires three panel offsets")
         return self
 
 
@@ -89,6 +130,9 @@ class RecipeSplitScreenSection(SplitLayout):
     end: float = Field(gt=0, le=1800)
     # Omitted from the wire when empty so every section without a blank keeps its exact bytes.
     blanks: list[RecipeSplitBlank] = Field(default_factory=list, max_length=300)
+    presentation: Literal["postcards", "contact_sheet_reveal"] | None = None
+    reveal_panel: int | None = Field(default=None, ge=0, le=2, strict=True)
+    panel_offsets: list[PanelOffset] | None = None
 
     @model_serializer(mode="wrap")
     def omit_default_collapse(self, handler):
@@ -97,6 +141,10 @@ class RecipeSplitScreenSection(SplitLayout):
             payload.pop("collapse_empty_panels", None)
         if not self.blanks:
             payload.pop("blanks", None)
+        if self.presentation is None:
+            payload.pop("presentation", None)
+            payload.pop("reveal_panel", None)
+            payload.pop("panel_offsets", None)
         return payload
 
     @model_validator(mode="after")
@@ -110,6 +158,23 @@ class RecipeSplitScreenSection(SplitLayout):
                 or blank.end > self.end + 1e-6
             ):
                 raise ValueError("blank block must sit inside its section and panel")
+        if self.presentation is None:
+            if self.reveal_panel is not None or self.panel_offsets is not None:
+                raise ValueError("creative fields require a presentation")
+            return self
+        if len(self.panel_weights) != 3:
+            raise ValueError("creative presentations require exactly three panels")
+        if self.collapse_empty_panels or self.blanks:
+            raise ValueError("creative presentations cannot collapse or contain blanks")
+        if self.presentation == "contact_sheet_reveal":
+            if self.reveal_panel is None or self.panel_offsets is not None:
+                raise ValueError("contact sheet reveal requires only a reveal panel")
+        elif (
+            self.reveal_panel is not None
+            or self.panel_offsets is None
+            or len(self.panel_offsets) != 3
+        ):
+            raise ValueError("postcards requires exactly three panel offsets")
         return self
 
 
@@ -208,6 +273,8 @@ def layout_split_timeline(
             section = by_id.get(section_id)
             if section is None:
                 raise ValueError("clip references an unknown split section")
+            if blank and section.presentation is not None:
+                raise ValueError("creative presentations cannot contain blanks")
             if (
                 isinstance(panel, bool)
                 or not isinstance(panel, int)
@@ -273,6 +340,23 @@ def layout_split_timeline(
         raise ValueError("every split section needs a timeline member")
     if set(placed) != with_media:
         raise ValueError("every split section needs a clip, not only blank blocks")
+    for section_id, section in by_id.items():
+        if section.presentation is not None and {
+            panel for candidate_id, panel in coverage if candidate_id == section_id
+        } != {0, 1, 2}:
+            raise ValueError("creative presentations require media in all three panels")
+        if section.presentation == "contact_sheet_reveal":
+            reveal_start = section.duration_s * (2 / 3)
+            windows = coverage.get((section_id, section.reveal_panel), [])
+            continuous = [
+                row
+                for start, end, row in windows
+                if start <= reveal_start + 1e-6 and end >= section.duration_s - 1e-6
+            ]
+            if len(continuous) != 1:
+                raise ValueError(
+                    "contact sheet reveal panel needs one member through the final third"
+                )
     return starts, list(placed.values()), cursor
 
 

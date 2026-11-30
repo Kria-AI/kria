@@ -7,10 +7,10 @@ import XCTest
 final class BackgroundBarsUITests: XCTestCase {
     private let windowKind = "speaker_background_window"
 
-    private func launch(reset: Bool) -> XCUIApplication {
+    private func launch(reset: Bool, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-speaker-background", "-ui-testing-editor-speaker-background-bars"]
-            + (reset ? ["-ui-testing-editor-speaker-background-reset"] : [])
+            + (reset ? ["-ui-testing-editor-speaker-background-reset"] : []) + extra
         app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-preview"].firstMatch.waitForExistence(timeout: 20))
@@ -25,10 +25,19 @@ final class BackgroundBarsUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "native-editor-timeline-\(windowKind)-")).firstMatch
     }
 
-    private func times(_ app: XCUIApplication) -> (start: Double, end: Double) {
-        let start = app.staticTexts["native-editor-selected-\(windowKind)-start"], end = app.staticTexts["native-editor-selected-\(windowKind)-end"]
-        XCTAssertTrue(start.waitForExistence(timeout: 5), "the inspector shows the bar's times")
-        return (Double(start.value as? String ?? "") ?? -1, Double(end.value as? String ?? "") ?? -1)
+    /// The bar's span at full precision: the value the timeline bar carries under `-ui-testing-editor`
+    /// ("0:02.5 to 0:05.0, selected;start=2.500;end=5.000"), since the spoken timing rounds to a tenth of a second.
+    private func times(of bar: XCUIElement) -> (start: Double, end: Double) {
+        let value = bar.value as? String ?? ""
+        func number(_ key: String) -> Double {
+            value.components(separatedBy: "\(key)=").dropFirst().first
+                .flatMap { Double($0.prefix { "0123456789.-".contains($0) }) } ?? -1
+        }
+        return (number("start"), number("end"))
+    }
+
+    private func panel(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["native-editor-bar-panel"].firstMatch
     }
 
     private func saveAndWait(_ app: XCUIApplication) {
@@ -55,12 +64,20 @@ final class BackgroundBarsUITests: XCTestCase {
         XCTAssertTrue(bar.waitForExistence(timeout: 5), "the fill is one bar")
         attach(app, "A whole-video background is one bar")
         bar.tap()
-        let span = times(app)
-        XCTAssertEqual(span.start, 0, accuracy: 0.001)
-        XCTAssertEqual(span.end, 6, accuracy: 0.01, "over the whole 6 s video")
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5), "a bar opens its own bottom panel")
+        XCTAssertFalse(app.buttons["native-editor-inspector-done"].exists, "not the stock sheet")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-selected-background-crop"].exists, "Crop replaces Aim")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-selected-background-replace"].exists)
         XCTAssertTrue(app.buttons["native-editor-selected-background-remove"].exists)
+        for gone in ["native-editor-selected-speaker_background_window-start", "native-editor-selected-speaker_background_window-end"] {
+            XCTAssertFalse(app.descendants(matching: .any)[gone].exists, "\(gone): the span is the bar's to show, not a row")
+        }
+        attach(app, "A photo bar's panel")
+        // The panel covers the timeline; the bar is readable again once it is closed.
+        app.buttons["native-editor-bar-done"].tap()
+        let span = times(of: bar)
+        XCTAssertEqual(span.start, 0, accuracy: 0.001)
+        XCTAssertEqual(span.end, 6, accuracy: 0.01, "over the whole 6 s video")
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-background-aim-fill-left"].exists, "no Aim control remains")
     }
 
@@ -84,14 +101,34 @@ final class BackgroundBarsUITests: XCTestCase {
         attach(app, "The Background tool, scrolled")
     }
 
+    /// Controls-only Background panel (KRI-1665). Ways this breaks: the chip is missing while the edit has a full-screen opening;
+    /// the cross does nothing (or leaves the chip); the explanatory lines under the speaker presets come back.
+    func testTheFullScreenOpeningIsAChipAndItsCrossTakesItAway() {
+        let app = launch(reset: true, extra: ["-ui-testing-editor-speaker-background-opening"])
+        app.buttons["native-editor-tool-background"].tap()
+        let chip = app.descendants(matching: .any)["background.fullScreenOpening"].firstMatch
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "an edit that opens full screen shows the chip")
+        XCTAssertTrue(app.staticTexts["Full screen"].exists, "the chip reads Full screen")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-background-speaker-custom"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-background-speaker-hint"].exists)
+        attach(app, "The Background tool with a Full screen chip")
+        let remove = app.buttons["background.fullScreenOpening.remove"]
+        XCTAssertTrue(remove.isHittable)
+        remove.tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: chip)
+        waitForExpectations(timeout: 5)
+    }
+
     func testTrimmingTheBarShortensItAndTheFreedSpanSavesAsHerOwnTake() {
         let app = launch(reset: true)
         let bar = block(app, "fill-0")
         XCTAssertTrue(bar.waitForExistence(timeout: 10))
         bar.tap()
-        app.buttons["native-editor-inspector-done"].tap()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5))
+        app.buttons["native-editor-bar-done"].tap()
+        XCTAssertFalse(panel(app).exists, "Done closes the panel")
 
-        // The bar is selected: its leading handle is on screen (the timeline starts at 0 s). Drag it right.
+        // The bar stays selected: its leading handle is on screen (the timeline starts at 0 s). Drag it right.
         let handle = app.descendants(matching: .any)["native-editor-trim-leading"].firstMatch
         XCTAssertTrue(handle.waitForExistence(timeout: 5), "a selected bar shows its trim handles")
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -99,11 +136,9 @@ final class BackgroundBarsUITests: XCTestCase {
 
         let shortened = anyBar(app)
         XCTAssertTrue(shortened.waitForExistence(timeout: 5))
-        shortened.tap()
-        let span = times(app)
+        let span = times(of: shortened)
         XCTAssertGreaterThan(span.start, 0.3, "the bar's start moved later")
         XCTAssertEqual(span.end, 6, accuracy: 0.01, "and its end stayed")
-        app.buttons["native-editor-inspector-done"].tap()
         attach(app, "The bar trimmed shorter")
 
         saveAndWait(app)
@@ -113,14 +148,41 @@ final class BackgroundBarsUITests: XCTestCase {
         let reopened = launch(reset: false)
         let saved = anyBar(reopened)
         XCTAssertTrue(saved.waitForExistence(timeout: 10))
-        saved.tap()
-        let after = times(reopened)
+        let after = times(of: saved)
         XCTAssertEqual(after.start, span.start, accuracy: 0.0015)
         XCTAssertEqual(after.end, span.end, accuracy: 0.0015)
-        reopened.buttons["native-editor-inspector-done"].tap()
         XCTAssertEqual(reopened.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "native-editor-timeline-\(windowKind)-fill-")).count, 0,
                        "the freed span is her own take, not a second bar")
         XCTAssertFalse(reopened.buttons["native-editor-save"].isEnabled, "nothing unsaved after reopening")
+    }
+
+    /// Controls-only bar panel (KRI-1665). Ways this breaks: a colour bar shows Crop and Replace (it has no picture); the
+    /// swatches write nothing, or light the wrong one; the file name and Starts/Ends rows come back.
+    func testAColourBarsPanelIsTheSwatchesAndNothingElse() {
+        let app = launch(reset: true)
+        app.buttons["native-editor-tool-background"].tap()
+        let green = app.buttons["native-editor-background-color-green"]
+        XCTAssertTrue(green.waitForExistence(timeout: 5))
+        green.tap()
+        app.buttons["native-editor-background-done"].tap()
+        let bar = anyBar(app)
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), "the colour is a bar on the lane")
+        bar.tap()
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-green"].isSelected, "the bar's colour is lit")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-selected-background-crop"].exists, "a colour has no picture to crop")
+        XCTAssertFalse(app.descendants(matching: .any)["native-editor-selected-background-replace"].exists)
+        attach(app, "A colour bar's panel")
+        app.buttons["native-editor-selected-background-color-black"].tap()
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-black"].isSelected)
+        XCTAssertFalse(app.buttons["native-editor-selected-background-color-green"].isSelected)
+        app.buttons["native-editor-bar-done"].tap()
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled, "the colour change is an unsaved edit")
+        // One undo step takes the colour back to green.
+        app.buttons["native-editor-undo"].tap()
+        anyBar(app).tap()
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-green"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native-editor-selected-background-color-green"].isSelected, "Undo restores the colour in one step")
     }
 
     func testRemovingTheOnlyBarClearsTheBackground() {
@@ -131,6 +193,7 @@ final class BackgroundBarsUITests: XCTestCase {
         app.buttons["native-editor-selected-background-remove"].tap()
         XCTAssertFalse(app.descendants(matching: .any)["native-editor-lane-background"].firstMatch.waitForExistence(timeout: 2),
                        "no bar left: the lane goes")
+        XCTAssertFalse(panel(app).exists, "and the panel closes with it")
         saveAndWait(app)
         app.terminate()
 
@@ -139,7 +202,7 @@ final class BackgroundBarsUITests: XCTestCase {
         XCTAssertFalse(reopened.descendants(matching: .any)["native-editor-lane-background"].firstMatch.exists, "the cleared background stays cleared")
     }
 
-    func testCropOpensFromTheBarsInspector() {
+    func testCropOpensFromTheBarsPanel() {
         let app = launch(reset: true)
         let bar = block(app, "fill-0")
         XCTAssertTrue(bar.waitForExistence(timeout: 10))
@@ -153,8 +216,9 @@ final class BackgroundBarsUITests: XCTestCase {
         let unavailable = app.descendants(matching: .any)["native-editor-background-crop-unavailable"].firstMatch
         XCTAssertTrue(opened.waitForExistence(timeout: 5) || unavailable.waitForExistence(timeout: 5), "the Crop screen is up")
         attach(app, "The Crop screen")
-        app.navigationBars.buttons.firstMatch.tap()   // back to the bar's inspector
-        app.buttons["native-editor-inspector-done"].tap()
+        app.buttons["native-editor-background-screen-done"].tap()   // back to the bar's panel
+        XCTAssertTrue(panel(app).waitForExistence(timeout: 5))
+        app.buttons["native-editor-bar-done"].tap()
         let save = app.buttons["native-editor-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         XCTAssertFalse(save.isEnabled, "opening Crop writes nothing")

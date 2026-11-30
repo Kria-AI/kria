@@ -769,6 +769,57 @@ final class NativeSplitGapTests: XCTestCase {
     }
 
     @MainActor
+    func testStandalonePhotoHoldExtendsFromEitherEdgeWithoutChangingItsSource() throws {
+        // Rehydrated authored slots carry source_kind; freshly admitted images carry media_kind.
+        for key in ["source_kind", "media_kind"] {
+            let photo = EditorTimelineSlot(id: UUID().uuidString, clipIndex: 0, inS: 0, durationS: 0.3,
+                raw: [key: .string("image"), "media_id": .string("canonical-photo")])
+            let video = EditorTimelineSlot(id: UUID().uuidString, clipIndex: 1, inS: 1, durationS: 3,
+                raw: ["source_duration_s": .number(5)])
+            let original = EditorDocument(clips: [photo, video], capabilities: Self.editable)
+            let session = makeSession(original)
+            let id = try clipID(session, photo)
+            try select(session, photo)
+            XCTAssertNotNil(session.sourceWindowBlockedReason(for: session.selection))
+            XCTAssertNotNil(session.speedBlockedReason(for: session.selection))
+            XCTAssertTrue(session.beginTrim(clipID: id, edge: .trailing))
+            session.updateTrim(by: 0.4)
+            session.updateTrim(by: 1.7)
+            session.endTrim()
+            let extended = try XCTUnwrap(slot(session, photo.id))
+            XCTAssertEqual(extended.durationS ?? 0, 2, accuracy: 1e-9)
+            assertNoSourceClock(extended, "right edge extension")
+            XCTAssertEqual(extended.raw["media_id"], .string("canonical-photo"))
+            XCTAssertNil(extended.raw["playback_rate"])
+            XCTAssertEqual(session.timelineClips[1].start, 2, accuracy: 1e-9)
+            XCTAssertEqual(session.document.clips[1], video)
+            session.undo()
+            XCTAssertEqual(session.document, original)
+            XCTAssertFalse(session.canUndo)
+            session.redo()
+            XCTAssertEqual(slot(session, photo.id)?.durationS ?? 0, 2, accuracy: 1e-9)
+
+            XCTAssertTrue(session.beginTrim(clipID: id, edge: .leading))
+            session.updateTrim(by: -0.5)
+            session.endTrim()
+            XCTAssertEqual(slot(session, photo.id)?.durationS ?? 0, 2.5, accuracy: 1e-9)
+            assertNoSourceClock(slot(session, photo.id), "left edge extension")
+            XCTAssertEqual(session.timelineClips[1].start, 2.5, accuracy: 1e-9)
+
+            XCTAssertTrue(session.beginTrim(clipID: id, edge: .trailing))
+            session.updateTrim(by: -999)
+            session.endTrim()
+            XCTAssertEqual(slot(session, photo.id)?.durationS ?? 0, 0.1, accuracy: 1e-9)
+            XCTAssertTrue(session.beginTrim(clipID: id, edge: .trailing))
+            session.updateTrim(by: 9999)
+            session.endTrim()
+            XCTAssertEqual(session.duration, EditorLimits.maxTimelineSeconds, accuracy: 0.001)
+            assertNoSourceClock(slot(session, photo.id), "duration cap")
+            XCTAssertEqual(session.document.clips[1], video)
+        }
+    }
+
+    @MainActor
     func testRightTrimOfAPhotoIsUnchanged() throws {
         let photo = EditorTimelineSlot(id: UUID().uuidString, clipIndex: 0, inS: 0, durationS: 4, raw: Self.photoRaw)
         let session = makeSession(EditorDocument(clips: [photo], capabilities: Self.editable))
@@ -828,12 +879,15 @@ final class NativeSplitGapTests: XCTestCase {
         XCTAssertTrue(session.beginTrim(clipID: try clipID(session, right), edge: .leading))
         session.updateTrim(by: 1)
         session.endTrim()
+        XCTAssertTrue(session.beginTrim(clipID: try clipID(session, right), edge: .trailing))
+        session.updateTrim(by: 2)
+        session.endTrim()
 
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
         let recipe = try compiler.compile(document: session.document, clips: session.timelineClips, items: [], sources: [0: source]).recipe
         XCTAssertNoThrow(try recipe.validate())
         XCTAssertEqual(recipe.tracks.flatMap(\.clips).map(\.sourceStart), [0, 0], "A photo clip never starts partway into a source")
-        XCTAssertEqual(TimelineMath.totalDuration(of: recipe), 5, accuracy: 0.001)
+        XCTAssertEqual(TimelineMath.totalDuration(of: recipe), 7, accuracy: 0.001)
     }
 
     // MARK: Full screen and the real end of the footage

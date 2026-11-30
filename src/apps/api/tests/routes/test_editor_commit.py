@@ -2674,6 +2674,7 @@ def test_happy_path_persists_all_sections_and_kicks_once(monkeypatch):
         "landscape_fit": False,
         "sound_effects": False,
         "media_overlays": False,
+        "phone_timed_cards": False,
         "visual_blocks": False,
         "motion_scenes": False,
         "camera_effects": False,
@@ -2701,6 +2702,173 @@ def test_happy_path_persists_all_sections_and_kicks_once(monkeypatch):
     assert kwargs["mix_override"] == 0.2
     # Timeline present → full re-assembly → default queue (no overlay-jobs pin).
     assert "queue" not in calls[0]
+
+
+def test_phone_timed_cards_save_reopen_update_and_clear_native_recipe(monkeypatch):
+    """The native card lane has distinct omitted and explicit-clear Save semantics."""
+    from app.config import settings
+    from app.services.device_render import device_status
+    from tests.routes.test_phone_editor_media import admit_photo, media_job
+    from tests.services import test_phone_visuals as photos
+
+    job, variant = media_job(monkeypatch)
+    admitted = admit_photo(variant)
+    monkeypatch.setattr(settings, "phone_timed_cards_enabled", True, raising=False)
+    monkeypatch.setattr(settings, "media_overlays_enabled", True, raising=False)
+    assert gj._editor_capabilities(job, variant)["timed_overlay"] is True
+
+    revision = gj._guided_v2_revision(job, variant)
+    assert revision is not None
+    card = {
+        "id": "creator-photo-card",
+        "media_id": admitted["media_id"],
+        "gcs_path": admitted["gcs_path"],
+        "generation": admitted["generation"],
+        "kind": "image",
+        "start_s": 0.5,
+        "end_s": 2.0,
+        "x_frac": 0.74,
+        "y_frac": 0.2,
+        "scale": 0.38,
+        "fade": True,
+    }
+
+    first = gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest(
+            base_generation="first",
+            guided_revision_number=revision["revision_number"],
+            phone_timed_cards=[card],
+        ),
+    )
+
+    persisted = job.assembly_plan["variants"][0]
+    assert first["sections"]["phone_timed_cards"] is True
+    assert {
+        key: persisted["phone_timed_cards"][0][key]
+        for key in (
+            "id",
+            "media_id",
+            "gcs_path",
+            "generation",
+            "start_s",
+            "end_s",
+            "x_frac",
+            "y_frac",
+            "scale",
+            "fade",
+        )
+    } == {
+        key: card[key]
+        for key in (
+            "id",
+            "media_id",
+            "gcs_path",
+            "generation",
+            "start_s",
+            "end_s",
+            "x_frac",
+            "y_frac",
+            "scale",
+            "fade",
+        )
+    }
+    reopened = device_status(job, "guided_story").request.recipe
+    primary_reopened = next(track for track in reopened.tracks if track.kind == "video")
+    primary_signature = [
+        (
+            clip.source_asset_id,
+            clip.source_start,
+            clip.source_duration,
+            clip.timeline_start,
+            clip.rate,
+        )
+        for clip in primary_reopened.clips
+    ]
+    audio = reopened.audio
+    text_layers = reopened.text_layers
+    timed_track = next(track for track in reopened.tracks if track.id == "subtitled-overlays")
+    (saved_card,) = timed_track.clips
+    assert saved_card.source_asset_id == f"visual-{photos.PHOTO_ID}"
+    assert (saved_card.visual_placement.window_start, saved_card.visual_placement.window_end) == (
+        0.5,
+        2.0,
+    )
+    assert saved_card.visual_placement.width_fraction == pytest.approx(0.38)
+
+    omitted = gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest(
+            base_generation=first["generation"],
+            guided_revision_number=first["revision_number"],
+            text_elements=persisted["text_elements"],
+        ),
+    )
+    assert omitted["sections"]["phone_timed_cards"] is False
+    assert job.assembly_plan["variants"][0]["phone_timed_cards"][0]["id"] == card["id"]
+
+    changed = {**card, "x_frac": 0.3, "scale": 0.5}
+    second = gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest(
+            base_generation=omitted["generation"],
+            guided_revision_number=omitted["revision_number"],
+            phone_timed_cards=[changed],
+        ),
+    )
+    assert job.assembly_plan["variants"][0]["phone_timed_cards"][0]["scale"] == 0.5
+    updated = next(
+        track
+        for track in device_status(job, "guided_story").request.recipe.tracks
+        if track.id == "subtitled-overlays"
+    ).clips[0]
+    assert updated.visual_placement.width_fraction == pytest.approx(0.5)
+    after_update = device_status(job, "guided_story").request.recipe
+    assert [
+        (
+            clip.source_asset_id,
+            clip.source_start,
+            clip.source_duration,
+            clip.timeline_start,
+            clip.rate,
+        )
+        for track in after_update.tracks
+        if track.kind == "video"
+        for clip in track.clips
+    ] == primary_signature
+    assert after_update.audio == audio
+    assert after_update.text_layers == text_layers
+
+    cleared = gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest(
+            base_generation=second["generation"],
+            guided_revision_number=second["revision_number"],
+            phone_timed_cards=[],
+        ),
+    )
+    assert cleared["sections"]["phone_timed_cards"] is True
+    assert job.assembly_plan["variants"][0]["phone_timed_cards"] == []
+    cleared_recipe = device_status(job, "guided_story").request.recipe
+    assert not [track for track in cleared_recipe.tracks if track.id == "subtitled-overlays"]
+    assert [
+        (
+            clip.source_asset_id,
+            clip.source_start,
+            clip.source_duration,
+            clip.timeline_start,
+            clip.rate,
+        )
+        for track in cleared_recipe.tracks
+        if track.kind == "video"
+        for clip in track.clips
+    ] == primary_signature
+    assert cleared_recipe.audio == audio
+    assert cleared_recipe.text_layers == text_layers
 
 
 def test_sequence_text_commit_serializes_saved_elements_not_projection(monkeypatch):
@@ -2849,6 +3017,7 @@ def test_narrated_caption_commit_persists_cues_and_reburns_caption_task(monkeypa
         "landscape_fit": False,
         "sound_effects": False,
         "media_overlays": False,
+        "phone_timed_cards": False,
         "visual_blocks": False,
         "motion_scenes": False,
         "camera_effects": False,

@@ -6,6 +6,7 @@ struct ChatConversationScroll<Content: View>: View {
     let isLoaded: Bool
     let updateToken: String
     let scrollRequest: Int
+    var questionJump: ChatQuestionJump? = nil
     var dismissKeyboard: () -> Void = {}
     @ViewBuilder let content: () -> Content
 
@@ -26,6 +27,7 @@ struct ChatConversationScroll<Content: View>: View {
             LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
                 content()
             }
+            .scrollTargetLayout()
             .frame(maxWidth: 620, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.top, 20)
@@ -86,6 +88,13 @@ struct ChatConversationScroll<Content: View>: View {
             followsLatest = true
             scrollToEnd()
         }
+        .onChange(of: questionJump) { _, jump in
+            guard let jump else { return }
+            followsLatest = false
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.35)) {
+                scrollPosition.scrollTo(id: jump.messageID, anchor: .top)
+            }
+        }
         .kriaScrollEdgeFade()
         .overlay(alignment: .bottomTrailing) {
             ZStack {
@@ -127,6 +136,11 @@ struct ChatConversationScroll<Content: View>: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) { scrollPosition.scrollTo(edge: .bottom) }
     }
+}
+
+struct ChatQuestionJump: Equatable {
+    let messageID: String
+    let token = UUID()
 }
 
 enum ChatConversationSpacing {

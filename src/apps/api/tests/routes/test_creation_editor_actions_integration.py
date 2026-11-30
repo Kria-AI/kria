@@ -210,7 +210,7 @@ async def test_chat_edit_removes_non_title_text_and_keeps_title(monkeypatch):
     response = SimpleNamespace(
         ops=ops,
         outcome="proposed",
-        reply="I prepared this edit for the editor to validate and stage.",
+        reply="I prepared this edit. The editor will check it and apply it.",
     )
 
     async def copilot(body_arg, **kwargs):

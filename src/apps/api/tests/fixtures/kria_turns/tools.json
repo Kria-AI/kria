@@ -2839,6 +2839,23 @@
               "default": null,
               "title": "Orientation"
             },
+            "phone_timed_cards": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Phone Timed Cards"
+            },
             "remove_music": {
               "default": false,
               "title": "Remove Music",
@@ -4098,6 +4115,30 @@
           "title": "MontageBlock",
           "type": "object"
         },
+        "PanelOffset": {
+          "additionalProperties": false,
+          "description": "A postcard panel's fractional displacement from its standard split cell.",
+          "properties": {
+            "x": {
+              "maximum": 0.25,
+              "minimum": -0.25,
+              "title": "X",
+              "type": "number"
+            },
+            "y": {
+              "maximum": 0.25,
+              "minimum": -0.25,
+              "title": "Y",
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "title": "PanelOffset",
+          "type": "object"
+        },
         "ProtectedRegionIn": {
           "additionalProperties": false,
           "description": "KRI-827: the creator marks what to keep text off (\"the plate\"): a box on one frame of\none of their clips, normalized to the upright source frame. The server checks the clip\nis this thread's and stamps its generation; old clients omit it.",
@@ -4495,6 +4536,21 @@
               "title": "Panel Count",
               "type": "integer"
             },
+            "panel_offsets": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/$defs/PanelOffset"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Panel Offsets"
+            },
             "panel_weights": {
               "items": {
                 "type": "number"
@@ -4503,6 +4559,36 @@
               "minItems": 2,
               "title": "Panel Weights",
               "type": "array"
+            },
+            "presentation": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "postcards",
+                    "contact_sheet_reveal"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Presentation"
+            },
+            "reveal_panel": {
+              "anyOf": [
+                {
+                  "maximum": 2,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Reveal Panel"
             }
           },
           "required": [

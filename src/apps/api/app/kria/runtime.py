@@ -1418,16 +1418,15 @@ async def submit_turn(
                 )
             elif status == "awaiting_approval":
                 message = say(
-                    en="Your draft is ready. Review the pinned approval before I start the render.",
-                    tr=(
-                        "Taslağın hazır. Videoyu oluşturmaya başlamadan önce sabitlenen "
-                        "onayı incele."
+                    en=(
+                        "Your draft is ready. Have a look and approve it, and I'll make the video."
                     ),
+                    tr="Taslağın hazır. Bir göz at ve onayla, videoyu hazırlayayım.",
                 )
             elif status in {"executing", "observing"}:
                 message = say(
-                    en="Your approved render is in progress. Your draft is saved.",
-                    tr="Onayladığın video hazırlanıyor. Taslağın kaydedildi.",
+                    en="I'm making the video you approved. Your draft is saved.",
+                    tr="Onayladığın videoyu hazırlıyorum. Taslağın kaydedildi.",
                 )
             else:
                 message = say(
@@ -1441,13 +1440,13 @@ async def submit_turn(
                 "question",
                 say(
                     en=(
-                        "I can inspect your footage, prepare reversible draft edits, explain "
-                        "what changed, and render only after you approve the exact draft."
+                        "I can look through your clips, prepare edits you can undo and tell you "
+                        "what changed. I only make the video after you approve the draft."
                     ),
                     tr=(
-                        "Çekimlerini inceleyebilir, geri alınabilir taslak düzenlemeler "
-                        "hazırlayabilir, neyin değiştiğini açıklayabilirim. Videoyu yalnızca "
-                        "taslağı onayladıktan sonra oluştururum."
+                        "Kliplerine bakabilir, geri alabileceğin düzenlemeler hazırlayabilir ve "
+                        "neyin değiştiğini söyleyebilirim. Videoyu yalnızca sen taslağı "
+                        "onayladıktan sonra yaparım."
                     ),
                 ),
             )
@@ -2812,8 +2811,8 @@ async def _close_approval_over_dragged_order(
         event_message=_thread_say(
             thread,
             en=(
-                "You changed the clip order after I prepared this plan, so I cancelled it. "
-                "Nothing was rendered. Tell me to go ahead and I'll prepare it again in your order."
+                "You changed the clip order after I prepared this plan, so I cancelled it. No "
+                "video was made. Tell me to go ahead and I'll prepare it again in your order."
             ),
             tr=(
                 "Bu planı hazırladıktan sonra klip sırasını değiştirdin, o yüzden planı iptal "
@@ -3024,11 +3023,10 @@ async def _cancel_pending_approval(
     )
 
 
-_APPROVAL_EXPIRED_COPY = "This approval expired. Ask Kria to prepare it again."
+_APPROVAL_EXPIRED_COPY = "This plan timed out. Ask Kria to prepare it again."
 _APPROVAL_STALE_COPY = (
-    "That approval was prepared for an earlier version of the video, so I "
-    "cancelled it. Nothing was rendered; tell me what you want and I'll "
-    "prepare it again."
+    "That plan was for an earlier version of the video, so I cancelled it. I didn't make a "
+    "video. Tell me what you want and I'll prepare it again."
 )
 
 
@@ -3195,12 +3193,12 @@ async def _expire_blocking_approval(
         message=_thread_say(
             thread,
             en=(
-                "That approval expired before it was decided, so nothing was rendered. "
-                "Tell me what you want and I'll prepare it again."
+                "That plan timed out before you approved it, so I didn't make a video. Tell me "
+                "what you want and I'll prepare it again."
             ),
             tr=(
-                "Bu onay karara bağlanmadan süresi doldu, o yüzden hiçbir video "
-                "oluşturulmadı. Ne istediğini söyle, yeniden hazırlayayım."
+                "Bu planın süresi sen onaylamadan doldu, o yüzden video yapmadım. Ne istediğini "
+                "söyle, yeniden hazırlayayım."
             ),
         ),
         approval_status="expired",
@@ -3309,8 +3307,8 @@ async def retire_pending_approvals_for_source_change(
                 locked.thread,
                 en=(
                     "You swapped in a new take, so I cancelled the plan I had prepared for the "
-                    "old one. Nothing was rendered. Tell me what you want and I'll plan it "
-                    "again with your new take."
+                    "old one. No video was made. Tell me what you want and I'll plan it again "
+                    "with your new take."
                 ),
                 tr=(
                     "Yeni çekimini ekledin, o yüzden eski çekim için hazırladığım planı iptal "
@@ -3708,9 +3706,8 @@ async def decide_approval(
                 thread,
                 en=_APPROVAL_STALE_COPY,
                 tr=(
-                    "Bu onay videonun eski bir sürümü için hazırlanmıştı, o yüzden iptal "
-                    "ettim. Hiçbir video oluşturulmadı; ne istediğini söyle, yeniden "
-                    "hazırlayayım."
+                    "Bu plan videonun eski bir sürümü içindi, o yüzden iptal ettim. Video "
+                    "yapmadım. Ne istediğini söyle, yeniden hazırlayayım."
                 ),
             ),
         )
@@ -3762,7 +3759,7 @@ async def decide_approval(
             event_message=_thread_say(
                 thread,
                 en=_APPROVAL_EXPIRED_COPY,
-                tr="Bu onayın süresi doldu. Kria'dan yeniden hazırlamasını iste.",
+                tr="Bu planın süresi doldu. Kria'dan yeniden hazırlamasını iste.",
             ),
         )
     if decision == "approve" and approval.draft_revision != body.expected_draft_revision:
@@ -3953,14 +3950,14 @@ async def decide_approval(
                     event_message=_thread_say(
                         thread,
                         en=(
-                            "I cancelled this approval because the draft, footage or available "
-                            "rendering features changed. Your saved edit is unchanged. "
-                            "Ask me to prepare it again from your saved request."
+                            "I cancelled this plan because your draft, your clips or what I can "
+                            "make changed. Your saved edit hasn't changed. Ask me to prepare it "
+                            "again from your saved request."
                         ),
                         tr=(
-                            "Taslak, çekimler veya kullanılabilir oluşturma özellikleri değiştiği "
-                            "için bu onayı iptal ettim. Kayıtlı düzenlemen değişmedi. "
-                            "Kayıtlı isteğinden yeniden hazırlamamı iste."
+                            "Taslağın, kliplerin ya da yapabildiklerim değiştiği için bu planı "
+                            "iptal ettim. Kayıtlı düzenlemen değişmedi. Kayıtlı isteğinden "
+                            "yeniden hazırlamamı iste."
                         ),
                     ),
                 )

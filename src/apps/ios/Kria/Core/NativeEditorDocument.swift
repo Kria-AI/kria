@@ -41,6 +41,9 @@ enum EditorSection: String, Codable, CaseIterable, Hashable, Sendable {
     case timeline, text, captions, captionMeta = "caption_meta", mix, music, backgroundMusic = "background_music"
     case lyrics, orientation, landscapeFit = "landscape_fit", soundEffects = "sound_effects"
     case mediaOverlays = "media_overlays", visualBlocks = "visual_blocks"
+    /// Device-guided photo cards. This is a separate full-replacement lane, not
+    /// the legacy generic media overlay lane.
+    case phoneTimedCards = "phone_timed_cards"
     case motionScenes = "motion_scenes", cameraEffects = "camera_effects"
     case carouselMoment = "carousel_moment", title
     /// KRI-589 freehand drawings: finger strokes shown over the picture for a window.
@@ -931,6 +934,9 @@ struct EditorDocument: Equatable, Sendable {
     var mix: [String: JSONValue]
     var soundEffects: [EditorTimedEffect]
     var mediaOverlays: [EditorTimedEffect]
+    var phoneTimedCards: [EditorTimedEffect]
+    /// Preview-only projection. Persistence and commits retain the two lanes separately.
+    var previewMediaOverlays: [EditorTimedEffect] { mediaOverlays + phoneTimedCards }
     var visualBlocks: [EditorVisualBlock]
     var motionScenes: [EditorMotionScene]
     /// Runtime compatibility token required alongside the full motion lane
@@ -1026,14 +1032,14 @@ struct EditorDocument: Equatable, Sendable {
         let hasSplitScreenSections: Bool
         let clips: [EditorTimelineSlot]; let splitScreenSections: [EditorSplitScreenSection]; let tombstones: [EditorTimelineSlot]; let textElements: [EditorTextElement]
         let captionMeta: [String: JSONValue]; let captionCues: [EditorCaptionCue]; let music: EditorMusic?; let backgroundMusic: EditorBackgroundMusic?
-        let mix: [String: JSONValue]; let soundEffects: [EditorTimedEffect]; let mediaOverlays: [EditorTimedEffect]; let visualBlocks: [EditorVisualBlock]
+        let mix: [String: JSONValue]; let soundEffects: [EditorTimedEffect]; let mediaOverlays: [EditorTimedEffect]; let phoneTimedCards: [EditorTimedEffect]; let visualBlocks: [EditorVisualBlock]
         let motionScenes: [EditorMotionScene]; let motionRuntimeHash: String?; let cameraEffects: [EditorCameraEffect]; let drawings: [EditorDrawing]; let speakerBackground: EditorSpeakerBackground?; let carouselMoment: [String: JSONValue]?; let lyrics: [String: JSONValue]?
         let title: String?; let orientation: String?; let landscapeFit: String?; let capabilities: [String: EditorCapability]; let revision: EditorRevision
         let editorState: String; let deletions: [EditorDeletion]
     }
 
-    init(schemaVersion: Int = 2, kind: String = "editor", editFormat: String = "montage", clips: [EditorTimelineSlot] = [], tombstones: [EditorTimelineSlot] = [], textElements: [EditorTextElement] = [], captionMeta: [String: JSONValue] = [:], captionCues: [EditorCaptionCue] = [], music: EditorMusic? = nil, backgroundMusic: EditorBackgroundMusic? = nil, mix: [String: JSONValue] = [:], soundEffects: [EditorTimedEffect] = [], mediaOverlays: [EditorTimedEffect] = [], visualBlocks: [EditorVisualBlock] = [], motionScenes: [EditorMotionScene] = [], motionRuntimeHash: String? = nil, cameraEffects: [EditorCameraEffect] = [], drawings: [EditorDrawing] = [], speakerBackground: EditorSpeakerBackground? = nil, carouselMoment: [String: JSONValue]? = nil, lyrics: [String: JSONValue]? = nil, title: String? = nil, orientation: String? = nil, landscapeFit: String? = nil, capabilities: [String: EditorCapability] = [:], revision: EditorRevision = EditorRevision(), editorState: String = "renderable", deletions: [EditorDeletion] = [], opaqueRecords: [EditorSection: [EditorOpaqueRecord]] = [:]) {
-        self.schemaVersion = schemaVersion; self.kind = kind; self.editFormat = editFormat; self.clips = clips; self.tombstones = tombstones; self.textElements = textElements; self.captionMeta = captionMeta; self.captionCues = captionCues; self.music = music; self.backgroundMusic = backgroundMusic; self.mix = mix; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.motionRuntimeHash = motionRuntimeHash; self.cameraEffects = cameraEffects; self.drawings = drawings; self.speakerBackground = speakerBackground; self.carouselMoment = carouselMoment; self.lyrics = lyrics; self.title = title; self.orientation = orientation; self.landscapeFit = landscapeFit; self.capabilities = capabilities; self.revision = revision; self.editorState = editorState; self.deletions = deletions; self.opaqueRecords = opaqueRecords; self.rawRoot = [:]; self.rawSections = [:]; self.sectionPresence = [:]; self.loadedState = nil
+    init(schemaVersion: Int = 2, kind: String = "editor", editFormat: String = "montage", clips: [EditorTimelineSlot] = [], tombstones: [EditorTimelineSlot] = [], textElements: [EditorTextElement] = [], captionMeta: [String: JSONValue] = [:], captionCues: [EditorCaptionCue] = [], music: EditorMusic? = nil, backgroundMusic: EditorBackgroundMusic? = nil, mix: [String: JSONValue] = [:], soundEffects: [EditorTimedEffect] = [], mediaOverlays: [EditorTimedEffect] = [], phoneTimedCards: [EditorTimedEffect] = [], visualBlocks: [EditorVisualBlock] = [], motionScenes: [EditorMotionScene] = [], motionRuntimeHash: String? = nil, cameraEffects: [EditorCameraEffect] = [], drawings: [EditorDrawing] = [], speakerBackground: EditorSpeakerBackground? = nil, carouselMoment: [String: JSONValue]? = nil, lyrics: [String: JSONValue]? = nil, title: String? = nil, orientation: String? = nil, landscapeFit: String? = nil, capabilities: [String: EditorCapability] = [:], revision: EditorRevision = EditorRevision(), editorState: String = "renderable", deletions: [EditorDeletion] = [], opaqueRecords: [EditorSection: [EditorOpaqueRecord]] = [:]) {
+        self.schemaVersion = schemaVersion; self.kind = kind; self.editFormat = editFormat; self.clips = clips; self.tombstones = tombstones; self.textElements = textElements; self.captionMeta = captionMeta; self.captionCues = captionCues; self.music = music; self.backgroundMusic = backgroundMusic; self.mix = mix; self.soundEffects = soundEffects; self.mediaOverlays = mediaOverlays; self.phoneTimedCards = phoneTimedCards; self.visualBlocks = visualBlocks; self.motionScenes = motionScenes; self.motionRuntimeHash = motionRuntimeHash; self.cameraEffects = cameraEffects; self.drawings = drawings; self.speakerBackground = speakerBackground; self.carouselMoment = carouselMoment; self.lyrics = lyrics; self.title = title; self.orientation = orientation; self.landscapeFit = landscapeFit; self.capabilities = capabilities; self.revision = revision; self.editorState = editorState; self.deletions = deletions; self.opaqueRecords = opaqueRecords; self.rawRoot = [:]; self.rawSections = [:]; self.sectionPresence = [:]; self.loadedState = nil
     }
 
     init(snapshot: [String: JSONValue]) { self = Self.decode(snapshot: snapshot) }
@@ -1093,6 +1099,7 @@ struct EditorDocument: Equatable, Sendable {
             document.colorMomentSoundsBase = document.soundEffects.filter { $0.id.hasPrefix(NativeSpeechTimelineProjection.colorMomentSoundPrefix) }
         }
         document.mediaOverlays = decodeEffects(array(sections["media_overlays"] ?? snapshot["media_overlays"]) ?? [])
+        document.phoneTimedCards = decodeEffects(array(sections["phone_timed_cards"] ?? snapshot["phone_timed_cards"]) ?? [])
         document.visualBlocks = decodeVisual(array(sections["visual_blocks"] ?? snapshot["visual_blocks"]) ?? [])
         document.motionScenes = decodeMotion(array(sections["motion_scenes"] ?? snapshot["motion_scenes"]) ?? [])
         document.motionRuntimeHash = string(sections["motion_runtime_hash"] ?? snapshot["motion_runtime_hash"])
@@ -1140,6 +1147,7 @@ struct EditorDocument: Equatable, Sendable {
         }
         writeSection(&sections, .soundEffects, values: soundEffects, original: Self.array(rawSections[EditorSection.soundEffects.wireKey]), encode: encodeEffect, id: { Self.string($0["id"]) }, nonEmpty: !soundEffects.isEmpty)
         writeSection(&sections, .mediaOverlays, values: mediaOverlays, original: Self.array(rawSections[EditorSection.mediaOverlays.wireKey]), encode: encodeEffect, id: { Self.string($0["id"]) }, nonEmpty: !mediaOverlays.isEmpty)
+        writeSection(&sections, .phoneTimedCards, values: phoneTimedCards, original: Self.array(rawSections[EditorSection.phoneTimedCards.wireKey]), encode: encodeEffect, id: { Self.string($0["id"]) }, nonEmpty: !phoneTimedCards.isEmpty)
         writeSection(&sections, .visualBlocks, values: visualBlocks, original: Self.array(rawSections[EditorSection.visualBlocks.wireKey]), encode: encodeVisual, id: { Self.string($0["id"]) }, nonEmpty: !visualBlocks.isEmpty)
         writeSection(&sections, .motionScenes, values: motionScenes, original: Self.array(rawSections[EditorSection.motionScenes.wireKey]), encode: encodeMotion, id: { Self.string($0["id"]) }, nonEmpty: !motionScenes.isEmpty)
         if sectionChanged(.motionScenes) {
@@ -1236,7 +1244,7 @@ struct EditorDocument: Equatable, Sendable {
     }
 
     private func currentState() -> LoadedState {
-        LoadedState(schemaVersion: schemaVersion, kind: kind, editFormat: editFormat, hasSplitScreenSections: rawSections["split_screen_sections"] != nil, clips: clips, splitScreenSections: splitScreenSections, tombstones: tombstones, textElements: textElements, captionMeta: captionMeta, captionCues: captionCues, music: music, backgroundMusic: backgroundMusic, mix: mix, soundEffects: soundEffects, mediaOverlays: mediaOverlays, visualBlocks: visualBlocks, motionScenes: motionScenes, motionRuntimeHash: motionRuntimeHash, cameraEffects: cameraEffects, drawings: drawings, speakerBackground: speakerBackground, carouselMoment: carouselMoment, lyrics: lyrics, title: title, orientation: orientation, landscapeFit: landscapeFit, capabilities: capabilities, revision: revision, editorState: editorState, deletions: deletions)
+        LoadedState(schemaVersion: schemaVersion, kind: kind, editFormat: editFormat, hasSplitScreenSections: rawSections["split_screen_sections"] != nil, clips: clips, splitScreenSections: splitScreenSections, tombstones: tombstones, textElements: textElements, captionMeta: captionMeta, captionCues: captionCues, music: music, backgroundMusic: backgroundMusic, mix: mix, soundEffects: soundEffects, mediaOverlays: mediaOverlays, phoneTimedCards: phoneTimedCards, visualBlocks: visualBlocks, motionScenes: motionScenes, motionRuntimeHash: motionRuntimeHash, cameraEffects: cameraEffects, drawings: drawings, speakerBackground: speakerBackground, carouselMoment: carouselMoment, lyrics: lyrics, title: title, orientation: orientation, landscapeFit: landscapeFit, capabilities: capabilities, revision: revision, editorState: editorState, deletions: deletions)
     }
 
     private mutating func makeOpaqueRecords(_ sections: [String: JSONValue]) -> [EditorSection: [EditorOpaqueRecord]] {
@@ -1259,7 +1267,7 @@ private enum NativeEditorMotionCodec {
 
 private extension EditorSection {
     var wireKey: String {
-        switch self { case .timeline: "timeline_slots"; case .text: "text_elements"; case .captions: "caption_cues"; case .captionMeta: "caption_meta"; case .mix: "mix"; case .music: "music"; case .backgroundMusic: "background_music"; case .lyrics: "lyrics"; case .orientation: "orientation"; case .landscapeFit: "landscape_fit"; case .soundEffects: "sound_effects"; case .mediaOverlays: "media_overlays"; case .visualBlocks: "visual_blocks"; case .motionScenes: "motion_scenes"; case .cameraEffects: "camera_effects"; case .carouselMoment: "carousel_moment"; case .title: "title"; case .userSong: "user_song"; case .drawings: "drawings"; case .speakerBackground: "speaker_background" }
+        switch self { case .timeline: "timeline_slots"; case .text: "text_elements"; case .captions: "caption_cues"; case .captionMeta: "caption_meta"; case .mix: "mix"; case .music: "music"; case .backgroundMusic: "background_music"; case .lyrics: "lyrics"; case .orientation: "orientation"; case .landscapeFit: "landscape_fit"; case .soundEffects: "sound_effects"; case .mediaOverlays: "media_overlays"; case .phoneTimedCards: "phone_timed_cards"; case .visualBlocks: "visual_blocks"; case .motionScenes: "motion_scenes"; case .cameraEffects: "camera_effects"; case .carouselMoment: "carousel_moment"; case .title: "title"; case .userSong: "user_song"; case .drawings: "drawings"; case .speakerBackground: "speaker_background" }
     }
 }
 
@@ -1286,6 +1294,7 @@ private extension EditorDocument {
         case .backgroundMusic: return loadedState.backgroundMusic != backgroundMusic
         case .soundEffects: return loadedState.soundEffects != soundEffects
         case .mediaOverlays: return loadedState.mediaOverlays != mediaOverlays
+        case .phoneTimedCards: return loadedState.phoneTimedCards != phoneTimedCards
         case .visualBlocks: return loadedState.visualBlocks != visualBlocks
         case .motionScenes: return loadedState.motionScenes != motionScenes || loadedState.motionRuntimeHash != motionRuntimeHash
         case .cameraEffects: return loadedState.cameraEffects != cameraEffects
@@ -1350,7 +1359,7 @@ private extension EditorDocument {
         case .timeline: return Self.integer(value["clip_index"]) != nil && Self.number(value["in_s"]) != nil
         case .text: return Self.string(value["id"]) != nil && Self.string(value["text"]) != nil && Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil
         case .captions: return Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil
-        case .soundEffects, .mediaOverlays: return Self.string(value["id"]) != nil && (Self.number(value["start_s"] ?? value["start"] ?? value["at_s"]) != nil) && (Self.number(value["end_s"] ?? value["end"] ?? value["at_s"]) != nil)
+        case .soundEffects, .mediaOverlays, .phoneTimedCards: return Self.string(value["id"]) != nil && (Self.number(value["start_s"] ?? value["start"] ?? value["at_s"]) != nil) && (Self.number(value["end_s"] ?? value["end"] ?? value["at_s"]) != nil)
         case .visualBlocks: return Self.string(value["id"]) != nil && Self.string(value["kind"]) != nil && Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil
         case .motionScenes:
             let hasSeconds = Self.number(value["start_s"]) != nil && Self.number(value["end_s"]) != nil

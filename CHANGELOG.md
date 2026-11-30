@@ -2,6 +2,121 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.56.0] - 2026-11-30
+
+### Changed
+- fix: support landscape first-generation intro looks (KRI-1660) (#2593) <!-- release-pr: 2593 -->
+
+## [0.91.55.0] - 2026-11-30
+
+### Changed
+- fix: honor montage photo overlay placement (KRI-1651) (#2587) <!-- release-pr: 2587 -->
+
+## [0.91.54.0] - 2026-11-30
+
+### Changed
+- fix(talking): accept 10-minute sources and reconcile native speech cuts (#2584) <!-- release-pr: 2584 -->
+
+## [0.91.53.0] - 2026-11-30
+
+### Changed
+- fix(ios): recover interrupted footage uploads (KRI-1672) (#2585) <!-- release-pr: 2585 -->
+
+## [0.91.52.0] - 2026-11-30
+
+### Changed
+- feat(kria): plain words in chat replies and plan cards (KRI-1601) (#2562) <!-- release-pr: 2562 -->
+
+## [0.91.51.0] - 2026-11-30
+
+### Changed
+- ci(api): split the seven-minute test file, weigh shards in the new layout, hand tests out by file (KRI-1668, KRI-1670) (#2592) <!-- release-pr: 2592 -->
+
+## [0.91.50.0] - 2026-11-30
+
+### Changed
+- docs(ci): failure log rows for the caption timeout and the design strip, four notes from 2026-11-29 (#2591) <!-- release-pr: 2591 -->
+
+## [0.91.49.0] - 2026-11-30
+
+### Changed
+- fix(ios): only the design strip carries its accessibility identifier (KRI-1671) (#2590) <!-- release-pr: 2590 -->
+
+## [0.91.48.0] - 2026-11-29
+
+### Changed
+- feat(ios): one Clip panel replaces the Adjust and Transition sheets (KRI-1665) (#2583) <!-- release-pr: 2583 -->
+
+## [0.91.47.0] - 2026-11-29
+
+### Changed
+- fix(ios): restore NativeSfxFormat.clock, main stopped compiling after #2581 and #2576 (KRI-1665) (#2589) <!-- release-pr: 2589 -->
+
+## [0.91.46.0] - 2026-11-29
+
+### Changed
+- Allow montage photo duration extension in iPhone editor (KRI-1662) (#2564) <!-- release-pr: 2564 -->
+
+## [0.91.45.0] - 2026-11-29
+
+### Changed
+- feat(ios): unify montage footage intake and tidy media sheets (#2571) <!-- release-pr: 2571 -->
+
+## [0.91.44.0] - 2026-11-29
+
+### Changed
+- feat(kria): voice rules for the planner's creator-facing text (KRI-1601) (#2566) <!-- release-pr: 2566 -->
+
+## [0.91.43.0] - 2026-11-29
+
+### Changed
+- Fix duplicate title questions and first-cut reviews on iPhone (KRI-1560) (#2575) <!-- release-pr: 2575 -->
+
+## [0.91.42.0] - 2026-11-29
+
+### Changed
+- Fix Gemini 3.5 Flash-Lite pricing and metering provenance (KRI-1661) (#2561) <!-- release-pr: 2561 -->
+
+## [0.91.41.0] - 2026-11-29
+
+### Changed
+- Add three editable creative montage layouts on iPhone (#2576) <!-- release-pr: 2576 -->
+
+## [0.91.40.0] - 2026-11-29
+
+### Changed
+- test(api): two tests #2574 made fast leave the slow list (KRI-1669) (#2582) <!-- release-pr: 2582 -->
+
+## [0.91.39.0] - 2026-11-29
+
+### Changed
+- feat(ios): Sounds, Visuals and Reorder show only controls (KRI-1665) (#2581) <!-- release-pr: 2581 -->
+
+## [0.91.38.0] - 2026-11-29
+
+### Changed
+- feat(ios): Music, Carousel and Background bar open Kria panels (KRI-1665) (#2579) <!-- release-pr: 2579 -->
+
+## [0.91.37.0] - 2026-11-29
+
+### Added
+- feat(kria): ask for the intro look on every route with an opening title (KRI-1660) (#2577) <!-- release-pr: 2577 -->
+
+## [0.91.36.0] - 2026-11-29
+
+### Changed
+- feat(ios): editor panels show only controls — shared controls and copy removals (KRI-1665) (#2578) <!-- release-pr: 2578 -->
+
+## [0.91.35.0] - 2026-11-29
+
+### Changed
+- perf(text): a shaped line's width is measured once and kept (KRI-1669) (#2574) <!-- release-pr: 2574 -->
+
+## [0.91.34.0] - 2026-11-29
+
+### Changed
+- docs(ci): failure-log row for #2567 and three notes (#2573) <!-- release-pr: 2573 -->
+
 ## [0.91.33.0] - 2026-11-29
 
 ### Added

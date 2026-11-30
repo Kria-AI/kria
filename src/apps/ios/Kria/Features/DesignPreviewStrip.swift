@@ -44,8 +44,9 @@ enum DesignPreviewRenderer {
         }
         if !cards.isEmpty { picture = await withCards(cards, over: picture, projectID: projectID) }
         let layers = preview.layers, time = preview.timeSeconds, drawnOver = picture
+        let canvas = preview.isLandscape ? Canvas(width: 1920, height: 1080) : .vertical1080
         let image = await Task.detached(priority: .userInitiated) {
-            try? TextLayerStill.render(layers: layers, fontURLs: fontURLs, over: drawnOver, canvas: .vertical1080,
+            try? TextLayerStill.render(layers: layers, fontURLs: fontURLs, over: drawnOver, canvas: canvas,
                                        time: time, width: pixelWidth)
         }.value
         return image.map { Rendered(image: $0, backdrop: backdrop) }
@@ -122,8 +123,15 @@ enum DesignStripLayout {
     static let stillWidth: CGFloat = 96
     static let tileOuterWidth = stillWidth + 2 * wrap
 
-    /// A still is the whole 9:16 frame `DesignPreviewRenderer` draws, so no title near its edge is cut off.
-    static func stillHeight(width: CGFloat) -> CGFloat { width * 16 / 9 }
+    /// A still shows the whole output canvas so no title near its edge is cut off.
+    static func stillHeight(width: CGFloat, landscape: Bool = false) -> CGFloat {
+        landscape ? width * 9 / 16 : width * 16 / 9
+    }
+
+    static func landscapeTileWidth(stripWidth: CGFloat) -> CGFloat {
+        guard stripWidth > 0 else { return 168 }
+        return min(168, floor((stripWidth - gap) / 2))
+    }
 
     /// `stripWidth` is the card's inner width plus the wrap it bleeds into the card padding (0 until measured).
     /// `allInView` narrows every tile into the card instead of scrolling a fourth in.
@@ -267,25 +275,40 @@ struct DesignPreviewStrip: View {
     private var failureText: String { String(localized: "Couldn’t apply that style.") }
 
     private var strip: some View {
-        let width = DesignStripLayout.tileWidth(stripWidth: stripWidth, count: question.options.count,
-                                                allInView: question.tileAnswers)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: DesignStripLayout.gap) {
-                ForEach(question.options) { option in
-                    DesignPreviewTile(option: option, projectID: projectID, width: width,
-                                      labelScale: DesignStripLayout.labelScale(widestWord: widestWord, tileWidth: width),
-                                      isSelected: pick.selected == option.key, opacity: isLocked ? 0.4 : pick.opacity(of: option.key)) {
-                        pick.select(option.key)
-                        if question.tileAnswers, let key = pick.send() { send(key) }
+        let landscape = question.options.first?.preview?.isLandscape == true
+        let width = landscape
+            ? DesignStripLayout.landscapeTileWidth(stripWidth: stripWidth)
+            : DesignStripLayout.tileWidth(stripWidth: stripWidth, count: question.options.count, allInView: question.tileAnswers)
+        return Group {
+            if landscape {
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(width), spacing: DesignStripLayout.gap, alignment: .top), count: 2),
+                          alignment: .leading, spacing: DesignStripLayout.gap) {
+                    ForEach(question.options) { tile($0, width: width) }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(alignment: .top, spacing: DesignStripLayout.gap) {
+                        ForEach(question.options) { tile($0, width: width) }
                     }
-                    .disabled(isSending || isLocked || pick.isSubmitting)
                 }
             }
         }
         .padding(.horizontal, -DesignStripLayout.wrap)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
-        .background(alignment: .topLeading) { words }
+        // Before the background: an identifier set after it lands on the unseen `words` too, as a second,
+        // empty "design-preview-strip" that a test (or anything else looking the strip up) finds first.
         .accessibilityIdentifier("design-preview-strip")
+        .background(alignment: .topLeading) { words }
+    }
+
+    private func tile(_ option: ChoiceQuestion.Option, width: CGFloat) -> some View {
+        DesignPreviewTile(option: option, projectID: projectID, width: width,
+                          labelScale: DesignStripLayout.labelScale(widestWord: widestWord, tileWidth: width),
+                          isSelected: pick.selected == option.key, opacity: isLocked ? 0.4 : pick.opacity(of: option.key)) {
+            pick.select(option.key)
+            if question.tileAnswers, let key = pick.send() { send(key) }
+        }
+        .disabled(isSending || isLocked || pick.isSubmitting)
     }
 
     /// Every word of every name on its own line at the selected weight, unseen: its width is the widest word.
@@ -315,6 +338,8 @@ struct DesignYouChose: View {
     @State private var rendered: DesignPreviewRenderer.Rendered?
     @State private var finished = false
 
+    private var stillWidth: CGFloat { option.preview?.isLandscape == true ? 144 : 84 }
+
     var body: some View {
         if finished, rendered == nil {
             KriaYouChose(text: option.label)
@@ -329,12 +354,12 @@ struct DesignYouChose: View {
                             KriaColor.mutedInk
                         }
                     }
-                    .frame(width: 84, height: DesignStripLayout.stillHeight(width: 84))
+                    .frame(width: stillWidth, height: DesignStripLayout.stillHeight(width: stillWidth, landscape: option.preview?.isLandscape == true))
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     Text(option.label).kriaType(.label).foregroundStyle(KriaColor.paper)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: 84)
+                        .frame(maxWidth: stillWidth)
                         .padding(.bottom, 4)
                 }
                 .padding(8)
@@ -374,7 +399,7 @@ private struct DesignPreviewTile: View {
 
     private var stillSize: CGSize {
         let w = width - 2 * DesignStripLayout.wrap
-        return CGSize(width: w, height: DesignStripLayout.stillHeight(width: w))
+        return CGSize(width: w, height: DesignStripLayout.stillHeight(width: w, landscape: option.preview?.isLandscape == true))
     }
 
     var body: some View {

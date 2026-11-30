@@ -251,7 +251,7 @@ async def test_unsafe_failed_draft_has_an_honest_nonmutating_alternative(monkeyp
         )
     assert result.plan.mode == "respond" and not result.plan.intents
     assert (
-        "unknown" in result.plan.response
+        "don't know yet" in result.plan.response
         if problem == "unknown_outcome"
         else "saved request" in result.plan.response
     )

@@ -35,6 +35,7 @@ struct ChoiceQuestion: Equatable, Sendable {
         let layers: [PortableTextLayer]
         /// Font asset id → the bundled font file the layers draw with.
         let fonts: [String: String]
+        var isLandscape = false
     }
 
     let version: Int
@@ -109,7 +110,8 @@ extension ChoiceQuestion.Preview {
         }
         guard let time = seconds("time_s") else { return nil }
         return Self(mediaID: mediaID, isPhoto: fields["media_kind"]?.stringValue == "image",
-                    atSeconds: seconds("at_s") ?? 0, timeSeconds: time, layers: layers, fonts: fonts)
+                    atSeconds: seconds("at_s") ?? 0, timeSeconds: time, layers: layers, fonts: fonts,
+                    isLandscape: fields["output_orientation"]?.stringValue == "landscape")
     }
 }
 

@@ -319,6 +319,11 @@ class BriefView:
     # intents are re-derived from the whole thread every turn and never learn of the
     # withdrawal, so `_without_withdrawn_texts` leaves those words out of the plan.
     withdrawn_texts: frozenset[str] = frozenset()
+    # A creator's global placement rule for Visuals-pool photos. ``overlay`` keeps images
+    # off the primary montage timeline and hands their exact pins to the phone card lane.
+    # ``sequence`` preserves the established full-frame Visual behavior.
+    photo_placement: str | None = None
+    photo_overlay_hold_s: float | None = None
 
 
 def _closing_fact(value: object) -> bool:
@@ -330,6 +335,8 @@ def brief_view(brief: Any) -> BriefView:
     """Reduce a ``CreativeBrief`` (duck-typed, see ``app.kria.brief``) to a view."""
     if brief is None:
         return BriefView()
+    from app.kria.photo_placement import photo_overlay_hold_of, photo_placement_of  # noqa: PLC0415
+
     wants_text = False
     wants_order = False
     order_capture = False
@@ -487,6 +494,8 @@ def brief_view(brief: Any) -> BriefView:
         curved_labels=curved_labels,
         curved_texts=frozenset(curved_texts),
         withdrawn_texts=frozenset(withdrawn_texts),
+        photo_placement=photo_placement_of(brief),
+        photo_overlay_hold_s=photo_overlay_hold_of(brief),
     )
 
 
@@ -646,6 +655,13 @@ class UnifiedMontagePlan:
     endpoint_places: dict[str, Any] = field(default_factory=dict)
     # The Visuals-pool ids among ``clip_ids`` (KRI-217), in plan order.
     visual_ids: list[str] = field(default_factory=list)
+    # Explicit photo placement is recorded separately from ``visual_ids`` because overlay
+    # images never become primary-track cuts. Pins are private worker inputs that bind the
+    # exact bytes after the real recipe clock exists.
+    photo_placement: str | None = None
+    photo_placement_photo_ids: list[str] = field(default_factory=list)
+    photo_overlay_ids: list[str] = field(default_factory=list)
+    photo_overlay_pins: list[dict[str, str]] = field(default_factory=list)
     # KRI-296: the clips the creator described and gave exact text for, in plan
     # order. Empty when the text was not matched to described shots.
     label_scope_clip_ids: list[str] = field(default_factory=list)
@@ -755,6 +771,16 @@ class UnifiedMontagePlan:
         """The small, JSON-safe receipt persisted beside the guided snapshot."""
         # Only a montage with Visuals names them: every earlier record stays as is.
         visuals = {"visual_ids": list(self.visual_ids)} if self.visual_ids else {}
+        photo_placement = (
+            {
+                "photo_placement": self.photo_placement,
+                "photo_placement_photo_ids": list(self.photo_placement_photo_ids),
+                "photo_overlay_ids": list(self.photo_overlay_ids),
+                "photo_overlay_pins": [dict(pin) for pin in self.photo_overlay_pins],
+            }
+            if self.photo_placement is not None
+            else {}
+        )
         # Likewise the closing title and the described-shot scope (KRI-296).
         closing = self.snapshot.closing_title
         closing_title = {"closing_title": closing} if closing else {}
@@ -873,6 +899,7 @@ class UnifiedMontagePlan:
             "route": dict(self.route),
             "endpoint_places": dict(self.endpoint_places),
             **visuals,
+            **photo_placement,
             **closing_title,
             **pins,
             **scope,
@@ -2157,6 +2184,19 @@ def plan_unified_montage(
         raise ValueError("montage visuals must come from the Visuals pool")
     if len({clip.media_id for clip in (*clips, *visuals)}) != len(clips) + len(visuals):
         raise ValueError("montage clips must have unique media identities")
+    # An explicit global overlay ask binds every selected image as a card over the montage.
+    # They must never pass through `_scatter`, which would turn them into full-frame cuts.
+    photo_overlays = (
+        [visual for visual in visuals if visual.kind == "image"]
+        if view.photo_placement == "overlay"
+        else []
+    )
+    photo_placement_photo_ids = (
+        [visual.ref_id for visual in visuals if visual.kind == "image"]
+        if view.photo_placement is not None
+        else []
+    )
+    visuals = [visual for visual in visuals if visual not in photo_overlays]
     # KRI-1069: under a filming-order ask a dated Visual is footage like any clip: it joins
     # the chronology by its own capture time, before the creator's sequence ("open on the
     # lineup sheet") seats anything, exactly as the render contract pins it. Undated
@@ -3063,6 +3103,9 @@ def plan_unified_montage(
         # An unknown font or colour is a style preference, never a reason to
         # fail the render: fall back to the default typography.
         snapshot = build({})
+    overlay_holds = holds_from_requirements(
+        view.hold_requirements, [visual.ref_id for visual in photo_overlays]
+    )
     plan = UnifiedMontagePlan(
         snapshot=snapshot,
         clip_ids=[clip.media_id for clip in ordered],
@@ -3100,6 +3143,26 @@ def plan_unified_montage(
         # Where the first and last clips were filmed: a Visual carries no place.
         endpoint_places=_endpoint_places([clip for clip in ordered if clip.lane == "clip"]),
         visual_ids=[clip.media_id for clip in ordered if clip.lane == "asset"],
+        photo_placement=view.photo_placement,
+        photo_placement_photo_ids=photo_placement_photo_ids,
+        photo_overlay_ids=[visual.ref_id for visual in photo_overlays],
+        photo_overlay_pins=[
+            {
+                "media_id": visual.media_id,
+                "manifest_id": visual.ref_id,
+                "kind": visual.kind,
+                "gcs_path": visual.proxy_path,
+                "generation": str(visual.generation),
+                **(
+                    {"hold_s": str(overlay_holds[visual.ref_id].hold_s)}
+                    if visual.ref_id in overlay_holds
+                    else {"hold_s": str(view.photo_overlay_hold_s)}
+                    if view.photo_overlay_hold_s is not None
+                    else {}
+                ),
+            }
+            for visual in photo_overlays
+        ],
         label_timezone=hour_zone if view.per_clip_text_is_time and labels else "",
         label_timezone_basis=hour_basis if view.per_clip_text_is_time and labels else "",
         user_song=song_plan,
@@ -4682,10 +4745,16 @@ def title_source_exists(strategy: Mapping[str, Any], brief: Any) -> bool:
     """Would ``plan_unified_montage`` burn an opening title for this strategy + brief?
 
     The clarification gate asks "what are the title's words?" only when this is False, so
-    the question and the render read the same ``_title`` and cannot disagree. Before the
-    plan exists, the labels it will print are the creator's own per-clip words: the brief's
-    clip literals, confirmed shot labels and the resolved clip intents (read as enabled, the
-    phone path's production setting).
+    the question and the render read the same ``_title`` and cannot disagree.
+    """
+    return montage_title(strategy, brief) is not None
+
+
+def montage_title(strategy: Mapping[str, Any], brief: Any) -> str | None:
+    """The opening title ``plan_unified_montage`` would burn for this strategy + brief, else
+    None. Before the plan exists, the labels it will print are the creator's own per-clip
+    words: the brief's clip literals, confirmed shot labels and the resolved clip intents (read
+    as enabled, the phone path's production setting). KRI-1660 asks her intro look for it.
     """
     view = brief_view(brief)
     strategy = _without_withdrawn_texts(strategy, view.withdrawn_texts)
@@ -4697,7 +4766,7 @@ def title_source_exists(strategy: Mapping[str, Any], brief: Any) -> bool:
         *_described_shot_labels(strategy, True).values(),
     ]
     labels = [*creator_labels, *(text for text, creator in intents if not creator)]
-    return _title(strategy, view, labels, creator_labels)[0] is not None
+    return _title(strategy, view, labels, creator_labels)[0]
 
 
 __all__ = [
@@ -4708,6 +4777,7 @@ __all__ = [
     "min_display_s",
     "plan_unified_montage",
     "selected_visual_ids",
+    "montage_title",
     "skia_font_covers",
     "title_from_facts",
     "title_source_exists",

@@ -41,7 +41,7 @@ from app.services.choice_questions import (
     open_conflicts,
     tag_event,
 )
-from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+from app.services.client_protocol import INTRO_STYLES_PROTOCOL, LANDSCAPE_INTRO_PREVIEW_PROTOCOL
 
 CREATOR = uuid.uuid4()
 THREAD = uuid.uuid4()
@@ -277,7 +277,7 @@ async def test_a_tapped_look_records_what_the_stamp_needs(monkeypatch, looks_on)
     events = (_said(_REQUEST), _asked(question), _tapped(question, key))
     strategy = _strategy(await _gate(monkeypatch, events=events))
     seed = fit.look_seed(THREAD, CREATOR, EN)
-    option, detail = intro_look_answer(strategy, seed=seed)
+    option, detail = intro_look_answer(strategy, title=EN, seed=seed)
     assert option == key
     look = next(look for look in fit.fitted_intro_looks(EN, seed, None) if look.key == key)
     assert detail == look.detail()
@@ -289,7 +289,7 @@ async def test_just_the_title_records_plain(monkeypatch, looks_on):
     question = _question(await _gate(monkeypatch))
     events = (_said(_REQUEST), _asked(question), _tapped(question, fit.PLAIN))
     strategy = _strategy(await _gate(monkeypatch, events=events))
-    assert intro_look_answer(strategy, seed=fit.look_seed(THREAD, CREATOR, EN)) == (
+    assert intro_look_answer(strategy, title=EN, seed=fit.look_seed(THREAD, CREATOR, EN)) == (
         fit.PLAIN,
         {},
     )
@@ -306,7 +306,10 @@ async def test_a_new_title_after_the_tap_asks_again_and_the_old_answer_is_none(
     again = _question(await _gate(monkeypatch, events=events, opening_title=renamed))
     assert again["input_digest"] != question["input_digest"]
     moved = {**answered, "opening_title": renamed}
-    assert intro_look_answer(moved, seed=fit.look_seed(THREAD, CREATOR, renamed)) is None
+    assert (
+        intro_look_answer(moved, title=renamed, seed=fit.look_seed(THREAD, CREATOR, renamed))
+        is None
+    )
 
 
 @pytest.mark.asyncio
@@ -314,7 +317,7 @@ async def test_unanswered_it_is_asked_once_and_never_holds_approval(monkeypatch,
     question = _question(await _gate(monkeypatch))
     events = (_said(_REQUEST), _asked(question), _said("just make it"))
     strategy = _strategy(await _gate(monkeypatch, events=events))
-    assert intro_look_answer(strategy, seed=fit.look_seed(THREAD, CREATOR, EN)) is None
+    assert intro_look_answer(strategy, title=EN, seed=fit.look_seed(THREAD, CREATOR, EN)) is None
     capability = ChoiceCapability(
         creator_id=CREATOR, client_protocol=INTRO_STYLES_PROTOCOL, thread_id=THREAD
     )
@@ -355,15 +358,16 @@ async def test_not_asked_from_a_build_before_intro_looks(monkeypatch, looks_on):
 @pytest.mark.parametrize(
     "strategy",
     [
-        {"edit_format": "montage", "audio_strategy": "licensed_music"},
-        {"edit_format": "narrated", "audio_strategy": "voiceover"},
+        {"edit_format": "montage", "audio_strategy": "voiceover"},
         {"opening_title": None},
         {"opening_title": "best / coffee / in town"},
         {"opening_title": "routine"},
     ],
-    ids=["montage", "narrated", "no_title", "typed_stack", "one_word"],
+    ids=["voiceover_montage", "no_title", "typed_stack", "one_word"],
 )
-async def test_not_asked_off_a_plain_phone_talking_title(monkeypatch, looks_on, strategy):
+async def test_not_asked_without_a_plain_phone_opening_title(monkeypatch, looks_on, strategy):
+    """KRI-1660 all products: narrated and montage are asked too
+    (`test_kri1660_intro_look_routes_e2e_postgres`); a voiceover montage has no title look."""
     _no_look_question(await _gate(monkeypatch, **strategy))
 
 
@@ -411,14 +415,19 @@ async def test_a_fit_that_throws_asks_nothing_and_the_turn_goes_on(monkeypatch, 
 
 # -- the iOS UI fixture is what the server sends -----------------------------------------------
 
-_IOS_FIXTURE = Path(__file__).resolve().parents[3] / "ios/Tests/Fixtures/KRI1660IntroLook.json"
+_IOS_FIXTURES = Path(__file__).resolve().parents[3] / "ios/Tests/Fixtures"
+_IOS_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLook.json"
+# KRI-1660 all products: the same card for a montage, whose tiles sit over her first clip.
+_IOS_MONTAGE_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLookMontage.json"
+_IOS_LANDSCAPE_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLookLandscapeMontage.json"
+_MONTAGE = {"edit_format": "montage", "audio_strategy": "licensed_music"}
 
 
-def _ios_fixture(monkeypatch: pytest.MonkeyPatch) -> dict:
+def _ios_fixture(monkeypatch: pytest.MonkeyPatch, *, landscape=False, **draft: object) -> dict:
     """What `IntroLookAskUITests` serves through `DesignPickerUITestFixture`, all from the server's
     own code: the intro-look question as the collector and previews build it for the app's
-    fixture project (one fixture clip on the phone, an English chat), its plain text, and each
-    option's title rows."""
+    fixture project (one fixture clip on the phone, an English chat, ``draft`` over the Talking
+    draft), its plain text, and each option's title rows."""
     from app.kria.intro_look_ask import _plain_rows, with_intro_previews
     from app.services.choice_questions import (
         build_choice_question,
@@ -432,13 +441,17 @@ def _ios_fixture(monkeypatch: pytest.MonkeyPatch) -> dict:
         "clip_assignments": [{"media_id": "fixture-clip", "kind": "video", "duration_s": 8.0}],
         "clip_paths": ["users/u/analysis-proxy-fixture-clip.mp4"],
     }
+    if landscape:
+        snapshot["clip_assignments"][0]["upload_contract"] = {
+            "proxy": {"original": {"width": 1920, "height": 1080}}
+        }
     capability = ChoiceCapability(
         creator_id="fixture-creator",
-        client_protocol=INTRO_STYLES_PROTOCOL,
+        client_protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL if landscape else INTRO_STYLES_PROTOCOL,
         creator_request=_REQUEST,
         thread_id="fixture-thread",
     )
-    strategy = _planned(INTRO_STYLES_PROTOCOL).plan.intents[0].arguments["strategy"]
+    strategy = _planned(INTRO_STYLES_PROTOCOL, **draft).plan.intents[0].arguments["strategy"]
     monkeypatch.setattr(settings, "intro_scene_user_ids", ["fixture-creator"])
     with reply_language_for("en"):
         [choice] = [
@@ -456,7 +469,7 @@ def _ios_fixture(monkeypatch: pytest.MonkeyPatch) -> dict:
         text = choice_question_text(candidate)
         offer = intro_look_offer(strategy, snapshot, capability)
     rows = {look.key: list(look.rows) for look in offer.looks}
-    rows[fit.PLAIN] = _plain_rows(offer)
+    rows[fit.PLAIN] = _plain_rows(offer, strategy)
     return {"question": question, "text": text, "editor_rows": rows}
 
 
@@ -475,6 +488,7 @@ def _shape(fixture: dict) -> dict:
                 "label": option["label"],
                 "recommended": option["recommended"],
                 "media_id": option["preview"]["media_id"],
+                "orientation": option["preview"].get("output_orientation", "portrait"),
                 "fonts": sorted(option["preview"]["fonts"].values()),
                 "layers": [
                     " ".join(run["text"] for run in layer["runs"])
@@ -490,20 +504,65 @@ def _shape(fixture: dict) -> dict:
     }
 
 
-def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, looks_on):
-    fresh = _ios_fixture(monkeypatch)
+@pytest.mark.parametrize(
+    ("path", "draft"),
+    [
+        (_IOS_FIXTURE, {}),
+        (_IOS_MONTAGE_FIXTURE, _MONTAGE),
+        (_IOS_LANDSCAPE_FIXTURE, {**_MONTAGE, "landscape": True}),
+    ],
+    ids=["talking", "montage", "landscape-montage"],
+)
+def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, looks_on, path, draft):
+    fresh = _ios_fixture(monkeypatch, **draft)
     keys = [option["key"] for option in fresh["question"]["options"]]
     assert fresh["question"]["version"] == 2 and keys[-1] == fit.PLAIN
-    if _IOS_FIXTURE.exists() and not _regenerate():
-        stored = json.loads(_IOS_FIXTURE.read_text())
+    if path.exists() and not _regenerate():
+        stored = json.loads(path.read_text())
         assert _shape(stored) == _shape(fresh), (
             "regenerate: KRI1660_REGENERATE=1 pytest tests/kria/test_kri1660_intro_look_ask.py"
         )
         return
-    _IOS_FIXTURE.write_text(json.dumps(fresh, indent=1, ensure_ascii=False) + "\n")
+    path.write_text(json.dumps(fresh, indent=1, ensure_ascii=False) + "\n")
     if not _regenerate():
-        pytest.fail(f"wrote {_IOS_FIXTURE}; commit it")
+        pytest.fail(f"wrote {path}; commit it")
 
 
 def _regenerate() -> bool:
     return os.environ.get("KRI1660_REGENERATE") == "1"
+
+
+@pytest.mark.asyncio
+async def test_landscape_montage_old_build_gets_the_same_choices_without_wrong_shape_stills(
+    monkeypatch, looks_on
+):
+    snapshot = {
+        "clip_assignments": [
+            {
+                "media_id": "fixture-clip",
+                "kind": "video",
+                "duration_s": 8.0,
+                "upload_contract": {"proxy": {"original": {"width": 1920, "height": 1080}}},
+            }
+        ],
+        "clip_paths": ["users/u/analysis-proxy-fixture-clip.mp4"],
+    }
+    old = _question(await _gate(monkeypatch, protocol=64, snapshot=snapshot, **_MONTAGE))
+    new = _question(
+        await _gate(
+            monkeypatch, protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL, snapshot=snapshot, **_MONTAGE
+        )
+    )
+    assert old["version"] == 1 and new["version"] == 2
+    assert [option["key"] for option in old["options"]] == [
+        option["key"] for option in new["options"]
+    ]
+    assert all("preview" not in option for option in old["options"])
+    assert all(option["preview"]["output_orientation"] == "landscape" for option in new["options"])
+    assert new["options"][-1]["key"] == fit.PLAIN
+    assert all(
+        run["stroke_width"] > 0
+        for option in new["options"]
+        for layer in option["preview"]["text_layers"]
+        for run in layer["runs"]
+    )

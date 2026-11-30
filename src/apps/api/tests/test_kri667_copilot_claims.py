@@ -41,7 +41,7 @@ from tests.test_edit_copilot import _snapshot as _basic_snapshot
 
 pytestmark = pytest.mark.journey("kri-667-turkish-chat")
 
-CANNED_EN = "I prepared this edit for the editor to validate and stage."
+CANNED_EN = "I prepared this edit. The editor will check it and apply it."
 CANNED_TR = "Bu düzenlemeyi hazırladım, editör kontrol edip uygulayacak."
 _UNSET = object()
 
@@ -147,15 +147,17 @@ def test_claimed_op_dropped_while_a_sibling_survives_names_the_reason() -> None:
     ]
     named = "I couldn't change the music: I can't change that on this edit yet."
     with capture_logs() as logs:
-        assert _route(english) == ("proposed", f"I prepared the supported changes. {named}")
+        assert _route(english) == ("proposed", f"I prepared the changes I could make. {named}")
     check = next(e for e in logs if e["event"] == "edit_copilot.claim_check")
     assert check["unbacked"] == []
     with reply_language_for("tr"):
         turkish = _parse("Yeni kanca, yeni şarkı.", **raw)
         assert _route(turkish) == (
             "proposed",
-            "Desteklenen değişiklikleri hazırladım. Müzik için değişiklik yapmak mümkün olmadı: "
-            "Bunu bu düzenlemede henüz değiştiremiyorum.",
+            (
+                "Yapabildiğim değişiklikleri hazırladım. Müzik için değişiklik yapmak mümkün "
+                "olmadı: Bunu bu düzenlemede henüz değiştiremiyorum."
+            ),
         )
 
 
@@ -209,8 +211,8 @@ def _out(claimed: list[str], reply: str, **kwargs) -> EditCopilotOutput:
         # no op survived: a claim is replaced, exactly as the wording check did
         (
             _out(["patch_text_style"], "Yeni görünüm hazır."),
-            "That change is already reflected in the draft.",
-            "Bu değişiklik taslakta zaten var.",
+            "That's already in your draft.",
+            "Bu zaten taslağında var.",
         ),
         (
             _out(
@@ -283,13 +285,13 @@ def test_turkish_partial_bundle_limitation_survives_the_proposed_path(claimed) -
         outcome, reply = _route(output)
         assert (outcome, reply) == (
             "proposed",
-            "Desteklenen değişiklikleri hazırladım. Ses değiştirme desteklenmiyor.",
+            "Yapabildiğim değişiklikleri hazırladım. Ses değiştirme desteklenmiyor.",
         )
         assert _phone_editor_reply(reply) == reply
     english = _parse("All done.", [style], claimed=claimed, snapshot=snapshot, unmet_requests=unmet)
     assert _route(english) == (
         "proposed",
-        "I prepared the supported changes. Ses değiştirme desteklenmiyor.",
+        "I prepared the changes I could make. Ses değiştirme desteklenmiyor.",
     )
 
 

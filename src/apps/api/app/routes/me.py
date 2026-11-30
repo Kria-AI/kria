@@ -2377,8 +2377,10 @@ async def retry_failed_job(
             detail={
                 "code": block_reason,
                 "message": (
-                    "This project cannot render entirely on this iPhone. "
-                    "Its existing video is unchanged."
+                    (
+                        "This iPhone can't make every part of this project. Your existing video "
+                        "hasn't changed."
+                    )
                     if block_reason == "device_render_unsupported"
                     else "Server video rendering is disabled. The existing video is unchanged."
                 ),

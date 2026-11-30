@@ -612,6 +612,7 @@ private struct CreationWorkspaceView: View {
     /// The question the creator chose to answer in their own words ("Type my own"): shown above the composer
     /// while they type, and the answer blocks are disabled meanwhile.
     @State private var answeringQuestion: String?
+    @State private var questionJump: ChatQuestionJump?
     /// The open ask whose "Type your answer" lock the creator closed. A new ask locks the composer again.
     @State private var dismissedAskMessageID: String?
     /// The suggestion chip whose message is on its way (it shows a spinner while the others dim).
@@ -718,6 +719,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private var canAttachMedia: Bool { attachBlockedReason == nil }
+    private var canRecordFootage: Bool { canAttachMedia && selectedFormat == .talkingToCamera }
 
     private var rerecordFacts: RerecordPhase.Facts {
         let swapping = uploadRecords.contains { $0.projectID == project.id && $0.replacesMediaID != nil && $0.uploadFailed != true }
@@ -999,8 +1001,8 @@ private struct CreationWorkspaceView: View {
     private var composerAnswering: String? {
         if let answeringQuestion { return answeringQuestion }
         guard pendingMessages.isEmpty, let openID = askFold.openMessageID, openID != dismissedAskMessageID else { return nil }
-        if let text = timelineMessages.first(where: { $0.id == openID })?.displayedContent { return text }
-        return overlaySetEntries.contains { $0.id == openID } ? String(localized: "Overlay images") : nil
+        if timelineMessages.contains(where: { $0.id == openID }) || overlaySetEntries.contains(where: { $0.id == openID }) { return openID }
+        return nil
     }
 
     /// The strip sits under the newest message that carries a card and shows the newest card; older carriers draw
@@ -1338,7 +1340,7 @@ private struct CreationWorkspaceView: View {
             defer { isStoppingRender = false }
             func hideStop() {
                 stopUnavailableJobID = feed.jobID
-                stopMessage = String(localized: "This render can’t be stopped any more.")
+                stopMessage = String(localized: "This video can’t be stopped any more.")
             }
             do {
                 _ = try await stopRenderRequest(turnID: turnID)
@@ -1357,11 +1359,11 @@ private struct CreationWorkspaceView: View {
                     } catch let retry as APIError where retry.isConflict {
                         hideStop()
                     } catch {
-                        failure = ChatFailure(String(localized: "Kria couldn’t stop the render."), error: error)
+                        failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
                     }
                 }
             } catch {
-                failure = ChatFailure(String(localized: "Kria couldn’t stop the render."), error: error)
+                failure = ChatFailure(String(localized: "Kria couldn’t stop the video."), error: error)
             }
         }
     }
@@ -1928,10 +1930,16 @@ private struct CreationWorkspaceView: View {
         )
     }
 
-    /// "Type my own": the composer takes focus, names the question above it, and nothing is sent.
+    /// "Type my own": the composer takes focus, keeps a link to the question, and nothing is sent.
     private func startAnsweringOwn(_ message: ChatTranscriptMessage) {
-        answeringQuestion = message.displayedContent
+        answeringQuestion = message.id
         composerFocused = true
+    }
+
+    private func jumpToQuestion() {
+        guard let id = composerAnswering else { return }
+        composerFocused = false
+        questionJump = ChatQuestionJump(messageID: id)
     }
 
     /// KRI-1560: the pencil beside a title Kria wrote from the creator's words. The words go in the composer
@@ -2481,7 +2489,7 @@ private struct CreationWorkspaceView: View {
     /// drawer is open; the insets are added after that so the header's menu
     /// button stays tappable.
     private var genericChatWorkspace: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, dismissKeyboard: { composerFocused = false }) {
+        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationContent
             firstPromptSuggestions
         }
@@ -2516,6 +2524,7 @@ private struct CreationWorkspaceView: View {
                     blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
                     placeholder: composerAnswering != nil ? String(localized: "Type your answer") : (readyMediaCount > 0 ? String(localized: "Add instructions (optional)") : String(localized: "Tell Kria what you want…")),
                     answering: composerAnswering,
+                    showAnsweringQuestion: jumpToQuestion,
                     cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
                     isFocused: $composerFocused,
                     dictation: dictationForComposer,
@@ -2552,9 +2561,8 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// What the composer's + offers (Paper S3.05): Record and Upload for every format, and the optional script and
-    /// voiceover rows only where they mean something. Every row opens Add media on the place it names; at the most
-    /// clips Record and Upload give way to the limit notice and Manage clips.
+    /// The composer's + offers Upload for every format, video recording and script for Talk to Camera,
+    /// and a separate voiceover action for narrated edits.
     private var attachMenu: ChatAttachMenu {
         let takesPhotos = selectedFormat?.usesVisualPool == true
         var replaceOffered = false
@@ -2565,7 +2573,7 @@ private struct CreationWorkspaceView: View {
             offersSaved: capabilities?.mediaLibrary == true,
             takesPhotos: takesPhotos,
             room: room,
-            record: takesPhotos ? nil : { openAttachments(launch: .record, origin: .composerTray) },
+            record: selectedFormat == .talkingToCamera ? { openAttachments(launch: .record, origin: .composerTray) } : nil,
             upload: { openAttachments(launch: .source($0), origin: .composerTray) },
             addScript: selectedFormat == .talkingToCamera ? { openAttachments(launch: .recordWithScript) } : nil,
             addVoiceover: selectedFormat == .narrated ? { openAttachments(launch: .voiceover) } : nil,
@@ -2582,7 +2590,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private var editorConversation: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, dismissKeyboard: { composerFocused = false }) {
+        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
             conversationContent
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -2590,7 +2598,11 @@ private struct CreationWorkspaceView: View {
                 waitingBar
                 ChatComposer(
                     text: promptBinding, isSending: isSending || isActing,
-                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0, isFocused: $composerFocused, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: {}, send: { Task { await sendComposerDraft() } }
+                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
+                    placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
+                    answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
+                    cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
+                    isFocused: $composerFocused, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: {}, send: { Task { await sendComposerDraft() } }
                 )
             }
         }
@@ -2626,7 +2638,7 @@ private struct CreationWorkspaceView: View {
                     previewVersion: previewVersion,
                     progress: uploadProgress,
                     addFootage: { openAttachments(launch: .chooseSource) },
-                    recordFootage: canAttachMedia ? { openAttachments(launch: .record) } : nil,
+                    recordFootage: canRecordFootage ? { openAttachments(launch: .record) } : nil,
                     manageFootage: { openAttachments() },
                     isBusy: isSending || isActing || isThinking,
                     failures: uploadFailures.filter { $0.projectID == project.id },
@@ -2646,7 +2658,7 @@ private struct CreationWorkspaceView: View {
         case .direction:
             if let approval {
                 DirectionStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     approval: approval,
                     speechCleanup: approval.retryOfExecutionID == nil ? fullThread?.speechCleanup : nil,
@@ -2667,7 +2679,7 @@ private struct CreationWorkspaceView: View {
                 .id("approval-\(approval.id)")
             } else if let thread = fullThread {
                 CreationConfirmationStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,
@@ -2759,7 +2771,7 @@ private struct CreationWorkspaceView: View {
             }
             if failedWorkspacePresentation == .legacyCreationConfirmation, let thread = fullThread {
                 CreationConfirmationStage(
-                    recordAgain: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
+                    recordAgain: canRecordFootage ? { openAttachmentsToReplaceFootage(launch: .record) } : nil,
                     chooseAnother: canAttachMedia ? { openAttachmentsToReplaceFootage(launch: .chooseSource) } : nil,
                     thread: thread,
                     isBusy: isActing || isSending || pendingUploadCount > 0,
@@ -3223,7 +3235,7 @@ private struct CreationWorkspaceView: View {
                 await refreshNow()
                 guard sendReceipt != nil else { return }
                 failure = ChatFailure(
-                    String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely."),
+                    String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."),
                     cause: RequestFailureCause(error)
                 )
             }
@@ -3332,7 +3344,7 @@ private struct CreationWorkspaceView: View {
             }
             await refreshNow()
             guard sendReceipt != nil else { return }
-            failure = ChatFailure(String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely."), error: error)
+            failure = ChatFailure(String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice."), error: error)
             return
         }
         // A poll may already have acknowledged this identity while POST was returning.
@@ -3916,7 +3928,7 @@ private struct CreationWorkspaceView: View {
     private func applyApproval(_ fetched: ApprovalSnapshot) {
         approval = fetched.status == "pending" && fetched.expiresAt > .now ? fetched : nil
         approvalNotice = fetched.status == "expired" || fetched.expiresAt <= .now
-            ? String(localized: "This approval expired. Send a message to request an updated direction.") : nil
+            ? String(localized: "This plan timed out. Send a message and Kria will prepare a new one.") : nil
     }
 
     private func synchronizeApproval() async throws {
@@ -3964,7 +3976,7 @@ private struct CreationWorkspaceView: View {
         // Silent no-op only for a double tap (`isActing`); every other refusal
         // tells the creator why, so "Create this video" never appears dead.
         if approval.expiresAt <= .now {
-            failure = ChatFailure(String(localized: "This approval expired. Ask for the edit again."))
+            failure = ChatFailure(String(localized: "This plan timed out. Ask for the edit again."))
             return
         }
         if pendingUploadCount > 0 {
@@ -4253,6 +4265,8 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
     var recommendedOption: String? = nil
     /// KRI-207: one outcome per requirement in the creator's brief, from the event that carried them.
     var receipts: [RequirementReceiptItem] = []
+    /// A completed render review keeps its prose as the authoritative account of what was checked.
+    var isAuthoritativeReview = false
     /// KRI-282: the clip picker the question carries, when the server sent one.
     var clipQuestion: ClipQuestion? = nil
     /// KRI-374: the take-order card the question carries, when the server sent one.
@@ -4375,7 +4389,7 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
         let momentOrderAnswer = role == .user ? MomentOrderAnswer.parse(payload: event.payload) : nil
         let memoryOperationID = event.payload?["kind"]?.stringValue == "creator_memory_receipt" ? event.payload?["operation_id"]?.stringValue : nil
         let voiceoverScript = role == .assistant ? VoiceoverScript.parse(payload: event.payload) : nil
-        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], voiceoverScript: voiceoverScript)
+        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], voiceoverScript: voiceoverScript)
     }
 }
 
@@ -4542,7 +4556,7 @@ func clearChatRefreshRecoveryMessage(_ failure: inout ChatFailure?) {
         String(localized: "Saved, but the conversation couldn’t refresh."),
         String(localized: "Kria recorded that decision, but the conversation couldn’t refresh."),
         String(localized: "Kria couldn’t confirm that message."),
-        String(localized: "Kria couldn’t confirm that message. Retry message checks the same submission safely.")
+        String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice.")
     ]
     if recoveryPrefixes.contains(where: current.hasPrefix) {
         failure = nil

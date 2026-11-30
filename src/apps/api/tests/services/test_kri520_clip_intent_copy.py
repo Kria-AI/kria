@@ -194,8 +194,7 @@ async def test_over_long_request_is_answered_in_the_chat_language() -> None:
         return planned.resolution.question
 
     assert await ask() == (
-        "Please restate the complete clip instructions in a shorter message "
-        "so I can preserve all of them."
+        "Send the full clip instructions again in a shorter message so I don't lose any of them."
     )
     with reply_language_for("tr"):
         turkish = await ask()
@@ -208,13 +207,12 @@ async def test_over_long_request_is_answered_in_the_chat_language() -> None:
 
 def test_salvage_question_english_is_unchanged() -> None:
     assert salvage_question(2, ["label: sport", "group: pub"], 0) == (
-        'I understood 2 of your clip instructions. I couldn\'t safely verify "label: sport"; '
-        '"group: pub". Please restate just those so I can add them.'
+        'I understood 2 of your clip instructions. I couldn\'t confirm "label: sport"; '
+        '"group: pub". Send me just those again and I\'ll add them.'
     )
     assert salvage_question(40, [], 3) == (
-        "I understood 40 of your clip instructions. I can apply at most 40 clip "
-        "instructions at a time, so 3 more weren't included. Please restate just those so "
-        "I can add them."
+        "I understood 40 of your clip instructions. I can apply at most 40 clip instructions at "
+        "a time, so 3 more weren't included. Send me just those again and I'll add them."
     )
 
 
@@ -223,10 +221,10 @@ def test_salvage_question_in_turkish() -> None:
     text = salvage_question(2, labels, 3, language="tr")
 
     assert text == (
-        "Klip talimatlarından 2 tanesini anladım. Şunları güvenle doğrulayamadım: "
-        '"label: sport"; "group: pub"; "order: park" (ve 1 tane daha); '
-        "Bir seferde en fazla 40 klip talimatı uygulayabiliyorum, bu yüzden 3 talimat daha "
-        "eklenmedi. Sadece bunları yeniden yazar mısın, ekleyeyim."
+        'Klip talimatlarından 2 tanesini anladım. Şunları doğrulayamadım: "label: sport"; '
+        '"group: pub"; "order: park" (ve 1 tane daha); Bir seferde en fazla 40 klip '
+        "talimatı uygulayabiliyorum, bu yüzden 3 talimat daha eklenmedi. Sadece bunları yeniden "
+        "yazar mısın, ekleyeyim."
     )
     # The turn's bound language is used when the input carries none.
     with reply_language_for("tr"):

@@ -82,7 +82,7 @@ def test_compile_rejection_keeps_the_edit_and_uses_the_generic_reply():
     prior = next(t for t in results if t.turn_id == "t5-brief-again")
     assert any(n.startswith("compile rejected") for n in result.notes)
     assert result.plan_after == prior.plan_after
-    assert result.reply == "I couldn't safely apply that change. Nothing was changed."
+    assert result.reply == "I couldn't make that change. Nothing was changed."
 
 
 def test_v2_turns_replay_as_one_thread_and_reply_from_the_kria_trace():

@@ -60,6 +60,7 @@ from app.kria.language import is_status_question
 from app.kria.media_sources import (
     PROJECT_AUDIO_CONTENT_TYPES,
     PROXY_MEDIA_PREFIX,
+    PROXY_ORIGINAL_DURATION_TOLERANCE_S,
     AnalysisProxyDescriptor,
     ClipCapture,
     ClipPlace,
@@ -3019,8 +3020,8 @@ def _status_message(
 ) -> str:
     if job is not None and job.status == "queued":
         return say(
-            en="Your render is queued. I’ll keep watching it and update this chat when it starts.",
-            tr="Videon sırada. Takipteyim, başlayınca bu sohbete yazacağım.",
+            en="Your video is waiting its turn. I’ll let you know here when it starts.",
+            tr="Videon sırada. Başlayınca buraya yazacağım.",
         )
     if job is not None and job.status not in PLAN_ITEM_JOB_TERMINAL:
         raw_phase = str(job.current_phase or "")
@@ -3032,30 +3033,32 @@ def _status_message(
         # The phase is an English pipeline name, so the Turkish line leaves it out.
         if phase:
             return say(
-                en="Kria is rendering your video ({phase}). I’ll update this chat when it’s ready.",
-                tr="Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım.",
+                en="I’m making your video ({phase}). I’ll let you know here when it’s ready.",
+                tr="Videonu hazırlıyorum. Hazır olunca buraya yazacağım.",
                 phase=phase,
             )
         return say(
-            en="Kria is rendering your video. I’ll update this chat when it’s ready.",
-            tr="Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım.",
+            en="I’m making your video. I’ll let you know here when it’s ready.",
+            tr="Videonu hazırlıyorum. Hazır olunca buraya yazacağım.",
         )
     creator_status = str(getattr(session, "status", "") or "")
     if creator_status == "executing":
         return say(
-            en="Kria is preparing the render from your confirmed direction.",
-            tr="Kria onayladığın yöne göre videoyu hazırlamaya başlıyor.",
+            en="I’m getting your video started from the plan you approved.",
+            tr="Onayladığın plana göre videonu hazırlamaya başlıyorum.",
         )
     if creator_status in {"rendering", "reviewing"}:
         return say(
-            en="Kria is still working on the confirmed cut. I’ll update this chat when it’s ready.",
-            tr="Kria onayladığın kurgu üzerinde çalışmaya devam ediyor. Hazır olunca bu sohbete "
-            "yazacağım.",
+            en="I’m still working on your video. I’ll let you know here when it’s ready.",
+            tr="Videon üzerinde çalışmaya devam ediyorum. Hazır olunca buraya yazacağım.",
         )
     if job is not None and job.status in PLAN_ITEM_JOB_TERMINAL:
         return say(
-            en="That render has settled. I’ve refreshed the project status for you.",
-            tr="O video işlemi sona erdi. Projenin durumunu senin için güncelledim.",
+            en=(
+                "That video is no longer in progress. I’ve refreshed your project so you can "
+                "see where it stands."
+            ),
+            tr="O video artık hazırlanmıyor. Son durumu görebilmen için projeni yeniledim.",
         )
     return say(en="I’ve refreshed your project status.", tr="Projenin durumunu güncelledim.")
 
@@ -5355,8 +5358,8 @@ async def message_thread(
                 event_type="revision_queued",
                 content=_thread_say(
                     thread,
-                    en="I saved that direction and will apply it when this cut is ready.",
-                    tr="Bu yönlendirmeyi kaydettim, bu kurgu hazır olunca uygulayacağım.",
+                    en="I saved that and will apply it when this video is ready.",
+                    tr="Bunu kaydettim, bu video hazır olunca uygulayacağım.",
                 ),
                 payload={"job_id": str(current_job.id)},
             )
@@ -5450,8 +5453,8 @@ async def message_thread(
                 role="assistant",
                 content=_thread_say(
                     thread,
-                    en="Add some footage and I’ll design the first direction.",
-                    tr="Birkaç video ekle, ilk taslağı ben hazırlayayım.",
+                    en="Add some clips and I’ll plan a first version.",
+                    tr="Birkaç klip ekle, ilk taslağı ben hazırlayayım.",
                 ),
                 payload={"kind": "collect_media"},
             )
@@ -7142,7 +7145,19 @@ async def _verify_registered_uploads(
         role: PickRole = (
             "song" if media.role == "song" else "voiceover" if media.kind == "audio" else "clip"
         )
-        if broken := exceeded_pick_rule(duration_s, edit_format, role):
+        pick_duration = duration_s
+        if edit_format == "subtitled" and role == "clip" and contract and contract.proxy:
+            original_s = float(contract.proxy.original.duration_s)
+            if abs(duration_s - original_s) > PROXY_ORIGINAL_DURATION_TOLERANCE_S:
+                reject(
+                    422,
+                    "Analysis proxy duration differs from its original recording",
+                    reason="proxy_verification_failed",
+                    thread_id=str(thread.id),
+                    media_id=media.media_id,
+                )
+            pick_duration = original_s
+        if broken := exceeded_pick_rule(pick_duration, edit_format, role):
             reject(
                 422,
                 too_long_message(edit_format, role),

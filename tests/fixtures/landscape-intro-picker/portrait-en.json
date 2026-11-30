@@ -1,0 +1,701 @@
+{
+  "title": "the biggest design trend right now",
+  "canvas": {
+    "width": 1080,
+    "height": 1920
+  },
+  "preview": {
+    "media_id": "analysis-proxy-ios-day.mp4",
+    "media_kind": "video",
+    "at_s": 1.2,
+    "time_s": 1.2,
+    "text_layers": [
+      {
+        "id": "preview-0",
+        "start": 0.0,
+        "end": 3.0,
+        "anchor_x": 540.0,
+        "anchor_y": 310.464,
+        "rotation_degrees": 0.0,
+        "runs": [
+          {
+            "text": "the biggest",
+            "font_asset_id": "font-GreatVibes-Regular.ttf",
+            "font_size": 190.0,
+            "x": 256.6150207519531,
+            "baseline_y": 353.6536057128906,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 919,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 758,
+                "x": 38.189998626708984,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 708,
+                "x": 102.02999877929688,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 1755,
+                "x": 150.6699981689453,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 678,
+                "x": 183.1599998474121,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 770,
+                "x": 245.29000091552734,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 744,
+                "x": 278.7299995422363,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 744,
+                "x": 353.96999740600586,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 708,
+                "x": 429.2099952697754,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 906,
+                "x": 477.8499946594238,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 919,
+                "x": 528.5799942016602,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9647058823529412,
+              "green": 0.9058823529411765,
+              "blue": 0.6588235294117647,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          }
+        ],
+        "effect": "ink-reveal",
+        "reveal_bounds": {
+          "left": 214.61502075195312,
+          "top": 149.964,
+          "right": 865.3849792480469,
+          "bottom": 478.964
+        }
+      },
+      {
+        "id": "preview-1",
+        "start": 0.0,
+        "end": 3.0,
+        "anchor_x": 540.0,
+        "anchor_y": 509.952,
+        "rotation_degrees": 0.0,
+        "runs": [
+          {
+            "text": "design trend",
+            "font_asset_id": "font-Newsreader-Medium.ttf",
+            "font_size": 140.0,
+            "x": 159.44497680664062,
+            "baseline_y": 472.85208544921875,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 207,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 208,
+                "x": 79.30999755859375,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 222,
+                "x": 145.25,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 212,
+                "x": 200.8300018310547,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 210,
+                "x": 241.57000350952148,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 217,
+                "x": 312.5500068664551,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 3,
+                "x": 394.5200080871582,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 223,
+                "x": 425.950008392334,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 221,
+                "x": 476.3500099182129,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 208,
+                "x": 533.8900108337402,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 217,
+                "x": 599.8300132751465,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 207,
+                "x": 681.8000144958496,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9647058823529412,
+              "green": 0.9058823529411765,
+              "blue": 0.6588235294117647,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          },
+          {
+            "text": "right now",
+            "font_asset_id": "font-Newsreader-Medium.ttf",
+            "font_size": 140.0,
+            "x": 242.63998413085938,
+            "baseline_y": 612.8520854492187,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 221,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 212,
+                "x": 57.540000915527344,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 210,
+                "x": 98.28000259399414,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 211,
+                "x": 169.26000595092773,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 223,
+                "x": 249.6200065612793,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 3,
+                "x": 300.0200080871582,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 217,
+                "x": 331.450008392334,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 218,
+                "x": 413.4200096130371,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 226,
+                "x": 488.11001205444336,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9647058823529412,
+              "green": 0.9058823529411765,
+              "blue": 0.6588235294117647,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          }
+        ],
+        "effect": "fade-in"
+      }
+    ],
+    "fonts": {
+      "font-GreatVibes-Regular.ttf": "GreatVibes-Regular.ttf",
+      "font-Newsreader-Medium.ttf": "Newsreader-Medium.ttf"
+    }
+  },
+  "layers": [
+    {
+      "id": "text-0",
+      "start": 0.0,
+      "end": 2.2,
+      "anchor_x": 540.0,
+      "anchor_y": 310.464,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "text": "the biggest",
+          "font_asset_id": "font-GreatVibes-Regular.ttf",
+          "font_size": 190.0,
+          "x": 256.6150207519531,
+          "baseline_y": 353.6536057128906,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 919,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 758,
+              "x": 38.189998626708984,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 708,
+              "x": 102.02999877929688,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 1755,
+              "x": 150.6699981689453,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 678,
+              "x": 183.1599998474121,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 770,
+              "x": 245.29000091552734,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 744,
+              "x": 278.7299995422363,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 744,
+              "x": 353.96999740600586,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 708,
+              "x": 429.2099952697754,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 906,
+              "x": 477.8499946594238,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 919,
+              "x": 528.5799942016602,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9647058823529412,
+            "green": 0.9058823529411765,
+            "blue": 0.6588235294117647,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        }
+      ],
+      "effect": "ink-reveal",
+      "reveal_bounds": {
+        "left": 214.61502075195312,
+        "top": 149.964,
+        "right": 865.3849792480469,
+        "bottom": 478.964
+      }
+    },
+    {
+      "id": "text-1",
+      "start": 0.0,
+      "end": 2.2,
+      "anchor_x": 540.0,
+      "anchor_y": 509.952,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "text": "design trend",
+          "font_asset_id": "font-Newsreader-Medium.ttf",
+          "font_size": 140.0,
+          "x": 159.44497680664062,
+          "baseline_y": 472.85208544921875,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 207,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 208,
+              "x": 79.30999755859375,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 222,
+              "x": 145.25,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 212,
+              "x": 200.8300018310547,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 210,
+              "x": 241.57000350952148,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 217,
+              "x": 312.5500068664551,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 3,
+              "x": 394.5200080871582,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 223,
+              "x": 425.950008392334,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 221,
+              "x": 476.3500099182129,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 208,
+              "x": 533.8900108337402,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 217,
+              "x": 599.8300132751465,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 207,
+              "x": 681.8000144958496,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9647058823529412,
+            "green": 0.9058823529411765,
+            "blue": 0.6588235294117647,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        },
+        {
+          "text": "right now",
+          "font_asset_id": "font-Newsreader-Medium.ttf",
+          "font_size": 140.0,
+          "x": 242.63998413085938,
+          "baseline_y": 612.8520854492187,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 221,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 212,
+              "x": 57.540000915527344,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 210,
+              "x": 98.28000259399414,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 211,
+              "x": 169.26000595092773,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 223,
+              "x": 249.6200065612793,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 3,
+              "x": 300.0200080871582,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 217,
+              "x": 331.450008392334,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 218,
+              "x": 413.4200096130371,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 226,
+              "x": 488.11001205444336,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9647058823529412,
+            "green": 0.9058823529411765,
+            "blue": 0.6588235294117647,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        }
+      ],
+      "effect": "fade-in"
+    }
+  ],
+  "fonts": {
+    "font-GreatVibes-Regular.ttf": "GreatVibes-Regular.ttf",
+    "font-Newsreader-Medium.ttf": "Newsreader-Medium.ttf"
+  }
+}

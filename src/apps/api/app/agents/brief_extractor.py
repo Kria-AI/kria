@@ -17,6 +17,7 @@ from app.agents.main_creator import (
     _BRIEF_PROMPT_SECTION,
     BRIEF_RECORD_SENTENCE,
     CHANGED_REQUEST_SECTION,
+    PHOTO_PLACEMENT_BRIEF_SECTION,
     music_ask_taught,
     sfx_ask_taught,
     speaker_parts_taught,
@@ -140,7 +141,7 @@ one invalid field must not remove the other requested changes.
 """
 
 
-def _narrow_brief_section(insert_clips_open: bool) -> str:
+def _narrow_brief_section(insert_clips_open: bool, photo_placement_open: bool = False) -> str:
     section = (
         with_insert_clip_brief(_NARROW_BRIEF_SECTION)
         if insert_clips_open
@@ -154,6 +155,12 @@ def _narrow_brief_section(insert_clips_open: bool) -> str:
         section = with_sfx_ask_brief(section)
     if speaker_parts_taught():
         section = with_speaker_parts_brief(section)
+    if photo_placement_open:
+        section += (
+            "\n\n" + PHOTO_PLACEMENT_BRIEF_SECTION + "\n"
+            "Converting photos between standalone cuts and overlays on top of video is an `edit`, "
+            "not a `rebuild`, unless explicitly asked to remake the whole video."
+        )
     # Qendresa item 16: "" unless SPEAKER_FULL_OPENING_ENABLED; flag off keeps the bytes.
     return with_full_opening_brief(section) if settings.speaker_full_opening_enabled else section
 
@@ -190,7 +197,9 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
             user_message=input.user_message,
             conversation=json.dumps(input.conversation, ensure_ascii=False),
             # Parent KRI-1151: the planner says whether the item can pause the take for a clip.
-            brief_section=_narrow_brief_section(input.insert_clips_open),
+            brief_section=_narrow_brief_section(
+                input.insert_clips_open, input.photo_placement_open
+            ),
             preview_scope_choice=(
                 "`preview` for text suggestions or wording options the creator wants to see "
                 "before applying,\n"

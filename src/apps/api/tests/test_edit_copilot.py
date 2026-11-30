@@ -1109,7 +1109,7 @@ def test_explicit_bulk_request_does_not_resurrect_stale_clarification_context() 
     }
     later_failed_turn = {
         "role": "assistant",
-        "content": "I couldn't build a valid draft change for that request. Try again.",
+        "content": "I couldn't turn that request into a change to your draft. Try again.",
     }
     utterance = (
         "Add all of the unused clips as well. Put all images together as the fastest "
@@ -2172,7 +2172,7 @@ def test_capacity_followup_rejects_changed_source_pool_before_re_resolving_all()
     assert final.ops == []
     assert final.outcome == "clarification"
     assert final.needs_clarification is True
-    assert "source pool changed" in final.reply
+    assert "your clips changed" in final.reply
     assert {action["op"] for action in final.pending_actions} == {
         "add_unused_sources",
         "stack_images",
@@ -2241,7 +2241,7 @@ def test_capacity_followup_rejects_incomplete_pending_integrity_proof() -> None:
     ("change", "reply_fragment"),
     [
         ("revision", "guided editor revision changed"),
-        ("source", "source pool changed"),
+        ("source", "your clips changed"),
         ("timeline_count", "guided editor revision changed"),
         ("target_count", "complete all-selection changed"),
         ("selection_digest", "complete all-selection changed"),
@@ -2755,7 +2755,7 @@ def test_honest_outcome_keeps_legacy_wire_value_during_split_deploy() -> None:
             ),
             [{"op": "edit_text", "bar_index": 0, "text": "Corfu"}],
             "proposed",
-            "I prepared this edit for the editor to validate and stage.",
+            "I prepared this edit. The editor will check it and apply it.",
         ),
         (
             EditCopilotOutput(
@@ -2767,7 +2767,7 @@ def test_honest_outcome_keeps_legacy_wire_value_during_split_deploy() -> None:
             ),
             [{"op": "stack_images"}],
             "proposed",
-            "I prepared this edit for the editor to validate and stage.",
+            "I prepared this edit. The editor will check it and apply it.",
         ),
         (
             EditCopilotOutput(
@@ -2816,7 +2816,7 @@ def test_honest_outcome_keeps_legacy_wire_value_during_split_deploy() -> None:
             ),
             [],
             "failed",
-            "I couldn't build a valid draft change for that request. Try again.",
+            "I couldn't turn that request into a change to your draft. Try again.",
         ),
     ],
 )

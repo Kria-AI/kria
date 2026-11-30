@@ -111,6 +111,7 @@
         "visuals",
         "opening_title",
         "opening_title_end_s",
+        "intro_look",
         "source_audio_media_ids",
         "resolved_text_elements",
         "under_voice_media_ids",

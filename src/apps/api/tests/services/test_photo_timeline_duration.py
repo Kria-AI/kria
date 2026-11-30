@@ -64,7 +64,9 @@ def mixed_guided_photos(monkeypatch):
     return job, variant, revision
 
 
-async def _photo_chat_turn(monkeypatch, mixed, message, model_ops, *, snapshot=None):
+async def _photo_chat_turn(
+    monkeypatch, mixed, message, model_ops, *, snapshot=None, photo_placement=None
+):
     from app.routes import _copilot
 
     job, variant, _ = mixed
@@ -81,6 +83,7 @@ async def _photo_chat_turn(monkeypatch, mixed, message, model_ops, *, snapshot=N
         ),
         job_id=job.id,
         compile_check=editor_compile_check(job, variant),
+        **({"photo_placement": photo_placement} if photo_placement is not None else {}),
     )
 
 
@@ -226,6 +229,47 @@ def test_explicit_overlay_request_does_not_retime_main_timeline(message):
     assert not response.ops
     assert response.outcome == "clarification"
     assert "timeline" in response.reply.lower()
+
+
+def test_native_guided_photo_overlay_repair_turns_sequential_images_into_editable_blocks(
+    monkeypatch, mixed_guided_photos
+):
+    """A correction after render reuses approved image sources as timed PiP layers.
+
+    The photo slots disappear from the base cut. Their holds transfer to the following
+    video windows, so the result contains overlapping picture and video instead of another
+    sequential photo montage. Existing text and music lanes remain outside this scoped op.
+    """
+    job, variant, revision = mixed_guided_photos
+    variant.update(render_destination="device", music_track_id="keep-this-song")
+    import app.services.phone_rollout as rollout
+
+    monkeypatch.setattr(rollout, "phone_timed_cards_supported", lambda: True)
+    arm_guided(
+        monkeypatch,
+        revision,
+        caps={
+            "text_elements": True,
+            "timeline": True,
+            "clips": {"transitions": {"editable": True}},
+            "visual_blocks": True,
+        },
+    )
+
+    compiled = compile_editor_ops(job, variant, [{"op": "convert_sequential_photos_to_overlays"}])
+
+    assert [slot.removed for slot in compiled.payload.timeline_slots] == [False, True, False, True]
+    cards = [
+        (card["media_id"], card["start_s"], card["end_s"])
+        for card in compiled.payload.phone_timed_cards
+    ]
+    assert cards == [
+        ("m1", 2.0, 4.0),
+        ("m3", 0.0, 2.0),
+    ]
+    assert compiled.payload.visual_blocks is None
+    assert compiled.payload.media_overlays is None
+    assert variant["music_track_id"] == "keep-this-song"
 
 
 def test_receipt_rejects_wrong_photo_even_with_correct_video_duration():
@@ -399,3 +443,145 @@ def test_guided_phone_save_and_reopen_keep_photo_duration_and_order(monkeypatch)
         ("image", 0.2),
         ("video", 1.0),
     ]
+
+
+async def test_overlay_placement_shared_chat_saves_and_reopens_actual_native_recipe(monkeypatch):
+    from app.config import settings
+    from app.routes import generative_jobs as gj
+    from app.services.device_render import device_status
+    from app.services.phone_sources import PHONE_SOURCES_FIELD
+    from tests.routes.test_phone_editor_media import admit_photo, media_job
+
+    job, variant = media_job(monkeypatch)
+    job.all_candidates = {"clip_paths": [job.assembly_plan[PHONE_SOURCES_FIELD][0]["proxy_path"]]}
+    monkeypatch.setattr(settings, "kria_guided_timeline_ops", True)
+    monkeypatch.setattr(settings, "phone_timed_cards_enabled", True)
+    monkeypatch.setattr(settings, "media_overlays_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [
+            *settings.phone_render_verified_features,
+            "stillImages",
+            "visualBlocks",
+            "alphaOverlay",
+            "audioMix",
+        ],
+    )
+    admit_photo(variant)
+    revision = gj._guided_v2_revision(job, variant)
+    gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest(
+            base_generation="first",
+            guided_revision_number=revision["revision_number"],
+            timeline_slots=[
+                gj.TimelineSlotEdit(
+                    slot_id=revision["segments"][0]["segment_id"],
+                    clip_index=0,
+                    in_s=0,
+                    duration_s=3,
+                ),
+                gj.TimelineSlotEdit(clip_index=1, in_s=0, duration_s=1),
+            ],
+        ),
+    )
+    variant = job.assembly_plan["variants"][0]
+    before_recipe = device_status(job, "guided_story").request.recipe
+    request = "Put the photos on top of the videos, never between them."
+    mixed = (job, variant, revision)
+    raw_only = await _photo_chat_turn(monkeypatch, mixed, request, [])
+    assert not raw_only.ops
+    assert raw_only.outcome != "proposed"
+    direct_model_op = await _photo_chat_turn(
+        monkeypatch, mixed, request, [{"op": "convert_sequential_photos_to_overlays"}]
+    )
+    assert direct_model_op.outcome == "proposed"
+
+    from app.agents._schemas.brief_extractor import BriefExtractionInput
+    from app.agents.brief_extractor import BriefExtractorAgent
+    from app.kria.brief import apply_updates
+    from app.kria.photo_placement import photo_placement_of
+
+    extracted = BriefExtractorAgent(None).parse(
+        json.dumps(
+            {
+                "brief_updates": [
+                    {
+                        "kind": "style",
+                        "scope": "global",
+                        "description": "Layer placement",
+                        "facts": {"photo_placement": "overlay"},
+                    }
+                ],
+                "request_scope": "edit",
+            }
+        ),
+        BriefExtractionInput(
+            user_message=request, require_request_scope=True, photo_placement_open=True
+        ),
+    )
+    assert extracted.request_scope == "edit"
+    brief = apply_updates(None, extracted.brief_updates, creator_text=request, source_turn_id="1")
+    response = await _photo_chat_turn(
+        monkeypatch,
+        (job, variant, revision),
+        request,
+        [],
+        photo_placement=photo_placement_of(brief),
+    )
+    assert response.outcome == "proposed"
+    assert response.ops == [{"op": "convert_sequential_photos_to_overlays"}]
+    compiled = compile_editor_ops(job, variant, response.ops)
+    prepared = gj.prepare_editor_commit(job, "guided_story", compiled.payload)
+    updated = job.assembly_plan["variants"][0]
+    after_recipe = device_status(job, "guided_story").request.recipe
+    primary = next(track for track in after_recipe.tracks if track.kind == "video")
+    old_primary = next(track for track in before_recipe.tracks if track.kind == "video")
+    assert [c.source_asset_id for c in primary.clips] == [old_primary.clips[0].source_asset_id]
+    assert primary.clips[0].source_start == old_primary.clips[0].source_start
+    assert primary.clips[0].source_duration == old_primary.clips[0].source_duration
+    card_track = next(track for track in after_recipe.tracks if track.id == "subtitled-overlays")
+    card = card_track.clips[0]
+    assert card.source_asset_id == old_primary.clips[1].source_asset_id
+    assert card.visual_placement.width_fraction < 1
+    assert (
+        card.visual_placement.window_start
+        < card.visual_placement.window_end
+        <= after_recipe.duration
+    )
+    assert after_recipe.audio == before_recipe.audio
+    assert updated["phone_timed_cards"]
+    from app import storage
+
+    signed = []
+
+    def sign_pinned(path, *, generation):
+        signed.append((path, generation))
+        return f"https://fixture.invalid/{path}?generation={generation}"
+
+    monkeypatch.setattr(storage, "signed_get_url_for_generation", sign_pinned)
+    assets = gj._native_editor_assets(
+        job, "guided_story", sign_url=lambda path, _ttl: f"https://fixture.invalid/{path}"
+    )
+    expected_card = updated["phone_timed_cards"][0]
+    assert (expected_card["gcs_path"], expected_card["generation"]) in signed
+    assert any(asset["id"] == expected_card["id"] for asset in assets)
+
+    row = {**updated["phone_timed_cards"][0], "x_frac": 0.3, "scale": 0.5}
+    gj.prepare_editor_commit(
+        job,
+        "guided_story",
+        gj.EditorCommitRequest(
+            base_generation=prepared["generation"],
+            guided_revision_number=prepared["revision_number"],
+            phone_timed_cards=[row],
+        ),
+    )
+    reopened = job.assembly_plan["variants"][0]
+    assert reopened["phone_timed_cards"][0]["scale"] == 0.5
+    saved = device_status(job, "guided_story").request.recipe
+    saved_card = next(track for track in saved.tracks if track.id == "subtitled-overlays").clips[0]
+    assert saved_card.visual_placement.width_fraction == 0.5
+    assert saved.audio == after_recipe.audio

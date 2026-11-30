@@ -12,6 +12,7 @@ final class NativeEditorPanelDrafts: ObservableObject {
     @Published var sfxQuery = ""
     @Published var soundsTab: NativeSoundsTab = .music
     @Published var sfxScreen: NativeSfxScreen = .home
+    @Published var clipTab: NativeClipTab = .edit
 
     @Published var visualTab: NativeVisualPanel.Tab = .edit
     @Published var visualCategory: NativeVisualPanel.Category = .media

@@ -159,6 +159,14 @@ INTRO_STICKERS_PROTOCOL = 63
 # in [0, 1] and a bled recipe answers it 426.
 INTRO_EDGE_BLEED_PROTOCOL = 64
 
+# The first build that draws and preserves creative three-panel montage layouts.
+# The capability header is required too, because a branch can share protocol 65
+# without carrying the renderer.
+MONTAGE_LAYOUTS_PROTOCOL = 65
+MONTAGE_LAYOUTS_FEATURE = "montageLayouts"
+
+LANDSCAPE_INTRO_PREVIEW_PROTOCOL = 66
+
 
 def caption_style_scope_supported() -> bool:
     protocol = current_client_protocol()
