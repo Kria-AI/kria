@@ -41,7 +41,11 @@ struct ChatWorkspaceView: View {
             guard isOpen else { return }
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             // The drawer holds New chat: have capabilities ready before it is tapped.
-            Task { [api = model.api] in await api.prefetchCreationCapabilities() }
+            Task { [api = model.api] in
+                await api.prefetchCreationCapabilities()
+                // A launch whose own read failed still picks up a later answer here.
+                if let recent = await api.recentCreationCapabilities(maxAge: CreationCapabilitiesCache.reuseWindow) { applyCollectionCapabilities(recent) }
+            }
         }
         .task {
             // The chat on disk opens at once. The drawer's collection entry starts from the last answer this account
