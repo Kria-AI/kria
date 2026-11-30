@@ -106,12 +106,13 @@ struct ProjectPosterView: View {
     let project: ProjectSummary
     var isRecovering = false
     var reloadID = 0
+    var cacheOnly = false
     var onLoad: ((Bool) -> Void)? = nil
 
     var body: some View {
         Group {
             if let posterURL = project.posterURL, let cacheKey = project.posterCacheKey {
-                CachedPosterImage(url: posterURL, key: cacheKey) { phase in
+                CachedPosterImage(url: posterURL, key: cacheKey, cacheOnly: cacheOnly) { phase in
                     ProjectPosterContent(phase: phase.error != nil && isRecovering ? .empty : phase, title: project.workspaceTitle)
                         .onAppear { report(phase) }
                         .onChange(of: phase.image != nil) { _, _ in report(phase) }
@@ -342,6 +343,7 @@ private struct GalleryProjectCard: View {
                             project: project,
                             isRecovering: model.recoveringPosterIDs.contains(project.id),
                             reloadID: revision,
+                            cacheOnly: model.libraryIsRestored,
                             onLoad: { succeeded in
                                 model.libraryPosterLoaded(project, revision: revision, succeeded: succeeded)
                             }

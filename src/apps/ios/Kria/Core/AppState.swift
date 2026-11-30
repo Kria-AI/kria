@@ -253,6 +253,12 @@ enum WorkspaceDestination: Equatable, Sendable {
     @Published private(set) var libraryState: ProjectCollectionState = .idle
     /// Where the next page of older videos starts; nil when the whole library is loaded.
     @Published private(set) var libraryNextCursor: String?
+    /// The gallery is showing the first page saved by an earlier launch, not yet this launch's own list. Its signed
+    /// URLs may have expired, so posters come only from the image cache until the list lands.
+    @Published private(set) var libraryIsRestored = false
+    /// The account the gallery rows belong to (local storage identity).
+    private var libraryOwner: String?
+    private let snapshots: AccountSnapshots
     private var lastLibraryLoad: Date?
     private var isLoadingMoreLibrary = false
     static let libraryPageSize = 24
@@ -292,7 +298,8 @@ enum WorkspaceDestination: Equatable, Sendable {
         cache: CacheRepository? = nil,
         chatDrafts: ChatDraftStore = ChatDraftStore(),
         renderOwner: @escaping @MainActor () -> String? = { nil },
-        uploadSessionConfiguration: URLSessionConfiguration? = nil
+        uploadSessionConfiguration: URLSessionConfiguration? = nil,
+        snapshots: AccountSnapshots = .shared
     ) {
         Perf.begin("appmodel.init")
         defer { Perf.end("appmodel.init") }
@@ -304,6 +311,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         self.uploads = sessionUploads ?? BackgroundUploadCoordinator(api: api)
         self.deviceRenders = DeviceRenderSessions(api: api, ownerIdentity: renderOwner)
         self.cache = cache
+        self.snapshots = snapshots
         Perf.begin("cache.load")
         if let cache, let cached = try? cache.projects(), !cached.isEmpty {
             projects = cached.map(\.summary).filter { !deletedProjectIDs.contains($0.id) }
@@ -368,6 +376,7 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// The newest videos only: the first page shows as soon as it arrives instead of after every page of a large
     /// library, and older ones follow as the grid scrolls (`loadMoreLibrary`).
     func loadLibrary() async {
+        await restoreLibrary()
         let generation = collectionGeneration
         librarySnapshot += 1
         let snapshot = librarySnapshot
@@ -375,12 +384,18 @@ enum WorkspaceDestination: Equatable, Sendable {
         do {
             let page = try await api.libraryPage(cursor: nil, limit: Self.libraryPageSize)
             guard generation == collectionGeneration, snapshot == librarySnapshot, !Task.isCancelled else { return }
-            libraryProjects = ProjectListMerge.apply(existing: libraryProjects, page: page.projects, isFirstPage: true, hasMore: page.nextCursor != nil)
+            // A restored page is replaced, not merged: it is an earlier launch's first page, and nothing in it is
+            // newer than what the server just said.
+            libraryProjects = libraryIsRestored
+                ? page.projects
+                : ProjectListMerge.apply(existing: libraryProjects, page: page.projects, isFirstPage: true, hasMore: page.nextCursor != nil)
+            libraryIsRestored = false
             libraryNextCursor = page.nextCursor
             lastLibraryLoad = .now
             libraryState = libraryProjects.isEmpty ? .empty : .loaded
             errorMessage = nil
             libraryPosterRecoveryVersion += 1
+            if let owner = libraryOwner { await snapshots.save(page.projects, owner: owner, name: .gallery) }
         }
         catch {
             guard generation == collectionGeneration, snapshot == librarySnapshot, !Task.isCancelled else { return }
@@ -392,6 +407,7 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// Refreshes the library only when the last load is older than `maxAge` (opening the drawer used to reload
     /// every page each time just to update the "N videos" label).
     func loadLibraryIfStale(maxAge: TimeInterval = 60) async {
+        adoptLibraryOwner()
         if let last = lastLibraryLoad, Date.now.timeIntervalSince(last) < maxAge, !libraryProjects.isEmpty { return }
         await loadLibrary()
     }
@@ -405,6 +421,32 @@ enum WorkspaceDestination: Equatable, Sendable {
         libraryProjects = ProjectListMerge.apply(existing: libraryProjects, page: page.projects, isFirstPage: false, hasMore: page.nextCursor != nil)
         libraryNextCursor = page.nextCursor
         libraryPosterRecoveryVersion += 1
+    }
+    /// Shows the first page an earlier launch saved for this account while the gallery has nothing else; the next
+    /// `loadLibrary` answer replaces it.
+    func restoreLibrary() async {
+        adoptLibraryOwner()
+        guard libraryProjects.isEmpty, let owner = libraryOwner else { return }
+        let generation = collectionGeneration
+        let snapshot = librarySnapshot
+        guard let saved = await snapshots.load([ProjectSummary].self, owner: owner, name: .gallery), !saved.isEmpty,
+              libraryProjects.isEmpty, owner == libraryOwner, generation == collectionGeneration, snapshot == librarySnapshot
+        else { return }
+        libraryProjects = saved
+        libraryIsRestored = true
+        libraryState = .loaded
+    }
+    /// Drops the gallery rows (and any list still loading) when the signed-in account is not the one they belong to.
+    func adoptLibraryOwner() {
+        let owner = localOwner()
+        guard owner != libraryOwner else { return }
+        libraryOwner = owner
+        librarySnapshot += 1
+        libraryProjects = []
+        libraryNextCursor = nil
+        libraryIsRestored = false
+        lastLibraryLoad = nil
+        libraryState = .idle
     }
     func beginLibraryPosterRecovery() {
         galleryIsVisible = true
@@ -436,7 +478,8 @@ enum WorkspaceDestination: Equatable, Sendable {
     func recoverLibraryPosters(
         sleep: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     ) async {
-        guard galleryIsVisible else { return }
+        // A restored page's posters wait for this launch's list, which carries fresh URLs.
+        guard galleryIsVisible, !libraryIsRestored else { return }
         let run = UUID()
         posterRecoveryRun = run
         let snapshot = librarySnapshot
@@ -613,6 +656,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         let api = api
         async let capabilitiesPrefetch: Void = api.prefetchCreationCapabilities()
         async let uploadRecovery: Void = uploads.restorePendingTasks()
+        async let libraryRestore: Void = restoreLibrary()
         let selectedBeforeLoad = selectedProject?.id
         await loadProjects()
         // New chat works while this list loads. A chat the creator opened meanwhile (New chat, a drawer
@@ -620,6 +664,7 @@ enum WorkspaceDestination: Equatable, Sendable {
         let creatorMovedOn = selectedProject?.id != selectedBeforeLoad
         selectWorkspaceProject(preferredProjectID: creatorMovedOn ? nil : preferredProjectID)
         await uploadRecovery
+        await libraryRestore
         await capabilitiesPrefetch
     }
     private func selectWorkspaceProject(preferredProjectID: UUID?) {
