@@ -90,6 +90,7 @@ _PORTABLE_FAMILIES = {
     "user_song",
     "video_shape",
     "visual_media",
+    "timed_overlay",
 }
 
 
@@ -714,6 +715,124 @@ def _is_guided_native(job: Any, variant: dict[str, Any]) -> bool:
     return _guided_v2_revision(job, variant) is not None
 
 
+def timed_overlay_repair_available(job: Any, variant: dict[str, Any]) -> bool:
+    """The existing native timed-card lane is the only safe target for this repair."""
+    if not (variant.get("render_destination") == "device" and _is_guided_native(job, variant)):
+        return False
+    from app.services.phone_rollout import phone_timed_cards_supported
+
+    return phone_timed_cards_supported()
+
+
+def convert_sequential_photos_to_timed_cards(
+    job: Any, variant: dict[str, Any], slots: list[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Replace still cuts with non-overlapping cards on unchanged video source windows."""
+    if not timed_overlay_repair_available(job, variant):
+        raise KriaEditorOpError("This native edit cannot safely move its sequential photos on top")
+    photos = [row for row in slots if not row.get("removed") and row.get("media_kind") == "image"]
+    if not photos:
+        raise KriaEditorOpError("There are no sequential photos left to move")
+    guided = _guided_v2_revision(job, variant) or {}
+    sources = {
+        str(row.get("media_id")): row
+        for row in guided.get("sources") or []
+        if isinstance(row, dict) and row.get("media_id") and row.get("kind") == "image"
+    }
+    from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
+
+    sources.update(
+        {
+            str(row.get("media_id")): row
+            for row in (getattr(job, "assembly_plan", {}) or {}).get(PHONE_VISUALS_FIELD, [])
+            if isinstance(row, dict) and row.get("media_id") and row.get("kind") == "image"
+        }
+    )
+    existing = [
+        dict(row) for row in variant.get("phone_timed_cards") or [] if isinstance(row, dict)
+    ]
+    output = [dict(row) for row in slots]
+    for row in output:
+        if row.get("media_kind") == "image" and not row.get("removed"):
+            row["removed"] = True
+    active = [row for row in output if not row.get("removed")]
+    windows: dict[int, tuple[float, float]] = {}
+    clock = 0.0
+    for row in active:
+        end = clock + _slot_duration(row)
+        windows[id(row)] = (clock, end)
+        clock = end
+    existing_windows: list[tuple[float, float]] = []
+    for card in existing:
+        try:
+            start, end = float(card["start_s"]), float(card["end_s"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise KriaEditorOpError(
+                "Existing overlay cards are unreadable, so this edit was left unchanged"
+            ) from exc
+        if end > clock + 1e-6:
+            raise KriaEditorOpError(
+                "Moving these photos would shorten the video below an existing overlay, "
+                "so nothing changed"
+            )
+        existing_windows.append((start, end))
+    available = [
+        {"row": row, "start": windows[id(row)][0], "end": windows[id(row)][1]} for row in active
+    ]
+    cards: list[dict[str, Any]] = []
+    for photo in photos:
+        source = sources.get(str(photo.get("media_id")))
+        if (
+            not isinstance(source, dict)
+            or not source.get("gcs_path")
+            or not source.get("generation")
+        ):
+            raise KriaEditorOpError(
+                "One photo is no longer an approved native visual, so nothing changed"
+            )
+        duration = _slot_duration(photo)
+        candidates = [row for row in available if row["end"] - row["start"] + 1e-6 >= duration]
+        if not candidates:
+            raise KriaEditorOpError(
+                "A photo does not fit over a remaining video window, so nothing changed"
+            )
+        source_index = slots.index(photo)
+        target = min(
+            candidates,
+            key=lambda row: (
+                slots.index(row["row"]) < source_index,
+                abs(slots.index(row["row"]) - source_index),
+                slots.index(row["row"]),
+            ),
+        )
+        start = float(target["start"])
+        end = start + duration
+        if any(
+            start < old_end - 1e-6 and old_start < end - 1e-6
+            for old_start, old_end in existing_windows
+        ):
+            raise KriaEditorOpError(
+                "A new photo would overlap an existing overlay, so this edit was left unchanged"
+            )
+        cards.append(
+            {
+                "id": f"timed-repaired-{photo['media_id']}",
+                "media_id": str(photo["media_id"]),
+                "gcs_path": str(source["gcs_path"]),
+                "generation": str(source["generation"]),
+                "start_s": round(start, 3),
+                "end_s": round(end, 3),
+                "x_frac": 0.74,
+                "y_frac": 0.2,
+                "scale": 0.38,
+                "fade": True,
+                "z": 0,
+            }
+        )
+        target["start"] = end
+    return output, [*existing, *cards]
+
+
 def _is_authored_phone_native(job: Any, variant: dict[str, Any]) -> bool:
     """An explicit phone timeline has the same source-window speed contract."""
     return (
@@ -1025,6 +1144,8 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
         and isinstance(variant.get("media_overlays"), list)
     ):
         families.append("overlay")
+    if timed_overlay_repair_available(job, variant):
+        families.append("timed_overlay")
     if caps.get("camera_effects") is True and not on_device:
         families.append("effect")
     if background_state(job, variant)[0]:
@@ -2203,6 +2324,13 @@ def build_editor_snapshot(
             tilt=caps.get("media_overlay_tilt") is True,
             pool=clip_context.get("generated_overlay_pool"),
         )
+    if "timed_overlay" in snapshot["allowed_op_families"]:
+        snapshot["timed_overlay_repair"] = {
+            "convertible_images": sum(
+                1 for row in slots if row.get("media_kind") == "image" and not row.get("removed")
+            ),
+            "existing_cards": len(variant.get("phone_timed_cards") or []),
+        }
     if "video_shape" in families:
         from app.agents.editor_ops_v2.video_shape import video_shape_snapshot  # noqa: PLC0415
 
@@ -3088,6 +3216,7 @@ class _DraftState:
     music_track_id: str | None = None
     title: str | None = None
     visual_blocks: list[dict[str, Any]] | None = None
+    phone_timed_cards: list[dict[str, Any]] | None = None
     # A handler may set this to replace the generic "Op name" change summary
     # (e.g. "Rewrite 5 texts"); compile_editor_ops consumes and clears it.
     summary: str | None = None
@@ -3986,6 +4115,9 @@ def compile_editor_ops(
         media_overlays=copy.deepcopy(
             [row for row in variant.get("media_overlays") or [] if isinstance(row, dict)]
         ),
+        phone_timed_cards=copy.deepcopy(
+            [row for row in variant.get("phone_timed_cards") or [] if isinstance(row, dict)]
+        ),
     )
     state.pool_assets = dict(pool_assets or {})
     state.split_screen_sections = _variant_split_sections(variant)
@@ -4311,6 +4443,7 @@ def compile_editor_ops(
         camera_effects=state.camera_effects if "camera_effects" in changed else None,
         sound_effects=state.sound_effects if "sound_effects" in changed else None,
         media_overlays=state.media_overlays if "media_overlays" in changed else None,
+        phone_timed_cards=state.phone_timed_cards if "phone_timed_cards" in changed else None,
         user_song=EditorCommitUserSong(**state.user_song) if "user_song" in changed else None,
         **(state.video_shape if "video_shape" in changed and state.video_shape else {}),
         **background_section,

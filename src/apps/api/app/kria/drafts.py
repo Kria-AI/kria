@@ -506,6 +506,7 @@ def _editor_snapshot(variant: dict[str, Any], generation_id: str | None) -> dict
         "orientation",
         "sound_effects",
         "media_overlays",
+        "phone_timed_cards",
         "visual_blocks",
         "motion_scenes",
         "camera_effects",

@@ -519,6 +519,15 @@ def _wanted(req: BriefRequirement) -> Mapping[str, str]:
 
 
 def ask_shape(req: BriefRequirement, rows: Sequence[TextStyleRow], live_text: int = 0) -> AskShape:
+    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
+
+    if requirement_photo_placement(req) == "overlay":
+        return AskShape(
+            groups=(
+                _Group("photo overlays", _alts(("media_overlays", ["added"]))),
+                _Group("sequential photos", _alts(("timeline", ["removed"]))),
+            )
+        )
     policy = req.facts.get("sequence_timing")
     if req.kind == "timing" and isinstance(policy, dict):
         return AskShape(

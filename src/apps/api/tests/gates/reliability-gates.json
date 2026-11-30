@@ -5107,6 +5107,54 @@
         "A failure cleared by a worker re-enqueue or an in-place variant re-render (the same attempt run again) is not logged; neither is a turn failure cleared by a self-healed render_dispatch_outcome_unknown (the video was delivered) or an export the server repaired automatically (see repair_history on the device record) or a phone failure while an accepted video exists"
       ],
       "red_control": "not_applicable"
+    },
+    {
+      "id": "kri-1651-montage-photo-overlays",
+      "tickets": [
+        "KRI-1651"
+      ],
+      "symptom": "An explicit photo overlay request became sequential full-frame photo cuts, and correction in edit chat could not act on the photos.",
+      "boundary": "compiler",
+      "status": "open_pr",
+      "owner": "KRI-1651",
+      "journey": "kri-1651-montage-photo-timeline",
+      "paths": [
+        "src/apps/api/app/kria/photo_placement.py",
+        "src/apps/api/app/pipeline/unified_montage.py",
+        "src/apps/api/app/services/phone_montage_preflight.py",
+        "src/apps/api/app/tasks/generative_build.py",
+        "src/apps/api/app/agents/editor_ops_v2/timed_overlays.py",
+        "src/apps/api/app/services/kria_editor_ops.py",
+        "src/apps/api/app/routes/generative_jobs.py",
+        "src/apps/ios/Kria/Core/NativeEditorDocument.swift",
+        "src/apps/ios/Kria/Features/NativeEditorSession.swift"
+      ],
+      "regression_tests": [
+        "tests/kria/test_photo_placement.py",
+        "tests/pipeline/test_unified_montage.py",
+        "tests/tasks/test_phone_timed_cards_dispatch.py",
+        "tests/services/test_photo_timeline_duration.py",
+        "tests/routes/test_editor_commit.py::test_phone_timed_cards_save_reopen_update_and_clear_native_recipe"
+      ],
+      "harness": "real_compiler",
+      "kill_switch": "phone_timed_cards_enabled",
+      "evidence": {
+        "offline_replay": "Synthetic model-authored brief facts and editor ops, brief binding, montage plan, guided phone recipe and shared chat/commit. Words alone never authorize placement; wrong placement, wrong identity and closed capability controls. Named Save test covers update, omission and clear.",
+        "live_model": "Not run; the request prohibits paid calls.",
+        "native_output": "Both timed-card edit/reopen and preview/export pixel tests passed on the initial base. Four synthetic tests passed again with the generated native contract and exact independent #2588 formatter patch applied temporarily; that patch was reversed. Clean-head native CI pending.",
+        "production": "Not deployed."
+      },
+      "neighbours_covered": [
+        "explicit sequential photo cuts and no placement request",
+        "English and Turkish overlay asks",
+        "closed capability, insufficient base time, existing card intervals",
+        "scoped editor correction and card geometry Save"
+      ],
+      "neighbours_gap": [
+        "authenticated iPhone UI Save through a running backend",
+        "live provider interpretation and rollout"
+      ],
+      "red_control": "not_applicable"
     }
   ]
 }

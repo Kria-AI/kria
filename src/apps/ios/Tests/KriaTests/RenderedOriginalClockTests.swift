@@ -118,6 +118,81 @@ import KriaMediaEngine
         add(attachment)
     }
 
+    func testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport() async throws {
+        let fixture = try await makeFixture(video: true)
+        defer { try? FileManager.default.removeItem(at: fixture.directory) }
+        var document = fixture.session.document
+        document.clips.removeAll { $0.clipIndex == 0 }
+        let raw: [String: JSONValue] = [
+            "id": .string("timed-photo"), "media_id": .string("photo"),
+            "gcs_path": .string("synthetic/red.png"), "generation": .string("1"),
+            "start_s": .number(0.3), "end_s": .number(1.2), "scale": .number(0.35),
+            "x_frac": .number(0.25), "y_frac": .number(0.4), "kind": .string("image"),
+        ]
+        document.phoneTimedCards = [.init(id: "timed-photo", startS: 0.3, endS: 1.2, raw: raw)]
+        let draft = DraftSnapshot(draftID: "timed-photo", itemID: "fixture", variantKey: "guided_story",
+            draftRevision: 1, snapshotHash: "", etag: "", baseJobID: nil, baseGenerationID: nil,
+            snapshot: document.encodeSnapshot(), canUndo: false, createdAt: .now)
+        let reopened = NativeEditorSession(draft: draft.editorDraft(projectID: UUID()))
+        XCTAssertEqual(reopened.document.clips.count, 1)
+        XCTAssertEqual(reopened.document.phoneTimedCards.first?.raw["media_id"], .string("photo"))
+        let photoURL = try XCTUnwrap(fixture.sources[0]?.url)
+        let photo = ResolvedEditorSource(clipIndex: -1, mediaID: "photo",
+            asset: MediaAsset(id: "photo", relativePath: photoURL.lastPathComponent,
+                fingerprint: try SHA256Fingerprinter().fingerprint(file: photoURL),
+                naturalSize: MediaSize(width: 64, height: 64)), url: photoURL)
+        let songURL = fixture.directory.appendingPathComponent("tone.caf")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 88200))
+        buffer.frameLength = buffer.frameCapacity
+        let samples = try XCTUnwrap(buffer.floatChannelData?[0])
+        for frame in 0..<Int(buffer.frameLength) {
+            samples[frame] = Float(sin(Double(frame) * 2 * .pi * 440 / 44100) * 0.2)
+        }
+        try AVAudioFile(forWriting: songURL, settings: format.settings).write(from: buffer)
+        let song = ResolvedEditorSource(clipIndex: -1, mediaID: "song",
+            asset: MediaAsset(id: "song", relativePath: songURL.lastPathComponent,
+                fingerprint: try SHA256Fingerprinter().fingerprint(file: songURL), duration: 2), url: songURL)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory:
+            XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let program = try compiler.compile(document: reopened.document, clips: reopened.timelineClips,
+            items: reopened.timelineItems, sources: fixture.sources,
+            audioSources: [NativeEditorRenderCompiler.songSourceKey: song],
+            mediaSources: ["overlay:timed-photo": photo],
+            songBed: NativeEditorSongBed(assetID: "song", sourceDuration: 2))
+        XCTAssertEqual(program.recipe.tracks.first { $0.kind == .video }?.clips.count, 1)
+        XCTAssertEqual(program.recipe.tracks.first { $0.kind == .overlay }?.clips.count, 1)
+        XCTAssertNotNil(program.recipe.tracks.first { $0.kind == .audio })
+        let output = fixture.directory.appendingPathComponent("photo-overlay.mp4")
+        _ = try await AVFoundationLocalExporter(stateStore: FileExportStateStore(
+            directory: fixture.directory.appendingPathComponent("export-state")), branding: .none
+        ).export(recipe: program.recipe, assetURLs: program.assetURLs, outputURL: output)
+        let exported = AVURLAsset(url: output)
+        let audio = try await exported.loadTracks(withMediaType: .audio)
+        XCTAssertFalse(audio.isEmpty)
+        let preview = try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs)
+        let previewGenerator = AVAssetImageGenerator(asset: preview.preview.playerItem.asset)
+        previewGenerator.videoComposition = preview.preview.playerItem.videoComposition
+        for generator in [AVAssetImageGenerator(asset: exported), previewGenerator] {
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            let outside = try await generator.image(at: CMTime(seconds: 0.1, preferredTimescale: 30))
+            let active = try await generator.image(at: CMTime(seconds: 0.7, preferredTimescale: 30))
+            let base = try pixel(outside.image)
+            XCTAssertGreaterThan(Int(base[2]), Int(base[0]) + 100)
+            let left = try pixel(XCTUnwrap(active.image.cropping(to: CGRect(
+                x: CGFloat(active.image.width) * 0.25, y: CGFloat(active.image.height) * 0.4, width: 1, height: 1))))
+            let right = try pixel(XCTUnwrap(active.image.cropping(to: CGRect(
+                x: CGFloat(active.image.width) * 0.75, y: CGFloat(active.image.height) * 0.4, width: 1, height: 1))))
+            XCTAssertGreaterThan(Int(left[0]), Int(left[2]) + 100)
+            XCTAssertGreaterThan(Int(right[2]), Int(right[0]) + 100)
+        }
+        let attachment = XCTAttachment(contentsOfFile: output)
+        attachment.name = "timed-photo-over-base.mp4"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func pixel(_ image: CGImage) throws -> [UInt8] {
         var rgba = [UInt8](repeating: 0, count: 4)
         try rgba.withUnsafeMutableBytes { bytes in

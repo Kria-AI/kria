@@ -2839,6 +2839,23 @@
               "default": null,
               "title": "Orientation"
             },
+            "phone_timed_cards": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Phone Timed Cards"
+            },
             "remove_music": {
               "default": false,
               "title": "Remove Music",
