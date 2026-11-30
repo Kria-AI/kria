@@ -497,19 +497,11 @@ def test_the_finished_render_says_when_her_look_fit_nowhere(monkeypatch, arm):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("title_source", ["selected", "literal"])
 @pytest.mark.parametrize(
-    "wanted,seed",
-    [
-        ("grotesk_hand", 3),
-        ("serif_italic", 0),
-        ("grotesk_loop", 12),
-        ("script_serif", 0),
-        ("young_serif", 1),
-        ("grotesk_pen", 0),
-        (fit.PLAIN, 0),
-    ],
+    "seed,choice",
+    [(3, 1), (0, 0), (12, 1), (0, 1), (1, 0), (0, fit.PLAIN)],
 )
 async def test_intro_look_selection_preserves_title_in_runtime(
-    monkeypatch, title_source, wanted, seed
+    monkeypatch, title_source, seed, choice
 ):
     from app.services.client_protocol import bind_sending_build, unbind_sending_build
     from tests._prod_profile import PROD_VERIFIED_FEATURES
@@ -577,7 +569,15 @@ async def test_intro_look_selection_preserves_title_in_runtime(
         question = chat.replies[-1].payload.get("choice_question")
         assert question, chat.replies[-1].content
         assert question["kind"] == CONFLICT_INTRO_LOOK
-        selected = next(o for o in question["options"] if o["key"] == wanted)
+        # The visible options can differ with the renderer's font metrics. Tap what Kria offered.
+        options = question["options"]
+        if choice == fit.PLAIN:
+            selected = options[-1]
+            assert selected["key"] == fit.PLAIN
+        else:
+            visible_looks = [option for option in options if option["key"] != fit.PLAIN]
+            assert len(visible_looks) >= 2
+            selected = visible_looks[choice]
         echo = {
             **proposed,
             "brief_updates": [
