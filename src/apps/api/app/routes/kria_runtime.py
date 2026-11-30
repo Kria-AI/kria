@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 import structlog
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser, KriaClientProtocol, NativeClient
@@ -238,6 +239,9 @@ async def get_thread_delta(
     return delta
 
 
+_CARRY_LOCK_TIMEOUT_MS = 200
+
+
 async def _carry_state(
     db: AsyncSession,
     delta: ThreadDeltaOut,
@@ -259,12 +263,19 @@ async def _carry_state(
     creator_id = user.id
     thread_id = uuid.UUID(delta.thread_id)
     carried: dict[str, object] = {}
+
+    async def bound_lock_wait() -> None:
+        # The events must never wait behind a lock a running turn holds: past this the part
+        # fails, is left out, and the phone makes that read as before.
+        await db.execute(text(f"SET LOCAL lock_timeout = '{_CARRY_LOCK_TIMEOUT_MS}ms'"))
+
     if "projection" in asked and (
         delta.events or known_revision is None or delta.thread_revision > known_revision
     ):
         from app.routes.creation_threads import read_full_projection  # noqa: PLC0415
 
         try:
+            await bound_lock_wait()
             projection = await read_full_projection(db, delta.thread_id, user)
             carried["projection"] = projection.model_dump(mode="json", by_alias=True)
             await db.commit()
@@ -275,6 +286,7 @@ async def _carry_state(
     approval_id = (requested[-1].payload or {}).get("approval_id") if requested else None
     if "approval" in asked and isinstance(approval_id, str):
         try:
+            await bound_lock_wait()
             carried["approval"] = await read_approval(
                 db,
                 thread_id=thread_id,
@@ -286,6 +298,7 @@ async def _carry_state(
             await db.rollback()
     if "draft" in asked and delta.events:
         try:
+            await bound_lock_wait()
             carried["draft"] = await read_or_bootstrap_draft(
                 db, thread_id=thread_id, creator_id=creator_id
             )

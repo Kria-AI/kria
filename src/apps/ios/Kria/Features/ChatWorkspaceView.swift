@@ -3828,7 +3828,7 @@ private struct CreationWorkspaceView: View {
         let delta: ThreadDelta
         if capabilities?.deltaCarriesStateEnabled == true {
             let rendering = currentProject.status == .rendering || fullThread?.deliveryNeedsAttention == true
-            let carry = DeltaCarry(draft: editorSession.loadState == .loaded,
+            let carry = DeltaCarry(draft: editorSession.loadState == .loaded && !isThinking,
                                    knownRevision: rendering ? nil : fullThread?.revision ?? project.serverRevision)
             delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence, carry: carry)
         } else {

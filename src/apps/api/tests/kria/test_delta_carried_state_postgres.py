@@ -302,7 +302,10 @@ async def test_admitted_idle_poll_costs_what_it_costs_today(monkeypatch) -> None
         with _counted_queries() as queries:
             await _get(user_id, path)
         separate += len(queries)
-    assert len(carried_queries) <= separate
+    # The lock-wait bound is a session setting, not database work.
+    reads = [q for q in carried_queries if not q.startswith("SET LOCAL lock_timeout")]
+    assert len(carried_queries) - len(reads) == 3
+    assert len(reads) <= separate
 
 
 @pytest.mark.asyncio
@@ -370,3 +373,33 @@ async def test_a_carried_delta_is_never_cached(monkeypatch) -> None:
     )
     assert "carried" in response.json()
     assert response.headers.get("cache-control") == "no-store"
+
+
+@pytest.mark.asyncio
+async def test_a_carried_part_never_holds_the_events_behind_a_lock(monkeypatch) -> None:
+    """A running turn can hold the thread row. The delta's events must not wait for it: the
+    projection that needs that lock is left out, and the phone reads it as before."""
+
+    import time  # noqa: PLC0415
+
+    from sqlalchemy import text  # noqa: PLC0415
+
+    user_id, thread_id, _, _, cursor = await _pending_approval_thread(monkeypatch)
+    _admit(monkeypatch, user_id)
+    with sync_session() as holder:
+        holder.execute(
+            text("SELECT id FROM creation_threads WHERE id = :id FOR UPDATE"), {"id": thread_id}
+        )
+        started = time.monotonic()
+        delta = (
+            await _get(
+                user_id,
+                f"/creation-threads/{thread_id}/delta?after_sequence={cursor}"
+                f"&carry={CARRY_ALL}&known_revision=2",
+            )
+        ).json()
+        waited = time.monotonic() - started
+        holder.rollback()
+    assert delta["events"], "the events still land"
+    assert "projection" not in (delta.get("carried") or {})
+    assert waited < 2.0, f"the delta waited {waited:.2f}s on a lock"
