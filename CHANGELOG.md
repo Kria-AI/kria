@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.52.0] - 2026-11-30
+
+### Changed
+- feat(kria): plain words in chat replies and plan cards (KRI-1601) (#2562) <!-- release-pr: 2562 -->
+
 ## [0.91.51.0] - 2026-11-30
 
 ### Changed
