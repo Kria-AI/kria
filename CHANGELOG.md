@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.49.0] - 2026-11-30
+
+### Changed
+- fix(ios): only the design strip carries its accessibility identifier (KRI-1671) (#2590) <!-- release-pr: 2590 -->
+
 ## [0.91.48.0] - 2026-11-29
 
 ### Changed
