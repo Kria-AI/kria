@@ -1477,12 +1477,13 @@ enum KriaClientProtocolContract {
     /// 64 (KRI-1616): reads intro cards and preview boxes that hang past the frame edge, lets her drag a card's centre past
     /// the frame within `VisualMediaPlacement.edgeBleedKeepOnCanvas`, and the engine draws such a placement. The server sends
     /// bleed looks, keeps a bled centre on Save and serves a bled recipe (else 426) only to this protocol.
-    static let version = 64
+    /// 65: native montage presentations keep their section and editable source members through Save and export.
+    static let version = 65
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
     /// that names them, on top of the protocol number.
-    static let features: [String] = [MediaCapability.speakerSections.rawValue]
+    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }

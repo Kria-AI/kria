@@ -560,7 +560,7 @@ struct NativeVideoPreview: View {
             lastTapPoint = nil
             // Inside a split section a tap on a panel selects it. Only a tap outside every panel falls through.
             if !session.isPlaying, let context = session.splitContextAtPlayhead,
-               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context) {
+               let panel = NativeSplitPreviewOverlay.panel(at: point, in: size, context: context, time: session.currentTime) {
                 NativeSplitPreviewOverlay.choose(panel: panel, context: context, session: session, pick: $splitPanelPick)
                 return
             }
@@ -3059,6 +3059,13 @@ struct NativeMiniStrip: View {
         }
     }
 
+    /// The background bar's span at full precision, for UI tests only (see `NativeTimelineBar.preciseSpan`).
+    private func uiTestingBackgroundBarSpan(_ item: NativeEditorTimelineItem) -> String? {
+        guard item.kind == .speakerBackgroundWindow, ProcessInfo.processInfo.arguments.contains("-ui-testing-editor"),
+              let span = session.speakerBackground?.barSpan(id: item.id, duration: session.backgroundBarDuration) else { return nil }
+        return String(format: "start=%.3f;end=%.3f", span.start, span.end)
+    }
+
     private func itemName(_ item: NativeEditorTimelineItem, laneTitle: String) -> String {
         switch item.kind {
         case .text:
@@ -3290,7 +3297,8 @@ struct NativeMiniStrip: View {
                         if commit { session.endTimedEdgeTrim(gestureID: token) } else { session.cancelTimingGesture(gestureID: token) }
                         endTrimHaptics(); endAutoScroll()
                     },
-                    onDragXChange: { x in updateAutoScrollX(x) }
+                    onDragXChange: { x in updateAutoScrollX(x) },
+                    preciseSpan: uiTestingBackgroundBarSpan(item)
                 )
             }
         }
@@ -3730,6 +3738,8 @@ private struct NativeTimelineBar: View {
     let onTrimChange: (TimeInterval, NativeTimelineGestureID) -> Void
     let onTrimEnd: (NativeTimelineGestureID, Bool) -> Void
     var onDragXChange: ((CGFloat) -> Void)? = nil
+    /// UI testing only: the bar's span at full precision (`start=2.500;end=5.000`), which the spoken timing rounds to a tenth of a second.
+    var preciseSpan: String? = nil
     @State private var isMoving = false
     /// Global x of the finger when the long press was recognized. The move is
     /// measured from here, not from the sequenced drag's `translation`: SwiftUI
@@ -3747,6 +3757,12 @@ private struct NativeTimelineBar: View {
 
     private var timing: String {
         String(localized: "\(nativeTimecode(item.start)) to \(nativeTimecode(item.end))")
+    }
+
+    private var spokenValue: String {
+        let spoken = isSelected ? String(localized: "\(timing), selected") : timing
+        guard let preciseSpan else { return spoken }
+        return spoken + ";" + preciseSpan
     }
 
     private var hitWidth: CGFloat { max(44, frame.width) }
@@ -3777,7 +3793,7 @@ private struct NativeTimelineBar: View {
             .buttonStyle(.plain)
             .frame(width: hitWidth, height: 44)
             .accessibilityLabel(name)
-            .accessibilityValue(isSelected ? String(localized: "\(timing), selected") : timing)
+            .accessibilityValue(spokenValue)
             .accessibilityIdentifier("native-editor-timeline-\(item.kind.rawValue)-\(item.id)")
             .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])
             .accessibilityAction(named: String(localized: "Select \(name.lowercased())")) { onSelect() }

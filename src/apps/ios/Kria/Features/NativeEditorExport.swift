@@ -133,6 +133,10 @@ extension NativeEditorExportSource {
         phase = .preparing
         do {
             let route = try await session.prepareVideoDownloadRoute(deviceLocalFile: deviceLocalFile)
+#if DEBUG
+            let montageEvidence = NativeEditorUITestFixtures.montageEvidenceFile("native-preview.mp4")
+            if montageEvidence != nil, route != .sourcePreview { throw NativeEditorVideoDownloadError.unavailable }
+#endif
             switch route {
             case .sourcePreview, .savedRecipe:
                 let runner = ContinuedProcessingExport(scheduler: scheduler, isForeground: isForeground)
@@ -149,6 +153,12 @@ extension NativeEditorExportSource {
                 }, discard: { exported in
                     try? FileManager.default.removeItem(at: exported.cleanupURL)
                 })
+#if DEBUG
+                if let capture = montageEvidence {
+                    try? FileManager.default.removeItem(at: capture)
+                    try FileManager.default.copyItem(at: exported.fileURL, to: capture)
+                }
+#endif
                 return ResolvedExportFile(fileURL: exported.fileURL, cleanupURL: exported.cleanupURL)
             case let .localFile(file):
                 return ResolvedExportFile(fileURL: file, cleanupURL: nil)

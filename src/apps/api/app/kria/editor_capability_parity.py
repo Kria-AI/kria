@@ -231,9 +231,22 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "clip_source_gain": _g(
         "agent_ops",
-        "setSelectedClipSourceVolume",
+        "setClipVolume",
         ("patch_slots",),
         fields=("source_audio_volume",),
+    ),
+    "montage_advisory_preview": _g(
+        "not_an_edit",
+        "buildMontageLayoutPreview canResizeMontageBoundary selectedSplitPanel",
+        reason="Detached preview and editor UI queries leave the document untouched.",
+    ),
+    "montage_advisory_apply": _g(
+        "agent_unsupported",
+        "applyMontageLayout resizeMontageBoundary setMontageRevealPanel shiftMontagePostcard",
+        reason=(
+            "Creative layouts require a native preview and the person's Apply. "
+            "Chat split ops do not carry offsets, reveal targets, or a preserved anchor tail."
+        ),
     ),
     "split_screen_create": _g("agent_ops", "createSplitScreen", ("create_split_screen",)),
     "split_screen_layout": _g(
@@ -552,7 +565,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
         "effectiveSourceRate "
         "canAdjustMotionSpeed "
-        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn isCaptionUnitEdited "
+        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn clipVolume "
+        "isCaptionUnitEdited "
         "captionAnimationPhases captionParkTime captionTimelineRange captionTimelineRanges "
         "cameraEffectEasing clipSlotClearValue drawing drawingCapMessage pasteUnavailableMessage "
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "

@@ -51,6 +51,17 @@ WORKER_DB_COPIED_FROM = "NOVA_TEST_DB_WORKER_COPIES_OF"
 # did not run with that limit fails the shard: a stale line, or a limit that is
 # listed and not applied, must not pass quietly (KRI-1664).
 SLOW_TESTS = "tests/slow_tests.json"
+# How pytest-xdist hands tests to its workers (KRI-1668). "file": a file's tests
+# stay on one worker, and a worker takes the next file, in path order, when it
+# is nearly out of work. "load" is xdist's default: consecutive blocks of tests
+# sized from how many are left, which left one worker with 120 s more work than
+# the other three, and which splits files (a split file rebuilds whatever it
+# keeps per process on every worker it lands on). ci.yml sets it from the
+# repository variable CI_API_TEST_HANDOUT; "load" there is the way back. It is
+# deliberately not in pyproject.toml: a laptop's and the gate runner's
+# `pytest -n` share one database and keep xdist's default.
+HANDOUT_SWITCH = "NOVA_TEST_HANDOUT"
+HANDOUTS = {"load": [], "file": ["--dist", "loadfile", "--no-loadscope-reorder"]}
 
 
 def test_files(api_root: Path) -> list[Path]:
@@ -189,7 +200,52 @@ def check_worker_databases(api_root: Path, url: str, workers: int) -> int:
     return 1
 
 
-def pytest_command(selected: list[Path], workers: int | None = None) -> list[str]:
+def handout(environ: dict[str, str]) -> str:
+    """The hand-out this run was asked for. A value nobody defined stops the shard."""
+    value = environ.get(HANDOUT_SWITCH, "load")
+    if value not in HANDOUTS:
+        raise ValueError(f"{HANDOUT_SWITCH} must be one of {sorted(HANDOUTS)}, got {value!r}")
+    return value
+
+
+def split_file_problems(api_root: Path) -> list[str]:
+    """Files whose tests ran on more than one worker, from the recorder's rows.
+
+    In "file" mode there must be none. No rows is a problem too: a hand-out
+    nobody recorded is not a proven one.
+    """
+    workers: dict[str, set[str]] = {}
+    for path in sorted((api_root / TIMES).glob("*.jsonl")):
+        for line in path.read_text().splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if row.get("kind") == "test" and row.get("file"):
+                workers.setdefault(row["file"], set()).add(str(row.get("worker")))
+    if not workers:
+        return ["no per-test rows: nothing shows how the tests were handed out"]
+    return [
+        f"{file} ran on {' and '.join(sorted(seen))}"
+        for file, seen in sorted(workers.items())
+        if len(seen) > 1
+    ]
+
+
+def check_handout(api_root: Path) -> int:
+    problems = split_file_problems(api_root)
+    if not problems:
+        print("Hand-out: every test file of this shard ran on one worker.")
+        return 0
+    print("::error::tests are handed out by file, but a file was split across workers.")
+    for problem in problems:
+        print(f"  {problem}")
+    return 1
+
+
+def pytest_command(
+    selected: list[Path], workers: int | None = None, mode: str = "load"
+) -> list[str]:
     """Keep the CI runner flags consistent across the isolated shards.
 
     With per-worker databases the worker count is the number of databases made;
@@ -202,6 +258,7 @@ def pytest_command(selected: list[Path], workers: int | None = None) -> list[str
         "--ignore=tests/quality",
         "-n",
         "auto" if workers is None else str(workers),
+        *HANDOUTS[mode],
         # No --timeout: the limit is pyproject.toml's, the same one a laptop uses.
         "--durations=20",
         # Per-test times for scripts/ci/api-test-timings.py; ci.yml uploads it.
@@ -391,6 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"API test shard {shard}/{SHARD_COUNT}: {len(selected)} files")
     clear_rows(api_root)
     env = pytest_env(dict(os.environ))
+    mode = handout(env)
     workers = worker_databases(env)
     if workers is not None:
         # Before pytest: Postgres will not copy a database that has open connections.
@@ -402,7 +460,7 @@ def main(argv: list[str] | None = None) -> int:
             return made
         env[WORKER_DB_COPIED_FROM] = env["DATABASE_URL"]
     status = subprocess.run(
-        pytest_command(selected, workers),
+        pytest_command(selected, workers, mode),
         cwd=api_root,
         env=env,
         check=False,
@@ -413,7 +471,8 @@ def main(argv: list[str] | None = None) -> int:
     proof = 0
     if workers is not None:
         proof = check_worker_databases(api_root, env[WORKER_DB_COPIED_FROM], workers)
-    return status or skips or slow or proof
+    handed = check_handout(api_root) if mode == "file" else 0
+    return status or skips or slow or proof or handed
 
 
 if __name__ == "__main__":

@@ -368,7 +368,7 @@ async def test_ask_while_variant_rendering_gets_in_flight_reply(
     result = await _ask(db, item, creator_id, "Add animation to the title")
     assert result.plan.mode == "respond"
     assert result.plan.turn_value == "recovery"
-    assert "still rendering" in result.plan.response
+    assert "still being made" in result.plan.response
     assert not result.plan.intents
     copilot.assert_not_called()
     assert runs == []
@@ -440,7 +440,7 @@ async def test_router_path_recovers_when_target_missing_without_copilot_first(
         allow_fast_path=False,
     )
     assert result.plan.turn_value == "recovery"
-    assert "still rendering" in result.plan.response
+    assert "still being made" in result.plan.response
     copilot.assert_not_called()
 
 

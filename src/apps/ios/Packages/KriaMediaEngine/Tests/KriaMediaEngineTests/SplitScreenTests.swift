@@ -56,7 +56,7 @@ final class SplitScreenTests: XCTestCase {
     func testActualBackendCompiledRecipeDecodesAndValidates() throws {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "split-screen-backend-recipe", withExtension: "json", subdirectory: "Fixtures"))
         let recipe = try RecipeJSON.decode(Data(contentsOf: url))
-        try recipe.validate()
+        try recipe.validateSplitScreen()
         XCTAssertEqual(TimelineMath.totalDuration(of: recipe), 4)
         let top = try XCTUnwrap(recipe.tracks.flatMap(\.clips).first(where: { $0.id == "top" }))
         let bottom = try XCTUnwrap(recipe.tracks.flatMap(\.clips).first(where: { $0.id == "bottom" }))
@@ -75,6 +75,42 @@ final class SplitScreenTests: XCTestCase {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: RecipeJSON.encode(EditRecipe())) as? [String: Any])
         XCTAssertNil(object["split_screen_sections"])
         XCTAssertEqual(try RecipeJSON.decode(RecipeJSON.encode(EditRecipe())).splitScreenSections, [])
+    }
+
+    func testMontagePresentationWireValidationCapabilityAndEditorGeometry() throws {
+        let offsets = [SplitScreenPanelOffset(x: -0.1, y: 0.05), .init(x: 0, y: 0), .init(x: 0.1, y: -0.05)]
+        let postcards = SplitScreenSection(id: "cards", start: 0, end: 3, panelWeights: [1, 1, 1],
+                                           presentation: .postcards, panelOffsets: offsets)
+        let contact = SplitScreenSection(id: "contact", start: 3, end: 6, panelWeights: [1, 1, 1],
+                                         presentation: .contactSheetReveal, revealPanel: 1)
+        var recipe = EditRecipe(schemaVersion: 2, tracks: [.init(id: "p0", kind: .video, clips: [
+            .init(id: "a", sourceAssetID: "a", sourceDuration: 3, splitScreen: .init(sectionID: "cards", panelIndex: 0)),
+            .init(id: "b", sourceAssetID: "b", sourceDuration: 3, timelineStart: 3, splitScreen: .init(sectionID: "contact", panelIndex: 1)),
+        ])], splitScreenSections: [postcards, contact])
+        try recipe.validateSplitScreen()
+        XCTAssertTrue(recipe.effectiveCapabilities.contains(.montageLayouts))
+        let postcardWire = try JSONEncoder().encode(postcards)
+        XCTAssertEqual(try JSONDecoder().decode(SplitScreenSection.self, from: postcardWire), postcards)
+        let canvas = CGRect(x: 0, y: 0, width: 96, height: 160)
+        XCTAssertNotEqual(postcards.panelRect(index: 0, at: 1, canvas: canvas), postcards.panelRect(index: 1, at: 1, canvas: canvas))
+        XCTAssertEqual(contact.panelRect(index: 1, at: 5.5, canvas: canvas), canvas)
+        XCTAssertNil(contact.panelRect(index: 0, at: 5.5, canvas: canvas))
+
+        recipe.tracks[0].clips[1].sourceDuration = 2
+        XCTAssertThrowsError(try recipe.validateSplitScreen(), "The reveal selection must cover the complete final third")
+
+        XCTAssertThrowsError(try SplitScreenSection(id: "bad", start: 0, end: 1, panelWeights: [1, 1, 1],
+                                                     presentation: .contactSheetReveal).validate())
+        XCTAssertThrowsError(try SplitScreenSection(id: "bad", start: 0, end: 1, panelWeights: [1, 1, 1],
+                                                     presentation: .postcards, panelOffsets: [.init(x: 0, y: 0)]).validate())
+        XCTAssertThrowsError(try SplitScreenSection(id: "bad", start: 0, end: 1, panelWeights: [1, 1, 1],
+                                                     presentation: .postcards, panelOffsets: [.init(x: 0.3, y: 0), .init(x: 0, y: 0), .init(x: 0, y: 0)]).validate())
+        let noncanonical = Data(##"""
+        {"id":"bad","start":0,"end":1,"panel_weights":[1,1,1],"gutter":0,
+         "background_color":"#000000","presentation":"contactSheetReveal","reveal_panel":0}
+        """##.utf8)
+        XCTAssertThrowsError(try RecipeJSON.decoder().decode(SplitScreenSection.self, from: noncanonical),
+                             "The wire accepts the server's token, not the Swift case spelling")
     }
 
 #if canImport(CoreImage)

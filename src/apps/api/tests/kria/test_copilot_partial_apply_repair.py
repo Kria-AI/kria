@@ -58,9 +58,9 @@ CAPABILITIES = {
 HOOK = {"op": "edit_text", "bar_index": 0, "text": "Matcha time"}
 RED_BEACH = {"op": "patch_text_style", "bar_index": 1, "patch": {"color": "#FF3B30"}}
 PAPYRUS_SUNSET = {"op": "patch_text_style", "bar_index": 2, "patch": {"font_family": "Papyrus"}}
-PREPARED = "I prepared the supported changes."
+PREPARED = "I prepared the changes I could make."
 # What a fully valid proposal shows (the phone planner swaps it for its staged line).
-WHOLE_EDIT = "I prepared this edit for the editor to validate and stage."
+WHOLE_EDIT = "I prepared this edit. The editor will check it and apply it."
 
 
 @pytest.fixture

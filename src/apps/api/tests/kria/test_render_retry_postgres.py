@@ -504,19 +504,19 @@ def test_observer_names_the_cause_when_there_is_no_saved_program(client, reason,
     assert event.payload["recovery"] == "ask_user"
     assert event.payload["code"] == reason
     assert cause in event.content
-    assert "retry without rebuilding" not in event.content
-    assert "complete render plan" not in event.content
-    assert "eksiksiz oluşturma planı" not in event.content
+    assert "try again without rebuilding" not in event.content
+    assert "its plan was fully saved" not in event.content
+    assert "planı tam kaydedilmeden" not in event.content
     # The honest next step: a new approved version (there is no retry for this render).
-    way_forward = "ask for a new version" if language is None else "yeni bir sürüm iste"
+    way_forward = "ask me for a new version" if language is None else "yeni bir sürüm iste"
     assert way_forward in event.content
 
 
 @pytest.mark.parametrize(
     ("language", "line"),
     [
-        (None, "complete render plan"),
-        ("tr", "eksiksiz oluşturma planı"),
+        (None, "its plan was fully saved"),
+        ("tr", "planı tam kaydedilmeden"),
     ],
 )
 def test_observer_keeps_the_generic_line_for_a_code_nothing_has_words_for(client, language, line):
@@ -526,7 +526,7 @@ def test_observer_keeps_the_generic_line_for_a_code_nothing_has_words_for(client
     )
     assert event.payload["recovery"] == "ask_user"
     assert line in event.content
-    assert "retry without rebuilding" not in event.content
+    assert "try again without rebuilding" not in event.content
 
 
 def test_expired_retry_approval_does_not_repin(client):

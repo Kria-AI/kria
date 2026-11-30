@@ -43,28 +43,24 @@ struct NativeSpeakerPanel: View {
         NativeEditorLanePanel(title: "You", tabs: [Tab](), tab: $tab, onDone: { session.endTransaction(); onDone() }, heading: String(localized: "You", comment: "Panel title for the speaker (the creator) in the video")) {
             VStack(alignment: .leading, spacing: 12) {
                 if inSection { NativeSpeakerSectionScope(session: session) }
-                Text(scoped
-                    ? String(localized: "Drag yourself to move. Pinch, or drag a corner, to resize. Changes affect only this clip.")
-                    : sectionOnly
-                    ? String(localized: "Drag yourself to move. Pinch, or drag a corner, to resize. Changes affect only this part of the video.")
-                    : String(localized: "Drag yourself on the video to move. Pinch, or drag a corner, to resize. One spot and size for the whole video."))
-                    .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .accessibilityIdentifier("native-editor-speaker-hint")
-                HStack(spacing: 10) {
-                    Text("Size").font(KriaFont.body(13).weight(.semibold))
-                    NativeEditorSlider(session: session, value: Binding(
+                if scoped || sectionOnly {
+                    Text(scoped ? String(localized: "Changes affect only this clip.") : String(localized: "Changes affect only this part of the video."))
+                        .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("native-editor-speaker-hint")
+                }
+                let percent = Int((width * 100).rounded())
+                NativeLabeledSlider(
+                    session: session, title: String(localized: "Size"), accessibilityName: String(localized: "Size"),
+                    value: Binding(
                         get: { session.speakerEditingFrame(for: selected)?.widthFraction ?? 1 },
                         set: { session.setSpeakerFrameWidth($0, for: sliderTarget ?? selected) }
-                    ), in: SpeakerBackgroundLimits.minFrameWidthFraction...1, step: 0.01,
-                    onEditingChanged: { sliderTarget = $0 ? selected : nil }) {
-                        Text("Size")
-                    }
-                    .accessibilityValue(inPanel ? String(localized: "\(Int((width * 100).rounded())) percent of the panel width") : String(localized: "\(Int((width * 100).rounded())) percent of the video width"))
-                    .accessibilityIdentifier("native-editor-speaker-size")
-                    Text("\(Int((width * 100).rounded()))%").font(KriaFont.body(13).monospacedDigit())
-                        .frame(minWidth: 40, alignment: .trailing)
-                }
+                    ),
+                    in: SpeakerBackgroundLimits.minFrameWidthFraction...1, step: 0.01, valueText: "\(percent)%",
+                    accessibilityValue: inPanel ? String(localized: "\(percent) percent of the panel width") : String(localized: "\(percent) percent of the video width"),
+                    identifier: "native-editor-speaker-size",
+                    onEditingChanged: { sliderTarget = $0 ? selected : nil }
+                )
                 HStack(spacing: 4) {
                     ForEach(Self.spots, id: \.preset) { spot in
                         let active = drawsCutOut && (spot.preset == "full" ? session.speakerFrame(for: selected) == nil

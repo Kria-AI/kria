@@ -109,7 +109,7 @@ def test_voiceover_word_text_reaches_recipe_variant_and_selected_camera_sound(mo
 @pytest.mark.parametrize(
     ("words", "expected_message"),
     [
-        (_words(("başka", 4.2, 4.4)), "couldn't safely place"),
+        (_words(("başka", 4.2, 4.4)), "couldn't place"),
         (
             _words(
                 ("Yirmi", 2.0, 2.2),

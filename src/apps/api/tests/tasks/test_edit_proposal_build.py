@@ -3975,13 +3975,13 @@ def test_phone_dry_run_repair_notes_reach_the_proposal_adjustments(monkeypatch) 
 
     def validator(snapshot, assignments):  # noqa: ANN001
         calls.append(assignments)
-        return ["Changed a text font to Inter so it renders on your iPhone"]
+        return ["Changed a text font to Inter so it shows on your iPhone"]
 
     persisted = _phone_draft(monkeypatch, validator, phone=True)
 
     assert calls, "a phone destination must dry-run the phone compiler"
     snapshot = persisted.last_approved.snapshot
-    assert "Changed a text font to Inter so it renders on your iPhone" in snapshot.adjustments
+    assert "Changed a text font to Inter so it shows on your iPhone" in snapshot.adjustments
     assert persisted.planner_fallback is None
 
 

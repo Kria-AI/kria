@@ -9,6 +9,10 @@
         "KriaTests/NativeSplitScreenRowsTests/testSerialReorderMovesClipLocalLanesButKeepsSongAndSpanningOverlay",
         "KriaUITests/NativeEditorInspectorUITests/testReorderSheetAppliesTheWholeOrderInOneUndoStep",
         "KriaUITests/NativeEditorInspectorUITests/testReorderToolbarFitsAllFiveToolsInNarrowEditor",
+        "KriaUITests/NativeEditorInspectorUITests/testStandalonePhotoHoldDragSaveAndReopen",
+        "KriaTests/NativeSplitGapTests/testStandalonePhotoHoldExtendsFromEitherEdgeWithoutChangingItsSource",
+        "KriaTests/NativeEditorSessionTests/testAdmittedTimelinePhotoAppendsThreeSecondPlacementAndUndoRedo",
+        "KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo",
         "KriaTests/RenderedOriginalClockTests/testMixedMontagePhotoQuickCutReordersReopensAndExportsSixFrames"
       ],
       "paths": [
@@ -31,6 +35,13 @@
         "src/apps/ios/Kria/Features/NativeEditorView.swift",
         "src/apps/ios/Kria/Features/NativeEditorMediaViews.swift",
         "src/apps/ios/Kria/Features/NativeEditorSession.swift",
+        "src/apps/ios/Kria/Features/NativeEditorUITestFixtures.swift",
+        "src/apps/ios/Tests/KriaTests/NativeEditorSessionTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeSplitGapTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/EditorLimits.generated.swift",
+        "src/apps/api/app/services/editor_limits.py",
+        "src/apps/api/scripts/generate_native_text_contract.py",
+        "src/apps/api/app/schemas/edit_proposal.py",
         "src/apps/ios/Kria/Resources/Localizable.xcstrings",
         "src/apps/ios/Tests/KriaTests/NativeSplitScreenRowsTests.swift",
         "src/apps/ios/Tests/KriaUITests/NativeEditorInspectorUITests.swift",
@@ -220,6 +231,9 @@
         "src/apps/api/app/cli/verify_device_export.py",
         "src/apps/api/app/cli/benchmark_device_export.py",
         "src/apps/api/tests/integration/test_actual_export_verification.py",
+        "src/apps/api/tests/integration/test_actual_export_frame_clock.py",
+        "src/apps/api/tests/integration/test_actual_export_titles.py",
+        "src/apps/api/tests/integration/test_actual_export_soft_proxy.py",
         "src/apps/api/tests/integration/test_actual_export_completion.py",
         "src/apps/api/tests/routes/test_actual_export_publication.py",
         "scripts/ios/phone-n2-fullscreen-e2e.py",
@@ -316,6 +330,7 @@
         "src/apps/api/tests/evals/request_following/test_system_chain.py",
         "src/apps/api/tests/evals/request_following/test_system_composition.py",
         "src/apps/api/tests/evals/request_following/test_postdeploy_title_sequence.py",
+        "src/apps/api/tests/evals/request_following/test_runner.py",
         "src/apps/ios/Kria/",
         "src/apps/ios/Packages/KriaMediaEngine/",
         "src/apps/ios/Tests/KriaTests/DeviceMontageRenderE2ETests.swift",
@@ -2008,7 +2023,7 @@
     {
       "id": "kri-729-camera-roll-recommendations",
       "needs_native": true,
-      "api_tests": "tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/integration/test_camera_roll_pilot_cli.py tests/integration/test_camera_roll_retrieval_eval_cli.py tests/integration/test_actual_export_verification.py tests/integration/test_actual_export_completion.py tests/routes/test_actual_export_publication.py tests/integration/test_editorial_taste.py tests/journeys/test_editorial_taste_cli.py tests/evals/test_camera_roll_agents.py tests/journeys/test_editorial_taste_evaluation_cli.py",
+      "api_tests": "tests/integration/test_media_collections.py tests/integration/test_camera_roll_execution.py tests/integration/test_camera_roll_pilot_cli.py tests/integration/test_camera_roll_retrieval_eval_cli.py tests/integration/test_actual_export_verification.py tests/integration/test_actual_export_frame_clock.py tests/integration/test_actual_export_titles.py tests/integration/test_actual_export_soft_proxy.py tests/integration/test_actual_export_completion.py tests/routes/test_actual_export_publication.py tests/integration/test_editorial_taste.py tests/journeys/test_editorial_taste_cli.py tests/evals/test_camera_roll_agents.py tests/journeys/test_editorial_taste_evaluation_cli.py",
       "xctests": [
         "KriaTests/CameraRollCollectionTests/testAllAddedAssetsSurviveResumeWithoutASecondSelection",
         "KriaTests/CameraRollCollectionTests/testSelectionResumeCorrectionsAndRemoval",
@@ -3796,6 +3811,36 @@
       ]
     },
     {
+      "id": "creative-montage-layouts",
+      "needs_native": true,
+      "api_tests": "tests/services/test_montage_layout_suggestions.py tests/kria/test_creative_montage_layouts.py",
+      "xctests": [
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateBuildsDetachedThreePanelSectionWithoutChangingTimelineLength",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateKeepsAStillSourceAtItsOriginalSourcePosition",
+        "KriaTests/NativeMontageLayoutProposalTests/testCandidateRejectsStaleOrComplexAnchorInsteadOfChangingTheTimeline",
+        "KriaTests/NativeMontageLayoutProposalTests/testProposalDecoderRejectsUnknownFieldsAndSectionWireRejectsInvalidCreativeShape",
+        "KriaTests/NativeMontageLayoutProposalTests/testContactSheetRevealKeepsTheAnchorPanelAcrossItsFinalThird",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeSectionResizeBorrowsOnlyFromItsAnchorTail",
+        "KriaTests/NativeMontageLayoutProposalTests/testBothCreativeBoundariesPreserveOutsideClockAndPanelChoices",
+        "KriaTests/NativeMontageLayoutProposalTests/testCreativeStartRefusesToBorrowAnUnrelatedPrecedingClip",
+        "KriaTests/NativeMontagePanelEditingTests/testCreativePanelsKeepPeersAndOutsideTimelineThroughCropReplaceTrimAndUndo",
+        "KriaTests/NativeMontagePanelEditingTests/testStartAndEndHaveIndependentUndoAndRedoEntries"
+      ],
+      "paths": [
+        "src/apps/api/app/services/montage_layout_suggestions.py",
+        "src/apps/api/tests/services/test_montage_layout_suggestions.py",
+        "src/apps/api/tests/kria/test_creative_montage_layouts.py",
+        "src/apps/ios/Kria/Core/NativeMontageLayoutProposal.swift",
+        "src/apps/ios/Kria/Features/NativeMontageLayoutPreview.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPanel.swift",
+        "src/apps/ios/Kria/Features/NativeSplitPreviewOverlay.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontageLayoutProposalTests.swift",
+        "src/apps/ios/Tests/KriaTests/NativeMontagePanelEditingTests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontagePreviewPlaybackUITests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeMontageLayoutUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1264-overlay-card-style",
       "needs_native": true,
       "api_tests": "tests/routes/test_overlay_card_style.py tests/routes/test_overlay_card_tilt.py tests/routes/test_overlay_card_tilt_chat.py",
@@ -4192,13 +4237,14 @@
     {
       "id": "kri-1660-intro-look-ask",
       "needs_native": false,
-      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py",
+      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
       "paths": [
         "src/apps/api/app/pipeline/intro_look_fit.py",
         "src/apps/api/app/kria/intro_look_ask.py",
         "src/apps/api/tests/pipeline/test_intro_look_fit.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
-        "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py"
+        "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py",
+        "src/apps/api/tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py"
       ]
     },
     {

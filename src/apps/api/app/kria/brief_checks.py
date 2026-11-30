@@ -4372,9 +4372,9 @@ def _check_per_clip_text(req: BriefRequirement, facts: PlanFacts) -> Requirement
                 "partial",
                 say(
                     en=(
-                        "{len_bad} of {len_facts_per_clip_text} labels still show more than "
-                        "the hour. A re-render can't reformat them; ask me again to change "
-                        "them in the editor."
+                        "{len_bad} of {len_facts_per_clip_text} labels still show more than the "
+                        "hour. Making the video again can't reformat them; ask me again to "
+                        "change them in the editor."
                     ),
                     tr=(
                         "{len_facts_per_clip_text} etiketin {len_bad} tanesi hâlâ saatten "
@@ -6774,8 +6774,8 @@ def _ending_clip_why(code: str | None) -> str:
         )
     if code == "media_lanes_disabled":
         return say(
-            en="This iPhone render can't place pictures and videos around your talk yet",
-            tr="Bu iPhone oluşturması konuşmanın çevresine resim ve video koyamıyor henüz",
+            en="Your iPhone can't place pictures and videos around your talk yet",
+            tr="iPhone'un konuşmanın çevresine henüz resim ve video koyamıyor",
         )
     if code == "audio_mix_not_verified":
         return say(
@@ -9654,7 +9654,7 @@ def _timed_card_problem(card: TimedCardFact) -> str:
             name=name,
         )
     return say(
-        en="The small card of {name} couldn't be drawn on this render",
+        en="The small card of {name} couldn't be drawn on this video",
         tr="{name} küçük kartı bu videoya çizilemedi",
         name=name,
     )

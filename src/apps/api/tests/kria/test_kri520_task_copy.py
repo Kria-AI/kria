@@ -128,9 +128,9 @@ def test_every_device_edit_refusal_code_has_turkish_copy() -> None:
 def test_device_refusal_copy_is_the_old_english_and_a_turkish_sibling() -> None:
     decline = {"decline_reason": "capability_unavailable"}
     old_english = (
-        "This render path can't keep that requirement. "
-        "Tell me what you'd like to change and I'll try a different approach. "
-        "That edit was not applied. Your last good version is still available."
+        "I can't keep that part of your request in this kind of video. Tell me what you'd like "
+        "to change and I'll try a different approach. That edit was not applied. Your last good "
+        "version is still available."
     )
     assert kr._device_refusal_copy(decline) == old_english
     assert kr._device_refusal_copy(decline, last_good=False).endswith("Nothing was published.")
@@ -145,9 +145,9 @@ def test_device_refusal_copy_is_the_old_english_and_a_turkish_sibling() -> None:
     with reply_language_for("tr"):
         turkish = kr._device_refusal_copy(decline)
         assert turkish == (
-            "Bu video hazırlama yolu bu isteği koruyamıyor. "
-            "Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim. "
-            "Bu düzenleme uygulanmadı. Son iyi sürümün hâlâ duruyor."
+            "Bu tür videoda isteğinin o kısmını koruyamıyorum. Neyi değiştirmek istediğini "
+            "söyle, farklı bir yol deneyeyim. Bu düzenleme uygulanmadı. Son iyi sürümün hâlâ "
+            "duruyor."
         )
         # KRI-667: the contract's own message is English; with no Turkish twin it is left
         # out of a Turkish reply (it used to be carried as written, mid-Turkish).
@@ -159,8 +159,8 @@ def test_device_refusal_copy_is_the_old_english_and_a_turkish_sibling() -> None:
 
 def test_phone_gate_refusal_ends_with_the_way_forward_in_each_language() -> None:
     assert kr._phone_gate_refusal_copy("not_a_reason") == (
-        "That kind of edit isn't available for iPhone renders yet. "
-        "Tell me what you'd like to change and I'll try a different approach."
+        "That kind of edit isn't available for videos made on your iPhone yet. Tell me what "
+        "you'd like to change and I'll try a different approach."
     )
     with reply_language_for("tr"):
         assert kr._phone_gate_refusal_copy("not_a_reason") == (
@@ -174,8 +174,8 @@ def test_phone_gate_refusal_ends_with_the_way_forward_in_each_language() -> None
 
 def test_render_ready_review_is_byte_identical_english_and_turkish_for_a_turkish_chat() -> None:
     assert kr._render_ready_review_copy("original_text") == (
-        "The original text cut is ready. The approved render finished; review the opening, "
-        "pacing, and text, then tell me what you want changed."
+        "The original text cut is ready. Watch the opening, the pacing and the text, then tell "
+        "me what you'd like to change."
     )
     with reply_language_for("tr"):
         assert kr._render_ready_review_copy("original_text").startswith(
@@ -231,13 +231,10 @@ def test_paraphrase_guard_replacement_follows_the_chat_language() -> None:
         "context",
     )
     english = kr._useful_plan(echo, user_message="Make a fast matcha launch video").plan.response
-    assert english == (
-        "I need one concrete creative choice before I can make a useful edit decision. "
-        "Which moment should viewers remember?"
-    )
+    assert english == "One question before I plan this: which moment should viewers remember?"
     with reply_language_for("tr"):
         turkish = kr._useful_plan(echo, user_message="Make a fast matcha launch video").plan
-    assert turkish.response.startswith("Anlamlı bir düzenleme kararı")
+    assert turkish.response.startswith("Planlamadan önce bir sorum var")
     assert turkish.turn_value == "question"
 
     act = PlannedKriaTurn(

@@ -277,8 +277,8 @@ _KNOWN_TR: dict[str, str] = {
         "Bu videoyu sona ekleyemedim: bu iPhone Visuals'taki videoları henüz oynatamıyor."
     ),
     ENDING_CLIP_NOTICES["media_lanes_disabled"]: (
-        "Bu videoyu sona ekleyemedim: bu iPhone oluşturması konuşmanın çevresine resim ve "
-        "video koyamıyor henüz."
+        "Bu videoyu sona ekleyemedim: bu iPhone oluşturması konuşmanın çevresine resim ve video "
+        "koyamıyor henüz."
     ),
     ENDING_CLIP_NOTICES["audio_mix_not_verified"]: (
         "Bunu kendi sesiyle sona ekleyemedim: bu iPhone sesini videoya karıştıramıyor henüz."
@@ -693,7 +693,7 @@ def _refusal_question(exc: ValueError, strategy: CreativeStrategy) -> RefusedStr
                 if edit_format == "subtitled"
                 else say(
                     en=(
-                        "This voiceover edit renders on your iPhone, which can't show a title "
+                        "This voiceover edit is made on your iPhone, which can't show a title "
                         "yet. Should I make it without the title?"
                     ),
                     tr=(
@@ -801,7 +801,7 @@ def _refusal_question(exc: ValueError, strategy: CreativeStrategy) -> RefusedStr
         return RefusedStrategy(
             question=say(
                 en=(
-                    "This edit renders on your iPhone, and it can't use some of the media you "
+                    "This edit is made on your iPhone, and it can't use some of the media you "
                     "picked. Should I make it with just this project's clips?"
                 ),
                 tr=(
@@ -865,12 +865,12 @@ def _refusal_question(exc: ValueError, strategy: CreativeStrategy) -> RefusedStr
     return RefusedStrategy(
         question=say(
             en=(
-                "I couldn't apply that exact direction to this edit. Could you say what "
-                "matters most, and I'll build around it?"
+                "I couldn't do that exactly on this edit. Tell me what matters most and I'll "
+                "build around it."
             ),
             tr=(
-                "İstediğin yönü bu düzenlemeye aynen uygulayamadım. En çok neyin önemli "
-                "olduğunu söyler misin, ona göre kurayım?"
+                "Bunu bu düzenlemede aynen yapamadım. En çok neyin önemli olduğunu söyle, ona "
+                "göre kurayım."
             ),
         ),
         code="strategy_invalid",
@@ -1287,7 +1287,7 @@ def _omission_notice(field: str, strategy: CreativeStrategy) -> str:
     else:
         detail = str(value)
     return say(
-        en='This edit cannot render {name}, so I left it out: "{detail}".',
+        en='This edit can\'t show {name}, so I left it out: "{detail}".',
         tr='Bu düzenlemede {name} gösterilemiyor, o yüzden çıkardım: "{detail}".',
         name=name,
         detail=detail,

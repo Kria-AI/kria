@@ -2,6 +2,185 @@ import XCTest
 
 @MainActor
 final class AttachmentFlowUITests: XCTestCase {
+    func testMontageMediaSheetScreens() {
+        let app = openMontageMediaSheets()
+        let attach = app.buttons["chat-attach"]
+        let back = app.buttons["attachment-back"]
+        XCTAssertEqual(back.label, "Back")
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertTrue(back.isHittable); back.tap()
+        XCTAssertTrue(app.staticTexts["Add footage"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Photos play as clips in your montage."].exists)
+        XCTAssertTrue(app.staticTexts["Photos and videos"].exists)
+        XCTAssertFalse(app.buttons["source-record"].exists)
+        capture(app, "01-add-footage")
+        app.buttons["attachment-next"].tap()
+        XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["You’ve added 1 clip, the most for this edit."].exists)
+        capture(app, "02-songs")
+        app.buttons["song-continue"].tap()
+        XCTAssertTrue(app.staticTexts["Add overlays"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["generate-image"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Optional photos and supporting clips can add context to your video."].exists)
+        capture(app, "03-overlays")
+        XCTAssertTrue(back.isHittable); back.tap()
+        XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 10))
+        app.buttons["attachment-close"].tap()
+        XCTAssertTrue(attach.waitForExistence(timeout: 10))
+    }
+
+    func testMontageSavedUploadsEmptyStateOffersPhotosWithoutReuseCopy() {
+        let app = openMontageSavedUploads()
+        XCTAssertTrue(app.staticTexts["No saved uploads yet"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Choose photos or videos from Photos or Files."].exists)
+        XCTAssertFalse(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "will appear here for reuse")).firstMatch.exists)
+        let photos = app.buttons["Choose from Photos"]
+        XCTAssertTrue(photos.exists)
+        capture(app, "06-montage-saved-uploads-empty")
+        app.buttons["saved-uploads-cancel"].tap()
+        XCTAssertTrue(app.buttons["montage-footage-upload"].waitForExistence(timeout: 10))
+    }
+
+    func testMontageSavedPhotoRelinkNamesTheOriginalPhotoOrVideo() {
+        let app = openMontageSavedUploads(brokenSavedPhoto: true)
+        let photo = app.buttons["saved-upload-tile-AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 10)); photo.tap()
+        let error = app.staticTexts["saved-uploads-error"]
+        XCTAssertTrue(error.waitForExistence(timeout: 10))
+        XCTAssertTrue(error.label.hasPrefix("Choose the matching original photo or video from Files."))
+        XCTAssertFalse(error.label.contains("match the original video"))
+        XCTAssertTrue((photo.value as? String)?.hasPrefix("Not selected") == true)
+    }
+
+    func testMontageKeepsTheNoticeForAnUnreadableFileWithoutAnUploadRow() {
+        let app = openMontageMediaSheets(unreadableFile: true)
+        app.buttons["attachment-back"].tap()
+        let footage = app.scrollViews["attachment-step-footage"]
+        let notice = footage.staticTexts["Selected item: This file couldn’t be read. Try Files or choose it again."]
+        XCTAssertTrue(notice.waitForExistence(timeout: 10))
+        XCTAssertFalse(footage.buttons["Retry"].exists)
+        footage.buttons["Dismiss"].tap()
+        XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
+    }
+
+    private func openMontageSavedUploads(brokenSavedPhoto: Bool = false) -> XCUIApplication {
+        let app = openMontageMediaSheets(brokenSavedPhoto: brokenSavedPhoto)
+        app.buttons["attachment-back"].tap()
+        app.buttons["montage-footage-upload"].tap()
+        let saved = app.buttons["saved-uploads-open"]
+        XCTAssertTrue(saved.waitForExistence(timeout: 10)); saved.tap()
+        return app
+    }
+
+    func testMixedMontageFootageConfirmsOnceAndKeepsSuccessfulPicksInOrder() {
+        let app = openMontageMediaSheets(mixedImport: true)
+        app.buttons["attachment-back"].tap()
+        let upload = app.buttons["montage-footage-upload"]
+        let photos = app.buttons["upload-source-photos"]
+        let confirm = app.buttons["photos-picker-done"]
+        let cancel = app.buttons["gallery-cancel"]
+        func openPhotos() {
+            XCTAssertTrue(upload.waitForExistence(timeout: 10)); upload.tap()
+            XCTAssertTrue(photos.waitForExistence(timeout: 10)); photos.tap()
+            let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+            let end = Date().addingTimeInterval(30)
+            while !confirm.exists, Date() < end {
+                if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            }
+            XCTAssertTrue(confirm.exists)
+        }
+        func tiles(_ label: String) -> XCUIElementQuery {
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label BEGINSWITH %@", "gallery-tile-", label))
+        }
+        openPhotos()
+        XCTAssertFalse(app.buttons["gallery-record"].exists)
+        let photo = tiles("Photo").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 10)); photo.tap()
+        cancel.tap()
+        XCTAssertTrue(upload.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["audit-good.png"].exists)
+        openPhotos()
+        let video = tiles("Video,").firstMatch
+        XCTAssertTrue(video.exists)
+        XCTAssertEqual(photo.value as? String, "Not selected")
+        photo.tap(); video.tap(); tiles("Photo").element(boundBy: 1).tap(); tiles("Video,").element(boundBy: 1).tap()
+        XCTAssertEqual(photo.value as? String, "Selected, 1")
+        XCTAssertEqual(video.value as? String, "Selected, 2")
+        XCTAssertEqual(confirm.label, "Add 4 items")
+        capture(app, "04-mixed-gallery-confirmation")
+        confirm.tap()
+        XCTAssertTrue(app.staticTexts["footage-selection-message"].waitForExistence(timeout: 10))
+        let photoRow = app.buttons["Remove audit-good.png"]
+        XCTAssertTrue(photoRow.waitForExistence(timeout: 35))
+        let addedVideo = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND NOT label IN %@", "Remove ", ["Remove sample.mov", "Remove audit-good.png"]))
+        XCTAssertTrue(addedVideo.firstMatch.waitForExistence(timeout: 25))
+        XCTAssertEqual(addedVideo.count, 1)
+        XCTAssertLessThan(photoRow.frame.minY, addedVideo.firstMatch.frame.minY)
+        let footage = app.scrollViews["attachment-step-footage"]
+        let failed = footage.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Upload failed")).firstMatch
+        XCTAssertTrue(failed.waitForExistence(timeout: 20))
+        XCTAssertFalse(footage.staticTexts.containing(NSPredicate(format: "label BEGINSWITH %@", "audit-fail.png:")).firstMatch.exists)
+        XCTAssertFalse(footage.buttons["Retry attach"].exists)
+        capture(app, "05-mixed-footage-after-add")
+        XCTAssertEqual(footage.buttons.matching(identifier: "Retry").count, 1)
+        footage.buttons["Retry"].tap()
+        XCTAssertTrue(app.buttons["Remove audit-fail.png"].waitForExistence(timeout: 15))
+        XCTAssertFalse(failed.exists)
+        XCTAssertFalse(app.staticTexts["Kria couldn’t complete that request."].exists)
+        app.buttons["attachment-next"].tap()
+        XCTAssertTrue(app.staticTexts["Your song"].waitForExistence(timeout: 10))
+        app.buttons["attachment-back"].tap()
+        XCTAssertTrue(photoRow.waitForExistence(timeout: 10))
+    }
+
+    func testMontageSongUploadOpensAudioSources() {
+        let app = openMontageMediaSheets(attachedSong: false)
+        XCTAssertTrue(app.staticTexts["From Files"].exists)
+        XCTAssertTrue(app.staticTexts["song-rights-note"].exists)
+        capture(app, "02b-songs-upload")
+        app.buttons["source-upload"].tap()
+        XCTAssertTrue(app.buttons["upload-source-files"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["upload-source-photos"].exists)
+    }
+
+    private func openMontageMediaSheets(mixedImport: Bool = false, attachedSong: Bool = true, brokenSavedPhoto: Bool = false, unreadableFile: Bool = false) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"] + (mixedImport ? ["-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos", "-ui-testing-mixed-montage-photos"] : [])
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v2"
+        app.launchEnvironment["KRIA_CHAT_DEVICE_RENDER"] = "ready"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA"] = "1"
+        app.launchEnvironment["KRIA_CHAT_FIXTURE_MEDIA_DURATION"] = "4"
+        if attachedSong { app.launchEnvironment["KRIA_CHAT_SONG_RANGE"] = "1" }
+        else { app.launchEnvironment["KRIA_CHAT_SONG_ORDER"] = "list" }
+        app.launchEnvironment["KRIA_GENERATED_MEDIA"] = "1"
+        app.launchEnvironment["KRIA_CHAT_MONTAGE_MEDIA_AUDIT"] = "1"
+        if brokenSavedPhoto { app.launchEnvironment["KRIA_CHAT_MONTAGE_SAVED_RELINK"] = "1" }
+        if unreadableFile { app.launchEnvironment["KRIA_CHAT_FIXTURE_UPLOAD_FAILURE"] = "1" }
+        if mixedImport {
+            app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
+            app.launchEnvironment["KRIA_CHAT_MONTAGE_MAX_CLIPS"] = "2"
+            app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "2"
+        }
+        app.launch()
+        let projects = app.buttons["Open projects"]
+        XCTAssertTrue(projects.waitForExistence(timeout: 20)); projects.tap()
+        let newChat = app.buttons["drawer-new-chat"]
+        XCTAssertTrue(newChat.waitForExistence(timeout: 10))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: newChat)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 20), .completed)
+        newChat.tap()
+        XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 15))
+        app.chooseFormat("montage")
+        let attach = app.buttons["chat-attach"]
+        XCTAssertTrue(attach.waitForExistence(timeout: 10)); attach.tap()
+        XCTAssertFalse(app.buttons["attach-record"].exists)
+        let song = app.buttons["attach-song"]
+        XCTAssertTrue(song.waitForExistence(timeout: 10)); song.tap()
+        XCTAssertTrue(app.buttons[attachedSong ? "song-continue" : "song-skip"].waitForExistence(timeout: 10))
+        return app
+    }
+
     func testNarratedAttachmentsSwipeAndRequireExplicitAudioChoice() {
         let app = launchAttachments()
         XCTAssertTrue(app.staticTexts["Add footage"].waitForExistence(timeout: 5))

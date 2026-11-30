@@ -836,7 +836,8 @@ on a real device.
 
 ## Asked before generation (KRI-1660)
 
-Emir's rulings (2026-11-29): on every Talking video the chat asks which intro look she wants
+Emir's rulings (2026-11-29): on every video the phone draws an opening title for (Talking first,
+then every route below, "Every route" further down) the chat asks which intro look she wants
 before the video is made, so the first render already draws it. Nothing is remembered per
 creator. The skip is a fourth tile, "Just the title", and no option is recommended, so the card
 has no "Let Kria decide". The ask comes last in the turn's sequence, after the text design.
@@ -884,7 +885,8 @@ look the worker draws, unless her real face leaves no clean spot.
    the worker draws the kill-switch control's rows byte for byte.
 6. Asked where the worker refuses: a logo above the title, her own title-look ask, an older
    approving build and landscape stamp nothing.
-7. Asked outside phone Talking: montage, narrated, cloud, no title, one word: none asked.
+7. Asked where no phone route draws an opening title: a voiceover montage, cloud, no title, one
+   word: none asked (narrated and montage are asked since the follow-up below).
 8. Re-asked or holding approval: asked once; `open_conflicts` leaves it out.
 9. The tile differs from the render: a look's stamp through the worker's `fit_intro_scene` on the
    same typical speaker draws exactly the tile's rows. Her real face can still move the zone or
@@ -920,5 +922,63 @@ it with no note (only a look that fits nowhere is said). Fonts she excluded in s
 not known at ask time, so her tap wins over them. A landscape pick, her own title-look ask or an
 older approving build at approval drops the look with no note.
 
+### Every route with a phone opening title
+
+Emir's ruling (2026-11-29, follow-up): the ask and the pin work for every product that draws a
+phone opening title, not only Talking.
+
+| Route (`RouteId`) | Title family | Title at ask time | Drawn by |
+| --- | --- | --- | --- |
+| Talking (`talking_head`, `subtitled`) | `opening-title` | `opening_title` | `_intro_scene_title_rows`, unchanged |
+| Narrated (`narrated`, a recorded voiceover) | `narrated-title` | `opening_title` | `compile_phone_narrated_plan(intro_look=)` |
+| Unified montage (`unified_montage`, a background song too) | `guided-title` | `unified_montage.montage_title` | `_guided_creator_look` in `_run_phone_guided_job` |
+| Lip-sync song montage (`lipsync_song`) | `guided-title` | `_title` with no labels | the same `_guided_creator_look` |
+
+* **One target.** `intro_look_fit.look_target(creator_id, strategy, brief, media)` names the
+  route and the words, read by the question, by `intro_look_answer` (now given the title) and by
+  the dispatch stamp (with the binding's brief and media), her words as the route draws them
+  (spaces collapsed; a title the route would cut, past 80 or 100 characters, is not asked).
+  Talking keeps its own predicate. Not asked: a title the route animates (`narrated_title_entrance`, `planned_title_entrance`, a title
+  or text entrance in her words), bends or holds; a montage whose clips vote landscape
+  (`render_shape.vote_orientation`, what an unchosen montage renders).
+* **One gate.** `intro_look_applies(route=...)` takes the family; off Talking a `title_animation`
+  or a typed `opening_title_duration_s` in the plan is not asked.
+* **The looks.** `fitted_intro_looks(..., family)`: on no face off Talking (no speaker is known),
+  top band only, rows in the route's family; the cache key has the family. The tiles sit over her
+  first clip. "Just the title" is the route's own title row through the route's own style pass
+  under the draft's policy, with nothing sampled and no font model (`guided_story.TITLE_PX_*`, the
+  sizes the projection uses).
+* **One worker function.** `intro_scene_pick.draw_creator_look`: only a creator stamp
+  (`source: creator`; the seeded and model arms stay Talking's), only on one plain row (no
+  entrance, no bend) whose words are the ones she was asked about (the stamp's seed), fitted with
+  `fit_intro_scene` on top-band zones clear of the render's sampled faces and of the other text in
+  the title's window, remapped to the family, inked and outlined on the sampled frames. Narrated
+  styles its captions first when she has a look, so the look is fitted clear of them (Talking's
+  order); a look that does not compile is not drawn. The guided writer swaps it in after the text
+  pass and the face placement and before the first compile. The contract repair reads an intro
+  stack as one title (`phone_plan_repair._shown_rows`), as the pin-time check does.
+* **The note.** Off Talking the variant keeps `intro_look_fit = {intro_scene, reason}` when her
+  look was fitted; `unfitted_look_note` reads it beside Talking's `opening_title_placement`.
+
+**Failure list and guards** (`tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py`: real
+PostgreSQL, the real gate, `dispatch_item_render_for` and each route's real writer, EN and TR):
+her pick on the variant's rows and in the recipe; the captions clear of every line (on drawn
+ink); "Just the title", unanswered and an older title's answer equal the kill-switch control's
+variant and recipe; a seeded stamp is left alone; not asked with an entrance (plan or brief), a
+hold or landscape clips; a face that leaves no room keeps the plain title and the reply says so;
+the repair does not put her title back on top of the stack (her words once); each tile equals the
+title the writer draws.
+
+**Known limits.** A self-narrated Talking draft and a guided story from an approved proposal
+(no `RouteId`) are not asked. The window is assumed `_HOLD_S` at ask time (narrated holds to the
+first sentence, a montage 2.2 or 3.2 s). A montage title the planner drops at render (a
+whole-video pin, the first label already saying it) draws no title and says nothing. A render that
+refuses her look for another reason than fit (another title, an entrance after all) keeps the
+plain title with no note. A stamped narrated job styles its captions first even when the look
+then falls back to the plain title. The montage writer fits the look with no spoken-language hint
+(a Turkish title is still found by its letters). The tile's font is the draft policy's
+deterministic pick; the render's font model may choose another face.
+
 **Rollback.** `INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL=999` (Fly secret, api and worker restart): no
-ask and no stamp. Jobs already stamped keep their look; "Try intro styles" is unchanged.
+ask and no stamp on any route. Jobs already stamped keep their look; "Try intro styles" is
+unchanged.

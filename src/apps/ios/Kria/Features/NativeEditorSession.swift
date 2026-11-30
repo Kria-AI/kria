@@ -2319,7 +2319,21 @@ enum EditorOpenIntent { case warm, open }
                 ? "fixture-split-controls-item" : "fixture-speaker-background-item"
             variantKey = "initial"
         }
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-hold") {
+            api = NativeEditorUITestCommitTransport.api()
+            itemID = "fixture-photo-hold-item"
+            variantKey = "guided_story"
+        }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-delayed-source") { loadState = .loading }
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout") {
+            previewVariant = NativeEditorUITestFixtures.montageLayoutVariant
+            if ProcessInfo.processInfo.environment["KRIA_MONTAGE_EVIDENCE"] == "1" {
+                jobID = draft.projectID
+                // The bundled opening video is only a placeholder. It never
+                // represents the layout saved and reopened by this fixture.
+                finishedRenderIsCurrent = false
+            }
+        }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-song-reference") {
             previewVariant = NativeEditorUITestFixtures.songReferenceVariant
         }
@@ -2651,7 +2665,13 @@ enum EditorOpenIntent { case warm, open }
     /// avoids the compatibility `draft` encoder on playback-clock ticks.
     var timelineClips: [EditorClip] {
         if let timelineClipsCache { return timelineClipsCache }
-        let clips = timelineProjection.clipWindows.compactMap { window -> EditorClip? in
+        let clips = projectedClips(document, through: timelineProjection)
+        timelineClipsCache = clips
+        return clips
+    }
+
+    private func projectedClips(_ document: EditorDocument, through projection: NativeEditorTimelineProjection) -> [EditorClip] {
+        projection.clipWindows.compactMap { window -> EditorClip? in
             guard document.clips.indices.contains(window.sourceIndex) else { return nil }
             let slot = document.clips[window.sourceIndex]
             let id = clipID(for: slot.id)
@@ -2659,7 +2679,7 @@ enum EditorOpenIntent { case warm, open }
             // tail. Source trimming remains based on the authored moving clip,
             // otherwise that hold would ask the decoder for frames beyond the
             // source asset.
-            let authoredWindow = timelineProjection.baseClipWindows.first { $0.sourceIndex == window.sourceIndex }
+            let authoredWindow = projection.baseClipWindows.first { $0.sourceIndex == window.sourceIndex }
             let movingDuration = max(minimumClipDuration, slot.durationS ?? authoredWindow.map { $0.end - $0.start } ?? window.end - window.start)
             let sourceStart = max(0, slot.inS)
             let sourceDuration = Self.number(slot.raw["source_duration_s"] ?? slot.raw["source_duration"])
@@ -2694,8 +2714,6 @@ enum EditorOpenIntent { case warm, open }
                 slotID: slot.id
             )
         }
-        timelineClipsCache = clips
-        return clips
     }
 
     func load(api: any KriaAPIClient, threadID: UUID, variantID: String? = nil, allowPlaybackFallback: Bool = true, loadEpoch: UInt64? = nil) async {
@@ -4315,7 +4333,8 @@ enum EditorOpenIntent { case warm, open }
                     sourceURL = root.appendingPathComponent(name)
                     sourceFingerprint = try SHA256Fingerprinter().fingerprint(file: sourceURL)
                 }
-                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-color-cuts") {
+                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-color-cuts")
+                    || (ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-photo-hold") && index < 2) {
                     sourceURL = FileManager.default.temporaryDirectory.appendingPathComponent("scrub-color-\(index).png")
                     let image = UIGraphicsImageRenderer(size: CGSize(width: 96, height: 160)).image { context in
                         (index == 0 ? UIColor.red : UIColor.blue).setFill()
@@ -4352,8 +4371,15 @@ enum EditorOpenIntent { case warm, open }
                 // This account-free fixture has no narration/song bed. Supplying a real
                 // source resolver must not trigger a device-recipe API fetch for that empty lane.
                 deviceNarrationResolutionGeneration = narrationOwnerGeneration(document)
-                // Resolve the admitted photo through the ordinary verified disk-cache path on selection.
-                resolvedSources?.removeValue(forKey: 1)
+                if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-montage-layout") {
+                    // This fixture already includes the photo. Its videos are
+                    // fixture-local, so the add-source pool only describes the still.
+                    resolvedSources?[1] = ResolvedEditorSource(
+                        clipIndex: 1, mediaID: "fixture-source-1", asset: asset, url: storedPhoto)
+                } else {
+                    // Resolve the admitted photo through the ordinary verified disk-cache path on selection.
+                    resolvedSources?.removeValue(forKey: 1)
+                }
             }
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-global-layers") {
                 let greenURL = FileManager.default.temporaryDirectory.appendingPathComponent("boundary-green.png")
@@ -5838,6 +5864,7 @@ enum EditorOpenIntent { case warm, open }
         let sourceDuration = Self.number(slot.raw["source_duration_s"] ?? slot.raw["source_duration"])
         let sourceIn = max(0, slot.inS)
         let currentDuration = max(minimumClipDuration, slot.durationS ?? minimumClipDuration)
+        let still = isStillSlot(slot)
         // One geometry for every way of changing a window (KRI-770): the Range sheet and this edge drag both
         // go through `KriaSourceWindowGeometry`, which is rate-aware, never returns a length under the 0.1 s
         // minimum (computing `(in + 0.1) - in` directly gives 0.09999999999999998, which the server refused),
@@ -5845,7 +5872,18 @@ enum EditorOpenIntent { case warm, open }
         let rate = Self.explicitPlaybackRate(slot)
         let window = KriaSourceWindowGeometry.Window(start: sourceIn, length: currentDuration)
         var resized: KriaSourceWindowGeometry.Window
-        if slot.raw["freeze_frame_s"]?.numberValue != nil {
+        if still, slot.splitSectionID == nil {
+            // A still has an output hold, not a finite source window. Both edges resize
+            // the hold; the serial clip's start stays fixed and later clips ripple.
+            // Save limits the sum of standalone lengths (before transition overlaps).
+            let serialDuration = next.clips.filter { !$0.removed && $0.splitSectionID == nil }
+                .reduce(0.0) { $0 + max(minimumClipDuration, $1.durationS ?? minimumClipDuration) }
+            let splitDuration = next.splitScreenSections.reduce(0.0) { $0 + $1.durationS }
+            let available = EditorLimits.maxTimelineSeconds - serialDuration - splitDuration + currentDuration
+            let limit = max(currentDuration, available)
+            let delta = active.edge == .leading ? -translation : translation
+            resized = .init(start: slot.inS, length: min(limit, max(minimumClipDuration, currentDuration + delta)))
+        } else if slot.raw["freeze_frame_s"]?.numberValue != nil {
             switch active.edge {
             case .leading:
                 let delta = min(max(translation, -sourceIn / rate), currentDuration - minimumClipDuration)
@@ -5900,7 +5938,8 @@ enum EditorOpenIntent { case warm, open }
                     snap = ends.filter { abs($0 - target) < 0.25 }.min { abs($0 - target) < abs($1 - target) }
                     target = snap ?? (target * 10).rounded() / 10
                 }
-                let room = min(nextStart < end ? end : nextStart, 1800 - (total - section.durationS))
+                let sectionCeiling = section.isCreativeMontageWindow ? section.durationS : Double.infinity
+                let room = min(nextStart < end ? end : nextStart, 1800 - (total - section.durationS), sectionCeiling)
                 let outOfFootage = target > footage + 1e-9 && footage <= room
                 target = max(min(target, footage, room), offset + minimumClipDuration)
                 let aligned = snap.map { abs($0 - target) < 1e-9 } ?? false
@@ -5912,7 +5951,6 @@ enum EditorOpenIntent { case warm, open }
             }
         }
         // A photo has no source clock: only its length changes, and the server refuses a photo with a source offset.
-        let still = isStillSlot(slot)
         if still { resized.start = slot.inS }
         // A gesture that lands back on the baseline must compare equal to it (no phantom undo step).
         if abs(resized.start - slot.inS) >= 1e-9 { slot.raw["source_start_locked"] = .bool(true) }
@@ -9525,11 +9563,33 @@ enum EditorOpenIntent { case warm, open }
     func toggleClipAudio(clipID: String) {
         guard canEditClipAudio, canEditOriginalAudio, let target = clipSlotIndex(clipID) else { return }
         let turningOn = !isClipAudioOn(clipID: clipID)
+        let gain: Double? = turningOn && (document.clips[target].raw["source_audio_volume"]?.numberValue ?? 0) <= 0 ? 1 : nil
+        writeClipSound(target: target, turningOn: turningOn, gain: gain)
+    }
+
+    /// How loud the clip's own sound is: its gain while it is heard, 0 while it is off. Derived from the same state as
+    /// `isClipAudioOn`, so the Volume slider and the renderer cannot disagree.
+    func clipVolume(clipID: String) -> Double {
+        guard isClipAudioOn(clipID: clipID), let index = clipSlotIndex(clipID) else { return 0 }
+        return document.clips[index].raw["source_audio_volume"]?.numberValue ?? 1
+    }
+
+    /// The Clip panel's Volume slider: 0 is off. Raising a silent clip makes it heard exactly as `toggleClipAudio` does
+    /// (clears `muted`, and solos the clip when the whole video's sound is off); lowering to 0 only writes the gain.
+    func setClipVolume(clipID: String, volume: Double) {
+        guard canEditClipAudio, volume.isFinite, (0...2).contains(volume), let target = clipSlotIndex(clipID) else { return }
+        guard volume > 0, !isClipAudioOn(clipID: clipID) else {
+            transactDocument(section: .timeline) { $0.clips[target].raw["source_audio_volume"] = .number(volume) }
+            return
+        }
+        guard canEditOriginalAudio else { return }
+        writeClipSound(target: target, turningOn: true, gain: volume)
+    }
+
+    private func writeClipSound(target: Int, turningOn: Bool, gain: Double?) {
         let levelIsOff = originalAudioLevel <= 0
         transactDocument(sections: [.timeline, .mix]) { doc in
-            if turningOn, (doc.clips[target].raw["source_audio_volume"]?.numberValue ?? 0) <= 0 {
-                doc.clips[target].raw["source_audio_volume"] = .number(1)
-            }
+            if let gain { doc.clips[target].raw["source_audio_volume"] = .number(gain) }
             if turningOn && levelIsOff {
                 doc.mix["original_level"] = .number(1)
                 for index in doc.clips.indices where !doc.clips[index].removed {
@@ -10140,7 +10200,8 @@ enum EditorOpenIntent { case warm, open }
 
     /// `rebasesSplitLanes: false` is only for an edit that keeps every clip's window where it was.
     @discardableResult
-    func transactDocument(sections: Set<EditorSection>, rebasesSplitLanes: Bool = true, rebasesSerialOrder: Bool = false, _ body: (inout EditorDocument) -> Void) -> Bool {
+    func transactDocument(sections: Set<EditorSection>, rebasesSplitLanes: Bool = true, rebasesSerialOrder: Bool = false,
+                          rebasesGuidedLabels: Bool = true, _ body: (inout EditorDocument) -> Void) -> Bool {
         var next = document; body(&next)
         // A section lives while a clip with footage does. Blanks alone have nothing to play, so they go with it.
         let retainedSplitIDs = Set(next.clips.filter { !$0.removed && !$0.isBlank }.compactMap(\.splitSectionID))
@@ -10157,7 +10218,7 @@ enum EditorOpenIntent { case warm, open }
         guard next != document else { return true }
         NativeSpeechTimelineProjection.acknowledgeCaptionEdits(&next, from: document)
         if rebasesSplitLanes { NativeSplitTimelineRebase.rebase(&next, from: document, includesSerialOrder: rebasesSerialOrder) }
-        rebaseGuidedLabels(&next, from: document)
+        if rebasesGuidedLabels { rebaseGuidedLabels(&next, from: document) }
         invalidateDurationSources(for: sections)
         if transactionBaseline == nil { appendUndo(document); redoStack.removeAll() }
         document = next; changedSections.formUnion(sections); refreshDirtyState(); refreshDuration()
@@ -10204,12 +10265,8 @@ enum EditorOpenIntent { case warm, open }
     /// A photo can still crop, but has no source timeline to retime.
     func speedBlockedReason(for selection: EditorSelection?) -> String? {
         guard let selection, selection.kind == .clip else { return nil }
-        if let found = sourceWindowSlot(for: selection) {
-            let kind = found.slot.raw["media_kind"]?.stringValue ?? found.slot.raw["kind"]?.stringValue
-            if kind == "image" { return String(localized: "Photos do not have playback speed.") }
-            if let url = found.clip.sourceClipIndex.flatMap({ resolvedSources?[$0] })?.url, isStill(url) {
-                return String(localized: "Photos do not have playback speed.")
-            }
+        if let found = sourceWindowSlot(for: selection), !found.slot.isBlank, isStillSlot(found.slot) {
+            return String(localized: "Photos do not have playback speed.")
         }
         return rendersOnDevice ? clipSpeedBlockedReason : nil
     }
@@ -10316,9 +10373,7 @@ enum EditorOpenIntent { case warm, open }
             // The timeline is closed for Talking; the leaf alone decides a window change on its own segments.
             if !leaf.editable { return NativePhoneTalkingSource.rangeClosedCopy(reason: leaf.reason) }
         } else if !canEditTimeline || !canEdit(.timeline) { return String(localized: "Clip edits are locked for this render.") }
-        let kind = found.slot.raw["media_kind"]?.stringValue ?? found.slot.raw["kind"]?.stringValue
-        if kind == "image" { return String(localized: "Photos have no range to choose.") }
-        if let url = found.clip.sourceClipIndex.flatMap({ resolvedSources?[$0] })?.url, isStill(url) { return String(localized: "Photos have no range to choose.") }
+        if !found.slot.isBlank, isStillSlot(found.slot) { return String(localized: "Photos have no range to choose.") }
         return nil
     }
 
@@ -12320,9 +12375,107 @@ private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }
 extension NativeEditorSession: NativeEditorExportSource {}
 
 extension NativeEditorSession {
+    var montageLayoutSuggestion: NativeMontageLayoutProposal? {
+        guard canEditSplitScreen, sourcePreviewState == .ready, sourcePreviewSettled,
+              document.capabilities["montage_layouts"]?.editable == true,
+              let value = previewVariant["user_timeline"]?.objectValue?["montage_layout_suggestion"],
+              let data = try? JSONEncoder().encode(value) else { return nil }
+        return try? JSONDecoder().decode(NativeMontageLayoutProposal.self, from: data)
+    }
+
+    func buildMontageLayoutPreview(_ proposal: NativeMontageLayoutProposal) async throws -> NativeMontageLayoutPreview {
+        let baseline = document
+        let sequence = sourcePreviewSequence
+        let owner = api?.mediaLibraryOwner
+        let branding = exportBranding
+        let photos = Set(baseline.clips.filter { isStillSlot($0) }.compactMap(\.id))
+        guard canEditSplitScreen, sourcePreviewState == .ready, sourcePreviewSettled, !isSaving, pendingText == nil,
+              let compiler = sourceCompiler, let sources = resolvedSources,
+              let candidate = proposal.candidate(in: baseline, photoSlots: photos) else {
+            throw RecipeError.invalidTimeline
+        }
+        pausePlayback()
+        var snapshot = candidate.document
+        let projection = NativeEditorInteraction.timelineProjection(slots: snapshot.clips, carousel: snapshot.carouselMoment,
+                                                                    splitSections: snapshot.splitScreenSections)
+        let clips = projectedClips(snapshot, through: projection)
+        let items = timelineItems.filter { $0.kind != .clip }
+        var audio = try await preparePreviewAudio(document: snapshot, sequence: sequence)
+        let songRemoved = userSongRemoved
+        if songRemoved {
+            audio.removeValue(forKey: NativeEditorRenderCompiler.songSourceKey)
+            snapshot.mix.removeValue(forKey: "original_level")
+        }
+        let media = try await preparePreviewMedia(document: snapshot, sequence: sequence)
+        try Task.checkCancellation()
+        guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
+            throw RecipeError.invalidTimeline
+        }
+        let program = try compiler.compile(document: snapshot, clips: clips, items: items, sources: sources,
+            audioSources: audio, mediaSources: media, referenceOnlyMusic: musicPlaybackMode == .referenceOnly,
+            sourceAudioPreserved: sourceAudioPreserved || songRemoved,
+            songBed: audio[NativeEditorRenderCompiler.songSourceKey] == nil ? nil : effectiveSongBed,
+            deviceCaptions: rendersOnDevice, guidedStory: isGuidedStory, songCaptionShift: songCaptionShift,
+            skippedMediaOverlayIDs: skippedPreviewMedia, talkingCutaways: previewTalkingCutaways)
+        let composition = try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
+        try Task.checkCancellation()
+        guard document == baseline, owner == api?.mediaLibraryOwner, sequence == sourcePreviewSequence else {
+            throw RecipeError.invalidTimeline
+        }
+        return NativeMontageLayoutPreview(baseline: baseline, candidate: candidate, composition: composition)
+    }
+
+    @discardableResult func applyMontageLayout(_ preview: NativeMontageLayoutPreview, start: Double) -> Bool {
+        guard canEditSplitScreen, !isSaving, pendingText == nil, document == preview.baseline else { return false }
+        guard transactDocument(sections: [.timeline], rebasesSplitLanes: false, rebasesGuidedLabels: false, {
+            $0 = preview.candidate.document
+        }) else { return false }
+        seek(to: start)
+        selectSplitPanel(sectionID: preview.candidate.sectionID, panel: 0)
+        return true
+    }
+
+    func setMontageRevealPanel(sectionID: String, panel: Int) {
+        guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              document.splitScreenSections[index].presentation == .contactSheetReveal, (0...2).contains(panel) else { return }
+        let length = document.splitScreenSections[index].durationS
+        guard document.clips.contains(where: {
+            !$0.removed && !$0.isBlank && $0.splitSectionID == sectionID && $0.splitPanelIndex == panel
+                && $0.splitOffsetS <= length * (2.0 / 3.0) + 0.000001
+                && $0.splitOffsetS + ($0.durationS ?? 0) >= length - 0.000001
+        }) else {
+            splitScreenActionError = String(localized: "The panel needs footage through the end of the reveal.")
+            return
+        }
+        splitScreenActionError = nil
+        transactDocument(sections: [.timeline], rebasesSplitLanes: false, rebasesGuidedLabels: false) {
+            $0.splitScreenSections[index].revealPanel = panel
+        }
+    }
+
+    func shiftMontagePostcard(sectionID: String, panel: Int, x: Double, y: Double) {
+        guard canEditSplitScreen, let index = document.splitScreenSections.firstIndex(where: { $0.id == sectionID }),
+              document.splitScreenSections[index].presentation == .postcards, (0...2).contains(panel) else { return }
+        var offsets = document.splitScreenSections[index].panelOffsets ?? Array(repeating: SplitScreenPanelOffset(x: 0, y: 0), count: 3)
+        let offset = offsets[panel]
+        offsets[panel] = SplitScreenPanelOffset(x: max(-0.25, min(0.25, offset.x + x)),
+                                               y: max(-0.25, min(0.25, offset.y + y)))
+        transactDocument(sections: [.timeline], rebasesSplitLanes: false, rebasesGuidedLabels: false) {
+            $0.splitScreenSections[index].panelOffsets = offsets
+        }
+    }
+}
+
+extension NativeEditorSession {
     var selectedSplitScreenSectionID: String? {
         guard let selection, selection.kind == .clip, let index = clipSlotIndex(selection.id) else { return nil }
         return document.clips[index].splitSectionID
+    }
+
+    func selectedSplitPanel(in sectionID: String) -> Int? {
+        guard let selection, selection.kind == .clip, let index = clipSlotIndex(selection.id),
+              document.clips[index].splitSectionID == sectionID else { return nil }
+        return document.clips[index].splitPanelIndex
     }
 
     var canEditSplitScreen: Bool {
@@ -12522,7 +12675,7 @@ extension NativeEditorSession {
 
     private func extendedSplitDocument(sectionID: String) -> EditorDocument? {
         guard canEditSplitScreen, document.splitScreenSections.count == 1, let section = document.splitScreenSections.first,
-              section.id == sectionID, document.clips.contains(where: { !$0.removed && $0.splitSectionID == nil }) else { return nil }
+              section.id == sectionID, !section.isCreativeMontageWindow, document.clips.contains(where: { !$0.removed && $0.splitSectionID == nil }) else { return nil }
         return wholeVideoDocument(into: section)
     }
 
@@ -12563,21 +12716,30 @@ extension NativeEditorSession {
     func selectSplitPanel(sectionID: String, panel: Int) {
         guard let context = splitContextAtPlayhead, context.sectionID == sectionID else { return }
         let local = min(currentTime - context.sectionStart, context.section.durationS - 0.000001)
-        guard let slot = document.clips.filter({
-            !$0.removed && $0.splitSectionID == sectionID && $0.splitPanelIndex == panel
-                && $0.splitOffsetS <= local && local < $0.splitOffsetS + ($0.durationS ?? 0)
-        }).max(by: { $0.splitOffsetS < $1.splitOffsetS }) else { return }
-        select(.init(kind: .clip, id: clipID(for: slot.id).uuidString), seekToStart: false)
+        let members = document.clips.filter { !$0.removed && $0.splitSectionID == sectionID && $0.splitPanelIndex == panel }
+        let active = members.filter { $0.splitOffsetS <= local && local < $0.splitOffsetS + ($0.durationS ?? 0) }
+            .max(by: { $0.splitOffsetS < $1.splitOffsetS })
+        let isCreative = context.section.isCreativeMontageWindow
+        let first = isCreative ? members.min(by: { $0.splitOffsetS < $1.splitOffsetS }) : nil
+        guard let slot = active ?? first else { return }
+        select(.init(kind: .clip, id: clipID(for: slot.id).uuidString), seekToStart: active == nil)
     }
 
     func swapSplitPanels(sectionID: String, _ a: Int, _ b: Int) {
         guard canEditSplitScreen, a != b, let section = document.splitScreenSections.first(where: { $0.id == sectionID }),
               (0..<section.panelCount).contains(a), (0..<section.panelCount).contains(b) else { return }
-        transactDocument(section: .timeline) { value in
+        let isCreative = section.isCreativeMontageWindow
+        transactDocument(sections: [.timeline], rebasesSplitLanes: !isCreative,
+                         rebasesGuidedLabels: !isCreative) { value in
             for i in value.clips.indices where value.clips[i].splitSectionID == sectionID {
                 let panel = value.clips[i].splitPanelIndex
                 if panel == a { value.clips[i].raw["split_panel_index"] = .number(Double(b)) }
                 else if panel == b { value.clips[i].raw["split_panel_index"] = .number(Double(a)) }
+            }
+            if let index = value.splitScreenSections.firstIndex(where: { $0.id == sectionID }) {
+                let reveal = value.splitScreenSections[index].revealPanel
+                if reveal == a { value.splitScreenSections[index].revealPanel = b }
+                else if reveal == b { value.splitScreenSections[index].revealPanel = a }
             }
         }
     }
@@ -12745,8 +12907,9 @@ extension NativeEditorSession {
     }
 
     private func isStillSlot(_ slot: EditorTimelineSlot) -> Bool {
-        slot.isBlank || (slot.raw["media_kind"]?.stringValue ?? slot.raw["kind"]?.stringValue) == "image"
-            || resolvedSources?[slot.clipIndex].map { isStill($0.url) } == true
+        // Imported placements carry media_kind; authored Save hydrates source_kind.
+        let kind = slot.raw["media_kind"]?.stringValue ?? slot.raw["source_kind"]?.stringValue ?? slot.raw["kind"]?.stringValue
+        return slot.isBlank || kind == "image" || resolvedSources?[slot.clipIndex].map { isStill($0.url) } == true
     }
 
     /// Adds an empty panel, or removes the bottom one while another panel still holds footage.
@@ -12782,10 +12945,37 @@ extension NativeEditorSession {
         clip.splitSectionID == sectionID && clip.splitOffsetS >= duration - minimumClipDuration + 0.000001
     }
 
+    private func montageBoundaryCandidate(sectionID: String, edge: NativeMontageBoundary, delta: Double) -> EditorDocument? {
+        let photos = Set(document.clips.filter(isStillSlot).compactMap(\.id))
+        return document.montageLayoutResizing(sectionID: sectionID, edge: edge, delta: delta, photoSlots: photos)
+    }
+
+    func canResizeMontageBoundary(sectionID: String, edge: NativeMontageBoundary, delta: Double) -> Bool {
+        canEditSplitScreen && montageBoundaryCandidate(sectionID: sectionID, edge: edge, delta: delta) != nil
+    }
+
+    func resizeMontageBoundary(sectionID: String, edge: NativeMontageBoundary, delta: Double) {
+        guard canEditSplitScreen, let next = montageBoundaryCandidate(sectionID: sectionID, edge: edge, delta: delta),
+              let window = next.splitScreenSections.first(where: { $0.id == sectionID }),
+              let member = timelineProjection.clipWindows.first(where: {
+                  document.clips[$0.sourceIndex].splitSectionID == sectionID
+              }) else { return }
+        let originalStart = member.start - document.clips[member.sourceIndex].splitOffsetS
+        let start = originalStart + (edge == .start ? delta : 0)
+        guard transactDocument(sections: [.timeline], rebasesSplitLanes: false, rebasesGuidedLabels: false, { $0 = next }) else { return }
+        if currentTime < start || currentTime >= start + window.durationS {
+            seek(to: max(0, start + 1 / 30.0))
+        }
+    }
+
     func setSplitScreenDuration(_ duration: Double) {
         guard canEditSplitScreen, duration.isFinite, (minimumClipDuration...1800).contains(duration),
               let id = selectedSplitScreenSectionID,
               let index = document.splitScreenSections.firstIndex(where: { $0.id == id }) else { return }
+        if document.splitScreenSections[index].isCreativeMontageWindow {
+            resizeMontageBoundary(sectionID: id, edge: .end, delta: duration - document.splitScreenSections[index].durationS)
+            return
+        }
         guard document.clips.contains(where: { !$0.isBlank && $0.splitSectionID == id && $0.splitOffsetS <= duration - minimumClipDuration + 0.000001 }) else {
             splitScreenActionError = String(localized: "Keep at least one clip inside the section. Move a clip earlier before shortening it.")
             return
@@ -12964,6 +13154,7 @@ extension NativeEditorSession {
     private func splitFullScreenResult(sectionID: String, side: NativeSplitFullScreenSide)
         -> (document: EditorDocument, lost: [(start: Double, end: Double)])? {
         guard canEditSplitScreen, let context = splitContextAtPlayhead, context.sectionID == sectionID,
+              !context.section.isCreativeMontageWindow,
               let first = document.clips.firstIndex(where: { !$0.removed && $0.splitSectionID == sectionID }),
               let last = document.clips.lastIndex(where: { !$0.removed && $0.splitSectionID == sectionID }),
               let window = NativeEditorInteraction.timelineProjection(slots: document.clips, carousel: nil, splitSections: document.splitScreenSections)
@@ -13191,21 +13382,6 @@ extension NativeEditorSession {
                 value.clips[index].raw["split_offset_s"] = .number(b.splitOffsetS)
                 value.clips[other].raw["split_offset_s"] = .number(b.splitOffsetS + (a.durationS ?? 0) + gap)
             }
-        }
-    }
-}
-
-extension NativeEditorSession {
-    var selectedClipSourceVolume: Double {
-        guard let selection, let index = clipSlotIndex(selection.id) else { return 1 }
-        return document.clips[index].raw["source_audio_volume"]?.numberValue ?? 1
-    }
-
-    func setSelectedClipSourceVolume(_ volume: Double) {
-        guard canEditClipAudio, volume.isFinite, (0...2).contains(volume), let selection,
-              let index = clipSlotIndex(selection.id) else { return }
-        transactDocument(section: .timeline) { value in
-            value.clips[index].raw["source_audio_volume"] = .number(volume)
         }
     }
 }

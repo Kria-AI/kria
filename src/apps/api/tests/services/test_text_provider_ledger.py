@@ -58,7 +58,8 @@ def test_agent_run_new_provider_ledger(provider_ledger, model, provider, unknown
         row = (
             db.execute(
                 text(
-                    "SELECT provider,status,settled_cost_usd FROM ai_cost_reservations "
+                    "SELECT provider,status,settled_cost_usd,price_version "
+                    "FROM ai_cost_reservations "
                     "WHERE test_run_id = :id AND provider = :provider"
                 ),
                 {"id": request.ctx.test_run_id, "provider": provider},
@@ -67,8 +68,19 @@ def test_agent_run_new_provider_ledger(provider_ledger, model, provider, unknown
             .one()
         )
     assert row["status"] == ("unknown" if unknown else "settled")
+    assert row["price_version"] == "multi-provider-2026-11-02.v6"
     if not unknown:
         assert float(row["settled_cost_usd"]) > 0
+    else:
+        with sync_engine.connect() as db:
+            fallback_version = db.execute(
+                text(
+                    "SELECT price_version FROM ai_cost_reservations "
+                    "WHERE test_run_id = :id AND provider = 'google'"
+                ),
+                {"id": request.ctx.test_run_id},
+            ).scalar_one()
+        assert fallback_version == "google-gemini-2026-11-29.v7"
 
 
 def test_envelope_caps_concurrent_distinct_batches(ledger):  # noqa: F811

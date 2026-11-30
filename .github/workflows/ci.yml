@@ -330,6 +330,10 @@ jobs:
           # One database per xdist worker (tests/_worker_database.py). Set the repository
           # variable CI_API_DB_PER_WORKER to "on" to use it; anything else is the shared one.
           NOVA_TEST_DB_PER_WORKER: ${{ vars.CI_API_DB_PER_WORKER == 'on' && '1' || '0' }}
+          # A test file stays on one xdist worker and workers take files as they
+          # free up (scripts/ci/api-tests.py, KRI-1668). Set the repository variable
+          # CI_API_TEST_HANDOUT to "load" for xdist's default hand-out again.
+          NOVA_TEST_HANDOUT: ${{ vars.CI_API_TEST_HANDOUT == 'load' && 'load' || 'file' }}
           DATABASE_URL: postgresql://postgres:postgres@localhost:5432/nova_test
           REDIS_URL: redis://localhost:6379
           STORAGE_BUCKET: nova-test

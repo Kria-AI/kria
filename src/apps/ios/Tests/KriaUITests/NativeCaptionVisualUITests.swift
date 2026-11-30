@@ -25,7 +25,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(scope.isHittable)
         scope.buttons["Line 1"].tap()
         XCTAssertTrue(scope.buttons["Line 1"].isSelected)
-        let size = app.sliders["Caption font size in output pixels"]
+        let size = app.sliders["native-editor-caption-size"]
         XCTAssertTrue(size.isHittable)
         size.adjust(toNormalizedSliderPosition: 0.2)
         let top = app.buttons["native-editor-caption-position-top"]
@@ -140,6 +140,32 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native-editor-text-inspector-done"].exists)
     }
 
+    /// KRI-1665: a value appears only inside the control that changes it.
+    private func assertVisualEditShowsOnlyControls(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let zoom = app.sliders["native-editor-visual-zoom"].value as? String ?? ""
+        XCTAssertTrue(zoom.hasSuffix("×"), "the Zoom value lives in the control: \(zoom)", file: file, line: line)
+        XCTAssertTrue(app.buttons["native-editor-visual-layer-forward"].exists, file: file, line: line)
+        XCTAssertTrue(app.buttons["native-editor-visual-layer-back"].exists, file: file, line: line)
+        XCTAssertFalse(app.staticTexts["Start (seconds)"].exists, "no timing fields that repeat the timeline", file: file, line: line)
+        XCTAssertFalse(app.staticTexts["End (seconds)"].exists, file: file, line: line)
+        XCTAssertFalse(app.staticTexts["Choose Fullscreen to adjust Fit or Fill."].exists, file: file, line: line)
+        XCTAssertFalse(app.staticTexts["Drag to position. Use the corner to resize or rotate."].exists, file: file, line: line)
+    }
+
+    func testVisualsOnThePhoneHaveNoSpeedControl() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-source-text", "-ui-testing-editor-device"]
+        app.launch()
+        let visual = app.descendants(matching: .any)["native-editor-timeline-visual_block-paper-media"].firstMatch
+        XCTAssertTrue(visual.waitForExistence(timeout: 20))
+        visual.tap()
+        XCTAssertTrue(app.sliders["native-editor-visual-zoom"].waitForExistence(timeout: 10))
+        assertVisualEditShowsOnlyControls(app)
+        XCTAssertFalse(app.sliders["native-editor-visual-playback-rate"].exists, "the phone has no visual speed path")
+        XCTAssertFalse(app.staticTexts["Speed and looks aren’t available yet for edits rendered on this iPhone."].exists)
+        XCTAssertFalse(app.staticTexts["Clip duration"].exists)
+    }
+
     func testVisualControlsEditAndPlaybackRemainAvailable() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-source-text"]
@@ -172,7 +198,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 10))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -180)))
-        for name in ["Zoom", "Rotation"] {
+        for name in ["native-editor-visual-zoom", "native-editor-visual-rotation"] {
             let slider = app.sliders[name]
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
             XCTAssertTrue(slider.isEnabled)
@@ -180,9 +206,15 @@ final class NativeCaptionVisualUITests: XCTestCase {
             slider.adjust(toNormalizedSliderPosition: 0.65)
             XCTAssertNotEqual(slider.value as? String, before, name)
         }
+        assertVisualEditShowsOnlyControls(app)
+        XCTAssertTrue(app.sliders["native-editor-visual-playback-rate"].exists, "the cloud renderer keeps one Speed control")
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Fit'")).firstMatch.exists, "Fit is hidden for an overlay")
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Display'")).firstMatch.exists)
+        XCTAssertFalse(app.buttons["native-editor-visual-layer-forward"].isEnabled, "a lone visual has nothing above or below it")
+        XCTAssertFalse(app.buttons["native-editor-visual-layer-back"].isEnabled)
         app.buttons["native-editor-visuals-tab-Animation"].tap()
         app.buttons["In visual animation Fade"].tap()
-        let speed = app.sliders["Animation speed"]
+        let speed = app.sliders["native-editor-visual-animation-speed"]
         XCTAssertTrue(speed.isEnabled)
         let previousSpeed = speed.value as? String
         speed.adjust(toNormalizedSliderPosition: 0.8)
@@ -243,7 +275,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["Camera FX"].tap()
         app.buttons.containing(.staticText, identifier: "Zoom pulse").firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Edit zoom pulse"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Intensity"].exists)
+        XCTAssertTrue(app.sliders["native-editor-visual-intensity"].exists, "the camera effect is edited with one labelled Intensity slider")
         XCTAssertFalse(app.buttons["native-editor-visuals-tab-Animation"].exists)
         XCTAssertFalse(app.buttons["Camera FX"].exists)
         XCTAssertTrue(app.buttons["native-editor-remove-visual"].exists)
@@ -383,9 +415,8 @@ final class NativeCaptionVisualUITests: XCTestCase {
     // KRI-167: with the capability open (on device), the clip's "Transition" button reconnects the
     // per-clip picker, and the Visuals tab keeps the Transitions category (the deliberate device
     // exception in NativeVisualPanel.availableCategories; every other category is device-hidden).
-    // The picker itself (clamping, wire-contract validation) is covered by NativeEditorInspectorTests;
-    // this proves the routing. NativeSelectedClipInspector sits in an unidentified Form whose scroll
-    // offset this harness can't drive deterministically, so the clip half stops at the sheet opening.
+    // The setter (clamping, wire-contract validation) is covered by NativeEditorInspectorTests;
+    // this proves the routing: Transition opens the Clip panel on its Transition tab.
     func testTransitionControlsAreReachableWhenCapabilityOpen() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-all-lanes", "-ui-testing-editor-device"]
@@ -398,10 +429,17 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(transitionButton.isHittable)
         transitionButton.tap()
 
-        XCTAssertTrue(app.navigationBars["Clip"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native-editor-inspector-done"].exists)
-        app.buttons["native-editor-inspector-done"].tap()
-        XCTAssertFalse(app.navigationBars["Clip"].exists)
+        let panel = app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch
+        XCTAssertTrue(panel.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native-editor-clip-tab-Transition"].isSelected, "the Transition button opens the Transition tab")
+        let crossfade = app.buttons["native-editor-clip-transition-crossfade"]
+        XCTAssertTrue(crossfade.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.sliders["native-editor-clip-transition-length"].exists, "a cut has no length")
+        crossfade.tap()
+        XCTAssertTrue(crossfade.isSelected)
+        XCTAssertTrue(app.sliders["native-editor-clip-transition-length"].waitForExistence(timeout: 5))
+        app.buttons["native-editor-clip-done"].tap()
+        XCTAssertFalse(panel.exists)
         // The rest of the editor stays usable once the sheet closes.
         XCTAssertTrue(app.buttons["native-editor-adjust"].waitForExistence(timeout: 5))
 
