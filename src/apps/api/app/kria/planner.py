@@ -243,6 +243,7 @@ from app.services.choice_questions import (
     simpler_version_carried,
     simpler_version_question,
     tag_event,
+    without_intro_look_answer_echo,
     without_length_answer_echo,
 )
 from app.services.clip_intent_answers import persist_clip_intent_vision_answers
@@ -9910,6 +9911,8 @@ async def _plan_live_turn(
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
+    if answers_clip_question:
+        updates = without_intro_look_answer_echo(updates, thread_events)
     updates = await _with_approved_copy(
         db,
         thread_id=thread_id,
