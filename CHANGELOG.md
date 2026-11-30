@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.56.0] - 2026-11-30
+
+### Changed
+- fix: support landscape first-generation intro looks (KRI-1660) (#2593) <!-- release-pr: 2593 -->
+
 ## [0.91.55.0] - 2026-11-30
 
 ### Changed
