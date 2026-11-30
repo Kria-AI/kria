@@ -605,6 +605,14 @@
       "source": "default",
       "value": []
     },
+    "kria_delta_carries_state_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "kria_delta_carries_state_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "kria_duplicate_resend_enabled": {
       "source": "default",
       "value": true

@@ -1950,6 +1950,11 @@
             "title": "Creation Mode",
             "type": "string"
           },
+          "delta_carries_state": {
+            "default": false,
+            "title": "Delta Carries State",
+            "type": "boolean"
+          },
           "editor_keep_preview_on_save": {
             "default": false,
             "title": "Editor Keep Preview On Save",
@@ -2611,6 +2616,30 @@
           }
         },
         "title": "Crop",
+        "type": "object"
+      },
+      "DeltaCarriedStateOut": {
+        "description": "KRI-1682: what the phone would read after this delta, each part only when asked for and\nreadable. The bytes are the separate routes' own: `projection` is\n`GET /creation-threads/{id}?projection=full` (`CreationThreadOut`), `approval` the newest\n`approval_requested` event's `GET .../approvals/{id}`, `draft` `GET .../draft`.",
+        "properties": {
+          "approval": {
+            "$ref": "#/components/schemas/ApprovalSnapshotOut",
+            "default": null,
+            "nullable": true
+          },
+          "draft": {
+            "$ref": "#/components/schemas/DraftSnapshotOut",
+            "default": null,
+            "nullable": true
+          },
+          "projection": {
+            "additionalProperties": true,
+            "default": null,
+            "nullable": true,
+            "title": "Projection",
+            "type": "object"
+          }
+        },
+        "title": "DeltaCarriedStateOut",
         "type": "object"
       },
       "DeltaEvent": {
@@ -15222,6 +15251,11 @@
             "title": "Before Sequence",
             "type": "integer"
           },
+          "carried": {
+            "$ref": "#/components/schemas/DeltaCarriedStateOut",
+            "default": null,
+            "nullable": true
+          },
           "events": {
             "items": {
               "$ref": "#/components/schemas/DeltaEvent"
@@ -17753,6 +17787,26 @@
             "required": false,
             "schema": {
               "default": -1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "KRI-1682: comma-separated parts of `carried` to include (projection, approval, draft) when `delta_carries_state`.",
+            "in": "query",
+            "name": "carry",
+            "required": false,
+            "schema": {
+              "maxLength": 64,
+              "type": "string"
+            }
+          },
+          {
+            "description": "The revision of the projection the client holds; with no events, the projection is carried only past it.",
+            "in": "query",
+            "name": "known_revision",
+            "required": false,
+            "schema": {
+              "minimum": 0,
               "type": "integer"
             }
           }

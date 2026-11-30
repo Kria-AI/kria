@@ -2892,11 +2892,13 @@ enum EditorOpenIntent { case warm, open }
     private static let stagingLog = Logger(subsystem: "com.kria.app", category: "chat-staging")
     private var syncNeedsRetry = false
 
-    func synchronizePromptRevision() async {
-        await synchronizePromptRevision(identity: editorOperationIdentity, owner: api?.mediaLibraryOwner)
+    /// `carriedDraft`: the draft head the chat's delta already carried (KRI-1682), read instead of `GET .../draft` on
+    /// the first attempt; a retry reads again.
+    func synchronizePromptRevision(carriedDraft: DraftSnapshot? = nil) async {
+        await synchronizePromptRevision(identity: editorOperationIdentity, owner: api?.mediaLibraryOwner, carriedDraft: carriedDraft)
     }
 
-    private func synchronizePromptRevision(identity: EditorOperationIdentity, owner: String?) async {
+    private func synchronizePromptRevision(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async {
         guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
         // The open holds the session until its preview is built; runPromptRevisionSync would drop this, so remember it.
         if openFlight != nil, isSaving || loadState != .loaded { syncDroppedByOpen = true }
@@ -2904,13 +2906,13 @@ enum EditorOpenIntent { case warm, open }
         // suspends; retain the initiating account through every baseline retry.
         for attempt in 0..<3 {
             syncNeedsRetry = false
-            await runPromptRevisionSync(identity: identity, owner: owner)
+            await runPromptRevisionSync(identity: identity, owner: owner, carriedDraft: attempt == 0 ? carriedDraft : nil)
             guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner, syncNeedsRetry, !Task.isCancelled else { return }
             Self.stagingLog.debug("sync retry attempt=\(attempt + 1, privacy: .public)")
         }
     }
 
-    private func runPromptRevisionSync(identity: EditorOperationIdentity, owner: String?) async {
+    private func runPromptRevisionSync(identity: EditorOperationIdentity, owner: String?, carriedDraft: DraftSnapshot? = nil) async {
         guard editorOperationIdentity == identity, api?.mediaLibraryOwner == owner else { return }
         if isSaving, loadState == .loaded, !promptSyncStopped,
            refreshSync == .reconnecting || isRunningRefreshRetry {
@@ -2963,7 +2965,7 @@ enum EditorOpenIntent { case warm, open }
                     baseGenerationID: variantBaseline(current),
                     snapshot: [:], canUndo: false, createdAt: .now)
             } else {
-                snapshot = try await api.draft(threadID: threadID)
+                if let carriedDraft { snapshot = carriedDraft } else { snapshot = try await api.draft(threadID: threadID) }
                 guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner, sequence == promptRefreshSequence, !Task.isCancelled else { return }
                 if let targetJob = snapshot.baseJobID.flatMap(UUID.init) {
                     variant = try await api.editorVariant(jobID: targetJob, variantID: snapshot.variantKey)

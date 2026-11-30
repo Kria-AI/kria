@@ -3825,7 +3825,15 @@ private struct CreationWorkspaceView: View {
             clearChatRefreshRecoveryMessage(&failure)
             return changed
         }
-        let delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence)
+        let delta: ThreadDelta
+        if capabilities?.deltaCarriesStateEnabled == true {
+            let rendering = currentProject.status == .rendering || fullThread?.deliveryNeedsAttention == true
+            let carry = DeltaCarry(draft: editorSession.loadState == .loaded,
+                                   knownRevision: rendering ? nil : fullThread?.revision ?? project.serverRevision)
+            delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence, carry: carry)
+        } else {
+            delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence)
+        }
         let revisionBeforeDelta = threadRevision
         // `threadRevision` advances as soon as the delta is acknowledged, even
         // if the subsequent full-projection request fails. Keep the revision
@@ -3856,7 +3864,11 @@ private struct CreationWorkspaceView: View {
         if fresh.contains(where: { $0.eventType == "approval_requested" }),
            let request = Self.pendingApprovalRequest(in: ChatTranscriptHistory.merge(events, with: fresh)),
            approval.flatMap({ UUID(uuidString: $0.approvalID) }) != request.id {
-            arrivingApproval = try? await model.api.approval(threadID: project.id, approvalID: request.id)
+            if let carried = delta.carried?.approval, UUID(uuidString: carried.approvalID) == request.id {
+                arrivingApproval = carried
+            } else {
+                arrivingApproval = try? await model.api.approval(threadID: project.id, approvalID: request.id)
+            }
         }
         events = ChatTranscriptHistory.merge(events, with: fresh)
         if let arrivingApproval,
@@ -3893,19 +3905,25 @@ private struct CreationWorkspaceView: View {
             // A device delivery changes without a thread revision (KRI-823).
             isRendering: currentProject.status == .rendering || fullThread?.deliveryNeedsAttention == true
         ) {
-            if let thread = try? await model.api.project(threadID: project.id) { apply(thread) }
+            if let thread = try? await carriedOrRead(delta.carried?.projection) { apply(thread) }
         }
         // A re-plan can finish as a NEW render job while the editor (or its chat
         // sheet) is open; the thread summary is the authority on the active job.
         if currentProject.runtimeVersion == 2, editorSession.loadState == .loaded,
            fresh.contains(where: { ["generation_ready", "assistant_review"].contains($0.eventType) && $0.payload?["job_id"]?.stringValue != nil }),
-           let thread = try? await model.api.project(threadID: project.id) {
+           let thread = try? await carriedOrRead(delta.carried?.projection) {
             apply(thread)
             await editorSession.adoptLatestJob(thread.summary, api: model.api)
         }
-        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision() }
+        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision(carriedDraft: delta.carried?.draft) }
         if !fresh.isEmpty { scheduleTranscriptSave() }
         return !fresh.isEmpty || threadRevision > revisionBeforeDelta
+    }
+
+    /// The full projection a delta carried, else the separate read the delta used to be followed by.
+    private func carriedOrRead(_ carried: CreationThread?) async throws -> CreationThread {
+        if let carried { return carried }
+        return try await model.api.project(threadID: project.id)
     }
 
     /// Clears `isThinking` once the reply or a render-state event has landed in `events`, no matter
