@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.61.0] - 2026-11-30
+
+### Changed
+- test(ios): the song-order test compares clocks read at one instant (KRI-1604) (#2497) <!-- release-pr: 2497 -->
+
 ## [0.91.60.0] - 2026-11-30
 
 ### Changed
