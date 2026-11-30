@@ -1955,6 +1955,11 @@
             "title": "Delta Carries State",
             "type": "boolean"
           },
+          "editor_disk_first_open": {
+            "default": false,
+            "title": "Editor Disk First Open",
+            "type": "boolean"
+          },
           "editor_keep_preview_on_save": {
             "default": false,
             "title": "Editor Keep Preview On Save",

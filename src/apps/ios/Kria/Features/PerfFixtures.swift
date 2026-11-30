@@ -29,6 +29,7 @@ import SwiftUI
 /// | `KRIA_CHAT_SEED_MEDIA`           | every seeded chat has this many attached clips whose thumbnails load from the network, re-signed on every read |
 /// | `KRIA_EDITOR_SAVE_FIXTURE`       | `1` = the editor fixture has one text element and accepts Save (`editor-commit`): each Save is a new generation |
 /// | `KRIA_EDITOR_KEEP_PREVIEW_ON_SAVE` | `0` = the server does not announce `editor_keep_preview_on_save`: every Save rebuilds the preview |
+/// | `KRIA_EDITOR_DISK_FIRST_OPEN`    | `0` = the server does not announce `editor_disk_first_open`: every open reads the server first |
 /// | `KRIA_EDITOR_LOCAL_SOURCES`      | `1` = the editor's source clips are originals on this phone (`local_required`), bound in the project's source store |
 /// | `KRIA_FIXTURE_UPLOAD_BENCH`      | `1` = the upload bench: `perf-pick-five` picks five clips through the app's own pipeline (see `PerfUploadBench`) |
 /// | `KRIA_FIXTURE_UPLINK_KBPS`       | the storage PUT takes its bytes at this rate, one upload's bytes at a time; unset = no pacing |
@@ -548,6 +549,9 @@ extension PerfFixture {
                 UserDefaults.standard.removeObject(forKey: "kria.chat-drafts")
             }
             try? FileManager.default.removeItem(at: directory)
+            // An edit's open snapshot (KRI-1680) would make a reset launch's first open a warm one.
+            let accounts = (try? FileManager.default.contentsOfDirectory(at: EditorOpenSnapshots.defaultRoot, includingPropertiesForKeys: nil)) ?? []
+            for account in accounts { try? FileManager.default.removeItem(at: account.appending(path: "editor-open", directoryHint: .isDirectory)) }
             // Synchronous before AppModel creation, including in-memory fixture launches.
             let transcripts = URL.applicationSupportDirectory
                 .appending(path: "Transcripts", directoryHint: .isDirectory)

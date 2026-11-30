@@ -563,12 +563,152 @@ enum EditorOpenIntent { case warm, open }
     /// editor waits on nothing; none read yet keeps the generation-keyed cache).
     private func editorSourceResolver(api: any KriaAPIClient, jobID: UUID) async -> NativeEditorSourceResolver {
         if let sourceResolver { return sourceResolver }
-        let identityKeyed = await api.recentCreationCapabilities(maxAge: .infinity)?.editorSourceIdentityCacheEnabled == true
+        let identityKeyed = await knownCapabilities(api: api)?.editorSourceIdentityCacheEnabled == true
         return sourceResolver ?? NativeEditorSourceResolver(project: BackgroundUploadCoordinator.projectDirectory(threadID ?? projectID),
                                                             jobID: jobID, identityKeyed: identityKeyed)
     }
     /// `editor_keep_preview_on_save`, as the last capabilities read said when the preview was prepared.
     private var keepsPreviewOnSave = false
+    /// KRI-1680: where this account's open snapshots live. Tests point it at a temporary root.
+    var openSnapshots: EditorOpenSnapshots = .shared
+    /// How long an open from the phone waits for its first frame before it revalidates anyway. Internal for tests.
+    var diskOpenRevalidationBound: Duration = .seconds(2)
+    /// The capabilities an open from the phone carried, for reads that run before this process has any.
+    private var diskOpenCapabilities: CreationCapabilities?
+    /// The source pool an open from the phone hands its first preview build, once.
+    private var diskOpenPool: (jobID: UUID, variantID: String, pool: NativeEditorSourcePool)?
+    /// The device recipe an open from the phone answers its first preview build's device-render reads with.
+    private var diskOpenDeviceRender: DeviceRenderStatusResponse?
+    /// The device-render status this session's preview last read, kept with the open snapshot.
+    private var previewDeviceRenderStatus: DeviceRenderStatusResponse?
+
+    /// Every device-render read a preview build makes. An open from the phone answers from its snapshot.
+    private func previewDeviceRender(api: any KriaAPIClient, jobID: UUID, variantID: String) async throws -> DeviceRenderStatusResponse {
+        if let saved = diskOpenDeviceRender, saved.request.identity.jobID == jobID, saved.request.identity.variantID == variantID,
+           saved.publishedGeneration == document.revision.baseGeneration {
+            return saved
+        }
+        let status = try await api.deviceRender(jobID: jobID, variantID: variantID)
+        previewDeviceRenderStatus = status
+        return status
+    }
+    /// Set by a load that opened from the phone; `loadForEditorOpen` arms its revalidation once the load is done.
+    private var openedFromDisk = false
+    private var revalidationAfterFrame: (@MainActor () async -> Void)?
+    private var revalidationBoundTask: Task<Void, Never>?
+
+    private func knownCapabilities(api: any KriaAPIClient) async -> CreationCapabilities? {
+        await api.lastKnownCreationCapabilities() ?? diskOpenCapabilities
+    }
+
+    /// KRI-1680: whether this account opens edits from the phone first: this launch's capabilities, or before they
+    /// answer the account's last-known copy (`AccountSnapshots`). Off drops the account's open snapshots.
+    private func diskFirstOpenEnabled(api: any KriaAPIClient) async -> Bool {
+        guard let owner = api.mediaLibraryOwner else { diskFirstOpenAnswer = false; return false }
+        let known = await api.lastKnownCreationCapabilities()
+        let enabled = known?.editorDiskFirstOpenEnabled == true
+        if known != nil, !enabled { await openSnapshots.removeAccount(owner: owner) }
+        diskFirstOpenAnswer = enabled
+        return enabled
+    }
+    /// What `diskFirstOpenEnabled` last answered. A reopen of a loaded editor reads it without waiting, so with the
+    /// flag off that reopen runs exactly as before.
+    private var diskFirstOpenAnswer = false
+
+    private func savedOpen(api: any KriaAPIClient, jobID: UUID, planItemID: String?, variantID: String?, threadID: UUID?) async -> EditorOpenSnapshot? {
+        guard let owner = api.mediaLibraryOwner, let saved = await openSnapshots.load(owner: owner, jobID: jobID),
+              saved.variant["resolved_archetype"] != .string("narrated"),
+              planItemID.map({ $0 == saved.planItemID }) ?? true, variantID.map({ $0 == saved.variantID }) ?? true,
+              threadID.map({ $0 == saved.threadID }) ?? true else { return nil }
+        return saved
+    }
+
+    /// Keeps what this open read, so the next open of the job plays with no request first. Only a variant and pool of
+    /// one generation are kept: a pool read ahead of its variant (a Save still catching up) leaves the older snapshot.
+    private func rememberOpenSnapshot(pool: NativeEditorSourcePool) async {
+        guard let api, let owner = api.mediaLibraryOwner, let jobID, let variantKey, let itemID,
+              let generation = pool.baseGeneration, !generation.isEmpty, variantBaseline(previewVariant) == generation else { return }
+        // `loadForEditorOpen` already asked, and kept the account's folder in step; with the flag off nothing waits here.
+        guard diskFirstOpenAnswer else { return }
+        guard !previewDependsOnMoreThanItsClips(pool: sourcePool ?? pool) else {
+            await openSnapshots.remove(owner: owner, jobID: jobID)
+            return
+        }
+        let threadID = threadID, runtimeVersion = conversationRuntimeVersion, variant = previewVariant, carried = diskOpenCapabilities
+        let deviceRender = previewDeviceRenderStatus.flatMap {
+            $0.request.identity.jobID == jobID && $0.request.identity.variantID == variantKey ? $0 : nil
+        }
+        // A recipe read for another generation (a Save's pool, the recipe from before it) is not this snapshot's.
+        if let deviceRender, deviceRender.publishedGeneration != generation { return }
+        let capabilities = await api.lastKnownCreationCapabilities() ?? carried
+        await openSnapshots.save(EditorOpenSnapshot(jobID: jobID, threadID: threadID, planItemID: itemID, variantID: variantKey,
+            runtimeVersion: runtimeVersion, variant: variant, sourcePool: pool, capabilities: capabilities,
+            deviceRender: deviceRender), owner: owner)
+    }
+
+    /// KRI-1680: `work` waits for the open's first frame, so nothing is sent between the creator's tap and the picture.
+    /// A warm (nobody asked for the editor yet) or a frame already on screen runs it now; a frame that never comes runs
+    /// it after `diskOpenRevalidationBound`.
+    private func revalidateAfterFrame(_ work: @escaping @MainActor () async -> Void) {
+        revalidationBoundTask?.cancel(); revalidationBoundTask = nil
+        guard openFlight?.claimed == true, admittedPreview == nil else {
+            revalidationAfterFrame = nil
+            Task { await work() }
+            return
+        }
+        revalidationAfterFrame = work
+        let bound = diskOpenRevalidationBound
+        revalidationBoundTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: bound)
+            guard !Task.isCancelled else { return }
+            self?.runRevalidationAfterFrame()
+        }
+    }
+
+    private func runRevalidationAfterFrame() {
+        revalidationBoundTask?.cancel(); revalidationBoundTask = nil
+        guard let work = revalidationAfterFrame else { return }
+        revalidationAfterFrame = nil
+        Task { await work() }
+    }
+
+    /// The open played what the phone had; now read the variant and the chat's draft head and converge as a loaded
+    /// editor does: a newer cut becomes the clean base with the creator's edits replayed on it, and a job the server
+    /// superseded is followed through the thread.
+    private func revalidateOpenFromDisk(api: any KriaAPIClient, confirmOpen: Bool) async {
+        let identity = editorOperationIdentity, owner = api.mediaLibraryOwner
+        // A gallery open promotes the job through the server's idempotent editor route; the snapshot only skipped waiting for it.
+        if confirmOpen, let jobID { _ = try? await api.openJobInEditor(jobID: jobID) }
+        guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner else { return }
+        await refreshDeviceRender()
+        guard editorOperationIdentity == identity, api.mediaLibraryOwner == owner else { return }
+        // Offline is the case disk-first exists for: a read the server could not answer, or a converge a gesture held
+        // off, tries again on the refresh backoff until it lands or the session moves on.
+        for delay in [Duration.zero] + refreshRetryDelays {
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+                guard !Task.isCancelled, api.mediaLibraryOwner == owner, loadState == .loaded else { return }
+            }
+            switch await reloadLatestKeepingLocalEdits() {
+            case .failed(let error):
+                switch Self.refreshFailure(error) {
+                case .readConflict:
+                    if conversationRuntimeVersion == 2, let threadID, api.mediaLibraryOwner == owner {
+                        await adoptActiveJobFromThread(api: api, threadID: threadID)
+                    }
+                    return
+                case .transient, .other: continue
+                case .cancelled, .appGate, .targetLost, .runtimeUnavailable: return
+                }
+            case .deferred: continue
+            case .reloaded, .replaced, .alreadyTried, .superseded: break
+            }
+            break
+        }
+        // A snapshot's signed source URL may have expired; a fresh pool builds the preview.
+        guard api.mediaLibraryOwner == owner, loadState == .loaded, sourcePreviewState.isFailure else { return }
+        await prepareSourcePreview()
+    }
     private var saveRebaseSourcesTask: Task<Void, Never>?
     private var resolvedAudio: [String: ResolvedEditorSource] = [:]
     /// A device recipe may intentionally have no narration. Remember that
@@ -1588,6 +1728,7 @@ enum EditorOpenIntent { case warm, open }
     func endPreviewPresentation() {
         previewPresentationActive = false
         clearPreviewAdmission()
+        runRevalidationAfterFrame()
     }
     private func resetPreviewHandoffForTargetChange() {
         previewWork.reset()
@@ -1704,6 +1845,7 @@ enum EditorOpenIntent { case warm, open }
         Perf.end("editor.tap.toFrame")
         Perf.end("editor.edit.toFrame")
         Perf.event("editor.frame.admitted")
+        runRevalidationAfterFrame()
         return true
     }
     private func acceptInPlaceFrame(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem,
@@ -3380,7 +3522,13 @@ enum EditorOpenIntent { case warm, open }
         }
         guard needsReload(for: project) else {
             // Already loaded: a chat draft may have landed while this tab was hidden.
-            if project.runtimeVersion == 2 { await synchronizePromptRevision() }
+            guard project.runtimeVersion == 2 else { return }
+            if diskFirstOpenAnswer, let pool = sourcePool, !previewDependsOnMoreThanItsClips(pool: pool) {
+                let identity = editorOperationIdentity, owner = api.mediaLibraryOwner
+                revalidateAfterFrame { [weak self] in await self?.synchronizePromptRevision(identity: identity, owner: owner) }
+            } else {
+                await synchronizePromptRevision()
+            }
             return
         }
         let lifetime = editorLifetimeID
@@ -3439,6 +3587,7 @@ enum EditorOpenIntent { case warm, open }
 
     func loadForEditorOpen(project: ProjectSummary, libraryJobID: UUID?, api: any KriaAPIClient,
                            expectedLifetime: UInt64) async -> UInt64? {
+        let fromDisk = await diskFirstOpenEnabled(api: api)
         guard editorLoadEpoch == expectedLifetime, !isSaving else { return nil }
         // The caller may resume after another local edit, even when its read
         // legitimately recommended a reload while the editor was clean.
@@ -3447,18 +3596,25 @@ enum EditorOpenIntent { case warm, open }
             return nil
         }
         let epoch = beginEditorLoad()
+        openedFromDisk = false
         if let libraryJobID {
             await load(editorJobID: libraryJobID, planItemID: nil, preferredVariantID: nil,
-                       threadID: nil, api: api, loadEpoch: epoch)
+                       threadID: nil, api: api, loadEpoch: epoch, fromDisk: fromDisk)
         } else {
-            await load(project: project, api: api, loadEpoch: epoch)
+            await load(project: project, api: api, loadEpoch: epoch, fromDisk: fromDisk)
         }
         guard editorLoadEpoch == epoch else { return nil }
-        await refreshDeviceRender()
+        if openedFromDisk {
+            openedFromDisk = false
+            let confirmOpen = libraryJobID != nil
+            revalidateAfterFrame { [weak self] in await self?.revalidateOpenFromDisk(api: api, confirmOpen: confirmOpen) }
+        } else {
+            await refreshDeviceRender()
+        }
         return editorLoadEpoch == epoch ? epoch : nil
     }
 
-    func load(project: ProjectSummary, api: any KriaAPIClient, loadEpoch: UInt64? = nil) async {
+    func load(project: ProjectSummary, api: any KriaAPIClient, loadEpoch: UInt64? = nil, fromDisk: Bool = false) async {
         let epoch = loadEpoch ?? beginEditorLoad()
         guard editorLoadEpoch == epoch else { return }
         loadState = .loading
@@ -3480,7 +3636,7 @@ enum EditorOpenIntent { case warm, open }
                 planItemID: itemID,
                 preferredVariantID: variantID,
                 threadID: project.id,
-                api: api, loadEpoch: epoch
+                api: api, loadEpoch: epoch, fromDisk: fromDisk
             )
         } else if let jobID = resolvedProject.activeJobID {
             await load(
@@ -3488,7 +3644,7 @@ enum EditorOpenIntent { case warm, open }
                 planItemID: resolvedProject.activePlanItemID,
                 preferredVariantID: resolvedProject.outputVariantID,
                 threadID: project.id,
-                api: api, loadEpoch: epoch
+                api: api, loadEpoch: epoch, fromDisk: fromDisk
             )
         } else {
             await load(api: api, threadID: project.id, variantID: resolvedProject.outputVariantID, allowPlaybackFallback: resolvedProject.outputURL == nil, loadEpoch: epoch)
@@ -3904,9 +4060,13 @@ enum EditorOpenIntent { case warm, open }
         planItemID: String?,
         preferredVariantID: String?,
         threadID: UUID?,
-        api: any KriaAPIClient, loadEpoch: UInt64? = nil
+        api: any KriaAPIClient, loadEpoch: UInt64? = nil, fromDisk: Bool = false
     ) async {
         let epoch = loadEpoch ?? beginEditorLoad()
+        guard editorLoadEpoch == epoch else { return }
+        // KRI-1680: what the last open of this job read, played instead of waiting on the server.
+        let disk = fromDisk ? await savedOpen(api: api, jobID: editorJobID, planItemID: planItemID,
+                                              variantID: preferredVariantID, threadID: threadID) : nil
         guard editorLoadEpoch == epoch else { return }
         self.api = api
         loadObservationScope = observationScope(api: api, target: "job:\(editorJobID)")
@@ -3923,8 +4083,14 @@ enum EditorOpenIntent { case warm, open }
         // Neither of these needs the job's status, so they start now and overlap it. They used to follow it one after
         // the other, three round trips in a row before the editor could show anything. The draft is compared with the
         // resolved variant only once that is known.
-        let capabilitiesTask = Task { try? await api.creationCapabilities() }
-        let draftTask: Task<DraftSnapshot?, Never>? = if conversationRuntimeVersion == 2, let threadID {
+        if let disk { diskOpenCapabilities = disk.capabilities }
+        let capabilitiesTask: Task<CreationCapabilities?, Never> = if let disk {
+            Task { await api.lastKnownCreationCapabilities() ?? disk.capabilities }
+        } else {
+            Task { try? await api.creationCapabilities() }
+        }
+        // An open from the phone stages a newer chat draft when it revalidates.
+        let draftTask: Task<DraftSnapshot?, Never>? = if disk == nil, conversationRuntimeVersion == 2, let threadID {
             Task { [weak self] in
                 guard let self else { return nil }
                 return try? await self.readLoadObservation(epoch: epoch, target: "draft:\(threadID)") { try await api.draft(threadID: threadID) }
@@ -3935,15 +4101,15 @@ enum EditorOpenIntent { case warm, open }
         defer { capabilitiesTask.cancel(); draftTask?.cancel() }
         var acknowledgedOpen: OpenInEditorResponse?
         do {
-            let receipt: OpenInEditorResponse? = if planItemID == nil {
+            let receipt: OpenInEditorResponse? = if planItemID == nil, disk == nil {
                 try await api.openJobInEditor(jobID: editorJobID)
             } else {
                 nil
             }
             acknowledgedOpen = receipt
             guard editorLoadEpoch == epoch else { return }
-            self.threadID = threadID ?? receipt?.creationThreadID
-            guard let resolvedPlanItemID = planItemID ?? receipt?.planItemID else {
+            self.threadID = threadID ?? receipt?.creationThreadID ?? disk?.threadID
+            guard let resolvedPlanItemID = planItemID ?? receipt?.planItemID ?? disk?.planItemID else {
                 throw APIError.invalidResponse
             }
             let retryVariant = preferredVariantID ?? receipt?.variantID
@@ -3953,7 +4119,9 @@ enum EditorOpenIntent { case warm, open }
                     preferredVariantID: retryVariant, threadID: retryThread, api: api)
             }
             let resolved: (variantID: String, variant: [String: JSONValue])
-            if let requestedVariantID = preferredVariantID ?? receipt?.variantID {
+            if let disk {
+                resolved = (disk.variantID, disk.variant)
+            } else if let requestedVariantID = preferredVariantID ?? receipt?.variantID {
                 do {
                     resolved = (
                         requestedVariantID,
@@ -4019,7 +4187,7 @@ enum EditorOpenIntent { case warm, open }
                 // installPlayer's isCurrent doc comment.
                 installPlayer(url: url, preferredDuration: authoritativeDuration,
                     isCurrent: variant["render_status"]?.stringValue == "ready")
-            } else if let url = try? await api.playbackURL(jobID: editorJobID) {
+            } else if disk == nil, let url = try? await api.playbackURL(jobID: editorJobID) {
                 guard editorLoadEpoch == epoch else { return }
                 installPlayer(url: url, preferredDuration: authoritativeDuration)
             }
@@ -4049,7 +4217,13 @@ enum EditorOpenIntent { case warm, open }
             }
             loadState = .loaded
             loadSucceeded()
+            if let disk {
+                diskOpenPool = (editorJobID, resolved.variantID, disk.sourcePool)
+                diskOpenDeviceRender = disk.deviceRender
+                openedFromDisk = true
+            }
             await prepareSourcePreview()
+            diskOpenDeviceRender = nil
         } catch {
             guard editorLoadEpoch == epoch else { return }
             #if DEBUG
@@ -4587,11 +4761,14 @@ enum EditorOpenIntent { case warm, open }
         skippedPreviewMedia = []
         introCardMedia = [:]; introCardMediaUnreadable = []
         previewSkippedMediaCount = 0
+        previewDeviceRenderStatus = nil
         do {
             #if DEBUG
             NativePreviewDiagnostics.record("source-pool-request", fields: ["job": jobID.uuidString, "variant": variantKey])
             #endif
-            var pool = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
+            let saved = diskOpenPool.flatMap { $0.jobID == jobID && $0.variantID == variantKey ? $0.pool : nil }
+            diskOpenPool = nil
+            var pool = if let saved { saved } else { try await api.editorSourcePool(jobID: jobID, variantID: variantKey) }
             #if DEBUG
             NativePreviewDiagnostics.record("source-pool-loaded", fields: ["clips": String(pool.clips.count), "resolved": String(pool.clips.filter { $0.nativeSource != nil }.count), "required": timelineClips.compactMap(\.sourceClipIndex).map(String.init).joined(separator: ",")])
             #endif
@@ -4603,8 +4780,9 @@ enum EditorOpenIntent { case warm, open }
                 guard !generation.isEmpty, currentGeneration == generation else { throw APIError.baselineConflict }
                 pool = NativeEditorSourcePool(clips: pool.clips, baseGeneration: generation, nativeAssets: pool.nativeAssets)
             }
+            let readPool = pool
             let resolver = await editorSourceResolver(api: api, jobID: jobID)
-            let keepsOnSave = await api.recentCreationCapabilities(maxAge: .infinity)?.editorKeepPreviewOnSaveEnabled == true
+            let keepsOnSave = await knownCapabilities(api: api)?.editorKeepPreviewOnSaveEnabled == true
             guard sequence == sourcePreviewSequence, !Task.isCancelled else { return }
             sourceResolver = resolver
             keepsPreviewOnSave = keepsOnSave
@@ -4615,7 +4793,7 @@ enum EditorOpenIntent { case warm, open }
                document == rawBaseline, !hasUnsavedChanges, chatStagedDocument == nil {
                 // The published recipe owns the picture cuts and speech mix. Rebuilding from
                 // editor slots would lose the audio that plays under other footage.
-                let status = try await api.deviceRender(jobID: jobID, variantID: variantKey)
+                let status = try await previewDeviceRender(api: api, jobID: jobID, variantID: variantKey)
                 guard branding == exportBranding, owner == api.mediaLibraryOwner,
                       workTicket == currentPreviewWork, !Task.isCancelled else { return }
                 guard status.phase == "published" else { throw APIError.baselineConflict }
@@ -4768,6 +4946,7 @@ enum EditorOpenIntent { case warm, open }
             await rebuildSourcePreview(sequence: sequence)
             if sequence == sourcePreviewSequence, !Task.isCancelled, !sourcePreviewState.isFailure {
                 serverBaseline = (rawBaseline, hydratedBaseline)
+                if saved == nil { await rememberOpenSnapshot(pool: readPool) }
             }
         } catch {
             guard branding == exportBranding, owner == api.mediaLibraryOwner,
@@ -4784,7 +4963,7 @@ enum EditorOpenIntent { case warm, open }
     /// document untouched and the normal preview error path decides.
     private func loadPhoneNarratedSeeds(pool: NativeEditorSourcePool, generation: String, sequence: Int) async -> [NativePhoneNarratedSource.Seed] {
         guard let api, let jobID, let variantKey,
-              let status = try? await api.deviceRender(jobID: jobID, variantID: variantKey),
+              let status = try? await previewDeviceRender(api: api, jobID: jobID, variantID: variantKey),
               sequence == sourcePreviewSequence, !Task.isCancelled,
               status.request.identity.jobID == jobID, status.request.identity.variantID == variantKey,
               status.phase == "published", status.publishedGeneration == generation else { return [] }
@@ -4798,14 +4977,20 @@ enum EditorOpenIntent { case warm, open }
     private func saveRebaseKeepsPreview(saved: NativeEditorSourcePool?) -> Bool {
         guard keepsPreviewOnSave, sourcePreviewState == .ready, let preview = sourcePreview,
               player?.currentItem === preview.preview.playerItem, resolvedSources != nil, sourceCompiler != nil,
-              let built = sourcePool,
-              NativeEditorBaseSource(variant: previewVariant, document: document) == nil,
-              NativePhoneTalkingSource.sourceIndices(variant: previewVariant, document: document, pool: built,
-                                                     lanesEditable: phoneTalkingLanesEditable) == nil,
-              !NativePhoneNarratedSource.applies(variant: previewVariant, document: document),
-              previewVariant["resolved_archetype"] != .string("narrated"),
-              resolvedAudio["narration"] == nil, resolvedAudio[NativeEditorRenderCompiler.songSourceKey] == nil else { return false }
+              let built = sourcePool, !previewDependsOnMoreThanItsClips(pool: built) else { return false }
         return saved.map(built.playsSameContent(as:)) ?? true
+    }
+
+    /// A preview the variant re-hydrates (a composite base video, phone talking-head lanes, Narrated timing) or that
+    /// plays generation-owned audio (narration, the creator's song). A Save keeps no such preview (KRI-1678), and an
+    /// open never plays one from the phone: a newer cut can drop a Narrated edit's unsaved changes (KRI-1695).
+    private func previewDependsOnMoreThanItsClips(pool: NativeEditorSourcePool) -> Bool {
+        NativeEditorBaseSource(variant: previewVariant, document: document) != nil
+            || NativePhoneTalkingSource.sourceIndices(variant: previewVariant, document: document, pool: pool,
+                                                      lanesEditable: phoneTalkingLanesEditable) != nil
+            || NativePhoneNarratedSource.applies(variant: previewVariant, document: document)
+            || previewVariant["resolved_archetype"] == .string("narrated")
+            || resolvedAudio["narration"] != nil || resolvedAudio[NativeEditorRenderCompiler.songSourceKey] != nil
     }
 
     /// KRI-1678: re-reads the source pool after a Save without stopping the preview. Same clips: the preview stays and
@@ -4822,6 +5007,7 @@ enum EditorOpenIntent { case warm, open }
             if let saved, saved.baseGeneration == generation, self.saveRebaseKeepsPreview(saved: saved) {
                 self.sourcePool = saved
                 self.originalsRecoveryPool = saved
+                await self.rememberOpenSnapshot(pool: saved)
                 self.sourcePreviewGeneration = generation
                 self.serverBaseline = (self.cleanDocument, self.cleanDocument)
                 return
@@ -4946,7 +5132,7 @@ enum EditorOpenIntent { case warm, open }
 
     private func resolveDeviceRecipeAudio(document: EditorDocument, sequence: Int) async throws -> DeviceRecipeAudio {
         guard let api, let jobID, let variantKey else { throw APIError.invalidResponse }
-        let status = try await api.deviceRender(jobID: jobID, variantID: variantKey)
+        let status = try await previewDeviceRender(api: api, jobID: jobID, variantID: variantKey)
         guard sequence == sourcePreviewSequence, !Task.isCancelled,
               document.revision.baseGeneration == self.document.revision.baseGeneration else {
             throw CancellationError()

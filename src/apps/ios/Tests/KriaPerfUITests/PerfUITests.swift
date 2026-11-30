@@ -801,7 +801,15 @@ final class PerfUITests: XCTestCase {
     /// admitted (API routes and source downloads, read at the frame through `@editor.tap.toFrame`).
     /// `editor.firstLoadReads` counts the editor's own reads (job status, source pool) since launch, so a run where the
     /// editor never loaded anything shows as such.
-    func testEditorOpenFromDisk() {
+    func testEditorOpenFromDisk() { editorOpenFromDisk("testEditorOpenFromDisk", editorEnvironment) }
+
+    /// `testEditorOpenFromDisk` with `editor_disk_first_open` off: its counters must equal the baseline's.
+    func testEditorOpenFromDiskOff() {
+        editorOpenFromDisk("testEditorOpenFromDiskOff", editorEnvironment.merging(["KRIA_EDITOR_DISK_FIRST_OPEN": "0"]) { $1 })
+    }
+
+    private func editorOpenFromDisk(_ test: String, _ environment: [String: String]) {
+        let editorEnvironment = environment
         continueAfterFailure = false
         launchEditor(editorEnvironment).terminate()
         var book = CounterBook(measured: true)
@@ -827,7 +835,7 @@ final class PerfUITests: XCTestCase {
             book.add(reading)
             app.terminate()
         }
-        book.report("testEditorOpenFromDisk", prefixes: ["net ", "source", "sha256", "editor.", "@editor"] + Self.commonPrefixes,
+        book.report(test, prefixes: ["net ", "source", "sha256", "editor.", "@editor"] + Self.commonPrefixes,
                     always: ["editor.frames", "editor.requestsBeforeFrame", "editor.hashesBeforeFrame", "editor.firstLoadReads",
                              "source.download", "sha256.files"] + Self.commonAlways)
     }

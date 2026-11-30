@@ -1065,6 +1065,19 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.editor_keep_preview_on_save_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    # KRI-1680: reopening an edit plays from the open snapshot already on the phone, then
+    # revalidates. Client behaviour only, announced as the `editor_disk_first_open`
+    # capability. Off (default) = every open reads the server before it plays, as before.
+    # Per-account JSON list; ["*"] admits every account.
+    editor_disk_first_open_enabled: bool = False
+    editor_disk_first_open_user_ids: list[str] = []
+
+    def editor_disk_first_open_for(self, user_id: object) -> bool:
+        if not self.editor_disk_first_open_enabled:
+            return False
+        allowed = {value.strip() for value in self.editor_disk_first_open_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # KRI-282: thumbnail clip-picker questions. The server attaches `clip_question` to a
     # "couldn't verify clips for X" question and honours the app's `clip_selection`
     # answer as authoritative. Default TRUE; kill switch = false + restart (the field
