@@ -116,3 +116,32 @@ xcodebuild test -project src/apps/ios/Kria.xcodeproj -scheme Kria \
 ```
 
 The result bundle is `.dev/photo-overlay-ios-clean-refreshed.xcresult`. Its attached MP4 uses disposable generated footage only. The native frame assertions verified the blue source remains visible beside the red card while active and without the card outside its window, in both the preview and export. The media probe measured 1080x1920 H.264 at 1.92 s, AAC at 1.918937 s, and audio mean/max levels of -17.1/-13.8 dB. The separate native Save/reopen fixture and both sequential-photo controls passed. This supersedes the earlier shim-based build caveat and verifies synthetic export fidelity, not original incident fulfillment or one authenticated physical-phone session. Production rollout remains unverified.
+
+## Timed gesture baseline regression
+
+Hosted iPhone validation at `571e4ffc91ed40e00c9e064abb33c27e58debe1c` (PR head `f16bd831a4dc03ce48d0173d20cc5983a0846d79`, [job](https://github.com/Kria-AI/kria/actions/runs/46324289181/job/141540501793)) built but failed the two existing `NativeEditorMediaViewTests` for repeated media-overlay drags and return to origin. This was not shared-main drift: both unmodified tests passed on its exact base `6d5c63cfa3559340bebda3466017444ccf12e53e` (local result `.dev/photo-overlay-exact-base-control.xcresult`). A rebase onto that base preserved all five existing patches by range-diff and matched the reconstructed hosted merge tree.
+
+The new dual-lane lookup in `timedBounds(_:in:)` read the session's live document rather than the supplied gesture baseline. Each drag sample already copied the baseline for its write, so the mismatched read accumulated deltas. A final zero delta did not restore the baseline and left Undo and dirty state changed. The fix uses the same explicit document for lookup as for mutation, keeping the live accessor for inspectors and the existing lane-selection order.
+
+Kept both generic-overlay tests unchanged. Strengthened the timed-photo fixture before the fix to cover repeated trim and body drag, return to origin, clean/Undo state, isolated lane persistence, and exact reopened bounds. On the rebased uncorrected source all three tests failed (15 assertions; `.dev/photo-overlay-timed-baseline-red.xcresult`). On clean runtime revision `992f4cd5194e10b996216754b509d73609b8363a`, all 34 selected tests passed, none skipped, including the full media-view and editor-fixture suites and the three native overlay/sequential-photo export controls. Local result: `.dev/photo-overlay-timed-baseline-fixed-full.xcresult`.
+
+The first broader local run passed the relevant gesture and export tests but hit an unrelated existing XCTest observer registration exception in `testURLProtocolSupportCapturesAccountFreeAPIRequests`. The rerun adds an existing main-actor availability test before the full fixture suite, so its shared test observer initializes on the main thread. The URLProtocol test also passed in the rerun; no test was skipped or altered for the harness failure.
+
+```sh
+bash scripts/ios/generate-project.sh
+xcodebuild test -project src/apps/ios/Kria.xcodeproj -scheme Kria \\
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \\
+  -parallel-testing-enabled NO -skipPackagePluginValidation \\
+  -only-testing:KriaTests/NativeEditorAvailabilityTests/testUnavailablePlanIsNotReportedAsAnUnsavedEditConflict \\
+  -only-testing:KriaTests/NativeEditorMediaViewTests \\
+  -only-testing:KriaTests/NativeEditorFixtureTests \\
+  -only-testing:KriaTests/RenderedOriginalClockTests/testTimedPhotoCardKeepsBaseVisibleInPreviewAndExport \\
+  -only-testing:KriaTests/RenderedOriginalClockTests/testExtendedPhotoHoldReopensAndExportsEveryFrameBeforeVideo \\
+  -only-testing:KriaTests/RenderedOriginalClockTests/testMixedMontagePhotoQuickCutReordersReopensAndExportsSixFrames
+NOVA_REQUIRE_GIT_HISTORY=1 bash scripts/check-api.sh test tests/kria/test_editor_capability_parity.py tests/test_editor_limits_single_source.py tests/kria/test_kri667_no_new_intent_regexes.py tests/routes/test_editor_capability_save_matrix.py::test_every_editor_section_is_saved_by_a_row_or_a_named_suite -q
+python3 -m unittest discover -s scripts/ios/tests -v
+python3 scripts/ios/localization.py check
+python3 scripts/ios/localization.py scan
+```
+
+The 109 focused API tests, 151 iOS orchestration tests, localization, and all three generated contract checks passed. Export fidelity remains verified on disposable local media only; no customer data or provider calls were used. The new hosted run is still required.
