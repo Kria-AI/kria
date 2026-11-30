@@ -1142,7 +1142,12 @@
         "KriaTests/DictationControllerTests/testServerTextReplacesLiveWordsAndKeepsTheTypedPrefix",
         "KriaTests/DictationControllerTests/testServerFailureKeepsTheLiveWords",
         "KriaTests/DictationControllerTests/testSilenceNeverBecomesText",
-        "KriaTests/DictationControllerTests/testCancelWhilePermissionSheetIsUpStopsTheEngineOnceItStarts"
+        "KriaTests/DictationControllerTests/testCancelWhilePermissionSheetIsUpStopsTheEngineOnceItStarts",
+        "KriaTests/DictationControllerTests/testStopKeepsSubstantiveEnglishInsteadOfAnAllTurkishReplacement",
+        "KriaTests/DictationControllerTests/testStopUsesServerAnswerWhenItPreservesTheEnglishPartOfMixedSpeech",
+        "KriaTests/DictationControllerTests/testStopKeepsASwitchWithinASingleSentence",
+        "KriaTests/DictationControllerTests/testStopDoesNotBlockTurkishWhenTheLivePreviewIsShort",
+        "KriaTests/DictationControllerTests/testCanceledServerPassDoesNotPickTheNextRecognizerLanguage"
       ],
       "paths": [
         "src/apps/api/app/routes/dictation.py",

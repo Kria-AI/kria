@@ -85,6 +85,95 @@ import XCTest
         XCTAssertNil(controller.notice)
     }
 
+    // Competing transcripts: do not lose a complete English preview to an all-Turkish
+    // replacement. Do accept a Turkish correction for a short, unreliable preview, or
+    // a result that retains an English segment in an intentionally mixed request.
+    func testStopKeepsSubstantiveEnglishInsteadOfAnAllTurkishReplacement() async {
+        let live = "Please make this video shorter and add the clips from the beach first."
+        let final = "Lütfen bu videoyu kısalt ve önce sahilde çekilen görüntüleri ekle."
+        let engine = FakeEngine()
+        engine.recording = recording()
+        let controller = makeController(engine, .success(.init(text: final, isNoSpeech: false, language: "tr")))
+        let box = TextBox("Note:")
+        await begin(controller, base: "Note:", box: box)
+        engine.onPartial?(live)
+        await controller.stop()
+        XCTAssertEqual(box.value, "Note: " + live)
+        XCTAssertEqual(controller.phase, .idle)
+    }
+
+    func testStopUsesServerAnswerWhenItPreservesTheEnglishPartOfMixedSpeech() async {
+        let final = "Please make the intro shorter and then add the beach clip. Bu kısmı olduğu gibi bırak, sonuna da müzik ekle."
+        let engine = FakeEngine()
+        engine.recording = recording()
+        let controller = makeController(engine, .success(.init(text: final, isNoSpeech: false, language: "tr")))
+        let box = TextBox("")
+        await begin(controller, base: "", box: box)
+        engine.onPartial?("Please make the intro shorter and then add the beach clip.")
+        await controller.stop()
+        XCTAssertEqual(box.value, final)
+    }
+
+    func testStopKeepsASwitchWithinASingleSentence() async {
+        let final = "Lütfen önce sahilde çekilen görüntüleri ekle but leave the opening title alone ve müzik ekle."
+        let engine = FakeEngine()
+        engine.recording = recording()
+        let controller = makeController(engine, .success(.init(text: final, isNoSpeech: false, language: "tr")))
+        let box = TextBox("")
+        await begin(controller, base: "", box: box)
+        engine.onPartial?("Please edit this video but leave the opening title alone and add music.")
+        await controller.stop()
+        XCTAssertEqual(box.value, final)
+    }
+
+    func testStopDoesNotBlockTurkishWhenTheLivePreviewIsShort() async {
+        let final = "Lütfen bu videoyu kısalt ve önce sahilde çekilen görüntüleri ekle."
+        let engine = FakeEngine()
+        engine.recording = recording()
+        let controller = makeController(engine, .success(.init(text: final, isNoSpeech: false, language: "tr")))
+        let box = TextBox("")
+        await begin(controller, base: "", box: box)
+        engine.onPartial?("Please make it")
+        await controller.stop()
+        XCTAssertEqual(box.value, final)
+    }
+
+    func testCanceledServerPassDoesNotPickTheNextRecognizerLanguage() async {
+        let key = "kria.dictation.lastLanguage"
+        let defaults = UserDefaults.standard
+        let previous = defaults.string(forKey: key)
+        let received = expectation(description: "dictation request reached the transport")
+        let allowResponse = DispatchSemaphore(value: 0)
+        defer {
+            defaults.set(previous, forKey: key)
+            NativeEditorURLProtocol.handler = nil
+        }
+        DictationLanguage.remember("en")
+        NativeEditorURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.path, "/dictation/transcribe")
+            received.fulfill()
+            guard allowResponse.wait(timeout: .now() + 5) == .success else { throw APIError.offline }
+            return (200, Data(#"{"text":"Müziği sona ekle.","language":"tr"}"#.utf8))
+        }
+
+        let engine = FakeEngine()
+        engine.recording = recording()
+        let controller = DictationController(
+            engine: engine,
+            transcriber: APIDictationTranscriber(api: NativeEditorTestSupport.api())
+        )
+        let box = TextBox("")
+        await begin(controller, base: "", box: box)
+        engine.onPartial?("make it brighter")
+        let stopping = Task { await controller.stop() }
+        await fulfillment(of: [received], timeout: 3)
+        controller.cancel()
+        allowResponse.signal()
+        await stopping.value
+        XCTAssertEqual(box.value, "make it brighter")
+        XCTAssertEqual(DictationLanguage.recognizerLocale(preferred: ["de-DE"]).identifier, "en")
+    }
+
     func testServerFailureKeepsTheLiveWords() async {
         let engine = FakeEngine()
         engine.recording = recording()

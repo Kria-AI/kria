@@ -1,4 +1,5 @@
 import AVFoundation
+import NaturalLanguage
 import Observation
 import Speech
 import SwiftUI
@@ -8,7 +9,7 @@ import SwiftUI
 // Hybrid by design. While the creator talks, Apple's on-device recognizer streams words into the
 // composer so they see it working. On stop, the same recording goes to the server's Whisper pass,
 // which handles Turkish/English mixing and the creator's own clip and song names, and its text
-// replaces the live words. If that fails the live words stay: dictation never loses what was said.
+// replaces the live words unless it fails or clearly switches languages.
 
 struct DictationRecording: Sendable, Equatable {
     let url: URL
@@ -40,6 +41,32 @@ enum DictationLanguage {
     static func resolve(stored: String?, preferred: [String]) -> Locale {
         if let stored, !stored.isEmpty { return Locale(identifier: stored) }
         return preferred.first.map { Locale(identifier: $0) } ?? Locale.current
+    }
+
+    static func shouldKeepLive(_ live: String, over transcript: DictationTranscript) -> Bool {
+        guard let code = transcript.language?.lowercased(),
+              code == "en" || code == "tr" else { return false }
+        let liveWords = live.split(whereSeparator: \.isWhitespace)
+        let finalWords = transcript.text.split(whereSeparator: \.isWhitespace)
+        guard liveWords.count >= 8, finalWords.count >= 8,
+              liveWords.count * 3 >= finalWords.count * 2 else { return false }
+        let finalLanguage = NLLanguage(rawValue: code)
+        let liveLanguage: NLLanguage = finalLanguage == .english ? .turkish : .english
+        let recognizer = NLLanguageRecognizer()
+        func confidence(_ text: String, in language: NLLanguage) -> Double {
+            recognizer.reset()
+            recognizer.processString(text)
+            return recognizer.languageHypotheses(withMaximum: 1)[language] ?? 0
+        }
+        guard confidence(live, in: liveLanguage) >= 0.95,
+              confidence(transcript.text, in: finalLanguage) >= 0.95 else { return false }
+        // A dominant-language guess can miss code-switching, even within one sentence.
+        for start in 0...(finalWords.count - 5) {
+            if confidence(finalWords[start..<start + 5].joined(separator: " "), in: liveLanguage) >= 0.8 {
+                return false
+            }
+        }
+        return true
     }
 }
 
@@ -226,7 +253,9 @@ protocol DictationTranscriber: Sendable {
             do {
                 let transcript = try await transcriber.transcribe(recording, contextTerms: contextTerms)
                 guard generation == current else { return }
-                if !transcript.text.isEmpty {
+                if !transcript.isNoSpeech, !transcript.text.isEmpty {
+                    guard !DictationLanguage.shouldKeepLive(partial, over: transcript) else { return }
+                    DictationLanguage.remember(transcript.language)
                     onText(Self.join(base, transcript.text))
                     return
                 }
@@ -290,7 +319,6 @@ struct APIDictationTranscriber: DictationTranscriber {
     func transcribe(_ recording: DictationRecording, contextTerms: [String]) async throws -> DictationTranscript {
         let audio = try Data(contentsOf: recording.url)
         let response = try await api.transcribeDictation(audio: audio, contextTerms: contextTerms)
-        DictationLanguage.remember(response.language)
         return DictationTranscript(text: response.text, isNoSpeech: response.reason == "no_speech", language: response.language)
     }
 }
