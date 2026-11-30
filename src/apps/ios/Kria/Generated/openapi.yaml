@@ -1950,6 +1950,11 @@
             "title": "Creation Mode",
             "type": "string"
           },
+          "editor_keep_preview_on_save": {
+            "default": false,
+            "title": "Editor Keep Preview On Save",
+            "type": "boolean"
+          },
           "editor_source_identity_cache": {
             "default": false,
             "title": "Editor Source Identity Cache",

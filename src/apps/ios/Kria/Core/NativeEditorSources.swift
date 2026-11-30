@@ -84,6 +84,21 @@ struct NativeEditorSourcePool: Decodable, Sendable {
         baseGeneration = try c.decodeIfPresent(String.self, forKey: .baseGeneration)
         nativeAssets = try c.decodeIfPresent([NativeEditorAsset].self, forKey: .nativeAssets) ?? []
     }
+
+    /// Both pools name the same bytes for every clip. A clip with no identity, or any asset (assets carry no
+    /// identity), cannot be shown to be unchanged, so it counts as changed.
+    func playsSameContent(as other: NativeEditorSourcePool) -> Bool {
+        func identities(_ pool: NativeEditorSourcePool) -> [Int: ResourceIdentity]? {
+            var byIndex: [Int: ResourceIdentity] = [:]
+            for clip in pool.clips {
+                guard let identity = clip.nativeSource?.identity else { return nil }
+                byIndex[clip.clipIndex] = identity
+            }
+            return byIndex
+        }
+        guard nativeAssets.isEmpty, other.nativeAssets.isEmpty, let mine = identities(self) else { return false }
+        return mine == identities(other)
+    }
 }
 
 /// The additive, device-editor source admission contract.  This deliberately

@@ -28,6 +28,7 @@ import SwiftUI
 /// | `KRIA_FIXTURE_GALLERY_LIST_DELAY_MS` | every `GET /me/jobs` answers this much later |
 /// | `KRIA_CHAT_SEED_MEDIA`           | every seeded chat has this many attached clips whose thumbnails load from the network, re-signed on every read |
 /// | `KRIA_EDITOR_SAVE_FIXTURE`       | `1` = the editor fixture has one text element and accepts Save (`editor-commit`): each Save is a new generation |
+/// | `KRIA_EDITOR_KEEP_PREVIEW_ON_SAVE` | `0` = the server does not announce `editor_keep_preview_on_save`: every Save rebuilds the preview |
 /// | `KRIA_EDITOR_LOCAL_SOURCES`      | `1` = the editor's source clips are originals on this phone (`local_required`), bound in the project's source store |
 /// | `KRIA_FIXTURE_UPLOAD_BENCH`      | `1` = the upload bench: `perf-pick-five` picks five clips through the app's own pipeline (see `PerfUploadBench`) |
 /// | `KRIA_FIXTURE_UPLINK_KBPS`       | the storage PUT takes its bytes at this rate, one upload's bytes at a time; unset = no pacing |

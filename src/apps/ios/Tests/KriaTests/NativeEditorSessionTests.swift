@@ -2961,6 +2961,137 @@ final class NativeEditorSessionTests: XCTestCase {
         }
     }
 
+    // MARK: KRI-1678 — a Save keeps the playing preview
+    //
+    // Ways this goes wrong (written before the fix):
+    // 1. A text-only Save tears the preview down and builds it again: the player is replaced, playback stops and
+    //    "Preparing preview" shows, though every clip is the same content.
+    // 2. The finished render of the Save is installed over the live preview, which replaces the player anyway.
+    // 3. A Save that swaps a clip's content keeps the old picture: the kept preview never learns the new source.
+    // 4. A Save that swaps a clip rebuilds more than once, or blanks the preview while it rebuilds.
+    // 5. With the flag off, anything changes.
+
+    private static let keepTextID = "00000000-0000-4000-8000-000000000100"
+
+    /// A montage cut of one original on this phone with one text element, saved and published as generation-2. The
+    /// source pool after the Save names `savedClip` ("source" is the clip the editor opened with).
+    private static func keepPreviewSession(keep: Bool, savedClip: String = "source")
+        async throws -> (session: NativeEditorSession, fake: EditorCommitSpy, published: [String: JSONValue]) {
+        let threadID = UUID(), jobID = UUID()
+        let project = BackgroundUploadCoordinator.projectDirectory(threadID)
+        var clips: [String: NativeTimelineSource] = [:]
+        for (mediaID, name) in [("source", "montage"), ("other", "istanbul")] {
+            let bundled = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "mp4"))
+            let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+            try FileManager.default.copyItem(at: bundled, to: input)
+            defer { try? FileManager.default.removeItem(at: input) }
+            let asset = try await AssetImportCoordinator(project: project).importAsset(from: input)
+            try SourceAssetStore(project: project).bind(mediaID: mediaID, original: asset)
+            let fingerprint = try XCTUnwrap(asset.fingerprint)
+            clips[mediaID] = NativeTimelineSource(mediaID: mediaID, sourceURL: nil,
+                original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: 2,
+                    width: 1080, height: 1920, orientationDegrees: 0, hasAudio: true), localRequired: true)
+        }
+        func variant(_ generation: String, text: String) -> [String: JSONValue] {
+            ["variant_id": .string("variant"), "render_generation_id": .string(generation), "render_status": .string("ready"),
+             "render_destination": .string("cloud"), "resolved_archetype": .string("montage"),
+             "output_url": .string("file:///tmp/kria-keep-preview-\(generation).mp4"), "duration_s": .number(2),
+             "editor_capabilities": .object(["timeline": .bool(true), "text_elements": .bool(true), "mix": .bool(false)]),
+             "user_timeline": .object(["slots": .array([.object(["slot_id": .string("s1"), "clip_index": .number(0),
+                "in_s": .number(0), "duration_s": .number(2), "source_duration_s": .number(2), "removed": .bool(false)])])]),
+             "text_elements": .array([.object(["id": .string(keepTextID), "text": .string(text), "start_s": .number(0),
+                "end_s": .number(2), "x_frac": .number(0.5), "y_frac": .number(0.4), "font_family": .string("Inter"),
+                "size_px": .number(72), "z": .number(1)])])]
+        }
+        let fake = EditorCommitSpy(
+            draftSnapshot: DraftSnapshot(draftID: "d", itemID: "item", variantKey: "variant", draftRevision: 1,
+                snapshotHash: "h", etag: "e", baseJobID: jobID.uuidString, baseGenerationID: "generation-1",
+                snapshot: [:], canUndo: false, createdAt: .now),
+            authoritativeVariant: variant("generation-1", text: "LISBON")
+        )
+        fake.cachedCreationCapabilities = CreationCapabilities(formats: [], editorSourceIdentityCache: true, editorKeepPreviewOnSave: keep)
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips["source"])], baseGeneration: "generation-1")
+        let session = NativeEditorSession()
+        await session.load(api: fake, threadID: threadID)
+        XCTAssertEqual(session.sourcePreviewState, .ready, "setup: the live preview is built")
+
+        session.updateTextContent(id: keepTextID, content: "LISBON NOW")
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
+            sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+            revisionNumber: 2, revisionHash: "h2", expectedDuration: nil)
+        let published = variant("generation-2", text: "LISBON NOW")
+        fake.authoritativeVariant = published
+        fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: clips[savedClip])], baseGeneration: "generation-2")
+        return (session, fake, published)
+    }
+
+    /// 1, 2: the text-only Save leaves the player, its playback and the preview state alone, and builds nothing.
+    func testTextOnlySaveKeepsThePlayingPreview() async throws {
+        let (session, fake, published) = try await Self.keepPreviewSession(keep: true)
+        let player = try XCTUnwrap(session.player)
+        session.togglePlayback()
+        XCTAssertTrue(session.isPlaying, "setup: playback started")
+        var states: [NativeSourcePreviewState] = []
+        let sink = session.$sourcePreviewState.sink { states.append($0) }
+        defer { sink.cancel() }
+        let builds = session.sourcePreviewBuildCountForTesting
+        let pools = fake.sourcePoolCallCount
+
+        await session.save()
+        XCTAssertEqual(session.saveState, .previewPending, "setup: the Save committed and waits for its video")
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        let reread = await waitUntil(timeout: .seconds(10)) { fake.sourcePoolCallCount > pools }
+        XCTAssertTrue(reread, "the Save re-reads the source pool to compare its clips")
+        try await Task.sleep(for: .milliseconds(500))
+
+        XCTAssertEqual(session.saveState, .saved)
+        XCTAssertEqual(session.sourcePreviewBuildCountForTesting - builds, 0, "the same clips need no new preview")
+        XCTAssertTrue(session.player === player, "the player is the one that was playing")
+        XCTAssertTrue(session.isPlaying, "playback carried on through the Save")
+        XCTAssertTrue(states.allSatisfy { $0 == .ready }, "the preview left .ready: \(states)")
+        XCTAssertEqual(session.document.textElements.map(\.text), ["LISBON NOW"])
+    }
+
+    /// 3, 4: a Save whose clip is now other content rebuilds the preview once, onto the new clip.
+    func testSaveThatSwapsAClipRebuildsThePreviewOnceOntoTheNewClip() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: true, savedClip: "other")
+        let before = try XCTUnwrap(session.previewSourceURLForTesting(clipIndex: 0))
+        let builds = session.sourcePreviewBuildCountForTesting
+        session.beginPreviewPresentation()
+        // The canvas's "Preparing preview" branch: preparing, with no player it may show.
+        var blanked = false
+        func sampleCanvas() {
+            let showsPicture = session.player != nil && (session.canDisplayCurrentPlayer || session.isShowingPreviousPreview
+                || session.isShowingVersionBeforeStagedEdit)
+            if session.sourcePreviewState == .preparing, !showsPicture { blanked = true }
+        }
+
+        await session.save()
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        sampleCanvas()
+        let rebuilt = await waitUntil(timeout: .seconds(10)) {
+            sampleCanvas()
+            return session.sourcePreviewState == .ready && session.previewSourceURLForTesting(clipIndex: 0).map { $0 != before } == true
+        }
+        XCTAssertTrue(rebuilt, "the preview shows the new clip (state \(session.sourcePreviewState))")
+        XCTAssertFalse(blanked, "a picture stays on screen while the new clip's preview builds")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(session.sourcePreviewBuildCountForTesting - builds, 1, "exactly one rebuild for the changed clip")
+    }
+
+    /// 5: with the flag off, a text-only Save rebuilds the preview once, as it always has.
+    func testTextOnlySaveWithTheFlagOffRebuildsThePreviewAsBefore() async throws {
+        let (session, _, published) = try await Self.keepPreviewSession(keep: false)
+        let builds = session.sourcePreviewBuildCountForTesting
+
+        await session.save()
+        XCTAssertTrue(session.applyPreviewVariant(published, generation: "generation-2"))
+        let rebuilt = await waitUntil(timeout: .seconds(10)) {
+            session.sourcePreviewBuildCountForTesting - builds == 1 && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(rebuilt, "flag off: the Save rebuilds the preview (state \(session.sourcePreviewState))")
+    }
+
     /// Same content but a newer draft revision: the document's revision stamp (what Save sends) would go stale, so it rebuilds.
     func testNewerDraftRevisionWithIdenticalContentIsNotSkipped() async throws {
         for kind in [HydratingProject.phoneTalking, .narrated, .voiceover] {

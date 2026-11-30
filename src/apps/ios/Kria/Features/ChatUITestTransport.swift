@@ -711,6 +711,8 @@ final class CreationChatFixture: @unchecked Sendable {
             // The perf editor serves pinned source versions, so it files clips by identity; "0" is the old cache.
             if PerfFixture.editorFixture {
                 capabilities["editor_source_identity_cache"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_SOURCE_IDENTITY_CACHE"] != "0"
+                // A Save of the same clips keeps the playing preview (KRI-1678); "0" rebuilds it, as before.
+                capabilities["editor_keep_preview_on_save"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_KEEP_PREVIEW_ON_SAVE"] != "0"
             }
             if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" || PerfFixture.uploadBench {
                 capabilities["phone_rendering"] = ["enabled": true, "recipe_versions": [1, 2], "verified_features": MediaCapability.allCases.map(\.rawValue)]

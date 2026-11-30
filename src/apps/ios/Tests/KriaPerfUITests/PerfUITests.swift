@@ -707,6 +707,12 @@ final class PerfUITests: XCTestCase {
                         saveEditorEnvironment.merging(["KRIA_EDITOR_SOURCE_IDENTITY_CACHE": "0"]) { $1 })
     }
 
+    /// `testSaveRebaseDownloads` with `editor_keep_preview_on_save` off: its preview counters must equal the baseline's.
+    func testSaveRebaseDownloadsKeepPreviewOff() {
+        saveCloseReopen("testSaveRebaseDownloadsKeepPreviewOff",
+                        saveEditorEnvironment.merging(["KRIA_EDITOR_KEEP_PREVIEW_ON_SAVE": "0"]) { $1 })
+    }
+
     private func saveCloseReopen(_ test: String, _ environment: [String: String]) {
         continueAfterFailure = false
         let app = launchEditor(environment)

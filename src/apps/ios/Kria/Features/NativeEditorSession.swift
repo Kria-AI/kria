@@ -567,6 +567,9 @@ enum EditorOpenIntent { case warm, open }
         return sourceResolver ?? NativeEditorSourceResolver(project: BackgroundUploadCoordinator.projectDirectory(threadID ?? projectID),
                                                             jobID: jobID, identityKeyed: identityKeyed)
     }
+    /// `editor_keep_preview_on_save`, as the last capabilities read said when the preview was prepared.
+    private var keepsPreviewOnSave = false
+    private var saveRebaseSourcesTask: Task<Void, Never>?
     private var resolvedAudio: [String: ResolvedEditorSource] = [:]
     /// A device recipe may intentionally have no narration. Remember that
     /// successful empty resolution for this generation so ordinary editor
@@ -1166,6 +1169,7 @@ enum EditorOpenIntent { case warm, open }
 
     /// Re-derives the device-render retry banner from the current presentation.
     func deviceRenderPresentationChanged() {
+        readPublishedPreviewWhenItLands()
         guard case .deviceRenderRetryNeeded = saveState, let key = deviceRenderKey,
               let presentation = deviceRenders?.presentations[key] else { return }
         if Self.deviceRenderNeedsRetry(presentation) {
@@ -1180,6 +1184,19 @@ enum EditorOpenIntent { case warm, open }
         } else {
             saveState = .idle
         }
+    }
+
+    /// The publication the preview poll last read on its landing, so each publication restarts the poll once.
+    private var previewReadPublishedGeneration: String?
+
+    /// KRI-1678: the phone's publication of this Save's video is read when it lands, not on the poll's next tick.
+    private func readPublishedPreviewWhenItLands() {
+        guard keepsPreviewOnSave, saveState == .previewPending, let generation = pendingPreviewGeneration,
+              let key = deviceRenderKey, let presentation = deviceRenders?.presentations[key],
+              presentation.phase == .synced, let landed = presentation.publishedGeneration,
+              landed != previewReadPublishedGeneration else { return }
+        previewReadPublishedGeneration = landed
+        startPreviewRefresh(generation: generation, readsNow: true)
     }
 
     /// The render cannot finish without the creator (a retry, a Resume, a change).
@@ -4585,8 +4602,10 @@ enum EditorOpenIntent { case warm, open }
                 pool = NativeEditorSourcePool(clips: pool.clips, baseGeneration: generation, nativeAssets: pool.nativeAssets)
             }
             let resolver = await editorSourceResolver(api: api, jobID: jobID)
+            let keepsOnSave = await api.recentCreationCapabilities(maxAge: .infinity)?.editorKeepPreviewOnSaveEnabled == true
             guard sequence == sourcePreviewSequence, !Task.isCancelled else { return }
             sourceResolver = resolver
+            keepsPreviewOnSave = keepsOnSave
             guard !generation.isEmpty, pool.baseGeneration == generation else { throw APIError.baselineConflict }
             guard branding == exportBranding, owner == api.mediaLibraryOwner else { return }
             originalsRecoveryPool = pool
@@ -4770,11 +4789,59 @@ enum EditorOpenIntent { case warm, open }
         return NativePhoneNarratedSource.seeds(recipe: status.request.recipe, pool: pool)
     }
 
+    /// KRI-1678: whether a Save's rebase may keep the preview that is playing. `saved` is the source pool read after
+    /// the Save; nil asks only whether keeping is possible at all. Keeping needs the live preview on screen, an edit whose
+    /// preview the rebuild would not re-hydrate from the variant (base video, talking, narrated timing) or re-read
+    /// generation-owned audio for (narration, the creator's song), and clips that are the same content.
+    private func saveRebaseKeepsPreview(saved: NativeEditorSourcePool?) -> Bool {
+        guard keepsPreviewOnSave, sourcePreviewState == .ready, let preview = sourcePreview,
+              player?.currentItem === preview.preview.playerItem, resolvedSources != nil, sourceCompiler != nil,
+              let built = sourcePool,
+              NativeEditorBaseSource(variant: previewVariant, document: document) == nil,
+              NativePhoneTalkingSource.sourceIndices(variant: previewVariant, document: document, pool: built,
+                                                     lanesEditable: phoneTalkingLanesEditable) == nil,
+              !NativePhoneNarratedSource.applies(variant: previewVariant, document: document),
+              previewVariant["resolved_archetype"] != .string("narrated"),
+              resolvedAudio["narration"] == nil, resolvedAudio[NativeEditorRenderCompiler.songSourceKey] == nil else { return false }
+        return saved.map(built.playsSameContent(as:)) ?? true
+    }
+
+    /// KRI-1678: re-reads the source pool after a Save without stopping the preview. Same clips: the preview stays and
+    /// only takes the new generation's pool. Anything else rebuilds once, the current picture held until the new one is
+    /// ready.
+    private func keepPreviewThroughSaveRebase(generation: String) {
+        guard let api, let jobID, let variantKey else { return refreshRebasedSourcePreview(force: true) }
+        let identity = editorOperationIdentity
+        saveRebaseSourcesTask?.cancel()
+        saveRebaseSourcesTask = Task { @MainActor [weak self] in
+            let saved = try? await api.editorSourcePool(jobID: jobID, variantID: variantKey)
+            guard let self, !Task.isCancelled, self.editorOperationIdentity == identity,
+                  self.document.revision.baseGeneration == generation, self.sourcePreviewGeneration != generation else { return }
+            if let saved, saved.baseGeneration == generation, self.saveRebaseKeepsPreview(saved: saved) {
+                self.sourcePool = saved
+                self.originalsRecoveryPool = saved
+                self.sourcePreviewGeneration = generation
+                self.serverBaseline = (self.cleanDocument, self.cleanDocument)
+                return
+            }
+            self.retainAdmittedPreview()
+            let held = self.retainedPreview != nil
+            self.refreshRebasedSourcePreview(force: true)
+            // No frame could be held: show the Save's video while the rebuild runs, as without the flag.
+            if !held, self.finishedRenderIsCurrent, let url = self.finishedRenderURL {
+                self.installFinishedRenderPlayer(url: url, preferredDuration: self.finishedRenderDuration)
+            }
+        }
+    }
+
     /// A save acknowledgement advances the document before its render is ready.
     /// Only an authoritative rebase replaces generation-owned preview inputs.
-    private func refreshRebasedSourcePreview(force: Bool = false) {
+    /// `afterSave`: the rebase of a Save's own video, which may keep the playing preview (KRI-1678).
+    private func refreshRebasedSourcePreview(force: Bool = false, afterSave: Bool = false) {
         let generation = document.revision.baseGeneration
         guard force || sourcePreviewGeneration != generation else { return }
+        if afterSave, !force, saveRebaseKeepsPreview(saved: nil) { return keepPreviewThroughSaveRebase(generation: generation) }
+        saveRebaseSourcesTask?.cancel()
         sourcePreviewTask?.cancel()
         sourcePreviewSequence += 1
         resolvedSources = nil
@@ -12040,7 +12107,8 @@ enum EditorOpenIntent { case warm, open }
         return try await task.value
     }
 
-    private func startPreviewRefresh(generation: String) {
+    /// `readsNow`: the first read goes out at once instead of after one poll interval (a publish that just landed).
+    private func startPreviewRefresh(generation: String, readsNow: Bool = false) {
         previewRefreshTask?.cancel()
         pendingPreviewGeneration = generation
         previewObservationTerminal = false
@@ -12063,6 +12131,7 @@ enum EditorOpenIntent { case warm, open }
             var newerGeneration: String?
             var newerSightings = 0
             var recovering = wasSlow
+            var waits = !readsNow
             while true {
                 guard !Task.isCancelled else { return }
                 recovering = recovering || answered >= budget || unreachable >= 12
@@ -12072,7 +12141,8 @@ enum EditorOpenIntent { case warm, open }
                     self.previewSlowGeneration = generation
                     self.saveState = .previewFailed(String(localized: "Your edit is saved. The preview will be checked again automatically."))
                 }
-                do { try await sleep(backoff) } catch { return }
+                if waits { do { try await sleep(backoff) } catch { return } }
+                waits = true
                 guard !Task.isCancelled else { return }
                 let variant: [String: JSONValue]
                 do {
@@ -12196,7 +12266,14 @@ enum EditorOpenIntent { case warm, open }
             // A new render: the phone's copy of the previous one is no longer the video to retry.
             deviceOutputURL = nil
             startPlaybackRecoveryEpisode()
-            installFinishedRenderPlayer(url: url, preferredDuration: authoritativeDuration)
+            if keepsPreviewOnSave, let sourcePreview, player?.currentItem === sourcePreview.preview.playerItem {
+                // KRI-1678: the live preview kept through the rebase stays on screen; the new video is its fallback.
+                finishedRenderURL = url
+                finishedRenderDuration = authoritativeDuration
+                finishedRenderIsCurrent = true
+            } else {
+                installFinishedRenderPlayer(url: url, preferredDuration: authoritativeDuration)
+            }
             pendingRenderRetrySections.removeAll()
             pendingPreviewGeneration = nil
             saveState = .saved
@@ -12392,7 +12469,7 @@ enum EditorOpenIntent { case warm, open }
         hasUnsavedChanges = false
         if let selected, selectionExists(selected) { selection = selected } else { selection = nil }
         configureCapabilities(from: variant)
-        refreshRebasedSourcePreview()
+        refreshRebasedSourcePreview(afterSave: true)
         durationSourcesInvalidated = false
         setAuthoritativeDuration(Self.number(variant["duration_s"]))
         refreshDuration()
@@ -12418,7 +12495,7 @@ enum EditorOpenIntent { case warm, open }
         // The follow-up edit remains in `document`, but all resolved media is
         // owned by the preceding generation. Rebuild it so device narration
         // is fetched from the newly published recipe and fenced to this base.
-        refreshRebasedSourcePreview()
+        refreshRebasedSourcePreview(afterSave: true)
     }
 
     private func selectionExists(_ value: EditorSelection) -> Bool {
