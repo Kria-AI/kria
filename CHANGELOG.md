@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.68.0] - 2026-11-30
+
+### Changed
+- fix(ios): preserve dictation language at stop (KRI-1328) (#2596) <!-- release-pr: 2596 -->
+
 ## [0.91.67.0] - 2026-11-30
 
 ### Changed
