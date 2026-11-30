@@ -247,7 +247,7 @@ import UIKit
         let (coordinator, projectID, _, cleanup) = try visualCoordinator(attach: false)
         defer { cleanup() }
         let request = BackgroundUploadCoordinator.PhotoSelectionRequest(assetIdentifier: "asset-x", projectID: projectID, role: .visual, purpose: .cloudRenderSource, itemID: "item-1", limit: nil, attachedMediaIDs: [])
-        coordinator.select(request, debounce: .zero) { throw URLError(.cannotOpenFile) }
+        coordinator.select(request) { throw URLError(.cannotOpenFile) }
         for _ in 0..<200 where coordinator.failures.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
 
         let failure = try XCTUnwrap(coordinator.failures.first)
@@ -271,7 +271,7 @@ import UIKit
         }
         var loads = 0
         let request = BackgroundUploadCoordinator.PhotoSelectionRequest(assetIdentifier: "asset-y", projectID: projectID, role: .visual, purpose: .cloudRenderSource, itemID: "item-1", limit: nil, attachedMediaIDs: [])
-        coordinator.select(request, debounce: .zero) {
+        coordinator.select(request) {
             loads += 1
             let copy = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)-photo.jpg")
             try FileManager.default.copyItem(at: source, to: copy)
@@ -986,6 +986,7 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
         let configuration = UploadRetryProtocol.configuration()
         let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
         coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion(), maxConcurrentCloudPreparations: cloudSlots)
+        coordinator.pickSettle = { _ in }
         // Weak: the harness is a test's local and can be gone before tearDown clears the handler.
         UploadRetryProtocol.handler = { [weak self] transport in
             guard let self, transport.request.httpMethod != "PUT" else { return }
@@ -1000,6 +1001,26 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
     /// It never ends while a selection is stuck with no request on its way; that is a hang, not a pass.
     func requests(_ count: Int) async {
         while received < count, selectionsRunning > 0 {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+    }
+
+    /// Picks parked at their settle deadline, each with the time it still had to wait when it arrived.
+    private(set) var settling: [Duration] = []
+
+    /// Parks every pick at its settle deadline until its selection is cancelled: an untick inside the window.
+    func parkPicksAtTheirSettleDeadline() {
+        coordinator.pickSettle = { [weak self] deadline in
+            self?.settling.append(deadline - ContinuousClock.now)
+            self?.wake()
+            try await Task.sleep(for: .seconds(3600))
+        }
+    }
+
+    /// Returns once `count` picks are parked at their settle deadline, a request reached the server, or every
+    /// selection ended.
+    func parkedOrSent(_ count: Int) async {
+        while settling.count < count, received == 0, selectionsRunning > 0 {
             await withCheckedContinuation { waiters.append($0) }
         }
     }
@@ -1023,10 +1044,14 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
     private(set) var started: [Task<Void, Never>?] = []
 
     @discardableResult
-    func select(_ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, debounce: Duration = .zero, attached: Set<String> = [], contents: Data? = nil) throws -> URL {
+    /// `exporting`: Photos is still handing the file over, until the selection is cancelled.
+    func select(_ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, exporting: Bool = false, attached: Set<String> = [], contents: Data? = nil) throws -> URL {
         let file = FileManager.default.temporaryDirectory.appending(path: "pick-\(UUID().uuidString).mp4")
         try (contents ?? Data("clip \(identifier)".utf8)).write(to: file)
-        let work = coordinator.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: attached), debounce: debounce) { file }
+        let work = coordinator.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: attached)) {
+            if exporting { try await Task.sleep(for: .seconds(3600)) }
+            return file
+        }
         started.append(work)
         if let work {
             selectionsRunning += 1
@@ -1142,9 +1167,9 @@ extension BackgroundUploadRetryTests {
         XCTAssertEqual(h.received, 1, "a stale entry must never make an asset impossible to add again")
     }
 
-    func testUnchoosingDuringTheDebounceNeverReachesTheServer() async throws {
+    func testUnchoosingWhilePhotosIsStillExportingNeverReachesTheServer() async throws {
         let h = harness()
-        try h.select("asset-1", debounce: .seconds(30))
+        try h.select("asset-1", exporting: true)
 
         let outcome = await h.deselect("asset-1")
 
@@ -1153,6 +1178,36 @@ extension BackgroundUploadRetryTests {
         XCTAssertTrue(h.coordinator.photoSelections.isEmpty)
         XCTAssertNil(h.coordinator.lastError, "un-choosing is not an error")
         XCTAssertTrue(h.coordinator.failures.isEmpty)
+    }
+
+    /// KRI-1674: the export starts at the tap, but no reservation is sent until the pick has stayed chosen for
+    /// `pickSettleDelay`. A cloud clip or a visual is ready long before then, so an untick inside the window finds it
+    /// still local and costs no request (no endpoint cancels a reservation).
+    func testUntickingAReadyPickInsideItsSettleWindowSendsNoRequest() async throws {
+        let key = "kria.test.select.\(UUID().uuidString)"
+        let h = harness(key: key)
+        h.parkPicksAtTheirSettleDeadline()
+        try h.select("clip")
+        try h.select("visual", role: .visual, itemID: "item-1")
+
+        await h.parkedOrSent(2)
+
+        XCTAssertEqual(h.received, 0, "a ready pick waits for the settle window before reserving")
+        XCTAssertEqual(h.settling.count, 2, "both the cloud clip and the visual wait")
+        for remaining in h.settling {
+            XCTAssertLessThanOrEqual(remaining, BackgroundUploadCoordinator.pickSettleDelay, "the window runs from the tap, not from when the pick was ready")
+        }
+        let clip = await h.deselect("clip")
+        let visual = await h.deselect("visual", role: .visual, itemID: "item-1")
+        await h.finishSelections()
+
+        XCTAssertEqual(clip, .discarded)
+        XCTAssertEqual(visual, .discarded)
+        XCTAssertEqual(h.received, 0)
+        XCTAssertTrue(h.coordinator.records.isEmpty)
+        XCTAssertTrue(h.coordinator.failures.isEmpty)
+        XCTAssertTrue(h.coordinator.photoSelections.isEmpty)
+        XCTAssertTrue(persistedPreparing(key).isEmpty, "the staged copy is cleaned up")
     }
 
     func testUnchoosingWhileUploadingCancelsItAndCleansUp() async throws {
@@ -1183,7 +1238,7 @@ extension BackgroundUploadRetryTests {
 
     func testAChosenClipBlocksContinueBeforeItsUploadRecordExists() async throws {
         let h = harness(answerImmediately: false)
-        try h.select("asset-1", debounce: .seconds(30))   // chosen, still in its debounce window
+        try h.select("asset-1", exporting: true)   // chosen, Photos still exporting it
 
         XCTAssertTrue(h.coordinator.records.isEmpty)
         XCTAssertEqual(pendingCount(h), 1, "a clip that is only chosen already counts as on its way")
@@ -1226,7 +1281,7 @@ extension BackgroundUploadRetryTests {
         let h = harness()
         let file = HeldFile()
         // A choice that starts no work would never ask for the file, and the wait below would not end.
-        _ = try XCTUnwrap(h.coordinator.select(.init(assetIdentifier: "asset-1", projectID: h.projectID, role: .clip, purpose: .cloudRenderSource, itemID: nil, limit: nil, attachedMediaIDs: []), debounce: .zero) { try await file.load() })
+        _ = try XCTUnwrap(h.coordinator.select(.init(assetIdentifier: "asset-1", projectID: h.projectID, role: .clip, purpose: .cloudRenderSource, itemID: nil, limit: nil, attachedMediaIDs: [])) { try await file.load() })
         await file.requested()
 
         let first = Task { await h.deselect("asset-1") }
@@ -1268,8 +1323,8 @@ extension BackgroundUploadRetryTests {
     /// touch the other, and choosing the second must not be swallowed by the first.
     func testTheSameAssetChosenAsAClipAndAsAVisualAreIndependent() async throws {
         let h = harness()
-        try h.select("shared", role: .clip, debounce: .seconds(30))
-        try h.select("shared", role: .visual, itemID: "item-1", debounce: .seconds(30))
+        try h.select("shared", role: .clip, exporting: true)
+        try h.select("shared", role: .visual, itemID: "item-1", exporting: true)
         XCTAssertEqual(h.coordinator.photoSelections[h.projectID.uuidString]?.entries.count, 2, "two choices, not one overwriting the other")
 
         let outcome = await h.deselect("shared", role: .clip)
@@ -1278,7 +1333,7 @@ extension BackgroundUploadRetryTests {
         XCTAssertEqual(h.coordinator.preselectedIdentifiers(projectID: h.projectID, role: .clip, attachedMediaIDs: []), [])
         XCTAssertEqual(h.coordinator.preselectedIdentifiers(projectID: h.projectID, role: .visual, itemID: "item-1", attachedMediaIDs: []), ["shared"],
                        "un-choosing the clip must leave the visual chosen")
-        _ = await h.deselect("shared", role: .visual, itemID: "item-1")   // don't leave a 30 s debounce running
+        _ = await h.deselect("shared", role: .visual, itemID: "item-1")   // don't leave its export running
     }
 
     /// The moment between "attached" and "visible in the attached list" (a network refresh for visuals):
@@ -1449,7 +1504,7 @@ extension BackgroundUploadRetryTests {
     /// Chooses `identifier` with a `loadFile` that fails, counting how often Photos was asked for the file. Returns the
     /// work the choice started (nil for a choice that is ignored), for the test to await.
     private func selectFailing(_ h: SelectionHarness, _ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, loads: LoadCounter) -> Task<Void, Never>? {
-        h.coordinator.select(.init(assetIdentifier: identifier, projectID: h.projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: []), debounce: .zero) {
+        h.coordinator.select(.init(assetIdentifier: identifier, projectID: h.projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: [])) {
             loads.count += 1
             throw Unreadable()
         }
@@ -1603,16 +1658,20 @@ extension BackgroundUploadRetryTests {
 /// "read", "attach <media id>" and "remove <media id>", so a test can hold the next request of a name, see it arrive,
 /// and answer it when it chooses, or have it answered 503 (a busy server) once. Every request's name is logged in
 /// arrival order; attaches the server took are kept in order; `remove_media` succeeds only for attached media (409
-/// otherwise, like the real route).
+/// otherwise, like the real route). Like the real route, an attach must name the current `revision` (409 otherwise),
+/// and every change bumps it.
 @MainActor private final class AttachChainServer {
     let projectID: UUID
+    var revision = 1
+    /// How many of the next project reads are followed by someone else's change, so the revision just read is stale.
+    var movesAfterReads = 0
     private(set) var requests: [String] = []
     private(set) var attaches: [String] = []
     private(set) var removed: [String] = []
     private(set) var attached: Set<String> = []
     private var busy: Set<String> = []
     private var holds: [String: XCTestExpectation] = [:]
-    private var held: [String: (transport: UploadRetryProtocol, mediaID: String?)] = [:]
+    private var held: [String: (transport: UploadRetryProtocol, mediaID: String?, expectedRevision: Int?)] = [:]
 
     init(projectID: UUID) {
         self.projectID = projectID
@@ -1625,11 +1684,11 @@ extension BackgroundUploadRetryTests {
                 return
             }
             if let reached = self.holds.removeValue(forKey: request.name) {
-                self.held[request.name] = (transport: transport, mediaID: request.mediaID)
+                self.held[request.name] = (transport: transport, mediaID: request.mediaID, expectedRevision: request.expectedRevision)
                 reached.fulfill()
                 return
             }
-            self.answer(transport, name: request.name, mediaID: request.mediaID)
+            self.answer(transport, name: request.name, mediaID: request.mediaID, expectedRevision: request.expectedRevision)
         }
     }
 
@@ -1644,43 +1703,53 @@ extension BackgroundUploadRetryTests {
             XCTFail("no request is held as \(name)")
             return
         }
-        answer(request.transport, name: name, mediaID: request.mediaID)
+        answer(request.transport, name: name, mediaID: request.mediaID, expectedRevision: request.expectedRevision)
     }
 
-    private func answer(_ transport: UploadRetryProtocol, name: String, mediaID: String?) {
+    private func answer(_ transport: UploadRetryProtocol, name: String, mediaID: String?, expectedRevision: Int?) {
         if name.hasPrefix("attach "), let mediaID {
+            guard expectedRevision == revision else {
+                transport.finish(409, Data(#"{"detail":"Creation thread changed"}"#.utf8))
+                return
+            }
             attaches.append(mediaID)
             attached.insert(mediaID)
+            revision += 1
         } else if name.hasPrefix("remove ") {
             guard let mediaID, attached.remove(mediaID) != nil else {
                 transport.finish(409, Data(#"{"detail":"That media is no longer attached"}"#.utf8))
                 return
             }
             removed.append(mediaID)
+            revision += 1
         }
         transport.finish(200, thread())
+        if name == "read", movesAfterReads > 0 {
+            movesAfterReads -= 1
+            revision += 1
+        }
     }
 
     private func thread() -> Data {
         let media = attached.sorted().map { #"{"media_id":"\#($0)","filename":"Screen Recording.mov","kind":"video"}"# }.joined(separator: ",")
-        return Data(#"{"id":"\#(projectID.uuidString)","title":"t","status":"draft","revision":1,"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[\#(media)]}}"#.utf8)
+        return Data(#"{"id":"\#(projectID.uuidString)","title":"t","status":"draft","revision":\#(revision),"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[\#(media)]}}"#.utf8)
     }
 
     /// The body is a stream that reads once, so the media id is taken here and kept with a held request.
-    private static func describe(_ request: URLRequest) -> (name: String, mediaID: String?) {
+    private static func describe(_ request: URLRequest) -> (name: String, mediaID: String?, expectedRevision: Int?) {
         let path = request.url?.path ?? ""
         if path.hasSuffix("/media") {
             let body = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
             let mediaID = (body?["media"] as? [[String: Any]])?.first?["media_id"] as? String
-            return ("attach \(mediaID ?? "?")", mediaID)
+            return ("attach \(mediaID ?? "?")", mediaID, body?["expected_revision"] as? Int)
         }
         if path.hasSuffix("/actions") {
             let body = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
             let mediaID = (body?["payload"] as? [String: Any])?["media_id"] as? String
-            return ("remove \(mediaID ?? "?")", mediaID)
+            return ("remove \(mediaID ?? "?")", mediaID, nil)
         }
-        if request.httpMethod == "GET", path.contains("creation-threads") { return ("read", nil) }
-        return ("\(request.httpMethod ?? "?") \(path)", nil)
+        if request.httpMethod == "GET", path.contains("creation-threads") { return ("read", nil, nil) }
+        return ("\(request.httpMethod ?? "?") \(path)", nil, nil)
     }
 }
 
@@ -1848,9 +1917,9 @@ extension BackgroundUploadRetryTests {
         }
         await fulfillment(of: [withdrawing], timeout: 10)
 
-        // B's attach joins the chain behind A (`attach` links it before its first wait). Its project read will be held.
-        let bReading = expectation(description: "B passed its first check and is reading the project")
-        server.hold("read", reached: bReading)
+        // B's attach joins the chain behind A (`attach` links it before its first wait). Its post will be held.
+        let bPosting = expectation(description: "B passed its checks and its attach reached the server")
+        server.hold("attach clip-b", reached: bPosting)
         let queued = expectation(description: "B's attach is queued behind A")
         let attachB = Task {
             queued.fulfill()
@@ -1858,13 +1927,13 @@ extension BackgroundUploadRetryTests {
         }
         await fulfillment(of: [queued], timeout: 10)
 
-        // A lands. B passes its first check and pauses in its project read.
+        // A lands. B passes its checks and waits on its own post.
         server.release("attach clip-a")
-        await fulfillment(of: [bReading], timeout: 10)
+        await fulfillment(of: [bPosting], timeout: 10)
         XCTAssertNil(decided.outcome, "withdraw must not decide while B's attach is still running")
 
         // Release B's I/O: B attaches, and only then does `withdraw` decide.
-        server.release("read")
+        server.release("attach clip-b")
         let outcome = await withdrawal.value
         await attachB.value
         await attachA.value
@@ -1993,6 +2062,80 @@ extension BackgroundUploadRetryTests {
         XCTAssertTrue(coordinator.records.isEmpty)
         XCTAssertTrue(coordinator.failures.isEmpty, "a cancelled clip is not reported as a failed upload")
         XCTAssertNil(coordinator.photoSelections[projectID.uuidString], "cancelling released the Photos pick")
+    }
+}
+
+// MARK: Attach without reading the project first (KRI-1674 A5)
+
+/// Ways the attach could go wrong once it stops reading the project first: it posts a revision the server refuses and
+/// gives up (the clip is never attached, or shown as failed); it posts the same stale revision twice; the second clip of
+/// a pick posts the revision the first one was attached against and is refused; it still reads before every attach.
+extension BackgroundUploadRetryTests {
+    func testTheSecondClipOfAPickAttachesWithTheRevisionTheFirstAttachReturned() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        let a = try storedClip(projectID: projectID, mediaID: "clip-a", taskIdentifier: 991)
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([a, b], projectID: projectID)
+
+        await coordinator.retryAttachment(recordID: a.id)
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["read", "attach clip-a", "attach clip-b"], "only the first attach, knowing no revision, reads")
+        XCTAssertEqual(server.attaches, ["clip-a", "clip-b"])
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+    }
+
+    func testAnAttachPostsTheRevisionTheChatAlreadyKnowsWithoutReading() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        server.revision = 4
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([b], projectID: projectID)
+        coordinator.knownRevision = { $0 == projectID ? 4 : nil }
+
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["attach clip-b"])
+        XCTAssertEqual(server.attaches, ["clip-b"])
+        XCTAssertTrue(coordinator.records.isEmpty)
+    }
+
+    /// A stale hint costs one post, not one of the two read attempts every attach had before it trusted hints: the
+    /// project can still move between a read and the post that follows it.
+    func testAStaleKnownRevisionStillLeavesTwoReadAttempts() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        server.revision = 7   // the project moved on (a turn, a rename) since the chat last read it
+        server.movesAfterReads = 1   // and moves once more just after the attach reads it
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([b], projectID: projectID)
+        coordinator.knownRevision = { _ in 5 }
+
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["attach clip-b", "read", "attach clip-b", "read", "attach clip-b"],
+                       "refused as stale, then read twice, as an attach without a hint would")
+        XCTAssertEqual(server.attaches, ["clip-b"])
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertTrue(coordinator.failures.isEmpty, "a refused stale revision is not a failed upload")
+    }
+
+    func testAnAttachReadsTheProjectAtMostTwice() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        server.revision = 7
+        server.movesAfterReads = 10
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([b], projectID: projectID)
+        coordinator.knownRevision = { _ in 5 }
+
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["attach clip-b", "read", "attach clip-b", "read", "attach clip-b"])
+        XCTAssertTrue(server.attaches.isEmpty)
+        XCTAssertEqual(coordinator.failures.count, 1, "a project that keeps moving ends in one failure line")
     }
 }
 

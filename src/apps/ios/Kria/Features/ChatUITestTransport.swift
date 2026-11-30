@@ -1001,6 +1001,7 @@ final class CreationChatFixture: @unchecked Sendable {
         if Self.uploadsLand, parts.count == 3, parts[2] == "media", request.httpMethod == "POST" {
             let key = body["client_event_id"] as? String
             if let key, events.contains(where: { $0["client_event_id"] as? String == key }) { return response(thread) }
+            guard (body["expected_revision"] as? Int) == revision else { return response(["detail": "Creation thread changed"], status: 409) }
             var media = state["media"] as? [[String: Any]] ?? []
             let incoming = (body["media"] as? [[String: Any]] ?? []).map { item -> [String: Any] in
                 ["media_id": item["media_id"] ?? UUID().uuidString, "kind": item["kind"] ?? "video",

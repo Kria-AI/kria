@@ -245,6 +245,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     @Published private(set) var progress: [UUID: Double] = [:]
     @Published private(set) var lastError: String?
     @Published private(set) var attachedThreads: [UUID: CreationThread] = [:]
+    /// The project revision the rest of the app last saw, so an attach need not read the project first.
+    var knownRevision: @MainActor (UUID) -> Int? = { _ in nil }
     /// Device-local display order. The server still owns the two source pools and montage planning.
     @Published private(set) var montageFootageOrder: [String: [String]] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
@@ -289,7 +291,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// shared with a recorded take's prewarm (`SourcePrewarmer.shared`).
     private let cloudGate: UploadAdmissionGate
     private let proxyGate: UploadAdmissionGate
-    /// One per asset the user is currently choosing (debounce → load → enqueue), so un-choosing it
+    /// One per asset the user is currently choosing (load → enqueue), so un-choosing it
     /// can cancel the work. Keyed `"<projectID>|<assetIdentifier>"`.
     private var selectionTasks: [String: Task<Void, Never>] = [:]
     private var earlyPreviewTasks: [UUID: Task<Void, Never>] = [:]
@@ -308,6 +310,11 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Backoff for a busy server (429/503) on reserve/attach. The sleep is a seam so tests don't wait.
     var transientRetryPolicy = TransientRetryPolicy()
     var backoffSleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// How long a pick must stay chosen before its reservation is sent. There is no endpoint that cancels a
+    /// reservation, so an untick inside this window has to find the pick still local.
+    static let pickSettleDelay: Duration = .milliseconds(500)
+    /// Waits until a pick's settle deadline. A seam so tests can park a pick there or skip the wait.
+    var pickSettle: @MainActor (ContinuousClock.Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }
     /// Re-runs the intake of a clip that never got an upload record because the server stayed busy
     /// (nothing for `retryUpload(recordID:)` to find). Keyed by the failure's id; only honored while
     /// that failure is still listed.
@@ -447,7 +454,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// clip's `enqueue` would erase an earlier clip's failure before anyone saw it. Callers that
     /// want a clean slate call `clearLastError()` once per batch.
     @discardableResult
-    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil) async -> Bool {
+    func enqueue(fileURL: URL, projectID: UUID, source: UploadSource, consentGiven: Bool, purpose: UploadPurpose, role: CreationMediaRole = .clip, itemID: String? = nil, limit: CreationMediaLimit? = nil, editorSourceTarget: EditorSourceRegistrationTarget? = nil, recordID: UUID = UUID(), failureKey: String? = nil, replacesMediaID: String? = nil, settlesAt: ContinuousClock.Instant? = nil) async -> Bool {
         var recoveryCopy: URL?
         var accepted = false
         var staged = false
@@ -503,7 +510,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // launch instead of silently vanishing with no trace at all.
             var stagedURL: URL?
             if role == .clip {
-                let copy = try Perf.measure("talk.use.stageCopy") { try Self.stageIntoRecoveryDirectory(fileURL) }
+                let copy = try await Perf.measureAsync("talk.use.stageCopy") { try await Self.stageIntoRecoveryDirectory(fileURL) }
                 stagedURL = copy
                 startEarlyPreview(of: copy, recordID: recordID)
                 Self.persistPreparingUpload(PreparingUpload(id: recordID, projectID: projectID, localFilePath: copy.path,
@@ -520,6 +527,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             }
             let prepared = role == .clip ? try await prepare(fileURL: stagedURL ?? fileURL, prewarmedFrom: fileURL, projectID: projectID, purpose: purpose, recordID: recordID) : (fileURL, nil, nil)
             if role == .clip { preparedToDiscard = (prepared.0, prepared.1) }
+            // The proxy exists, so the transcode slot goes to the next clip now rather than after this clip's
+            // reservation. (A cloud clip keeps its slot through the reservation: that limit bounds live uploads.)
+            if purpose == .analysisProxy, holdsSlot { gate.release(); holdsSlot = false }
             // Cancellation checkpoint 1 of 2. `prepare()` itself cannot be interrupted mid-import (a
             // synchronous copy + hash); a cancel during it only lands here, so it still costs that
             // work but never reaches the server.
@@ -541,12 +551,14 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // Cancellation checkpoint 2 of 2, and the load-bearing one: the last moment before any
             // server state (a reservation row) exists. Past this line an un-chosen clip is a real
             // upload that has to be cancelled or detached, not merely abandoned.
+            if let settlesAt { try await pickSettle(settlesAt) }
             try Task.checkCancellation()
-            // A busy server (429/503) is waited out, and the admission slot is handed back while
+            // A busy server (429/503) is waited out, and an admission slot still held is handed back while
             // waiting so other clips keep preparing instead of queueing behind a sleeping one.
+            var handedBack = false
             let (reservation, visualReservationID) = try await retryingTransient(
-                beforeWait: { if holdsSlot { gate.release(); holdsSlot = false } },
-                afterWait: { if role == .clip { try await gate.acquire(); holdsSlot = true } }
+                beforeWait: { if holdsSlot { gate.release(); holdsSlot = false; handedBack = true } },
+                afterWait: { if handedBack { try await gate.acquire(); holdsSlot = true; handedBack = false } }
             ) {
                 try await Perf.measureAsync("talk.use.reserve") {
                     try await reserve(
@@ -757,8 +769,10 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let attachedMediaIDs: Set<String>
     }
 
-    /// Starts preparing one chosen asset now, after a short debounce so a tap-then-untap costs
-    /// nothing. Choosing an asset that is already chosen is a no-op, which is the dedup.
+    /// Starts preparing one chosen asset at once, and sends its reservation only once it has stayed
+    /// chosen for `pickSettleDelay` since the tap. Everything before the reservation is local and
+    /// cancellable, so an untick inside that window costs no request. Choosing an asset that is
+    /// already chosen is a no-op, which is the dedup.
     ///
     /// The work lives here, not in the view, because `AttachmentSheet` applies `.id(role)` to the
     /// picker: switching Footage↔Visuals destroys the view and any `Task` it owned mid-upload.
@@ -766,7 +780,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// Returns the work it started (through enqueue, or the failure it records), or nil when the choice
     /// started nothing. The picker ignores it; a test awaits it instead of polling for its effects.
     @discardableResult
-    func select(_ request: PhotoSelectionRequest, debounce: Duration = .milliseconds(500), montageFootage: Bool = false, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
+    func select(_ request: PhotoSelectionRequest, montageFootage: Bool = false, settlesAt: ContinuousClock.Instant = ContinuousClock.now + BackgroundUploadCoordinator.pickSettleDelay, loadFile: @escaping @MainActor () async throws -> URL) -> Task<Void, Never>? {
         let key = Self.selectionKey(request.projectID, request.role, request.itemID, request.assetIdentifier)
         guard selectionTasks[key] == nil else { return nil }
         // Already failed and still shown as failed: a picker re-diff must not redo the whole export,
@@ -784,7 +798,6 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             defer { self.selectionTasks[key] = nil }
             var loaded: URL?
             do {
-                try await Task.sleep(for: debounce)
                 // Photos exports each asset to a full tmp copy, and ticking several iCloud videos at
                 // once would start them all together: the same disk burst `cloudGate` bounds later.
                 try await loadGate.acquire()
@@ -798,7 +811,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 if request.role == .clip || request.role == .visual, let capture = await ClipCaptureReader.read(assetIdentifier: request.assetIdentifier, fileURL: url) {
                     ClipCaptureStore.shared.set(capture, for: recordID)
                 }
-                let accepted = await self.enqueue(fileURL: url, projectID: request.projectID, source: .photos, consentGiven: true, purpose: request.purpose, role: request.role, itemID: request.itemID, limit: request.limit, recordID: recordID, failureKey: key)
+                let accepted = await self.enqueue(fileURL: url, projectID: request.projectID, source: .photos, consentGiven: true, purpose: request.purpose, role: request.role, itemID: request.itemID, limit: request.limit, recordID: recordID, failureKey: key, settlesAt: settlesAt)
                 loaded = nil   // `enqueue` owns the file from here (it renames or links it)
                 if !accepted {
                     self.releaseSelection(recordID: recordID, projectID: request.projectID)
@@ -806,7 +819,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                     // exported file is gone, and a re-pick is also what a failed key allows again).
                     if self.failures.contains(where: { $0.id == recordID && $0.cause == .uploadFailed }) {
                         self.intakeRetries[recordID] = { [weak self] in
-                            _ = self?.select(request, debounce: .zero, montageFootage: montageFootage, loadFile: loadFile)
+                            _ = self?.select(request, montageFootage: montageFootage, settlesAt: settlesAt, loadFile: loadFile)
                         }
                     }
                 }
@@ -980,7 +993,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     }
 
     /// Clips that occupy a slot but aren't in `records` or attached yet: mid-prepare uploads, and
-    /// chosen assets still in their debounce/load window.
+    /// chosen assets still loading from Photos.
     func reservedCount(projectID: UUID, role: CreationMediaRole) -> Int {
         Self.reservedCount(projectID: projectID, role: role, inFlight: inFlight, records: records, selections: photoSelections)
     }
@@ -1290,14 +1303,16 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // A relaunch can resume many interrupted clips at once; share the live-upload limit.
             // Cancelled while queued means the user un-chose it: `deselect` clears the staged upload.
             guard (try? await gate.acquire()) != nil else { return }
-            defer { gate.release() }
-            await self.performResume(entry)
+            var holdsSlot = true
+            defer { if holdsSlot { gate.release() } }
+            await self.performResume(entry) { if entry.purpose == .analysisProxy, holdsSlot { gate.release(); holdsSlot = false } }
         }
         resumeTasks[recordID] = task
         return task
     }
 
-    private func performResume(_ entry: PreparingUpload) async {
+    /// `prepared` is called once the import and transcode are done, before the reservation, to hand back a transcode slot.
+    private func performResume(_ entry: PreparingUpload, prepared releaseSlot: () -> Void) async {
         let recordID = entry.id
         let stagedURL = URL(fileURLWithPath: entry.localFilePath)
         // Tracks the fresh (post-import/transcode) file `linkIntoRecoveryDirectory`
@@ -1316,6 +1331,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         do {
             let prepared = try await prepare(fileURL: stagedURL, projectID: entry.projectID, purpose: entry.purpose, recordID: recordID)
             preparedToDiscard = (prepared.0, prepared.1)
+            releaseSlot()
             // Same two checkpoints as `enqueue`: an un-chosen clip must not reach the server.
             try Task.checkCancellation()
             if entry.editorSourceTarget != nil && !containsEditorPlacement(recordID) { throw CancellationError() }
@@ -1746,10 +1762,19 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // cancel, a deselect or the move to Overlays. Carrying on put the clip the creator just took out into Footage
         // anyway (review of 100b8b5), so look again after each. The one that cancelled it has already cleaned it up.
         guard isStillAttaching(record.id) else { return }
-        for _ in 0..<2 {
+        // A first post trusts the newest revision already known (the previous attach in this chain, or the chat's own
+        // read). It is an extra attempt: a stale one is refused and the two attempts that read the project still follow.
+        var known = [attachedThreads[record.projectID]?.revision, knownRevision(record.projectID)].compactMap { $0 }.max()
+        for _ in 0..<(known == nil ? 2 : 3) {
             do {
-                Perf.event("upload.attach.preRead")
-                let current = try await retryingTransient { try await api.project(threadID: record.projectID) }
+                let expectedRevision: Int
+                if let revision = known {
+                    expectedRevision = revision
+                } else {
+                    Perf.event("upload.attach.preRead")
+                    expectedRevision = try await retryingTransient { try await api.project(threadID: record.projectID) }.revision
+                }
+                known = nil
                 guard isStillAttaching(record.id) else { return }
                 // KRI-374: only a song carries a server role; footage and voiceover attach exactly as before.
                 // Each post checks the record first, the retries after a busy server's backoff (429/503) included: the
@@ -1760,7 +1785,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                         guard isStillAttaching(record.id) else { throw CancellationError() }
                         return try await api.attachProjectMedia(
                             threadID: record.projectID, mediaID: mediaID, gcsPath: gcsPath, filename: record.filename,
-                            contentType: contentType, expectedRevision: current.revision,
+                            contentType: contentType, expectedRevision: expectedRevision,
                             clientEventID: "ios-attach-\(record.id.uuidString)", role: .song
                         )
                     }
@@ -1773,7 +1798,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                             gcsPath: gcsPath,
                             filename: record.filename,
                             contentType: contentType,
-                            expectedRevision: current.revision,
+                            expectedRevision: expectedRevision,
                             clientEventID: "ios-attach-\(record.id.uuidString)",
                             capture: capture
                         )
@@ -1954,6 +1979,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         if purpose == .analysisProxy { Perf.count("talk.use.prewarm", prewarm == nil ? "miss" : "claimed") }
         var known: KnownFingerprint?
         if let prewarm { known = await Perf.measureAsync("talk.use.prewarmHashWait") { await prewarm.fingerprint() } }
+        // A Photos export hashed its bytes as it wrote them.
+        if known == nil { known = ExportedFingerprints.take(for: fileURL) }
         // `fileURL` is the staged file for `.clip` (ours, never edited), so the import can
         // share its bytes instead of writing them a third time. An external source stays a copy.
         let asset = try await Perf.measureAsync("talk.use.import") {
@@ -2119,14 +2146,15 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// reviewed it (`SourcePrewarmer`) be recognised here: both names are one inode, so they have one `FileIdentity`.
     /// The take keeps its own name, so Retake and Discard still delete it without touching the staged one, and the
     /// staged one is only ever deleted.
-    static func stageIntoRecoveryDirectory(_ source: URL, link: (URL, URL) throws -> Void = { try FileManager.default.linkItem(at: $0, to: $1) }) throws -> URL {
+    static func stageIntoRecoveryDirectory(_ source: URL, link: (URL, URL) throws -> Void = { try FileManager.default.linkItem(at: $0, to: $1) }) async throws -> URL {
         let destination = try recoveryDestination(for: source)
         if isInTemporaryDirectory(source) {
             // A failed rename (e.g. tmp on another volume) is not an error, only a missed saving.
             if (try? FileManager.default.moveItem(at: source, to: destination)) != nil { return destination }
         }
         if isAppOwned(source), (try? link(source, destination)) != nil { return destination }
-        return try copy(source, to: destination)
+        // A whole video (a Files pick) can take seconds to copy: never on the main actor.
+        return try await Task.detached(priority: .userInitiated) { try copy(source, to: destination) }.value
     }
 
     /// The file the background `URLSession` reads. Hardlinks an app-owned source; copies otherwise.
@@ -2144,7 +2172,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         return directory.appending(path: "\(UUID().uuidString)-\(source.lastPathComponent)")
     }
 
-    private static func copy(_ source: URL, to destination: URL) throws -> URL {
+    private nonisolated static func copy(_ source: URL, to destination: URL) throws -> URL {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         try FileManager.default.copyItem(at: source, to: destination)
