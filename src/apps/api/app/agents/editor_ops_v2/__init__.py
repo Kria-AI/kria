@@ -39,6 +39,7 @@ LANES: tuple[str, ...] = (
     "audio",
     "slides",
     "overlays",
+    "timed_overlays",
     "background",
     "split_screen",
     "color_moments",
@@ -56,6 +57,7 @@ SURFACE_ONLY_LANES: dict[str, str] = {"slides": "slide_post"}
 # (KRI-661). Keyed by the family in `snapshot["allowed_op_families"]`.
 FAMILY_FRAGMENTS: dict[str, str] = {
     "overlay": "overlay_cards.txt",
+    "timed_overlay": "timed_overlays.txt",
     "caption": "captions.txt",
     # KRI-1117: only while the snapshot offers the background family (the capability is open).
     "background": "speaker_background.txt",
@@ -98,6 +100,7 @@ SLIDE_TILT_ZOOM_FRAGMENT = "slide_tilt_zoom.txt"
 _FRAGMENT_DIR = Path(__file__).resolve().parents[3] / "prompts" / "edit_copilot_ops"
 # Lanes whose `<lane>.txt` is appended only by `family_fragments` (never by `prompt_fragments`).
 _GATED_LANES = (
+    "timed_overlays",
     "split_screen",
     "color_moments",
     "user_song",

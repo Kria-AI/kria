@@ -319,7 +319,7 @@ extension NativeEditorSession {
     private func footageSection(_ selection: EditorSelection) -> EditorSection? {
         switch selection.kind {
         case .clip: return .timeline
-        case .mediaOverlay: return .mediaOverlays
+        case .mediaOverlay: return mediaOverlaySection(id: selection.id)
         case .visualBlock where document.visualBlocks.first(where: { $0.id == selection.id })?.kind == "media": return .visualBlocks
         default: return nil
         }
@@ -333,8 +333,7 @@ extension NativeEditorSession {
                   let index = document.clips.firstIndex(where: { $0.id == clip.slotID }) else { return }
             body(&document.clips[index].raw)
         case .mediaOverlay:
-            guard let index = document.mediaOverlays.firstIndex(where: { $0.id == selection.id }) else { return }
-            body(&document.mediaOverlays[index].raw)
+            mutateMediaOverlay(id: selection.id, in: &document) { body(&$0.raw) }
         case .visualBlock:
             guard let index = document.visualBlocks.firstIndex(where: { $0.id == selection.id }), document.visualBlocks[index].kind == "media" else { return }
             body(&document.visualBlocks[index].raw)

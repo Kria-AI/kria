@@ -64,6 +64,7 @@ from app.agents.main_creator import (
     MainCreatorAgent,
     MainCreatorInput,
     MainCreatorOutput,
+    photo_placement_taught,
 )
 from app.agents.story_sequencer import (
     StorySequencerAgent,
@@ -144,6 +145,10 @@ from app.kria.narration_notes import (
 )
 from app.kria.order_replacement import OrderReplacementProof
 from app.kria.paid_call_scope import paid_call_request_id
+from app.kria.photo_placement import (
+    photo_placement_of,
+    requirement_photo_placement,
+)
 from app.kria.removed_messages import is_removed, removed_turn_ids
 from app.kria.reply_language import (
     adopt_conversation_language,
@@ -350,7 +355,9 @@ from app.services.turn_checkpoint import checkpointed
 log = structlog.get_logger()
 
 
-def _held_visual_pool(manifest: Any, strategy: Mapping[str, Any]) -> tuple[str, ...] | None:
+def _held_visual_pool(
+    manifest: Any, strategy: Mapping[str, Any], brief: CreativeBrief | None = None
+) -> tuple[str, ...] | None:
     """KRI-824: the Visual stills (``asset-*`` pool photos) a unified montage places.
 
     Only the montage family without a recorded voiceover places Visuals beside the
@@ -362,6 +369,8 @@ def _held_visual_pool(manifest: Any, strategy: Mapping[str, Any]) -> tuple[str, 
 
     if strategy.get("edit_format") != "montage" or strategy.get("audio_strategy") == "voiceover":
         return None
+    if photo_placement_of(brief) == "overlay":
+        return ()
     selected = selected_visual_ids(strategy)
     return tuple(
         media.media_id
@@ -3174,6 +3183,12 @@ async def _plan_editor_revision(
 ) -> KriaTurnPlan | None:
     if requirements is None:
         requirements = _turn_requirements.get()
+    placement_asks = [
+        placement
+        for req in requirements
+        if (placement := requirement_photo_placement(req)) is not None
+    ]
+    single_placement = placement_asks[0] if len(requirements) == 1 and placement_asks else None
     try:
         target = await _load_editor_target(
             db, thread_id=thread_id, item=item, **_state_kw(editor_state)
@@ -3226,6 +3241,7 @@ async def _plan_editor_revision(
         compile_check=target.compile_check,
         text_design=None if preview_only else _chat_text_design(target, user_message),
         **({"preview_only": True} if preview_only else {}),
+        **({"photo_placement": single_placement} if single_placement is not None else {}),
     )
     ops = [] if preview_only else list(response.ops or [])
     if title_answer is not None:
@@ -3322,6 +3338,7 @@ async def _plan_editor_revision(
         not preview_only
         and response.outcome in {"unsupported", "no_effect"}
         and is_overlay_display_ask(user_message)
+        and not placement_asks
     ):
         # KRI-297: a display-mode change (full-screen overlays) is not an in-place
         # editor op. Decline the copilot refusal so the planner re-plans it as a
@@ -3348,6 +3365,7 @@ async def _plan_editor_revision(
         if (
             not preview_only
             and response.outcome == "unsupported"
+            and not placement_asks
             and _REDO_OFFER not in reply
             and _REDO_OFFER_TR not in reply
         ):
@@ -3827,6 +3845,9 @@ async def _call_brief_extractor(
         current_brief=prior_brief,
         require_request_scope=True,
         insert_clips_open=_insert_clips_open(inputs),
+        photo_placement_open=photo_placement_taught(
+            getattr(inputs.agent_input, "capability_manifest", None)
+        ),
         # KRI-1360: the same "Change my request" marker the Main Creator input carries.
         changes_request=getattr(inputs.agent_input, "changes_request", False),
         # Context for the model's `conversation_language`; never an order.
@@ -7969,7 +7990,7 @@ async def _gate_unresolved_choices(
         closing_quote=closing_quote,
         named_lines=named_lines,
         camera_sound=camera_sound,
-        visual_photo_ids=_held_visual_pool(planned.brief_manifest, strategy),
+        visual_photo_ids=_held_visual_pool(planned.brief_manifest, strategy, brief),
         attached_visual_ids=_attached_visual_ids(planned.brief_manifest),
         moment_pins=moments,
     )
@@ -8177,7 +8198,7 @@ async def _gate_unresolved_choices(
         closing_quote=closing_quote,
         named_lines=named_lines,
         camera_sound=camera_sound,
-        visual_photo_ids=_held_visual_pool(planned.brief_manifest, chosen),
+        visual_photo_ids=_held_visual_pool(planned.brief_manifest, chosen, final_brief),
         attached_visual_ids=_attached_visual_ids(planned.brief_manifest),
         moment_pins=moments,
     )

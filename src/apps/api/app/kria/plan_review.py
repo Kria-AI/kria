@@ -181,6 +181,8 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1394: orientation / landscape_fit are unowned Save lanes (`_UNOWNED_LANES`),
         # stripped from every scoped commit.
         "set_video_shape",
+        # This explicit conversion changes both the primary timeline and the photo lane.
+        "convert_sequential_photos_to_overlays",
     }
 )
 # Sections whose lanes include text bars.
@@ -233,6 +235,7 @@ FIELD_SECTIONS: dict[str, tuple[str, ...]] = {
     "mix": ("music",),
     "sound_effects": ("sfx",),
     "media_overlays": ("overlays",),
+    "phone_timed_cards": ("overlays",),
     "visual_blocks": ("overlays",),
     "motion_scenes": ("overlays",),
     "camera_effects": ("look",),
@@ -259,7 +262,14 @@ SECTION_COMMIT_FIELDS: dict[str, tuple[str, ...]] = {
         "mix",
     ),
     "sfx": ("sound_effects",),
-    "overlays": ("media_overlays", "visual_blocks", "motion_scenes", "drawings", "text_elements"),
+    "overlays": (
+        "media_overlays",
+        "phone_timed_cards",
+        "visual_blocks",
+        "motion_scenes",
+        "drawings",
+        "text_elements",
+    ),
     "look": (
         "camera_effects",
         "carousel_moment",

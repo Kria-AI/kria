@@ -300,7 +300,7 @@ struct NativeEffectBrowserInspector: View {
         kinds.flatMap { kind in
             switch kind {
             case .soundEffect: return ["sfx", "sound_effects"]
-            case .mediaOverlay: return ["overlays", "media_overlays"]
+            case .mediaOverlay: return ["overlays", "media_overlays", "timed_overlay"]
             case .visualBlock: return ["visual_blocks"]
             case .motionScene: return ["motion_scenes"]
             case .cameraEffect: return ["camera_effects"]
@@ -351,7 +351,7 @@ struct NativeEffectBrowserInspector: View {
     private func browserItemName(_ item: NativeEditorTimelineItem) -> String {
         switch item.kind {
         case .soundEffect: return session.document.soundEffects.first(where: { $0.id == item.id })?.kind ?? String(localized: "Sound effect")
-        case .mediaOverlay: return session.document.mediaOverlays.first(where: { $0.id == item.id })?.kind ?? String(localized: "Media overlay")
+        case .mediaOverlay: return session.mediaOverlay(id: item.id)?.kind ?? String(localized: "Media overlay")
         case .visualBlock: return session.document.visualBlocks.first(where: { $0.id == item.id })?.kind ?? String(localized: "Visual block")
         case .motionScene: return session.document.motionScenes.first(where: { $0.id == item.id })?.preset ?? String(localized: "Motion scene")
         case .cameraEffect:
@@ -662,7 +662,7 @@ private struct NativeSelectedEffectInspector: View {
     private var record: EditorTimedEffect? {
         switch selection.kind {
         case .soundEffect: return session.document.soundEffects.first(where: { $0.id == selection.id })
-        case .mediaOverlay: return session.document.mediaOverlays.first(where: { $0.id == selection.id })
+        case .mediaOverlay: return session.mediaOverlay(id: selection.id)
         default: return nil
         }
     }
@@ -686,7 +686,7 @@ private struct NativeSelectedEffectInspector: View {
     private var capabilityKeys: [String] {
         switch selection.kind {
         case .soundEffect: return ["sfx", "sound_effects"]
-        case .mediaOverlay: return ["overlays", "media_overlays"]
+        case .mediaOverlay: return session.mediaOverlaySection(id: selection.id) == .phoneTimedCards ? ["timed_overlay"] : ["overlays", "media_overlays"]
         case .visualBlock: return ["visual_blocks", "lanes.visual_blocks"]
         case .motionScene: return ["motion_scenes", "lanes.motion_scenes"]
         case .cameraEffect: return ["camera_effects", "lanes.camera_effects"]
@@ -698,7 +698,7 @@ private struct NativeSelectedEffectInspector: View {
     private var editable: Bool {
         switch selection.kind {
         case .soundEffect: return nativeEditorEditable(session, keys: ["sfx", "sound_effects"], fallback: session.canEdit(.soundEffects))
-        case .mediaOverlay: return nativeEditorEditable(session, keys: ["overlays", "media_overlays"], fallback: session.canEdit(.mediaOverlays))
+        case .mediaOverlay: return nativeEditorEditable(session, keys: capabilityKeys, fallback: session.canEdit(session.mediaOverlaySection(id: selection.id)))
         case .visualBlock: return nativeEditorEditable(session, keys: ["visual_blocks", "lanes.visual_blocks"], fallback: session.canEdit(.visualBlocks))
         case .motionScene: return nativeEditorEditable(session, keys: ["motion_scenes", "lanes.motion_scenes"], fallback: session.canEdit(.motionScenes)) && !session.isMotionSceneReadOnly(id: selection.id)
         case .cameraEffect: return nativeEditorEditable(session, keys: ["camera_effects", "lanes.camera_effects"], fallback: session.canEdit(.cameraEffects))
@@ -712,7 +712,9 @@ private struct NativeSelectedEffectInspector: View {
         let section: EditorSection
         switch selection.kind {
         case .soundEffect: keys = ["sfx.timing", "sfx"]; section = .soundEffects
-        case .mediaOverlay: keys = ["overlays.timing", "overlays"]; section = .mediaOverlays
+        case .mediaOverlay:
+            section = session.mediaOverlaySection(id: selection.id)
+            keys = section == .phoneTimedCards ? ["timed_overlay"] : ["overlays.timing", "overlays"]
         case .visualBlock:
             guard visualBlock?.kind != "montage" else { return false }
             keys = ["visual_blocks.timing", "visual_blocks"]; section = .visualBlocks

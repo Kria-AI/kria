@@ -264,7 +264,12 @@ def snapshot_before(state: Any) -> BeforeState:
         captions=copy.deepcopy(state.captions),
         camera=copy.deepcopy(state.camera_effects),
         sfx=copy.deepcopy(state.sound_effects),
-        overlays=copy.deepcopy(getattr(state, "media_overlays", [])),
+        overlays=copy.deepcopy(
+            [
+                *(getattr(state, "media_overlays", None) or []),
+                *(getattr(state, "phone_timed_cards", None) or []),
+            ]
+        ),
         split_screen_sections=tuple(copy.deepcopy(getattr(state, "split_screen_sections", []))),
     )
 
@@ -799,7 +804,10 @@ def diff_compiled_state(
                 "media_overlays",
                 "overlay",
                 before.overlays,
-                getattr(state, "media_overlays", []),
+                [
+                    *(getattr(state, "media_overlays", None) or []),
+                    *(getattr(state, "phone_timed_cards", None) or []),
+                ],
                 ignore=frozenset({"z"}),
             ),
         ),

@@ -41,6 +41,7 @@ from app.kria.brief_route import fold_text, loose_text
 from app.kria.clip_dim import stored_row_dim
 from app.kria.clip_tilt import ClipTilt
 from app.kria.contracts import MAX_EDITOR_ADVICE_CHARS
+from app.kria.photo_placement import PhotoPlacement
 from app.kria.reply_language import prompt_language_line, say
 from app.pipeline.prompt_loader import load_prompt
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
@@ -168,10 +169,10 @@ log = structlog.get_logger()
 # retime_background_window and the SECTIONS + LAYOUT WINDOWS lines (prompts/edit_copilot_ops/
 # speaker_sections.txt), printed only where the sections gate is open (a protocol 59 build with
 # speakerSections verified), so every other prompt is byte-identical.
-# v137 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# v138 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
 # `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
 # including the colour question. Both only where the sections gate is open.
-EDIT_COPILOT_PROMPT_VERSION = "2026-11-29-v137"
+EDIT_COPILOT_PROMPT_VERSION = "2026-11-30-v138"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -980,6 +981,7 @@ class EditCopilotInput(BaseModel):
     # KRI-1387: set only on a repair call, so a first ask's prompt and input dump are unchanged.
     repair: CopilotRepair | None = Field(default=None, exclude_if=lambda v: v is None)
     preview_only: bool = Field(default=False, exclude_if=lambda v: not v)
+    photo_placement: PhotoPlacement | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class EditCopilotOutput(BaseModel):
@@ -1565,6 +1567,14 @@ def _format_snapshot(snapshot: dict) -> str:
         f"allowed_op_families: {', '.join(str(x) for x in allowed) if allowed else empty_families}",
         f"has_narrated_captions: {has_captions}",
     ]
+    timed_overlays = snapshot.get("timed_overlay_repair")
+    if "timed_overlay" in allowed and isinstance(timed_overlays, dict):
+        counts = {key: timed_overlays.get(key) for key in ("convertible_images", "existing_cards")}
+        if all(type(count) is int and count >= 0 for count in counts.values()):
+            lines.append(
+                "timed_overlay_repair: "
+                + ", ".join(f"{key}={count}" for key, count in counts.items())
+            )
     timeline_fields = snapshot.get("timeline_patch_capabilities")
     if isinstance(timeline_fields, dict):
         lines.append("timeline_patch_capabilities: " + json.dumps(timeline_fields, sort_keys=True))
@@ -3264,6 +3274,55 @@ def recognize_standalone_photo_hold(
     )
 
 
+def _exact_native_photo_placement(input: EditCopilotInput) -> dict[str, Any] | None:
+    if input.preview_only or input.photo_placement != "overlay":
+        return None
+    snapshot = input.variant_snapshot
+    offer = snapshot.get("timed_overlay_repair") or {}
+    if (
+        not snapshot.get("guided_revision")
+        or not isinstance(offer, dict)
+        or "timed_overlay" not in snapshot.get("allowed_op_families", ())
+    ):
+        return {
+            "intent": "reject",
+            "ops": [],
+            "claimed_ops": [],
+            "confidence": 0.99,
+            "reply": say(
+                en=(
+                    "I can't move these photos over the videos in this editor. "
+                    "Your edit is unchanged."
+                ),
+                tr=(
+                    "Bu editörde fotoğrafları videoların üzerine taşıyamıyorum. "
+                    "Düzenlemen değişmedi."
+                ),
+            ),
+        }
+    if not offer.get("convertible_images"):
+        return {
+            "intent": "describe",
+            "ops": [],
+            "claimed_ops": [],
+            "confidence": 0.99,
+            "reply": say(
+                en="There are no separate photo clips left to move onto the videos.",
+                tr="Videoların üzerine taşınacak ayrı fotoğraf klibi kalmadı.",
+            ),
+        }
+    return {
+        "intent": "edit",
+        "ops": [{"op": "convert_sequential_photos_to_overlays"}],
+        "claimed_ops": ["convert_sequential_photos_to_overlays"],
+        "confidence": 0.99,
+        "reply": say(
+            en="I prepared the photos as overlays on the existing videos.",
+            tr="Fotoğrafları mevcut videoların üzerine katman olarak hazırladım.",
+        ),
+    }
+
+
 def _exact_native_photo_timing(input: EditCopilotInput) -> dict[str, Any] | None:
     snapshot = input.variant_snapshot
     if not (snapshot.get("guided_revision") or snapshot.get("render_destination") == "device"):
@@ -4483,8 +4542,11 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
 
         # A standalone explicit photo duration is bound to its named lane even when the
         # model mistakes it for the length of the whole video.
-        if repair is None and (photo_timing := _exact_native_photo_timing(input)):
-            data = photo_timing
+        if repair is None:
+            if placement := _exact_native_photo_placement(input):
+                data = placement
+            elif photo_timing := _exact_native_photo_timing(input):
+                data = photo_timing
         intent = data.get("intent", "unknown")
         if intent not in _VALID_INTENTS:
             log.warning("edit_copilot.unknown_intent", intent=intent)
