@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.57.0] - 2026-11-30
+
+### Changed
+- docs(linear): every new issue gets an assignee (#2460) <!-- release-pr: 2460 -->
+
 ## [0.91.56.0] - 2026-11-30
 
 ### Changed
