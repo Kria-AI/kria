@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.64.0] - 2026-11-30
+
+### Changed
+- fix(kria): preserve approved opening wording on intro look taps (KRI-1660) (#2601) <!-- release-pr: 2601 -->
+
 ## [0.91.63.0] - 2026-11-30
 
 ### Changed
