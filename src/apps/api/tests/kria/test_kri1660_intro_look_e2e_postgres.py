@@ -594,3 +594,128 @@ async def test_intro_look_selection_preserves_title_in_runtime(
         assert answer and answer[0] == selected["key"]
     finally:
         unbind_sending_build(token)
+
+
+@pytest.mark.asyncio
+async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(monkeypatch):
+    from sqlalchemy import select
+
+    from app.cli import intro_styles_fixtures as fx
+    from app.models import (
+        CreationThreadEvent,
+        CreatorAgentApproval,
+        CreatorAgentSession,
+        CreatorEditDraft,
+    )
+    from app.pipeline import intro_styles
+    from app.pipeline.canvas import PORTRAIT
+    from app.services.client_protocol import bind_sending_build, unbind_sending_build
+    from tests.kria.test_kri945_global_text_journey import Chat, _wire
+
+    for key, value in fx.flag_overrides().items():
+        monkeypatch.setattr(settings, key, value)
+    monkeypatch.setattr(settings, "kria_runtime_v2_enabled", True)
+    monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
+    monkeypatch.setattr("app.tasks.kria_runtime.extract_kria_brief.apply_async", lambda **_: None)
+    user_id, thread_id, item_id, _ = _seed(EN)
+    monkeypatch.setattr(settings, "intro_scene_user_ids", [str(user_id)])
+    monkeypatch.setattr(
+        planner, "run_copilot_turn", AsyncMock(side_effect=AssertionError("unexpected model path"))
+    )
+    ready, variant_id, _rows = fx.BUILDERS["talking"](EN)
+    before = copy.deepcopy(ready.assembly_plan)
+    variant = before["variants"][0]
+    variant["render_status"] = "ready"
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id)
+        item = db.get(PlanItem, item_id)
+        session = db.get(CreatorAgentSession, thread.active_creator_agent_session_id)
+        db.add(
+            Job(
+                id=ready.id,
+                user_id=user_id,
+                status="variants_ready",
+                mode="generative",
+                raw_storage_path="",
+                content_plan_item_id=item_id,
+                content_plan_ownership_epoch=0,
+                assembly_plan=before,
+                all_candidates={},
+            )
+        )
+        db.flush()
+        item.current_job_id = ready.id
+        thread.active_job_id = ready.id
+        session.target_job_id = ready.id
+        session.target_variant_id = variant_id
+        session.target_generation_id = variant["render_generation_id"]
+        db.commit()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    token = bind_sending_build(INTRO_STYLES_PROTOCOL)
+    choices = []
+    try:
+        for _ in range(2):
+            offer = await chat.send("Try intro styles", {})
+            question = (offer.payload or {}).get("choice_question")
+            assert question and question["conflict"] == "saved_editor_intro", offer.content
+            option = next(
+                row for row in question["options"] if row["key"] not in {*choices, "none"}
+            )
+            choices.append(option["key"])
+            replied = await chat.send(option["label"], {}, option=option["key"])
+            assert [intent.tool_name for intent in chat.planned.plan.intents] == [
+                "draft.apply_editor_ops"
+            ], replied.content
+            with sync_session() as db:
+                draft = db.scalar(
+                    select(CreatorEditDraft).where(
+                        CreatorEditDraft.thread_id == thread_id, CreatorEditDraft.is_head.is_(True)
+                    )
+                )
+                assert draft is not None
+                assert draft.snapshot_json["kind"] == "editor"
+                payload = draft.snapshot_json["editor_payload"]
+                rows = payload["text_elements"]
+                assert payload.get("timeline_slots") is None and payload.get("mix") is None
+                assert db.get(Job, ready.id).assembly_plan == before
+                assert db.get(PlanItem, item_id).current_job_id == ready.id
+                assert (
+                    db.scalar(
+                        select(CreatorAgentApproval.id).where(
+                            CreatorAgentApproval.turn_id.in_(chat.turn_ids)
+                        )
+                    )
+                    is None
+                )
+            title = intro_styles.read_title_rows(rows, "talking")
+            assert title.words == EN and title.intro_key == option["key"]
+            time_s, layers, fonts = intro_styles.preview_layers(rows, canvas=PORTRAIT)
+            assert time_s == option["preview"]["time_s"]
+            assert (
+                layers == option["preview"]["text_layers"] and fonts == option["preview"]["fonts"]
+            )
+        stale = await chat.send("Try intro styles", {})
+        card = stale.payload["choice_question"]
+        stale_option = card["options"][0]
+        with sync_session() as db:
+            job = db.get(Job, ready.id)
+            updated = copy.deepcopy(job.assembly_plan)
+            updated_variant = updated["variants"][0]
+            updated_variant["render_generation_id"] = uuid.uuid4().hex
+            job.assembly_plan = updated
+            db.commit()
+        reply = await chat.send(stale_option["label"], {}, option=stale_option["key"])
+        assert "unchanged" in reply.content
+        assert not chat.planned.plan.intents
+        with sync_session() as db:
+            assert db.get(Job, ready.id).assembly_plan == updated
+            assert not list(
+                db.scalars(
+                    select(CreationThreadEvent.event_type).where(
+                        CreationThreadEvent.thread_id == thread_id,
+                        CreationThreadEvent.event_type.in_({"approval_requested", "render_queued"}),
+                    )
+                )
+            )
+    finally:
+        unbind_sending_build(token)

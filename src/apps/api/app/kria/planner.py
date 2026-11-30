@@ -9283,6 +9283,37 @@ async def _plan_live_turn(
     creative_copy_pending = any(
         state.status in OPEN_COPY_STATES for state in creative_copy_states.values()
     )
+    from app.kria import editor_intro_look  # noqa: PLC0415
+
+    intro_request = editor_intro_look.request_or_pick(user_message, thread_events)
+    if (
+        intro_request
+        and settings.kria_choice_questions_enabled
+        and settings.intro_scene_for(creator_id)
+        and not creative_copy_pending
+    ):
+        editor_target = await _load_editor_target(
+            db, thread_id=thread_id, item=item, **_state_kw(editor_state)
+        )
+        intro_plan = await editor_intro_look.prepare(
+            intro_request,
+            job=await db.get(Job, editor_target.job_id) if editor_target is not None else None,
+            variant=editor_target.variant if editor_target is not None else None,
+            item=item,
+            stage=adapt_editor_action,
+        )
+        if intro_plan is not None:
+            return PlannedKriaTurn(
+                plan=intro_plan,
+                manifest_hash=manifest.manifest_hash,
+                context_hash=manifest.context_hash,
+            )
+    if isinstance(intro_request, tuple):
+        return PlannedKriaTurn(
+            plan=editor_intro_look.unavailable(),
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+        )
     brief_on = settings.creative_brief_for(creator_id)
     binding_on = settings.brief_binding_for(creator_id)
     latest_job_failed = False
