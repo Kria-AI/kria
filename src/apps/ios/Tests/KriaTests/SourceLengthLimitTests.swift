@@ -5,7 +5,7 @@ import XCTest
 /// KRI-1554: the picker refuses a recording longer than the chosen format takes, naming the limit, before it uploads.
 ///
 /// Failure modes, written before these tests:
-/// 1. The format's own limit is ignored and the role's default (30 minutes) is used, so a 6-minute Talking clip
+/// 1. The format's own limit is ignored and the role's default (30 minutes) is used, so a 11-minute Talking clip
 ///    still uploads and fails after approval.
 /// 2. A format's limit leaks into another format: a montage clip gets the Talking limit.
 /// 3. A server that predates `max_duration_s` makes the phone refuse everything, or crash on decode.
@@ -18,7 +18,7 @@ final class SourceLengthLimitTests: XCTestCase {
         let json = """
         {"formats": [
             {"id": "talking_to_camera", "edit_format": "subtitled", "max_clips": 10,
-             "max_duration_s": {"clip": 300, "voiceover": 1800, "song": 600, "visual_video": 1800}},
+             "max_duration_s": {"clip": 600, "voiceover": 1800, "song": 600, "visual_video": 1800}},
             {"id": "montage", "edit_format": "montage", "max_clips": 50,
              "max_duration_s": {"clip": 1800, "voiceover": 1800, "song": 600, "visual_video": 1800}},
             {"id": "slides", "edit_format": "slides", "max_clips": 50,
@@ -37,7 +37,7 @@ final class SourceLengthLimitTests: XCTestCase {
 
     func testEachFormatGetsItsOwnLimit() throws {
         let caps = try capabilities()
-        XCTAssertEqual(caps.mediaLimit(for: .clip, format: .talkingToCamera)?.durationLimit(isImage: false), 300)
+        XCTAssertEqual(caps.mediaLimit(for: .clip, format: .talkingToCamera)?.durationLimit(isImage: false), 600)
         XCTAssertEqual(caps.mediaLimit(for: .clip, format: .montage)?.durationLimit(isImage: false), 1800)
         XCTAssertEqual(caps.mediaLimit(for: .clip, format: nil)?.durationLimit(isImage: false), 1800)
         XCTAssertEqual(caps.mediaLimit(for: .visual, format: .slides)?.durationLimit(isImage: false), 90)
@@ -75,9 +75,9 @@ final class SourceLengthLimitTests: XCTestCase {
     }
 
     func testTheLimitIsNamedInWords() {
-        XCTAssertTrue(CreationUploadError.tooLong(limitSeconds: 300, role: .clip).localizedDescription
-            .contains(CreationUploadError.lengthText(300)))
-        XCTAssertNotEqual(CreationUploadError.lengthText(300), CreationUploadError.lengthText(90))
+        XCTAssertTrue(CreationUploadError.tooLong(limitSeconds: 600, role: .clip).localizedDescription
+            .contains(CreationUploadError.lengthText(600)))
+        XCTAssertNotEqual(CreationUploadError.lengthText(600), CreationUploadError.lengthText(90))
     }
 
     private func silentRecording(seconds: Double) throws -> URL {

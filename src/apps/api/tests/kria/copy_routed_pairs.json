@@ -3962,6 +3962,16 @@
    "Birkaç klip ekle, ilk taslağı ben hazırlayayım."
   ],
   [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (up to {limit_minutes:g} minutes) and try again. No other video was made instead.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla {limit_minutes:g} dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "That clip is over {minutes:g} minutes, the longest a clip in your video can be",
+   "Bu klip {minutes:g} dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir"
+  ],
+  [
    "app/agents/editor_ops_v2/background.py",
    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
    "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
@@ -5187,6 +5197,16 @@
    "app/routes/creation_threads.py",
    "Add some footage and I’ll design the first direction.",
    "Birkaç video ekle, ilk taslağı ben hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (under {limit_minutes:g} minutes) and try again. No other video was made instead.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. {limit_minutes:g} dakikadan kısa bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "That clip is over 5 minutes, the longest a clip in your video can be",
+   "Bu klip 5 dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir"
   ]
  ]
 }

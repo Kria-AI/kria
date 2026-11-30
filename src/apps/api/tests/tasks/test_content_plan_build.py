@@ -3956,7 +3956,7 @@ def test_phone_gate_subtitled_clip_over_max_duration_mints_no_job(
         monkeypatch,
         edit_format="subtitled",
         approved=False,
-        bound_sources=(_bound_source(301.0),),
+        bound_sources=(_bound_source(601.0),),
     )
     assert result.outcome == "invalid_clips"
     assert result.reason == "subtitled_clip_too_long"
@@ -3970,7 +3970,7 @@ def test_phone_gate_subtitled_clip_at_max_duration_dispatches(
         monkeypatch,
         edit_format="subtitled",
         approved=False,
-        bound_sources=(_bound_source(300.0),),
+        bound_sources=(_bound_source(600.0),),
     )
     assert result.outcome == "dispatched"
     mock_build.assert_called_once()
@@ -5035,7 +5035,7 @@ def test_phone_gate_subtitled_multi_clip_any_over_long_clip_refuses(
         edit_format="subtitled",
         approved=False,
         clip_count=3,
-        bound_sources=(_bound_source(20.0), _bound_source(301.0), _bound_source(20.0)),
+        bound_sources=(_bound_source(20.0), _bound_source(601.0), _bound_source(20.0)),
         phone_render_verified_features=_multi_clip_talking_features(),
     )
     assert result.outcome == "invalid_clips"
@@ -5054,7 +5054,7 @@ def test_phone_gate_subtitled_multi_clip_all_clips_within_cap_dispatch(
         edit_format="subtitled",
         approved=False,
         clip_count=3,
-        bound_sources=(_bound_source(20.0), _bound_source(300.0), _bound_source(20.0)),
+        bound_sources=(_bound_source(20.0), _bound_source(600.0), _bound_source(20.0)),
         phone_render_verified_features=_multi_clip_talking_features(),
     )
     assert result.outcome == "dispatched"
@@ -5072,6 +5072,6 @@ def test_phone_gate_subtitled_second_clip_length_ignored_flag_off(
         monkeypatch,
         edit_format="subtitled",
         approved=False,
-        bound_sources=(_bound_source(20.0), _bound_source(301.0)),
+        bound_sources=(_bound_source(20.0), _bound_source(601.0)),
     )
     assert result.outcome == "dispatched"
