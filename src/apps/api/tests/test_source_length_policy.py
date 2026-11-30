@@ -198,16 +198,10 @@ def test_one_row_changes_every_talking_reader(monkeypatch: pytest.MonkeyPatch) -
     )
 
     talking = policy.rule("talking_clip")
-    window = policy.rule("speech_analysis_window")
     monkeypatch.setitem(
         policy.SOURCE_LENGTH_POLICY,
         "talking_clip",
         dataclasses.replace(talking, max_duration_s=120.0),
-    )
-    monkeypatch.setitem(
-        policy.SOURCE_LENGTH_POLICY,
-        "speech_analysis_window",
-        dataclasses.replace(window, max_duration_s=120.0),
     )
 
     # The upload contract the iPhone checks at pick time.

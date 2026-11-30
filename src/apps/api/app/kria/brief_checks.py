@@ -145,6 +145,7 @@ from app.services.length_policy import (
 from app.services.order_mode import order_mode, seeded_permutation, unstated_order_default_on
 from app.services.phone_noise_reduction import engine_noise_reduction_available
 from app.services.sfx_capability import FORMAT_LIMIT_LINES as _SFX_FORMAT_LIMIT_LINES
+from app.services.source_length_policy import max_duration_s as source_length_max
 from app.text_fold import capitalize, uses_turkish_case
 from app.text_fold import lower as text_lower
 
@@ -6949,8 +6950,9 @@ def _insert_clip_why(code: str | None) -> str:
             tr="İstediğin önceki klibe çok yakın olurdu",
         ),
         "too_long": say(
-            en="That clip is over 5 minutes, the longest a clip in your video can be",
-            tr="Bu klip 5 dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir",
+            en="That clip is over {minutes:g} minutes, the longest a clip in your video can be",
+            tr="Bu klip {minutes:g} dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir",
+            minutes=source_length_max("talking_clip") / 60,
         ),
         "too_many": say(
             en="A talk can pause for at most 20 clips, and that is more than that",

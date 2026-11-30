@@ -98,18 +98,18 @@ The pilot does not satisfy or remove the remaining KRI-29 release gates.
 
 How long a source may be is one table, `SOURCE_LENGTH_POLICY` in
 `src/apps/api/app/services/source_length_policy.py`: one row per format and source kind
-(library media 1800 s, Talking clip 300 s, speech-cut speaker 300 s, speech-cleanup analysis
-window 300 s, slide video 90 s, creator song 600 s). To change a limit, change its row; every
-reader follows:
+(library media 1800 s, native Talking clip 600 s, legacy cloud Talking 300 s, speech-cut speaker 300 s, speech-cleanup analysis
+window 300 s (Talking embedded speech uses its source cap), slide video 90 s, creator song 600 s).
+To change a limit, change its row; every reader follows:
 
 - `/capabilities` `formats[].max_duration_s` and the thread's `media_capabilities.*.max_duration_s`.
   The iPhone refuses a longer file when it is picked (`CreationUploadError.tooLong`, before the
   copy, proxy or upload) and the camera roll reads the library row the same way.
 - `upload-urls` refuses a proxy whose original is too long, and attach/replace refuse from the
-  probed length, so a build without the pick-time check is refused before any plan exists.
+  probed length (for Talking proxies, the verified original length), so a build without the pick-time check is refused before any plan exists.
 - The dispatch gate, the phone compilers and the workers read the same rows.
 - Speech cleanup never analyses part of a source it plays in full: a voiceover or Talking take
-  longer than the analysis window is `source_too_long`. The window limits cleanup only: a
+  longer than its own analysis window is `source_too_long`. The window limits cleanup only: a
   voiceover longer than it is still accepted at pick and registration. A talking-head spine's cut window is
   reported as `window_clamp`.
 

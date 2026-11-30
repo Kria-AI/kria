@@ -147,6 +147,10 @@ def _registered_clips(item: PlanItem) -> tuple[RegisteredNarrationMedia, ...]:
             or value.get("generation")
             or value.get("duration_probe_generation")
         )
+        contract = value.get("upload_contract") or {}
+        proxy = contract.get("proxy") if isinstance(contract, dict) else None
+        original = proxy.get("original") if isinstance(proxy, dict) else None
+        original_duration = original.get("duration_s") if isinstance(original, dict) else None
         registered.append(
             RegisteredNarrationMedia(
                 media_id=_media_id(value, index),
@@ -166,6 +170,9 @@ def _registered_clips(item: PlanItem) -> tuple[RegisteredNarrationMedia, ...]:
                 ),
                 manifest_identity=str(value.get("manifest_identity") or _media_id(value, index)),
                 foreground=value.get("foreground", True) is not False,
+                original_duration_s=(
+                    float(original_duration) if isinstance(original_duration, int | float) else None
+                ),
             )
         )
     return tuple(registered)

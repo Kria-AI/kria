@@ -480,7 +480,7 @@ def compile_phone_subtitled_plan(
       - zero or more than one binding.
       - a non-video source (no probed width/height).
       - a clip over the Talking clip limit (`source_length_policy`,
-        ``talking_clip``), the same row the cloud render reads.
+        ``talking_clip``).
       - any `lanes` content that cannot compile -- raised as
         `app.pipeline.phone_subtitled_lanes.SubtitledLaneError`, a
         `UnsupportedPhonePlan` subclass naming the failing lane so a caller
@@ -1078,9 +1078,9 @@ def _validated_inserts(
     """``inserts`` in take order, or `UnsupportedPhonePlan` naming what cannot be played.
 
     Only what the engine cannot play is refused: too many, a clip that plays twice or is not a
-    video or is over five minutes, a point outside the take. A point at the very start or end of
-    the take, next to another insert or at the same instant as one is played as asked (clips
-    at one instant play one after the other, in the order given). A point within
+    video or exceeds the Talking source limit, a point outside the take. A point at the very
+    start or end of the take, next to another insert or at the same instant as one is played
+    as asked (clips at one instant play one after the other, in the order given). A point within
     `_MIN_SPEAKER_PIECE_S` of a cut seam in the take moves onto the seam: the other way it would
     leave a speaker clip of a few milliseconds beside the insert."""
     if not inserts:

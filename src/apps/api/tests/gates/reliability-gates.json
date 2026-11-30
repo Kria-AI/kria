@@ -740,7 +740,8 @@
         "KRI-467",
         "KRI-470",
         "KRI-980",
-        "KRI-981"
+        "KRI-981",
+        "KRI-1554"
       ],
       "symptom": "A Talking chat with a length + cleanup ask was refused ('draft unchanged... simpler version?'); then a 40 s length was pinned on a 68 s take and preflight failed on 66.13 s audio.",
       "boundary": "contract",
@@ -752,14 +753,23 @@
       "paths": [
         "src/apps/api/app/kria/brief_checks.py",
         "src/apps/api/app/services/creator_render_contract.py",
-        "src/apps/api/app/tasks/speech_cleanup_analysis.py"
+        "src/apps/api/app/tasks/speech_cleanup_analysis.py",
+        "src/apps/api/app/services/source_length_policy.py",
+        "src/apps/api/app/services/active_narration_source.py",
+        "src/apps/api/app/pipeline/phone_subtitled_plan.py",
+        "src/apps/api/app/pipeline/speech_cleanup_apply.py"
       ],
       "regression_tests": [
         "tests/kria/test_brief_talking_receipts.py",
         "tests/kria/test_runtime_talking_first_draft.py",
         "tests/services/test_creator_render_contract.py",
         "tests/tasks/test_speech_cleanup_analysis.py",
-        "tests/kria/test_talking_receipts_kri980_981_748.py"
+        "tests/kria/test_talking_receipts_kri980_981_748.py",
+        "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_keep_speech_on_the_native_clock",
+        "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_four_takes_refuse_a_native_clock_outside_registration_tolerance",
+        "tests/tasks/test_phone_subtitled_narrated_dispatch.py::test_long_talking_recipe_keeps_the_last_spoken_word",
+        "tests/kria/test_source_length_registration_e2e.py",
+        "tests/services/test_active_narration_source.py"
       ],
       "harness": "real_contract",
       "kill_switch": null,
@@ -771,7 +781,9 @@
       },
       "neighbours_covered": [
         "length ask on a longer take",
-        "audio ending before picture"
+        "audio ending before picture",
+        "Talking take at 7:11 and 10:00, plus over-cap refusal",
+        "four speaking takes with measured proxy/native EOF drift"
       ],
       "neighbours_gap": [
         "deploy rollback by a stale workflow re-run is a deploy-process gap, not a test gap"
