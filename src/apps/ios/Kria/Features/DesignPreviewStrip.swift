@@ -284,8 +284,10 @@ struct DesignPreviewStrip: View {
         }
         .padding(.horizontal, -DesignStripLayout.wrap)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stripWidth = $0 }
-        .background(alignment: .topLeading) { words }
+        // Before the background: an identifier set after it lands on the unseen `words` too, as a second,
+        // empty "design-preview-strip" that a test (or anything else looking the strip up) finds first.
         .accessibilityIdentifier("design-preview-strip")
+        .background(alignment: .topLeading) { words }
     }
 
     /// Every word of every name on its own line at the selected weight, unseen: its width is the widest word.

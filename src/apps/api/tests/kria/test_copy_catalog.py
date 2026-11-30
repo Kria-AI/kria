@@ -348,8 +348,8 @@ _BRIEF_CASES = (
 # their say() calls are exercised here by their exact text).
 _STATUS_SENTENCES = (
     "I’m working on the edit plan. Your project is saved.",
-    "Your draft is ready. Review the pinned approval before I start the render.",
-    "Your approved render is in progress. Your draft is saved.",
+    "Your draft is ready. Have a look and approve it, and I'll make the video.",
+    "I'm making the video you approved. Your draft is saved.",
     "There’s no edit running right now. Your latest project state is saved.",
 )
 

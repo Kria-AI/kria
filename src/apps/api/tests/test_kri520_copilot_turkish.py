@@ -168,11 +168,11 @@ def test_turkish_success_claim_without_an_edit_is_not_surfaced() -> None:
     outcome, reply = _honest_outcome(output, [])
     assert outcome == "no_effect"
     assert "büyüttüm" not in reply
-    assert reply == "That change is already reflected in the draft."
+    assert reply == "That's already in your draft."
     with reply_language_for("tr"):
         outcome, reply = _honest_outcome(output, [])
     assert outcome == "no_effect"
-    assert reply == "Bu değişiklik taslakta zaten var."
+    assert reply == "Bu zaten taslağında var."
 
 
 def test_turkish_claim_with_ops_becomes_the_canned_line_plus_notes() -> None:
@@ -190,7 +190,7 @@ def test_turkish_claim_with_ops_becomes_the_canned_line_plus_notes() -> None:
     english = _output(reply="Moved it.", reply_notes="n.")
     assert _honest_outcome(english, ops) == (
         "proposed",
-        "I prepared this edit for the editor to validate and stage. n.",
+        "I prepared this edit. The editor will check it and apply it. n.",
     )
 
 
@@ -211,7 +211,7 @@ def test_turkish_canned_outcomes() -> None:
         )
         assert _honest_outcome(_output(rejection_reasons=reasons_failed), []) == (
             "failed",
-            "Bu istek için geçerli bir taslak değişikliği oluşturamadım. Tekrar dene.",
+            "Bu isteği taslağında bir değişikliğe dönüştüremedim. Tekrar dene.",
         )
         assert _honest_outcome(
             _output(rejection_reasons=reasons_failed, reply_notes="Efekti 'x' yapamadım."), []
@@ -234,8 +234,9 @@ def test_turkish_canned_outcomes() -> None:
             assert _honest_outcome(_output(intent="reject"), [])[1] == (
                 "That kind of edit isn't available for this draft yet."
             )
-            assert _honest_outcome(_output(rejection_reasons=reasons_failed), [])[1] == (
-                "I couldn't build a valid draft change for that request. Try again."
+            assert (
+                _honest_outcome(_output(rejection_reasons=reasons_failed), [])[1]
+                == "I couldn't turn that request into a change to your draft. Try again."
             )
 
 

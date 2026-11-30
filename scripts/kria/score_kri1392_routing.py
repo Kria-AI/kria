@@ -84,8 +84,8 @@ AUTHORED: list[tuple[str, str, str]] = [
     ("accept-redo-de", "nochmal", "rebuild"),
 ]
 _OFFER_EN = (
-    ' If you want a fresh version built from your whole request, reply "redo" and I\'ll '
-    "render it again."
+    " If you'd like me to start over from your whole request, reply \"redo\" and I'll make a "
+    "new video."
 )
 
 

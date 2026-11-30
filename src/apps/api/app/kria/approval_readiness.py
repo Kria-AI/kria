@@ -76,12 +76,12 @@ log = structlog.get_logger()
 def _recheck_changed() -> str:
     return say(
         en=(
-            "This renderer would change the proposed edit. "
-            "I need to prepare the supported version first."
+            "I can't make this edit exactly as proposed. I need to prepare a version I can make "
+            "first."
         ),
         tr=(
-            "Bu oluşturucu önerilen düzenlemeyi değiştirir. "
-            "Önce desteklenen sürümü hazırlamam gerekiyor."
+            "Bu düzenlemeyi önerildiği gibi yapamıyorum. Önce yapabileceğim sürümü hazırlamam "
+            "gerekiyor."
         ),
     )
 
@@ -191,8 +191,8 @@ def requirement_tied_fields(
 def recheck_refusal(fields: Sequence[str]) -> RefusedStrategy:
     """The KRI-1447 "simpler version?" refusal for a re-check that rewrites an ask's fields."""
     detail = say(
-        en="This renderer would change part of what you asked for in this edit.",
-        tr="Bu oluşturucu bu düzenlemede istediğin şeylerin bir kısmını değiştirir.",
+        en="Making this video would change part of what you asked for.",
+        tr="Bu videoyu yapmak, istediklerinin bir kısmını değiştirirdi.",
     )
     return RefusedStrategy(
         question=f"{detail} "
@@ -811,15 +811,15 @@ def assess_readiness(
     adopted: dict[str, Any] | None = None
     if manifest is None:
         policy_problem = say(
-            en="I haven't established which renderer can make this edit yet.",
-            tr="Bu düzenlemeyi hangi oluşturucunun yapabileceğini henüz belirleyemedim.",
+            en="I haven't worked out how to make this edit yet.",
+            tr="Bu düzenlemeyi nasıl yapabileceğimi henüz çözemedim.",
         )
     elif editor_payload is not None:
         dispatch = manifest.capabilities.get("dispatch_render")
         if dispatch is None or not dispatch.available:
             policy_problem = say(
-                en="Rendering is unavailable for this edit right now.",
-                tr="Bu düzenleme şu anda oluşturulamıyor.",
+                en="I can't make this video right now.",
+                tr="Bu videoyu şu anda yapamıyorum.",
             )
     else:
         try:
@@ -855,8 +855,8 @@ def assess_readiness(
             dispatch = manifest.capabilities.get("dispatch_render")
             if dispatch is None or not dispatch.available:
                 policy_problem = say(
-                    en="Rendering is unavailable for this edit right now.",
-                    tr="Bu düzenleme şu anda oluşturulamıyor.",
+                    en="I can't make this video right now.",
+                    tr="Bu videoyu şu anda yapamıyorum.",
                 )
             contract = build_render_contract(
                 generation_id="approval-readiness",
@@ -872,8 +872,8 @@ def assess_readiness(
                     policy_problem = contract.unresolved[0]
         except ValueError:
             policy_problem = say(
-                en="The proposed edit isn't supported by the current renderer or footage.",
-                tr="Önerilen düzenleme mevcut oluşturucu veya çekimlerle desteklenmiyor.",
+                en="This edit can't be made as proposed with these clips.",
+                tr="Bu düzenleme, önerildiği hâliyle bu kliplerle yapılamıyor.",
             )
     if adopted is not None and policy_problem is None:
         # The strict assessment of the strategy the draft will save, exactly as approval will
@@ -907,8 +907,8 @@ def assess_readiness(
         return report
     if brief is None and not is_open_request(creator_request):
         policy_problem = say(
-            en="I need to establish the requested changes before offering approval.",
-            tr="Onay sunmadan önce istenen değişiklikleri belirlemem gerekiyor.",
+            en="I need to be clear on what you want changed before I ask you to approve.",
+            tr="Onayını istemeden önce neyi değiştirmek istediğini netleştirmem gerekiyor.",
         )
     story_requirement = None
     story_evidence_digest = None
@@ -921,8 +921,8 @@ def assess_readiness(
             )
         except ValueError:
             policy_problem = say(
-                en="The selected idea's execution or sources changed. Review the idea again.",
-                tr="Seçilen fikrin düzeni veya kaynakları değişti. Fikri yeniden gözden geçir.",
+                en="The idea you picked, or its clips, changed. Have another look at the idea.",
+                tr="Seçtiğin fikir ya da klipleri değişti. Fikre yeniden bir göz at.",
             )
     ids = [m.media_id for m in manifest.media] if manifest else []
     # KRI-1161: the draft turn tells its facts a phone Talking draft is one
@@ -1157,24 +1157,18 @@ def assess_readiness(
         )
         if proven and owner == "prepared_collection_story":
             own_reason = say(
-                en=(
-                    "The reviewed story's source windows, wording and sound "
-                    "match its frozen execution."
-                ),
-                tr=(
-                    "Gözden geçirilen hikâyenin kaynak aralıkları, metni ve sesi "
-                    "sabitlenen düzenle eşleşiyor."
-                ),
+                en="The clips, wording and sound match the story you reviewed.",
+                tr="Klipler, metin ve ses, gözden geçirdiğin hikâyeyle eşleşiyor.",
             )
         elif owner == "prepared_collection_story":
             own_reason = say(
-                en="I need the selected idea's unchanged execution evidence before approval.",
-                tr="Onaydan önce seçilen fikrin değişmemiş düzen kanıtına ihtiyacım var.",
+                en="I need to confirm the idea you picked hasn't changed before you approve.",
+                tr="Onayından önce seçtiğin fikrin değişmediğini doğrulamam gerekiyor.",
             )
         elif proven and owner != "brief_checks":
             own_reason = say(
-                en="Original camera audio is required by the render contract.",
-                tr="Oluşturma sözleşmesi kameranın özgün sesini zorunlu tutuyor.",
+                en="This edit has to keep the original camera sound.",
+                tr="Bu düzenlemede kameranın özgün sesi korunmak zorunda.",
             )
         # A policy problem is every ask's reason, except the proofs that name their own owner.
         reason = (
@@ -1485,10 +1479,10 @@ def _with_protected_marks(
                 "disposition": "executable",
                 "evidence_owner": "protected_text_render",
                 "reason": say(
-                    en="The phone render keeps the text off what you named and checks it.",
+                    en="On your iPhone, the text is kept off what you named, and I check it.",
                     tr=(
-                        "Telefon oluşturması yazıyı belirttiğin yerlerden uzak tutup "
-                        "kontrol ediyor."
+                        "iPhone'unda yazı belirttiğin yerlerden uzak tutulur ve bunu kontrol "
+                        "ederim."
                     ),
                 ),
             }
@@ -1665,8 +1659,8 @@ async def assess_saved_document(  # noqa: ANN201
     if document.brief_binding is None:
         raise ApprovalReadinessError(
             say(
-                en="I need a saved request and its source evidence before offering this render.",
-                tr="Bu oluşturmayı sunmadan önce kayıtlı istek ve kaynak kanıtları gerekiyor.",
+                en="I need your saved request and your clips before I can offer this video.",
+                tr="Bu videoyu önerebilmem için kayıtlı isteğine ve kliplerine ihtiyacım var.",
             )
         )
     brief = document.brief_binding.resolve()
@@ -1698,8 +1692,10 @@ async def assess_saved_document(  # noqa: ANN201
     if require_same_assessment and saved is not None and not readiness_matches(saved, report):
         raise ApprovalReadinessError(
             say(
-                en="The saved edit's rendering evidence changed. Ask me to prepare it again.",
-                tr="Kayıtlı düzenlemenin oluşturma kanıtları değişti. Yeniden hazırlamamı iste.",
+                en=(
+                    "Something this saved edit depends on has changed. Ask me to prepare it again."
+                ),
+                tr=("Bu kayıtlı düzenlemenin dayandığı bir şey değişti. Yeniden hazırlamamı iste."),
             )
         )
     return report

@@ -1172,7 +1172,7 @@ async def _render_failed_message(db: AsyncSession, session: CreatorAgentSession)
 
     with reply_language_for(await _session_reply_language(db, session)):
         return say(
-            en="That render didn't finish. Your confirmed plan is saved.",
+            en="That video didn't finish. Your confirmed plan is saved.",
             tr="Bu video tamamlanamadı. Onayladığın plan kayıtlı.",
         )
 

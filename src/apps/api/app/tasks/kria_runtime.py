@@ -305,13 +305,12 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
             turn_value="question",
             response=say(
                 en=(
-                    "With these clips, the closest supported length is {closest:g}s. "
-                    "Use that length, or choose different clips? Nothing was changed."
+                    "With these clips, the closest length I can make is {closest:g}s. Use that "
+                    "length, or choose different clips? Nothing was changed."
                 ),
                 tr=(
-                    "Bu kliplerle desteklenen en yakın süre {closest:g} saniye. "
-                    "Bu süreyi mi kullanayım, yoksa farklı klipler mi seçelim? "
-                    "Hiçbir şey değişmedi."
+                    "Bu kliplerle yapabileceğim en yakın süre {closest:g} saniye. Bu süreyi mi "
+                    "kullanayım, yoksa farklı klipler mi seçelim? Hiçbir şey değişmedi."
                 ),
                 closest=closest,
             ),
@@ -330,15 +329,14 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
             turn_value="question",
             response=say(
                 en=(
-                    "These words need at least {exc_minimum_duration_s:g}s of reading time. "
-                    "May I use a longer video, or would you like to shorten the text? "
-                    "Nothing was changed."
+                    "These words need at least {exc_minimum_duration_s:g}s to read. Should I "
+                    "make the video longer, or do you want to shorten the text? Nothing was "
+                    "changed."
                 ),
                 tr=(
-                    "Bu yazılar en az {exc_minimum_duration_s:g} saniye "
-                    "okuma süresi gerektiriyor. "
-                    "Daha uzun bir video kullanayım mı, yoksa metni kısaltmak ister misin? "
-                    "Hiçbir şey değişmedi."
+                    "Bu yazıları okumak en az {exc_minimum_duration_s:g} saniye sürüyor. "
+                    "Videoyu uzatayım mı, yoksa metni kısaltmak ister misin? Hiçbir şey "
+                    "değişmedi."
                 ),
                 exc_minimum_duration_s=exc.minimum_duration_s,
             ),
@@ -348,10 +346,9 @@ def _text_timing_conflict_plan(exc: TextTimingConflict) -> KriaTurnPlan:
         turn_value="question",
         response=say(
             en=(
-                "Your text ends at {exc_required_duration_s:g}s, "
-                "beyond the requested {exc_requested_duration_s:g}s. "
-                "Keep the video at least {exc_minimum_duration_s:g}s, "
-                "or allow me to adjust the text timing? Nothing was changed."
+                "Your text ends at {exc_required_duration_s:g}s, past the "
+                "{exc_requested_duration_s:g}s you asked for. Keep the video at least "
+                "{exc_minimum_duration_s:g}s, or should I retime the text? Nothing was changed."
             ),
             tr=(
                 "Yazıların {exc_required_duration_s:g}. saniyede bitiyor. "
@@ -1281,14 +1278,8 @@ def _useful_plan(planned: PlannedKriaTurn, *, user_message: str) -> PlannedKriaT
             update={
                 "turn_value": "question",
                 "response": say(
-                    en=(
-                        "I need one concrete creative choice before I can make a useful edit "
-                        "decision. Which moment should viewers remember?"
-                    ),
-                    tr=(
-                        "Anlamlı bir düzenleme kararı verebilmem için net bir yaratıcı seçime "
-                        "ihtiyacım var. İzleyenler hangi anı hatırlamalı?"
-                    ),
+                    en="One question before I plan this: which moment should viewers remember?",
+                    tr="Planlamadan önce bir sorum var: izleyenler hangi anı hatırlamalı?",
                 ),
             }
         )
@@ -1332,10 +1323,10 @@ def _useful_plan(planned: PlannedKriaTurn, *, user_message: str) -> PlannedKriaT
                     else raw_format.replace("_", " ")
                 )
                 arguments["summary"] = say(
-                    en="I prepared a {pacing} {edit_format} draft around the available footage.",
+                    en="I made a {pacing} {edit_format} draft from your clips.",
                     # The pace and format words are machine values (English), so the
                     # Turkish line leaves them out rather than mixing languages.
-                    tr="Elindeki çekimlere göre bir taslak hazırladım.",
+                    tr="Kliplerinden bir taslak hazırladım.",
                     pacing=pacing,
                     edit_format=edit_format,
                 )
@@ -4216,11 +4207,8 @@ def _complete_draft_turn(
                 simpler_version_ask()
                 if can_offer_simpler
                 else say(
-                    en="Please clarify the requested changes so I can prepare the edit again.",
-                    tr=(
-                        "Düzenlemeyi yeniden hazırlayabilmem için "
-                        "istediğin değişiklikleri netleştir."
-                    ),
+                    en="Tell me what you'd like changed and I'll prepare the edit again.",
+                    tr="Neyi değiştirmek istediğini söyle, düzenlemeyi yeniden hazırlayayım.",
                 )
                 if policy_problem
                 else say(
@@ -4594,10 +4582,14 @@ def _complete_draft_turn(
         repair_receipt = applied_repair_receipt(planned)
         if repair_receipt:
             repair_note = say(
-                en="Prepared the timing-only draft with the original wording unchanged. "
-                "I removed unrequested copy changes from the proposed edit.",
-                tr="Özgün kelimeleri değiştirmeden yalnızca zamanlama taslağını hazırladım. "
-                "İstenmeyen metin değişikliklerini önerilen düzenlemeden çıkardım.",
+                en=(
+                    "I changed only the timing and kept your wording as it was. I left out the "
+                    "text changes you didn't ask for."
+                ),
+                tr=(
+                    "Yalnızca zamanlamayı değiştirdim, yazdıklarına dokunmadım. İstemediğin "
+                    "yazı değişikliklerini çıkardım."
+                ),
             )
             if parent_draft is not None:
                 repair_note += " " + say(
@@ -6470,14 +6462,14 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                             turn_value="recovery",
                             response=say(
                                 en=(
-                                    "Your full edit request is too long to preserve safely. "
-                                    "Nothing was changed; please start a new request with "
-                                    "the key directions."
+                                    "Your request is too long for me to keep every detail. "
+                                    "Nothing was changed. Send a shorter one with the key "
+                                    "points."
                                 ),
                                 tr=(
-                                    "Tam düzenleme isteğin güvenle korumak için çok uzun. "
-                                    "Hiçbir şey değişmedi; önemli yönergelerle yeni bir "
-                                    "istek başlat."
+                                    "İsteğin, her ayrıntısını koruyabilmem için çok uzun. "
+                                    "Hiçbir şey değişmedi. Önemli noktaları içeren daha kısa "
+                                    "bir istek gönder."
                                 ),
                             ),
                         ),
@@ -6590,8 +6582,8 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
         message = str(result_json["editorial_decision"])
         if is_paraphrase_only(user_message=user_message, assistant_message=message):
             message = say(
-                en="I inspected the project, but I need footage evidence before editing.",
-                tr="Projeyi inceledim ama düzenlemeden önce çekimlerini görmem gerekiyor.",
+                en="I looked at your project, but I need to see your clips before I can edit.",
+                tr="Projene baktım ama düzenlemeden önce kliplerini görmem gerekiyor.",
             )
         response = KriaObservedTurnResponse(
             turn_value="question" if result_json["next_action"] == "attach_media" else "decision",
@@ -7231,14 +7223,14 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                 content=(
                     say(
                         en=(
-                            "The previous render's outcome is still unknown. "
-                            "I kept your corrected draft and did not start another render. "
-                            "Refresh the project to check its status."
+                            "I don't know yet whether your last video finished. I kept your "
+                            "corrected draft and didn't start another video. Refresh the "
+                            "project to check."
                         ),
                         tr=(
-                            "Önceki videonun sonucu hâlâ bilinmiyor. "
-                            "Düzeltilmiş taslağını sakladım ve başka bir video başlatmadım. "
-                            "Sonucu kontrol etmek için projeyi yenile."
+                            "Son videonun bitip bitmediğini henüz bilmiyorum. Düzeltilmiş "
+                            "taslağını sakladım ve başka bir video başlatmadım. Kontrol etmek "
+                            "için projeyi yenile."
                         ),
                     )
                     if unknown_outcome
@@ -7246,8 +7238,8 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                 )
                 or say(
                     en=(
-                        "The project changed before I could start that render. "
-                        "I kept your draft; ask me to prepare it again."
+                        "The project changed before I could start that video. I kept your "
+                        "draft. Ask me to prepare it again."
                     ),
                     tr=(
                         "Videoyu başlatamadan önce proje değişti. Taslağını sakladım; "
@@ -7317,8 +7309,8 @@ def _claim_approval_dispatch(approval_id: uuid.UUID) -> _ApprovalDispatchClaim |
                     role="assistant",
                     event_type="assistant_question",
                     content=say(
-                        en="Record a voiceover first, then I can render this direction.",
-                        tr="Önce bir seslendirme kaydet, sonra bu yönde videoyu oluşturabilirim.",
+                        en="Record a voiceover first, then I can make this video.",
+                        tr="Önce bir seslendirme kaydet, sonra bu videoyu yapabilirim.",
                     ),
                     payload={
                         "turn_id": str(turn.id),
@@ -7616,14 +7608,14 @@ _DEVICE_EDIT_REFUSALS = {
         "Ask me again and I'll redo the change on the current version."
     ),
     "unsupported_phone_edit": (
-        "That change can't be rendered on your iPhone yet, so I left the video as it was."
+        "Your iPhone can't make that change yet, so I left the video as it was."
     ),
     "phone_editor_media_unavailable": (
         "Adding that media isn't available for on-device edits yet, so I left the video as it was."
     ),
     "phone_rendering_unavailable": (
-        "On-device rendering isn't available for this account right now, "
-        "so I left the video as it was."
+        "Making videos on your iPhone isn't available for this account right now, so I left the "
+        "video as it was."
     ),
 }
 # KRI-1117: a background the Save or the pin refused, with the reason (S18).
@@ -7650,8 +7642,8 @@ _DEVICE_EDIT_REFUSALS_TR = {
         "videoyu olduğu gibi bıraktım."
     ),
     "phone_rendering_unavailable": (
-        "Cihaz üzerinde video oluşturma bu hesapta şu anda kullanılamıyor, o yüzden videoyu "
-        "olduğu gibi bıraktım."
+        "iPhone'da video yapma bu hesapta şu anda kullanılamıyor, o yüzden videoyu olduğu gibi "
+        "bıraktım."
     ),
 }
 _DEVICE_EDIT_REFUSALS_TR.update(
@@ -7870,8 +7862,8 @@ _WORKER_TEXT_TR: dict[str, str] = {
         "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği esnetebilirsin."
     ),
     (
-        "Ask for it to be rendered on your iPhone, where I can check it, "
-        "or tell me to drop that requirement."
+        "Ask for it to be rendered on your iPhone, where I can check it, or tell me to drop "
+        "that requirement."
     ): ("Kontrol edebilmem için iPhone'unda oluşturulmasını iste ya da bu isteği bırakmamı söyle."),
     "I can rebuild the edit with that soundtrack playing once, or you can pick a different one.": (
         "Düzenlemeyi o ses bir kez çalacak şekilde yeniden kurabilirim ya da başka bir ses "
@@ -7941,22 +7933,22 @@ _WORKER_TEXT_TR: dict[str, str] = {
         "Videoyu yeniden oluşturabilirim ya da bu isteği esnetebilirsin."
     ),
     (
-        "Ask for a spoken-excerpt montage on your iPhone, which can keep only that camera audio, "
-        "or tell me to drop that requirement."
+        "Ask for a spoken-excerpt montage on your iPhone, which can keep only that camera "
+        "audio, or tell me to drop that requirement."
     ): (
-        "iPhone'unda yalnızca o kamera sesini koruyabilen, konuşma kesitli bir montaj iste ya da "
-        "bu isteği bırakmamı söyle."
+        "iPhone'unda yalnızca o kamera sesini koruyabilen, konuşma kesitli bir montaj iste ya "
+        "da bu isteği bırakmamı söyle."
     ),
     (
-        "Ask for it to be rendered on your iPhone, which renders clips in the order you confirmed, "
-        "or tell me to drop that requirement."
-    ): (
-        "Klipleri onayladığın sırayla oluşturan iPhone'unda oluşturulmasını iste ya da bu isteği "
-        "bırakmamı söyle."
-    ),
-    (
-        "Ask for a spoken-excerpt montage on your iPhone, which keeps or mutes camera audio as you "
+        "Ask for it to be rendered on your iPhone, which renders clips in the order you "
         "confirmed, or tell me to drop that requirement."
+    ): (
+        "Klipleri onayladığın sırayla oluşturan iPhone'unda oluşturulmasını iste ya da bu "
+        "isteği bırakmamı söyle."
+    ),
+    (
+        "Ask for a spoken-excerpt montage on your iPhone, which keeps or mutes camera audio as "
+        "you confirmed, or tell me to drop that requirement."
     ): (
         "iPhone'unda kamera sesini onayladığın gibi koruyan ya da kısan, konuşma kesitli bir "
         "montaj iste ya da bu isteği bırakmamı söyle."
@@ -8352,8 +8344,8 @@ def _pinned_answer(job: Job, conflict: str) -> str | None:
 def _capability_refusal_copy(decline: dict[str, str]) -> str:
     """A refusal that names the limit and the supported way forward."""
     limit = _worker_copy(decline.get("message")) or say(
-        en="This render path can't keep that requirement.",
-        tr="Bu video hazırlama yolu bu isteği koruyamıyor.",
+        en="I can't keep that part of your request in this kind of video.",
+        tr="Bu tür videoda isteğinin o kısmını koruyamıyorum.",
     )
     alternative = _worker_copy(decline.get("alternative")) or _try_different_approach()
     return f"{limit} {alternative}"
@@ -8369,38 +8361,32 @@ def _try_different_approach() -> str:
 # KRI-520: Turkish copy for every `content_plan_build.PHONE_GATE_MESSAGES` reason (a test
 # pins that no reason is missing, so a new gate cannot silently stay English).
 _VOICEOVER_UNAVAILABLE_TR = (
-    "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu "
-    "iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme "
-    "oluşturulmadı."
+    "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli video "
+    "yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir video yapılmadı."
 )
 # KRI-1554: a template; `{limit_minutes:g}` is the Talking clip limit from `source_length_policy`.
 _TALKING_CLIP_TOO_LONG_TR = (
     "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla {limit_minutes:g} "
-    "dakikalık bir klip kullan ve tekrar dene. Yedek bir düzenleme oluşturulmadı."
+    "dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
 )
 _PHONE_GATE_MESSAGES_TR = {
     "device_render_unsupported": (
-        "Bu proje tamamen bu iPhone'da oluşturulamıyor. Mevcut videon değişmedi."
+        "Bu iPhone bu projenin tamamını yapamıyor. Mevcut videon değişmedi."
     ),
     "not_enrolled": (
-        "Bu projenin çekimleri iPhone'unda duruyor ve şu anda bu hesaptan videoya dönüştürülemiyor."
+        "Bu projenin klipleri iPhone'unda duruyor ve bu hesap şu anda onlardan video yapamıyor."
     ),
-    "unapproved_guided": (
-        "Bu düzenleme planının iPhone'unda videoya dönüşebilmesi için yeniden onaylanması "
-        "gerekiyor."
-    ),
+    "unapproved_guided": "iPhone'unun videoyu yapabilmesi için bu planı yeniden onayla.",
     "unsupported_format": (
-        "Bu tür bir video şu anda iPhone'unda oluşturulamıyor. iPhone'da oluşturulabilen bir "
-        "format seç (Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yedek "
-        "bir düzenleme oluşturulmadı."
+        "iPhone'un şu anda bu tür bir video yapamıyor. Yapabildiği bir format seç (Montaj, ya "
+        "da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yerine başka bir video yapılmadı."
     ),
     "voiceover_unavailable": _VOICEOVER_UNAVAILABLE_TR,
     "guided_voiceover_unavailable": _VOICEOVER_UNAVAILABLE_TR,
     "narrated_voiceover_unavailable": _VOICEOVER_UNAVAILABLE_TR,
     "subtitled_clip_count_unsupported": (
-        "Kameraya konuşma videoları iPhone'unda tam olarak tek klipten oluşturulur. Fazla "
-        "klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yedek bir düzenleme "
-        "oluşturulmadı."
+        "iPhone'unda yapılan kameraya konuşma videoları tam olarak tek klip ister. Fazla "
+        "klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yerine başka bir video yapılmadı."
     ),
     # Formatted like `PHONE_GATE_MESSAGES` reads it; `_phone_gate_refusal_copy` fills the template
     # itself so the reply follows the policy's current limit.
@@ -8412,8 +8398,8 @@ _PHONE_GATE_MESSAGES_TR = {
         "kameraya konuşma için tek klip kullan."
     ),
     "user_song_unavailable": (
-        "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. "
-        "Bu düzenlemeyi şarkın olmadan iste. Yedek bir düzenleme oluşturulmadı."
+        "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. Bu "
+        "düzenlemeyi şarkın olmadan iste. Yerine başka bir video yapılmadı."
     ),
 }
 
@@ -8439,9 +8425,9 @@ def _phone_gate_refusal_copy(reason: str) -> str:
         message = say(
             en=TALKING_MULTI_CLIP_COUNT_MESSAGE,
             tr=(
-                "Kameraya konuşma videoları iPhone'unda en fazla {max_clips} klipten "
-                "oluşturulur. Fazla klipleri kaldır ve tekrar dene. Yedek bir düzenleme "
-                "oluşturulmadı."
+                "iPhone'unda yapılan kameraya konuşma videoları en fazla {max_clips} klip "
+                "kullanabilir. Fazla klipleri kaldır ve tekrar dene. Yerine başka bir video "
+                "yapılmadı."
             ),
             max_clips=TALKING_MULTI_CLIP_MAX_CLIPS,
         )
@@ -8457,7 +8443,7 @@ def _phone_gate_refusal_copy(reason: str) -> str:
         # A reason with no Turkish twin shows its English line (a test pins the keys equal).
         message = PHONE_GATE_MESSAGES.get(reason, ("", ""))[1]
     lead = message or say(
-        en="That kind of edit isn't available for iPhone renders yet.",
+        en="That kind of edit isn't available for videos made on your iPhone yet.",
         tr="Bu tür bir düzenleme iPhone'da henüz kullanılamıyor.",
     )
     return f"{lead} {_try_different_approach()}"
@@ -8483,8 +8469,8 @@ _SPEECH_CLEANUP_DISPATCH_REFUSALS: dict[str, str] = {
         "I'll set it up again so you can choose how to handle the pauses."
     ),
     "speech_cleanup_unavailable": (
-        "The speech check isn't available for this video yet. Tap Refresh project "
-        "and I'll render it without cleanup."
+        "The speech check isn't available for this video yet. Tap Refresh project and I'll make "
+        "it without cleanup."
     ),
     "speech_cleanup_unavailable_on_phone": (
         "Cleaning up speech isn't available for this iPhone edit yet. Tap Refresh "
@@ -8496,19 +8482,18 @@ _SPEECH_CLEANUP_DISPATCH_REFUSALS: dict[str, str] = {
 # refuses the same way, so these are never the generic "retry" copy either.
 _VISUALS_DISPATCH_REFUSALS: dict[str, str] = {
     "request_binding_stale": (
-        "Your source clips changed after this draft was approved. Your draft is saved; "
-        "please make a fresh plan before rendering."
+        "Your clips changed after you approved this draft. Your draft is saved. Ask me for a "
+        "fresh plan before I make the video."
     ),
     # The montage lane this edit renders on cannot place Visuals (a cloud
     # runtime-v2 montage, or a Visual kind the phone cannot draw yet).
     "guided_edit_bypass_unsafe": (
-        "I can't put your Visuals into this montage yet, so I didn't start the "
-        "render. Remove them from Visuals, then tap Refresh project and I'll make "
-        "it from your videos."
+        "I can't put your Visuals into this montage yet, so I didn't start the video. Remove "
+        "them from Visuals, then tap Refresh project and I'll make it from your videos."
     ),
     "visuals_processing": (
-        "A photo or video you added to Visuals is still being prepared. Give it a "
-        "moment, then tap Refresh project and I'll start the render."
+        "A photo or video you added to Visuals is still being prepared. Give it a moment, then "
+        "tap Refresh project and I'll start the video."
     ),
 }
 
@@ -8533,8 +8518,8 @@ _DISPATCH_REFUSALS_TR: dict[str, str] = {
         '"Refresh project" düğmesine dokun ve özgün konuşmayı korumayı seç.'
     ),
     "request_binding_stale": (
-        "Bu taslak onaylandıktan sonra kaynak kliplerin değişti. Taslağın kayıtlı; videoyu "
-        "oluşturmadan önce lütfen yeni bir plan hazırlat."
+        "Bu taslağı onayladıktan sonra kliplerin değişti. Taslağın kayıtlı. Videoyu yapmadan "
+        "önce benden yeni bir plan iste."
     ),
     "guided_edit_bypass_unsafe": (
         "Visuals bölümündeki görsellerini henüz bu montaja ekleyemiyorum, o yüzden videoyu "
@@ -8803,14 +8788,12 @@ def _finish_approval_dispatch(
                 event_type="assistant_render_failed",
                 content=say(
                     en=(
-                        "The render queue did not confirm whether it received this edit. "
-                        "Your approved draft is saved; I won't send it twice until it is "
-                        "reconciled."
+                        "I couldn't confirm that your video started. Your approved draft is "
+                        "saved, and I won't start it a second time until I know."
                     ),
                     tr=(
-                        "Video sırası bu düzenlemeyi alıp almadığını doğrulamadı. Onayladığın "
-                        "taslak kayıtlı; durum netleşene kadar aynı işi ikinci kez "
-                        "göndermeyeceğim."
+                        "Videonun başlayıp başlamadığını doğrulayamadım. Onayladığın taslak "
+                        "kayıtlı; durum netleşene kadar ikinci kez başlatmayacağım."
                     ),
                 ),
                 payload={
@@ -8857,8 +8840,8 @@ def _finish_approval_dispatch(
                 or (_phone_gate_refusal_copy(reason) if reason else None)
                 or say(
                     en=(
-                        "I couldn't start the render. Your draft is still saved, "
-                        "so you can retry without repeating the edit."
+                        "I couldn't start your video. Your draft is still saved, so you can try "
+                        "again without explaining the edit again."
                     ),
                     tr=(
                         "Videoyu başlatamadım. Taslağın hâlâ kayıtlı, düzenlemeyi baştan "
@@ -9803,14 +9786,11 @@ def _render_ready_review_copy(variant_id: str) -> str:
     name = _VARIANT_NAMES_TR.get(variant_id)
     return say(
         en=(
-            "The {variant_id_replace} cut is ready. "
-            "The approved render finished; review the opening, pacing, and text, "
-            "then tell me what you want changed."
+            "The {variant_id_replace} cut is ready. Watch the opening, the pacing and the text, "
+            "then tell me what you'd like to change."
         ),
         tr=(
-            "{v1} hazır. "
-            "Onayladığın video tamamlandı; açılışı, temposunu ve yazıları incele, "
-            "sonra neyi değiştirmek istediğini söyle."
+            "{v1} hazır. Açılışa, tempoya ve yazılara bak, sonra neyi değiştirmek istediğini söyle."
         ),
         variant_id_replace=variant_id.replace("_", " "),
         v1=name + " versiyon" if name else "Videon",
@@ -10404,12 +10384,12 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
                 failure_content = (
                     say(
                         en=(
-                            "The exported video didn't arrive intact, so it wasn't published. "
-                            "Your approved edit is saved. Retry the same edit."
+                            "The video didn't upload completely, so I didn't add it to your "
+                            "project. Your approved edit is saved. Try the same edit again."
                         ),
                         tr=(
-                            "Dışa aktarılan video eksiksiz ulaşmadığı için yayınlanmadı. "
-                            "Onayladığın düzenleme kayıtlı. Aynı düzenlemeyi yeniden dene."
+                            "Video eksiksiz yüklenmediği için projene eklemedim. Onayladığın "
+                            "düzenleme kayıtlı. Aynı düzenlemeyi yeniden dene."
                         ),
                     )
                     + " "
@@ -10433,20 +10413,24 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
         elif device_failed and exact_retry_available:
             failure_content = say(
                 en=(
-                    "Your iPhone couldn't finish the render. Your approved edit is still "
-                    "saved. Retry the same edit on your iPhone after reviewing its approval."
+                    "Your iPhone couldn't finish the video. Your approved edit is still saved. "
+                    "Try the same edit again on your iPhone and approve it once more."
                 ),
                 tr=(
-                    "iPhone'un videoyu tamamlayamadı. Onayladığın düzenleme hâlâ kayıtlı: "
-                    "iPhone'unda aynı düzenlemeyi yeniden denemeden önce onayını gözden geçir."
+                    "iPhone'un videoyu tamamlayamadı. Onayladığın düzenleme hâlâ kayıtlı. Aynı "
+                    "düzenlemeyi iPhone'unda tekrar dene ve bir kez daha onayla."
                 ),
             )
         elif device_failed:
             failure_content = say(
-                en="Your iPhone stopped this export. Your approved edit is saved. "
-                "Check the device error before trying again.",
-                tr="iPhone'un bu dışa aktarımı durdurdu. Onayladığın düzenleme kayıtlı. "
-                "Yeniden denemeden önce cihazdaki hatayı kontrol et.",
+                en=(
+                    "Your iPhone stopped this export. Your approved edit is saved. Check the "
+                    "error on your iPhone before you try again."
+                ),
+                tr=(
+                    "iPhone'un bu dışa aktarımı durdurdu. Onayladığın düzenleme kayıtlı. "
+                    "Yeniden denemeden önce iPhone'undaki hatayı kontrol et."
+                ),
             )
         elif native_without_program and failure_code in cause_codes:
             # No exact retry exists for this render, but the cause is known: name it, then
@@ -10454,21 +10438,19 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
             failure_content = (
                 f"{_job_failure_copy(failure_code, creator_detail, retry=recovery == 'retry')} "
                 + say(
-                    en="To try again, ask for a new version and review its approval.",
-                    tr="Tekrar denemek için yeni bir sürüm isteyip onayını gözden geçir.",
+                    en="To try again, ask me for a new version and approve it.",
+                    tr="Tekrar denemek için benden yeni bir sürüm iste ve onayla.",
                 )
             )
         elif native_without_program:
             failure_content = say(
                 en=(
-                    "The render stopped before a complete render plan was saved. "
-                    "Your approved direction and footage are safe. "
-                    "Ask for a new version and review its approval."
+                    "The video stopped before its plan was fully saved. Your approved plan and "
+                    "clips are safe. Ask me for a new version and approve it."
                 ),
                 tr=(
-                    "Video, eksiksiz oluşturma planı kaydedilmeden durdu. "
-                    "Onayladığın yön ve görüntüler güvende. "
-                    "Yeni bir sürüm isteyip onayını gözden geçir."
+                    "Video, planı tam kaydedilmeden durdu. Onayladığın plan ve kliplerin "
+                    "güvende. Benden yeni bir sürüm iste ve onayla."
                 ),
             )
         elif recovery_message is not None:
@@ -10520,8 +10502,8 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
         else:
             failure_content = say(
                 en=(
-                    "That render didn't finish. Your approved draft is still saved, "
-                    "so you can retry without rebuilding the edit."
+                    "That video didn't finish. Your approved draft is still saved, so you can "
+                    "try again without rebuilding the edit."
                 ),
                 tr=(
                     "Bu video tamamlanamadı. Onayladığın taslak hâlâ kayıtlı, düzenlemeyi "
@@ -10800,12 +10782,12 @@ def _expire_overdue_approval(approval_id: uuid.UUID) -> str | None:
             event_type="assistant_error",
             content=say(
                 en=(
-                    "That approval expired before it was decided, so nothing was "
-                    "rendered. Tell me what you want and I'll prepare it again."
+                    "That plan timed out before you approved it, so I didn't make a video. Tell "
+                    "me what you want and I'll prepare it again."
                 ),
                 tr=(
-                    "Bu onay karara bağlanmadan süresi doldu, o yüzden hiçbir video "
-                    "oluşturulmadı. Ne istediğini söyle, yeniden hazırlayayım."
+                    "Bu planın süresi sen onaylamadan doldu, o yüzden video yapmadım. Ne "
+                    "istediğini söyle, yeniden hazırlayayım."
                 ),
             ),
             payload={

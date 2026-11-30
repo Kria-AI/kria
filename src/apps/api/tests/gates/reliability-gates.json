@@ -2123,6 +2123,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_actual_export_completion.py",
         "tests/routes/test_actual_export_publication.py",
         "tests/kria/test_runtime_phone_v2.py"
@@ -2178,6 +2181,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/routes/test_actual_export_publication.py"
       ],
       "harness": "real_pipeline",
@@ -2223,6 +2229,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_admin_export_verification.py",
         "tests/routes/test_actual_export_publication.py"
       ],
@@ -2269,6 +2278,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_admin_export_verification.py",
         "tests/routes/test_actual_export_publication.py"
       ],
@@ -2314,6 +2326,9 @@
       ],
       "regression_tests": [
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_admin_export_verification.py",
         "tests/routes/test_actual_export_publication.py",
         "tests/cli/test_replay_export_verdicts.py"
@@ -2550,6 +2565,9 @@
         "tests/integration/test_camera_roll_pilot_cli.py",
         "tests/integration/test_camera_roll_retrieval_eval_cli.py",
         "tests/integration/test_actual_export_verification.py",
+        "tests/integration/test_actual_export_frame_clock.py",
+        "tests/integration/test_actual_export_titles.py",
+        "tests/integration/test_actual_export_soft_proxy.py",
         "tests/integration/test_actual_export_completion.py",
         "tests/routes/test_actual_export_publication.py"
       ],
