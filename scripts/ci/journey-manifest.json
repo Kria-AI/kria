@@ -4256,6 +4256,7 @@
       "paths": [
         "src/apps/api/app/pipeline/intro_look_fit.py",
         "src/apps/api/app/kria/intro_look_ask.py",
+        "src/apps/api/app/kria/editor_intro_look.py",
         "src/apps/api/tests/pipeline/test_intro_look_fit.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py",

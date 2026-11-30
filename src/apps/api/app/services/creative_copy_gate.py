@@ -112,10 +112,11 @@ def creative_copy_problem(
 
 def _readings(rows: Sequence[Mapping[str, Any]]) -> dict[str, str]:
     """Each live text, a word sequence joined in display order, keyed by its lineage."""
+    from app.pipeline.phone_title_look import intro_stack_as_one_row  # noqa: PLC0415
     from app.services.kria_editor_ops_text import sequence_source  # noqa: PLC0415
 
     grouped: dict[str, list[Mapping[str, Any]]] = {}
-    for row in rows:
+    for row in intro_stack_as_one_row(rows):
         if isinstance(row, Mapping) and not row.get("removed") and isinstance(row.get("id"), str):
             grouped.setdefault(sequence_source(dict(row)) or row["id"], []).append(row)
     return {

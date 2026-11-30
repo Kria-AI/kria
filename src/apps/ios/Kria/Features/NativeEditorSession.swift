@@ -402,7 +402,7 @@ enum EditorOpenIntent { case warm, open }
             do {
                 try await Task.sleep(for: .milliseconds(100))
                 try Task.checkCancellation()
-                let layers = try preview.textInteractionLayers(id: layerID, time: time)
+                let layers = try Perf.measure("editor.edit.interactionLayers") { try preview.textInteractionLayers(id: layerID, time: time) }
                 @MainActor func image(_ composition: AVVideoComposition) async throws -> UIImage {
                     try Task.checkCancellation()
                     let generator = AVAssetImageGenerator(asset: item.asset)
@@ -442,7 +442,7 @@ enum EditorOpenIntent { case warm, open }
                 // Prepare after scrubbing settles, never for every scrub frame.
                 try await Task.sleep(for: .milliseconds(100))
                 try Task.checkCancellation()
-                let layers = try preview.textInteractionLayers(id: element.id, time: time)
+                let layers = try Perf.measure("editor.edit.interactionLayers") { try preview.textInteractionLayers(id: element.id, time: time) }
                 @MainActor func image(_ composition: AVVideoComposition) async throws -> UIImage {
                     try Task.checkCancellation()
                     let generator = AVAssetImageGenerator(asset: item.asset)
@@ -1677,6 +1677,8 @@ enum EditorOpenIntent { case warm, open }
         previewResumeIntent = nil
         retirePreviousPreview()
         Perf.end("editor.tap.toFrame")
+        Perf.end("editor.edit.toFrame")
+        Perf.event("editor.frame.admitted")
         return true
     }
     private func acceptInPlaceFrame(_ ticket: NativeEditorPreviewWork, item: AVPlayerItem,
@@ -1729,6 +1731,7 @@ enum EditorOpenIntent { case warm, open }
         resetBackgroundRefresh()
         previewRefreshTask?.cancel(); previewRefreshTask = nil; pendingPreviewGeneration = nil
         sourcePreviewTask?.cancel(); sourcePreviewQuietRetryTask?.cancel()
+        Perf.abandon("editor.edit.toFrame")
         editAppliedTask?.cancel(); showsEditApplied = false
         promptRefreshSequence &+= 1; sourcePreviewSequence &+= 1
         pendingDeviceRenderIdentity = nil
@@ -3839,6 +3842,7 @@ enum EditorOpenIntent { case warm, open }
         previewWork.reset()
         clearPreviewAdmission()
         sourcePreviewTask?.cancel()
+        Perf.abandon("editor.edit.toFrame")
         previewRefreshTask?.cancel(); pendingPreviewGeneration = nil
         promptRefreshSequence &+= 1
         sourcePreviewSequence += 1
@@ -5189,6 +5193,8 @@ enum EditorOpenIntent { case warm, open }
     private func scheduleSourcePreviewUpdate() {
         guard resolvedSources != nil, sourceCompiler != nil else { return }
         sourcePreviewTask?.cancel()
+        // The update this one supersedes never shows its frame; the interval restarts at this edit.
+        Perf.abandon("editor.edit.toFrame")
         sourcePreviewSequence += 1
         _ = beginPreviewWork()
         guard !isTimingGestureActive, !isDirectManipulating, !isSongStartDragActive else {
@@ -5196,6 +5202,8 @@ enum EditorOpenIntent { case warm, open }
             return
         }
         sourcePreviewUpdateDeferred = false
+        // From the edit (or the end of its gesture) to the first admitted frame that shows it.
+        Perf.begin("editor.edit.toFrame")
         let sequence = sourcePreviewSequence
         // Inside a gesture or typing transaction (slider drag, caption
         // keystrokes) every sample would otherwise recompile and repaint the
@@ -5297,12 +5305,14 @@ enum EditorOpenIntent { case warm, open }
                                      skippedMediaOverlayIDs: skippedPreviewMedia,
                                      talkingCutaways: talkingCutaways)
             }
-            var program = try compileProgram(songBed: realBed.map {
-                NativeEditorSongBed(assetID: $0.assetID, sourceStart: $0.sourceStart, sourceDuration: $0.sourceDuration,
-                                    volume: 1, fadeIn: $0.fadeIn, fadeOut: $0.fadeOut, endS: $0.endS)
-            })
+            var program = try Perf.measure("editor.edit.compile") {
+                try compileProgram(songBed: realBed.map {
+                    NativeEditorSongBed(assetID: $0.assetID, sourceStart: $0.sourceStart, sourceDuration: $0.sourceDuration,
+                                        volume: 1, fadeIn: $0.fadeIn, fadeOut: $0.fadeOut, endS: $0.endS)
+                })
+            }
             let liveVolume = hasSong && Self.songIsOnlyAudibleTrack(program.recipe)
-            if hasSong, !liveVolume { program = try compileProgram(songBed: realBed) }
+            if hasSong, !liveVolume { program = try Perf.measure("editor.edit.compile") { try compileProgram(songBed: realBed) } }
             // The in-place text update only applies while the canvas is still
             // on this composition. After a transient compile failure handed
             // the canvas to the finished-render fallback, its player item was
@@ -5330,7 +5340,10 @@ enum EditorOpenIntent { case warm, open }
             #if DEBUG
             NativePreviewDiagnostics.record("composition-start")
             #endif
-            let preview = try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
+            Perf.event("editor.preview.rebuilt")
+            let preview = try await Perf.measureAsync("editor.edit.composition") {
+                try await LivePreviewComposition(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
+            }
             guard branding == exportBranding, owner == api?.mediaLibraryOwner, workTicket == currentPreviewWork, sequence == sourcePreviewSequence, !Task.isCancelled, document == baseline, pendingText == pending else { return }
             // The finished render is playing: ready the live item on its own player first, so the swap below is not
             // a pause, a detach, a seek and a resume in front of the creator's eyes.
@@ -5411,6 +5424,8 @@ enum EditorOpenIntent { case warm, open }
             #if DEBUG
             NativePreviewDiagnostics.failure("preview-failure", error: error)
             #endif
+            Perf.abandon("editor.edit.toFrame")
+            Perf.event("editor.preview.failed")
             previewWork.end(workTicket)
             if retainedPreview != nil { previousPreviewStatus = error is CancellationError ? .cancelled : .failed }
             failSourcePreview(error)
@@ -5433,15 +5448,19 @@ enum EditorOpenIntent { case warm, open }
             let callback: @Sendable (Double) -> Void = { [weak self] _ in
                 Task { @MainActor [weak self] in self?.playbackFrameWasComposed(ticket) }
             }
-            try preview.updateText(recipe: program.recipe, assetURLs: program.assetURLs, branding: exportBranding, onPlaybackFrame: callback)
+            try Perf.measure("editor.edit.inPlace") {
+                try preview.updateText(recipe: program.recipe, assetURLs: program.assetURLs, branding: exportBranding, onPlaybackFrame: callback)
+            }
             guard let player, let item = player.currentItem, let composition = item.videoComposition else { return false }
             inPlacePreviewFrame = InPlacePreviewFrame(ticket: ticket, player: player, item: item, composition: composition)
             NativePreviewDiagnostics.note("preview-updated-in-place")
+            Perf.event("editor.preview.inPlace")
             return true
         } catch {
             // Every build records why an edit took the full rebuild (a feature id, never content).
             NativePreviewDiagnostics.record("live-update-refused", fields: [
                 "feature": (error as? NativePreviewFeatureError)?.feature ?? String(describing: type(of: error))], attachRoutine: true)
+            Perf.event("editor.preview.inPlaceRefused")
             #if DEBUG
             NativePreviewDiagnostics.failure("live-update-refused", error: error)
             #endif

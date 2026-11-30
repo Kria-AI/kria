@@ -1361,6 +1361,8 @@ enum UploadFailureBanner {
 
 struct ChatComposer: View {
     @Environment(\.projectsDrawerOpen) private var projectsDrawerOpen
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Binding var text: String
     let isSending: Bool
     let canAttach: Bool
@@ -1399,6 +1401,12 @@ struct ChatComposer: View {
         .padding(.horizontal, 14).padding(.vertical, 12)
         .sensoryFeedback(.impact(weight: .light, intensity: 0.6), trigger: dictation?.phase)
         .onDisappear { dictation?.cancel() }
+        .onChange(of: canSend, initial: true) { _, enabled in
+            #if DEBUG
+            PerfCounters.shared.set("composer.canSend", enabled ? 1 : 0)
+            #endif
+            if enabled { Perf.endOpenOnNextFrame("upload.pick.toSendEnabled") }
+        }
     }
 
     private var answeringCapsule: some View {
@@ -1463,20 +1471,7 @@ struct ChatComposer: View {
                 .accessibilityLabel(showsTray ? String(localized: "Close attach menu") : String(localized: "Attach footage"))
                 .accessibilityHint(attachMenu?.disabledReason ?? (canAttach ? "" : String(localized: "Choose a video format first")))
                 .accessibilityIdentifier("chat-attach")
-                TextField(dictation?.isListening == true && text.isEmpty ? String(localized: "Listening…") : placeholder, text: $text, axis: .vertical)
-                    .font(KriaFont.body(15)).lineLimit(1...4)
-                    .frame(minHeight: 44).accessibilityLabel("Message Kria")
-                    .focused(isFocused)
-                    .submitLabel(.send)
-                    // Dictated words are written into the field; typing over them mid-sentence would race the recognizer.
-                    .disabled(dictation?.isActive == true)
-                    .onSubmit {
-                        if canSend {
-                            send()
-                        } else {
-                            isFocused.wrappedValue = false
-                        }
-                    }
+                messageField
                 if let dictation {
                     Button { toggleDictation(dictation) } label: { DictationMicLabel(dictation: dictation) }
                         .disabled(dictationIsBusy || (isSending && !dictation.isListening))
@@ -1496,6 +1491,57 @@ struct ChatComposer: View {
         .background(answering != nil ? KriaColor.selectionSoft : Color.clear, in: shape)
         .tint(answering != nil ? KriaColor.sky : nil)
         .onChange(of: isSending) { _, sending in if sending { showsTray = false } }
+    }
+
+    private var messageLineLimit: Int {
+        dynamicTypeSize.isAccessibilitySize || verticalSizeClass == .compact ? 4 : 6
+    }
+
+    @ViewBuilder
+    private var messageField: some View {
+        if dictation?.isActive == true {
+            liveTranscript
+        } else {
+            TextField(placeholder, text: $text, axis: .vertical)
+                .font(KriaFont.body(15))
+                .lineLimit(1...messageLineLimit)
+                .frame(minHeight: 44)
+                .accessibilityLabel("Message Kria")
+                .focused(isFocused)
+                .submitLabel(.send)
+                .onSubmit {
+                    if canSend {
+                        send()
+                    } else {
+                        isFocused.wrappedValue = false
+                    }
+                }
+        }
+    }
+
+    private var liveTranscript: some View {
+        let emptyText = dictation?.isListening == true ? String(localized: "Listening…") : placeholder
+        let value = text.isEmpty ? emptyText : text
+        let transcript = Text(verbatim: value).font(KriaFont.body(15))
+
+        return transcript
+            .lineLimit(messageLineLimit)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .hidden()
+            .accessibilityHidden(true)
+            .overlay {
+                ScrollView {
+                    transcript
+                        .foregroundStyle(text.isEmpty ? KriaColor.mutedInk : KriaColor.ink)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+                .defaultScrollAnchor(.bottom)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Message Kria")
+                .accessibilityValue(Text(verbatim: value))
+                .accessibilityIdentifier("chat-live-transcript")
+            }
     }
 
     private func toggleDictation(_ dictation: DictationController) {

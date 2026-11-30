@@ -566,3 +566,44 @@ async def test_landscape_montage_old_build_gets_the_same_choices_without_wrong_s
         for layer in option["preview"]["text_layers"]
         for run in layer["runs"]
     )
+
+
+@pytest.mark.asyncio
+async def test_intro_look_tap_does_not_create_a_second_title_requirement(monkeypatch, looks_on):
+    from app.kria.brief import BriefRequirement, BriefUpdate, apply_updates
+    from app.kria.brief_checks import build_receipts, plan_facts_from_strategy
+    from app.services.choice_questions import answers_intro_look_card
+
+    brief = CreativeBrief(
+        version=1,
+        requirements=[
+            BriefRequirement(id="r1", kind="text", scope="title", literal=EN, description="title")
+        ],
+    )
+    echo = BriefUpdate(kind="text", scope="title", description="Style the approved opening title")
+    question = _question(await _gate(monkeypatch))
+    for option in question["options"]:
+        events = (_said(_REQUEST), _asked(question), _tapped(question, option["key"]))
+        strategy = _strategy(await _gate(monkeypatch, events=events))
+        facts = plan_facts_from_strategy(strategy)
+        unfiltered = apply_updates(brief, (echo,), source_turn_id="look")
+        unfiltered_receipts = build_receipts(unfiltered.live(), facts, include_unchecked=True)
+        assert [receipt.status for receipt in unfiltered_receipts] == ["met", "partial"]
+        assert "where this draft's title came from" in unfiltered_receipts[1].full_reason
+
+        assert answers_intro_look_card(events)
+        updates = ()
+        effective = apply_updates(brief, updates, source_turn_id="look")
+        receipts = build_receipts(effective.live(), facts)
+        wrong = plan_facts_from_strategy({**strategy, "opening_title": "Unapproved wording"})
+        missing = plan_facts_from_strategy({**strategy, "opening_title": None})
+        assert build_receipts(effective.live(), wrong)[0].status != "met"
+        assert build_receipts(effective.live(), missing)[0].status != "met"
+        assert len(effective.live()) == 1
+        assert effective.live()[0].literal == EN
+        assert [receipt.status for receipt in receipts] == ["met"]
+
+        assert not answers_intro_look_card((*events, _said("Change the title")))
+        superseding = {**question, "question_id": "new-question"}
+        stale = (_asked(question), _asked(superseding), _tapped(question, option["key"]))
+        assert not answers_intro_look_card(stale)

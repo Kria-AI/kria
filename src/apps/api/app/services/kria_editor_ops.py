@@ -3439,6 +3439,33 @@ def _op_add_text(state: _DraftState, op: dict[str, Any]) -> None:
     state.changed.add("text")
 
 
+def _op_apply_saved_intro_style(state: _DraftState, op: dict[str, Any]) -> None:
+    from app.kria.editor_intro_look import rows_digest, title_rows  # noqa: PLC0415
+    from app.pipeline import intro_styles  # noqa: PLC0415
+
+    variant = {**state.variant, "text_elements": state.text}
+    before = title_rows(variant)
+    expected_pin = {
+        "job_id": str(state.job.id),
+        "variant_id": str(state.variant.get("variant_id")),
+        "generation": state.base_generation,
+        "title_rows_digest": rows_digest(before),
+    }
+    if expected_pin != op["pin"]:
+        raise KriaEditorOpError("The saved intro has changed")
+    replacement = intro_styles.read_title_rows(op["rows"], "talking")
+    if replacement.words != op["title"] or (
+        before and intro_styles.read_title_rows(before, "talking").words != op["title"]
+    ):
+        raise KriaEditorOpError("The intro style changed the saved title")
+    if not before and (replacement.is_intro_stack or len(replacement.rows) != 1):
+        raise KriaEditorOpError("An opening title must be added before it is styled")
+    before_ids = {row["id"] for row in before}
+    state.text = [row for row in state.text if row.get("id") not in before_ids]
+    state.text.extend(replacement.rows)
+    state.changed.add("text")
+
+
 def _op_remove_text(state: _DraftState, op: dict[str, Any]) -> None:
     state.removed_text_bars.update(
         id(row) for row in _title_stack(state, state.text_bar(op.get("bar_index")))
@@ -3963,6 +3990,7 @@ _OP_HANDLERS: dict[str, OpHandler] = {
     "patch_text_style": _op_patch_text_style,
     "set_text_timing": _op_set_text_timing,
     "add_text": _op_add_text,
+    "apply_saved_intro_style": _op_apply_saved_intro_style,
     "remove_text": _op_remove_text,
     "label_each_clip": _op_label_each_clip,
     "patch_text_appearance": _op_patch_text_appearance,
@@ -4041,6 +4069,7 @@ def compile_editor_ops(
             "patch_text_style",
             "set_text_timing",
             "add_text",
+            "apply_saved_intro_style",
             "remove_text",
             "label_each_clip",
             "patch_text_appearance",

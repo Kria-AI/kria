@@ -26,6 +26,7 @@ enum Perf {
         registry.store(key, state)
         #if DEBUG
         TalkBench.shared.began(key)
+        PerfCounters.shared.snapshotWorkBegan(at: String(describing: name))
         #endif
     }
 
@@ -36,7 +37,14 @@ enum Perf {
         signposter.endInterval(name, state, "\(detail, privacy: .public)")
         #if DEBUG
         TalkBench.shared.ended(Registry.key(name, id), name: String(describing: name), detail: detail)
+        PerfCounters.shared.snapshotWork(at: String(describing: name))
         #endif
+    }
+
+    /// Forgets an open interval without recording it (the work it timed failed, so nothing it waited for arrived).
+    /// The next `begin` for the name starts a fresh one.
+    static func abandon(_ name: StaticString, id: String = "") {
+        _ = registry.take(Registry.key(name, id))
     }
 
     /// Closes `name` once it has been ticked `needed` times ("the first 6 posters are drawn").
@@ -242,6 +250,34 @@ final class PerfCounters: @unchecked Sendable {
     func snapshot() -> [String: Int] {
         lock.lock(); defer { lock.unlock() }
         return counts
+    }
+
+    /// The intervals whose every end writes the requests, downloads and hashes made since its begin
+    /// (`@<interval> <counter>`, replaced at each end) and counts the ends (`@<interval>`), so "requests between the tap
+    /// and the frame" is read at the frame and not at whatever moment a test next looks.
+    static let snapshotIntervals: Set<String> = ["editor.tap.toFrame"]
+    private var workAtBegin: [String: [String: Int]] = [:]
+
+    private static func isWork(_ key: String) -> Bool {
+        key.hasPrefix("net ") || key.hasPrefix("source.") || key.hasPrefix("sha256.")
+    }
+
+    func snapshotWorkBegan(at interval: String) {
+        guard Self.snapshotIntervals.contains(interval) else { return }
+        lock.lock(); defer { lock.unlock() }
+        workAtBegin[interval] = counts.filter { Self.isWork($0.key) }
+    }
+
+    func snapshotWork(at interval: String) {
+        guard Self.snapshotIntervals.contains(interval) else { return }
+        lock.lock(); defer { lock.unlock() }
+        let marker = "@\(interval)"
+        let before = workAtBegin.removeValue(forKey: interval) ?? [:]
+        for key in counts.keys where key.hasPrefix("\(marker) ") { counts[key] = nil }
+        for (key, value) in counts where Self.isWork(key) {
+            counts["\(marker) \(key)"] = value - (before[key] ?? 0)
+        }
+        counts[marker, default: 0] += 1
     }
 
     func reset() {

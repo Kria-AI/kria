@@ -1177,6 +1177,10 @@ struct CreationRecordThumbnail: View {
         Group {
             if let image = UIImage(contentsOfFile: CreationMediaPreview.url(recordID: recordID).path) {
                 Image(uiImage: image).resizable().scaledToFill()
+                    .onAppear {
+                        Perf.event("upload.thumbnail.shown")
+                        Perf.endOpenOnNextFrame("upload.pick.toThumbnail")
+                    }
             } else {
                 Image(systemName: "video").foregroundStyle(KriaColor.zinc)
             }

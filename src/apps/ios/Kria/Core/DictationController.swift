@@ -128,7 +128,11 @@ protocol DictationTranscriber: Sendable {
     static func make(api: any KriaAPIClient) -> DictationController {
         #if DEBUG
         if ProcessInfo.processInfo.environment["KRIA_VOICE_DICTATION"] == "1" {
-            return DictationController(engine: ScriptedDictationEngine(), transcriber: ScriptedDictationTranscriber())
+            let environment = ProcessInfo.processInfo.environment
+            return DictationController(
+                engine: ScriptedDictationEngine(partialText: environment["KRIA_UI_DICTATION_PARTIAL"]),
+                transcriber: ScriptedDictationTranscriber(finalText: environment["KRIA_UI_DICTATION_FINAL"])
+            )
         }
         #endif
         return DictationController(engine: SystemDictationEngine(), transcriber: APIDictationTranscriber(api: api))
@@ -526,7 +530,10 @@ private final class DictationTapSink: @unchecked Sendable {
 // run is scripted. The controller, composer and send path under test are the real ones.
 
 @MainActor final class ScriptedDictationEngine: DictationEngine {
-    static let partialText = "make the intro shorter"
+    private let partialText: String
+    init(partialText: String?) {
+        self.partialText = partialText ?? "make the intro shorter"
+    }
     private var onPartial: (@MainActor (String) -> Void)?
 
     func start(
@@ -539,7 +546,8 @@ private final class DictationTapSink: @unchecked Sendable {
         onLevel(0.6)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
-            self?.onPartial?(Self.partialText)
+            guard let self else { return }
+            self.onPartial?(self.partialText)
         }
     }
 
@@ -554,11 +562,14 @@ private final class DictationTapSink: @unchecked Sendable {
 }
 
 struct ScriptedDictationTranscriber: DictationTranscriber {
-    static let finalText = "Make the intro shorter and add the beach clip first."
+    private let finalText: String
+    init(finalText: String?) {
+        self.finalText = finalText ?? "Make the intro shorter and add the beach clip first."
+    }
 
     func transcribe(_ recording: DictationRecording, contextTerms: [String]) async throws -> DictationTranscript {
         try await Task.sleep(for: .milliseconds(300))
-        return DictationTranscript(text: Self.finalText, isNoSpeech: false)
+        return DictationTranscript(text: finalText, isNoSpeech: false)
     }
 }
 #endif

@@ -370,9 +370,12 @@ public struct LivePreviewExportSnapshot: Sendable {
         let previous = first.text
         var painted = previous.filter { $0.portable == nil }
         let remaining = 64 * 1024 * 1024 - painted.reduce(0) { $0 + $1.bitmapBytes }
-        let textStore = try NativeTextLayerStore(layers: next.textLayers, assetURLs: urls, canvas: current.renderSize,
-                                               maxBitmapBytes: remaining, reusing: first.textStore)
-        _ = try textStore.activeLayers(at: preview.playerItem.currentTime().seconds)
+        let textStore = try EngineSignpost.measure("editor.edit.textStore") {
+            let store = try NativeTextLayerStore(layers: next.textLayers, assetURLs: urls, canvas: current.renderSize,
+                                                 maxBitmapBytes: remaining, reusing: first.textStore)
+            _ = try store.activeLayers(at: preview.playerItem.currentTime().seconds)
+            return store
+        }
         painted += next.textLayers.map { layer in
             previous.first(where: { $0.portable == layer }) ?? RecipeTextLayer.deferred(layer)
         }

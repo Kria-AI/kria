@@ -25,13 +25,14 @@ import functools
 import hashlib
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any
 
 import structlog
 
 from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
-from app.pipeline.canvas import PORTRAIT, Canvas, canvas_for_orientation
+from app.pipeline.canvas import LANDSCAPE, PORTRAIT, Canvas, canvas_for_orientation
 
 log = structlog.get_logger(__name__)
 
@@ -245,8 +246,7 @@ def _fitted(
     except Exception as exc:  # noqa: BLE001 - no looks only means no question
         log.warning("intro_look.fit_failed", error=str(exc)[:200])
         return ()
-    kept = [look for look in looks if not pick.pair_uses_font(look.key, excluded)][:MAX_LOOKS]
-    return tuple(
+    candidates = (
         IntroLook(
             key=look.key,
             zone=look.zone,
@@ -260,8 +260,34 @@ def _fitted(
             ),
             rows=tuple(look.rows),
         )
-        for look in kept
+        for look in looks
+        if not pick.pair_uses_font(look.key, excluded)
     )
+    if family == "talking":
+        # Approval can still choose landscape. Check the exact previewed stamp, not another style.
+        return tuple(
+            islice(
+                (look for look in candidates if _fits_landscape(title, seed, language, look)),
+                MAX_LOOKS,
+            )
+        )
+    return tuple(islice(candidates, MAX_LOOKS))
+
+
+def _fits_landscape(title: str, seed: str, language: str | None, look: IntroLook) -> bool:
+    stamp = creator_stamp(title, seed, look.key, look.detail())
+    if stamp is None:
+        return False
+    rows, _, _ = pick.fit_intro_scene(
+        stamp,
+        title,
+        canvas=LANDSCAPE,
+        timeline_duration_s=_TIMELINE_S,
+        duration_s=None,
+        language=language,
+        place=lambda rows, position: scene_mod.place_on_typical_face(rows, position, LANDSCAPE),
+    )
+    return rows is not None
 
 
 def creator_stamp(

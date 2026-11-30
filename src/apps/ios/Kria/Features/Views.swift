@@ -123,7 +123,10 @@ struct ProjectPosterView: View {
             }
         }
         .clipped()
-        .onAppear { Perf.begin("poster.load", id: project.id.uuidString) }
+        .onAppear {
+            Perf.mark("gallery.row")
+            Perf.begin("poster.load", id: project.id.uuidString)
+        }
     }
 
     private func report(_ phase: AsyncImagePhase) {

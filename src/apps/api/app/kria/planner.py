@@ -230,6 +230,7 @@ from app.services.choice_questions import (
     SIMPLER_VERSION_REASON,
     ChoiceCapability,
     answered_brief,
+    answers_intro_look_card,
     ask_user_choice,
     build_choice_question,
     change_request_selected,
@@ -3220,6 +3221,24 @@ async def _plan_editor_revision(
                 turn_value="decision",
                 response=say(en="No title added.", tr="Başlık eklenmedi."),
             )
+        from app.kria import editor_intro_look  # noqa: PLC0415
+
+        job = await db.get(Job, target.job_id)
+        if (
+            job is not None
+            and settings.kria_choice_questions_enabled
+            and settings.intro_scene_for(job.user_id)
+        ):
+            styled = await editor_intro_look.stage_approved_title(
+                title_answer.state.approved,
+                job=job,
+                variant=target.variant,
+                item=item,
+                duration=float(target.snapshot.get("total_duration_s") or 0.0),
+                stage=adapt_editor_action,
+            )
+            if styled is not None:
+                return styled
         ops = _with_settled_title([], title_answer.state, target.snapshot)
         plan = adapt_editor_action(
             reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."), ops=ops
@@ -9282,6 +9301,37 @@ async def _plan_live_turn(
     creative_copy_pending = any(
         state.status in OPEN_COPY_STATES for state in creative_copy_states.values()
     )
+    from app.kria import editor_intro_look  # noqa: PLC0415
+
+    intro_request = editor_intro_look.request_or_pick(user_message, thread_events)
+    if (
+        intro_request
+        and settings.kria_choice_questions_enabled
+        and settings.intro_scene_for(creator_id)
+        and not creative_copy_pending
+    ):
+        editor_target = await _load_editor_target(
+            db, thread_id=thread_id, item=item, **_state_kw(editor_state)
+        )
+        intro_plan = await editor_intro_look.prepare(
+            intro_request,
+            job=await db.get(Job, editor_target.job_id) if editor_target is not None else None,
+            variant=editor_target.variant if editor_target is not None else None,
+            item=item,
+            stage=adapt_editor_action,
+        )
+        if intro_plan is not None:
+            return PlannedKriaTurn(
+                plan=intro_plan,
+                manifest_hash=manifest.manifest_hash,
+                context_hash=manifest.context_hash,
+            )
+    if isinstance(intro_request, tuple):
+        return PlannedKriaTurn(
+            plan=editor_intro_look.unavailable(),
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+        )
     brief_on = settings.creative_brief_for(creator_id)
     binding_on = settings.brief_binding_for(creator_id)
     latest_job_failed = False
@@ -9395,10 +9445,32 @@ async def _plan_live_turn(
             context_hash=manifest.context_hash,
         )
     prior_brief = await load_latest_brief(db, thread_id) if brief_on else None
+    latest_user_payload = next(
+        (payload for role, payload in reversed(thread_events) if role == "user"), {}
+    )
+    title_only_tap = (
+        title_answer is not None
+        and title_answer.title_only
+        and title_answer.state.approved is not None
+        and isinstance(latest_user_payload.get("choice_selection"), Mapping)
+        and not any(
+            latest_user_payload.get(key)
+            for key in (
+                "clip_selection",
+                "protected_region",
+                "moment_order",
+                "song_order",
+                "song_range",
+            )
+        )
+        and settings.intro_scene_for(creator_id)
+        and len(latest_variants) == 1
+        and editor_intro_look.supported(latest_job, latest_variants[0], item)
+    )
     if (
         title_answer is not None
         and title_answer.editor_request is not None
-        and not answers_clip_question
+        and (not answers_clip_question or title_only_tap)
     ):
         updates = await _with_approved_copy(
             db, thread_id=thread_id, prior=prior_brief, updates=(), states=creative_copy_states
@@ -9910,6 +9982,9 @@ async def _plan_live_turn(
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
+    intro_look_answered = answers_clip_question and answers_intro_look_card(thread_events)
+    if intro_look_answered:
+        updates = ()
     updates = await _with_approved_copy(
         db,
         thread_id=thread_id,
@@ -10107,9 +10182,10 @@ async def _plan_live_turn(
         # about the script, so it must not become a timing requirement on the video, and
         # nothing the brief already holds changes.
         return planned
-    updates = _updates_with_rerun(
-        prior_brief, updates, planned.main_creator_output, creator_text=user_message
-    )
+    if not intro_look_answered:
+        updates = _updates_with_rerun(
+            prior_brief, updates, planned.main_creator_output, creator_text=user_message
+        )
     planned, updates, pin_notices = _without_excluded_anchors(
         planned, prior_brief, updates, pin_notices
     )
