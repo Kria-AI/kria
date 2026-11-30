@@ -90,7 +90,7 @@ class Gate:
             for check, value in pairs:
                 tests.setdefault(check.key.partition("/")[0], []).append(check.show(value))
             return "; ".join(f"{test}: " + ", ".join(shown) for test, shown in tests.items())
-        return by_test(values) + (" — proof: " + by_test(proofs) if proofs else "")
+        return by_test(values) + ("; proof: " + by_test(proofs) if proofs else "")
 
 
 def c(test: str, name: str, op: str, want: float) -> Check:

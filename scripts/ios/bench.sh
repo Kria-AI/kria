@@ -87,7 +87,8 @@ for runtime, devices in payload.get("devices", {}).items():
     if "iOS" not in runtime:
         continue
     for device in devices:
-        if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+        name = device.get("name", "")
+        if device.get("isAvailable") and (name.startswith("iPhone") or name == "Kria Perf"):
             candidates.append((runtime, device))
 if requested:
     for _, device in candidates:
@@ -97,15 +98,24 @@ if requested:
 for _, device in candidates:
     if device["name"] == "Kria Perf":
         print(device["udid"]); raise SystemExit(0)
-candidates.sort(key=lambda item: item[0])
-print(candidates[-1][1]["udid"])
+idle = [item for item in candidates if item[1].get("state") == "Shutdown"] or candidates
+idle.sort(key=lambda item: item[0])
+print(idle[-1][1]["udid"])
 '
 }
 
 if [[ "$DEST" == "sim" ]]; then
   TARGET_ID="$(select_simulator)"
   DESTINATION="platform=iOS Simulator,id=$TARGET_ID"
-  xcrun simctl bootstatus "$TARGET_ID" -b >/dev/null 2>&1 || true
+  # Unbounded, this waited nine hours on a simulator another session had left stuck mid-boot.
+  xcrun simctl bootstatus "$TARGET_ID" -b >/dev/null 2>&1 &
+  boot_pid=$!
+  for _ in $(seq "${KRIA_BENCH_BOOT_TIMEOUT_S:-180}"); do kill -0 "$boot_pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$boot_pid" 2>/dev/null; then
+    kill "$boot_pid" 2>/dev/null || true
+    echo "Simulator $TARGET_ID did not finish booting. Set KRIA_SIMULATOR_ID or create one named \"Kria Perf\"." >&2
+    exit 1
+  fi
   BUILD_SETTINGS=(CODE_SIGNING_ALLOWED=NO)
 else
   [[ -n "$DEVICE_ID" ]] || { echo "--dest device needs --device-id <udid> (or KRIA_DEVICE_ID); see: xcrun devicectl list devices" >&2; exit 2; }
