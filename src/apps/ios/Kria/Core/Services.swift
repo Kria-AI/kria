@@ -1478,7 +1478,8 @@ enum KriaClientProtocolContract {
     /// the frame within `VisualMediaPlacement.edgeBleedKeepOnCanvas`, and the engine draws such a placement. The server sends
     /// bleed looks, keeps a bled centre on Save and serves a bled recipe (else 426) only to this protocol.
     /// 65: native montage presentations keep their section and editable source members through Save and export.
-    static let version = 65
+    /// 66: intro-look previews draw the landscape output canvas.
+    static let version = 66
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build

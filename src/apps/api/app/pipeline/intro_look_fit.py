@@ -31,6 +31,7 @@ import structlog
 
 from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
+from app.pipeline.canvas import PORTRAIT, Canvas, canvas_for_orientation
 
 log = structlog.get_logger(__name__)
 
@@ -63,6 +64,7 @@ class LookTarget:
     route: str  # a `ROUTE_FAMILIES` key
     family: str  # its value
     title: str
+    canvas: Canvas = PORTRAIT
 
 
 def look_target(
@@ -74,8 +76,8 @@ def look_target(
 ) -> LookTarget | None:
     """The route that will draw this draft's opening title on the phone and the words it draws,
     or ``None`` where no intro look is asked: a route without a phone opening title, no title,
-    a title the route animates, bends or holds on its own (her look would replace that), or a
-    montage her clips make landscape. ``media`` is the draft's media snapshot
+    a title the route animates, bends or holds on its own (her look would replace that).
+    ``media`` is the draft's media snapshot
     (`brief_binding.snapshot_media`). Talking keeps the predicate it was asked under since
     KRI-1660; a self-narrated Talking draft (``TALKING_HEAD`` from a narrated format) is not
     asked."""
@@ -99,12 +101,14 @@ def look_target(
     route = route_id.value if route_id is not None else None
     if route not in ROUTE_FAMILIES or route == "talking_head":
         return None
+    canvas = PORTRAIT
     if ROUTE_FAMILIES[route] == "montage":
+        from app.kria.landscape_fit_ask import brief_landscape_fit_ask  # noqa: PLC0415
         from app.services.render_shape import vote_orientation  # noqa: PLC0415
 
         # Unchosen, a montage takes the shape its clips vote for (`infer_story_output_orientation`).
-        if vote_orientation((media or {}).get("clip_assignments")) == "landscape":
-            return None
+        if brief_landscape_fit_ask(brief) is None:
+            canvas = canvas_for_orientation(vote_orientation((media or {}).get("clip_assignments")))
     title = _route_title(route, strategy, brief)
     if not isinstance(title, str):
         return None
@@ -116,7 +120,7 @@ def look_target(
     limit = _TITLE_MAX_CHARS if route == "narrated" else _MONTAGE_TITLE_MAX_CHARS
     if not title or len(title) > limit:
         return None
-    return LookTarget(route, ROUTE_FAMILIES[route], title)
+    return LookTarget(route, ROUTE_FAMILIES[route], title, canvas)
 
 
 def _route_title(route: str, strategy: Mapping[str, Any], brief: Any) -> str | None:
@@ -176,12 +180,13 @@ def fitted_intro_looks(
     language: str | None,
     excluded_fonts: Collection[str] = (),
     family: str = "talking",
+    canvas: Canvas = PORTRAIT,
 ) -> tuple[IntroLook, ...]:
     """Up to `MAX_LOOKS` looks for ``title`` with distinct font pairs, each compiled and placed
     clean in ``family``'s title rows (on the typical speaker for Talking, on no face for a
     `FACELESS` route). Empty on any failure. The rows are shared by every caller: copy before
     changing them."""
-    return _fitted(title, seed, language, frozenset(excluded_fonts), family)
+    return _fitted(title, seed, language, frozenset(excluded_fonts), family, canvas)
 
 
 def ask_evidence(family: str) -> Any:
@@ -200,10 +205,14 @@ def ask_evidence(family: str) -> Any:
 
 @functools.lru_cache(maxsize=64)
 def _fitted(
-    title: str, seed: str, language: str | None, excluded: frozenset[str], family: str
+    title: str,
+    seed: str,
+    language: str | None,
+    excluded: frozenset[str],
+    family: str,
+    canvas: Canvas,
 ) -> tuple[IntroLook, ...]:
     from app.pipeline import intro_styles as styles  # noqa: PLC0415
-    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
     from app.pipeline.phone_title_look import _HOLD_S  # noqa: PLC0415
 
     try:
@@ -224,7 +233,7 @@ def _fitted(
             words,
             route=family,
             evidence=evidence,
-            canvas=PORTRAIT,
+            canvas=canvas,
             seed=seed,
             offer=f"ask-{seed}",
             language=language,

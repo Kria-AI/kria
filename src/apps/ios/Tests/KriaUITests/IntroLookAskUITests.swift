@@ -20,6 +20,7 @@ final class IntroLookAskUITests: XCTestCase {
     private static let fixture = fixtures.appendingPathComponent("KRI1660IntroLook.json")
     /// The same card for a montage (KRI-1660 all products): its tiles sit over her first clip.
     private static let montageFixture = fixtures.appendingPathComponent("KRI1660IntroLookMontage.json")
+    private static let landscapeFixture = fixtures.appendingPathComponent("KRI1660IntroLookLandscapeMontage.json")
 
     private static func options(_ fixture: URL) -> [(key: String, label: String)] {
         let data = (try? Data(contentsOf: fixture)) ?? Data()
@@ -84,7 +85,7 @@ final class IntroLookAskUITests: XCTestCase {
         XCTAssertTrue(waitFor(newChat, "enabled == true", timeout: 20))
         newChat.tap()
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 20))
-        app.chooseFormat("talking_to_camera")
+        app.chooseFormat(fixture == Self.landscapeFixture ? "montage" : "talking_to_camera")
         let send = app.buttons["Send clips"]
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         send.tap()
@@ -139,6 +140,10 @@ final class IntroLookAskUITests: XCTestCase {
 
     func testALookSendsItsKeyAndTheReceiptShowsIt() {
         pickAndCheck(1, shot: "Intro looks: a look chosen")
+    }
+
+    func testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey() {
+        pickAndCheck(1, shot: "Landscape intro look chosen", fixture: Self.landscapeFixture)
     }
 
     func testAMontageLookIsDrawnOverHerClipAndSendsItsKey() {

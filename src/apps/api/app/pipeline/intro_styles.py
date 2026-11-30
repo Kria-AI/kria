@@ -530,6 +530,7 @@ def place_with(evidence: Evidence, canvas: Any) -> Callable[..., Any]:
             sample=sample,
             position=position,
             avoid=evidence.avoid,
+            protect_all_faces=canvas.width > canvas.height and len(evidence.regions) > 1,
         )
 
     return place
