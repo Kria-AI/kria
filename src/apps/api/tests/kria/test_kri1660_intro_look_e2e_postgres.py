@@ -341,7 +341,12 @@ def _run(coro):
 
 @pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 @pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
-def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title, orientation):
+@pytest.mark.parametrize(
+    "forced_seed", [None, "3b227ca2f8116983"], ids=["random", "landscape-preflight"]
+)
+def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title, orientation, forced_seed):
+    if forced_seed is not None:
+        monkeypatch.setattr(fit, "look_seed", lambda *_: forced_seed)
     user_id, thread_id, item_id, item = _seed(title)
     chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=1))
     picked = [o for o in chat["asked"]["options"] if o["key"] != fit.PLAIN][1]["key"]
