@@ -31,7 +31,8 @@
 #
 # Results: test-results/ios/bench/<label>-<sha>-<dest>.json (+ .log). Compare with `--compare`, or let `--vs` do it.
 # Simulator: KRIA_SIMULATOR_ID, else the one named "Kria Perf" (xcrun simctl create "Kria Perf" "iPhone 17 Pro"),
-# else the newest iPhone. A dedicated simulator keeps other sessions' booted simulators from adding noise.
+# else the last iPhone on the newest runtime, booted or not, so two runs land on the same model. A dedicated simulator
+# keeps other sessions' booted simulators from adding noise. Its boot wait gives up after KRIA_BENCH_BOOT_TIMEOUT_S (180).
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -51,7 +52,7 @@ DEVICE_ID="${KRIA_DEVICE_ID:-}"
 SKIP_BUILD=0
 
 xcbeautify_or_cat() { if command -v xcbeautify >/dev/null 2>&1; then xcbeautify --quiet; else cat; fi; }
-usage() { sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 if [[ "${1:-}" == "--compare" ]]; then
   shift
@@ -98,9 +99,8 @@ if requested:
 for _, device in candidates:
     if device["name"] == "Kria Perf":
         print(device["udid"]); raise SystemExit(0)
-idle = [item for item in candidates if item[1].get("state") == "Shutdown"] or candidates
-idle.sort(key=lambda item: item[0])
-print(idle[-1][1]["udid"])
+candidates.sort(key=lambda item: item[0])
+print(candidates[-1][1]["udid"])
 '
 }
 
@@ -113,7 +113,11 @@ if [[ "$DEST" == "sim" ]]; then
   for _ in $(seq "${KRIA_BENCH_BOOT_TIMEOUT_S:-180}"); do kill -0 "$boot_pid" 2>/dev/null || break; sleep 1; done
   if kill -0 "$boot_pid" 2>/dev/null; then
     kill "$boot_pid" 2>/dev/null || true
-    echo "Simulator $TARGET_ID did not finish booting. Set KRIA_SIMULATOR_ID or create one named \"Kria Perf\"." >&2
+    if xcrun simctl list devices | grep -F "$TARGET_ID" | grep -q "Kria Perf"; then
+      echo "Simulator \"Kria Perf\" ($TARGET_ID) did not finish booting in ${KRIA_BENCH_BOOT_TIMEOUT_S:-180}s; it may be stuck mid-boot: xcrun simctl shutdown $TARGET_ID, then run again." >&2
+    else
+      echo "Simulator $TARGET_ID did not finish booting. Set KRIA_SIMULATOR_ID or create one named \"Kria Perf\"." >&2
+    fi
     exit 1
   fi
   BUILD_SETTINGS=(CODE_SIGNING_ALLOWED=NO)
