@@ -689,3 +689,146 @@ async def test_a_per_clip_caption_ask_stays_on_its_clip(monkeypatch: pytest.Monk
     ]
     assert chat.planned.plan.mode == "act"
     assert captions == [("caption", "The butcher's counter", [BUTCHER_ID])]
+
+
+@pytest.mark.parametrize(
+    "language,opening,followups,unavailable,attached",
+    [
+        (
+            "tr",
+            "Benim yüklediğim kliple başla. Sonra sen İzlanda ve Norveç'in videolarını bulup ekle. "
+            "5. saniyeden sonra gelsinler, her biri 3 saniye.",
+            ("5. saniye", "Her biri 3 saniye", "İnternetten bulup koyabilir misin?", "Sen bulcan"),
+            "web'den klip",
+            "klipleri yükle",
+        ),
+        (
+            "en",
+            "Open with my uploaded clip. Find videos of Iceland and Norway online and add them "
+            "after five seconds, three seconds each.",
+            ("At 5 seconds", "Each one three seconds", "You find them"),
+            "pull clips from the web",
+            "upload the clips",
+        ),
+    ],
+)
+async def test_external_visuals_request_does_not_become_uploaded_clip_search(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    opening: str,
+    followups: tuple[str, ...],
+    unavailable: str,
+    attached: str,
+) -> None:
+    user_id, thread_id, _session = _seed_runtime_project()
+    opening_clip = _row(
+        {
+            "uuid": str(uuid.uuid4()),
+            "duration_s": 8.0,
+            "subject": "Presenter indoors",
+            "summary": "Presenter waves from their desk, with no location footage.",
+            "setting": "Studio",
+            "activity": "Waving",
+        },
+        0,
+        speaking=False,
+    )
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id)
+        item = db.get(PlanItem, thread.active_plan_item_id)
+        item.edit_format = "montage"
+        item.clip_gcs_paths = [opening_clip["gcs_path"]]
+        item.clip_assignments = [opening_clip]
+        thread.state = {
+            "media": [{"media_id": opening_clip["media_id"]}],
+            "media_count": 1,
+            "edit_format": "montage",
+        }
+        db.commit()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    reply = {
+        "main_creator": {
+            "conversation_language": language,
+            "action": {
+                "kind": "ask_user",
+                "reason_code": "missing_media",
+                "question": "When does Norway appear in the video?",
+            },
+        },
+    }
+    for message in (opening, *followups):
+        event = await chat.send(
+            message,
+            {
+                **reply,
+                "clip_intent_planner": [
+                    {
+                        "intent_id": "norway",
+                        "op": "order",
+                        "attribute": "Norway",
+                        "position": "last",
+                        "source_quote": message,
+                    },
+                ],
+                "vision_answer": "not_found",
+            },
+        )
+        assert unavailable in event.content.casefold()
+        assert attached in event.content.casefold()
+        assert not chat.planned.plan.intents
+        assert not (event.payload or {}).get("clip_question")
+        assert not (event.payload or {}).get("choice_question")
+    assert chat.models.calls["clip_intent_planner"] == chat.models.calls["resolver"] == 0
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id)
+        item = db.get(PlanItem, thread.active_plan_item_id)
+        assert item.clip_gcs_paths == [opening_clip["gcs_path"]]
+        assert item.current_job_id is None
+        assert not db.scalars(
+            select(CreatorAgentApproval).where(CreatorAgentApproval.turn_id.in_(chat.turn_ids))
+        ).all()
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Find the cycling moments in my uploaded video and put them first.",
+        "Open with my uploaded clip. Then you find videos in my uploads and add them.",
+        "Search online for the opening dates and use them as a caption over my video.",
+        "Use my video. Research the building online, then add the facts as on-screen text.",
+        "Set the title to “Find videos online and add them”.",
+        "Don't find and add videos online. Use what I uploaded.",
+        "İnternetten video bulma, yüklediğim kliplerde mavi arabayı bulup başa koy.",
+        "Videom için internette araştırıp tarihi altyazı olarak ekle.",
+    ],
+)
+def test_existing_footage_and_researched_text_do_not_require_external_visuals(message: str) -> None:
+    from app.kria.external_visuals import asks_for_external_visuals
+
+    assert not asks_for_external_visuals(message, ())
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Find footage of Kyoto on the web and insert it next.",
+        "İzmir'in videoları sonraki bölümde. İnternetten bulup ekler misin?",
+        "Açılışı yüklediğim kliple yap. İnternetten Kapadokya görüntüsü bul ve ekle.",
+    ],
+)
+def test_external_visual_request_groups_source_with_inserted_clip(message: str) -> None:
+    from app.kria.external_visuals import asks_for_external_visuals
+
+    assert asks_for_external_visuals(message, ())
+
+
+@pytest.mark.parametrize("timing", ["At 5 seconds", "Each one three seconds", "5. saniye"])
+def test_timing_only_cannot_reopen_a_replaced_external_request(timing: str) -> None:
+    from app.kria.external_visuals import asks_for_external_visuals
+
+    conversation = [
+        {"role": "user", "content": "Find footage of Kyoto on the web and add it."},
+        {"role": "user", "content": "Actually, use only the videos I just attached."},
+        {"role": "assistant", "content": "When should the videos appear?"},
+    ]
+    assert not asks_for_external_visuals(timing, conversation)

@@ -8,6 +8,11 @@
   ],
   [
    "app/kria/planner.py",
+   "I can't pull clips from the web into this edit. Upload the clips you want, or ask me to make a version using only what's already attached.",
+   "Bu düzenlemeye web'den klip ekleyemiyorum. İstediğin klipleri yükle ya da yalnızca eklediklerinle bir sürüm hazırlamamı iste."
+  ],
+  [
+   "app/kria/planner.py",
    "No title added.",
    "Başlık eklenmedi."
   ],

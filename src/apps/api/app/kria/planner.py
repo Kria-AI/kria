@@ -4133,6 +4133,7 @@ async def _plan_from_creator_output(
     thread_id: uuid.UUID,
     item_id: uuid.UUID,
     creator_id: uuid.UUID,
+    user_message: str,
     manifest,  # noqa: ANN001 - resolved creator manifest
     inputs: _CreatorInputs,
     output: MainCreatorOutput,
@@ -4149,6 +4150,30 @@ async def _plan_from_creator_output(
     invented reason. ``PlannedKriaTurn.main_creator_output`` names the answer that was planned
     when it is not ``output``.
     """
+    from app.kria.external_visuals import asks_for_external_visuals  # noqa: PLC0415
+
+    if manifest.edit_format == "montage" and asks_for_external_visuals(
+        user_message, getattr(inputs.agent_input, "conversation", ())
+    ):
+        return PlannedKriaTurn(
+            plan=KriaTurnPlan(
+                mode="respond",
+                turn_value="recovery",
+                diagnostics=refusal_diagnostics("external_visuals_unavailable"),
+                response=say(
+                    en=(
+                        "I can't pull clips from the web into this edit. Upload the clips you "
+                        "want, or ask me to make a version using only what's already attached."
+                    ),
+                    tr=(
+                        "Bu düzenlemeye web'den klip ekleyemiyorum. İstediğin klipleri yükle "
+                        "ya da yalnızca eklediklerinle bir sürüm hazırlamamı iste."
+                    ),
+                ),
+            ),
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+        )
     replaced: MainCreatorOutput | None = None
     capability = stale_capability_refusal(output.action, manifest, effective_brief)
     if capability is not None:
@@ -4185,6 +4210,7 @@ async def _plan_from_creator_output(
         inputs=inputs,
         output=output,
         effective_brief=effective_brief,
+        user_message=user_message,
         **rest,
     )
     return planned if replaced is None else replace(planned, main_creator_output=replaced)

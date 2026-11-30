@@ -2702,6 +2702,7 @@
       "paths": [
         "src/apps/api/tests/fixtures/kri945_cunda_island_turns.json",
         "src/apps/api/tests/kria/test_kri945_global_text_journey.py",
+        "src/apps/api/app/kria/external_visuals.py",
         "src/apps/api/tests/kria/test_kri945_claims_journey.py",
         "src/apps/api/tests/services/test_kri945_whole_video_captions.py"
       ]
