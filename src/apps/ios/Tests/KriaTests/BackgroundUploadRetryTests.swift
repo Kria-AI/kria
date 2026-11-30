@@ -1607,16 +1607,18 @@ extension BackgroundUploadRetryTests {
 /// "read", "attach <media id>" and "remove <media id>", so a test can hold the next request of a name, see it arrive,
 /// and answer it when it chooses, or have it answered 503 (a busy server) once. Every request's name is logged in
 /// arrival order; attaches the server took are kept in order; `remove_media` succeeds only for attached media (409
-/// otherwise, like the real route).
+/// otherwise, like the real route). Like the real route, an attach must name the current `revision` (409 otherwise),
+/// and every change bumps it.
 @MainActor private final class AttachChainServer {
     let projectID: UUID
+    var revision = 1
     private(set) var requests: [String] = []
     private(set) var attaches: [String] = []
     private(set) var removed: [String] = []
     private(set) var attached: Set<String> = []
     private var busy: Set<String> = []
     private var holds: [String: XCTestExpectation] = [:]
-    private var held: [String: (transport: UploadRetryProtocol, mediaID: String?)] = [:]
+    private var held: [String: (transport: UploadRetryProtocol, mediaID: String?, expectedRevision: Int?)] = [:]
 
     init(projectID: UUID) {
         self.projectID = projectID
@@ -1629,11 +1631,11 @@ extension BackgroundUploadRetryTests {
                 return
             }
             if let reached = self.holds.removeValue(forKey: request.name) {
-                self.held[request.name] = (transport: transport, mediaID: request.mediaID)
+                self.held[request.name] = (transport: transport, mediaID: request.mediaID, expectedRevision: request.expectedRevision)
                 reached.fulfill()
                 return
             }
-            self.answer(transport, name: request.name, mediaID: request.mediaID)
+            self.answer(transport, name: request.name, mediaID: request.mediaID, expectedRevision: request.expectedRevision)
         }
     }
 
@@ -1648,43 +1650,49 @@ extension BackgroundUploadRetryTests {
             XCTFail("no request is held as \(name)")
             return
         }
-        answer(request.transport, name: name, mediaID: request.mediaID)
+        answer(request.transport, name: name, mediaID: request.mediaID, expectedRevision: request.expectedRevision)
     }
 
-    private func answer(_ transport: UploadRetryProtocol, name: String, mediaID: String?) {
+    private func answer(_ transport: UploadRetryProtocol, name: String, mediaID: String?, expectedRevision: Int?) {
         if name.hasPrefix("attach "), let mediaID {
+            guard expectedRevision == revision else {
+                transport.finish(409, Data(#"{"detail":"Creation thread changed"}"#.utf8))
+                return
+            }
             attaches.append(mediaID)
             attached.insert(mediaID)
+            revision += 1
         } else if name.hasPrefix("remove ") {
             guard let mediaID, attached.remove(mediaID) != nil else {
                 transport.finish(409, Data(#"{"detail":"That media is no longer attached"}"#.utf8))
                 return
             }
             removed.append(mediaID)
+            revision += 1
         }
         transport.finish(200, thread())
     }
 
     private func thread() -> Data {
         let media = attached.sorted().map { #"{"media_id":"\#($0)","filename":"Screen Recording.mov","kind":"video"}"# }.joined(separator: ",")
-        return Data(#"{"id":"\#(projectID.uuidString)","title":"t","status":"draft","revision":1,"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[\#(media)]}}"#.utf8)
+        return Data(#"{"id":"\#(projectID.uuidString)","title":"t","status":"draft","revision":\#(revision),"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[\#(media)]}}"#.utf8)
     }
 
     /// The body is a stream that reads once, so the media id is taken here and kept with a held request.
-    private static func describe(_ request: URLRequest) -> (name: String, mediaID: String?) {
+    private static func describe(_ request: URLRequest) -> (name: String, mediaID: String?, expectedRevision: Int?) {
         let path = request.url?.path ?? ""
         if path.hasSuffix("/media") {
             let body = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
             let mediaID = (body?["media"] as? [[String: Any]])?.first?["media_id"] as? String
-            return ("attach \(mediaID ?? "?")", mediaID)
+            return ("attach \(mediaID ?? "?")", mediaID, body?["expected_revision"] as? Int)
         }
         if path.hasSuffix("/actions") {
             let body = (try? JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request))) as? [String: Any]
             let mediaID = (body?["payload"] as? [String: Any])?["media_id"] as? String
-            return ("remove \(mediaID ?? "?")", mediaID)
+            return ("remove \(mediaID ?? "?")", mediaID, nil)
         }
-        if request.httpMethod == "GET", path.contains("creation-threads") { return ("read", nil) }
-        return ("\(request.httpMethod ?? "?") \(path)", nil)
+        if request.httpMethod == "GET", path.contains("creation-threads") { return ("read", nil, nil) }
+        return ("\(request.httpMethod ?? "?") \(path)", nil, nil)
     }
 }
 
@@ -1852,9 +1860,9 @@ extension BackgroundUploadRetryTests {
         }
         await fulfillment(of: [withdrawing], timeout: 10)
 
-        // B's attach joins the chain behind A (`attach` links it before its first wait). Its project read will be held.
-        let bReading = expectation(description: "B passed its first check and is reading the project")
-        server.hold("read", reached: bReading)
+        // B's attach joins the chain behind A (`attach` links it before its first wait). Its post will be held.
+        let bPosting = expectation(description: "B passed its checks and its attach reached the server")
+        server.hold("attach clip-b", reached: bPosting)
         let queued = expectation(description: "B's attach is queued behind A")
         let attachB = Task {
             queued.fulfill()
@@ -1862,13 +1870,13 @@ extension BackgroundUploadRetryTests {
         }
         await fulfillment(of: [queued], timeout: 10)
 
-        // A lands. B passes its first check and pauses in its project read.
+        // A lands. B passes its checks and waits on its own post.
         server.release("attach clip-a")
-        await fulfillment(of: [bReading], timeout: 10)
+        await fulfillment(of: [bPosting], timeout: 10)
         XCTAssertNil(decided.outcome, "withdraw must not decide while B's attach is still running")
 
         // Release B's I/O: B attaches, and only then does `withdraw` decide.
-        server.release("read")
+        server.release("attach clip-b")
         let outcome = await withdrawal.value
         await attachB.value
         await attachA.value
@@ -1997,6 +2005,60 @@ extension BackgroundUploadRetryTests {
         XCTAssertTrue(coordinator.records.isEmpty)
         XCTAssertTrue(coordinator.failures.isEmpty, "a cancelled clip is not reported as a failed upload")
         XCTAssertNil(coordinator.photoSelections[projectID.uuidString], "cancelling released the Photos pick")
+    }
+}
+
+// MARK: Attach without reading the project first (KRI-1674 A5)
+
+/// Ways the attach could go wrong once it stops reading the project first: it posts a revision the server refuses and
+/// gives up (the clip is never attached, or shown as failed); it posts the same stale revision twice; the second clip of
+/// a pick posts the revision the first one was attached against and is refused; it still reads before every attach.
+extension BackgroundUploadRetryTests {
+    func testTheSecondClipOfAPickAttachesWithTheRevisionTheFirstAttachReturned() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        let a = try storedClip(projectID: projectID, mediaID: "clip-a", taskIdentifier: 991)
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([a, b], projectID: projectID)
+
+        await coordinator.retryAttachment(recordID: a.id)
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["read", "attach clip-a", "attach clip-b"], "only the first attach, knowing no revision, reads")
+        XCTAssertEqual(server.attaches, ["clip-a", "clip-b"])
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+    }
+
+    func testAnAttachPostsTheRevisionTheChatAlreadyKnowsWithoutReading() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        server.revision = 4
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([b], projectID: projectID)
+        coordinator.knownRevision = { $0 == projectID ? 4 : nil }
+
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["attach clip-b"])
+        XCTAssertEqual(server.attaches, ["clip-b"])
+        XCTAssertTrue(coordinator.records.isEmpty)
+    }
+
+    func testAStaleKnownRevisionIsRefusedThenTheAttachReadsTheProjectAndLands() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        server.revision = 7   // the project moved on (a turn, a rename) since the chat last read it
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([b], projectID: projectID)
+        coordinator.knownRevision = { _ in 5 }
+
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["attach clip-b", "read", "attach clip-b"], "refused once as stale, then read and posted again")
+        XCTAssertEqual(server.attaches, ["clip-b"])
+        XCTAssertTrue(coordinator.records.isEmpty)
+        XCTAssertTrue(coordinator.failures.isEmpty, "a refused stale revision is not a failed upload")
     }
 }
 

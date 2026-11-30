@@ -306,6 +306,7 @@ enum WorkspaceDestination: Equatable, Sendable {
             projectsState = .loaded
         }
         Perf.end("cache.load")
+        uploads.knownRevision = { [weak self] id in self?.projects.first { $0.id == id }?.serverRevision }
     }
     func loadProjects() async {
         if let cache, let cached = try? cache.projects(), !cached.isEmpty {

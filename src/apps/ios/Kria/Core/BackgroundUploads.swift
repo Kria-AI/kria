@@ -245,6 +245,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     @Published private(set) var progress: [UUID: Double] = [:]
     @Published private(set) var lastError: String?
     @Published private(set) var attachedThreads: [UUID: CreationThread] = [:]
+    /// The project revision the rest of the app last saw, so an attach need not read the project first.
+    var knownRevision: @MainActor (UUID) -> Int? = { _ in nil }
     /// Device-local display order. The server still owns the two source pools and montage planning.
     @Published private(set) var montageFootageOrder: [String: [String]] = [:]
     /// Hands a thread the server just returned for a project-level change (the song's filming range, KRI-580) to
@@ -1746,10 +1748,19 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // cancel, a deselect or the move to Overlays. Carrying on put the clip the creator just took out into Footage
         // anyway (review of 100b8b5), so look again after each. The one that cancelled it has already cleaned it up.
         guard isStillAttaching(record.id) else { return }
+        // The first attempt trusts the newest revision already known (the previous attach in this chain, or the chat's
+        // own read); a stale one is refused and the second attempt reads the project, as every attempt used to.
+        var known = [attachedThreads[record.projectID]?.revision, knownRevision(record.projectID)].compactMap { $0 }.max()
         for _ in 0..<2 {
             do {
-                Perf.event("upload.attach.preRead")
-                let current = try await retryingTransient { try await api.project(threadID: record.projectID) }
+                let expectedRevision: Int
+                if let revision = known {
+                    expectedRevision = revision
+                } else {
+                    Perf.event("upload.attach.preRead")
+                    expectedRevision = try await retryingTransient { try await api.project(threadID: record.projectID) }.revision
+                }
+                known = nil
                 guard isStillAttaching(record.id) else { return }
                 // KRI-374: only a song carries a server role; footage and voiceover attach exactly as before.
                 // Each post checks the record first, the retries after a busy server's backoff (429/503) included: the
@@ -1760,7 +1771,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                         guard isStillAttaching(record.id) else { throw CancellationError() }
                         return try await api.attachProjectMedia(
                             threadID: record.projectID, mediaID: mediaID, gcsPath: gcsPath, filename: record.filename,
-                            contentType: contentType, expectedRevision: current.revision,
+                            contentType: contentType, expectedRevision: expectedRevision,
                             clientEventID: "ios-attach-\(record.id.uuidString)", role: .song
                         )
                     }
@@ -1773,7 +1784,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                             gcsPath: gcsPath,
                             filename: record.filename,
                             contentType: contentType,
-                            expectedRevision: current.revision,
+                            expectedRevision: expectedRevision,
                             clientEventID: "ios-attach-\(record.id.uuidString)",
                             capture: capture
                         )
