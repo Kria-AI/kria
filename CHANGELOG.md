@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.51.0] - 2026-11-30
+
+### Changed
+- ci(api): split the seven-minute test file, weigh shards in the new layout, hand tests out by file (KRI-1668, KRI-1670) (#2592) <!-- release-pr: 2592 -->
+
 ## [0.91.50.0] - 2026-11-30
 
 ### Changed
