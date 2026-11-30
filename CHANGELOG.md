@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.67.0] - 2026-11-30
+
+### Changed
+- perf(ios): launch and gallery show what is on the phone first (KRI-1681) (#2599) <!-- release-pr: 2599 -->
+
 ## [0.91.66.0] - 2026-11-30
 
 ### Changed
