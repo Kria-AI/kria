@@ -28,7 +28,7 @@ struct ChatWorkspaceView: View {
             close: { setDrawerOpen(false) },
             drawer: ProjectsDrawer(
                 close: { setDrawerOpen(false) },
-                openGallery: { setDrawerOpen(false); Perf.begin("gallery.open"); showsGallery = true },
+                openGallery: { setDrawerOpen(false); Perf.mark("gallery.tap"); Perf.begin("gallery.open"); showsGallery = true },
                 openAccount: { setDrawerOpen(false); showsAccount = true },
                 openCollections: collectionsEnabled ? { openCameraRoll() } : nil
             ),
@@ -460,6 +460,7 @@ private struct WorkspaceLoadingView: View {
         .background(WorkspaceSurface())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Opening your creation conversation")
+        .onAppear { Perf.event("workspace.loading.shown") }
     }
 }
 
@@ -479,6 +480,7 @@ private struct WorkspaceRecoveryView: View {
         .padding(24)
         .frame(maxWidth: 480, maxHeight: .infinity, alignment: .leading)
         .background(WorkspaceSurface())
+        .onAppear { Perf.event("workspace.recovery.shown") }
     }
 }
 

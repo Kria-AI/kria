@@ -1118,6 +1118,7 @@ struct NativeVideoPreview: View {
                 ProgressView(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
                     .tint(.white).foregroundStyle(.white)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onAppear { Perf.event("editor.preparingLabel.shown") }
             } else if case .failed(let message) = session.sourcePreviewState {
                 VStack(spacing: 12) {
                     Text("Preview unavailable").font(KriaFont.body(14).weight(.semibold))
