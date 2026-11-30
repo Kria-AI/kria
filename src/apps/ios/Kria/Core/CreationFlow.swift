@@ -16,6 +16,9 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// Server accepts the editor's unsaved state with a chat turn (nil/false = legacy flush-then-send).
     var editorStateTurns: Bool? = nil
     var editorStateMaxBytes: Int? = nil
+    /// The editor files its source clips by content identity, so Save and reopen reuse them (`EDITOR_SOURCE_IDENTITY_CACHE_ENABLED`).
+    /// Missing = off: clips are filed under the document generation, as before.
+    var editorSourceIdentityCache: Bool? = nil
     /// Server renders per-slide styled text (KRI-298). Informational: the app always shows the rich editor.
     var slidePostRichText: Bool? = nil
     /// Server edits slide posts from a chat message (KRI-298 Lane C); nil/false (or not yet loaded) keeps the AI sheet on the propose flow.
@@ -97,6 +100,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// The Review view is offered only when the server is on AND speaks contract v2.
     var livePlanReviewAvailable: Bool { livePlanReviewEnabled == true && (livePlanReviewVersion ?? 1) >= 2 }
     var editorStateTurnsEnabled: Bool { editorStateTurns == true }
+    var editorSourceIdentityCacheEnabled: Bool { editorSourceIdentityCache == true }
     var slidePostRichTextEnabled: Bool { slidePostRichText == true }
     var slidePostChatEditEnabled: Bool { slidePostChatEdit == true }
     var slidePostExtendedDeviceExportEnabled: Bool { slidePostExtendedDeviceExport == true }
@@ -149,6 +153,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case mediaCollectionCacheOnly = "media_collection_cache_only"
         case phoneRendering = "phone_rendering"
         case editorStateTurns = "editor_state_turns", editorStateMaxBytes = "editor_state_max_bytes"
+        case editorSourceIdentityCache = "editor_source_identity_cache"
         case slidePostRichText = "slide_post_rich_text"
         case slidePostChatEdit = "slide_post_chat_edit"
         case slidePostExtendedDeviceExport = "slide_post_extended_device_export"
@@ -201,6 +206,7 @@ extension CreationCapabilities {
         phoneRendering = try container.decodeIfPresent(PhoneRenderingCapabilities.self, forKey: .phoneRendering)
         editorStateTurns = try container.decodeIfPresent(Bool.self, forKey: .editorStateTurns)
         editorStateMaxBytes = try container.decodeIfPresent(Int.self, forKey: .editorStateMaxBytes)
+        editorSourceIdentityCache = try container.decodeIfPresent(Bool.self, forKey: .editorSourceIdentityCache)
         slidePostRichText = try container.decodeIfPresent(Bool.self, forKey: .slidePostRichText)
         slidePostChatEdit = try container.decodeIfPresent(Bool.self, forKey: .slidePostChatEdit)
         slidePostExtendedDeviceExport = try container.decodeIfPresent(Bool.self, forKey: .slidePostExtendedDeviceExport)

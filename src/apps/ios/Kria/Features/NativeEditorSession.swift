@@ -559,6 +559,14 @@ enum EditorOpenIntent { case warm, open }
     private var sourceCompiler: NativeEditorRenderCompiler?
     private var textMeasurer: NativeEditorRenderCompiler?
     private var sourceResolver: NativeEditorSourceResolver?
+    /// This session's resolver, or a new one keyed as the last capabilities read says (never a network read, so the
+    /// editor waits on nothing; none read yet keeps the generation-keyed cache).
+    private func editorSourceResolver(api: any KriaAPIClient, jobID: UUID) async -> NativeEditorSourceResolver {
+        if let sourceResolver { return sourceResolver }
+        let identityKeyed = await api.recentCreationCapabilities(maxAge: .infinity)?.editorSourceIdentityCacheEnabled == true
+        return sourceResolver ?? NativeEditorSourceResolver(project: BackgroundUploadCoordinator.projectDirectory(threadID ?? projectID),
+                                                            jobID: jobID, identityKeyed: identityKeyed)
+    }
     private var resolvedAudio: [String: ResolvedEditorSource] = [:]
     /// A device recipe may intentionally have no narration. Remember that
     /// successful empty resolution for this generation so ordinary editor
@@ -4576,8 +4584,8 @@ enum EditorOpenIntent { case warm, open }
                 guard !generation.isEmpty, currentGeneration == generation else { throw APIError.baselineConflict }
                 pool = NativeEditorSourcePool(clips: pool.clips, baseGeneration: generation, nativeAssets: pool.nativeAssets)
             }
+            let resolver = await editorSourceResolver(api: api, jobID: jobID)
             guard sequence == sourcePreviewSequence, !Task.isCancelled else { return }
-            let resolver = sourceResolver ?? NativeEditorSourceResolver(project: BackgroundUploadCoordinator.projectDirectory(threadID ?? projectID), jobID: jobID)
             sourceResolver = resolver
             guard !generation.isEmpty, pool.baseGeneration == generation else { throw APIError.baselineConflict }
             guard branding == exportBranding, owner == api.mediaLibraryOwner else { return }
@@ -4729,7 +4737,9 @@ enum EditorOpenIntent { case warm, open }
             guard let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else {
                 throw NativeEditorRenderError.missingFont("bundled fonts")
             }
-            sourceCompiler = try NativeEditorRenderCompiler(fontDirectory: fonts)
+            // The compiler is stateless apart from its font fingerprints, so with the identity cache a Save's reload
+            // keeps it rather than hashing the bundled fonts again.
+            if !resolver.identityKeyed || sourceCompiler == nil { sourceCompiler = try NativeEditorRenderCompiler(fontDirectory: fonts) }
             sourcePool = pool
             resolvedSources = sources
             previewTalkingCutaways = phoneTalkingIndices == nil ? [] : phoneTalkingCutaways
@@ -7103,6 +7113,7 @@ enum EditorOpenIntent { case warm, open }
             // Admission and preview must use the same source index/original.
             // Resolve before adding an undo step or changing local duration.
             let pool = try await api.editorSourcePool(jobID: jobID, variantID: variantKey)
+            let resolver = await editorSourceResolver(api: api, jobID: jobID)
             guard editorImportsActive, mediaUploads?.containsEditorPlacement(placement.id) == true,
                   !Task.isCancelled, document.revision.baseGeneration == placement.target.baseGeneration else { return }
             guard pool.baseGeneration == placement.target.baseGeneration,
@@ -7110,7 +7121,6 @@ enum EditorOpenIntent { case warm, open }
                   admitted.mediaID == (response.source?["media_id"]?.stringValue ?? response.sourceID) else {
                 throw APIError.invalidResponse
             }
-            let resolver = sourceResolver ?? NativeEditorSourceResolver(project: BackgroundUploadCoordinator.projectDirectory(threadID ?? projectID), jobID: jobID)
             let needed = Set(timelineClips.compactMap(\.sourceClipIndex) + document.clipAudio.map(\.sourceClipIndex)).union([index])
             let sources = try await resolver.resolve(pool, generation: placement.target.baseGeneration, requiredIndices: needed.subtracting(pendingClipIndices))
             guard editorImportsActive, mediaUploads?.containsEditorPlacement(placement.id) == true,

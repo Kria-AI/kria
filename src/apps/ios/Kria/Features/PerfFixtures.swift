@@ -167,6 +167,9 @@ enum PerfFixture {
     }
     /// Three source clips per project: the bundled montage, the bundled Istanbul clip, and the montage again.
     static let editorSourceFiles = ["montage", "istanbul", "montage"]
+    /// As on the server with `EDITOR_SOURCE_IDENTITY_CACHE_ENABLED`: each source URL is pinned to an object version
+    /// and says which. The bundled clips never change, so every version is "1".
+    static var sourceIdentityCache: Bool { editorFixture && env["KRIA_EDITOR_SOURCE_IDENTITY_CACHE"] != "0" }
     static var editorChangedHandoff: Bool { editorFixture && env["KRIA_EDITOR_CHANGED_HANDOFF"] == "1" }
 
     /// One opt-in, same-target authoritative edit. No encoded output is fabricated for the new title.
@@ -233,6 +236,7 @@ enum PerfFixture {
                     ? PerfLocalOriginals.shared.nativeSource(threadID: parts[1], index: index)
                     : ["media_id": "clip-\(index)", "source_url": "https://\(PerfSourceURLProtocol.host)/clip\(index).mp4",
                        "original": NSNull(), "local_required": false]
+                        .merging(sourceIdentityCache ? ["object_generation": "1"] : [:]) { $1 }
                 return ["clip_index": index, "native_source": source]
             }
             let changed = editorChangedHandoff && PerfEditorHandoffState.shared.hasChanged(parts[1])
