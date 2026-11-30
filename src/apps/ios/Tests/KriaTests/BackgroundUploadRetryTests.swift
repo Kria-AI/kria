@@ -1663,6 +1663,8 @@ extension BackgroundUploadRetryTests {
 @MainActor private final class AttachChainServer {
     let projectID: UUID
     var revision = 1
+    /// How many of the next project reads are followed by someone else's change, so the revision just read is stale.
+    var movesAfterReads = 0
     private(set) var requests: [String] = []
     private(set) var attaches: [String] = []
     private(set) var removed: [String] = []
@@ -1722,6 +1724,10 @@ extension BackgroundUploadRetryTests {
             revision += 1
         }
         transport.finish(200, thread())
+        if name == "read", movesAfterReads > 0 {
+            movesAfterReads -= 1
+            revision += 1
+        }
     }
 
     private func thread() -> Data {
@@ -2096,20 +2102,40 @@ extension BackgroundUploadRetryTests {
         XCTAssertTrue(coordinator.records.isEmpty)
     }
 
-    func testAStaleKnownRevisionIsRefusedThenTheAttachReadsTheProjectAndLands() async throws {
+    /// A stale hint costs one post, not one of the two read attempts every attach had before it trusted hints: the
+    /// project can still move between a read and the post that follows it.
+    func testAStaleKnownRevisionStillLeavesTwoReadAttempts() async throws {
         let projectID = UUID()
         let server = AttachChainServer(projectID: projectID)
         server.revision = 7   // the project moved on (a turn, a rename) since the chat last read it
+        server.movesAfterReads = 1   // and moves once more just after the attach reads it
         let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
         let coordinator = try attachChainCoordinator([b], projectID: projectID)
         coordinator.knownRevision = { _ in 5 }
 
         await coordinator.retryAttachment(recordID: b.id)
 
-        XCTAssertEqual(server.requests, ["attach clip-b", "read", "attach clip-b"], "refused once as stale, then read and posted again")
+        XCTAssertEqual(server.requests, ["attach clip-b", "read", "attach clip-b", "read", "attach clip-b"],
+                       "refused as stale, then read twice, as an attach without a hint would")
         XCTAssertEqual(server.attaches, ["clip-b"])
         XCTAssertTrue(coordinator.records.isEmpty)
         XCTAssertTrue(coordinator.failures.isEmpty, "a refused stale revision is not a failed upload")
+    }
+
+    func testAnAttachReadsTheProjectAtMostTwice() async throws {
+        let projectID = UUID()
+        let server = AttachChainServer(projectID: projectID)
+        server.revision = 7
+        server.movesAfterReads = 10
+        let b = try storedClip(projectID: projectID, mediaID: "clip-b", taskIdentifier: 992)
+        let coordinator = try attachChainCoordinator([b], projectID: projectID)
+        coordinator.knownRevision = { _ in 5 }
+
+        await coordinator.retryAttachment(recordID: b.id)
+
+        XCTAssertEqual(server.requests, ["attach clip-b", "read", "attach clip-b", "read", "attach clip-b"])
+        XCTAssertTrue(server.attaches.isEmpty)
+        XCTAssertEqual(coordinator.failures.count, 1, "a project that keeps moving ends in one failure line")
     }
 }
 

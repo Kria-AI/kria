@@ -1762,10 +1762,10 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         // cancel, a deselect or the move to Overlays. Carrying on put the clip the creator just took out into Footage
         // anyway (review of 100b8b5), so look again after each. The one that cancelled it has already cleaned it up.
         guard isStillAttaching(record.id) else { return }
-        // The first attempt trusts the newest revision already known (the previous attach in this chain, or the chat's
-        // own read); a stale one is refused and the second attempt reads the project, as every attempt used to.
+        // A first post trusts the newest revision already known (the previous attach in this chain, or the chat's own
+        // read). It is an extra attempt: a stale one is refused and the two attempts that read the project still follow.
         var known = [attachedThreads[record.projectID]?.revision, knownRevision(record.projectID)].compactMap { $0 }.max()
-        for _ in 0..<2 {
+        for _ in 0..<(known == nil ? 2 : 3) {
             do {
                 let expectedRevision: Int
                 if let revision = known {
