@@ -1674,6 +1674,7 @@ private struct CreationWorkspaceView: View {
         case .message(let message):
             messageRow(message)
                 .id(entry.id)
+            heldSendNote(for: message)
             if let operationID = message.memoryOperationID {
                 SavedTextPreferenceUndo(operationID: operationID, api: model.api)
             }
@@ -2145,6 +2146,12 @@ private struct CreationWorkspaceView: View {
         BackgroundUploadCoordinator.inProgressRecords(uploadRecords).filter { $0.projectID == project.id }.count + preparingUploadCount
     }
 
+    /// KRI-1676: the composer's Send rule while footage is on its way. With `held_send` the message is held, not refused.
+    private func sendGate(holding: Bool = true) -> ChatSendGate {
+        ChatSendGate(holdsForFootage: holding && capabilities?.heldSendEnabled == true,
+                     awaitedUploads: pendingUploadCount, readyMedia: readyMediaCount)
+    }
+
     private var isUITesting: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-ui-testing-chat")
@@ -2285,6 +2292,14 @@ private struct CreationWorkspaceView: View {
             Task { await loadCompletedThoughtSummaries() }
         }
         .onReceive(chatDrafts.$revision) { _ in synchronizeSubmissionStorage() }
+        .onAppear { model.sendDispatcher.attach(heldSendContext, projectID: project.id) }
+        .onDisappear { model.sendDispatcher.detach(projectID: project.id) }
+        .onReceive(model.sendDispatcher.$problems) { problems in
+            guard problems[project.id] != nil else { return }
+            Task { @MainActor in
+                if let text = model.sendDispatcher.takeProblem(projectID: project.id) { failure = ChatFailure(text) }
+            }
+        }
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
         .task {
             Perf.begin("chat.open", id: project.id.uuidString)
@@ -2534,9 +2549,8 @@ private struct CreationWorkspaceView: View {
                     text: promptBinding,
                     isSending: isSending || isActing,
                     canAttach: canAttachMedia,
-                    canSendWithoutText: readyMediaCount > 0,
-                    // be99a3f12 (origin/main): a failed attach never blocks Send.
-                    blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
+                    canSendWithoutText: sendGate().canSendWithoutText,
+                    blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
                     placeholder: composerAnswering != nil ? String(localized: "Type your answer") : (readyMediaCount > 0 ? String(localized: "Add instructions (optional)") : String(localized: "Tell Kria what you want…")),
                     answering: composerAnswering,
                     showAnsweringQuestion: jumpToQuestion,
@@ -2613,7 +2627,7 @@ private struct CreationWorkspaceView: View {
                 waitingBar
                 ChatComposer(
                     text: promptBinding, isSending: isSending || isActing,
-                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
+                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
                     placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
                     answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
                     cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
@@ -2683,6 +2697,7 @@ private struct CreationWorkspaceView: View {
                     awaitsResearchChoice: awaitsResearchChoice,
                     replyLanguage: ClipAnswerLanguage(threadState: threadState),
                     isBusy: isActing || pendingUploadCount > 0,
+                    waitsForFootage: capabilities?.heldSendEnabled == true && pendingUploadCount > 0,
                     responseStartedAt: activeProposalEvent.flatMap { responsePresentation.startTime(for: $0.id) },
                     decide: decide,
                     retrySpeechCheck: { analysisID in
@@ -3111,10 +3126,10 @@ private struct CreationWorkspaceView: View {
             }
         }
         guard sendReceipt == nil || retrying?.clientEventID == sendReceipt?.clientEventID else { return }
-        guard let message = retrying?.message ?? ChatSubmission.message(
-            text: submittedMessage ?? prompt, readyMediaCount: readyMediaCount,
-            pendingUploadCount: pendingUploadCount
-        ), !ChatSubmission.isBareCorrectionStub(message) else { return }
+        // Only a composer message is held for footage; chips, card answers and retries keep waiting for it.
+        let gate = sendGate(holding: composerSend)
+        guard let message = retrying?.message ?? gate.message(text: submittedMessage ?? prompt),
+              !ChatSubmission.isBareCorrectionStub(message) else { return }
         let draftToRestore = retrying?.draft ?? (keepsDraft ? "" : (submittedMessage == nil ? prompt : message))
         var submission = retrying.map {
             ChatTurnSubmissionIdentity(message: $0.message, clientEventID: $0.clientEventID, expectedRevision: $0.expectedRevision)
@@ -3126,6 +3141,10 @@ private struct CreationWorkspaceView: View {
             if let songRange { receipt.responseContext = .songRange(songRange.questionID) }
             else if let momentOrder { receipt.responseContext = .momentOrder(momentOrder.questionID) }
             else if protectedRegion != nil { receipt.responseContext = .protectedRegion(markQuestionID) }
+        }
+        if retrying == nil, gate.holds {
+            holdForFootage(receipt)
+            return
         }
         let songRangeQuestionID = receipt.responseContext?.songRangeQuestionID
         let momentOrderQuestionID = receipt.responseContext?.momentOrderQuestionID
@@ -3395,6 +3414,55 @@ private struct CreationWorkspaceView: View {
             refresh: { try await refreshDelta() }
         )
         if !waitsUpNext { await fetchFinalThoughtSummary(requestID: submission.clientEventID) }
+    }
+
+    /// KRI-1676: the message is saved as held and shown at once; `ChatSendDispatcher` posts it when the footage is in.
+    private func holdForFootage(_ receipt: ChatSendReceipt) {
+        ownsSendAttempt = true
+        defer { ownsSendAttempt = false }
+        let held: ChatSendReceipt
+        do { held = try model.sendDispatcher.hold(receipt, projectID: project.id) }
+        catch {
+            failure = ChatFailure(String(localized: "Your message is still here. It could not be saved for recovery."), error: error)
+            return
+        }
+        sendReceipt = held
+        pendingTurnSubmission = ChatTurnSubmissionIdentity(message: held.message, clientEventID: held.clientEventID,
+                                                           expectedRevision: held.expectedRevision)
+        nextLocalOrder += 1
+        let optimistic = ChatPendingMessage(content: held.message, clientEventID: held.clientEventID,
+                                            afterSequence: held.afterSequence, localOrder: nextLocalOrder)
+        submissionAnchor = optimistic
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
+            pendingMessages.append(optimistic)
+        }
+        prompt = ""
+        answeringQuestion = nil
+        failure = nil
+        scrollRequest += 1
+    }
+
+    private var heldSendContext: ChatSendDispatcher.Context {
+        ChatSendDispatcher.Context(threadRevision: { threadRevision }, editorState: {
+            guard currentProject.runtimeVersion == 2, capabilities?.editorStateTurnsEnabled == true else { return nil }
+            return await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
+        })
+    }
+
+    @ViewBuilder private func heldSendNote(for message: ChatTranscriptMessage) -> some View {
+        if message.isPending, let anchor = submissionAnchor, message.id == "pending-\(anchor.id.uuidString)",
+           let phase = sendReceipt?.phase, phase.waitsForFootage {
+            HeldSendNote(
+                isBlocked: phase == .blocked,
+                retryUpload: { Task { await model.sendDispatcher.retryUpload(projectID: project.id) } },
+                sendWithout: { Task { await model.sendDispatcher.sendWithoutFailed(projectID: project.id) } },
+                edit: {
+                    guard let draft = model.sendDispatcher.edit(projectID: project.id) else { return }
+                    prompt = draft
+                    composerFocused = true
+                }
+            )
+        }
     }
 
     /// A turn can settle before the one-second live poll sees its completed
@@ -3856,6 +3924,11 @@ private struct CreationWorkspaceView: View {
         }
         if sendReceipt == nil, stored != nil { restoreSubmission() }
         else if let stored {
+            if sendReceipt?.phase.waitsForFootage == true, !stored.phase.waitsForFootage {
+                // The dispatcher released the held message: follow its thoughts as for a send made here.
+                thoughtRequestID = stored.clientEventID
+                liveThoughtSummaries = []
+            }
             sendReceipt = stored
             if stored.phase == .accepted {
                 thinkingAnchor = stored.afterSequence

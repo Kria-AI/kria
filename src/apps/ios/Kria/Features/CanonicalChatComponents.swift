@@ -808,6 +808,8 @@ struct DirectionStage: View {
     var awaitsResearchChoice = false
     var replyLanguage: ClipAnswerLanguage = .english
     let isBusy: Bool
+    /// Approve waits for every clip: attaching during a render is refused by the server. Said here, not after a tap.
+    var waitsForFootage = false
     var responseStartedAt: Date? = nil
     /// `decision` is "approve" or "deny". `cleanupChoice` is only meaningful on
     /// "approve" -- "clean" / "keep_original" / "create_without_cleanup" -- and
@@ -857,6 +859,12 @@ struct DirectionStage: View {
             }
 
             if !awaitsResearchChoice { cleanupActions }
+
+            if waitsForFootage {
+                Text("Wait for your footage to finish uploading.")
+                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
+                    .accessibilityIdentifier("direction-waits-for-footage")
+            }
 
             Button(approval.retryOfExecutionID == nil ? String(localized: "Change direction") : String(localized: "Cancel retry")) { decide("deny", nil, nil) }
                 .buttonStyle(CanonicalSecondaryButtonStyle())

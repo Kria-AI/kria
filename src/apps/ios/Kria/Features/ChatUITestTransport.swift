@@ -602,6 +602,10 @@ final class CreationChatFixture: @unchecked Sendable {
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
             if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS"] == "1" { capabilities["suggestion_chips"] = true }
             if steerSwitchOn { capabilities["steer_now"] = true }
+            // KRI-1676: held send. On for the upload bench (its A7 gate) and `KRIA_CHAT_HELD_SEND=1`; `0` turns it off.
+            let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
+                ?? (ProcessInfo.processInfo.environment["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" ? "1" : "0")
+            if heldSend == "1" { capabilities["held_send"] = true }
             // `KRIA_CHAT_PLAN_BLOCKS_VERSION=2`: the server speaks live-plan contract v2 (structured payloads,
             // 8 sections including post_caption, Review entry points). Absent = an older feed-only server.
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1",

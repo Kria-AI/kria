@@ -284,6 +284,8 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// creator just opened, which New chat now allows while the first project list is still loading.
     private var chatsCreatedThisLaunch: Set<UUID> = []
     let chatDrafts: ChatDraftStore
+    /// KRI-1676: decides when a composer message is posted, including one held while its footage uploads.
+    let sendDispatcher: ChatSendDispatcher
     let chatKeepers = ChatKeeperStore()
     /// Where the next page of older chats starts; nil when the list is complete.
     @Published private(set) var projectsNextCursor: String?
@@ -308,7 +310,9 @@ enum WorkspaceDestination: Equatable, Sendable {
         self.api = api
         self.editorOperations = editorOperations
         let sessionUploads = uploadSessionConfiguration.map { BackgroundUploadCoordinator(api: api, defaultsKey: "kria.rerecord-ui-fixture.uploads", sessionConfiguration: $0) }
-        self.uploads = sessionUploads ?? BackgroundUploadCoordinator(api: api)
+        let uploads = sessionUploads ?? BackgroundUploadCoordinator(api: api)
+        self.uploads = uploads
+        self.sendDispatcher = ChatSendDispatcher(drafts: chatDrafts, uploads: uploads, api: api)
         self.deviceRenders = DeviceRenderSessions(api: api, ownerIdentity: renderOwner)
         self.cache = cache
         self.snapshots = snapshots

@@ -501,6 +501,9 @@ class CreationCapabilitiesOut(BaseModel):
     # Steer now: a message sent while Kria works waits as "Up next"; the app may cancel the
     # running turn with `steer: true` (KRIA_STEER_NOW_ENABLED or the cohort list). iOS only.
     steer_now: bool = False
+    # KRI-1676: Send stays live while footage uploads; the app holds the message and posts it once
+    # every clip has attached (KRIA_HELD_SEND_ENABLED + its user-id list). iOS only.
+    held_send: bool = False
     request_outcome_context: bool = False
     # KRI-815: a reply may carry `voiceover_script` (a footage-grounded script with a
     # record/import continuation) when KRIA_VOICEOVER_SCRIPT_ENABLED. False/absent = the app
@@ -4433,6 +4436,7 @@ async def capabilities(
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
         "steer_now": bool(settings.steer_now_for(user.id)),
+        "held_send": bool(settings.held_send_for(user.id)),
         "request_outcome_context": True,
         "voiceover_script_cards": bool(settings.kria_voiceover_script_enabled),
     }

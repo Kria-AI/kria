@@ -613,6 +613,14 @@
       "source": "default",
       "value": true
     },
+    "kria_held_send_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "kria_held_send_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "kria_honest_reply_lines_enabled": {
       "source": "default",
       "value": false

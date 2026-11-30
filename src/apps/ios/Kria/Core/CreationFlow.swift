@@ -45,6 +45,8 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     var suggestionChips: Bool? = nil
     /// Steer now: a message sent while Kria works waits as "Up next" and can take over. Missing = off (today's chat).
     var steerNow: Bool? = nil
+    /// KRI-1676: Send stays live while picked footage uploads; the phone holds the message until it is in. Missing = off.
+    var heldSend: Bool? = nil
     var requestOutcomeContext: Bool? = nil
     /// Server sends `clip_question` payloads and accepts `clip_selection` on a turn (KRI-282). Nil/false = text question only.
     var clipSelectionQuestions: Bool? = nil
@@ -111,6 +113,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     var voiceDictationEnabled: Bool { voiceDictation == true }
     var suggestionChipsEnabled: Bool { suggestionChips == true }
     var steerNowEnabled: Bool { steerNow == true }
+    var heldSendEnabled: Bool { heldSend == true }
     var clipSelectionQuestionsEnabled: Bool { clipSelectionQuestions == true }
     var songOrderQuestionsEnabled: Bool { songOrderQuestions == true }
     /// Only meaningful together with `songOrderQuestionsEnabled`.
@@ -163,6 +166,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case voiceDictation = "voice_dictation"
         case suggestionChips = "suggestion_chips"
         case steerNow = "steer_now"
+        case heldSend = "held_send"
         case requestOutcomeContext = "request_outcome_context"
         case clipSelectionQuestions = "clip_selection_questions"
         case songOrderQuestions = "song_order_questions"
@@ -215,6 +219,7 @@ extension CreationCapabilities {
         voiceDictation = try container.decodeIfPresent(Bool.self, forKey: .voiceDictation)
         suggestionChips = try container.decodeIfPresent(Bool.self, forKey: .suggestionChips)
         steerNow = try container.decodeIfPresent(Bool.self, forKey: .steerNow)
+        heldSend = try container.decodeIfPresent(Bool.self, forKey: .heldSend)
         requestOutcomeContext = try container.decodeIfPresent(Bool.self, forKey: .requestOutcomeContext)
         clipSelectionQuestions = try container.decodeIfPresent(Bool.self, forKey: .clipSelectionQuestions)
         songOrderQuestions = try container.decodeIfPresent(Bool.self, forKey: .songOrderQuestions)
