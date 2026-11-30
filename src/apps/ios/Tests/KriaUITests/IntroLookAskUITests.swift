@@ -50,7 +50,7 @@ final class IntroLookAskUITests: XCTestCase {
 
     /// Whether the row just inside the still's top edge is the clip under it, across the middle of the still: a title
     /// the still cuts crosses that row. The still sits 6pt inside the tile (`DesignStripLayout.wrap`).
-    private func topEdgeIsClear(_ tile: XCUIElement) -> Bool {
+    private func topEdgeIsClear(_ tile: XCUIElement, landscape: Bool) -> Bool {
         guard let image = tile.screenshot().image.cgImage, tile.frame.width > 0 else { return false }
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -60,10 +60,13 @@ final class IntroLookAskUITests: XCTestCase {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let scale = CGFloat(width) / tile.frame.width, wrap: CGFloat = 6, still = tile.frame.width - 2 * wrap
         func rgb(_ x: CGFloat, _ y: CGFloat) -> [Int] {
-            let i = (Int(y * scale) * width + Int(x * scale)) * 4
+            let col = min(max(Int(x * scale), 0), width - 1)
+            let row = min(max(Int(y * scale), 0), height - 1)
+            let i = (row * width + col) * 4
             return (0..<3).map { Int(pixels[i + $0]) }
         }
-        let clip = rgb(wrap + still / 2, wrap + still * 0.9)
+        let sampleY = landscape ? still * 9 / 16 * 0.9 : still * 0.9
+        let clip = rgb(wrap + still / 2, wrap + sampleY)
         return stride(from: wrap + still * 0.2, through: wrap + still * 0.8, by: 1 / scale).allSatisfy { x in
             zip(rgb(x, wrap + 1.5), clip).allSatisfy { abs($0 - $1) <= 40 }
         }
@@ -112,7 +115,7 @@ final class IntroLookAskUITests: XCTestCase {
             XCTAssertGreaterThanOrEqual(tile.frame.minX, card.frame.minX - 0.5, "\(option.key) starts inside the card")
             XCTAssertLessThanOrEqual(tile.frame.maxX, card.frame.maxX + 0.5, "\(option.key) ends inside the card, no scroll")
             XCTAssertTrue(tile.isHittable, "\(option.key) can be tapped")
-            XCTAssertTrue(topEdgeIsClear(tile), "\(option.key)'s title is whole under the still's top edge")
+            XCTAssertTrue(topEdgeIsClear(tile, landscape: fixture == Self.landscapeFixture), "\(option.key)'s title is whole under the still's top edge")
         }
         XCTAssertFalse(app.buttons["choice-use-style"].exists, "a tile is the answer, with nothing to confirm")
         XCTAssertFalse(app.buttons["answer-type-my-own"].exists, "the looks are the whole choice")
