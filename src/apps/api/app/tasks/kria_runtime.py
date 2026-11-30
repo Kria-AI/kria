@@ -4619,6 +4619,7 @@ def _complete_draft_turn(
                     "can_undo": parent_draft is not None,
                     "receipt_ids": [str(draft_execution.id)],
                     "render_requested": False,
+                    **({"choice_question": plan.choice_question} if plan.choice_question else {}),
                     **repair_receipt,
                     **(
                         {"creative_copy_resolution": planned.creative_copy_resolution}

@@ -13,6 +13,8 @@ answer this build cannot read for her title stamps nothing.
 
 from __future__ import annotations
 
+from functools import partial
+
 import pytest
 
 from app.pipeline import intro_look_fit as fit
@@ -138,3 +140,33 @@ def test_landscape_montage_tiles_and_render_keep_the_words(title, language):
         assert scene_mod.placement_is_clean(receipt)
         assert " ".join(row["text"] for row in rows) == title
         assert _drawn(rows) == _drawn(look.rows)
+
+
+@pytest.mark.parametrize(
+    "title,seed,language",
+    [(EN, "seed-12", None), (TR, "3b227ca2f8116983", "tr")],
+    ids=["english-menu", "turkish-landscape-regression"],
+)
+def test_offered_talking_styles_can_draw_on_either_canvas(title, seed, language):
+    looks = fit.fitted_intro_looks(title, seed, language)
+    assert len(looks) >= 2
+    placements = (
+        (PORTRAIT, styles.place_with(fit.ask_evidence("talking"), PORTRAIT)),
+        (LANDSCAPE, partial(scene_mod.place_on_typical_face, canvas=LANDSCAPE)),
+    )
+    for look in looks:
+        stamp = fit.creator_stamp(title, seed, look.key, look.detail())
+        assert stamp is not None
+        for canvas, place in placements:
+            rows, _, info = pick.fit_intro_scene(
+                stamp,
+                title,
+                canvas=canvas,
+                timeline_duration_s=60,
+                duration_s=None,
+                language=language,
+                place=place,
+            )
+            assert rows is not None, (look.key, canvas, info)
+            assert " ".join(row["text"] for row in rows) == title
+            assert info["chosen"]["font_pair"] == look.key
