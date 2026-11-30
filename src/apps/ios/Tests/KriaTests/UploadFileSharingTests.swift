@@ -62,11 +62,11 @@ func fileIdentity(_ url: URL) -> UInt64? {
 
     // MARK: staging (copy 2)
 
-    func testStagingMovesOurOwnTempFileInsteadOfCopyingIt() throws {
+    func testStagingMovesOurOwnTempFileInsteadOfCopyingIt() async throws {
         let source = try tempSource("photos export")
         let originalIdentity = fileIdentity(source)
 
-        let staged = try BackgroundUploadCoordinator.stageIntoRecoveryDirectory(source)
+        let staged = try await BackgroundUploadCoordinator.stageIntoRecoveryDirectory(source)
         cleanup.append(staged)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: source.path), "a tmp source is renamed into place, not duplicated")
@@ -74,10 +74,10 @@ func fileIdentity(_ url: URL) -> UInt64? {
         XCTAssertEqual(fileIdentity(staged), originalIdentity, "same inode ⇒ the bytes were never rewritten")
     }
 
-    func testStagingStillCopiesAnExternalSourceSoTheUsersFileSurvives() throws {
+    func testStagingStillCopiesAnExternalSourceSoTheUsersFileSurvives() async throws {
         let source = try externalSource("keep me")
 
-        let staged = try BackgroundUploadCoordinator.stageIntoRecoveryDirectory(source)
+        let staged = try await BackgroundUploadCoordinator.stageIntoRecoveryDirectory(source)
         cleanup.append(staged)
 
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path), "never consume a file the user owns")
@@ -85,21 +85,21 @@ func fileIdentity(_ url: URL) -> UInt64? {
         XCTAssertEqual(try String(contentsOf: staged, encoding: .utf8), "keep me")
     }
 
-    func testStagingHardlinksARecordedTakeSoItsWorkCanBeRecognisedAndItSurvivesEitherNameBeingDeleted() throws {
+    func testStagingHardlinksARecordedTakeSoItsWorkCanBeRecognisedAndItSurvivesEitherNameBeingDeleted() async throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "KriaTestTakes", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         cleanup.append(support)
         let take = support.appending(path: "take-\(UUID().uuidString).mov")
         try Data("a recorded take".utf8).write(to: take)
 
-        let staged = try BackgroundUploadCoordinator.stageIntoRecoveryDirectory(take)
+        let staged = try await BackgroundUploadCoordinator.stageIntoRecoveryDirectory(take)
         cleanup.append(staged)
 
         XCTAssertEqual(fileIdentity(staged), fileIdentity(take), "one inode: a hash or proxy made from the take is valid for the staged name")
         XCTAssertTrue(FileManager.default.fileExists(atPath: take.path), "staging never consumes the take: Retake and Discard still own it")
         try FileManager.default.removeItem(at: staged)
         XCTAssertEqual(try String(contentsOf: take, encoding: .utf8), "a recorded take", "cleaning up the staged name leaves the take")
-        let again = try BackgroundUploadCoordinator.stageIntoRecoveryDirectory(take)
+        let again = try await BackgroundUploadCoordinator.stageIntoRecoveryDirectory(take)
         cleanup.append(again)
         try FileManager.default.removeItem(at: take)
         XCTAssertEqual(try String(contentsOf: again, encoding: .utf8), "a recorded take", "discarding the take leaves the staged name for crash recovery")
@@ -107,7 +107,7 @@ func fileIdentity(_ url: URL) -> UInt64? {
 
     /// A hardlink is refused across volumes (EXDEV), which one test volume cannot produce, so the refusal is injected: the take
     /// is still staged, as a real copy with its own identity (the prewarm then simply misses and the upload does the work).
-    func testStagingFallsBackToACopyWhenTheLinkIsRefused() throws {
+    func testStagingFallsBackToACopyWhenTheLinkIsRefused() async throws {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appending(path: "KriaTestTakes", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         cleanup.append(support)
@@ -115,7 +115,7 @@ func fileIdentity(_ url: URL) -> UInt64? {
         try Data("a recorded take".utf8).write(to: take)
         var refusals = 0
 
-        let staged = try BackgroundUploadCoordinator.stageIntoRecoveryDirectory(take) { _, _ in
+        let staged = try await BackgroundUploadCoordinator.stageIntoRecoveryDirectory(take) { _, _ in
             refusals += 1
             throw CocoaError(.fileWriteUnknown, userInfo: [NSUnderlyingErrorKey: POSIXError(.EXDEV)])
         }

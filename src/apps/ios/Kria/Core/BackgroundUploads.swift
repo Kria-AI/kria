@@ -505,7 +505,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // launch instead of silently vanishing with no trace at all.
             var stagedURL: URL?
             if role == .clip {
-                let copy = try Perf.measure("talk.use.stageCopy") { try Self.stageIntoRecoveryDirectory(fileURL) }
+                let copy = try await Perf.measureAsync("talk.use.stageCopy") { try await Self.stageIntoRecoveryDirectory(fileURL) }
                 stagedURL = copy
                 startEarlyPreview(of: copy, recordID: recordID)
                 Self.persistPreparingUpload(PreparingUpload(id: recordID, projectID: projectID, localFilePath: copy.path,
@@ -522,6 +522,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             }
             let prepared = role == .clip ? try await prepare(fileURL: stagedURL ?? fileURL, prewarmedFrom: fileURL, projectID: projectID, purpose: purpose, recordID: recordID) : (fileURL, nil, nil)
             if role == .clip { preparedToDiscard = (prepared.0, prepared.1) }
+            // The proxy exists, so the transcode slot goes to the next clip now rather than after this clip's
+            // reservation. (A cloud clip keeps its slot through the reservation: that limit bounds live uploads.)
+            if purpose == .analysisProxy, holdsSlot { gate.release(); holdsSlot = false }
             // Cancellation checkpoint 1 of 2. `prepare()` itself cannot be interrupted mid-import (a
             // synchronous copy + hash); a cancel during it only lands here, so it still costs that
             // work but never reaches the server.
@@ -544,11 +547,12 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // server state (a reservation row) exists. Past this line an un-chosen clip is a real
             // upload that has to be cancelled or detached, not merely abandoned.
             try Task.checkCancellation()
-            // A busy server (429/503) is waited out, and the admission slot is handed back while
+            // A busy server (429/503) is waited out, and an admission slot still held is handed back while
             // waiting so other clips keep preparing instead of queueing behind a sleeping one.
+            var handedBack = false
             let (reservation, visualReservationID) = try await retryingTransient(
-                beforeWait: { if holdsSlot { gate.release(); holdsSlot = false } },
-                afterWait: { if role == .clip { try await gate.acquire(); holdsSlot = true } }
+                beforeWait: { if holdsSlot { gate.release(); holdsSlot = false; handedBack = true } },
+                afterWait: { if handedBack { try await gate.acquire(); holdsSlot = true; handedBack = false } }
             ) {
                 try await Perf.measureAsync("talk.use.reserve") {
                     try await reserve(
@@ -1292,14 +1296,16 @@ struct PreparingUpload: Codable, Sendable, Equatable {
             // A relaunch can resume many interrupted clips at once; share the live-upload limit.
             // Cancelled while queued means the user un-chose it: `deselect` clears the staged upload.
             guard (try? await gate.acquire()) != nil else { return }
-            defer { gate.release() }
-            await self.performResume(entry)
+            var holdsSlot = true
+            defer { if holdsSlot { gate.release() } }
+            await self.performResume(entry) { if entry.purpose == .analysisProxy, holdsSlot { gate.release(); holdsSlot = false } }
         }
         resumeTasks[recordID] = task
         return task
     }
 
-    private func performResume(_ entry: PreparingUpload) async {
+    /// `prepared` is called once the import and transcode are done, before the reservation, to hand back a transcode slot.
+    private func performResume(_ entry: PreparingUpload, prepared releaseSlot: () -> Void) async {
         let recordID = entry.id
         let stagedURL = URL(fileURLWithPath: entry.localFilePath)
         // Tracks the fresh (post-import/transcode) file `linkIntoRecoveryDirectory`
@@ -1318,6 +1324,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         do {
             let prepared = try await prepare(fileURL: stagedURL, projectID: entry.projectID, purpose: entry.purpose, recordID: recordID)
             preparedToDiscard = (prepared.0, prepared.1)
+            releaseSlot()
             // Same two checkpoints as `enqueue`: an un-chosen clip must not reach the server.
             try Task.checkCancellation()
             if entry.editorSourceTarget != nil && !containsEditorPlacement(recordID) { throw CancellationError() }
@@ -2130,14 +2137,15 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// reviewed it (`SourcePrewarmer`) be recognised here: both names are one inode, so they have one `FileIdentity`.
     /// The take keeps its own name, so Retake and Discard still delete it without touching the staged one, and the
     /// staged one is only ever deleted.
-    static func stageIntoRecoveryDirectory(_ source: URL, link: (URL, URL) throws -> Void = { try FileManager.default.linkItem(at: $0, to: $1) }) throws -> URL {
+    static func stageIntoRecoveryDirectory(_ source: URL, link: (URL, URL) throws -> Void = { try FileManager.default.linkItem(at: $0, to: $1) }) async throws -> URL {
         let destination = try recoveryDestination(for: source)
         if isInTemporaryDirectory(source) {
             // A failed rename (e.g. tmp on another volume) is not an error, only a missed saving.
             if (try? FileManager.default.moveItem(at: source, to: destination)) != nil { return destination }
         }
         if isAppOwned(source), (try? link(source, destination)) != nil { return destination }
-        return try copy(source, to: destination)
+        // A whole video (a Files pick) can take seconds to copy: never on the main actor.
+        return try await Task.detached(priority: .userInitiated) { try copy(source, to: destination) }.value
     }
 
     /// The file the background `URLSession` reads. Hardlinks an app-owned source; copies otherwise.
@@ -2155,7 +2163,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         return directory.appending(path: "\(UUID().uuidString)-\(source.lastPathComponent)")
     }
 
-    private static func copy(_ source: URL, to destination: URL) throws -> URL {
+    private nonisolated static func copy(_ source: URL, to destination: URL) throws -> URL {
         let scoped = source.startAccessingSecurityScopedResource()
         defer { if scoped { source.stopAccessingSecurityScopedResource() } }
         try FileManager.default.copyItem(at: source, to: destination)
