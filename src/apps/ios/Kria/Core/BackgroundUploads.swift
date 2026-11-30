@@ -1972,6 +1972,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         if purpose == .analysisProxy { Perf.count("talk.use.prewarm", prewarm == nil ? "miss" : "claimed") }
         var known: KnownFingerprint?
         if let prewarm { known = await Perf.measureAsync("talk.use.prewarmHashWait") { await prewarm.fingerprint() } }
+        // A Photos export hashed its bytes as it wrote them.
+        if known == nil { known = ExportedFingerprints.take(for: fileURL) }
         // `fileURL` is the staged file for `.clip` (ours, never edited), so the import can
         // share its bytes instead of writing them a third time. An external source stays a copy.
         let asset = try await Perf.measureAsync("talk.use.import") {

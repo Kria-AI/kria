@@ -146,6 +146,11 @@ final class PerfUploadBench: @unchecked Sendable {
         guard let data = clipData(index) else { throw LibraryAssetExportError.noResource }
         let destination = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString)-\(identifier(index)).mp4")
         try data.write(to: destination)
+        // What `PhotosLibraryAssetExporter` reports for the bytes it streamed (its own check is in the unit tests).
+        var digest = StreamingSHA256()
+        digest.update(data)
+        ExportedFingerprints.record(KnownFingerprint(identity: try FileIdentity(of: destination),
+                                                     fingerprint: AssetFingerprint(hex: digest.finalize(), byteCount: Int64(data.count))))
         return destination
     }
 
