@@ -852,7 +852,7 @@ def test_without_the_shrink_the_spoken_text_still_asks(monkeypatch):
         gb._run_phone_narrated_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
 
     assert (refused.value.reason, refused.value.lane) == ("spoken_text_unplaced", "spoken_text")
-    assert "couldn't safely place" in job.assembly_plan["request_recovery"]["message"]
+    assert "couldn't place" in job.assembly_plan["request_recovery"]["message"]
 
 
 def test_a_turkish_voiceover_chat_gets_the_shrink_note_in_turkish(monkeypatch):

@@ -30,7 +30,7 @@ from app.services import creator_sessions
 from app.services.creator_sessions import reconcile_render_state
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 
-GENERIC = "That render didn't finish. Your confirmed plan is saved."
+GENERIC = "That video didn't finish. Your confirmed plan is saved."
 
 
 def _seed_failed(*, dispatched_age: timedelta | None) -> tuple[uuid.UUID, uuid.UUID]:

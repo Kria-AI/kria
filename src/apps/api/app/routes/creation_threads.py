@@ -3019,8 +3019,8 @@ def _status_message(
 ) -> str:
     if job is not None and job.status == "queued":
         return say(
-            en="Your render is queued. I’ll keep watching it and update this chat when it starts.",
-            tr="Videon sırada. Takipteyim, başlayınca bu sohbete yazacağım.",
+            en="Your video is waiting its turn. I’ll let you know here when it starts.",
+            tr="Videon sırada. Başlayınca buraya yazacağım.",
         )
     if job is not None and job.status not in PLAN_ITEM_JOB_TERMINAL:
         raw_phase = str(job.current_phase or "")
@@ -3032,30 +3032,32 @@ def _status_message(
         # The phase is an English pipeline name, so the Turkish line leaves it out.
         if phase:
             return say(
-                en="Kria is rendering your video ({phase}). I’ll update this chat when it’s ready.",
-                tr="Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım.",
+                en="I’m making your video ({phase}). I’ll let you know here when it’s ready.",
+                tr="Videonu hazırlıyorum. Hazır olunca buraya yazacağım.",
                 phase=phase,
             )
         return say(
-            en="Kria is rendering your video. I’ll update this chat when it’s ready.",
-            tr="Kria videonu hazırlıyor. Hazır olunca bu sohbete yazacağım.",
+            en="I’m making your video. I’ll let you know here when it’s ready.",
+            tr="Videonu hazırlıyorum. Hazır olunca buraya yazacağım.",
         )
     creator_status = str(getattr(session, "status", "") or "")
     if creator_status == "executing":
         return say(
-            en="Kria is preparing the render from your confirmed direction.",
-            tr="Kria onayladığın yöne göre videoyu hazırlamaya başlıyor.",
+            en="I’m getting your video started from the plan you approved.",
+            tr="Onayladığın plana göre videonu hazırlamaya başlıyorum.",
         )
     if creator_status in {"rendering", "reviewing"}:
         return say(
-            en="Kria is still working on the confirmed cut. I’ll update this chat when it’s ready.",
-            tr="Kria onayladığın kurgu üzerinde çalışmaya devam ediyor. Hazır olunca bu sohbete "
-            "yazacağım.",
+            en="I’m still working on your video. I’ll let you know here when it’s ready.",
+            tr="Videon üzerinde çalışmaya devam ediyorum. Hazır olunca buraya yazacağım.",
         )
     if job is not None and job.status in PLAN_ITEM_JOB_TERMINAL:
         return say(
-            en="That render has settled. I’ve refreshed the project status for you.",
-            tr="O video işlemi sona erdi. Projenin durumunu senin için güncelledim.",
+            en=(
+                "That video is no longer in progress. I’ve refreshed your project so you can "
+                "see where it stands."
+            ),
+            tr="O video artık hazırlanmıyor. Son durumu görebilmen için projeni yeniledim.",
         )
     return say(en="I’ve refreshed your project status.", tr="Projenin durumunu güncelledim.")
 
@@ -5355,8 +5357,8 @@ async def message_thread(
                 event_type="revision_queued",
                 content=_thread_say(
                     thread,
-                    en="I saved that direction and will apply it when this cut is ready.",
-                    tr="Bu yönlendirmeyi kaydettim, bu kurgu hazır olunca uygulayacağım.",
+                    en="I saved that and will apply it when this video is ready.",
+                    tr="Bunu kaydettim, bu video hazır olunca uygulayacağım.",
                 ),
                 payload={"job_id": str(current_job.id)},
             )
@@ -5450,8 +5452,8 @@ async def message_thread(
                 role="assistant",
                 content=_thread_say(
                     thread,
-                    en="Add some footage and I’ll design the first direction.",
-                    tr="Birkaç video ekle, ilk taslağı ben hazırlayayım.",
+                    en="Add some clips and I’ll plan a first version.",
+                    tr="Birkaç klip ekle, ilk taslağı ben hazırlayayım.",
                 ),
                 payload={"kind": "collect_media"},
             )

@@ -2421,7 +2421,7 @@ final class CreationUITests: XCTestCase {
             let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
-        XCTAssertTrue(app.staticTexts["This approval expired. Send a message to request an updated direction."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["This plan timed out. Send a message and Kria will prepare a new one."].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Create this video"].exists)
     }
 
@@ -3323,7 +3323,7 @@ final class CreationUITests: XCTestCase {
         let app = launchLivePlanFeed(reduceMotion: true, device: true)
         let stop = app.buttons["plan-feed-stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 30))
-        XCTAssertFalse(app.staticTexts["This render can’t be stopped any more."].exists)
+        XCTAssertFalse(app.staticTexts["This video can’t be stopped any more."].exists)
         stop.tap()
         // A stopped device render hands over to the status card (retry / find originals), not a server 409 message.
         XCTAssertTrue(app.descendants(matching: .any)["device-render-status"].firstMatch.waitForExistence(timeout: 20))

@@ -2116,8 +2116,8 @@ async def _record_cadence_unavailable(
 
 
 _PHONE_VOICEOVER_UNAVAILABLE_MESSAGE = (
-    "A voiceover can't render on your iPhone yet, and this project's videos render "
-    "on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered."
+    "Videos in this project are made on this iPhone, and it can't make a video with a voiceover "
+    "yet. Ask for this edit without a voiceover. No other video was made instead."
 )
 
 
@@ -2173,9 +2173,11 @@ async def _record_media_unavailable(
             # `PHONE_GATE_MESSAGES["unsupported_format"]` in
             # content_plan_build.py (deliberately duplicated, not imported;
             # this module sits above that one in the import graph).
-            else "This kind of video can't render on your iPhone right now. Choose a format "
-            "that renders on this iPhone (Montage, or Talking to camera / Narrated "
-            "where available). No fallback edit was rendered."
+            else (
+                "Your iPhone can't make this kind of video right now. Choose a format it can "
+                "make (Montage, or Talking to camera / Narrated where available). No other "
+                "video was made instead."
+            )
         )
     else:
         code = "mixed_media_timing_unavailable"
@@ -5402,7 +5404,7 @@ async def confirm_creator_plan_controller(
         failed.status = "failed"
         failed.last_error = {
             "code": "dispatch_publish_failed",
-            "message": "The render couldn't be handed to the queue. Give it another go.",
+            "message": "Your video couldn't be started. Give it another go.",
         }
         failed_receipt = await db.get(
             CreatorAgentExecution,

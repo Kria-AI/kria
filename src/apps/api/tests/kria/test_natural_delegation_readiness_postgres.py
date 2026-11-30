@@ -54,8 +54,8 @@ from tests.kria.test_approval_readiness_postgres import prepare, readiness_flags
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 
 _GENERIC_HOLD = {
-    "en": "I need to establish the requested changes",
-    "tr": "Onay sunmadan önce istenen değişiklikleri",
+    "en": "I need to be clear on what you want changed",
+    "tr": "Onayını istemeden önce neyi değiştirmek",
 }
 _NATURAL = {
     "en": "Make something great from my Troya trip",

@@ -87,8 +87,8 @@ LINES = (
 SPACED = " ".join(LINES)
 MESSAGE = f"Add the following lyrics as text, line by line: {SPACED}"
 OPAQUE = (
-    "This renderer would change the proposed edit. I need to prepare the supported version first.",
-    "Bu oluşturucu önerilen düzenlemeyi değiştirir. Önce desteklenen sürümü hazırlamam gerekiyor.",
+    "I can't make this edit exactly as proposed. I need to prepare a version I can make first.",
+    "Bu düzenlemeyi önerildiği gibi yapamıyorum. Önce yapabileceğim sürümü hazırlamam gerekiyor.",
 )
 SIMPLER_TR = "Daha sade bir sürüm yapayım mı?"
 _REAL_CHECK = approval_readiness.check_strategy_for_runtime_v2

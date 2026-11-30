@@ -279,13 +279,13 @@ def named_moments(
             say(
                 en=(
                     "You asked for {moment_count} moments from the video, but I matched "
-                    "{len_moments} to it. Please tell me which moments to keep or correct "
-                    "the clip choices before I prepare the edit."
+                    "{len_moments}. Tell me which moments to keep, or fix the clip choices, and "
+                    "I'll prepare the edit."
                 ),
                 tr=(
-                    "Videodan {moment_count} an istedin, ancak {len_moments} tanesini "
-                    "videoyla eşleştirdim. Düzenlemeyi hazırlamadan önce hangi anları "
-                    "tutacağımı belirtir veya klip seçimlerini düzeltir misin?"
+                    "Videodan {moment_count} an istedin ama ben {len_moments} tanesini "
+                    "eşleştirdim. Hangi anları tutacağımı söyle ya da klip seçimlerini düzelt, "
+                    "düzenlemeyi hazırlayayım."
                 ),
                 moment_count=moment_count,
                 len_moments=len(moments),

@@ -919,6 +919,9 @@ async def _recoverable_selection_hold(db, thread, item, turn, story):
         or report.get("media_digest") != digest(media_identity(snapshot_media(item)))
         or report.get("policy_problem")
         not in {
+            "I need to be clear on what you want changed before I ask you to approve.",
+            "Onayını istemeden önce neyi değiştirmek istediğini netleştirmem gerekiyor.",
+            # The same hold as chats stored it before KRI-1601 reworded it.
             "I need to establish the requested changes before offering approval.",
             "Onay sunmadan önce istenen değişiklikleri belirlemem gerekiyor.",
         }

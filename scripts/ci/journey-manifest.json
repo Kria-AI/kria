@@ -330,6 +330,7 @@
         "src/apps/api/tests/evals/request_following/test_system_chain.py",
         "src/apps/api/tests/evals/request_following/test_system_composition.py",
         "src/apps/api/tests/evals/request_following/test_postdeploy_title_sequence.py",
+        "src/apps/api/tests/evals/request_following/test_runner.py",
         "src/apps/ios/Kria/",
         "src/apps/ios/Packages/KriaMediaEngine/",
         "src/apps/ios/Tests/KriaTests/DeviceMontageRenderE2ETests.swift",
