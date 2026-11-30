@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.60.0] - 2026-11-30
+
+### Changed
+- fix(testflight): record the release attempt whose proof GitHub no longer serves (KRI-1597) (#2595) <!-- release-pr: 2595 -->
+
 ## [0.91.59.0] - 2026-11-30
 
 ### Changed
