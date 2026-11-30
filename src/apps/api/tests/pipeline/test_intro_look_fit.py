@@ -19,7 +19,7 @@ from app.pipeline import intro_look_fit as fit
 from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
 from app.pipeline import intro_styles as styles
-from app.pipeline.canvas import PORTRAIT
+from app.pipeline.canvas import LANDSCAPE, PORTRAIT
 
 EN = "the biggest design trend right now"
 TR = "bu yılın en büyük tasarım trendi şu an"
@@ -116,3 +116,25 @@ def test_an_answer_for_another_title_stamps_nothing():
     assert fit.creator_stamp("a much shorter title", seed, look.key, look.detail()) is None
     assert fit.creator_stamp(EN, seed, look.key, {**look.detail(), "zone": "under_chin"}) is None
     assert fit.creator_stamp(EN, seed, "no_such_pair", look.detail()) is None
+
+
+@pytest.mark.parametrize(("title", "language"), CASES, ids=["en", "tr"])
+def test_landscape_montage_tiles_and_render_keep_the_words(title, language):
+    seed = fit.look_seed("thread", "user", title)
+    looks = fit.fitted_intro_looks(title, seed, language, family="montage", canvas=LANDSCAPE)
+    assert len(looks) >= 2
+    for look in looks:
+        stamp = fit.creator_stamp(title, seed, look.key, look.detail())
+        rows, receipt, info = pick.fit_intro_scene(
+            stamp,
+            title,
+            canvas=LANDSCAPE,
+            timeline_duration_s=60,
+            duration_s=None,
+            language=language,
+            place=styles.place_with(fit.ask_evidence("montage"), LANDSCAPE),
+        )
+        assert rows is not None, info
+        assert scene_mod.placement_is_clean(receipt)
+        assert " ".join(row["text"] for row in rows) == title
+        assert _drawn(rows) == _drawn(look.rows)

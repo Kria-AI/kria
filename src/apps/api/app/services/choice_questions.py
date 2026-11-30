@@ -54,6 +54,7 @@ from app.kria.freeze_ask import (
 )
 from app.kria.reply_language import current_reply_language, say
 from app.pipeline.best_parts import edit_cap_s
+from app.pipeline.canvas import PORTRAIT, Canvas
 from app.services.clip_facts import (
     CAPTURE_ORDER_KEYS,
     capture_from_assignment,
@@ -2240,6 +2241,7 @@ class IntroLookOffer:
     looks: tuple[Any, ...]  # `intro_look_fit.IntroLook`, at least two
     family: str = "talking"  # the title family that draws it (`intro_look_fit.LookTarget`)
     route: str = "talking_head"  # the route that draws it
+    canvas: Canvas = PORTRAIT
 
 
 def intro_look_offer(
@@ -2289,7 +2291,7 @@ def intro_look_offer(
         seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
         language = pick.language_of(title, current_reply_language())
         looks = fit.fitted_intro_looks(
-            title, seed, language, pick.excluded_font_families(policy), target.family
+            title, seed, language, pick.excluded_font_families(policy), target.family, target.canvas
         )
     except Exception:  # noqa: BLE001 - an intro look never holds up the turn
         log.exception("kria_intro_look_ask_failed")
@@ -2304,6 +2306,7 @@ def intro_look_offer(
         looks=looks,
         family=target.family,
         route=target.route,
+        canvas=target.canvas,
     )
 
 

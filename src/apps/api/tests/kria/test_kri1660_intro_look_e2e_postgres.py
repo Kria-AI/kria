@@ -70,6 +70,9 @@ MEDIA_ID = "analysis-proxy-ios-take.mp4"
 
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
+    from app.services import phone_text_styling
+
+    monkeypatch.setattr(phone_text_styling, "select_fonts", lambda *_a, **_k: {})
     for key, value in {
         "intro_scene_enabled": True,
         "intro_scene_user_ids": ["*"],
@@ -302,6 +305,8 @@ def _rendered(monkeypatch, plan: dict, candidates: dict, faces: tuple = ()) -> S
     title = candidates["creator_strategy"]["opening_title"]
     job.all_candidates["language"] = LANGUAGE.get(title) or "en"
     job.all_candidates["creator_strategy"] = copy.deepcopy(candidates["creator_strategy"])
+    if "creator_render_shape" in candidates:
+        job.all_candidates["creator_render_shape"] = candidates["creator_render_shape"]
     pins = {
         key: copy.deepcopy(plan[key])
         for key in (PHONE_TEXT_STYLE_FIELD, pick.INTRO_SCENE_ASK_FIELD)
@@ -329,12 +334,18 @@ def _run(coro):
 # -- 4. her pick reaches the render ------------------------------------------------------------
 
 
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 @pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
-def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title):
+def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title, orientation):
     user_id, thread_id, item_id, item = _seed(title)
     chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=1))
     picked = [o for o in chat["asked"]["options"] if o["key"] != fit.PLAIN][1]["key"]
-    plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
+    plan, candidates = _dispatch(
+        item_id,
+        thread_id,
+        chat["strategy"],
+        shape={"output_orientation": orientation, "landscape_fit": "fill"},
+    )
 
     stamp = plan[pick.INTRO_SCENE_ASK_FIELD]
     assert stamp["source"] == "creator" and stamp["look"] == picked
@@ -344,7 +355,13 @@ def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title):
     )
     assert stamp == fit.creator_stamp(title, seed, picked, look.detail())
 
-    rows, receipt = _render(monkeypatch, plan, candidates)
+    job = _rendered(monkeypatch, plan, candidates)
+    from tests.tasks.test_intro_scene_worker import _title_rows
+
+    rows = _title_rows(job)
+    variant = job.assembly_plan["variants"][0]
+    assert variant.get("orientation", "portrait") == orientation
+    receipt = variant["opening_title_placement"]
     pair = scene_mod.FONT_PAIRS[picked]
     assert len(rows) >= 2, "the look was drawn, not today's single row"
     assert {row["font_family"] for row in rows} <= {pair.solid.family, pair.accent.family}
@@ -400,7 +417,7 @@ def test_every_other_answer_renders_today_s_title(monkeypatch, arm):
 
 @pytest.mark.parametrize(
     "case",
-    ["logo_above_title", "her_title_look_ask", "older_approving_build", "landscape"],
+    ["logo_above_title", "her_title_look_ask", "older_approving_build"],
 )
 def test_her_answer_stamps_nothing_where_the_worker_would_not_draw_it(monkeypatch, case):
     title = EN
@@ -417,8 +434,6 @@ def test_her_answer_stamps_nothing_where_the_worker_would_not_draw_it(monkeypatc
         kwargs["request"] = "Make a talking video from my take, make the title red"
     elif case == "older_approving_build":
         kwargs["protocol"] = INTRO_STYLES_PROTOCOL - 1
-    else:
-        kwargs["shape"] = {"output_orientation": "landscape", "landscape_fit": "fill"}
     plan, _ = _dispatch(item_id, thread_id, strategy, **kwargs)
     assert pick.INTRO_SCENE_ASK_FIELD not in plan
 

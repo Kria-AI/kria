@@ -637,13 +637,17 @@ def preflight_rows(rows: list[dict[str, Any]], position: str | None, canvas: Any
     if not placement_is_clean(receipt):
         return "placement_unclean"
     return _ink_problem(
-        placed, faces=[__getattr__("TYPICAL_FACE")], captions=__getattr__("TYPICAL_CAPTIONS")
+        placed,
+        canvas=canvas,
+        faces=[__getattr__("TYPICAL_FACE")],
+        captions=__getattr__("TYPICAL_CAPTIONS"),
     )
 
 
 def _ink_problem(
     placed: list[dict[str, Any]],
     *,
+    canvas: Any,
     faces: Sequence[NormalizedBox],
     captions: NormalizedBox,
     cards: Sequence[NormalizedBox] = (),
@@ -655,7 +659,9 @@ def _ink_problem(
     from app.services.phone_card_layout import boxes_intersect  # noqa: PLC0415
 
     for row in placed:
-        bare = ov.render_overlay_frame({**overlay_for_row(row), "shadow_enabled": False})
+        bare = ov.render_overlay_frame(
+            {**overlay_for_row(row), "shadow_enabled": False}, render_canvas=canvas
+        )
         bbox = ov.text_bbox(bare)
         if bbox is None:
             return "ink_off_zone"
@@ -838,6 +844,7 @@ def _compile_with_props(
         return IntroCompile(None, "props_do_not_fit", card_layout=layout.reason)
     unsat = _ink_problem(
         layout.rows,
+        canvas=canvas,
         faces=stage.faces,
         captions=stage.caption_box,
         cards=[card.box for card in layout.cards],
