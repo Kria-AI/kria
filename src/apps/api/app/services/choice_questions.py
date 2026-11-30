@@ -6367,6 +6367,34 @@ def answered_length_card(events: Events) -> dict[str, Any] | None:
     return None
 
 
+def answers_intro_look_card(events: Events) -> bool:
+    """Whether this turn is a tap on an open intro-look card.
+
+    The choice gate owns the selected look, including the plain option. Treating
+    its label as a new text requirement loses the approved wording's lineage.
+    """
+    history = _event_list(events)
+    last = next(
+        (index for index in range(len(history) - 1, -1, -1) if history[index][0] == "user"),
+        None,
+    )
+    if last is not None and isinstance(history[last][1], Mapping):
+        selection = history[last][1].get("choice_selection")
+        question = latest_open_choice_question(history[:last])
+        if (
+            isinstance(selection, Mapping)
+            and question is not None
+            and question.get("kind") == CONFLICT_INTRO_LOOK
+            and question.get("question_id") == selection.get("question_id")
+            and any(
+                option.get("key") == selection.get("option_key")
+                for option in question.get("options") or []
+            )
+        ):
+            return True
+    return False
+
+
 def without_length_answer_echo(prior: Any, updates: Iterable[Any], events: Events) -> tuple:
     """``updates`` minus the length a model wrote from a tapped length answer (KRI-966).
 
