@@ -1748,6 +1748,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         guard isStillAttaching(record.id) else { return }
         for _ in 0..<2 {
             do {
+                Perf.event("upload.attach.preRead")
                 let current = try await retryingTransient { try await api.project(threadID: record.projectID) }
                 guard isStillAttaching(record.id) else { return }
                 // KRI-374: only a song carries a server role; footage and voiceover attach exactly as before.
@@ -1988,6 +1989,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 TalkBench.shared.count("talk.use.prewarmProxyUsed", detail: "") // an event alone never reaches the bench summary
                 #endif
             } else {
+                Perf.event("upload.proxyTranscode.started")
                 result = try await Perf.measureAsync("talk.use.proxyTranscode") {
                     try await AVFoundationProxyGenerator(preset: .analysis).makeProxy(for: original, destination: proxy)
                 }

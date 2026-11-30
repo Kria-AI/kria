@@ -1731,6 +1731,7 @@ enum EditorOpenIntent { case warm, open }
         resetBackgroundRefresh()
         previewRefreshTask?.cancel(); previewRefreshTask = nil; pendingPreviewGeneration = nil
         sourcePreviewTask?.cancel(); sourcePreviewQuietRetryTask?.cancel()
+        Perf.abandon("editor.edit.toFrame")
         editAppliedTask?.cancel(); showsEditApplied = false
         promptRefreshSequence &+= 1; sourcePreviewSequence &+= 1
         pendingDeviceRenderIdentity = nil
@@ -3841,6 +3842,7 @@ enum EditorOpenIntent { case warm, open }
         previewWork.reset()
         clearPreviewAdmission()
         sourcePreviewTask?.cancel()
+        Perf.abandon("editor.edit.toFrame")
         previewRefreshTask?.cancel(); pendingPreviewGeneration = nil
         promptRefreshSequence &+= 1
         sourcePreviewSequence += 1
@@ -5191,6 +5193,8 @@ enum EditorOpenIntent { case warm, open }
     private func scheduleSourcePreviewUpdate() {
         guard resolvedSources != nil, sourceCompiler != nil else { return }
         sourcePreviewTask?.cancel()
+        // The update this one supersedes never shows its frame; the interval restarts at this edit.
+        Perf.abandon("editor.edit.toFrame")
         sourcePreviewSequence += 1
         _ = beginPreviewWork()
         guard !isTimingGestureActive, !isDirectManipulating, !isSongStartDragActive else {

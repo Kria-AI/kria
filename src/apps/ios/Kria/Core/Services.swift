@@ -2243,6 +2243,9 @@ struct KriaAPI: KriaAPIClient {
         Perf.begin("net.request", id: requestID, route)
         #if DEBUG
         PerfCounters.shared.increment("net \(route)")
+        // Requests still waiting for an answer, so a test can wait for a quiet network instead of a fixed time.
+        PerfCounters.shared.increment("net.inFlight")
+        defer { PerfCounters.shared.increment("net.inFlight", by: -1) }
         // Which chat a full-projection read was for (last 4 characters of its id): tells re-reading the open chat
         // apart from sweeping other chats.
         if route == "GET /creation-threads/:id", request.url?.query?.contains("projection=full") == true,

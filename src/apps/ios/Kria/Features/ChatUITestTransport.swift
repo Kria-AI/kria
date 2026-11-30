@@ -118,6 +118,8 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     private var delayedResponse: DispatchWorkItem?
     private var buffered: URLRequest?
+    /// This request is the upload bench's held reservation; its answer closes the bench's overlap window.
+    private var answersHeldReserve = false
     override func startLoading() {
         buffered = ChatRequestCapture.record(request)
         if PerfFixture.offline {
@@ -127,7 +129,9 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         }
         if PerfFixture.uploadBench {
             PerfUploadBench.shared.arrived(request)
-            if let delay = PerfUploadBench.shared.putDelay(for: request) {
+            let reserveHold = PerfUploadBench.shared.reserveHold(for: request)
+            answersHeldReserve = reserveHold != nil
+            if let delay = reserveHold ?? PerfUploadBench.shared.putDelay(for: request) {
                 let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
                 delayedResponse = work
                 DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
@@ -171,14 +175,16 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
             delayedResponse = work
             DispatchQueue.global().asyncAfter(deadline: .now() + (slowRead ? 10 : slowCapabilities ? 6 : 5), execute: work)
-        } else if PerfFixture.delay(for: request) > 0 {
+        } else if case let delay = PerfFixture.delay(for: request), delay > 0 {
+            PerfFixture.recordScheduledDelay(request, seconds: delay)
             // Concurrent queue: parallel requests overlap the way they do on a real network.
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
             delayedResponse = work
-            DispatchQueue.global().asyncAfter(deadline: .now() + PerfFixture.delay(for: request), execute: work)
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
         } else { finishLoading() }
     }
     private func finishLoading() {
+        if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
         if let perf = DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {

@@ -9,11 +9,17 @@ import UIKit
 /// debounce, the export seam, staging, import, proxy transcode, reserve, PUT and attach all run unchanged.
 ///
 /// Counters (all in `perf-counters`): `upload.reserves` / `upload.puts` / `upload.attached` (requests the fixture
-/// server answered), `upload.fullReads` (full chat reads that arrived between the first reserve and the last attach),
-/// `upload.turns.beforeLastAttach` / `.afterLastAttach`, `export.started`, `export.startDelayMs` (pick to the first
-/// export call), `gate.proxy.duringReserve` (proxy-export slots held when a reserve reached the server),
-/// `gate.proxy.maxActive`, `sha256.pickFiles` / `sha256.pickBytes` (hashes of a file as large as a picked original),
-/// and the `untick.*`, `thumb.*`, `send.*` and `upload.leftover.*` readings the scenarios' variants need.
+/// server answered), `upload.fullReads` (full chat reads that arrived between the first reservation and the last
+/// attach), `upload.turns.beforeLastAttach` / `.afterLastAttach`, `export.started`, `export.startDelayMs` (pick to the
+/// first export call), `upload.purpose.analysisProxy` (clips picked for a phone-rendering account),
+/// `reserve.overlappingTranscodes` (proxy transcodes that started while the held reservation waited for its answer),
+/// `gate.proxy.duringReserve` / `gate.proxy.maxActive`, `sha256.pickFiles` / `sha256.pickBytes` (hashes of a file as
+/// large as a picked original), and the `untick.*`, `thumb.*`, `put.*` and `upload.leftover.*` readings the
+/// scenarios' variants need.
+///
+/// A reservation belongs to the clip whose original it describes: the five picks differ in size, so the original's
+/// byte count (the proxy contract's `original.byte_count`, else the file's own size) names the clip whatever the
+/// upload is called. Later requests belong to a reservation by the media id the fixture handed out for it.
 final class PerfUploadBench: @unchecked Sendable {
     static let shared = PerfUploadBench()
 
@@ -28,11 +34,6 @@ final class PerfUploadBench: @unchecked Sendable {
 
     static func identifier(_ index: Int) -> String { "\(namePrefix)\(index)" }
 
-    private static func clipIndex(in name: String) -> Int? {
-        guard let range = name.range(of: namePrefix) else { return nil }
-        return Int(name[range.upperBound...].prefix { $0.isNumber })
-    }
-
     /// Each pick is one of the bundled clips with a `free` box of its own length appended, so the five files differ in
     /// bytes and in size (a hash of "one of the picked originals" is then recognisable by its byte count alone).
     private static func clipData(_ index: Int) -> Data? {
@@ -44,7 +45,10 @@ final class PerfUploadBench: @unchecked Sendable {
         return data
     }
 
-    static let pickSizes: Set<Int64> = Set((0..<clipCount).compactMap { clipData($0).map { Int64($0.count) } })
+    /// Clip index by the byte count of its original.
+    static let clipsBySize: [Int64: Int] = Dictionary(uniqueKeysWithValues: (0..<clipCount).compactMap { index in
+        clipData(index).map { (Int64($0.count), index) }
+    })
 
     private let lock = NSLock()
     private var pickedAt: UInt64?
@@ -54,7 +58,9 @@ final class PerfUploadBench: @unchecked Sendable {
     private var attachedIDs: Set<String> = []
     private var fullReads = 0
     private var uplinkFreeAt: UInt64 = 0
-    private var sampledPutHold = false
+    private var heldFirstPut = false
+    private var heldFirstReserve = false
+    private var transcodesAtHeldReserve: Int?
     /// What the picker would upload for this account, read when the bench is mounted so the pick itself waits for nothing.
     @MainActor private var purpose: UploadPurpose?
 
@@ -80,6 +86,7 @@ final class PerfUploadBench: @unchecked Sendable {
         counters.increment("upload.picks")
         for index in 0..<Self.clipCount {
             let identifier = Self.identifier(index)
+            if purpose == .analysisProxy { counters.increment("upload.purpose.analysisProxy") }
             model.uploads.select(.init(assetIdentifier: identifier, projectID: project.id, role: .clip, purpose: purpose,
                                        itemID: nil, limit: nil, attachedMediaIDs: [])) {
                 try await PhotoItemFileLoader(exporter: PerfLibraryExporter()).load(identifier: identifier, hasProvider: false) { @Sendable in nil }
@@ -99,7 +106,6 @@ final class PerfUploadBench: @unchecked Sendable {
             capabilities: capabilities?.phoneRendering, creationMode: capabilities?.creationMode,
             capabilitiesLoaded: capabilities != nil, sourcePurposes: [], role: .clip)
         purpose = destination == .phone ? .analysisProxy : .cloudRenderSource
-        counters.set("upload.purpose.analysisProxy", purpose == .analysisProxy ? 1 : 0)
         counters.set("upload.ready", 1)
     }
 
@@ -166,14 +172,35 @@ final class PerfUploadBench: @unchecked Sendable {
             if PerfFixture.reserveDelayMS > 0 { counters.setOnce("reserve.delayMs", PerfFixture.reserveDelayMS) }
         } else if PerfFixture.isFullProjectionRead(request) {
             lock.lock(); defer { lock.unlock() }
-            guard !reservedClips.isEmpty, attachedIDs.count < expectedAttaches else { return }
+            guard !reservedBytes.isEmpty, attachedIDs.count < expectedAttaches else { return }
             fullReads += 1
             counters.set("upload.fullReads", fullReads)
         }
     }
 
+    /// `KRIA_FIXTURE_RESERVE_DELAY_MS`: how long the first reservation is held, or nil for any other request. Only the
+    /// first: while it waits, the other clips are still to be transcoded, and `heldReserveAnswered` counts how many
+    /// started meanwhile. Today the reserving clip keeps the one proxy-export slot across the call, so none can.
+    func reserveHold(for request: URLRequest) -> TimeInterval? {
+        guard PerfFixture.reserveDelayMS > 0, request.httpMethod == "POST", request.url?.path.hasSuffix("/upload-urls") == true else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        guard !heldFirstReserve else { return nil }
+        heldFirstReserve = true
+        transcodesAtHeldReserve = counters.snapshot()["upload.proxyTranscode.started"] ?? 0
+        counters.setOnce("reserve.delayMs", PerfFixture.reserveDelayMS)
+        return TimeInterval(PerfFixture.reserveDelayMS) / 1000 + PerfFixture.delay(for: request)
+    }
+
+    func heldReserveAnswered() {
+        lock.lock(); defer { lock.unlock() }
+        guard let before = transcodesAtHeldReserve else { return }
+        counters.setOnce("reserve.overlappingTranscodes", (counters.snapshot()["upload.proxyTranscode.started"] ?? 0) - before)
+    }
+
     /// How long the storage PUT takes: the hold, its turn on the uplink (one upload's bytes at a time, which costs the
     /// same total as sharing the rate), then its bytes at `KRIA_FIXTURE_UPLINK_KBPS`. Nil for any other request.
+    /// The first held PUT sets `put.holding` when it arrives, so a test can look at the composer while storage has
+    /// taken nothing yet (`upload.puts`, counted at the answer, is still 0 then).
     func putDelay(for request: URLRequest) -> TimeInterval? {
         guard request.httpMethod == "PUT", request.url?.host == "fixture.invalid", let mediaID = request.url?.lastPathComponent else { return nil }
         let hold = PerfFixture.putHoldMS
@@ -185,13 +212,10 @@ final class PerfUploadBench: @unchecked Sendable {
             finish = start + UInt64(Double(bytes) * 8 / Double(PerfFixture.uplinkKbps) * 1_000_000)
             uplinkFreeAt = finish
         }
-        if hold > 0, !sampledPutHold {
-            sampledPutHold = true
-            // Read just before the first held PUT lets go: is Send enabled while storage has taken nothing yet?
-            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(max(0, hold - 100))) {
-                PerfCounters.shared.setOnce("put.holdMs", hold)
-                PerfCounters.shared.setOnce("send.enabledWhilePutBlocked", PerfCounters.shared.snapshot()["composer.canSend"] ?? 0)
-            }
+        if hold > 0, !heldFirstPut {
+            heldFirstPut = true
+            counters.setOnce("put.holdMs", hold)
+            counters.set("put.holding", 1)
         }
         return TimeInterval(finish - now) / 1_000_000_000 + PerfFixture.delay(for: request)
     }
@@ -202,8 +226,11 @@ final class PerfUploadBench: @unchecked Sendable {
         for (file, reservation) in zip(files, reservations) {
             guard let mediaID = reservation["media_id"] as? String else { continue }
             counters.increment("upload.reserves")
-            reservedBytes[mediaID] = (file["file_size_bytes"] as? NSNumber)?.int64Value ?? 0
-            guard let clip = Self.clipIndex(in: file["filename"] as? String ?? "") else { continue }
+            let size = (file["file_size_bytes"] as? NSNumber)?.int64Value ?? 0
+            reservedBytes[mediaID] = size
+            let contract = (file["upload_contract"] as? [String: Any])?["proxy"] as? [String: Any]
+            let originalSize = ((contract?["original"] as? [String: Any])?["byte_count"] as? NSNumber)?.int64Value ?? size
+            guard let clip = Self.clipsBySize[originalSize] else { continue }
             reservedClips[mediaID] = clip
             if clip == Self.untickedClip, PerfFixture.untickAfterMS != nil { counters.increment("untick.requests") }
         }

@@ -26,6 +26,7 @@ enum Perf {
         registry.store(key, state)
         #if DEBUG
         TalkBench.shared.began(key)
+        PerfCounters.shared.snapshotWorkBegan(at: String(describing: name))
         #endif
     }
 
@@ -251,20 +252,32 @@ final class PerfCounters: @unchecked Sendable {
         return counts
     }
 
-    /// The intervals whose first end keeps a copy of the request, download and hash counts as they stood then
-    /// (`@<interval> <counter>`), so "requests before the first frame" is read at the frame and not at whatever
-    /// moment a test next looks.
+    /// The intervals whose every end writes the requests, downloads and hashes made since its begin
+    /// (`@<interval> <counter>`, replaced at each end) and counts the ends (`@<interval>`), so "requests between the tap
+    /// and the frame" is read at the frame and not at whatever moment a test next looks.
     static let snapshotIntervals: Set<String> = ["editor.tap.toFrame"]
+    private var workAtBegin: [String: [String: Int]] = [:]
+
+    private static func isWork(_ key: String) -> Bool {
+        key.hasPrefix("net ") || key.hasPrefix("source.") || key.hasPrefix("sha256.")
+    }
+
+    func snapshotWorkBegan(at interval: String) {
+        guard Self.snapshotIntervals.contains(interval) else { return }
+        lock.lock(); defer { lock.unlock() }
+        workAtBegin[interval] = counts.filter { Self.isWork($0.key) }
+    }
 
     func snapshotWork(at interval: String) {
         guard Self.snapshotIntervals.contains(interval) else { return }
         lock.lock(); defer { lock.unlock() }
         let marker = "@\(interval)"
-        guard counts[marker] == nil else { return }
-        counts[marker] = 1
-        for (key, value) in counts where key.hasPrefix("net ") || key.hasPrefix("source.") || key.hasPrefix("sha256.") {
-            counts["\(marker) \(key)"] = value
+        let before = workAtBegin.removeValue(forKey: interval) ?? [:]
+        for key in counts.keys where key.hasPrefix("\(marker) ") { counts[key] = nil }
+        for (key, value) in counts where Self.isWork(key) {
+            counts["\(marker) \(key)"] = value - (before[key] ?? 0)
         }
+        counts[marker, default: 0] += 1
     }
 
     func reset() {

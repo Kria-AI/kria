@@ -1,4 +1,6 @@
 #if DEBUG
+import AVFoundation
+import CryptoKit
 import Foundation
 import KriaMediaEngine
 import SwiftData
@@ -26,10 +28,11 @@ import SwiftUI
 /// | `KRIA_FIXTURE_GALLERY_LIST_DELAY_MS` | every `GET /me/jobs` answers this much later |
 /// | `KRIA_CHAT_SEED_MEDIA`           | every seeded chat has this many attached clips whose thumbnails load from the network, re-signed on every read |
 /// | `KRIA_EDITOR_SAVE_FIXTURE`       | `1` = the editor fixture has one text element and accepts Save (`editor-commit`): each Save is a new generation |
+/// | `KRIA_EDITOR_LOCAL_SOURCES`      | `1` = the editor's source clips are originals on this phone (`local_required`), bound in the project's source store |
 /// | `KRIA_FIXTURE_UPLOAD_BENCH`      | `1` = the upload bench: `perf-pick-five` picks five clips through the app's own pipeline (see `PerfUploadBench`) |
 /// | `KRIA_FIXTURE_UPLINK_KBPS`       | the storage PUT takes its bytes at this rate, one upload's bytes at a time; unset = no pacing |
 /// | `KRIA_FIXTURE_PUT_HOLD_MS`       | every storage PUT is held this long first (storage that accepts nothing yet) |
-/// | `KRIA_FIXTURE_RESERVE_DELAY_MS`  | every `POST .../upload-urls` answers this much later |
+/// | `KRIA_FIXTURE_RESERVE_DELAY_MS`  | the first `POST .../upload-urls` answers this much later (see `PerfUploadBench.reserveHold`) |
 /// | `KRIA_FIXTURE_EXPORT_HOLD_MS`    | every Photos export stand-in takes this much longer (an asset still in iCloud) |
 /// | `KRIA_FIXTURE_UNTICK_AFTER_MS`   | the bench un-chooses its first clip this long after the pick |
 ///
@@ -45,6 +48,7 @@ enum PerfFixture {
     static var galleryListDelayMS: Int { Int(env["KRIA_FIXTURE_GALLERY_LIST_DELAY_MS"] ?? "") ?? 0 }
     static var seedMediaCount: Int { Int(env["KRIA_CHAT_SEED_MEDIA"] ?? "") ?? 0 }
     static var editorSaveFixture: Bool { editorFixture && env["KRIA_EDITOR_SAVE_FIXTURE"] == "1" }
+    static var editorLocalSources: Bool { editorFixture && env["KRIA_EDITOR_LOCAL_SOURCES"] == "1" }
     static var uploadBench: Bool { env["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" }
     static var uplinkKbps: Int { Int(env["KRIA_FIXTURE_UPLINK_KBPS"] ?? "") ?? 0 }
     static var putHoldMS: Int { Int(env["KRIA_FIXTURE_PUT_HOLD_MS"] ?? "") ?? 0 }
@@ -76,7 +80,6 @@ enum PerfFixture {
         if fullProjectionMS > 0, isFullProjectionRead(request) { milliseconds += fullProjectionMS }
         if capabilitiesDelayMS > 0, request.url?.path == "/creation-threads/capabilities" { milliseconds += capabilitiesDelayMS }
         if galleryListDelayMS > 0, request.url?.path == "/me/jobs" { milliseconds += galleryListDelayMS }
-        if reserveDelayMS > 0, request.httpMethod == "POST", request.url?.path.hasSuffix("/upload-urls") == true { milliseconds += reserveDelayMS }
         if editorFixture, editorTimelineMS > 0, (request.httpMethod ?? "GET") == "GET", let url = request.url {
             let parts = url.path.split(separator: "/")
             if parts.count == 5, parts[0] == "generative-jobs", parts[2] == "variants", parts[4] == "timeline" {
@@ -92,6 +95,18 @@ enum PerfFixture {
             }
         }
         return TimeInterval(milliseconds) / 1000
+    }
+
+    /// The hold a slow-route knob actually put on a request, written when the response is scheduled (a build that no
+    /// longer waits for the answer may end the run before it arrives): `capabilities.delayMs`, `gallery.listDelayMs`.
+    static func recordScheduledDelay(_ request: URLRequest, seconds: TimeInterval) {
+        guard countersProbe else { return }
+        let key = switch request.url?.path ?? "" {
+        case "/creation-threads/capabilities" where capabilitiesDelayMS > 0: "capabilities.delayMs"
+        case "/me/jobs" where galleryListDelayMS > 0: "gallery.listDelayMs"
+        default: ""
+        }
+        if !key.isEmpty { PerfCounters.shared.setOnce(key, Int(seconds * 1000)) }
     }
 
     static func isFullProjectionRead(_ request: URLRequest) -> Bool {
@@ -214,10 +229,11 @@ enum PerfFixture {
         }
         if parts.count == 5, parts[0] == "generative-jobs", parts[2] == "variants", parts[4] == "timeline" {
             let clips: [[String: Any]] = editorSourceFiles.indices.map { index in
-                ["clip_index": index, "native_source": [
-                    "media_id": "clip-\(index)", "source_url": "https://\(PerfSourceURLProtocol.host)/clip\(index).mp4",
-                    "original": NSNull(), "local_required": false,
-                ] as [String: Any]]
+                let source: [String: Any] = editorLocalSources
+                    ? PerfLocalOriginals.shared.nativeSource(threadID: parts[1], index: index)
+                    : ["media_id": "clip-\(index)", "source_url": "https://\(PerfSourceURLProtocol.host)/clip\(index).mp4",
+                       "original": NSNull(), "local_required": false]
+                return ["clip_index": index, "native_source": source]
             }
             let changed = editorChangedHandoff && PerfEditorHandoffState.shared.hasChanged(parts[1])
             let generation = editorSaveFixture ? PerfEditorSaveState.shared.generation(parts[1]) : changed ? "gen-2" : "gen-1"
@@ -235,7 +251,7 @@ enum PerfFixture {
         SHA256Fingerprinter.observer = { byteCount in
             PerfCounters.shared.increment("sha256.files")
             PerfCounters.shared.increment("sha256.bytes", by: Int(byteCount))
-            if uploadBench, PerfUploadBench.pickSizes.contains(byteCount) {
+            if uploadBench, PerfUploadBench.clipsBySize[byteCount] != nil {
                 PerfCounters.shared.increment("sha256.pickFiles")
                 PerfCounters.shared.increment("sha256.pickBytes", by: Int(byteCount))
             }
@@ -606,6 +622,77 @@ extension PerfEditorSaveState {
             data.append(buffer, count: count)
         }
         return data
+    }
+}
+
+/// `KRIA_EDITOR_LOCAL_SOURCES`: the editor's three source clips as originals already on this phone, the way a clip the
+/// creator uploaded from it is: a file in the project's `originals`, bound to its media id in the source store, which
+/// the server reports as `local_required` with the original's digest. Hashed here with CryptoKit, not through
+/// `SHA256Fingerprinter`, so the fixture's own preparation never shows in `sha256.files`.
+final class PerfLocalOriginals: @unchecked Sendable {
+    static let shared = PerfLocalOriginals()
+    private let lock = NSLock()
+    private var prepared: [String: [String: Any]] = [:]
+
+    /// The `native_source` for clip `index` of the chat `threadID`, preparing its original on first use.
+    func nativeSource(threadID: String, index: Int) -> [String: Any] {
+        let mediaID = "local-clip-\(index)"
+        let key = "\(threadID.lowercased())/\(index)"
+        lock.lock(); defer { lock.unlock() }
+        if let ready = prepared[key] { return ready }
+        let source: [String: Any]
+        do {
+            source = ["media_id": mediaID, "source_url": NSNull(), "local_required": true,
+                      "original": try Self.prepare(threadID: threadID, index: index, mediaID: mediaID)]
+        } catch {
+            PerfCounters.shared.increment("fixture.localOriginal.failed")
+            return ["media_id": mediaID, "source_url": NSNull(), "local_required": true, "original": NSNull()]
+        }
+        prepared[key] = source
+        return source
+    }
+
+    private static func prepare(threadID: String, index: Int, mediaID: String) throws -> [String: Any] {
+        guard let projectID = UUID(uuidString: threadID),
+              let bundled = Bundle.main.url(forResource: PerfFixture.editorSourceFiles[index], withExtension: "mp4") else {
+            throw URLError(.fileDoesNotExist)
+        }
+        let project = BackgroundUploadCoordinator.projectDirectory(projectID)
+        try project.createIfNeeded()
+        let name = "perf-local-\(index).mp4"
+        let file = project.originals.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: file.path) { try FileManager.default.copyItem(at: bundled, to: file) }
+        let data = try Data(contentsOf: file)
+        let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let probe = try probe(file)
+        try SourceAssetStore(project: project).bind(mediaID: mediaID, original: MediaAsset(
+            id: "perf-local-\(index)", relativePath: "originals/\(name)",
+            fingerprint: AssetFingerprint(hex: hex, byteCount: Int64(data.count)), duration: probe.duration,
+            naturalSize: MediaSize(width: probe.size.width, height: probe.size.height), frameRate: probe.frameRate))
+        return ["kind": "video", "sha256": hex, "byte_count": data.count, "duration_s": probe.duration,
+                "width": Int(probe.size.width), "height": Int(probe.size.height), "orientation_degrees": 0, "has_audio": probe.hasAudio]
+    }
+
+    private struct Probe: Sendable { let duration: Double; let size: CGSize; let frameRate: Double; let hasAudio: Bool }
+
+    /// The fixture answers requests synchronously; the clip's tracks load asynchronously, so wait for them here.
+    private static func probe(_ file: URL) throws -> Probe {
+        final class Outcome: @unchecked Sendable { var value: Result<Probe, any Error> = .failure(URLError(.timedOut)) }
+        let done = DispatchSemaphore(value: 0), outcome = Outcome()
+        Task.detached {
+            do {
+                let asset = AVURLAsset(url: file)
+                guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw URLError(.cannotDecodeContentData) }
+                let (size, rate) = try await track.load(.naturalSize, .nominalFrameRate)
+                outcome.value = .success(Probe(duration: try await asset.load(.duration).seconds, size: size, frameRate: Double(rate),
+                                               hasAudio: !(try await asset.loadTracks(withMediaType: .audio)).isEmpty))
+            } catch {
+                outcome.value = .failure(error)
+            }
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + 10) == .success else { throw URLError(.timedOut) }
+        return try outcome.value.get()
     }
 }
 

@@ -69,25 +69,29 @@ final class PerfUITests: XCTestCase {
         app.terminate()
     }
 
-    /// Sums of `perf-counters` readings, so a counter can be reported per iteration.
+    /// `perf-counters` readings, one per iteration, so a counter can be reported per iteration.
     private struct CounterBook {
-        private(set) var totals: [String: Int] = [:]
-        private(set) var samples = 0
+        /// Fed from inside `measure`, which runs its block once more than it records, first, as a warm-up: that reading
+        /// is dropped, so the counters describe the same iterations as the metrics.
+        let measured: Bool
+        private(set) var readings: [[String: Int]] = []
+        private var warmedUp = false
+        init(measured: Bool = false) { self.measured = measured }
         mutating func add(_ reading: [String: Int]) {
-            for (key, value) in reading { totals[key, default: 0] += value }
-            samples += 1
+            if measured, !warmedUp { warmedUp = true; return }
+            readings.append(reading)
         }
-        /// `PERF <test> key=average ...` for the keys `prefixes` select: requests per route, rebuilds, fetches.
-        /// `always` names keys printed even when they never ticked: a counter that is absent from a result reads as
-        /// "not measured" to `zero_wait_gates.py`, and a gate that wants zero needs the zero written down.
+        /// One `PERF <test> key=value ...` line per iteration for the keys `prefixes` select (requests per route,
+        /// rebuilds, fetches); `bench_report.py` averages the lines and keeps each key's values. Every line names the
+        /// same keys, a key an iteration never ticked as 0. `always` names keys printed even when no iteration ticked
+        /// them: a counter that is absent from a result reads as "not measured" to `zero_wait_gates.py`, and a gate that
+        /// wants zero needs the zero written down.
         func report(_ test: String, prefixes: [String], always: [String] = []) {
-            guard samples > 0 else { return }
-            var totals = totals
-            for key in always where totals[key] == nil { totals[key] = 0 }
-            let pairs = totals.filter { entry in always.contains(entry.key) || prefixes.contains { entry.key.hasPrefix($0) } }
-                .sorted { $0.key < $1.key }
-                .map { "\($0.key.replacingOccurrences(of: " ", with: "_"))=\(String(format: "%.2f", Double($0.value) / Double(samples)))" }
-            print("PERF \(test) \(pairs.joined(separator: " "))")
+            let keys = Set(readings.flatMap(\.keys)).filter { key in prefixes.contains { key.hasPrefix($0) } }.union(always).sorted()
+            for reading in readings {
+                let pairs = keys.map { "\($0.replacingOccurrences(of: " ", with: "_"))=\(reading[$0] ?? 0)" }
+                print("PERF \(test) \(pairs.joined(separator: " "))")
+            }
         }
     }
 
@@ -117,7 +121,7 @@ final class PerfUITests: XCTestCase {
     /// App start until a transcript row is on screen, with the chat list cached and the network slow.
     func testLaunchToTranscript() {
         warmCache()
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("launch.toTranscript"), interval("launch.toPixels"), interval("launch.init"), interval("appmodel.init")], options: options) {
             let app = makeApp()
             app.launch()
@@ -134,7 +138,7 @@ final class PerfUITests: XCTestCase {
     func testLaunchExpiredToken() {
         let environment = ["KRIA_FIXTURE_EXPIRED_TOKEN": "1"]
         warmCache(environment)
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("launch.toTranscript"), interval("launch.toPixels")], options: options) {
             let app = makeApp(environment)
             app.launch()
@@ -170,17 +174,16 @@ final class PerfUITests: XCTestCase {
     /// screen meanwhile. Then the same launch with no connection at all, and a first launch (nothing on disk) with
     /// the slow read, each once.
     func testColdLaunchCapabilitiesSlow() {
+        continueAfterFailure = false
         let slow = ["KRIA_FIXTURE_CAPABILITIES_DELAY_MS": "10000"]
         warmCache()
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("launch.toTranscript"), interval("launch.toPixels")], options: options) {
             let app = makeApp(slow)
             app.launch()
             let shown = transcriptRows(app).firstMatch.waitForExistence(timeout: 30)
             XCTAssertTrue(shown, "The transcript never appeared")
-            var reading = launchReading(app, transcriptShown: shown)
-            reading["capabilities.delayMs"] = 10_000
-            book.add(reading)
+            book.add(launchReading(app, transcriptShown: shown))
             app.terminate()
         }
         book.report("testColdLaunchCapabilitiesSlow", prefixes: Self.launchPrefixes, always: Self.launchAlways)
@@ -212,6 +215,30 @@ final class PerfUITests: XCTestCase {
         after.reduce(into: [:]) { $0[$1.key] = $1.value - (before[$1.key] ?? 0) }
     }
 
+    /// Waits until none of the counters `prefixes` select has moved for `quiet` seconds (and, with `idleNetwork`, no API
+    /// request is in flight), and returns that reading. Two seconds outlasts the chat's 0.5 s settle before it warms
+    /// the editor and the fixture's latency, so work a step set off lands before the next snapshot, not in it. The
+    /// chat's own poll backs off to one read every 8 s while nothing changes, so it leaves such gaps.
+    @discardableResult
+    private func waitForQuiet(_ app: XCUIApplication, prefixes: [String] = ["net ", "source.", "sha256.", "editor."],
+                              idleNetwork: Bool = true, quiet: TimeInterval = 2, timeout: TimeInterval = 90,
+                              file: StaticString = #filePath, line: UInt = #line) -> [String: Int] {
+        func watched(_ reading: [String: Int]) -> [String: Int] { reading.filter { entry in prefixes.contains { entry.key.hasPrefix($0) } } }
+        let deadline = Date().addingTimeInterval(timeout)
+        var reading = counters(app)
+        var stillSince = Date()
+        while Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+            let next = counters(app)
+            if watched(next) != watched(reading) || (idleNetwork && (next["net.inFlight"] ?? 0) > 0) { stillSince = Date() }
+            reading = next
+            if Date().timeIntervalSince(stillSince) >= quiet { return reading }
+        }
+        let moving = watched(reading).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+        XCTFail("The app never went quiet; in flight \(reading["net.inFlight"] ?? 0), last \(moving)", file: file, line: line)
+        return reading
+    }
+
     // MARK: Zero-wait: picking clips
 
     private var uploadEnvironment: [String: String] {
@@ -228,12 +255,18 @@ final class PerfUITests: XCTestCase {
         "upload.attached", "upload.puts", "upload.reserves", "upload.fullReads", "upload.failures", "upload.recordsLeft",
         "upload.turns.beforeLastAttach", "upload.turns.afterLastAttach", "upload.thumbnail.shown",
         "sha256.pickBytes", "sha256.pickFiles", "gate.proxy.duringReserve", "gate.proxy.maxActive", "export.startDelayMs",
+        "upload.attach.preRead", "upload.purpose.analysisProxy", "upload.proxyTranscode.started",
     ] + commonAlways
 
     /// One pick of five clips, from a fresh launch to the turn the creator sends with them: types a prompt, taps the
     /// bench's pick, taps Send as soon as the composer allows it, and waits for `attached` clips and the accepted turn.
     /// Returns the settled counters with `send.enabledMs`, the wait from the pick to an enabled Send as the test saw it.
-    private func pickFiveClips(_ app: XCUIApplication, attached: Int, file: StaticString = #filePath, line: UInt = #line) -> [String: Int] {
+    ///
+    /// `sendWhilePutHeld`: before looking for an enabled Send, waits until the first storage PUT is being held and reads
+    /// the composer's Send then (`send.enabledWhilePutBlocked`); `send.readWhilePutHeld` is 1 when no PUT had been
+    /// answered by the time that read returned.
+    private func pickFiveClips(_ app: XCUIApplication, attached: Int, sendWhilePutHeld: Bool = false,
+                               file: StaticString = #filePath, line: UInt = #line) -> [String: Int] {
         app.launch()
         waitForTranscript(app)
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Message Kria'")).firstMatch
@@ -249,6 +282,13 @@ final class PerfUITests: XCTestCase {
         // a touch at their place does.
         pick.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let picked = Date()
+        var observed: [String: Int] = [:]
+        if sendWhilePutHeld {
+            let held = countersWhen(app, timeout: 120) { $0["put.holding"] == 1 }
+            XCTAssertEqual(held["put.holding"], 1, "No storage PUT was ever held", file: file, line: line)
+            observed["send.enabledWhilePutBlocked"] = send.isEnabled ? 1 : 0
+            observed["send.readWhilePutHeld"] = (counters(app)["upload.puts"] ?? 0) == 0 ? 1 : 0
+        }
         var enabledMS = -1
         while Date().timeIntervalSince(picked) < 120 {
             // The composer needs a moment to hear about the pick; an enabled Send before that is the old state.
@@ -270,6 +310,7 @@ final class PerfUITests: XCTestCase {
         reading = countersWhen(app, timeout: 10) { ($0["upload.audits"] ?? 0) >= 1 }
         XCTAssertEqual(reading["upload.audits"] ?? 0, 1, "The settled reading was never taken", file: file, line: line)
         reading["send.enabledMs"] = enabledMS
+        reading.merge(observed) { _, test in test }
         // How often a pending row drew its thumbnail depends on how the list happened to redraw; whether one did does not.
         reading["upload.thumbnail.shown"] = min(1, reading["upload.thumbnail.shown"] ?? 0)
         return reading
@@ -279,7 +320,8 @@ final class PerfUITests: XCTestCase {
     /// the tap to the first thumbnail, to an enabled Send, to the accepted turn and to the last attach, the pipeline's
     /// own `talk.use.*` segments, and what it cost in requests, hashing and export slots.
     func testPickFiveClipsToAttached() {
-        var book = CounterBook()
+        continueAfterFailure = false
+        var book = CounterBook(measured: true)
         let segments = ["stageCopy", "proxyGateWait", "import", "proxyTranscode", "contract", "reserve", "put", "attach"]
         let metrics = ["upload.pick.toThumbnail", "upload.pick.toSendEnabled", "upload.pick.toTurnAccepted", "upload.pick.toLastAttached"].map(interval)
             + segments.map { interval("talk.use.\($0)") }
@@ -291,10 +333,12 @@ final class PerfUITests: XCTestCase {
         book.report("testPickFiveClipsToAttached", prefixes: Self.uploadPrefixes, always: Self.uploadAlways)
     }
 
-    private func pickFiveClipsVariant(_ test: String, _ environment: [String: String], attached: Int = 5, always: [String]) {
+    private func pickFiveClipsVariant(_ test: String, _ environment: [String: String], attached: Int = 5,
+                                      sendWhilePutHeld: Bool = false, always: [String]) {
+        continueAfterFailure = false
         let app = makeApp(reset: true, uploadEnvironment.merging(environment) { $1 })
         var book = CounterBook()
-        book.add(pickFiveClips(app, attached: attached))
+        book.add(pickFiveClips(app, attached: attached, sendWhilePutHeld: sendWhilePutHeld))
         app.terminate()
         book.report(test, prefixes: Self.uploadPrefixes, always: Self.uploadAlways + always)
     }
@@ -312,15 +356,18 @@ final class PerfUITests: XCTestCase {
                              always: ["untick.requests", "untick.tmpFiles", "untick.exports", "untick.afterMs"])
     }
 
-    /// Every reservation two seconds slow: does a clip keep its proxy-export slot while it waits for the server?
+    /// The first reservation three seconds slow: do the other clips' proxy transcodes go on while it waits
+    /// (`reserve.overlappingTranscodes`), or does the reserving clip keep the one export slot across the call?
     func testPickFiveClipsReserveDelayed() {
-        pickFiveClipsVariant("testPickFiveClipsReserveDelayed", ["KRIA_FIXTURE_RESERVE_DELAY_MS": "2000"], always: ["reserve.delayMs"])
+        pickFiveClipsVariant("testPickFiveClipsReserveDelayed", ["KRIA_FIXTURE_RESERVE_DELAY_MS": "3000"],
+                             always: ["reserve.delayMs", "reserve.overlappingTranscodes"])
     }
 
-    /// Storage takes nothing for four seconds: is Send enabled meanwhile, and when does the turn go out?
+    /// Storage takes nothing for four seconds: is Send enabled while the first PUT is held, and when does the turn go
+    /// out? Send is tapped as soon as it is enabled, which today is after the clips attach.
     func testPickFiveClipsPutBlocked() {
-        pickFiveClipsVariant("testPickFiveClipsPutBlocked", ["KRIA_FIXTURE_PUT_HOLD_MS": "4000"],
-                             always: ["send.enabledWhilePutBlocked", "put.holdMs"])
+        pickFiveClipsVariant("testPickFiveClipsPutBlocked", ["KRIA_FIXTURE_PUT_HOLD_MS": "4000"], sendWhilePutHeld: true,
+                             always: ["send.enabledWhilePutBlocked", "send.readWhilePutHeld", "put.holdMs"])
     }
 
     // MARK: Opening chats
@@ -344,7 +391,7 @@ final class PerfUITests: XCTestCase {
         app.launch()
         waitForTranscript(app)
         var next = 10
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         var before = counters(app)
         measure(metrics: [interval("chat.open"), interval("chat.toPixels"), interval("drawer.open")], options: options) {
             let title = "Chat \(next)"
@@ -485,7 +532,7 @@ final class PerfUITests: XCTestCase {
     /// A first open: nothing downloaded yet, so the editor fetches the job, downloads and hashes three clips, and builds
     /// the preview.
     func testEditorOpen() {
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("editor.open"), interval("editor.preview")], options: options) {
             let app = makeApp(reset: true, editorEnvironment)
             app.launch()
@@ -505,7 +552,7 @@ final class PerfUITests: XCTestCase {
         waitForTranscript(warm)
         openEditor(warm)
         warm.terminate()
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("editor.open"), interval("editor.preview")], options: options) {
             let app = makeApp(editorEnvironment)
             app.launch()
@@ -526,7 +573,7 @@ final class PerfUITests: XCTestCase {
     func testEditorOpenAfterIdleWarmingOff() { openEditorAfterIdle(warm: false, name: "testEditorOpenAfterIdleWarmingOff") }
 
     private func openEditorAfterIdle(warm: Bool, name: String) {
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("editor.tap.toFrame")], options: options) {
             let app = makeApp(reset: true, editorEnvironment.merging(["KRIA_EDITOR_WARM_DISABLED": warm ? "0" : "1"]) { $1 })
             app.launch()
@@ -570,7 +617,7 @@ final class PerfUITests: XCTestCase {
     /// Measures `editor.edit.toFrame` (the edit, or the end of its gesture, to the first admitted frame that shows it)
     /// over `edit`, once per iteration, with the counters each edit moved. `edit` gets the iteration number.
     private func measureEdits(_ test: String, in app: XCUIApplication, stages: [String], _ edit: (Int) -> Void) {
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         var iteration = 0
         var before = counters(app)
         measure(metrics: ([""] + stages).map { interval("editor.edit" + ($0.isEmpty ? ".toFrame" : "." + $0)) }, options: options) {
@@ -586,6 +633,7 @@ final class PerfUITests: XCTestCase {
 
     /// One character typed into a text element that is on screen.
     func testEditTextToFrame() {
+        continueAfterFailure = false
         let app = launchEditor(saveEditorEnvironment)
         let text = editText(in: app)
         measureEdits("testEditTextToFrame", in: app, stages: ["compile", "inPlace", "textStore"]) { _ in text.typeText("a") }
@@ -607,6 +655,7 @@ final class PerfUITests: XCTestCase {
 
     /// The first clip's source window made shorter, then longer, by its trailing handle in the Range sheet.
     func testEditTrimToFrame() {
+        continueAfterFailure = false
         let app = launchEditor(editorEnvironment)
         let clip = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
         XCTAssertTrue(clip.waitForExistence(timeout: 20), "The timeline has no first clip")
@@ -624,6 +673,7 @@ final class PerfUITests: XCTestCase {
 
     /// The first clip moved down one place in the Reorder sheet and applied.
     func testEditReorderToFrame() {
+        continueAfterFailure = false
         let app = launchEditor(editorEnvironment)
         let tool = app.buttons["native-editor-tool-reorder"]
         XCTAssertTrue(tool.waitForExistence(timeout: 20), "The editor has no Reorder tool")
@@ -637,91 +687,102 @@ final class PerfUITests: XCTestCase {
         }
     }
 
-    /// A text-only Save, then the editor closed and opened again in the same session: the downloads, file hashes and
-    /// preview builds each caused, and whether the preview was covered by "Preparing preview" / "Applying your edit".
-    func testSaveRebaseDownloads() {
-        let app = launchEditor(saveEditorEnvironment)
+    /// A text-only Save, then the editor closed and opened again in the same session, as four spans of counters that
+    /// meet end to end: `open.*` (launch to just before Save, the text edit included), `save.*` (the Save tap to the
+    /// Back tap), `close.*` (the Back tap to the reopen tap, the chat's own warm-up of the editor included) and
+    /// `reopen.*` (the reopen tap until the app is quiet). Each span ends once the app has gone quiet, so the downloads,
+    /// file hashes and preview builds a step set off land in that step's span. `save.editor.commits` shows the Save
+    /// reached the server: a clean editor's Save already reads "Saved".
+    func testSaveRebaseDownloads() { saveCloseReopen("testSaveRebaseDownloads", saveEditorEnvironment) }
+
+    /// The same, with the source clips as originals on this phone (`local_required`), as for a creator's own uploads:
+    /// those are hashed again whenever the editor resolves them, where downloaded clips are found by their cache key.
+    func testSaveRebaseLocalOriginals() {
+        saveCloseReopen("testSaveRebaseLocalOriginals", saveEditorEnvironment.merging(["KRIA_EDITOR_LOCAL_SOURCES": "1"]) { $1 })
+    }
+
+    private func saveCloseReopen(_ test: String, _ environment: [String: String]) {
+        continueAfterFailure = false
+        let app = launchEditor(environment)
         editText(in: app).typeText(" now")
         app.buttons["native-editor-text-inspector-done"].tap()
         let closeText = app.buttons["native-editor-text-done"]
         if closeText.waitForExistence(timeout: 5) { closeText.tap() }
         let save = app.buttons["native-editor-save"]
         XCTAssertTrue(save.waitForExistence(timeout: 10) && save.isEnabled, "The text edit left nothing to save")
-        // The edit's own frame is behind us; what follows is the Save's.
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        let beforeSave = counters(app)
+        let beforeSave = waitForQuiet(app)
         save.tap()
         let tapped = Date()
         let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Saved'"), object: save)
         let reachedSaved = XCTWaiter.wait(for: [saved], timeout: 90) == .completed
         XCTAssertTrue(reachedSaved, "Save never reached Saved; it reads \(save.label)")
         let savedMS = Int(Date().timeIntervalSince(tapped) * 1000)
-        // Whatever the Save set off (a rebase onto the new generation) has finished when the counters stop moving.
-        var afterSave = counters(app)
-        for _ in 0..<15 {
-            RunLoop.current.run(until: Date().addingTimeInterval(2))
-            let next = counters(app)
-            if Self.editAlways.allSatisfy({ next[$0] == afterSave[$0] }) { break }
-            afterSave = next
-        }
-        let tracked = ["source.download", "sha256.files", "sha256.bytes", "editor.preview.build", "editor.preparingLabel.shown",
-                       "editor.preview.rebuilt", "editor.preview.inPlace", "editor.frame.admitted", "editor.commits"]
-        var reading: [String: Int] = [:]
-        let savedDelta = difference(afterSave, beforeSave)
-        for key in tracked { reading["save." + key] = savedDelta[key] ?? 0 }
-        // The cold open before the edit: shows the same counters tick when the work does happen.
-        for key in ["source.download", "sha256.files", "editor.preview.build"] { reading["open." + key] = beforeSave[key] ?? 0 }
-        reading["save.saved"] = reachedSaved ? 1 : 0
-        reading["save.toSavedMs"] = savedMS
+        let beforeClose = waitForQuiet(app)
 
         app.buttons["native-editor-back"].tap()
         let open = app.buttons["Open editor"]
         XCTAssertTrue(open.waitForExistence(timeout: 20), "Back did not return to the chat")
-        let beforeReopen = counters(app)
+        let beforeReopen = waitForQuiet(app)
         open.tap()
         let frames = beforeReopen["editor.frame.admitted"] ?? 0
-        var afterReopen = countersWhen(app, timeout: 60) { ($0["editor.frame.admitted"] ?? 0) > frames }
-        let opened = (afterReopen["editor.frame.admitted"] ?? 0) > frames
+        let opened = (countersWhen(app, timeout: 60) { ($0["editor.frame.admitted"] ?? 0) > frames }["editor.frame.admitted"] ?? 0) > frames
         XCTAssertTrue(opened, "The reopened editor never showed a frame")
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        afterReopen = counters(app)
-        let reopenDelta = difference(afterReopen, beforeReopen)
-        for key in tracked { reading["reopen." + key] = reopenDelta[key] ?? 0 }
+        let afterReopen = waitForQuiet(app)
+
+        let tracked = ["source.download", "sha256.files", "sha256.bytes", "editor.preview.build", "editor.preparingLabel.shown",
+                       "editor.preview.rebuilt", "editor.preview.inPlace", "editor.frame.admitted", "editor.commits",
+                       "fixture.localOriginal.failed"]
+        var reading: [String: Int] = [:]
+        for key in tracked { reading["open." + key] = beforeSave[key] ?? 0 }
+        for (span, from, to) in [("save", beforeSave, beforeClose), ("close", beforeClose, beforeReopen), ("reopen", beforeReopen, afterReopen)] {
+            let delta = difference(to, from)
+            for key in tracked { reading["\(span).\(key)"] = delta[key] ?? 0 }
+        }
+        reading["save.saved"] = reachedSaved ? 1 : 0
+        reading["save.toSavedMs"] = savedMS
         reading["reopen.opened"] = opened ? 1 : 0
-        reading["main.stalls250"] = afterReopen["main.stalls250"] ?? 0
-        reading["http 5xx"] = afterReopen["http 5xx"] ?? 0
-        reading["http dropped"] = afterReopen["http dropped"] ?? 0
+        for key in ["main.stalls250", "http 5xx", "http dropped"] { reading[key] = afterReopen[key] ?? 0 }
 
         var book = CounterBook()
         book.add(reading)
-        book.report("testSaveRebaseDownloads", prefixes: ["save.", "reopen.", "open."] + Self.commonPrefixes, always: Self.commonAlways)
+        book.report(test, prefixes: ["open.", "save.", "close.", "reopen."] + Self.commonPrefixes, always: Self.commonAlways)
     }
 
-    /// Today's warm reopen: a fresh launch with the sources an earlier session downloaded still on disk, the editor
-    /// opened as soon as the chat offers it. `editor.requestsBeforeFrame` is every editor request (job status, source
-    /// pool, draft) and source download the app had made since launch when the first editor frame was admitted.
+    /// A warm reopen: a fresh launch with the sources an earlier session downloaded still on disk, the editor opened,
+    /// closed, and once the chat is quiet again (its own idle warm-up of the editor included) opened a second time.
+    /// `editor.requestsBeforeFrame` is every request the app made between that second tap and the first frame it
+    /// admitted (API routes and source downloads, read at the frame through `@editor.tap.toFrame`).
+    /// `editor.firstLoadReads` counts the editor's own reads (job status, source pool) since launch, so a run where the
+    /// editor never loaded anything shows as such.
     func testEditorOpenFromDisk() {
+        continueAfterFailure = false
         launchEditor(editorEnvironment).terminate()
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("editor.tap.toFrame"), interval("editor.open")], options: options) {
             let app = makeApp(editorEnvironment)
             app.launch()
             waitForTranscript(app)
+            openEditor(app)
+            app.buttons["native-editor-back"].tap()
             let open = app.buttons["Open editor"]
-            XCTAssertTrue(open.waitForExistence(timeout: 20), "The chat offers no Open editor")
+            XCTAssertTrue(open.waitForExistence(timeout: 20), "Back did not return to the chat")
+            let quiet = waitForQuiet(app)
+            let frames = quiet["@editor.tap.toFrame"] ?? 0
             open.tap()
-            var reading = countersWhen(app, timeout: 60) { $0["@editor.tap.toFrame"] != nil && $0["t editor.open.done"] != nil }
+            var reading = countersWhen(app, timeout: 60) { ($0["@editor.tap.toFrame"] ?? 0) > frames }
             let atFrame = reading.filter { $0.key.hasPrefix("@editor.tap.toFrame ") }
-            reading["editor.frames"] = reading["@editor.tap.toFrame"] ?? 0
+            reading["editor.frames"] = (reading["@editor.tap.toFrame"] ?? 0) - frames
             reading["editor.requestsBeforeFrame"] = atFrame
-                .filter { $0.key.contains("/generative-jobs/") || $0.key.hasSuffix("/draft") || $0.key.hasSuffix("source.download") }
+                .filter { $0.key.hasPrefix("@editor.tap.toFrame net ") || $0.key == "@editor.tap.toFrame source.download" }
                 .reduce(0) { $0 + $1.value }
-            reading["editor.hashesBeforeFrame"] = atFrame.first { $0.key.hasSuffix("sha256.files") }?.value ?? 0
+            reading["editor.hashesBeforeFrame"] = atFrame["@editor.tap.toFrame sha256.files"] ?? 0
+            reading["editor.firstLoadReads"] = quiet.filter { $0.key.hasPrefix("net GET /generative-jobs/") }.reduce(0) { $0 + $1.value }
             book.add(reading)
             app.terminate()
         }
         book.report("testEditorOpenFromDisk", prefixes: ["net ", "source", "sha256", "editor.", "@editor"] + Self.commonPrefixes,
-                    always: ["editor.frames", "editor.requestsBeforeFrame", "editor.hashesBeforeFrame", "source.download", "sha256.files"] + Self.commonAlways)
+                    always: ["editor.frames", "editor.requestsBeforeFrame", "editor.hashesBeforeFrame", "editor.firstLoadReads",
+                             "source.download", "sha256.files"] + Self.commonAlways)
     }
 
     /// Chat scroll while the editor prepares in the background: the hitch gate for warming. A finished render makes the
@@ -831,6 +892,7 @@ final class PerfUITests: XCTestCase {
     /// Gallery tapped straight after a later launch (it was opened once before) while the list takes three seconds:
     /// the wait from the tap to the first row, and whether a row was drawn before the list answered.
     func testGalleryOpenSlowList() {
+        continueAfterFailure = false
         let environment = ["KRIA_GALLERY_ITEMS": "200"]
         let first = makeApp(reset: true, environment)
         first.launch()
@@ -839,7 +901,7 @@ final class PerfUITests: XCTestCase {
         waitForPoster(first)
         RunLoop.current.run(until: Date().addingTimeInterval(2.5))
         first.terminate()
-        var book = CounterBook()
+        var book = CounterBook(measured: true)
         measure(metrics: [interval("gallery.open")], options: options) {
             let app = makeApp(environment.merging(["KRIA_FIXTURE_GALLERY_LIST_DELAY_MS": "3000"]) { $1 })
             app.launch()
@@ -851,7 +913,6 @@ final class PerfUITests: XCTestCase {
             reading["gallery.rows.shown"] = row == nil ? 0 : 1
             reading["gallery.rowsBeforeList"] = (row ?? .max) < (sent ?? 0) ? 1 : 0
             reading["gallery.rowMs"] = (row ?? 0) - (tap ?? 0)
-            reading["gallery.listDelayMs"] = 3000
             book.add(reading)
             app.terminate()
         }
@@ -859,30 +920,25 @@ final class PerfUITests: XCTestCase {
                     always: ["gallery.rows.shown", "gallery.rowsBeforeList", "gallery.rowMs", "gallery.listDelayMs"] + Self.commonAlways)
     }
 
-    /// Images fetched from the network the second time a screen is shown: the gallery closed and opened again, the
-    /// gallery after a relaunch, and a chat with clip thumbnails left and come back to.
-    ///
-    /// The chat half does not work yet: the seeded chat (`KRIA_CHAT_SEED_MEDIA`) fetches no thumbnail on its first
-    /// open either (`chat.first.imageFetches` reads 0), so its "0 on reopen" says nothing. `zero_wait_gates.py` reads
-    /// that as NO DATA for C2, not as a pass, until a chat here really loads its thumbnails from the network.
+    /// Images fetched from the network the second time a screen is shown: the gallery closed and opened again and the
+    /// gallery after a relaunch (`gallery.*`), and a chat with clip thumbnails left for another chat and come back to
+    /// (`chat.*`). Every count is read once the fetches have stopped, not at a fixed moment.
     func testReopenImageFetches() {
+        continueAfterFailure = false
         let gallery = ["KRIA_GALLERY_ITEMS": "200"]
         var app = makeApp(reset: true, gallery)
         app.launch()
         waitForTranscript(app)
         openGallery(app)
         waitForPoster(app)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
         var reading: [String: Int] = [:]
-        let first = counters(app)["poster.network"] ?? 0
+        let first = settledImageFetches(app)
         reading["gallery.first.imageFetches"] = first
         closeGallery(app)
         openGallery(app)
         waitForPoster(app)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        var last = counters(app)
-        reading["gallery.reopen.imageFetches"] = (last["poster.network"] ?? 0) - first
-        reading["main.stalls250"] = last["main.stalls250"] ?? 0
+        reading["gallery.reopen.imageFetches"] = settledImageFetches(app) - first
+        reading["main.stalls250"] = counters(app)["main.stalls250"] ?? 0
         app.terminate()
 
         app = makeApp(gallery)
@@ -890,28 +946,25 @@ final class PerfUITests: XCTestCase {
         waitForTranscript(app)
         openGallery(app)
         waitForPoster(app)
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        last = counters(app)
-        reading["gallery.relaunch.imageFetches"] = last["poster.network"] ?? 0
-        reading["main.stalls250", default: 0] += last["main.stalls250"] ?? 0
+        reading["gallery.relaunch.imageFetches"] = settledImageFetches(app)
+        reading["main.stalls250", default: 0] += counters(app)["main.stalls250"] ?? 0
         app.terminate()
 
         app = makeApp(reset: true, ["KRIA_CHAT_SEED_MEDIA": "3"])
         app.launch()
         waitForTranscript(app)
         openChat(app, "Chat 2")
-        let thumbnails = countersWhen(app, timeout: 15) { ($0["poster.network"] ?? 0) >= 3 }["poster.network"] ?? 0
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        let seen = counters(app)["poster.network"] ?? 0
-        reading["chat.first.imageFetches"] = thumbnails
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'chat-media-seed-1-'"))
+        reading["chat.first.mediaRows"] = rows.firstMatch.waitForExistence(timeout: 15) ? rows.count : 0
+        let seen = settledImageFetches(app)
+        reading["chat.first.imageFetches"] = seen
         openChat(app, "Chat 3")
-        RunLoop.current.run(until: Date().addingTimeInterval(2))
-        let away = counters(app)["poster.network"] ?? 0
-        openChat(app, "Chat 2")
-        RunLoop.current.run(until: Date().addingTimeInterval(3))
-        last = counters(app)
-        reading["chat.reopen.imageFetches"] = (last["poster.network"] ?? 0) - away
+        let away = settledImageFetches(app)
         reading["chat.other.imageFetches"] = away - seen
+        openChat(app, "Chat 2")
+        reading["chat.reopen.mediaRows"] = rows.firstMatch.waitForExistence(timeout: 15) ? rows.count : 0
+        reading["chat.reopen.imageFetches"] = settledImageFetches(app) - away
+        let last = counters(app)
         reading["main.stalls250", default: 0] += last["main.stalls250"] ?? 0
         reading["http 5xx"] = last["http 5xx"] ?? 0
         reading["http dropped"] = last["http dropped"] ?? 0
@@ -921,7 +974,12 @@ final class PerfUITests: XCTestCase {
         book.add(reading)
         book.report("testReopenImageFetches", prefixes: ["gallery.", "chat."] + Self.commonPrefixes,
                     always: ["gallery.first.imageFetches", "gallery.reopen.imageFetches", "gallery.relaunch.imageFetches",
-                             "chat.first.imageFetches", "chat.reopen.imageFetches"] + Self.commonAlways)
+                             "chat.first.imageFetches", "chat.reopen.imageFetches", "chat.first.mediaRows"] + Self.commonAlways)
+    }
+
+    /// `poster.network` once it has not moved for two seconds.
+    private func settledImageFetches(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> Int {
+        waitForQuiet(app, prefixes: ["poster.network"], idleNetwork: false, file: file, line: line)["poster.network"] ?? 0
     }
 
     /// Functional guard for library paging: with 200 videos the gallery reaches video 150 by scrolling. Fails on a
