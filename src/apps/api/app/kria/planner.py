@@ -230,6 +230,7 @@ from app.services.choice_questions import (
     SIMPLER_VERSION_REASON,
     ChoiceCapability,
     answered_brief,
+    answers_intro_look_card,
     ask_user_choice,
     build_choice_question,
     change_request_selected,
@@ -243,7 +244,6 @@ from app.services.choice_questions import (
     simpler_version_carried,
     simpler_version_question,
     tag_event,
-    without_intro_look_answer_echo,
     without_length_answer_echo,
 )
 from app.services.clip_intent_answers import persist_clip_intent_vision_answers
@@ -9911,8 +9911,9 @@ async def _plan_live_turn(
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
-    if answers_clip_question:
-        updates = without_intro_look_answer_echo(updates, thread_events)
+    intro_look_answered = answers_clip_question and answers_intro_look_card(thread_events)
+    if intro_look_answered:
+        updates = ()
     updates = await _with_approved_copy(
         db,
         thread_id=thread_id,
@@ -10110,9 +10111,10 @@ async def _plan_live_turn(
         # about the script, so it must not become a timing requirement on the video, and
         # nothing the brief already holds changes.
         return planned
-    updates = _updates_with_rerun(
-        prior_brief, updates, planned.main_creator_output, creator_text=user_message
-    )
+    if not intro_look_answered:
+        updates = _updates_with_rerun(
+            prior_brief, updates, planned.main_creator_output, creator_text=user_message
+        )
     planned, updates, pin_notices = _without_excluded_anchors(
         planned, prior_brief, updates, pin_notices
     )

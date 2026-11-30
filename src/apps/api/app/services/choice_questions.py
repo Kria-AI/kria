@@ -6367,8 +6367,8 @@ def answered_length_card(events: Events) -> dict[str, Any] | None:
     return None
 
 
-def without_intro_look_answer_echo(updates: Iterable[Any], events: Events) -> tuple:
-    """Keep the brief intact when the creator only taps an issued intro look.
+def answers_intro_look_card(events: Events) -> bool:
+    """Whether this turn is a tap on an open intro-look card.
 
     The choice gate owns the selected look, including the plain option. Treating
     its label as a new text requirement loses the approved wording's lineage.
@@ -6391,8 +6391,8 @@ def without_intro_look_answer_echo(updates: Iterable[Any], events: Events) -> tu
                 for option in question.get("options") or []
             )
         ):
-            return ()
-    return tuple(updates)
+            return True
+    return False
 
 
 def without_length_answer_echo(prior: Any, updates: Iterable[Any], events: Events) -> tuple:

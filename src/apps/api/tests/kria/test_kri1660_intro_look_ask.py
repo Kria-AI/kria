@@ -572,7 +572,7 @@ async def test_landscape_montage_old_build_gets_the_same_choices_without_wrong_s
 async def test_intro_look_tap_does_not_create_a_second_title_requirement(monkeypatch, looks_on):
     from app.kria.brief import BriefRequirement, BriefUpdate, apply_updates
     from app.kria.brief_checks import build_receipts, plan_facts_from_strategy
-    from app.services.choice_questions import without_intro_look_answer_echo
+    from app.services.choice_questions import answers_intro_look_card
 
     brief = CreativeBrief(
         version=1,
@@ -591,7 +591,8 @@ async def test_intro_look_tap_does_not_create_a_second_title_requirement(monkeyp
         assert [receipt.status for receipt in unfiltered_receipts] == ["met", "partial"]
         assert "where this draft's title came from" in unfiltered_receipts[1].full_reason
 
-        updates = without_intro_look_answer_echo((echo,), events)
+        assert answers_intro_look_card(events)
+        updates = ()
         effective = apply_updates(brief, updates, source_turn_id="look")
         receipts = build_receipts(effective.live(), facts)
         wrong = plan_facts_from_strategy({**strategy, "opening_title": "Unapproved wording"})
@@ -602,9 +603,7 @@ async def test_intro_look_tap_does_not_create_a_second_title_requirement(monkeyp
         assert effective.live()[0].literal == EN
         assert [receipt.status for receipt in receipts] == ["met"]
 
-        assert without_intro_look_answer_echo((echo,), (*events, _said("Change the title"))) == (
-            echo,
-        )
+        assert not answers_intro_look_card((*events, _said("Change the title")))
         superseding = {**question, "question_id": "new-question"}
         stale = (_asked(question), _asked(superseding), _tapped(question, option["key"]))
-        assert without_intro_look_answer_echo((echo,), stale) == (echo,)
+        assert not answers_intro_look_card(stale)
