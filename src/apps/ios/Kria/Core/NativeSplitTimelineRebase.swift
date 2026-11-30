@@ -93,6 +93,7 @@ enum NativeSplitTimelineRebase {
             next.soundEffects[i].startS = span.0; next.soundEffects[i].endS = span.1
         }
         for i in next.mediaOverlays.indices where owns(next.mediaOverlays[i].raw) { let span = interval(next.mediaOverlays[i].startS, next.mediaOverlays[i].endS); next.mediaOverlays[i].startS = span.0; next.mediaOverlays[i].endS = span.1 }
+        for i in next.phoneTimedCards.indices where owns(next.phoneTimedCards[i].raw) { let span = interval(next.phoneTimedCards[i].startS, next.phoneTimedCards[i].endS); next.phoneTimedCards[i].startS = span.0; next.phoneTimedCards[i].endS = span.1 }
         for i in next.visualBlocks.indices where owns(next.visualBlocks[i].raw) { let span = interval(next.visualBlocks[i].startS, next.visualBlocks[i].endS); next.visualBlocks[i].startS = span.0; next.visualBlocks[i].endS = span.1 }
         for i in next.motionScenes.indices where owns(next.motionScenes[i].raw) { let span = interval(next.motionScenes[i].startS, next.motionScenes[i].endS); next.motionScenes[i].startS = span.0; next.motionScenes[i].endS = span.1 }
         for i in next.cameraEffects.indices where owns(next.cameraEffects[i].raw) { let span = interval(next.cameraEffects[i].startS, next.cameraEffects[i].endS); next.cameraEffects[i].startS = span.0; next.cameraEffects[i].endS = span.1 }
@@ -127,6 +128,7 @@ enum NativeSplitTimelineRebase {
         }
         next.captionCues.removeAll { $0.endS <= $0.startS }
         next.mediaOverlays.removeAll { $0.endS <= $0.startS }
+        next.phoneTimedCards.removeAll { $0.endS <= $0.startS }
         next.visualBlocks.removeAll { $0.endS <= $0.startS }
         next.motionScenes.removeAll { $0.endS <= $0.startS }
         next.cameraEffects.removeAll { $0.endS <= $0.startS }

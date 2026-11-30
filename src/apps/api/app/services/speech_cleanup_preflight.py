@@ -1149,6 +1149,14 @@ def analysis_snapshot(row: SpeechCleanupAnalysis) -> dict[str, Any]:
 
     if row.status not in {"ready", "no_findings"} or not isinstance(row.analysis_payload, dict):
         raise ValueError("speech cleanup analysis is not snapshot-ready")
+    from app.services.source_length_policy import speech_analysis_window_s
+
+    long_single_talking = (
+        row.analysis_payload.get("schema_version") != 2
+        and row.source_kind == "embedded_spine"
+        and row.window_end_s is not None
+        and row.window_end_s - row.window_start_s > speech_analysis_window_s()
+    )
     return {
         # KRI-720: a several-take row's snapshot is schema 2 (its ``analysis`` is the
         # several-take payload); the ``source`` block is the row's first take either way.
@@ -1164,6 +1172,7 @@ def analysis_snapshot(row: SpeechCleanupAnalysis) -> dict[str, Any]:
             "window_start_s": row.window_start_s,
             "window_end_s": row.window_end_s,
             "source_policy_fingerprint": row.source_policy_fingerprint,
+            **({"renderer": "subtitled"} if long_single_talking else {}),
         },
         "analysis": dict(row.analysis_payload),
     }

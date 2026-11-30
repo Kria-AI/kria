@@ -381,6 +381,11 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("add_sfx", "patch_sfx", "remove_sfx"),
     ),
     # ----------------------------------------------------- overlays and motion
+    "timed_overlay_lane_helpers": _g(
+        "not_an_edit",
+        "mediaOverlay mediaOverlaySection mutateMediaOverlay",
+        reason="Resolve the owning card lane; the enclosing edit action owns the mutation.",
+    ),
     "media_overlays": _g(
         "agent_ops",
         "removeMediaOverlay setMediaOverlayDisplayMode setMediaOverlayPosition "

@@ -4803,6 +4803,8 @@ def _phone_timed_card_lane(
     bindings: tuple,
     clip_windows: dict[str, tuple[float, float]],
     timeline_end: float,
+    photo_overlay_pins: tuple[dict[str, str], ...] = (),
+    video_windows: tuple[tuple[float, float], ...] = (),
 ) -> tuple[tuple, tuple, dict] | None:
     """Ground the confirmed strategy's exact-timed small cards (``timed_cards``) for one
     phone writer -> ``(cards, visuals, receipt)`` or ``None`` when the strategy has none.
@@ -4830,9 +4832,11 @@ def _phone_timed_card_lane(
 
     raw = strategy.get("timed_cards") if isinstance(strategy, dict) else None
     rows = [row for row in raw if isinstance(row, dict)] if isinstance(raw, list) else []
-    if not rows:
+    if not rows and not photo_overlay_pins:
         return None
     if not phone_timed_cards_supported():
+        if photo_overlay_pins:
+            raise ValueError("This iPhone edit cannot draw requested photo overlays.")
         return (
             (),
             (),
@@ -4858,6 +4862,10 @@ def _phone_timed_card_lane(
     try:
         assets_by_id = _index_pool_assets(_load_ready_pool_assets(_sync_session, job_id=job_id))
         pins: dict[str, tuple[str, str, str]] = {}
+        for pin in photo_overlay_pins:
+            if pin.get("kind") != "image":
+                continue
+            pins[pin["media_id"]] = ("image", pin["gcs_path"], pin["generation"])
         for row in rows:
             visual_id = row.get("visual_id")
             if not isinstance(visual_id, str):
@@ -4875,7 +4883,9 @@ def _phone_timed_card_lane(
             kind = "video" if asset.get("kind") == "video" else "image"
             if kind == "video" and not videos_allowed:
                 continue
-            pins[str(asset["id"])] = (kind, asset["gcs_path"], str(asset["gcs_generation"]))
+            pins.setdefault(
+                str(asset["id"]), (kind, asset["gcs_path"], str(asset["gcs_generation"]))
+            )
         if pins:
             visuals = bind_phone_visual_assets(_sync_session, job_id=job_id, pins=pins)
     except OperationalError:
@@ -4890,9 +4900,72 @@ def _phone_timed_card_lane(
         visuals=visuals,
         videos_allowed=videos_allowed,
     )
-    referenced = {card.media_id for card in grounded.cards}
+    cards = list(grounded.cards)
+    if photo_overlay_pins:
+        from app.kria.photo_placement import schedule_photo_windows  # noqa: PLC0415
+        from app.pipeline.phone_subtitled_lanes import SubtitledOverlayCard  # noqa: PLC0415
+        from app.pipeline.phone_timed_cards import CARD_SCALE, CARD_SPOTS  # noqa: PLC0415
+        from app.services.editor_limits import FRAME_S  # noqa: PLC0415
+
+        existing_ids = {card.media_id for card in cards if card.kind == "image"}
+        explicit_ids = {str(row.get("visual_id", "")).removeprefix("asset-") for row in rows}
+        pending = []
+        for pin in photo_overlay_pins:
+            media_id = pin["media_id"]
+            hold_s = float(pin["hold_s"]) if "hold_s" in pin else None
+            if media_id in existing_ids:
+                if hold_s is not None and not any(
+                    card.media_id == media_id and abs(card.end_s - card.start_s - hold_s) < FRAME_S
+                    for card in cards
+                ):
+                    raise ValueError("Two requested timings for a photo overlay conflict.")
+            elif media_id in explicit_ids:
+                raise ValueError("A requested photo overlay's exact timing could not be placed.")
+            else:
+                pending.append((media_id, hold_s))
+        windows = schedule_photo_windows(
+            pending,
+            video_windows=video_windows or tuple(clip_windows.values()),
+            occupied=[(card.start_s, card.end_s) for card in cards],
+        )
+        by_media = {visual.media_id: visual for visual in visuals}
+        for index, (media_id, (start, end)) in enumerate(windows.items()):
+            if (visual := by_media.get(media_id)) is None:
+                raise ValueError("An approved photo overlay source is no longer available.")
+            card_id = f"photo_{index}_{media_id[:8]}"
+            x, y = CARD_SPOTS[0]
+            cards.append(
+                SubtitledOverlayCard(
+                    id=f"timed-{card_id}",
+                    media_id=media_id,
+                    gcs_path=visual.gcs_path,
+                    generation=visual.generation,
+                    start_s=start,
+                    end_s=end,
+                    kind="image",
+                    scale=CARD_SCALE,
+                    x_frac=x,
+                    y_frac=y,
+                    fade=False,
+                )
+            )
+            grounded.receipt["placed"].append(
+                {
+                    "card_id": card_id,
+                    "media_id": media_id,
+                    "visual_id": f"asset-{media_id}",
+                    "anchor": "photo_placement",
+                    "at_s": start,
+                    "end_s": end,
+                    "hold_s": end - start,
+                    "kind": "image",
+                    "x_frac": x,
+                    "y_frac": y,
+                }
+            )
+    referenced = {card.media_id for card in cards}
     return (
-        grounded.cards,
+        tuple(cards),
         tuple(visual for visual in visuals if visual.media_id in referenced),
         grounded.receipt,
     )
@@ -4943,6 +5016,86 @@ def _merge_visual_bindings(primary: tuple, extra: tuple) -> tuple:
     """``primary`` plus every ``extra`` visual it does not already pin (by media id)."""
     seen = {visual.media_id for visual in primary}
     return tuple(primary) + tuple(v for v in extra if v.media_id not in seen)
+
+
+def _photo_overlay_pins(snapshot: Mapping[str, Any]) -> tuple[dict[str, str], ...]:
+    """Exact image pins from the unified plan, or no special overlay contract."""
+    record = snapshot.get("unified_montage")
+    if not isinstance(record, Mapping) or record.get("photo_placement") != "overlay":
+        return ()
+    rows = record.get("photo_overlay_pins")
+    if not isinstance(rows, list):
+        raise ValueError("photo overlay plan is missing its exact asset pins")
+    pins = tuple(dict(row) for row in rows if isinstance(row, Mapping))
+    if len(pins) != len(record.get("photo_overlay_ids") or ()):
+        raise ValueError("photo overlay plan has unreadable asset pins")
+    return pins
+
+
+def _approved_visual_manifest_ids(snapshot: Mapping[str, Any]) -> frozenset[str] | None:
+    binding = snapshot.get("creator_brief_binding")
+    media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+    rows = media.get("visuals") if isinstance(media, Mapping) else None
+    if not isinstance(rows, list):
+        return None
+    return frozenset(
+        str(row.get("media_id")) for row in rows if isinstance(row, Mapping) and row.get("media_id")
+    )
+
+
+def _photo_base_video_windows(recipe: Any) -> tuple[tuple[float, float], ...]:
+    manifest = {
+        asset.id
+        for asset in recipe.asset_manifest.assets
+        if asset.kind == "original"
+        or (asset.kind == "visual" and getattr(asset, "media_kind", None) == "video")
+    }
+    track = next((track for track in recipe.tracks if track.id == "story"), None)
+    return tuple(
+        (
+            float(clip.timeline_start),
+            float(clip.timeline_start)
+            + float(clip.source_duration) / float(clip.rate)
+            + float(clip.hold_duration or 0),
+        )
+        for clip in (track.clips if track else ())
+        if clip.source_asset_id in manifest
+    )
+
+
+def _validate_photo_overlay_recipe(recipe: Any, pins: tuple[dict[str, str], ...]) -> None:
+    """Fail closed unless every requested photo is a PiP over real primary video."""
+    if not pins:
+        return
+    overlay_track = next(
+        (track for track in recipe.tracks if track.id == "subtitled-overlays"), None
+    )
+    primary = next((track for track in recipe.tracks if track.id == "story"), None)
+    if overlay_track is None or primary is None:
+        raise ValueError("photo overlays are missing from the compiled phone recipe")
+    primary_ids = {clip.source_asset_id for clip in primary.clips}
+    video_windows = sorted(_photo_base_video_windows(recipe))
+    for pin in pins:
+        asset_id = f"visual-{pin['media_id']}"
+        if asset_id in primary_ids:
+            raise ValueError("requested photo was placed on the primary video track")
+        card = next(
+            (clip for clip in overlay_track.clips if clip.source_asset_id == asset_id), None
+        )
+        placement = getattr(card, "visual_placement", None) if card is not None else None
+        if card is None or placement is None or float(placement.width_fraction) >= 1.0:
+            raise ValueError("requested photo did not compile as a non-fullscreen overlay")
+        cursor, card_end = float(placement.window_start), float(placement.window_end)
+        for start, end in video_windows:
+            if end <= cursor:
+                continue
+            if start > cursor + 1e-6:
+                break
+            cursor = max(cursor, end)
+            if cursor >= card_end - 1e-6:
+                break
+        if cursor < card_end - 1e-6:
+            raise ValueError("requested photo is not fully over original video")
 
 
 @phone_text_generation
@@ -5162,12 +5315,15 @@ def _run_phone_guided_job(
     # plan is compiled once more with the lane. The grounding never fails the job.
     timed_cards: tuple = ()
     timed_receipt: dict | None = None
+    photo_overlay_pins = _photo_overlay_pins(snapshot)
     timed_lane = _phone_timed_card_lane(
         job_id,
         strategy=creator_strategy,
         bindings=bindings,
         clip_windows=_phone_clip_windows(recipe, video_track_id="story", bindings=bindings),
         timeline_end=recipe.duration,
+        photo_overlay_pins=photo_overlay_pins,
+        video_windows=_photo_base_video_windows(recipe),
     )
     if timed_lane is not None:
         timed_cards, card_visuals, timed_receipt = timed_lane
@@ -5348,6 +5504,7 @@ def _run_phone_guided_job(
             toggle_changed = True
             toggle_receipt = toggle_record(toggle_lane, candidate, recipe, bindings)
             break
+    _validate_photo_overlay_recipe(recipe, photo_overlay_pins)
     validate_phone_pilot_recipe(recipe, allow_editor_media=bool(timed_cards))
     repair_notes = _phone_repair_notes(
         (
@@ -8270,6 +8427,23 @@ def _run_phone_unified_montage_job(
     visuals = _load_unified_montage_visuals(
         job_id, selected=selected_visual_ids(strategy if isinstance(strategy, dict) else None)
     )
+    approved_visuals = _approved_visual_manifest_ids(snapshot)
+    if approved_visuals is not None and view.photo_placement == "overlay":
+        available_visuals = {visual.ref_id for visual in visuals}
+        visuals = [visual for visual in visuals if visual.ref_id in approved_visuals]
+        if view.photo_placement == "overlay":
+            binding = snapshot.get("creator_brief_binding")
+            media = binding.get("media_snapshot") if isinstance(binding, Mapping) else None
+            approved_images = {
+                str(row.get("media_id"))
+                for row in (media.get("visuals") or [])
+                if isinstance(row, Mapping) and row.get("kind") == "image"
+            }
+            selected = selected_visual_ids(strategy if isinstance(strategy, dict) else None)
+            required = approved_images if selected is None else approved_images & set(selected)
+            missing = required - available_visuals
+            if missing:
+                raise UnsupportedPhonePlan("an approved photo overlay is no longer available")
     drawable = phone_drawable_visual_kinds()
     for visual in visuals:
         if visual.kind not in drawable:
@@ -11130,7 +11304,12 @@ def _run_phone_subtitled_job(
                 return sounding
 
             probe = probe_video(clip_path)
-            if exceeds(float(probe.duration_s), "talking_clip"):
+            from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
+
+            if exceeds(float(binding.original.duration_s), "talking_clip") or (
+                float(probe.duration_s)
+                > max_duration_s("talking_clip") + PROXY_ORIGINAL_DURATION_TOLERANCE_S
+            ):
                 raise UnsupportedPhonePlan(
                     f"subtitled clips are capped at {limit_phrase(max_duration_s('talking_clip'))} "
                     "-- trim the clip and re-upload"
@@ -11537,6 +11716,33 @@ def _run_phone_subtitled_job(
                     )
                 ),
             )
+            if cleanup_cut_plan is not None:
+                cleanup_cut_plan = _native_talking_cut(
+                    cleanup_cut_plan, float(probe.duration_s), float(binding.original.duration_s)
+                )
+            if cut_plan is not None:
+                cut_plan = _native_talking_cut(
+                    cut_plan, float(probe.duration_s), float(binding.original.duration_s)
+                )
+            for extra_id, extra_binding in zip(
+                extra_speaker_ids, extra_speaker_bindings, strict=True
+            ):
+                if extra_id in extra_take_plans:
+                    extra_take_plans[extra_id] = _native_talking_cut(
+                        extra_take_plans[extra_id],
+                        float(probe_map[clip_id_to_local[extra_id]].duration_s),
+                        float(extra_binding.original.duration_s),
+                    )
+
+            if speech_cleanup_outcome_context is not None and cleanup_cut_plan is not None:
+                applied_cleanup = (cleanup_cut_plan, *extra_take_plans.values())
+                speech_cleanup_outcome_context["output_removal_count"] = sum(
+                    _merged_removal_count(plan.removed) for plan in applied_cleanup
+                )
+                speech_cleanup_outcome_context["output_removed_ms"] = max(
+                    0, int(round(sum(_cleanup_removed_s(plan) for plan in applied_cleanup) * 1000))
+                )
+
             # True when the plan is the start/end cut alone (cleanup off): captions remap
             # through it, but it is never reported as a speech-cleanup outcome.
             opening_cut_only = cleanup_cut_plan is None and cut_plan is not None
@@ -14471,9 +14677,6 @@ def _run_phone_subtitled_job(
                                     }
                                     for row in _phone_cut_summary(
                                         extra_take_plans[extra_id],
-                                        probe_s=float(
-                                            probe_map[clip_id_to_local[extra_id]].duration_s
-                                        ),
                                         original_s=float(extra_binding.original.duration_s),
                                     )["removed"]
                                 ],
@@ -14539,7 +14742,6 @@ def _run_phone_subtitled_job(
             # played and exported the whole take under captions timed for the cut.
             new_entry["silence_cut"] = _phone_cut_summary(
                 cut_plan,
-                probe_s=float(probe.duration_s),
                 original_s=float(binding.original.duration_s),
             )
         if tight_pauses_report is not None:
@@ -14616,23 +14818,11 @@ def _run_phone_subtitled_job(
     )
 
 
-def _phone_cut_summary(cut_plan: CutPlan, *, probe_s: float, original_s: float) -> dict[str, Any]:
-    """The persisted ``silence_cut`` of a phone Talking cut, the record the editor rebuilds the
-    take from (KRI-965).
-
-    The cut is planned on the probed analysis proxy, but the editor plays the original, which
-    can be a hair longer (T1: 26.934 s vs 26.933 s). A removal that runs to the proxy's end
-    runs to the original's end too, or the editor keeps a sliver of the take's last moment after
-    an end cut. Readers clamp each span to the source they play, so it never overshoots."""
+def _phone_cut_summary(cut_plan: CutPlan, *, original_s: float) -> dict[str, Any]:
+    """Persist the native-clock cut the editor rebuilds from."""
     from app.pipeline.silence_cut import plan_summary  # noqa: PLC0415
 
-    summary = plan_summary(cut_plan, original_duration_s=probe_s)
-    take_end_s = round(probe_s, 3)
-    if original_s > probe_s:
-        for row in summary["removed"]:
-            if row["end_s"] >= take_end_s:
-                row["end_s"] = round(original_s, 3)
-    return summary
+    return plan_summary(cut_plan, original_duration_s=original_s)
 
 
 def _phone_speech_cut_asks(snapshot: dict) -> tuple:
@@ -15169,6 +15359,38 @@ def _measure_take_join_gaps(
             gap = round(tail + lead, 3)
         rows.append({"after_take": index, "gap_s": gap})
     return rows
+
+
+def _native_talking_cut(plan: CutPlan, proxy_s: float, native_s: float) -> CutPlan:
+    """Map only the proxy's EOF onto the bound original before deriving the edit timeline."""
+    from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
+
+    if not math.isclose(proxy_s, native_s, rel_tol=0, abs_tol=PROXY_ORIGINAL_DURATION_TOLERANCE_S):
+        raise SpeechCleanupFailure("snapshot_mismatch", "native source duration changed")
+    if proxy_s == native_s:
+        return plan
+
+    def native_end(start: float, end: float) -> float:
+        if not (0 <= start < end <= proxy_s + 1e-6):
+            raise SpeechCleanupFailure("apply_failed", "invalid proxy speech range")
+        if math.isclose(end, proxy_s, rel_tol=0, abs_tol=1e-6):
+            return native_s
+        return min(end, native_s)
+
+    kept = [(start, native_end(start, end)) for start, end in plan.keep_segments]
+    if any(end <= start for start, end in kept):
+        raise SpeechCleanupFailure("snapshot_mismatch", "native source ends before kept speech")
+    removed = [
+        replace(removal, end_s=native_end(removal.start_s, removal.end_s))
+        for removal in plan.removed
+    ]
+    removed = [removal for removal in removed if removal.end_s > removal.start_s]
+    return replace(
+        plan,
+        keep_segments=kept,
+        removed=removed,
+        time_saved_s=max(0.0, native_s - sum(end - start for start, end in kept)),
+    )
 
 
 def _phone_extra_take_plans(
@@ -39487,14 +39709,11 @@ def _render_subtitled_variant(
 
         with _stage_timer("asset_probe"):
             probe = probe_video(clip_path)
-        # The Talking clip limit (`source_length_policy`) is also sized to the CAPTION-TASK
-        # budget, not just whisper's 25MB (~13 min): every Apply/re-transcribe re-encodes the
-        # full clip at preset=fast inside a soft_time_limit=600 task (~realtime on the 4-vCPU
-        # worker). A longer clip renders once, then every caption edit times out forever. Fail
-        # fast with an actionable reason.
-        if exceeds(float(probe.duration_s), "talking_clip"):
+        # Cloud caption edits re-encode inside a fixed task budget; native exports do not.
+        if exceeds(float(probe.duration_s), "cloud_talking_clip"):
             raise ValueError(
-                f"subtitled clips are capped at {limit_phrase(max_duration_s('talking_clip'))} "
+                f"subtitled clips are capped at "
+                f"{limit_phrase(max_duration_s('cloud_talking_clip'))} "
                 "— trim the clip and re-upload"
             )
         if active_snapshot is not None:

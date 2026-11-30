@@ -3975,6 +3975,71 @@
    "app/routes/creation_threads.py",
    "Add some clips and I’ll plan a first version.",
    "Birkaç klip ekle, ilk taslağı ben hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (up to {limit_minutes:g} minutes) and try again. No other video was made instead.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla {limit_minutes:g} dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "That clip is over {minutes:g} minutes, the longest a clip in your video can be",
+   "Bu klip {minutes:g} dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir"
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There are no selected photos to place.",
+   "Yerleştirilecek seçili fotoğraf yok."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "There isn't enough video to show all the photos on top.",
+   "Tüm fotoğrafları üzerinde gösterecek kadar video yok."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "Some selected photos are not ready.",
+   "Bazı seçili fotoğraflar hazır değil."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I can't fit the requested photo timing over the video.",
+   "İstediğin fotoğraf süresini videonun üzerine sığdıramıyorum."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "I can't put the photos over the video in this edit.",
+   "Bu düzenlemede fotoğrafları videonun üzerine yerleştiremiyorum."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The photos will play on top of the videos, not as separate clips.",
+   "Fotoğraflar ayrı klip olarak değil, videoların üzerinde görünecek."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The photos will play as separate clips.",
+   "Fotoğraflar ayrı klipler olarak görünecek."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "The edit doesn't place every selected photo in the requested layer.",
+   "Düzenleme seçilen her fotoğrafı istediğin katmana yerleştirmiyor."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I can't move these photos over the videos in this editor. Your edit is unchanged.",
+   "Bu editörde fotoğrafları videoların üzerine taşıyamıyorum. Düzenlemen değişmedi."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "There are no separate photo clips left to move onto the videos.",
+   "Videoların üzerine taşınacak ayrı fotoğraf klibi kalmadı."
+  ],
+  [
+   "app/agents/edit_copilot.py",
+   "I prepared the photos as overlays on the existing videos.",
+   "Fotoğrafları mevcut videoların üzerine katman olarak hazırladım."
   ]
  ],
  "retired": [
@@ -5197,6 +5262,16 @@
    "app/routes/creation_threads.py",
    "Add some footage and I’ll design the first direction.",
    "Birkaç video ekle, ilk taslağı ben hazırlayayım."
+  ],
+  [
+   "app/tasks/kria_runtime.py",
+   "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip (under {limit_minutes:g} minutes) and try again. No other video was made instead.",
+   "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. {limit_minutes:g} dakikadan kısa bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı."
+  ],
+  [
+   "app/kria/brief_checks.py",
+   "That clip is over 5 minutes, the longest a clip in your video can be",
+   "Bu klip 5 dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir"
   ]
  ]
 }

@@ -37,6 +37,7 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
+from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
 from app.services.source_length_policy import (
     NARRATED_FORMATS,
     SPEECH_CLEANUP_FORMATS,
@@ -107,6 +108,7 @@ class RegisteredNarrationMedia:
     trim_end_s: float | None = None
     manifest_identity: str | None = None
     foreground: bool = True
+    original_duration_s: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,6 +253,7 @@ def _normalized_media_window(
     *,
     renderer: NarrationRenderer,
     target_duration_s: float | None,
+    talking: bool = False,
 ) -> _MediaWindow | NarrationUnavailableReason:
     values = (media.duration_s, media.trim_start_s)
     if not all(math.isfinite(float(value)) for value in values):
@@ -266,8 +269,13 @@ def _normalized_media_window(
     cap = (
         talking_head_window_cap_s(target_duration_s)
         if renderer == "talking_head"
-        else speech_analysis_window_s()
+        else speech_analysis_window_s(talking=talking)
     )
+    if talking and media.original_duration_s is not None:
+        original_s = float(media.original_duration_s)
+        if original_s > cap or abs(duration - original_s) > PROXY_ORIGINAL_DURATION_TOLERANCE_S:
+            return "source_too_long"
+        cap = max(cap, duration)
     end = min(source_end, start + cap)
     if end >= source_end - _WINDOW_END_TOLERANCE_S:
         return _MediaWindow(round(start, 6), round(source_end, 6), None)
@@ -367,6 +375,7 @@ def _build_multi_take_source(
             media,
             renderer="subtitled",
             target_duration_s=request.target_duration_s,
+            talking=True,
         )
         if not isinstance(window, _MediaWindow):
             return _unavailable(window, video_present=video_present)
@@ -428,6 +437,7 @@ def _build_source(
         media,
         renderer=renderer,
         target_duration_s=request.target_duration_s,
+        talking=request.edit_format == "subtitled" and source_kind == "embedded_spine",
     )
     if not isinstance(window, _MediaWindow):
         return _unavailable(window, video_present=video_present)

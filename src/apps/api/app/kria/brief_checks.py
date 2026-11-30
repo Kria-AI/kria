@@ -73,6 +73,13 @@ from app.kria.freeze_ask import (
 from app.kria.narrated_clip_sound_ask import AFTER_VOICE, ClipSoundAsk, requirement_clip_sound
 from app.kria.noise_reduction_ask import wants_engine_noise_reduction
 from app.kria.order_replacement_receipts import VerifiedOrderExecution
+from app.kria.photo_placement import (
+    PhotoPlacementEvidence,
+    draft_photo_placement,
+    planned_photo_placement,
+    rendered_photo_placement,
+    requirement_photo_placement,
+)
 from app.kria.reply_language import CATALOG_REPLY_LANGUAGES, current_reply_language, say
 from app.kria.route_disclosure import is_route_decline_reason
 from app.kria.select_asks import (
@@ -138,6 +145,7 @@ from app.services.length_policy import (
 from app.services.order_mode import order_mode, seeded_permutation, unstated_order_default_on
 from app.services.phone_noise_reduction import engine_noise_reduction_available
 from app.services.sfx_capability import FORMAT_LIMIT_LINES as _SFX_FORMAT_LIMIT_LINES
+from app.services.source_length_policy import max_duration_s as source_length_max
 from app.text_fold import capitalize, uses_turkish_case
 from app.text_fold import lower as text_lower
 
@@ -680,6 +688,7 @@ class PlanFacts:
     clip_output_durations: tuple[float, ...] | None = None
     photo_clip_durations: tuple[float, ...] | None = None
     photo_overlay_durations: tuple[float, ...] | None = None
+    photo_placement: PhotoPlacementEvidence | None = None
     # The strategy's edit format, and how many video clips it renders (None when
     # the footage list was not available to count).
     edit_format: str | None = None
@@ -1937,6 +1946,7 @@ def plan_facts_from_strategy(
     if manifest is not None:
         extra = _beat_facts(strategy, manifest)
         extra.update(_timed_card_facts(strategy, manifest))
+        extra["photo_placement"] = draft_photo_placement(strategy, manifest)
         extra.update(_speaker_background_facts(strategy, manifest, client_protocol))
         extra["fullscreen_sequence"] = _draft_fullscreen_sequence(strategy, manifest)
         extra["talking_cards_at_render"] = _draft_talking_cards(strategy, manifest)
@@ -2262,6 +2272,7 @@ def plan_facts_from_unified_montage(record: Mapping[str, Any] | None) -> PlanFac
     )
     return PlanFacts(
         clip_ids=tuple(str(c) for c in record.get("clip_ids") or []),
+        photo_placement=planned_photo_placement(record),
         title=str(title) if title else None,
         title_source=str(title_source) if title_source else None,
         repeat_label_clip_ids=repeats,
@@ -3223,8 +3234,13 @@ def _photo_clip_durations(payload: Mapping[str, Any]) -> tuple[float, ...] | Non
 
 
 def _photo_overlay_durations(payload: Mapping[str, Any]) -> tuple[float, ...] | None:
-    rows = payload.get("media_overlays")
-    if not isinstance(rows, list):
+    rows = [
+        row
+        for key in ("media_overlays", "phone_timed_cards")
+        for row in (payload.get(key) or [])
+        if isinstance(row, Mapping)
+    ]
+    if not rows:
         return None
     values = []
     for row in rows:
@@ -4161,6 +4177,11 @@ def _rendered_non_video_ids(variant: Mapping[str, Any]) -> tuple[str, ...] | Non
             return None
         if row["kind"] != "video":
             photos.append(str(row.get("media_id") or row["kind"]))
+    photos.extend(
+        str(row.get("media_id") or "image")
+        for row in variant.get("phone_timed_cards") or []
+        if isinstance(row, Mapping) and row.get("kind") == "image"
+    )
     return tuple(dict.fromkeys(photos))
 
 
@@ -4267,6 +4288,7 @@ def plan_facts_from_rendered_montage(
         clip_ids=clip_ids,
         rendered_output=True,
         rendered_montage=True,
+        photo_placement=rendered_photo_placement(record, variant),
         closing_speech=_held_closing_line(record, clip_ids, cuts[-1] if cuts else None),
         closing_quote_status=plan.closing_quote_status,
         closing_quote_text=plan.closing_quote_text,
@@ -6928,8 +6950,9 @@ def _insert_clip_why(code: str | None) -> str:
             tr="İstediğin önceki klibe çok yakın olurdu",
         ),
         "too_long": say(
-            en="That clip is over 5 minutes, the longest a clip in your video can be",
-            tr="Bu klip 5 dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir",
+            en="That clip is over {minutes:g} minutes, the longest a clip in your video can be",
+            tr="Bu klip {minutes:g} dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir",
+            minutes=source_length_max("talking_clip") / 60,
         ),
         "too_many": say(
             en="A talk can pause for at most 20 clips, and that is more than that",
@@ -16590,6 +16613,7 @@ def judged_at_render(req: BriefRequirement) -> bool:
     """
     return (
         _wants_one_of_duplicates(req)
+        or requirement_photo_placement(req) is not None
         or _wants_closing_speech(req)
         or _wants_whole_line(req)
         # KRI-558: a look (title animation, label corner, font, colour) and a per-clip length
@@ -17230,6 +17254,8 @@ def _has_checker(req: BriefRequirement) -> bool:
         return True  # KRI-842
     if asks_if_unclear(req):
         return True  # KRI-849: the unclear-word line (``_with_unclear_word``)
+    if requirement_photo_placement(req) is not None:
+        return True
     if _timed_card_ask(req) is not None:
         return True  # an exact-timed small card, judged against the draft or the render
     if asks_clip_speed(req):
@@ -18107,7 +18133,74 @@ def _check_own_voiceover(req: BriefRequirement, facts: PlanFacts) -> Requirement
     return _receipt(req, "met", None, verification="checked", stage="checked")
 
 
+def _check_photo_placement(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt | None:
+    placement = requirement_photo_placement(req)
+    evidence = facts.photo_placement
+    if placement is None or evidence is None:
+        return None
+    if not evidence.expected:
+        return _receipt(
+            req,
+            "not_possible",
+            say(
+                en="There are no selected photos to place.",
+                tr="Yerleştirilecek seçili fotoğraf yok.",
+            ),
+        )
+    if placement == "overlay" and not evidence.overlay_available:
+        reason = evidence.unavailable_reason
+        if reason == "not_enough_base_video":
+            message = say(
+                en="There isn't enough video to show all the photos on top.",
+                tr="Tüm fotoğrafları üzerinde gösterecek kadar video yok.",
+            )
+        elif reason == "photo_not_ready":
+            message = say(
+                en="Some selected photos are not ready.", tr="Bazı seçili fotoğraflar hazır değil."
+            )
+        elif reason == "photo_timing_unavailable":
+            message = say(
+                en="I can't fit the requested photo timing over the video.",
+                tr="İstediğin fotoğraf süresini videonun üzerine sığdıramıyorum.",
+            )
+        else:
+            message = say(
+                en="I can't put the photos over the video in this edit.",
+                tr="Bu düzenlemede fotoğrafları videonun üzerine yerleştiremiyorum.",
+            )
+        return _receipt(req, "not_possible", message)
+    if evidence.draft:
+        return _receipt(
+            req,
+            "met",
+            say(
+                en="The photos will play on top of the videos, not as separate clips.",
+                tr="Fotoğraflar ayrı klip olarak değil, videoların üzerinde görünecek.",
+            )
+            if placement == "overlay"
+            else say(
+                en="The photos will play as separate clips.",
+                tr="Fotoğraflar ayrı klipler olarak görünecek.",
+            ),
+        )
+    required = evidence.expected
+    actual = evidence.overlay_ids if placement == "overlay" else evidence.sequence_ids
+    other = evidence.sequence_ids if placement == "overlay" else evidence.overlay_ids
+    if required <= actual and not required & other:
+        return _receipt(req, "met", None)
+    return _receipt(
+        req,
+        "partial",
+        say(
+            en="The edit doesn't place every selected photo in the requested layer.",
+            tr="Düzenleme seçilen her fotoğrafı istediğin katmana yerleştirmiyor.",
+        ),
+    )
+
+
 def _check_requirement(req: BriefRequirement, facts: PlanFacts) -> RequirementReceipt:
+    if (placement := _check_photo_placement(req, facts)) is not None:
+        return placement
     if req.kind == "text_sequence" and compose_unmet_with_ops():
         return _check_text_sequence(req, facts)
     # KRI-1515: the typed format and whole-set asks own their rows (KRI-1517: and a finished

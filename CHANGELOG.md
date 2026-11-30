@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.55.0] - 2026-11-30
+
+### Changed
+- fix: honor montage photo overlay placement (KRI-1651) (#2587) <!-- release-pr: 2587 -->
+
+## [0.91.54.0] - 2026-11-30
+
+### Changed
+- fix(talking): accept 10-minute sources and reconcile native speech cuts (#2584) <!-- release-pr: 2584 -->
+
 ## [0.91.53.0] - 2026-11-30
 
 ### Changed
