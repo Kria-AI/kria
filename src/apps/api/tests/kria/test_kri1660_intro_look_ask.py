@@ -41,7 +41,7 @@ from app.services.choice_questions import (
     open_conflicts,
     tag_event,
 )
-from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+from app.services.client_protocol import INTRO_STYLES_PROTOCOL, LANDSCAPE_INTRO_PREVIEW_PROTOCOL
 
 CREATOR = uuid.uuid4()
 THREAD = uuid.uuid4()
@@ -447,7 +447,7 @@ def _ios_fixture(monkeypatch: pytest.MonkeyPatch, *, landscape=False, **draft: o
         }
     capability = ChoiceCapability(
         creator_id="fixture-creator",
-        client_protocol=66 if landscape else INTRO_STYLES_PROTOCOL,
+        client_protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL if landscape else INTRO_STYLES_PROTOCOL,
         creator_request=_REQUEST,
         thread_id="fixture-thread",
     )
@@ -536,8 +536,6 @@ def _regenerate() -> bool:
 async def test_landscape_montage_old_build_gets_the_same_choices_without_wrong_shape_stills(
     monkeypatch, looks_on
 ):
-    from app.services.client_protocol import LANDSCAPE_INTRO_PREVIEW_PROTOCOL
-
     snapshot = {
         "clip_assignments": [
             {
