@@ -480,7 +480,7 @@ async def test_status_turn_completes_immediately_without_consuming_successor_slo
     assert response.thread_revision == 14
     assert should_publish is False
     assert len(added) == 3
-    assert added[1].content == "Your approved render is in progress. Your draft is saved."
+    assert added[1].content == "I'm making the video you approved. Your draft is saved."
     assert added[2].status == "completed"
     assert added[2].queued_replaces_turn_id is None
 
@@ -1563,7 +1563,7 @@ def test_live_plan_guard_replaces_paraphrase_only_response_and_action_summary() 
     assert (
         guarded_action.plan.intents[0]
         .arguments["summary"]
-        .startswith("I prepared a fast day vlog draft")
+        .startswith("I made a fast day vlog draft")
     )
 
 

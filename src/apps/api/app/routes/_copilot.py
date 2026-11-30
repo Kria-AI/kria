@@ -223,12 +223,12 @@ _TR_OVERLAY_WORD = re.compile(
     r"\b(?:overlay|gorsel|foto|resim|resm|kart|klip|klib|video|cutaway|katman)\w*"
 )
 OVERLAY_DISPLAY_LIMIT_REPLY = (
-    "Full-screen overlays on an already-rendered iPhone edit need a fresh edit "
-    "\u2014 they can't be switched on in place."
+    "Full-screen overlays on an iPhone edit that's already made need a fresh edit. They can't "
+    "be switched on in place."
 )
 _OVERLAY_DISPLAY_LIMIT_REPLY_TR = (
     "Hazır bir iPhone düzenlemesinde görselleri tam ekran yapmak için yeni bir düzenleme "
-    "gerekiyor \u2014 mevcut düzenlemede açılamıyor."
+    "gerekiyor. Mevcut düzenlemede açılamıyor."
 )
 
 
@@ -274,7 +274,7 @@ def _honest_outcome(
         if reply and not _reply_claims(output, reply):
             return outcome, reply
         canned = say(
-            en="I prepared this edit for the editor to validate and stage.",
+            en="I prepared this edit. The editor will check it and apply it.",
             tr="Bu düzenlemeyi hazırladım, editör kontrol edip uygulayacak.",
         )
         # The canned line stays first: the phone planner swaps it by prefix.
@@ -319,8 +319,8 @@ def _honest_outcome(
                 output_reply_notes=output.reply_notes,
             )
         return outcome, say(
-            en="I couldn't build a valid draft change for that request. Try again.",
-            tr="Bu istek için geçerli bir taslak değişikliği oluşturamadım. Tekrar dene.",
+            en="I couldn't turn that request into a change to your draft. Try again.",
+            tr="Bu isteği taslağında bir değişikliğe dönüştüremedim. Tekrar dene.",
         )
     if reasons and _reply_claims(output, reply, strict=True):
         # A structured rejection means nothing changed: never surface prose that
@@ -337,8 +337,8 @@ def _honest_outcome(
     if unmet:
         return outcome, unmet
     return outcome, say(
-        en="That change is already reflected in the draft.",
-        tr="Bu değişiklik taslakta zaten var.",
+        en="That's already in your draft.",
+        tr="Bu zaten taslağında var.",
     )
 
 

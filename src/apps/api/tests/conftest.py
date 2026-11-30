@@ -163,7 +163,10 @@ def exclusive_slide_post_delivery():
     with every test added before it: with the file split 35/13 across two workers these
     tests failed in 3 of 5 CI repeats (run 44651481740). A session-level advisory lock
     on its own connection does not depend on the scheduler, and Postgres releases it if
-    the worker dies.
+    the worker dies. CI's shards now keep a file on one worker and give each worker its
+    own database (scripts/ci/api-tests.py); the lock is for every other way this suite
+    runs: a laptop's or the gate runner's ``pytest -n`` on one database, and CI with
+    either switch set back.
     """
 
     db_url = os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://")

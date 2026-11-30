@@ -864,6 +864,92 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(reachedUpload.waitForExistence(timeout: 25), app.debugDescription)
     }
 
+    func testTalkingBatchRetryKeepsThreeSuccessfulClipsAndAddsFiveMore() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.resetAuthorizationStatus(for: .photos)
+        app.launchArguments = ["-ui-testing-chat", "-ui-testing-seed-photo-video", "-ui-testing-seed-photo-videos"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_CHAT_UPLOADS_LAND"] = "1"
+        app.launchEnvironment["KRIA_CHAT_PARTIAL_UPLOADS"] = "1"
+        app.launchEnvironment["KRIA_SEED_PHOTO_VIDEO_COUNT"] = "8"
+        let monitor = addUIInterruptionMonitor(withDescription: "Photos access") { alert in
+            guard alert.buttons.count == 3 else { return false }
+            alert.buttons.element(boundBy: 1).tap()
+            return true
+        }
+        defer { removeUIInterruptionMonitor(monitor) }
+        app.launch()
+        createFreshChat(in: app)
+        app.chooseFormat("talking_to_camera")
+
+        let plus = app.buttons["chat-attach"]
+        XCTAssertTrue(plus.waitForExistence(timeout: 10))
+        plus.tap()
+        app.buttons["attach-upload"].tap()
+        app.buttons["upload-source-photos"].tap()
+        XCTAssertTrue(waitAnsweringPhotosAccess(for: app.buttons["gallery-tile-0"], timeout: 50), app.debugDescription)
+        let count = app.staticTexts["gallery-count"]
+        for index in 0..<8 {
+            let tile = app.buttons["gallery-tile-\(index)"]
+            XCTAssertTrue(tile.waitForExistence(timeout: 20))
+            if !tile.isHittable { app.swipeUp() }
+            tile.tap()
+            let expected = "\(index + 1) of"
+            if !eventually(timeout: 6, { count.label.hasPrefix(expected) }), tile.value as? String == "Not selected" {
+                tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            XCTAssertTrue(eventually(timeout: 10) { count.label.hasPrefix(expected) }, count.label)
+        }
+        func capture(_ name: String) {
+            let attachment = XCTAttachment(screenshot: app.screenshot())
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        capture("Eight synthetic clips selected")
+        app.buttons["photos-picker-done"].tap()
+        XCTAssertTrue(app.buttons["attachment-close"].waitForNonExistence(timeout: 10))
+
+        let ready = app.descendants(matching: .any)["footage-ready-count"]
+        let failure = app.staticTexts["5 files couldn’t upload"]
+        func reveal(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+            eventually(timeout: timeout) {
+                if element.exists && element.isHittable { return true }
+                app.swipeDown()
+                return false
+            }
+        }
+        XCTAssertTrue(reveal(failure, timeout: 60), app.debugDescription)
+        XCTAssertEqual(ready.label, "3 clips ready")
+        capture("Three ready and five failed")
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "couldn’t be read")).firstMatch.exists)
+
+        let receipts = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "chat-media-"))
+        func collect(_ wanted: Int) -> Set<String> {
+            var ids = Set<String>()
+            for _ in 0..<12 {
+                ids.formUnion(receipts.allElementsBoundByIndex.map(\.identifier))
+                if ids.count >= wanted { break }
+                app.swipeUp()
+            }
+            return ids
+        }
+        let first = collect(3)
+        XCTAssertEqual(first.count, 3)
+        XCTAssertTrue(reveal(failure, timeout: 15))
+        app.buttons["Retry"].tap()
+        XCTAssertTrue(eventually(timeout: 90) { ready.exists && ready.label == "8 clips ready" }, app.debugDescription)
+        XCTAssertFalse(failure.exists)
+        _ = reveal(ready, timeout: 15)
+        let all = collect(8)
+        XCTAssertEqual(all.count, 8)
+        XCTAssertTrue(all.allSatisfy { $0.hasPrefix("chat-media-analysis-proxy-") }, "The phone must upload analysis proxies")
+        XCTAssertTrue(first.isSubset(of: all), "Retry must keep the original three receipt IDs")
+        _ = reveal(ready, timeout: 15)
+        capture("Eight unique clips ready after Retry")
+    }
+
     /// KRI-1351: fifteen videos picked through the composer's +, then a long prompt typed and sent with the keyboard
     /// up. The sent prompt and the clips above it stay on screen. Before the fix the fifteen receipts were one lazy
     /// row far taller than the chat left visible above the keyboard, and Send left the transcript blank (top bar
@@ -2421,7 +2507,7 @@ final class CreationUITests: XCTestCase {
             let next = app.buttons["Send clips"]
         XCTAssertTrue(next.waitForExistence(timeout: 5))
         next.tap()
-        XCTAssertTrue(app.staticTexts["This approval expired. Send a message to request an updated direction."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["This plan timed out. Send a message and Kria will prepare a new one."].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["Create this video"].exists)
     }
 
@@ -3323,7 +3409,7 @@ final class CreationUITests: XCTestCase {
         let app = launchLivePlanFeed(reduceMotion: true, device: true)
         let stop = app.buttons["plan-feed-stop"]
         XCTAssertTrue(stop.waitForExistence(timeout: 30))
-        XCTAssertFalse(app.staticTexts["This render can’t be stopped any more."].exists)
+        XCTAssertFalse(app.staticTexts["This video can’t be stopped any more."].exists)
         stop.tap()
         // A stopped device render hands over to the status card (retry / find originals), not a server 409 message.
         XCTAssertTrue(app.descendants(matching: .any)["device-render-status"].firstMatch.waitForExistence(timeout: 20))

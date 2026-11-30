@@ -1535,7 +1535,7 @@ The local CLI trusts its operator-supplied inputs; production resolves and fence
 the source receipts itself. Real-media regression commands:
 
 ```sh
-bash scripts/check-api.sh test tests/integration/test_actual_export_verification.py tests/integration/test_actual_export_completion.py tests/routes/test_actual_export_publication.py tests/kria/test_runtime_phone_v2.py -q
+bash scripts/check-api.sh test tests/integration/test_actual_export_verification.py tests/integration/test_actual_export_frame_clock.py tests/integration/test_actual_export_titles.py tests/integration/test_actual_export_soft_proxy.py tests/integration/test_actual_export_completion.py tests/routes/test_actual_export_publication.py tests/kria/test_runtime_phone_v2.py -q
 ```
 
 ### Existing contract checks

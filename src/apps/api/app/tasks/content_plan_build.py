@@ -771,8 +771,8 @@ class DispatchResult:
 # KRI-1554: the Talking clip limit comes from `source_length_policy`; a template so the Turkish and
 # German lines (keyed by this English text) follow the number.
 TALKING_CLIP_TOO_LONG_MESSAGE = (
-    "This clip is too long for talking-to-camera on your iPhone. Use a shorter clip "
-    "(under {limit_minutes:g} minutes) and try again. No fallback edit was rendered."
+    "This clip is too long for a talking-to-camera video on your iPhone. Use a shorter clip "
+    "(under {limit_minutes:g} minutes) and try again. No other video was made instead."
 )
 
 
@@ -781,8 +781,8 @@ def talking_clip_limit_minutes() -> float:
 
 
 TALKING_MULTI_CLIP_COUNT_MESSAGE = (
-    "Talking-to-camera videos render on your iPhone with up to {max_clips} clips. Remove the "
-    "extra clips and try again. No fallback edit was rendered."
+    "Talking-to-camera videos made on your iPhone can use up to {max_clips} clips. Remove the "
+    "extra clips and try again. No other video was made instead."
 )
 
 
@@ -832,16 +832,18 @@ class _PhoneGateMessages(dict[str, tuple[str, str]]):
 _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     "device_render_unsupported": (
         "device_render_unsupported",
-        "This project cannot render entirely on this iPhone. Its existing video is unchanged.",
+        "This iPhone can't make every part of this project. Your existing video hasn't changed.",
     ),
     "not_enrolled": (
         "phone_not_enrolled",
-        "This project's footage lives on your iPhone and can't be rendered from "
-        "this account right now.",
+        (
+            "This project's clips are on your iPhone, and this account can't make videos from "
+            "them right now."
+        ),
     ),
     "unapproved_guided": (
         "phone_plan_unapproved",
-        "This edit plan needs approving again before it can render on your iPhone.",
+        "Approve this plan again so your iPhone can make the video.",
     ),
     # KRI-132: this copy used to hard-code "Only Montage videos" — no longer
     # true now that `subtitled` (talking-to-camera) and the `narrated*`
@@ -852,15 +854,19 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # that set changes with rollout flags and this string does not.
     "unsupported_format": (
         "phone_format_unavailable",
-        "This kind of video can't render on your iPhone right now. Choose a format "
-        "that renders on this iPhone (Montage, or Talking to camera / Narrated "
-        "where available). No fallback edit was rendered.",
+        (
+            "Your iPhone can't make this kind of video right now. Choose a format it can make "
+            "(Montage, or Talking to camera / Narrated where available). No other video was "
+            "made instead."
+        ),
     ),
     "voiceover_unavailable": (
         "phone_voiceover_unavailable",
-        "A voiceover can't render on your iPhone yet, and this project's videos "
-        "render on this iPhone. Ask for this edit without a voiceover. No fallback "
-        "edit was rendered.",
+        (
+            "Videos in this project are made on this iPhone, and it can't make a video with a "
+            "voiceover yet. Ask for this edit without a voiceover. No other video was made "
+            "instead."
+        ),
     ),
     # The guided-story narration lane (`GUIDED_VOICEOVER_CONTRACT`) has no
     # phone compiler and no rollout flag — reuses the same user-facing
@@ -869,9 +875,11 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # something the creator needs to know.
     "guided_voiceover_unavailable": (
         "phone_voiceover_unavailable",
-        "A voiceover can't render on your iPhone yet, and this project's videos "
-        "render on this iPhone. Ask for this edit without a voiceover. No fallback "
-        "edit was rendered.",
+        (
+            "Videos in this project are made on this iPhone, and it can't make a video with a "
+            "voiceover yet. Ask for this edit without a voiceover. No other video was made "
+            "instead."
+        ),
     ),
     # KRI-132: a narrated/narrated_planned/narrated_ready item WITH a
     # recorded voiceover, but `phone_narrated_rendering_enabled` /
@@ -883,9 +891,11 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # rollout), so the copy is deliberately identical to `voiceover_unavailable`.
     "narrated_voiceover_unavailable": (
         "phone_voiceover_unavailable",
-        "A voiceover can't render on your iPhone yet, and this project's videos "
-        "render on this iPhone. Ask for this edit without a voiceover. No fallback "
-        "edit was rendered.",
+        (
+            "Videos in this project are made on this iPhone, and it can't make a video with a "
+            "voiceover yet. Ask for this edit without a voiceover. No other video was made "
+            "instead."
+        ),
     ),
     # KRI-132: `subtitled` ("Talking to camera") is phone-supported, but only
     # for exactly one clip — the uploader already caps new subtitled items at
@@ -893,9 +903,10 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # already carrying more (or fewer) clips.
     "subtitled_clip_count_unsupported": (
         "phone_format_unavailable",
-        "Talking-to-camera videos render on your iPhone with exactly one clip. "
-        "Remove the extra clips (or add one) and try again. No fallback edit was "
-        "rendered.",
+        (
+            "Talking-to-camera videos made on your iPhone need exactly one clip. Remove the "
+            "extra clips (or add one) and try again. No other video was made instead."
+        ),
     ),
     # KRI-283: a subtitled clip over the compiler's 5-minute cap can never
     # render; refuse at dispatch instead of minting a Job that fails post-approval.
@@ -918,8 +929,10 @@ _PHONE_GATE_MESSAGES_STORED: dict[str, tuple[str, str]] = {
     # exists rather than silently rendering without the creator's song.
     "user_song_unavailable": (
         "phone_user_song_unavailable",
-        "Your own song can only be used in videos made on your iPhone right now. "
-        "Ask for this edit without your song. No fallback edit was rendered.",
+        (
+            "Your own song can only be used in videos made on your iPhone right now. Ask for "
+            "this edit without your song. No other video was made instead."
+        ),
     ),
 }
 PHONE_GATE_MESSAGES: dict[str, tuple[str, str]] = _PhoneGateMessages(_PHONE_GATE_MESSAGES_STORED)
@@ -3143,7 +3156,7 @@ def _dispatch_item_render(
             return DispatchResult("dispatched", job_id=job_id)
         locked_job.status = "processing_failed"
         locked_job.failure_reason = "dispatch_publish_failed"
-        locked_job.error_detail = "The render couldn't be handed to the queue. Give it another go."
+        locked_job.error_detail = "Your video couldn't be started. Give it another go."
         session.commit()
         if slide_post_request is not None:
             record_publication(slide_post_request.client_request_id, published=False)

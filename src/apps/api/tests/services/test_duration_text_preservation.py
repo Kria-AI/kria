@@ -319,7 +319,7 @@ def test_unreadable_sequence_returns_a_typed_minimum_instead_of_a_retry_loop(mon
     question = _text_timing_conflict_plan(failure.value)
     assert question.turn_value == "question"
     assert "0.9" in question.response
-    assert "longer video" in question.response
+    assert "video longer" in question.response
     assert "shorten the text" in question.response
     assert not question.intents
     assert not question.reply_options

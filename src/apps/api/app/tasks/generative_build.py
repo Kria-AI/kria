@@ -20262,8 +20262,10 @@ def _run_phone_narrated_job(
                                 )
                                 if repeated
                                 else say(
-                                    en="I couldn't safely place {words} on the recorded words. "
-                                    "Check the phrase or choose a different moment.",
+                                    en=(
+                                        "I couldn't place {words} on the words you say. Check "
+                                        "the phrase or choose a different moment."
+                                    ),
                                     tr="{words} yazısını kayıttaki sözlere yerleştiremedim. "
                                     "Sözü kontrol et ya da başka bir an seç.",
                                     words=words,

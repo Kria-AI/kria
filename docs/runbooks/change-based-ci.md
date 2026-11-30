@@ -114,9 +114,29 @@ Files are packed by measured time, longest first into the lightest shard, from
 `scripts/ci/api-test-timings.json` (files of 5 s and more; any other file weighs
 0.5 s). A missing or malformed timings file only makes the shards uneven; every
 file still runs once. Each shard hands pytest its files in path order, never in
-packing order: xdist's `load` mode gives each worker a run of consecutive tests,
-which tends to keep CPU-heavy neighbours in `tests/pipeline/` on the same
-worker, one after another, without guaranteeing it.
+packing order.
+
+In CI a test file stays on one xdist worker and a worker takes the next file
+when it frees up (`--dist loadfile --no-loadscope-reorder`, KRI-1668). The
+runner prints "Hand-out: every test file of this shard ran on one worker." and
+fails the shard if a file ended up on two, or if nothing was recorded. Laptops,
+the gate runner and a plain `pytest -n` keep xdist's default `load` mode: they
+share one database.
+
+Two repository variables are the way back, with no code change:
+
+| Variable | Value | Effect |
+| --- | --- | --- |
+| `CI_API_TEST_HANDOUT` | `load` | xdist's default hand-out again (big consecutive blocks per worker) |
+| `CI_API_DB_PER_WORKER` | anything but `on` | one shared test database instead of one per worker (KRI-1637) |
+
+```sh
+gh variable set CI_API_TEST_HANDOUT --repo Kria-AI/kria --body load
+```
+
+Measure the weights in the layout they are for. Weights taken from the `load`
+layout under-weighed six files by 1.4 to 1.8 times: there they ran at the end
+of their shard with the machine to themselves (KRI-1668, round 3).
 
 To refresh the timings (a few runs' worth is enough; each shard attempts to
 upload its junit report as `api-junit-<run-id>-<shard>-<attempt>` for 3 days).
@@ -138,6 +158,22 @@ arm (runs 44651481740, 44658565495, 44664494076):
 | three packed, `load` mode | 16.2 min | 1 | slide-post delivery tests in 3 of 5 repeats (KRI-1545) |
 | three packed, `--dist loadfile` | not adopted | 5, one test at a median of 53 s | none |
 | three packed, `load` mode, KRI-1545 lock (adopted 2026-11-20) | 18.3 min | 2 | none |
+
+Measured on 2026-11-29 on a throwaway branch, each shard run once per layout on
+the same machine, nine repeats (run 46311820322, 54 jobs, all green, 55,206
+tests with identical outcomes in both layouts). `--dist loadfile` was not
+adopted on 2026-11-20 because of tests near their limit; here no test passed
+75% of its own limit in either layout.
+
+| Layout | Busiest worker, per shard (median of nine), s | Largest | Runner time, six shard steps | Tests above 60% of their limit |
+| --- | --- | --- | --- | --- |
+| six packed, `load` mode, 2026-11-21 weights (before) | 411, 435, 363, 356, 280, 326 | 435 | 2,483 to 2,742 s | 4 runs |
+| export-verification file split in four, weights from by-file runs, by file (adopted 2026-11-30) | 320, 321, 371, 348, 353, 325 | 371 | lower in 9 of 9 repeats, by 64 to 214 s | 2 runs |
+
+A single run still depends on which shard draws the slow machine (hosted
+runners differed by 1.6 times): the slowest shard's step was 12 to 26 s slower
+in 4 of the 9 repeats and 22 to 157 s faster in the other 5 (median 535 to
+486 s).
 
 Measured on 2026-11-21 on a throwaway branch, API job only, five repeats per
 arm on one commit (run 44913979019, 45 jobs, all green), with the locked

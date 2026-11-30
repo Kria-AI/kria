@@ -94,23 +94,23 @@ def repair_summary(items: Sequence[tuple[str, str]]) -> str:
         return say(
             en=(
                 "One thing didn't match your request: {issues_0}. I prepared a fix in your "
-                "draft. Approve it to render, or undo it."
+                "draft. Approve it and I'll remake the video, or undo it."
             ),
             tr=(
                 "Bir şey isteğinle uyuşmadı: {issues_0}. Taslağında bir düzeltme hazırladım. "
-                "Oluşturmak için onayla ya da geri al."
+                "Onaylarsan videoyu yeniden yaparım; istemezsen geri al."
             ),
             issues_0=issues[0],
         )
     joined = "; ".join(issues)
     return say(
         en=(
-            "A few things didn't match your request: {joined}. I prepared fixes in your "
-            "draft. Approve them to render, or undo them."
+            "A few things didn't match your request: {joined}. I prepared fixes in your draft. "
+            "Approve them and I'll remake the video, or undo them."
         ),
         tr=(
             "Birkaç şey isteğinle uyuşmadı: {joined}. Taslağında düzeltmeler hazırladım. "
-            "Oluşturmak için onayla ya da geri al."
+            "Onaylarsan videoyu yeniden yaparım; istemezsen geri al."
         ),
         joined=joined,
     )
@@ -197,21 +197,21 @@ def headline_staged(count: int = 1) -> str:
         return say(
             en=(
                 "I checked the finished video against your request. A few things didn't match, "
-                "and fixes are waiting for your approval."
+                "and fixes are ready for you to approve."
             ),
             tr=(
-                "Bitmiş videoyu isteğinle karşılaştırdım. Birkaç şey uyuşmadı ve düzeltmeler "
-                "onayını bekliyor."
+                "Bitmiş videoyu isteğinle karşılaştırdım. Birkaç şey uyuşmadı; onaylaman için "
+                "düzeltmeler hazır."
             ),
         )
     return say(
         en=(
             "I checked the finished video against your request. One thing didn't match, and a "
-            "fix is waiting for your approval."
+            "fix is ready for you to approve."
         ),
         tr=(
-            "Bitmiş videoyu isteğinle karşılaştırdım. Bir şey uyuşmadı ve bir düzeltme "
-            "onayını bekliyor."
+            "Bitmiş videoyu isteğinle karşılaştırdım. Bir şey uyuşmadı; onaylaman için bir "
+            "düzeltme hazır."
         ),
     )
 
@@ -281,11 +281,11 @@ def headline_reverted() -> str:
     return say(
         en=(
             "The fix made the video worse, so I undid it in your draft. The video still shows "
-            "the fixed version. Ask me to render your previous version if you want it."
+            "the fixed version. Ask me to remake your previous version if you want it."
         ),
         tr=(
             "Düzeltme videoyu kötüleştirdi, bu yüzden taslağında geri aldım. Video hâlâ "
-            "düzeltilmiş hâliyle duruyor. İstersen önceki sürümü oluşturmamı söyle."
+            "düzeltilmiş hâliyle duruyor. İstersen önceki sürümü yeniden yapmamı söyle."
         ),
     )
 
@@ -309,7 +309,7 @@ def reason_may_not_match() -> str:
 
 
 def reason_fix_staged() -> str:
-    return say(en="Fix waiting for your approval.", tr="Düzeltme onayını bekliyor.")
+    return say(en="A fix is ready for you to approve.", tr="Onaylaman için bir düzeltme hazır.")
 
 
 def reason_fix_verified() -> str:
