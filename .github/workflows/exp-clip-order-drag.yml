@@ -14,9 +14,9 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - label: counters-a
+          - label: moves-a
             settle: "0"
-          - label: counters-b
+          - label: moves-b
             settle: "0"
     steps:
       - uses: actions/checkout@v4

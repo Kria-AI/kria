@@ -206,7 +206,9 @@ enum ClipOrderProbe {
     nonisolated(unsafe) static var listBodies = 0
     nonisolated(unsafe) static var moves = 0
     nonisolated(unsafe) static var seeds = Set<UUID>()
-    static var value: String { "inits=\(inits);bodies=\(bodies);lists=\(listBodies);moves=\(moves);seeds=\(seeds.count)" }
+    nonisolated(unsafe) static var instances = Set<UUID>()
+    nonisolated(unsafe) static var last = "none"
+    static var value: String { "inits=\(inits);bodies=\(bodies);lists=\(listBodies);moves=\(moves);seeds=\(seeds.count);instances=\(instances.count);last=\(last)" }
 }
 
 /// "Reorder clips": every clip in play order. Drag to reorder (or use the Move up / Move down actions), tap a
@@ -218,6 +220,7 @@ struct ClipOrderSheet: View {
     let confirm: (_ order: [String], _ moved: Set<String>) -> Void
     let close: () -> Void
     @State private var draft: ClipOrderDraft
+    @State private var probeInstance = UUID()
     @State private var previewID: String?
     @ScaledMetric(relativeTo: .body) private var thumbWidth: CGFloat = 44
 
@@ -235,6 +238,7 @@ struct ClipOrderSheet: View {
 
     var body: some View {
         let _ = (ClipOrderProbe.bodies += 1)
+        let _ = ClipOrderProbe.instances.insert(probeInstance)
         return VStack(spacing: 0) {
             header
             list
@@ -293,8 +297,11 @@ struct ClipOrderSheet: View {
             }
             .onMove { source, destination in
                 ClipOrderProbe.moves += 1
-                guard let first = source.min(), draft.order.indices.contains(first) else { return }
+                let orderBefore = draft.order
+                guard let first = source.min(), draft.order.indices.contains(first) else { ClipOrderProbe.last = "guard"; return }
                 reorder(draft.order[first]) { $0.move(from: source, to: destination) }
+                let short: ([String]) -> String = { $0.map { String($0.suffix(1)) }.joined() }
+                ClipOrderProbe.last = "\(Array(source))>\(destination):\(short(orderBefore))>\(short(draft.order))"
             }
         }
         .listStyle(.plain)
