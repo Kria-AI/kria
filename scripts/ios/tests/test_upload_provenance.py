@@ -167,6 +167,31 @@ class ProvenanceTests(unittest.TestCase):
                 partial = {k: v for k, v in archive.items() if k != key}
                 self.assertFalse(p.cut_off_before_upload(with_steps(a=partial)))
 
+    def test_reconciled_attempt_is_left_out_only_on_an_exact_match(self):
+        # The step records cut_off_before_upload() reads for 45030190568/1 were
+        # later lost, so that one attempt is recorded in the repo. Failure modes:
+        # a different job, attempt or run, or a job that is not cancelled, must
+        # keep blocking; an empty step list alone proves nothing.
+        job = {"databaseId": 137231874902, "conclusion": "cancelled", "steps": []}
+        self.assertTrue(p.reconciled_no_upload(45030190568, 1, job))
+        for name, args in {
+            "other job": (45030190568, 1, dict(job, databaseId=137231874903)),
+            "other attempt": (45030190568, 2, job),
+            "other run": (45030190569, 1, job),
+            "job failed": (45030190568, 1, dict(job, conclusion="failure")),
+            "job succeeded": (45030190568, 1, dict(job, conclusion="success")),
+            "job running": (45030190568, 1, dict(job, conclusion=None)),
+            "job id absent": (
+                45030190568,
+                1,
+                {k: v for k, v in job.items() if k != "databaseId"},
+            ),
+        }.items():
+            with self.subTest(name):
+                self.assertFalse(p.reconciled_no_upload(*args))
+        # Run ids from `gh run list` are ints, never strings.
+        self.assertFalse(p.reconciled_no_upload("45030190568", 1, job))
+
     def test_transfer_receipt_requires_complete_fastlane_runtime_message(self):
         marker = "Successfully uploaded the new binary to App Store Connect"
         for text in ["release notes mention " + marker, marker + " (example only)"]:
