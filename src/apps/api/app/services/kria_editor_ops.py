@@ -3454,11 +3454,12 @@ def _op_apply_saved_intro_style(state: _DraftState, op: dict[str, Any]) -> None:
     if expected_pin != op["pin"]:
         raise KriaEditorOpError("The saved intro has changed")
     replacement = intro_styles.read_title_rows(op["rows"], "talking")
-    if (
-        replacement.words != op["title"]
-        or intro_styles.read_title_rows(before, "talking").words != (op["title"])
+    if replacement.words != op["title"] or (
+        before and intro_styles.read_title_rows(before, "talking").words != op["title"]
     ):
         raise KriaEditorOpError("The intro style changed the saved title")
+    if not before and (replacement.is_intro_stack or len(replacement.rows) != 1):
+        raise KriaEditorOpError("An opening title must be added before it is styled")
     before_ids = {row["id"] for row in before}
     state.text = [row for row in state.text if row.get("id") not in before_ids]
     state.text.extend(replacement.rows)

@@ -597,10 +597,14 @@ async def test_intro_look_selection_preserves_title_in_runtime(
 
 
 @pytest.mark.asyncio
-async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(monkeypatch):
+@pytest.mark.parametrize("needs_title", [False, True], ids=["existing-title", "new-title"])
+async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(
+    monkeypatch, needs_title
+):
     from sqlalchemy import select
 
     from app.cli import intro_styles_fixtures as fx
+    from app.kria.brief import BriefUpdate
     from app.models import (
         CreationThreadEvent,
         CreatorAgentApproval,
@@ -626,6 +630,26 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
     before = copy.deepcopy(ready.assembly_plan)
     variant = before["variants"][0]
     variant["render_status"] = "ready"
+    if needs_title:
+        variant["text_elements"] = []
+        monkeypatch.setattr(settings, "kria_creative_brief_enabled", True)
+        monkeypatch.setattr(settings, "kria_brief_binding_enabled", True)
+        monkeypatch.setattr(settings, "kria_opening_title_options_enabled", False)
+        monkeypatch.setattr(settings, "kria_clip_understanding_enabled", False)
+        monkeypatch.setattr(settings, "clip_intents_enabled", False)
+        monkeypatch.setattr(
+            planner,
+            "_call_brief_extractor",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    brief_updates=[
+                        BriefUpdate(kind="text", scope="title", description="add title")
+                    ],
+                    request_scope="edit",
+                    clarification=None,
+                )
+            ),
+        )
     with sync_session() as db:
         thread = db.get(CreationThread, thread_id)
         item = db.get(PlanItem, item_id)
@@ -654,8 +678,37 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
     token = bind_sending_build(INTRO_STYLES_PROTOCOL)
     choices = []
     try:
+        offer = None
+        if needs_title:
+            first = await chat.send("Add a title", {})
+            assert first.payload["choice_question"]["kind"] == "creative_copy_authorship"
+            candidate = await chat.send(
+                "Generate one",
+                {
+                    "main_creator": {
+                        "action": {
+                            "kind": "ask_user",
+                            "question": "Use this title?",
+                            "reason_code": "title",
+                        },
+                        "creative_decision": {
+                            "target": "opening_title",
+                            "status": "candidate",
+                            "proposed_text": EN,
+                            "source_evidence": "Generate one",
+                        },
+                    }
+                },
+            )
+            assert candidate.payload["choice_question"]["candidate"] == EN
+            assert candidate.payload["choice_question"].get("editor_title_request"), (
+                first.payload,
+                candidate.payload,
+            )
+            offer = await chat.send("Use this wording", {}, option="approve")
         for _ in range(2):
-            offer = await chat.send("Try intro styles", {})
+            if offer is None:
+                offer = await chat.send("Try intro styles", {})
             question = (offer.payload or {}).get("choice_question")
             assert question and question["conflict"] == "saved_editor_intro", offer.content
             option = next(
@@ -694,6 +747,7 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
             assert (
                 layers == option["preview"]["text_layers"] and fonts == option["preview"]["fonts"]
             )
+            offer = None
         stale = await chat.send("Try intro styles", {})
         card = stale.payload["choice_question"]
         stale_option = card["options"][0]

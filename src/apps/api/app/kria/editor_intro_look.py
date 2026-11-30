@@ -69,6 +69,61 @@ def unavailable() -> KriaTurnPlan:
     )
 
 
+def _pin(job: Any, variant: dict, rows: list[dict]) -> dict[str, str]:
+    return {
+        "job_id": str(job.id),
+        "variant_id": str(variant["variant_id"]),
+        "generation": variant_render_baseline(variant),
+        "title_rows_digest": rows_digest(rows),
+    }
+
+
+def supported(job: Any, variant: dict | None, item: Any) -> bool:
+    return (
+        variant is not None
+        and job is not None
+        and job.id == item.current_job_id
+        and intro_styles.route_of(variant, job.assembly_plan or {})[0] == "talking"
+        and variant.get("render_status") == "ready"
+        and intro_styles.protocol_allows(current_client_protocol())
+    )
+
+
+async def stage_approved_title(
+    words: str, *, job: Any, variant: dict | None, item: Any, duration: float, stage: Any
+) -> KriaTurnPlan | None:
+    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+    from app.pipeline.phone_subtitled_title import talking_title_element  # noqa: PLC0415
+
+    if variant is None or not supported(job, variant, item) or title_rows(variant):
+        return None
+    row = talking_title_element(
+        words,
+        duration_s=3.0,
+        first_word_end_s=None,
+        timeline_duration_s=duration,
+        canvas=PORTRAIT,
+    )
+    if not row or row["text"] != words:
+        return None
+    plan = stage(
+        reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."),
+        ops=[
+            {
+                "op": "apply_saved_intro_style",
+                "pin": _pin(job, variant, []),
+                "title": words,
+                "rows": [row],
+            }
+        ],
+    )
+    projected = {**variant, "text_elements": [*(variant.get("text_elements") or []), row]}
+    offer = await prepare(True, job=job, variant=projected, item=item, stage=stage)
+    if offer is not None and offer.choice_question is not None:
+        return plan.model_copy(update={"choice_question": offer.choice_question})
+    return plan
+
+
 async def prepare(
     request: tuple[dict, str] | bool,
     *,
@@ -77,14 +132,7 @@ async def prepare(
     item: Any,
     stage: Any,
 ) -> KriaTurnPlan | None:
-    if variant is None or job is None or job.id != item.current_job_id:
-        return unavailable() if isinstance(request, tuple) else None
-    assembly = job.assembly_plan or {}
-    if (
-        intro_styles.route_of(variant, assembly)[0] != "talking"
-        or variant.get("render_status") != "ready"
-        or not intro_styles.protocol_allows(current_client_protocol())
-    ):
+    if variant is None or not supported(job, variant, item):
         return unavailable() if isinstance(request, tuple) else None
     rows = title_rows(variant)
     try:
@@ -93,12 +141,7 @@ async def prepare(
         return unavailable()
     variant_id = str(variant["variant_id"])
     baseline = variant_render_baseline(variant)
-    pin = {
-        "job_id": str(job.id),
-        "variant_id": variant_id,
-        "generation": baseline,
-        "title_rows_digest": rows_digest(rows),
-    }
+    pin = _pin(job, variant, rows)
     if isinstance(request, tuple) and request[0].get("editor_intro") != pin:
         return unavailable()
     arguments = {

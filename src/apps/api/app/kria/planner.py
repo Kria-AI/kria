@@ -3221,6 +3221,24 @@ async def _plan_editor_revision(
                 turn_value="decision",
                 response=say(en="No title added.", tr="Başlık eklenmedi."),
             )
+        from app.kria import editor_intro_look  # noqa: PLC0415
+
+        job = await db.get(Job, target.job_id)
+        if (
+            job is not None
+            and settings.kria_choice_questions_enabled
+            and settings.intro_scene_for(job.user_id)
+        ):
+            styled = await editor_intro_look.stage_approved_title(
+                title_answer.state.approved,
+                job=job,
+                variant=target.variant,
+                item=item,
+                duration=float(target.snapshot.get("total_duration_s") or 0.0),
+                stage=adapt_editor_action,
+            )
+            if styled is not None:
+                return styled
         ops = _with_settled_title([], title_answer.state, target.snapshot)
         plan = adapt_editor_action(
             reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."), ops=ops
@@ -9427,10 +9445,32 @@ async def _plan_live_turn(
             context_hash=manifest.context_hash,
         )
     prior_brief = await load_latest_brief(db, thread_id) if brief_on else None
+    latest_user_payload = next(
+        (payload for role, payload in reversed(thread_events) if role == "user"), {}
+    )
+    title_only_tap = (
+        title_answer is not None
+        and title_answer.title_only
+        and title_answer.state.approved is not None
+        and isinstance(latest_user_payload.get("choice_selection"), Mapping)
+        and not any(
+            latest_user_payload.get(key)
+            for key in (
+                "clip_selection",
+                "protected_region",
+                "moment_order",
+                "song_order",
+                "song_range",
+            )
+        )
+        and settings.intro_scene_for(creator_id)
+        and len(latest_variants) == 1
+        and editor_intro_look.supported(latest_job, latest_variants[0], item)
+    )
     if (
         title_answer is not None
         and title_answer.editor_request is not None
-        and not answers_clip_question
+        and (not answers_clip_question or title_only_tap)
     ):
         updates = await _with_approved_copy(
             db, thread_id=thread_id, prior=prior_brief, updates=(), states=creative_copy_states
