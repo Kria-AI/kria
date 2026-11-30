@@ -63,6 +63,7 @@ enum ProfileFetchState: Equatable, Sendable {
         try? TeleprompterStore.removeAccount(accountID: identity)
         try? MediaLibraryOriginals(owner: identity).removeAccount()
         Task { await TranscriptCache.shared.removeAccount(owner: identity) }
+        Task { await AccountSnapshots.shared.removeAccount(owner: identity) }
         Task.detached { SlidePostImageCache.library.removeAll() }
     }
     private let tokenStore: TokenStore
@@ -123,7 +124,10 @@ enum ProfileFetchState: Equatable, Sendable {
         prewarmer.cancelAll()
         let refreshToken = try? tokenStore.read()?.refreshToken
         // Saved conversations go with an explicit sign-out (read the identity before the session is deleted).
-        if let identity = localStorageIdentity { Task { await TranscriptCache.shared.removeAccount(owner: identity) } }
+        if let identity = localStorageIdentity {
+            Task { await TranscriptCache.shared.removeAccount(owner: identity) }
+            Task { await AccountSnapshots.shared.removeAccount(owner: identity) }
+        }
         Task.detached { SlidePostImageCache.library.removeAll() }
         // Persist the logical logout before touching Keychain. If secure-item
         // deletion fails, a process restart must not resurrect that session.
@@ -304,8 +308,15 @@ enum WorkspaceDestination: Equatable, Sendable {
         if let cache, let cached = try? cache.projects(), !cached.isEmpty {
             projects = cached.map(\.summary).filter { !deletedProjectIDs.contains($0.id) }
             projectsState = .loaded
+            // Selected before the first frame, so the workspace never renders "loaded, nothing selected".
+            selectWorkspaceProject(preferredProjectID: Self.rememberedProjectID)
         }
         Perf.end("cache.load")
+    }
+    /// Where the workspace remembers the chat that was open last (`ChatWorkspaceView`'s `@AppStorage`).
+    static let lastProjectDefaultsKey = "kria.workspace.last-project-id"
+    private static var rememberedProjectID: UUID? {
+        UserDefaults.standard.string(forKey: lastProjectDefaultsKey).flatMap(UUID.init(uuidString:))
     }
     func loadProjects() async {
         if let cache, let cached = try? cache.projects(), !cached.isEmpty {

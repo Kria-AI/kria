@@ -53,7 +53,8 @@ struct CameraRollEvent: Identifiable {
 
     @ObservationIgnored let api: any KriaAPIClient
     let mode: Mode
-    let cacheOnlyRequired: Bool
+    /// Follows the capabilities read: the surface can open on the last-known answer before the fresh one lands.
+    var cacheOnlyRequired: Bool
     let store: CameraRollItemStore
     @ObservationIgnored let engine: CameraRollItemEngine
 

@@ -551,6 +551,8 @@ extension PerfFixture {
             let threadIDs = (0..<max(seedThreadCount, 0)).compactMap { UUID(uuidString: seededThreadID($0)) }
             ChatDraftStore.resetFixtureThreads(threadIDs)
         }
+        // Saved server answers live as long as the chats do: wiped with a reset, and with the in-memory store.
+        if resetRequested || !diskStore { try? FileManager.default.removeItem(at: AccountSnapshots.defaultRoot) }
         guard diskStore else {
             return try! ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         }

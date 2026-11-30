@@ -3,7 +3,7 @@ import KriaMediaEngine
 
 struct ChatWorkspaceView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("kria.workspace.last-project-id") private var lastProjectID = ""
+    @AppStorage(AppModel.lastProjectDefaultsKey) private var lastProjectID = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Discrete drawer state only. The per-frame drag lives in `ProjectsDrawerContainer`
     // so a drag tick never re-evaluates the (heavy) workspace below.
@@ -44,14 +44,17 @@ struct ChatWorkspaceView: View {
             Task { [api = model.api] in await api.prefetchCreationCapabilities() }
         }
         .task {
-            let collectionCapabilities = try? await model.api.creationCapabilities()
-            collectionsEnabled = collectionCapabilities?.mediaCollections == true
-            collectionCacheOnlyRequired = collectionCapabilities?.mediaCollectionCacheOnly ?? false
+            // The chat on disk opens at once. The drawer's collection entry starts from the last answer this account
+            // saw and follows the fresh read (the task below) whenever it lands.
+            if let known = await model.api.lastKnownCreationCapabilities() { applyCollectionCapabilities(known) }
             Perf.mark("workspace.task")
             await model.openWorkspace(preferredProjectID: UUID(uuidString: lastProjectID))
             Perf.mark("workspace.opened")
             await model.sweepAbandonedChats()
             Perf.mark("sweep.done")
+        }
+        .task {
+            if let fresh = try? await model.api.creationCapabilities() { applyCollectionCapabilities(fresh) }
         }
         .onChange(of: model.selectedProject?.id) { previous, identifier in
             lastProjectID = identifier?.uuidString ?? ""
@@ -79,6 +82,12 @@ struct ChatWorkspaceView: View {
         .sheet(isPresented: $showsAccount) {
             NavigationStack { AccountView() }
         }
+    }
+
+    private func applyCollectionCapabilities(_ capabilities: CreationCapabilities) {
+        collectionsEnabled = capabilities.mediaCollections == true
+        collectionCacheOnlyRequired = capabilities.mediaCollectionCacheOnly ?? false
+        cameraRoll?.cacheOnlyRequired = collectionCacheOnlyRequired
     }
 
     private func openCameraRoll() {
