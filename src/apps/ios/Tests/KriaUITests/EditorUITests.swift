@@ -170,7 +170,7 @@ final class EditorUITests: XCTestCase {
         clip.tap()
         XCTAssertTrue(adjust.waitForExistence(timeout: 5))
         adjust.tap()
-        XCTAssertTrue(app.navigationBars["Adjust"].waitForExistence(timeout: 5), "Toolbar actions still open their inspector")
+        XCTAssertTrue(app.descendants(matching: .any)["native-editor-clip-panel"].firstMatch.waitForExistence(timeout: 5), "Toolbar actions still open the Clip panel")
     }
 
     func testNativeEditorStagesLocalEditsAndGatesUnavailableTools() {

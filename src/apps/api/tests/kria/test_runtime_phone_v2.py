@@ -309,9 +309,8 @@ def test_observer_completes_a_first_render_with_no_pinned_variant() -> None:
 
 
 _LEGACY_REVIEW = (
-    "The guided story cut is ready. "
-    "The approved render finished; review the opening, pacing, and text, "
-    "then tell me what you want changed."
+    "The guided story cut is ready. Watch the opening, the pacing and the text, then tell me "
+    "what you'd like to change."
 )
 
 
@@ -766,8 +765,8 @@ def test_device_render_failure_offers_the_saved_edit_retry() -> None:
     failed = events[-1]
     assert failed["payload"]["recovery"] == "retry"
     assert "iPhone" in failed["content"]
-    assert "Retry the same edit" in failed["content"]
-    assert "after reviewing its approval" in failed["content"]
+    assert "Try the same edit again" in failed["content"]
+    assert "approve it once more" in failed["content"]
 
 
 def test_actual_output_failure_keeps_exact_retry_without_repeating_the_request():
@@ -793,7 +792,7 @@ def test_actual_output_failure_keeps_exact_retry_without_repeating_the_request()
     assert execution.error["recovery"] == "retry"
     assert execution.error["retryable"] is True
     assert "approved edit" in events[-1]["content"]
-    assert "intact" in events[-1]["content"]
+    assert "upload completely" in events[-1]["content"]
 
 
 def test_a_cloud_render_failure_keeps_the_chat_retry_recovery() -> None:
@@ -1063,7 +1062,7 @@ def test_an_unknown_dispatch_failure_keeps_the_generic_retry_copy() -> None:
     execution, events = _finish_refused_dispatch("publish_failed")
 
     assert execution.error["recovery"] == "retry"
-    assert "retry without repeating the edit" in events[-1]["content"]
+    assert "try again without explaining the edit again" in events[-1]["content"]
 
 
 # --- KRI-470 PR-A: typed creator-contract declines reach the creator thread ----------
@@ -1109,7 +1108,7 @@ def test_a_deterministic_phone_decline_stays_an_ask_and_shows_the_alternative() 
     }
     content = events[-1]["content"]
     assert "can rebuild the edit" in content
-    assert "retry without rebuilding" not in content
+    assert "try again without rebuilding" not in content
     assert events[-1]["payload"]["decline_reason"] == "evidence_missing"
 
 
@@ -1120,7 +1119,7 @@ def test_a_deterministic_phone_decline_stays_an_ask_and_shows_the_alternative() 
 # missing text is never named; Turkish chats fall back to English or lose the name; a very
 # long text floods the reply; a real capability gap (no typed decline) loses its line.
 
-_CANT_RENDER = "your iPhone can't render yet"
+_CANT_RENDER = "your iPhone can't make yet"
 _MISSING_TEXT_DECLINE = {
     "decline_reason": "evidence_missing",
     "field_path": "brief:text",
@@ -1227,7 +1226,7 @@ def test_a_cloud_publication_evidence_gap_is_a_repair_retry() -> None:
     assert execution.error["recovery"] == "retry"
     assert execution.error["retryable"] is True
     assert execution.error["decline_reason"] == "evidence_missing"
-    assert "retry without rebuilding" in events[-1]["content"]
+    assert "try again without rebuilding" in events[-1]["content"]
 
 
 def test_a_preflight_evidence_gap_on_the_job_is_a_refusal_not_a_retry() -> None:
@@ -1268,7 +1267,7 @@ def test_capability_unavailable_decline_names_the_limit_and_a_supported_alternat
     content = events[-1]["content"]
     assert "can't verify confirmed on-screen text" in content
     assert "rendered on your iPhone" in content
-    assert "retry without rebuilding" not in content
+    assert "try again without rebuilding" not in content
 
 
 @pytest.mark.parametrize("reason", ["requirement_conflict", "needs_choice"])
@@ -1519,8 +1518,8 @@ def test_a_device_failure_with_no_recorded_refusal_keeps_the_phone_retry_copy() 
     _, execution, events = _observe_refusal(job)
 
     assert execution.error["recovery"] == "retry"
-    assert "Retry the same edit" in events[-1]["content"]
-    assert "after reviewing its approval" in events[-1]["content"]
+    assert "Try the same edit again" in events[-1]["content"]
+    assert "approve it once more" in events[-1]["content"]
     assert "decline_reason" not in execution.error
 
 
@@ -1560,7 +1559,7 @@ def test_every_cloud_preflight_decline_reaches_the_creator_with_its_alternative(
     content = events[-1]["content"]
     assert "can't be built the way it was approved" in content
     assert alternative in content
-    assert "retry without rebuilding" not in content
+    assert "try again without rebuilding" not in content
     assert events[-1]["payload"]["recovery"] == recovery
     assert events[-1]["payload"]["decline_reason"] == reason
 

@@ -1110,7 +1110,7 @@ async def undo_draft(
         event_type="draft_undone",
         content=_thread_say(
             thread,
-            en="I restored the previous draft. Nothing was rendered.",
+            en="I put your previous draft back. No video was made.",
             tr="Önceki taslağı geri getirdim. Yeni bir video oluşturulmadı.",
         ),
         payload={

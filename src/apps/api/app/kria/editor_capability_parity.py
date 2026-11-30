@@ -231,7 +231,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "clip_source_gain": _g(
         "agent_ops",
-        "setSelectedClipSourceVolume",
+        "setClipVolume",
         ("patch_slots",),
         fields=("source_audio_volume",),
     ),
@@ -567,7 +567,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
         "effectiveSourceRate "
         "canAdjustMotionSpeed "
-        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn isCaptionUnitEdited "
+        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn clipVolume "
+        "isCaptionUnitEdited "
         "captionAnimationPhases captionParkTime captionTimelineRange captionTimelineRanges "
         "cameraEffectEasing clipSlotClearValue drawing drawingCapMessage pasteUnavailableMessage "
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "

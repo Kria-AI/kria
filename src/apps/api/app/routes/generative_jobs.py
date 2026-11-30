@@ -3316,7 +3316,7 @@ _SLIDE_POST_EDIT_ERROR = {
 _DEVICE_RENDER_UNSUPPORTED_ERROR = {
     "code": "device_render_unsupported",
     "message": (
-        "This project cannot render entirely on this iPhone. Its existing video is unchanged."
+        "This iPhone can't make every part of this project. Your existing video hasn't changed."
     ),
 }
 _CLOUD_RENDER_DISABLED_ERROR = {

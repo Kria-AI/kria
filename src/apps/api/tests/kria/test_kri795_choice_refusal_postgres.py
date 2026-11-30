@@ -94,7 +94,7 @@ PROD_DECLINE = {
     "failure_reason": "phone_plan_unsupported",
 }
 PROD_CARD = (
-    "This edit uses something your iPhone can't render yet. Start a new edit with a different "
+    "This edit uses something your iPhone can't make yet. Start a new edit with a different "
     "clip or format. Tell me which option you want and I'll continue."
 )
 

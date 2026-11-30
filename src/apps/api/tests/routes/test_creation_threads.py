@@ -1264,7 +1264,7 @@ async def test_status_only_message_reconciles_without_becoming_revision_intent(
         "user_message",
         "status_update",
     ]
-    assert "rendering" in append.await_args_list[-1].kwargs["content"].lower()
+    assert "making your video" in append.await_args_list[-1].kwargs["content"].lower()
     reconcile.assert_awaited_once_with(db, session)
 
 
@@ -4698,10 +4698,10 @@ async def test_get_thread_repairs_projection_from_current_item_job(
 @pytest.mark.parametrize(
     ("session", "job", "expected"),
     [
-        (SimpleNamespace(status="executing"), None, "preparing"),
+        (SimpleNamespace(status="executing"), None, "getting your video started"),
         (SimpleNamespace(status="reviewing"), None, "working"),
         (SimpleNamespace(status="failed"), None, "refreshed"),
-        (None, SimpleNamespace(status="queued"), "queued"),
+        (None, SimpleNamespace(status="queued"), "waiting its turn"),
     ],
 )
 def test_status_only_message_has_bounded_status_copy(session, job, expected: str) -> None:

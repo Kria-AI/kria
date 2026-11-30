@@ -236,6 +236,9 @@ final class CreationChatFixture: @unchecked Sendable {
     static let shared = CreationChatFixture()
     /// `KRIA_CHAT_UPLOADS_LAND=1` (KRI-1351): picked footage uploads and attaches instead of failing offline.
     static var uploadsLand: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_UPLOADS_LAND"] == "1" }
+    private static var partialUploads: Bool { ProcessInfo.processInfo.environment["KRIA_CHAT_PARTIAL_UPLOADS"] == "1" }
+    private var partialUploadIDs: [String] = []
+    private var partialUploadAttempts: [String: Int] = [:]
     private let lock = NSLock()
     private var threads: [String: [String: Any]] = [:]
     private var renders: [String: Int] = [:]
@@ -536,7 +539,14 @@ final class CreationChatFixture: @unchecked Sendable {
             return (reply.0, Data(reply.1.utf8))
         }
         if let reply = rerecordRespond(request, path: path, body: body) { return reply }
-        if Self.uploadsLand, request.url?.host == "fixture.invalid", request.httpMethod == "PUT" { return response([String: Any]()) }
+        if Self.uploadsLand, request.url?.host == "fixture.invalid", request.httpMethod == "PUT" {
+            if Self.partialUploads, let id = request.url?.lastPathComponent,
+               let index = partialUploadIDs.firstIndex(of: id), index >= 3 {
+                partialUploadAttempts[id, default: 0] += 1
+                if partialUploadAttempts[id, default: 0] <= 2 { return nil }
+            }
+            return response([String: Any]())
+        }
         seedDeviceDeliveryThread()
         mirrorDeviceDelivery()
         if path == "/creation-threads/capabilities" {
@@ -663,7 +673,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 capabilities["editor_state_turns"] = true
                 capabilities["editor_state_max_bytes"] = 262_144
             }
-            if DeviceRenderUITestFixture.scenario != nil || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" {
+            if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" {
                 capabilities["phone_rendering"] = ["enabled": true, "recipe_versions": [1, 2], "verified_features": MediaCapability.allCases.map(\.rawValue)]
             }
             return response(capabilities)
@@ -947,7 +957,9 @@ final class CreationChatFixture: @unchecked Sendable {
             let files = body["files"] as? [[String: Any]] ?? []
             return response(files.map { file -> [String: Any] in
                 let isProxy = (file["upload_contract"] as? [String: Any])?["purpose"] as? String == "analysis_proxy"
-                let mediaID = (isProxy ? "analysis-proxy-" : "") + UUID().uuidString + ".mp4"
+                let clientID = file["client_upload_id"] as? String
+                let mediaID = (isProxy ? "analysis-proxy-" : "") + (Self.partialUploads ? clientID ?? UUID().uuidString : UUID().uuidString) + ".mp4"
+                if Self.partialUploads, !partialUploadIDs.contains(mediaID) { partialUploadIDs.append(mediaID) }
                 return ["media_id": mediaID, "upload_url": "https://fixture.invalid/upload/\(mediaID)",
                         "gcs_path": "fixture/\(mediaID)", "content_type": file["content_type"] as? String ?? "video/mp4",
                         "upload_headers": [String: String]()]

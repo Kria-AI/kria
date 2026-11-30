@@ -32,39 +32,3 @@ struct NativeEditorOriginalAudioRow: View {
         }
     }
 }
-
-/// The per-clip audio switch shown in the clip inspectors: on = this clip's own sound is heard.
-struct NativeClipAudioSection: View {
-    let clipID: String
-    @ObservedObject var session: NativeEditorSession
-
-    var body: some View {
-        let isOn = session.isClipAudioOn(clipID: clipID)
-        Section("Clip audio") {
-            Button { session.toggleClipAudio(clipID: clipID) } label: {
-                Label(isOn ? String(localized: "Original audio on") : String(localized: "Original audio off"), systemImage: isOn ? "speaker.wave.2" : "speaker.slash")
-                    .frame(minHeight: 44, alignment: .leading)
-            }
-            .disabled(!session.canEditClipAudio || !session.canEditOriginalAudio)
-            .accessibilityIdentifier("native-editor-clip-audio-toggle")
-            .accessibilityValue(isOn ? String(localized: "On") : String(localized: "Off"))
-            if session.selection?.id == clipID, session.canEditTimeline {
-                NativeEditorSlider(session: session, value: Binding(
-                    get: { session.selectedClipSourceVolume },
-                    set: { session.setSelectedClipSourceVolume($0) }
-                ), in: 0...2, step: 0.05) { Text("Source volume") }
-                .disabled(!isOn)
-                .accessibilityIdentifier("native-editor-clip-source-volume")
-                .accessibilityValue(String(localized: "\(Int((session.selectedClipSourceVolume * 100).rounded())) percent"))
-            }
-            if session.canEditClipAudio, session.originalAudioLevel <= 0 {
-                Text("Original audio is off for the whole video. Turning this clip on also turns the others off, so you hear just this one.")
-                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
-            }
-            if !session.canEditClipAudio {
-                Text("Per-clip audio isn't available for this edit.")
-                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
-            }
-        }
-    }
-}

@@ -3281,10 +3281,8 @@ def _exact_native_photo_timing(input: EditCopilotInput) -> dict[str, Any] | None
             "ops": [],
             "confidence": 0.99,
             "reply": say(
-                en=(
-                    "That photo duration is outside the supported range. I left the edit unchanged."
-                ),
-                tr=("Bu fotoğraf süresi desteklenen aralığın dışında. Düzenlemeyi değiştirmedim."),
+                en="That photo length is outside what I can do. I left the edit unchanged.",
+                tr=("Bu fotoğraf süresi yapabildiğim aralığın dışında. Düzenlemeyi değiştirmedim."),
             ),
         }
     if scope == "overlay":
@@ -3673,8 +3671,8 @@ def _integrity_reply(code: str) -> str:
         )
     if code == "source_changed":
         return say(
-            en="the source pool changed after Kria read it; refresh and try again",
-            tr="Kria okuduktan sonra kaynaklar değişti; yenile ve tekrar dene.",
+            en="your clips changed after Kria read them; refresh and try again",
+            tr="Kria okuduktan sonra kliplerin değişti; yenile ve tekrar dene.",
         )
     if code == "selection_changed":
         return say(
@@ -4947,8 +4945,8 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 if ops:
                     reply = (
                         say(
-                            en="I prepared the supported changes. ",
-                            tr="Desteklenen değişiklikleri hazırladım. ",
+                            en="I prepared the changes I could make. ",
+                            tr="Yapabildiğim değişiklikleri hazırladım. ",
                         )
                         + limitation
                     )

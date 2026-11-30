@@ -421,7 +421,7 @@ def test_duration_question_turkish_labels_and_typed_answers() -> None:
 
 def test_duration_question_in_english_is_unchanged() -> None:
     found = _duration_choice()
-    assert found.intro == 'Your brief says "Keep 15 seconds" and this edit uses 166 clips.'
+    assert found.intro == 'Your request says "Keep 15 seconds" and this edit uses 166 clips.'
     assert found.options[0].label == "Extend it to 16.6 seconds"
     assert found.options[1].label == "Keep 15 seconds with 150 clips"
     assert found.options[0].description == (
@@ -662,7 +662,7 @@ def test_copy_gate_other_messages_have_turkish_twins() -> None:
         }
     assert english == {
         "Let's review the edit plan with your saved wording before changing this video.",
-        "You asked to leave that text out. Let's update the plan before rendering.",
+        "You asked to leave that text out. Let's update the plan before I make the video.",
     }
     assert len(turkish) == 2 and turkish.isdisjoint(english)
 
@@ -706,8 +706,9 @@ def test_speech_cleanup_conflict_copy_speaks_the_chat_language() -> None:
     assert SPEECH_CLEANUP_CONFLICT_COPY["speech_cleanup_pending"] == (
         "The speech check is still running. I'll ask again once it finishes."
     )
-    assert SPEECH_CLEANUP_CONFLICT_COPY["speech_cleanup_choice_required"] == (
-        "Choose how to handle the pauses and filler words before I render."
+    assert (
+        SPEECH_CLEANUP_CONFLICT_COPY["speech_cleanup_choice_required"]
+        == "Choose how to handle the pauses and filler words before I make the video."
     )
     english = {code: SPEECH_CLEANUP_CONFLICT_COPY[code] for code in codes}
     with reply_language_for("tr"):

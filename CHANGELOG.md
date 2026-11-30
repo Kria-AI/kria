@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.53.0] - 2026-11-30
+
+### Changed
+- fix(ios): recover interrupted footage uploads (KRI-1672) (#2585) <!-- release-pr: 2585 -->
+
+## [0.91.52.0] - 2026-11-30
+
+### Changed
+- feat(kria): plain words in chat replies and plan cards (KRI-1601) (#2562) <!-- release-pr: 2562 -->
+
+## [0.91.51.0] - 2026-11-30
+
+### Changed
+- ci(api): split the seven-minute test file, weigh shards in the new layout, hand tests out by file (KRI-1668, KRI-1670) (#2592) <!-- release-pr: 2592 -->
+
+## [0.91.50.0] - 2026-11-30
+
+### Changed
+- docs(ci): failure log rows for the caption timeout and the design strip, four notes from 2026-11-29 (#2591) <!-- release-pr: 2591 -->
+
+## [0.91.49.0] - 2026-11-30
+
+### Changed
+- fix(ios): only the design strip carries its accessibility identifier (KRI-1671) (#2590) <!-- release-pr: 2590 -->
+
+## [0.91.48.0] - 2026-11-29
+
+### Changed
+- feat(ios): one Clip panel replaces the Adjust and Transition sheets (KRI-1665) (#2583) <!-- release-pr: 2583 -->
+
 ## [0.91.47.0] - 2026-11-29
 
 ### Changed

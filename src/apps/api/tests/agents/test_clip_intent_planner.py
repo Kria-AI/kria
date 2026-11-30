@@ -2481,7 +2481,7 @@ def test_kri552_the_prod_shape_still_asks_but_never_cuts_a_label_mid_word() -> N
     assert '"long pauses"' in out.salvage_question
     assert '"the part where I restart the kilometer…"' in out.salvage_question
     assert 'kilometer t"' not in out.salvage_question
-    assert out.salvage_question.endswith("Please restate just those so I can add them.")
+    assert out.salvage_question.endswith("Send me just those again and I'll add them.")
 
 
 def test_kri552_a_turkish_question_names_the_labels_in_whole_words_too() -> None:

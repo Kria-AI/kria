@@ -42,8 +42,8 @@ def sequence_timing_plan(intent: SequenceTimingIntent, snapshot: dict) -> Sequen
         return SequenceTimingPlan(
             (),
             say(
-                en="Which supported video length should I use?",
-                tr="Hangi desteklenen video uzunluğunu kullanayım?",
+                en="Which video length should I use?",
+                tr="Hangi video uzunluğunu kullanayım?",
             ),
             intent,
         )
@@ -116,8 +116,8 @@ def sequence_timing_plan(intent: SequenceTimingIntent, snapshot: dict) -> Sequen
         return SequenceTimingPlan(
             (),
             say(
-                en="That sequence cannot be safely edited in this version.",
-                tr="Bu sürümde bu dizi güvenle düzenlenemiyor.",
+                en="I can't edit that sequence in this version.",
+                tr="Bu sürümde bu diziyi düzenleyemiyorum.",
             ),
             intent,
         )
