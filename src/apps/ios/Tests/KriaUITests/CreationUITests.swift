@@ -1415,7 +1415,8 @@ final class CreationUITests: XCTestCase {
         let composer = app.textFields["Message Kria"]
         mic.tap()
 
-        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "make the intro shorter"), object: composer)
+        let liveTranscript = app.descendants(matching: .any)["chat-live-transcript"]
+        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "make the intro shorter"), object: liveTranscript)
         XCTAssertEqual(XCTWaiter.wait(for: [live], timeout: 5), .completed, "Live words appear while listening")
         XCTAssertEqual(mic.label, "Stop dictation")
 
@@ -1452,7 +1453,7 @@ final class CreationUITests: XCTestCase {
         let long = String(repeating: phrase, count: 6)
         composer.typeText(long)
         let grown = composer.frame
-        XCTAssertGreaterThan(grown.height, emptyHeight + 42, "Typed text must get more than four visible lines")
+        XCTAssertGreaterThan(grown.height, 85, "Typed text must get more than four visible lines")
         composer.typeText(long)
         XCTAssertEqual(composer.frame.height, grown.height, accuracy: 2, "Overflow stays inside the composer")
         XCTAssertEqual(composer.value as? String, long + long)
@@ -1481,10 +1482,10 @@ final class CreationUITests: XCTestCase {
         let liveRegion = app.descendants(matching: .any)["chat-live-transcript"]
         let emptyHeight = composer.frame.height
         mic.tap()
-        waitForComposer(composer) { $0.value as? String == live || liveRegion.value as? String == live }
-        let liveHeight = liveRegion.exists ? liveRegion.frame.height : composer.frame.height
-        XCTAssertGreaterThan(liveHeight, emptyHeight + 42, "Live dictation must get more than four visible lines")
-        XCTAssertLessThan(liveHeight, emptyHeight + 110, "Long dictation must not cover the conversation")
+        waitForComposer(liveRegion) { $0.exists && $0.value as? String == live }
+        let liveHeight = liveRegion.frame.height
+        XCTAssertGreaterThan(liveHeight, 85, "Live dictation must get more than four visible lines")
+        XCTAssertLessThan(liveHeight, 135, "Long dictation must not cover the conversation")
         XCTAssertTrue(liveRegion.exists, "The live transcript remains scrollable while editing is locked")
         if liveRegion.exists {
             let tail = XCTAttachment(screenshot: app.screenshot())
@@ -1497,6 +1498,7 @@ final class CreationUITests: XCTestCase {
             earlier.lifetime = .keepAlways
             add(earlier)
             XCTAssertEqual(liveRegion.value as? String, live)
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "Scrolling live dictation should not start editing")
         }
         XCTAssertTrue(mic.isHittable)
         mic.tap()
