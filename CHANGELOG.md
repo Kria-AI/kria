@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.53.0] - 2026-11-30
+
+### Changed
+- fix(ios): recover interrupted footage uploads (KRI-1672) (#2585) <!-- release-pr: 2585 -->
+
 ## [0.91.52.0] - 2026-11-30
 
 ### Changed
