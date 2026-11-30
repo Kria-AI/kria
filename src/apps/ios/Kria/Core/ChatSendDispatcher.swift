@@ -120,8 +120,13 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     /// What the open chat knows better than the dispatcher: its newest revision and the editor state a turn carries.
     struct Context {
         let threadRevision: @MainActor () -> Int
-        let editorState: @MainActor () async -> EditorStateRequest?
+        /// Readies the open editor for the turn as Send does: the editor state the turn can carry, or else the
+        /// creator's unsaved changes saved. Throws `HeldSendError.editorUnsaved` when they could not be saved.
+        let prepareEditor: @MainActor () async throws -> EditorStateRequest?
+        let outcomeContext: @MainActor () -> RequestOutcomeContext?
     }
+
+    enum HeldSendError: Error { case editorUnsaved }
 
     /// A held post the server refused or never confirmed, for the chat to explain.
     @Published private(set) var problems: [UUID: String] = [:]
@@ -258,8 +263,10 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         defer { drafts.endSubmission(clientEventID: receipt.clientEventID, for: projectID) }
         index.remove(projectID)
         do {
+            // As Send: the editor is readied first, since saving it can move the thread's revision on.
+            let editorState = try await contexts[projectID]?.prepareEditor()
             receipt.expectedRevision = try await revision(for: projectID)
-            let turnID = try await post(&receipt, projectID: projectID)
+            let turnID = try await post(&receipt, projectID: projectID, editorState: editorState)
             guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID,
                   case .to(let phase)? = ChatSendMachine.step(from: receipt.phase, on: .accepted) else { return }
             receipt.phase = phase
@@ -272,16 +279,16 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
     }
 
     /// Posts the turn with the revision stamped now, re-reading it once when the server says it moved on.
-    private func post(_ receipt: inout ChatSendReceipt, projectID: UUID) async throws -> String? {
+    private func post(_ receipt: inout ChatSendReceipt, projectID: UUID, editorState: EditorStateRequest?) async throws -> String? {
         do {
-            return try await submit(&receipt, projectID: projectID)
+            return try await submit(&receipt, projectID: projectID, editorState: editorState)
         } catch APIError.conflict {
             receipt.expectedRevision = try await api.project(threadID: projectID).revision
-            return try await submit(&receipt, projectID: projectID)
+            return try await submit(&receipt, projectID: projectID, editorState: editorState)
         }
     }
 
-    private func submit(_ receipt: inout ChatSendReceipt, projectID: UUID) async throws -> String? {
+    private func submit(_ receipt: inout ChatSendReceipt, projectID: UUID, editorState: EditorStateRequest?) async throws -> String? {
         guard case .to(let unconfirmed)? = ChatSendMachine.step(from: receipt.phase, on: .posted) else { return nil }
         if receipt.runtimeVersion != 2 {
             receipt.phase = unconfirmed
@@ -290,9 +297,9 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
                                                   expectedRevision: receipt.expectedRevision, clientEventID: receipt.clientEventID)
             return nil
         }
-        let request = SubmitTurnRequest(message: receipt.message, clientEventID: receipt.clientEventID,
-                                        expectedThreadRevision: receipt.expectedRevision,
-                                        editorState: await contexts[projectID]?.editorState())
+        var request = SubmitTurnRequest(message: receipt.message, clientEventID: receipt.clientEventID,
+                                        expectedThreadRevision: receipt.expectedRevision, editorState: editorState)
+        request.outcomeContext = contexts[projectID]?.outcomeContext()
         receipt.requestBody = try JSONEncoder().encode(request)
         receipt.phase = unconfirmed
         try drafts.setSubmission(receipt, for: projectID)
@@ -311,9 +318,13 @@ extension BackgroundUploadCoordinator: HeldSendUploads {
         if receipt.phase == .preparing || conflict || ChatSendReceipt.isRejected(error),
            ChatSendMachine.step(from: receipt.phase, on: .refused) == .cleared {
             _ = drafts.recoverSubmission(clientEventID: receipt.clientEventID, for: projectID)
-            problems[projectID] = conflict
-                ? String(localized: "This conversation changed. Your message is still here; review the latest direction and send again.")
-                : String(localized: "Your message was not sent. Your draft is ready to edit.")
+            problems[projectID] = if conflict {
+                String(localized: "This conversation changed. Your message is still here; review the latest direction and send again.")
+            } else if case HeldSendError.editorUnsaved? = error as? HeldSendError {
+                String(localized: "Your message is still here. Save or resolve your editor changes before sending it.")
+            } else {
+                String(localized: "Your message was not sent. Your draft is ready to edit.")
+            }
         } else {
             problems[projectID] = String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice.")
         }

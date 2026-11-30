@@ -3443,9 +3443,21 @@ private struct CreationWorkspaceView: View {
     }
 
     private var heldSendContext: ChatSendDispatcher.Context {
-        ChatSendDispatcher.Context(threadRevision: { threadRevision }, editorState: {
-            guard currentProject.runtimeVersion == 2, capabilities?.editorStateTurnsEnabled == true else { return nil }
-            return await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
+        ChatSendDispatcher.Context(threadRevision: { threadRevision }, prepareEditor: {
+            // As `send()`: the turn carries the editor state, or the creator's unsaved changes are saved first.
+            var state: EditorStateRequest?
+            if currentProject.runtimeVersion == 2, capabilities?.editorStateTurnsEnabled == true {
+                state = await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
+            }
+            if state == nil, editorSession.hasUnsavedChanges, !editorSession.hasOnlyChatStagedChanges {
+                await editorSession.save()
+                guard !editorSession.hasUnsavedChanges else { throw ChatSendDispatcher.HeldSendError.editorUnsaved }
+                await refreshNow()
+            }
+            return state
+        }, outcomeContext: {
+            guard capabilities?.requestOutcomeContext == true else { return nil }
+            return .forSubmission(events: events, continuation: false)
         })
     }
 

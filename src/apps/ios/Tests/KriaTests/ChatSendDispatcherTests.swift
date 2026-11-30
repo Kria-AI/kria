@@ -221,6 +221,45 @@ import XCTest
         XCTAssertEqual(drafts.submission(for: Self.chat)?.phase, .accepted)
     }
 
+    /// Send saves the creator's unsaved editor changes before a turn and refuses to post when they cannot be saved.
+    /// A held message does the same when its hold ends: no turn may act on a cut the creator has not saved.
+    func testHeldMessageWithUnsavableEditorChangesIsNotPostedAndReturnsToTheDraft() async throws {
+        let (dispatcher, drafts, uploads, api) = Self.make()
+        var prepared = 0
+        dispatcher.attach(ChatSendDispatcher.Context(
+            threadRevision: { 4 },
+            prepareEditor: { prepared += 1; throw ChatSendDispatcher.HeldSendError.editorUnsaved },
+            outcomeContext: { nil }), projectID: Self.chat)
+        let clip = UUID()
+        uploads.pending = [clip]
+        _ = try dispatcher.hold(Self.receipt(id: "unsaved", draft: "Make it punchy"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(prepared, 1, "the editor is readied when the hold ends")
+        XCTAssertEqual(api.posts.count, 0)
+        XCTAssertNil(drafts.submission(for: Self.chat))
+        XCTAssertEqual(drafts.draft(for: Self.chat), "Make it punchy")
+        XCTAssertEqual(dispatcher.takeProblem(projectID: Self.chat),
+                       String(localized: "Your message is still here. Save or resolve your editor changes before sending it."))
+    }
+
+    /// The held post carries the editor state and the outcome context a direct Send would, read when the hold ends.
+    func testHeldPostCarriesTheEditorStateAndOutcomeContextOfItsRelease() async throws {
+        let (dispatcher, _, uploads, api) = Self.make()
+        dispatcher.attach(ChatSendDispatcher.Context(
+            threadRevision: { 4 },
+            prepareEditor: { nil },
+            outcomeContext: { RequestOutcomeContext(relation: .revision, parentTurnID: nil) }), projectID: Self.chat)
+        uploads.pending = [UUID()]
+        _ = try dispatcher.hold(Self.receipt(id: "context"), projectID: Self.chat)
+        uploads.pending = []
+        uploads.changed()
+        await dispatcher.settle()
+        XCTAssertEqual(api.posts.map(\.clientEventID), ["context"])
+        XCTAssertEqual(api.posts.first?.outcomeContext?.relation, .revision)
+    }
+
     // MARK: Helpers
 
     static let chat = UUID()
@@ -269,14 +308,15 @@ import XCTest
 
 /// Only the calls a held send makes; everything else is unsupported.
 final class FakeTurnAPI: KriaAPIClient, @unchecked Sendable {
-    struct Post { let clientEventID: String; let expectedThreadRevision: Int }
+    struct Post { let clientEventID: String; let expectedThreadRevision: Int; var outcomeContext: RequestOutcomeContext? = nil }
     var posts: [Post] = []
     var projectReads = 0
     var projectRevision = 7
     var conflictsBelow: Int?
 
     func submitTurn(threadID: UUID, request: SubmitTurnRequest) async throws -> TurnAccepted {
-        posts.append(Post(clientEventID: request.clientEventID, expectedThreadRevision: request.expectedThreadRevision))
+        posts.append(Post(clientEventID: request.clientEventID, expectedThreadRevision: request.expectedThreadRevision,
+                          outcomeContext: request.outcomeContext))
         if let conflictsBelow, request.expectedThreadRevision < conflictsBelow { throw APIError.conflict }
         return TurnAccepted(turnID: "turn-\(posts.count)", threadRevision: request.expectedThreadRevision + 1, status: "running")
     }
