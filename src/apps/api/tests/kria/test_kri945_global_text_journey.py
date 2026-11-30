@@ -192,6 +192,7 @@ class _Models(ModelClient):
     turn: dict[str, Any] = field(default_factory=dict)
     calls: Counter = field(default_factory=Counter)
     planned: list[PlannedKriaTurn] = field(default_factory=list)
+    main_prompts: list[str] = field(default_factory=list)
 
     def invoke(self, *, model: str, prompt: str, **_: Any) -> ModelInvocation:  # noqa: ARG002
         if prompt.startswith("Research this public topic"):
@@ -213,6 +214,7 @@ class _Models(ModelClient):
             return ModelInvocation(raw_text=json.dumps({"intents": rows, "question": None}))
         if "You are Nova's Main Creator Agent" in prompt:
             self.calls["main_creator"] += 1
+            self.main_prompts.append(prompt)
             return ModelInvocation(raw_text=json.dumps(self.turn["main_creator"]))
         raise AssertionError("unrecorded model call: " + prompt[:120])
 
@@ -710,6 +712,14 @@ async def test_a_per_clip_caption_ask_stays_on_its_clip(monkeypatch: pytest.Monk
             "pull clips from the web",
             "upload the clips",
         ),
+        (
+            "de",
+            "Beginne mit meinem hochgeladenen Clip. Such im Internet Videos von Norwegen "
+            "und Island und füge sie nach fünf Sekunden für jeweils drei Sekunden ein.",
+            ("Ab Sekunde 5", "Jeweils drei Sekunden", "Du sollst sie suchen"),
+            "keine clips aus dem internet",
+            "lade die gewünschten clips hoch",
+        ),
     ],
 )
 async def test_external_visuals_request_does_not_become_uploaded_clip_search(
@@ -720,6 +730,7 @@ async def test_external_visuals_request_does_not_become_uploaded_clip_search(
     unavailable: str,
     attached: str,
 ) -> None:
+    monkeypatch.setattr(settings, "kria_german_replies_enabled", True)
     user_id, thread_id, _session = _seed_runtime_project()
     opening_clip = _row(
         {
@@ -751,7 +762,7 @@ async def test_external_visuals_request_does_not_become_uploaded_clip_search(
             "conversation_language": language,
             "action": {
                 "kind": "ask_user",
-                "reason_code": "missing_media",
+                "reason_code": "external_visuals_unavailable",
                 "question": "When does Norway appear in the video?",
             },
         },
@@ -788,47 +799,32 @@ async def test_external_visuals_request_does_not_become_uploaded_clip_search(
             select(CreatorAgentApproval).where(CreatorAgentApproval.turn_id.in_(chat.turn_ids))
         ).all()
 
+    assert len(chat.models.main_prompts) == len(followups) + 1
+    assert all("external_visuals_unavailable" in prompt for prompt in chat.models.main_prompts)
+    assert opening in chat.models.main_prompts[-1]
 
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Find the cycling moments in my uploaded video and put them first.",
-        "Open with my uploaded clip. Then you find videos in my uploads and add them.",
-        "Search online for the opening dates and use them as a caption over my video.",
-        "Use my video. Research the building online, then add the facts as on-screen text.",
-        "Set the title to “Find videos online and add them”.",
-        "Don't find and add videos online. Use what I uploaded.",
-        "İnternetten video bulma, yüklediğim kliplerde mavi arabayı bulup başa koy.",
-        "Videom için internette araştırıp tarihi altyazı olarak ekle.",
-    ],
-)
-def test_existing_footage_and_researched_text_do_not_require_external_visuals(message: str) -> None:
-    from app.kria.external_visuals import asks_for_external_visuals
-
-    assert not asks_for_external_visuals(message, ())
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Find footage of Kyoto on the web and insert it next.",
-        "İzmir'in videoları sonraki bölümde. İnternetten bulup ekler misin?",
-        "Açılışı yüklediğim kliple yap. İnternetten Kapadokya görüntüsü bul ve ekle.",
-    ],
-)
-def test_external_visual_request_groups_source_with_inserted_clip(message: str) -> None:
-    from app.kria.external_visuals import asks_for_external_visuals
-
-    assert asks_for_external_visuals(message, ())
-
-
-@pytest.mark.parametrize("timing", ["At 5 seconds", "Each one three seconds", "5. saniye"])
-def test_timing_only_cannot_reopen_a_replaced_external_request(timing: str) -> None:
-    from app.kria.external_visuals import asks_for_external_visuals
-
-    conversation = [
-        {"role": "user", "content": "Find footage of Kyoto on the web and add it."},
-        {"role": "user", "content": "Actually, use only the videos I just attached."},
-        {"role": "assistant", "content": "When should the videos appear?"},
-    ]
-    assert not asks_for_external_visuals(timing, conversation)
+    replacement = "Use only the uploaded video now, and look for the wave in it."
+    event = await chat.send(
+        replacement,
+        {
+            "main_creator": {
+                "action": {
+                    "kind": "ask_user",
+                    "reason_code": "missing_media",
+                    "question": "Where in the uploaded clip do you wave?",
+                },
+            },
+            "clip_intent_planner": [
+                {
+                    "intent_id": "wave",
+                    "op": "order",
+                    "attribute": "wave",
+                    "position": "first",
+                    "source_quote": replacement,
+                }
+            ],
+            "vision_answer": "not_found",
+        },
+    )
+    assert "pull clips from the web" not in event.content.casefold()
+    assert chat.models.calls["clip_intent_planner"] > 0

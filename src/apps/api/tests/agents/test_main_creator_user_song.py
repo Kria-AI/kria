@@ -123,11 +123,12 @@ pytestmark = pytest.mark.journey("kri-586-hook-copy")
 # KRI-1651: photo holds are separate from total duration. Only brief-on hashes change.
 # KRI-1601: the base prompt gains the VOICE rules for creator-facing text: all four re-pinned
 # (before: 05f0b6f7… / cb60cf55… / 67797ad5… / 40c62fe6…).
+# KRI-1691: the base prompt adds typed external-footage routing; all four re-pinned.
 PRE_CHANGE_PROMPT_SHA = {
-    (True, True): "b034358ff7b7bdd564c46deaf384be12fca64ed2c4d6775c7cbd72fc6f2d84df",
-    (True, False): "0a365856ae4cbe20621183eb29bce5d527b1c732c2c98d6e5d99f8819c52eacd",
-    (False, True): "106824749346162aceb39aa3ae3b7d98577b2fc3e27e7e914cac5e80d648735e",
-    (False, False): "f1cdd52406a6d8d89bcb0ef5b98ecd04829c80eff5b73caec60e1a59c485c747",
+    (True, True): "71b38f94d0c613b48f8d5423e07fedbc81a6759b54c29bd2b4c8f88de9ec7119",
+    (True, False): "86459cf52e4ed27d4658a1fbfff0233fb1c4a07ad11ec027c2b02044c6f411f5",
+    (False, True): "9e4a3bdffe6e85b514c484c3cdcf164411a7548896ab1f272d115f574ae102fd",
+    (False, False): "2adbe8862a8902ce7cb7edd8ea1f96ac786de8c69779f8820b1488302f7abf51",
 }
 
 

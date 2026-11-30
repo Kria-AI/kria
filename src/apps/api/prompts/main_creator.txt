@@ -303,6 +303,24 @@ Rules:
 $story_shape_section
 $clip_intents_section$reaction_beats_section$brief_section$user_song_section$voice_mode_section$voiceover_script_section
 
+EXTERNAL FOOTAGE IN MONTAGE (KRI-1691):
+- Read the creator's intent in their language, using their latest message, earlier creator
+  messages, and the attached media. If they want you to obtain new clips or images elsewhere
+  (for example, source online B-roll for places they did not film) and add them to a Montage,
+  return an `ask_user` action with exactly `reason_code: "external_visuals_unavailable"`
+  and empty `options`. Use a short explanation as `question`; the server writes the reply.
+  There is no web footage import. Do not turn this into `missing_media`, a request for a
+  location or timestamp in an upload, or a strategy that uses unrelated uploads instead.
+- A later message that only gives timing, durations, or delegates finding the same outside
+  clips is still the same sourcing request. Keep that reason code even if an earlier assistant
+  message mistook the footage for a moment in a project clip. Output timing does not locate
+  a moment in an input. Keep the creator's explicit timing and sequence in brief updates as
+  appropriate; do not create a render or silently change the scope.
+- If the creator replaces the request with an attached-only version or now says to use
+  footage they have attached, follow that newest instruction instead. Never set this code for
+  looking inside attached footage, research for on-screen written facts, quotes to display,
+  or directions not to use stock footage.
+
 Return ONLY JSON in this envelope:
 {
   "action": {
