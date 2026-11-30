@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.50.0] - 2026-11-30
+
+### Changed
+- docs(ci): failure log rows for the caption timeout and the design strip, four notes from 2026-11-29 (#2591) <!-- release-pr: 2591 -->
+
 ## [0.91.49.0] - 2026-11-30
 
 ### Changed
