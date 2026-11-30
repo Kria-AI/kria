@@ -4739,7 +4739,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
             ),
             (
                 "This clip is too long for a talking-to-camera video on your iPhone. Use a "
-                "shorter clip (under 5 minutes) and try again. No other video was made instead. "
+                "shorter clip (up to 10 minutes) and try again. No other video was made instead. "
                 "Tell me what you'd like to change and I'll try a different approach."
             ),
             "Narrating across several clips isn't on iPhone yet. Record a voiceover, or keep one clip for talking-to-camera. Tell me what you'd like to change and I'll try a different approach.",
@@ -4793,8 +4793,8 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
             ),
             (
-                "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. 5 dakikadan kısa "
-                "bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı. Neyi "
+                "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla 10 "
+                "dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı. Neyi "
                 "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
             ),
             "Birden fazla klip üzerinde anlatım iPhone'da henüz yok. Bir seslendirme kaydet ya da kameraya konuşma için tek klip kullan. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
@@ -4852,7 +4852,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
             ),
             (
                 "This clip is too long for a talking-to-camera video on your iPhone. Use a "
-                "shorter clip (under 5 minutes) and try again. No other video was made instead. "
+                "shorter clip (up to 10 minutes) and try again. No other video was made instead. "
                 "Tell me what you'd like to change and I'll try a different approach."
             ),
             "Narrating across several clips isn't on iPhone yet. Record a voiceover, or keep one clip for talking-to-camera. Tell me what you'd like to change and I'll try a different approach.",
@@ -4906,8 +4906,8 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
             ),
             (
-                "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. 5 dakikadan kısa "
-                "bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı. Neyi "
+                "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla 10 "
+                "dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı. Neyi "
                 "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
             ),
             "Birden fazla klip üzerinde anlatım iPhone'da henüz yok. Bir seslendirme kaydet ya da kameraya konuşma için tek klip kullan. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",

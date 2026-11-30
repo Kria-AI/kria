@@ -32,6 +32,7 @@ from typing import Any, Literal
 
 from pydantic import ValidationError
 
+from app.kria.media_sources import PROXY_ORIGINAL_DURATION_TOLERANCE_S
 from app.pipeline.silence_cut import CutPlan, is_filler_token, plan_summary, remap_words
 from app.pipeline.speech_cleanup_analysis import (
     SpeechCleanupAnalysisResult,
@@ -317,7 +318,8 @@ def hydrate_speech_cleanup_snapshot(value: object) -> HydratedSpeechCleanupSnaps
     )
 
     source = _required_mapping(outer.get("source"), detail="source")
-    if set(source) != _SOURCE_KEYS:
+    talking = source.get("kind") == "embedded_spine" and source.get("renderer") == "subtitled"
+    if set(source) != (_SOURCE_KEYS | {"renderer"} if talking else _SOURCE_KEYS):
         raise SpeechCleanupSnapshotError("source_schema")
     kind = source.get("kind")
     if kind not in {"voiceover", "embedded_spine"}:
@@ -327,10 +329,13 @@ def hydrate_speech_cleanup_snapshot(value: object) -> HydratedSpeechCleanupSnaps
     generation = _required_token(source.get("generation"), detail="generation", maximum=256)
     window_start = _required_float(source.get("window_start_s"), detail="window_start")
     window_end = _required_float(source.get("window_end_s"), detail="window_end")
+    limit = speech_analysis_window_s(talking=talking)
+    if talking:
+        limit += PROXY_ORIGINAL_DURATION_TOLERANCE_S
     if (
         window_start < 0
         or window_end <= window_start
-        or window_end - window_start > speech_analysis_window_s() + _FLOAT_TOLERANCE_S
+        or window_end - window_start > limit + _FLOAT_TOLERANCE_S
     ):
         raise SpeechCleanupSnapshotError("source_window")
     fingerprint = _required_token(
@@ -444,7 +449,9 @@ def _hydrate_multi_take_snapshot(outer: Mapping[str, Any]) -> HydratedSpeechClea
     for take in result.takes:
         if (
             take.window_end_s - take.window_start_s
-            > speech_analysis_window_s() + _FLOAT_TOLERANCE_S
+            > speech_analysis_window_s(talking=True)
+            + PROXY_ORIGINAL_DURATION_TOLERANCE_S
+            + _FLOAT_TOLERANCE_S
         ):
             raise SpeechCleanupSnapshotError("source_window")
         take_snapshot = None
