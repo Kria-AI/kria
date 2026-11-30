@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.58.0] - 2026-11-30
+
+### Changed
+- Fix existing montage title confirmation and preserve the edit (#2572) <!-- release-pr: 2572 -->
+
 ## [0.91.57.0] - 2026-11-30
 
 ### Changed
