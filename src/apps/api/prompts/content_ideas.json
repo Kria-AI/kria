@@ -450,8 +450,8 @@
       "id": "tutorial-tease-serial-promise-01",
       "niche": "wellness & lifestyle education",
       "pillar": "first-impressions with an explicit follow-up promise",
-      "idea": "post your first reaction to a new tool or product and explicitly promise a 'detailed tutorial coming soon' — the promise drives return viewers and frames you as the authority on the topic",
-      "hook_pattern": "[product] first impressions — hope it helps, detailed tutorial coming soon",
+      "idea": "share an early reaction to a tool, then say what a planned follow-up will teach. Use this format only when you intend to make the follow-up",
+      "hook_pattern": "what I noticed on my first try, and what I would test next",
       "filming_context": "60-90s using the product in your real space; candid pace; end with an explicit on-screen or spoken commitment to the follow-up — the promise is structural, not optional",
       "source": "tiktok:@nermozdemir (2026-11)",
       "performance": {
@@ -464,9 +464,9 @@
       "id": "luxury-dupe-compliment-roundup-01",
       "niche": "lifestyle & affordable fashion",
       "pillar": "affordable alternatives and style round-ups",
-      "idea": "open with 'looks like [luxury brand] but it's not' — then show 5 items you've been complimented on most, all asked about repeatedly; the brand name in the hook creates immediate curiosity and the round-up format answers it",
-      "hook_pattern": "looks like [luxury brand] but it's not 👀 — 5 things I've been asked about",
-      "filming_context": "show each item clearly in natural light, 5-10s per item; the brand-name hook is in the caption, not spoken; keep it brisk and let the items hold the attention",
+      "idea": "show affordable finds that attracted interest. Start with the detail that made one item look expensive, then give viewers a clear look at each item",
+      "hook_pattern": "affordable finds people keep asking me about",
+      "filming_context": "show each item in natural light for 5-10 seconds. Use the caption to set up the comparison",
       "source": "tiktok:@nermozdemir (2026-11)",
       "performance": {
         "engagement_rate": 0.023,
@@ -479,7 +479,7 @@
       "niche": "city lifestyle & food",
       "pillar": "a perfect day in the city",
       "idea": "pair a simple, beautiful moment in a beloved destination with a culturally shared phrase everyone already feels — no explanation needed; the phrase and the place do all the work",
-      "hook_pattern": "[universally known phrase about destination, e.g. 'Paris is always a good idea']",
+      "hook_pattern": "[familiar expression about a place]",
       "filming_context": "10-15s of one honest moment in that city — a street, a café, a golden-hour corner — no text overlay needed; the caption IS the hook and the whole message",
       "source": "tiktok:@allexmarielle (2026-11)",
       "performance": {
@@ -493,13 +493,41 @@
       "niche": "solo travel & outdoors",
       "pillar": "core memories",
       "idea": "document a candid travel story — a spontaneous photoshoot, an unplanned moment on a cruise, a beautiful detour that just happened — as a longer-form video (2-5 min); the candid, unscripted energy earns the runtime",
-      "hook_pattern": "this just transpired [on/in] [experience/destination] 💌",
+      "hook_pattern": "how an unplanned moment turned into [specific outcome]",
       "filming_context": "natural, unhurried footage from the event itself; no production polish needed; the spontaneity is the content — a single visual theme or activity holds the arc; works as an exception to ultrashort, not a default",
       "source": "tiktok:@izzsiomoi (2026-11)",
       "performance": {
         "engagement_rate": 0.196,
         "view_index": 2.8,
         "sampled_at": "2026-11-29"
+      }
+    },
+    {
+      "id": "lifestyle-ritual-tutorial-01",
+      "niche": "lifestyle & taste education",
+      "pillar": "lifestyle ritual how-tos",
+      "idea": "a methodical, step-by-step tutorial that teaches the viewer how to do a familiar everyday ritual the right way — the emphasis is on expertise and guidance, not on assessing a product",
+      "hook_pattern": "[ritual] 101: how to actually [action] it right",
+      "filming_context": "60-130s, ingredient or tool close-ups in natural light — hands-on demonstration of technique, calm pacing with a satisfying payoff shot at the end (the finished bowl, the styled result, the completed habit)",
+      "source": "tiktok:@nermozdemir (2026-11)",
+      "performance": {
+        "engagement_rate": 0.022,
+        "view_index": 2.0,
+        "sampled_at": "2026-11-22"
+      }
+    },
+    {
+      "id": "iceberg-reveal-subtext-01",
+      "niche": "lifestyle & introspection",
+      "pillar": "subtext and implication",
+      "idea": "show only the visible tip of a larger personal story — the finished result, the candid moment, the quiet emotion — and let the caption name the hidden dimension without explaining it",
+      "hook_pattern": "the visible part of [the thing you're really talking about]",
+      "filming_context": "7-15s of a single calm moment — the morning scene, the outfit, the finished plate — no context given on screen; the caption carries the subtext",
+      "source": "tiktok:@nermozdemir (2026-11)",
+      "performance": {
+        "engagement_rate": 0.0237,
+        "view_index": 2.3,
+        "sampled_at": "2026-11-22"
       }
     }
   ]
