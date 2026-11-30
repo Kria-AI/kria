@@ -1,3 +1,4 @@
+import QuartzCore
 import SwiftUI
 
 /// What the chat hands the strip for the newest clip-order card in the thread. `interactive` is false once a video
@@ -208,7 +209,44 @@ enum ClipOrderProbe {
     nonisolated(unsafe) static var seeds = Set<UUID>()
     nonisolated(unsafe) static var instances = Set<UUID>()
     nonisolated(unsafe) static var last = "none"
-    static var value: String { "inits=\(inits);bodies=\(bodies);lists=\(listBodies);moves=\(moves);seeds=\(seeds.count);instances=\(instances.count);last=\(last)" }
+    // Probe 7: how long the main thread went without a display tick, with the time each gap ended (seconds since the
+    // monitor started), so a gap can be placed inside or outside a drag.
+    nonisolated(unsafe) static var gaps: [(Double, Int)] = []
+    nonisolated(unsafe) static var monitor: ClipOrderGapMonitor?
+    static var now: Double { monitor.map { CACurrentMediaTime() - $0.started } ?? -1 }
+    static var value: String {
+        let log = gaps.suffix(8).map { String(format: "%.2f:%d", $0.0, $0.1) }.joined(separator: ",")
+        return "inits=\(inits);bodies=\(bodies);lists=\(listBodies);moves=\(moves);seeds=\(seeds.count);instances=\(instances.count);last=\(last);now=\(String(format: "%.2f", now));gaps=\(gaps.count);gaplog=\(log)"
+    }
+}
+
+/// EXP (throwaway): a display link on the main run loop in common modes, so it also ticks while a finger is down.
+final class ClipOrderGapMonitor: NSObject {
+    let started = CACurrentMediaTime()
+    private var lastTick = CACurrentMediaTime()
+    private var link: CADisplayLink?
+    override init() {
+        super.init()
+        let link = CADisplayLink(target: self, selector: #selector(tick))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+    @objc private func tick() {
+        let now = CACurrentMediaTime()
+        let gap = Int((now - lastTick) * 1000)
+        if gap >= 150 { ClipOrderProbe.gaps.append((now - started, gap)) }
+        lastTick = now
+    }
+}
+
+/// EXP (throwaway): redraws four times a second on its own, so the value a test reads is current.
+private struct ClipOrderProbeText: View {
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            Text(ClipOrderProbe.value).font(.system(size: 1)).opacity(0.01)
+                .accessibilityIdentifier("clip-order-probe").accessibilityValue(ClipOrderProbe.value)
+        }
+    }
 }
 
 /// "Reorder clips": every clip in play order. Drag to reorder (or use the Move up / Move down actions), tap a
@@ -234,6 +272,7 @@ struct ClipOrderSheet: View {
         _draft = State(initialValue: ClipOrderDraft(order: seed.order))
         ClipOrderProbe.inits += 1
         ClipOrderProbe.seeds.insert(seed.id)
+        if ClipOrderProbe.monitor == nil { ClipOrderProbe.monitor = ClipOrderGapMonitor() }
     }
 
     var body: some View {
@@ -242,8 +281,7 @@ struct ClipOrderSheet: View {
         return VStack(spacing: 0) {
             header
             list
-            Text(ClipOrderProbe.value).font(.system(size: 1)).opacity(0.01)
-                .accessibilityIdentifier("clip-order-probe").accessibilityValue(ClipOrderProbe.value)
+            ClipOrderProbeText()
         }
         .background(KriaColor.paper)
         .safeAreaInset(edge: .bottom, spacing: 0) {
