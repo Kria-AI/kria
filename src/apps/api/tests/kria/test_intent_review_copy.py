@@ -579,10 +579,10 @@ def test_a_staged_repair_posts_a_receipt_and_never_a_question():
     assert post.kind == "receipt"
     assert lead(post) == (
         "I checked the finished video against your request. One thing didn't match, and a fix "
-        "is waiting for your approval."
+        "is ready for you to approve."
     )
     assert rows(post)["r1"]["status"] == "partial"
-    assert rows(post)["r1"]["reason"] == "Fix waiting for your approval."
+    assert rows(post)["r1"]["reason"] == "A fix is ready for you to approve."
     assert rows(post)["r2"]["reason"] == "Checked in the video."
 
 
@@ -591,13 +591,17 @@ def test_a_staged_repair_posts_a_receipt_and_never_a_question():
     [
         (
             None,
-            "I checked the finished video against your request. A few things didn't match, "
-            "and fixes are waiting for your approval.",
+            (
+                "I checked the finished video against your request. A few things didn't match, "
+                "and fixes are ready for you to approve."
+            ),
         ),
         (
             "tr",
-            "Bitmiş videoyu isteğinle karşılaştırdım. Birkaç şey uyuşmadı ve düzeltmeler "
-            "onayını bekliyor.",
+            (
+                "Bitmiş videoyu isteğinle karşılaştırdım. Birkaç şey uyuşmadı; onaylaman için "
+                "düzeltmeler hazır."
+            ),
         ),
     ],
 )
@@ -648,7 +652,7 @@ def test_a_reverted_repair_says_the_draft_was_undone_and_the_video_still_shows_t
     assert post.kind == "receipt"
     assert lead(post) == (
         "The fix made the video worse, so I undid it in your draft. The video still shows the "
-        "fixed version. Ask me to render your previous version if you want it."
+        "fixed version. Ask me to remake your previous version if you want it."
     )
     assert rows(post)["r1"]["status"] == "partial"
     assert rows(post)["r1"]["reason"] == "Fix undone in your draft."

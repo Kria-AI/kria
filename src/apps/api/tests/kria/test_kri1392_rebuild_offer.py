@@ -74,6 +74,12 @@ async def _ask(db, item, creator_id, message):  # noqa: ANN001, ANN202
     [
         (planner._REDO_OFFER, "redo"),
         (planner._REDO_OFFER, "Redo."),
+        # KRI-1601 reworded the offer: a reply sent before the deploy still carries the old one.
+        (
+            ' If you want a fresh version built from your whole request, reply "redo" and I\'ll '
+            "render it again.",
+            "redo",
+        ),
         (planner._REDO_OFFER_TR, "YENİDEN YAP"),
         (translate("de", planner._REDO_OFFER), "nochmal"),
     ],

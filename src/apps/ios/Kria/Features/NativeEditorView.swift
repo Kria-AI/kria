@@ -697,12 +697,12 @@ struct NativeEditorView: View {
                             } else if let selection = session.selection, selection.kind == .clip {
                                 NativeEditorContextStrip(
                                     session: session,
-                                    onAdjust: { inspector = .adjust },
+                                    onAdjust: { openClipPanel(.edit) },
                                     onCrop: { inspector = .crop(selection) },
                                     onTilt: { inspector = .tilt(selection) },
                                     onDim: { inspector = .dim(selection) },
                                     onRange: { inspector = .sourceWindow(selection) },
-                                    onTransition: { inspector = .selection(selection) }
+                                    onTransition: { openClipPanel(.transition) }
                                 )
                                     .transition(panelTransition)
                             }
@@ -838,6 +838,16 @@ struct NativeEditorView: View {
         case .backgroundBar(let id):
             // The panel covers the timeline, so Done keeps the bar selected: its trim handles are what the creator closes the panel for.
             NativeBackgroundBarPanel(session: session, barID: id) { changePanel(to: nil) }.id(id)
+        case .clip:
+            // The sheets keep the panel open underneath; `changePanel` is what clears them.
+            NativeClipPanel(session: session, tab: $panelDrafts.clipTab, onOpen: { screen, selection in
+                switch screen {
+                case .range: inspector = .sourceWindow(selection)
+                case .crop: inspector = .crop(selection)
+                case .tilt: inspector = .tilt(selection)
+                case .dim: inspector = .dim(selection)
+                }
+            }) { changePanel(to: nil) }
         case nil:
             EmptyView()
         }
@@ -862,7 +872,7 @@ struct NativeEditorView: View {
             // An empty draft returns nil and the pending-text observer closes the panel.
             if let selection = session.finishTextCreation() { textCreated(selection) }
         case .text: textEditingDone()
-        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar: changePanel(to: nil)
+        case .captions, .translation, .visuals, .background, .sounds, .drawing, .split, .introStyles, .music, .carousel, .backgroundBar, .clip: changePanel(to: nil)
         case .speaker:
             if session.selection?.kind == .speaker { session.select(nil, seekToStart: false) }
             changePanel(to: nil)
@@ -894,6 +904,12 @@ struct NativeEditorView: View {
             panel = destination
             textTypingLines = opensTyping ? 1 : nil
         }
+    }
+
+    /// The context strip's Adjust and Transition buttons. The tab is chosen before the panel opens, so a tap while it is open switches tabs.
+    private func openClipPanel(_ tab: NativeClipTab) {
+        panelDrafts.clipTab = tab
+        changePanel(to: .clip)
     }
 
     private func selectTool(_ tool: NativeEditorTool) {
@@ -1007,7 +1023,7 @@ struct NativeEditorView: View {
             if case .text = panel { changePanel(to: nil) }
             if panel == .speaker { changePanel(to: nil) }
             switch panel {
-            case .music, .carousel, .backgroundBar: changePanel(to: nil)
+            case .music, .carousel, .backgroundBar, .clip: changePanel(to: nil)
             default: break
             }
             selectedTextForActions = nil
@@ -1071,8 +1087,8 @@ struct NativeEditorView: View {
             changePanel(to: .backgroundBar(selection.id))
             return
         }
-        // The Split panel selects clips itself (this clip, a panel's member); that must not close it.
-        if panel == .split, selection.kind == .clip { return }
+        // The Split panel selects clips itself (this clip, a panel's member), and a Clip panel's Duplicate selects the copy; neither closes it.
+        if panel == .split || panel == .clip, selection.kind == .clip { return }
         changePanel(to: nil)
         if selection.kind != .clip { inspector = .selection(selection) }
     }
@@ -1220,7 +1236,6 @@ private struct NativeEditorLoadSurface: View {
 private enum NativeEditorInspector: Identifiable {
     case tool(NativeEditorTool)
     case selection(EditorSelection)
-    case adjust
     /// KRI-44: the shared Crop editor for the selected clip.
     case crop(EditorSelection)
     /// KRI-1136: turn the selected clip to any angle and pick its corner background.
@@ -1236,7 +1251,6 @@ private enum NativeEditorInspector: Identifiable {
         switch self {
         case .tool(let tool): return "tool-\(tool.rawValue)"
         case .selection(let selection): return "selection-\(selection.kind.rawValue)-\(selection.id)"
-        case .adjust: return "adjust"
         case .crop(let selection): return "crop-\(selection.kind.rawValue)-\(selection.id)"
         case .tilt(let selection): return "tilt-\(selection.kind.rawValue)-\(selection.id)"
         case .dim(let selection): return "dim-\(selection.kind.rawValue)-\(selection.id)"
@@ -1263,7 +1277,6 @@ private enum NativeEditorInspector: Identifiable {
             case .speakerBackgroundWindow: return String(localized: "Background", comment: "Kind of timeline item")
             case .speaker: return String(localized: "You", comment: "Timeline item: the speaker in the video")
             }
-        case .adjust: return String(localized: "Adjust", comment: "Editor inspector title")
         case .crop: return String(localized: "Crop", comment: "Editor inspector title")
         case .tilt: return String(localized: "Tilt", comment: "Editor inspector title")
         case .dim: return String(localized: "Dim", comment: "Editor inspector title: darken a clip's picture")
@@ -1295,7 +1308,6 @@ private struct NativeEditorInspectorView: View {
                 case .tool(.sounds): NativeSoundsInspector(session: session)
                 case .tool: NativeEditorUnavailableView(title: String(localized: "Editor"), reason: String(localized: "This tool is not available for the current render."), systemImage: "lock")
                 case .selection(let selection): NativeSelectionInspector(selection: selection, session: session)
-                case .adjust: NativeAdjustInspector(session: session)
                 case .crop(let selection): NativeCropSheet(session: session, selection: selection, embedded: true)
                 case .tilt(let selection): NativeTiltSheet(session: session, uploads: uploads, projectID: projectID, selection: selection)
                 case .dim(let selection): NativeDimSheet(session: session, selection: selection)
@@ -1610,32 +1622,5 @@ private struct NativeStylesInspector: View {
         }
         .padding(24)
         .onAppear { selected = session.draft.text.last?.style ?? "Fraunces" }
-    }
-}
-
-private struct NativeAdjustInspector: View {
-    @ObservedObject var session: NativeEditorSession
-
-    var body: some View {
-        Form {
-            Section("Selected clip") {
-                Button("Move earlier") { session.moveSelected(by: -0.1) }
-                Button("Move later") { session.moveSelected(by: 0.1) }
-                Button("Slide source earlier") { session.slideSourceWindow(by: -0.1) }
-                Button("Slide source later") { session.slideSourceWindow(by: 0.1) }
-            }
-            .disabled(!session.canEditTimeline)
-            Section { Text("Trim handles appear in the timeline as soon as a clip is selected. These small nudge controls keep the adjustment reversible and precise.").font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc) }
-            if let selection = session.selection, selection.kind == .clip {
-                NativeFootagePanel(session: session, selection: selection)
-                    .disabled(!session.canEdit(.timeline))
-            }
-            if let clipID = session.selection?.kind == .clip ? session.selection?.id : nil {
-                NativeClipAudioSection(clipID: clipID, session: session)
-            }
-            if !session.canEditTimeline {
-                Section { Label("Clip edits are locked for this render.", systemImage: "lock") }
-            }
-        }
     }
 }

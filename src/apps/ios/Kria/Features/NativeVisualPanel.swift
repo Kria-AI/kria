@@ -36,7 +36,7 @@ struct NativeVisualPanel: View {
     private var mediaSelected: Bool { selected?.kind == .mediaOverlay || block?.kind == "media" }
     private var canEditSelection: Bool {
         switch selected?.kind {
-        case .mediaOverlay: return session.canEdit(.mediaOverlays)
+        case .mediaOverlay: return selected.map { session.canEdit(session.mediaOverlaySection(id: $0.id)) } ?? false
         case .visualBlock: return session.canEdit(.visualBlocks)
         case .motionScene: return session.canEdit(.motionScenes)
         case .cameraEffect: return session.canEdit(.cameraEffects)

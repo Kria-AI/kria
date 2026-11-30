@@ -506,6 +506,7 @@ def _editor_snapshot(variant: dict[str, Any], generation_id: str | None) -> dict
         "orientation",
         "sound_effects",
         "media_overlays",
+        "phone_timed_cards",
         "visual_blocks",
         "motion_scenes",
         "camera_effects",
@@ -1110,7 +1111,7 @@ async def undo_draft(
         event_type="draft_undone",
         content=_thread_say(
             thread,
-            en="I restored the previous draft. Nothing was rendered.",
+            en="I put your previous draft back. No video was made.",
             tr="Önceki taslağı geri getirdim. Yeni bir video oluşturulmadı.",
         ),
         payload={

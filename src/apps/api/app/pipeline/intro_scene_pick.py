@@ -350,7 +350,7 @@ def stamp_creator_intro_look(job: Any) -> bool:
     """KRI-1660: pin the intro look she tapped in the chat, read from the approved answers
     (``creator_strategy.choice_answers``, put back from the binding at dispatch). The stamp is
     that one look (`intro_look_fit.creator_stamp`), written only when the gate still holds for
-    the pinned text policy and the approving build, the canvas is portrait, and the job is a
+    the pinned text policy and the approving build, and the job is a
     fresh generation. "Just the title", an unanswered question and an answer for another title
     stamp nothing, so the render is today's. True when her answer decided the intro."""
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
@@ -358,7 +358,6 @@ def stamp_creator_intro_look(job: Any) -> bool:
     from app.services.choice_questions import CONFLICT_INTRO_LOOK, intro_look_answer  # noqa: PLC0415
     from app.services.phone_rollout import stamped_client_protocol  # noqa: PLC0415
     from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
-    from app.services.render_shape import shape_from_all_candidates  # noqa: PLC0415
 
     current = dict(job.assembly_plan or {})
     candidates = getattr(job, "all_candidates", None) or {}
@@ -398,7 +397,6 @@ def stamp_creator_intro_look(job: Any) -> bool:
         or TITLE_LOOK_ASK_FIELD in current
         or current.get("variants")
         or current.get("_device_render_v1")
-        or (shape_from_all_candidates(candidates) or {}).get("output_orientation") == "landscape"
         or not intro_look_applies(
             route=target.family,
             user_id=user_id,

@@ -47,6 +47,14 @@ Ways the weight-packed shards can go wrong, written before the packing (KRI-1544
     read as empty; or a listed test of another shard is reported missing here;
     or a file listed whole (a shared fixture's cost moves between its tests) ran
     a test under the run's shorter limit, or ran no test at all.
+21. The hand-out (KRI-1668): without the switch the run changes anyway; or the
+    switch says "file" and pytest is not told, the files are no longer handed
+    out in path order, or xdist split a file across workers anyway and the
+    shard is green (the mode is claimed and absent); or a value nobody defined
+    quietly means one of the two; or the workflow dropped its half, or the way
+    back (the repository variable set to "load") no longer gives the old
+    command; or the mode leaks into pyproject.toml and changes a laptop's and
+    the gate runner's `pytest -n` on one shared database.
 """
 
 import contextlib
@@ -403,7 +411,7 @@ class ApiTestShardTests(unittest.TestCase):
         command = api_tests.pytest_command(api_tests.shard_files(self.api_root, 0), 4)
         self.assertEqual(command[command.index("-n") : command.index("-n") + 2], ["-n", "4"])
 
-    def run_main(self, environ, statuses, problems=(), slow=()):
+    def run_main(self, environ, statuses, problems=(), slow=(), split=()):
         calls = []
         proof = problems if callable(problems) else (lambda *arguments: list(problems))
 
@@ -418,6 +426,7 @@ class ApiTestShardTests(unittest.TestCase):
             mock.patch.object(api_tests, "check_skips", lambda api_root: 0),
             mock.patch.object(api_tests, "worker_database_problems", proof),
             mock.patch.object(api_tests, "slow_test_problems", lambda *arguments: list(slow)),
+            mock.patch.object(api_tests, "split_file_problems", lambda *arguments: list(split)),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
@@ -444,6 +453,95 @@ class ApiTestShardTests(unittest.TestCase):
         self.assertEqual([call[0][0] for call in calls], ["pytest"])
         self.assertNotIn(api_tests.WORKER_DB_COPIED_FROM, calls[0][1])
         self.assertEqual(calls[0][0][calls[0][0].index("-n") + 1], "auto")
+
+    # 21. the hand-out
+
+    FILE_MODE = ("--dist", "loadfile", "--no-loadscope-reorder")
+
+    def test_without_the_hand_out_switch_the_command_is_the_one_it_was(self):
+        selected = api_tests.shard_files(self.api_root, 0)
+        self.assertEqual(api_tests.handout({}), "load")
+        self.assertEqual(api_tests.handout({api_tests.HANDOUT_SWITCH: "load"}), "load")
+        command = api_tests.pytest_command(selected)
+        self.assertEqual(command, api_tests.pytest_command(selected, None, "load"))
+        self.assertNotIn("--dist", command)
+        self.assertNotIn("--no-loadscope-reorder", command)
+
+    def test_file_mode_keeps_a_file_on_one_worker_and_the_files_in_path_order(self):
+        selected = api_tests.shard_files(self.api_root, 0)
+        self.assertEqual(api_tests.handout({api_tests.HANDOUT_SWITCH: "file"}), "file")
+        command = api_tests.pytest_command(selected, 4, "file")
+        at = command.index("--dist")
+        self.assertEqual(tuple(command[at : at + 3]), self.FILE_MODE)
+        paths = [argument for argument in command if argument.endswith(".py")]
+        self.assertEqual(paths, sorted(paths))
+        plain = api_tests.pytest_command(selected, 4)
+        self.assertEqual([a for a in command if a not in self.FILE_MODE], plain)
+
+    def test_a_hand_out_nobody_defined_stops_the_shard(self):
+        for value in ("", "worksteal", "File", "1"):
+            with self.assertRaises(ValueError, msg=value):
+                api_tests.handout({api_tests.HANDOUT_SWITCH: value})
+        with self.assertRaises(ValueError):
+            self.run_main({api_tests.HANDOUT_SWITCH: "loadfile"}, [0])
+
+    def place_rows(self, placed):
+        directory = self.api_root / api_tests.TIMES
+        directory.mkdir(parents=True, exist_ok=True)
+        for worker, files in placed.items():
+            rows = [
+                {"kind": "test", "worker": worker, "file": file, "nodeid": f"{file}::test_{n}"}
+                for file in files
+                for n in range(2)
+            ]
+            (directory / f"{worker}.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in rows)
+            )
+
+    def test_a_file_whose_tests_ran_on_two_workers_is_named(self):
+        self.place_rows({"gw0": ["tests/a.py", "tests/b.py"], "gw1": ["tests/c.py"]})
+        self.assertEqual(api_tests.split_file_problems(self.api_root), [])
+        self.place_rows({"gw0": ["tests/a.py", "tests/b.py"], "gw1": ["tests/b.py", "tests/c.py"]})
+        found = api_tests.split_file_problems(self.api_root)
+        self.assertEqual(len(found), 1)
+        self.assertIn("tests/b.py", found[0])
+        self.assertIn("gw0", found[0])
+        self.assertIn("gw1", found[0])
+
+    def test_no_rows_prove_no_hand_out(self):
+        self.assertTrue(api_tests.split_file_problems(self.api_root))
+
+    def test_a_green_pytest_that_split_a_file_fails_the_shard_only_in_file_mode(self):
+        on = {api_tests.HANDOUT_SWITCH: "file"}
+        status, calls = self.run_main(on, [0], split=["tests/b.py ran on gw0 and gw1"])
+        self.assertEqual(status, 1)
+        at = calls[0][0].index("--dist")
+        self.assertEqual(tuple(calls[0][0][at : at + 3]), self.FILE_MODE)
+        status, _ = self.run_main(on, [5], split=["tests/b.py ran on gw0 and gw1"])
+        self.assertEqual(status, 5, "pytest's own failure must survive")
+        status, _ = self.run_main(on, [0])
+        self.assertEqual(status, 0)
+        # The old hand-out splits files by design; nothing is asked of it.
+        status, calls = self.run_main({}, [0], split=["tests/b.py ran on gw0 and gw1"])
+        self.assertEqual(status, 0)
+        self.assertNotIn("--dist", calls[0][0])
+
+    def test_the_workflow_carries_the_hand_out_and_its_way_back(self):
+        repo = SCRIPT.parents[2]
+        workflow = (repo / ".github/workflows/ci.yml").read_text()
+        suite_step = workflow.split(
+            "      - name: Run API test shard with timing reports\n", 1
+        )[1].split("        run: python3 scripts/ci/api-tests.py", 1)[0]
+        self.assertIn(
+            f"          {api_tests.HANDOUT_SWITCH}: "
+            "${{ vars.CI_API_TEST_HANDOUT == 'load' && 'load' || 'file' }}\n",
+            suite_step,
+        )
+        # A laptop and the gate runner run `pytest -n` on one shared database:
+        # the mode must stay out of the suite's own configuration.
+        pyproject = (repo / "src/apps/api/pyproject.toml").read_text()
+        self.assertNotIn("--dist", pyproject)
+        self.assertNotIn("loadfile", pyproject)
 
     # 20. the time limit
 

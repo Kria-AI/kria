@@ -247,7 +247,7 @@ struct CreationConfirmationStage: View {
     private var isFailure: Bool { thread.summary.status == .failed }
     private var hasVideo: Bool { attachedVideoClipCount(in: thread.state ?? [:]) > 0 }
     private var proposalSummary: String {
-        thread.creatorAgent?["summary"]?.stringValue ?? String(localized: "Kria will use your footage and direction to make a new cut. Rendering starts only after you approve.")
+        thread.creatorAgent?["summary"]?.stringValue ?? String(localized: "Kria will make a new video from your clips and what you asked for. Nothing starts until you approve.")
     }
     /// KRI-132: a phone-gate rejection is structural, not a transient failure --
     /// retrying without changing the project (a different format, a voiceover

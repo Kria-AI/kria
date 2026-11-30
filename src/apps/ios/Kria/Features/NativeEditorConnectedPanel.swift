@@ -21,8 +21,10 @@ enum NativeEditorPanel: Equatable {
     case carousel
     /// One selected Talk-to-camera background bar (its id): Crop, Replace and Remove, or the colour. Opened from the timeline.
     case backgroundBar(String)
+    /// The selected clip's Edit / Speed / Transition / Sound controls, opened from the context strip. No rail tool owns it, so none lights up.
+    case clip
 
-    var tool: NativeEditorTool {
+    var tool: NativeEditorTool? {
         switch self {
         case .text, .textCreation, .introStyles: return .text
         case .captions, .translation: return .captions
@@ -31,6 +33,7 @@ enum NativeEditorPanel: Equatable {
         case .sounds, .music: return .sounds
         case .drawing: return .draw
         case .split: return .split
+        case .clip: return nil
         }
     }
 }

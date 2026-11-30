@@ -46,8 +46,8 @@ from tests.services.test_kria_editor_ops import _job, _variant
 
 TEXTS = ("Hook", "Beach", "Sunset")
 CAPABILITIES = {"text_elements": True, "timeline": True, "clips": {}}
-PREPARED = "I prepared the supported changes."
-WHOLE_EDIT = "I prepared this edit for the editor to validate and stage."
+PREPARED = "I prepared the changes I could make."
+WHOLE_EDIT = "I prepared this edit. The editor will check it and apply it."
 
 
 @pytest.fixture

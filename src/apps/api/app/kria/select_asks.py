@@ -79,11 +79,13 @@ def withdrawn_photo_asks(
     """
     if not any(only_video_ask(req) for req in restricting):
         return set()
+    from app.kria.photo_placement import requirement_photo_placement  # noqa: PLC0415
+
     skip = set(same_batch_ids)
     return {
         req.id
         for req in prior_live
-        if include_photo_ask(req)
+        if (include_photo_ask(req) or requirement_photo_placement(req) is not None)
         and req.id not in skip
         and not (source_turn_id is not None and req.source_turn_id == source_turn_id)
     }

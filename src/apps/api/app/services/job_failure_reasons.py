@@ -38,20 +38,24 @@ JOB_FAILURE_COPY: dict[str, tuple[str, str]] = {
         "bulamadım. Tekrar çek ve mikrofonun kapalı olmadığından emin ol.",
     ),
     "phone_plan_unsupported": (
-        "This edit uses something your iPhone can't render yet. Start a new edit with a "
-        "different clip or format.",
+        (
+            "This edit uses something your iPhone can't make yet. Start a new edit with a "
+            "different clip or format."
+        ),
         "Bu düzenleme iPhone'unun henüz oluşturamadığı bir şey içeriyor. Farklı bir "
         "klip ya da formatla yeni bir düzenleme başlat.",
     ),
     # KRI-286: retryable -- the device capability this edit needs is not switched on
     # yet (a rollout decision or an ops kill switch), so the same edit works once it is.
     "phone_capability_unavailable": (
-        "This edit needs an iPhone rendering feature that's switched off right now. "
-        "Your edit and footage are saved. Try again later, or ask for a different "
-        "style.",
-        "Bu düzenleme için gereken bir iPhone oluşturma özelliği şu anda kapalı. "
-        "Düzenlemen ve çekimlerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil "
-        "iste.",
+        (
+            "This edit needs an iPhone feature that's switched off right now. Your edit and "
+            "clips are saved. Try again later, or ask for a different style."
+        ),
+        (
+            "Bu düzenleme için gereken bir iPhone özelliği şu anda kapalı. Düzenlemen ve "
+            "kliplerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil iste."
+        ),
     ),
     # A provider spend cap or an exhausted AI budget: retrying right away answers the
     # same, so the copy says to wait instead of offering a retry loop.
@@ -90,16 +94,24 @@ JOB_FAILURE_COPY: dict[str, tuple[str, str]] = {
     ),
     # KRI-725: the cloud worker refused a prepared edit before rendering it.
     "prepared_execution_stale": (
-        "Something you approved changed before this edit could render, so I didn't make "
-        "it. Ask Kria to prepare the edit again.",
-        "Onayladığın bir şey bu düzenleme oluşturulmadan önce değişti, bu yüzden "
-        "videoyu yapmadım. Kria'dan düzenlemeyi yeniden hazırlamasını iste.",
+        (
+            "Something you approved changed before this video could be made, so it wasn't made. "
+            "Ask Kria to prepare the edit again."
+        ),
+        (
+            "Onayladığın bir şey, video yapılmadan önce değişti; bu yüzden video yapılmadı. "
+            "Kria'dan düzenlemeyi yeniden hazırlamasını iste."
+        ),
     ),
     "prepared_execution_unsupported": (
-        "This edit was prepared by a newer version of Kria than the one rendering it. "
-        "Ask Kria to prepare it again.",
-        "Bu düzenleme, onu oluşturan sürümden daha yeni bir Kria sürümüyle hazırlandı. "
-        "Kria'dan yeniden hazırlamasını iste.",
+        (
+            "This edit was prepared by a newer version of Kria than the one making the video. "
+            "Ask Kria to prepare it again."
+        ),
+        (
+            "Bu düzenleme, videoyu yapan sürümden daha yeni bir Kria sürümüyle hazırlandı. "
+            "Kria'dan yeniden hazırlamasını iste."
+        ),
     ),
     # A phone project reached the server renderer, which only has preview copies of the
     # clips. Re-attaching uploads previews again, so never tell the creator to do that.
@@ -135,16 +147,20 @@ JOB_FAILURE_COPY: dict[str, tuple[str, str]] = {
     # Server rendering is off and this project was never set up to render on the iPhone
     # (a web or older project), so updating the app changes nothing.
     "cloud_render_disabled": (
-        "This project can only be rendered on our servers, and server rendering is "
-        "switched off, so this version wasn't made. Start a new edit on your iPhone "
-        "with these clips to make it there.",
-        "Bu proje yalnızca sunucularımızda oluşturulabiliyor ve sunucuda oluşturma şu "
-        "anda kapalı, bu yüzden bu sürüm yapılmadı. Bu kliplerle iPhone'unda yeni bir "
-        "düzenleme başlatarak videoyu orada yap.",
+        (
+            "This project's videos are made on our servers, and that is switched off right now, "
+            "so this version wasn't made. Start a new edit on your iPhone with these clips to "
+            "make it there."
+        ),
+        (
+            "Bu projenin videoları sunucularımızda yapılıyor ve bu şu anda kapalı; bu yüzden bu "
+            "sürüm yapılmadı. Bu kliplerle iPhone'unda yeni bir düzenleme başlatarak videoyu "
+            "orada yap."
+        ),
     ),
     "dispatch_publish_failed": (
-        "The render couldn't be handed to the queue. Give it another go.",
-        "Video sıraya iletilemedi. Bir kez daha dene.",
+        "Your video couldn't be started. Give it another go.",
+        "Videon başlatılamadı. Bir kez daha dene.",
     ),
     "drive_import_failed": (
         "Importing from Drive didn't finish. Try again.",
@@ -159,15 +175,16 @@ JOB_FAILURE_COPY: dict[str, tuple[str, str]] = {
         "Yüklemen kaydedilemedi. Tekrar dene.",
     ),
     "skia_disabled": (
-        "This edit needs a renderer that's temporarily turned off. Try again later.",
-        "Bu düzenleme şu anda geçici olarak kapalı bir oluşturucuya ihtiyaç duyuyor. "
-        "Daha sonra tekrar dene.",
+        "This edit needs a part of Kria that's switched off for now. Try again later.",
+        (
+            "Bu düzenleme, Kria'nın şu an geçici olarak kapalı bir parçasına ihtiyaç duyuyor. "
+            "Daha sonra tekrar dene."
+        ),
     ),
-    "cancelled_by_admin": ("This render was cancelled.", "Bu video iptal edildi."),
+    "cancelled_by_admin": ("This video was cancelled.", "Bu video iptal edildi."),
     "render_oom": (
-        "Rendering ran out of memory — your clips are heavy. Try fewer or shorter clips.",
-        "Video hazırlanırken bellek yetmedi; kliplerin çok ağır. Daha az ya da daha "
-        "kısa klip dene.",
+        "Your clips were too heavy to process in one go. Try fewer or shorter clips.",
+        "Kliplerin tek seferde işlenemeyecek kadar ağır. Daha az ya da daha kısa klip dene.",
     ),
     "ffmpeg_failed": (
         "Something went wrong while assembling your video. Try again.",
@@ -194,14 +211,18 @@ JOB_FAILURE_COPY: dict[str, tuple[str, str]] = {
         "Kliplerinden biri indirilemedi. Yeniden ekle ve tekrar dene.",
     ),
     "user_clip_unusable": (
-        "One of your clips couldn't be used (it may be corrupted or unsupported). Try a "
-        "different clip.",
-        "Kliplerinden biri kullanılamadı (bozuk ya da desteklenmiyor olabilir). Farklı "
-        "bir klip dene.",
+        (
+            "One of your clips couldn't be used (it may be damaged or in a format I can't "
+            "read). Try a different clip."
+        ),
+        (
+            "Kliplerinden biri kullanılamadı (bozuk ya da okuyamadığım bir formatta olabilir). "
+            "Farklı bir klip dene."
+        ),
     ),
     "template_misconfigured": (
-        "This template has a configuration problem. Try a different one.",
-        "Bu şablonda bir yapılandırma sorunu var. Farklı bir tane dene.",
+        "Something is wrong with this template. Try a different one.",
+        "Bu şablonda bir sorun var. Farklı bir tane dene.",
     ),
     "template_assets_missing": (
         "This template is missing assets it needs. Try a different one.",
@@ -227,10 +248,14 @@ JOB_FAILURE_COPY_NO_RETRY: dict[str, tuple[str, str]] = {
         "Onayladığın yazıyı koruyarak metni hazırlayamadım. Taslağın ve çekimlerin kayıtlı.",
     ),
     "phone_capability_unavailable": (
-        "This edit needs an iPhone rendering feature that's switched off right now. "
-        "Your edit and footage are saved.",
-        "Bu düzenleme için gereken bir iPhone oluşturma özelliği şu anda kapalı. Düzenlemen ve "
-        "çekimlerin kayıtlı.",
+        (
+            "This edit needs an iPhone feature that's switched off right now. Your edit and "
+            "clips are saved."
+        ),
+        (
+            "Bu düzenleme için gereken bir iPhone özelliği şu anda kapalı. Düzenlemen ve "
+            "kliplerin kayıtlı."
+        ),
     ),
     "creation_text_timeout": (
         "Writing the on-screen text for this many clips took longer than our AI allows, so "
@@ -256,8 +281,12 @@ JOB_FAILURE_COPY_NO_RETRY: dict[str, tuple[str, str]] = {
 
 # Never blank: an unrecognized or None-but-status-failed code still needs a real sentence.
 DEFAULT_JOB_FAILURE_REASON: tuple[str, str] = (
-    "Something went wrong and this render didn't finish. Your direction and "
-    "footage are still saved — try again.",
-    "Bir şeyler ters gitti ve bu video tamamlanmadı. "
-    "Yönün ve çekimlerin hâlâ kayıtlı; tekrar dene.",
+    (
+        "Something went wrong and this video didn't finish. Your plan and clips are still "
+        "saved, so try again."
+    ),
+    (
+        "Bir şeyler ters gitti ve bu video tamamlanmadı. Planın ve kliplerin hâlâ kayıtlı; "
+        "tekrar dene."
+    ),
 )

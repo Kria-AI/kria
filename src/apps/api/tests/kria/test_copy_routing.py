@@ -588,7 +588,10 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "I can't check the spoken parts on this draft yet..",
                 "I can't confirm this draft keeps your whole take..",
                 "I can't confirm where this draft's title came from..",
-                "I didn't add a title because no creator text or grounded brief facts were available..",
+                (
+                    "I didn't add a title because no creator text or grounded brief facts were "
+                    "available.."
+                ),
                 "I can't confirm this draft's length yet..",
                 "A Talking edit keeps your whole take, so its length follows your clip.",
                 "A Talking edit keeps only the part of your take you asked for, so its length follows that part.",
@@ -786,12 +789,12 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "The clip the small card of the map should follow isn't in this edit",
                 "The clip the small card of the photo should follow isn't in this edit",
                 "The clip the small card of x should follow isn't in this edit",
-                "The small card of the map couldn't be drawn on this render",
-                "The small card of the photo couldn't be drawn on this render",
-                "The small card of x couldn't be drawn on this render",
-                "The small card of the map couldn't be drawn on this render",
-                "The small card of the photo couldn't be drawn on this render",
-                "The small card of x couldn't be drawn on this render",
+                "The small card of the map couldn't be drawn on this video",
+                "The small card of the photo couldn't be drawn on this video",
+                "The small card of x couldn't be drawn on this video",
+                "The small card of the map couldn't be drawn on this video",
+                "The small card of the photo couldn't be drawn on this video",
+                "The small card of x couldn't be drawn on this video",
             ],
         ],
         "tr": [
@@ -946,7 +949,11 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "A large serif title and headings, each with a small line under it, centred.",
                     "Running guide",
                     "A title, then one line on every clip, as if you were telling it.",
-                    'I\'ll add the sourced facts as on-screen text. Unfortunately which look should the text have? The most I can do is: Editorial serif. Reply "Editorial serif" to go with that, or change your request.',
+                    (
+                        "I'll add the sourced facts as on-screen text. Unfortunately which look "
+                        "should the text have? The most I can do is: Editorial serif. Reply "
+                        '"Editorial serif" to go with that, or change your request.'
+                    ),
                 ],
                 [["A1"], ["A2"], ["A3"], ["B1"]],
             ],
@@ -954,69 +961,156 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "There are too many clips for each to appear for at least 0.1 seconds within 120 seconds. Choose fewer clips.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately there are too many clips for each to appear for at least 0.1 seconds within 120 seconds. Choose fewer clips. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately there are too many clips for each to appear for at least "
+                        "0.1 seconds within 120 seconds. Choose fewer clips. The most I can do "
+                        'is: Choose fewer clips. Reply "Choose fewer clips" to go with that, '
+                        "or change your request."
+                    ),
                     "Choose fewer clips",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately there are too many clips for each to appear for at least 0.1 seconds within 120 seconds. Choose fewer clips. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately there are too many clips for each to appear for at least "
+                        "0.1 seconds within 120 seconds. Choose fewer clips. The most I can do "
+                        'is: Choose fewer clips. Reply "Choose fewer clips" to go with that, '
+                        "or change your request."
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "There are too many clips for each to appear for at least 0.1 seconds within 120 seconds. Choose fewer clips.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately there are too many clips for each to appear for at least 0.1 seconds within 120 seconds. Choose fewer clips. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately there are too many clips "
+                        "for each to appear for at least 0.1 seconds within 120 seconds. Choose "
+                        'fewer clips. The most I can do is: Choose fewer clips. Reply "Choose '
+                        'fewer clips" to go with that, or change your request.'
+                    ),
                     "Choose fewer clips",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately there are too many clips for each to appear for at least 0.1 seconds within 120 seconds. Choose fewer clips. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately there are too many clips "
+                        "for each to appear for at least 0.1 seconds within 120 seconds. Choose "
+                        'fewer clips. The most I can do is: Choose fewer clips. Reply "Choose '
+                        'fewer clips" to go with that, or change your request.'
+                    ),
                 ],
             ],
             "coverage_insufficient_capacity": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "The selected voiceover runs 40 seconds, but the footage can provide only 2 seconds without reuse. Add longer footage.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately the selected voiceover runs 40 seconds, but the footage can provide only 2 seconds without reuse. Add longer footage. The most I can do is: Add longer footage. Reply "Add longer footage" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately the selected voiceover runs 40 seconds, but the footage "
+                        "can provide only 2 seconds without reuse. Add longer footage. The most "
+                        'I can do is: Add longer footage. Reply "Add longer footage" to go '
+                        "with that, or change your request."
+                    ),
                     "Add longer footage",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately the selected voiceover runs 40 seconds, but the footage can provide only 2 seconds without reuse. Add longer footage. The most I can do is: Add longer footage. Reply "Add longer footage" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately the selected voiceover runs 40 seconds, but the footage "
+                        "can provide only 2 seconds without reuse. Add longer footage. The most "
+                        'I can do is: Add longer footage. Reply "Add longer footage" to go '
+                        "with that, or change your request."
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "The selected voiceover runs 40 seconds, but the footage can provide only 2 seconds without reuse. Add longer footage.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately the selected voiceover runs 40 seconds, but the footage can provide only 2 seconds without reuse. Add longer footage. The most I can do is: Add longer footage. Reply "Add longer footage" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately the selected voiceover "
+                        "runs 40 seconds, but the footage can provide only 2 seconds without "
+                        "reuse. Add longer footage. The most I can do is: Add longer footage. "
+                        'Reply "Add longer footage" to go with that, or change your request.'
+                    ),
                     "Add longer footage",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately the selected voiceover runs 40 seconds, but the footage can provide only 2 seconds without reuse. Add longer footage. The most I can do is: Add longer footage. Reply "Add longer footage" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately the selected voiceover "
+                        "runs 40 seconds, but the footage can provide only 2 seconds without "
+                        "reuse. Add longer footage. The most I can do is: Add longer footage. "
+                        'Reply "Add longer footage" to go with that, or change your request.'
+                    ),
                 ],
             ],
             "coverage_insufficient_media": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "This edit needs a hero clip of at least 3 seconds plus usable supporting clips, so the hero can keep at least 60% of the video.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately this edit needs a hero clip of at least 3 seconds plus usable supporting clips, so the hero can keep at least 60% of the video. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately this edit needs a hero clip of at least 3 seconds plus "
+                        "usable supporting clips, so the hero can keep at least 60% of the "
+                        'video. The most I can do is: Update the selected clips. Reply "Update '
+                        'the selected clips" to go with that, or change your request.'
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately this edit needs a hero clip of at least 3 seconds plus usable supporting clips, so the hero can keep at least 60% of the video. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately this edit needs a hero clip of at least 3 seconds plus "
+                        "usable supporting clips, so the hero can keep at least 60% of the "
+                        'video. The most I can do is: Update the selected clips. Reply "Update '
+                        'the selected clips" to go with that, or change your request.'
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "This edit needs a hero clip of at least 3 seconds plus usable supporting clips, so the hero can keep at least 60% of the video.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately this edit needs a hero clip of at least 3 seconds plus usable supporting clips, so the hero can keep at least 60% of the video. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately this edit needs a hero "
+                        "clip of at least 3 seconds plus usable supporting clips, so the hero "
+                        "can keep at least 60% of the video. The most I can do is: Update the "
+                        'selected clips. Reply "Update the selected clips" to go with that, '
+                        "or change your request."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately this edit needs a hero clip of at least 3 seconds plus usable supporting clips, so the hero can keep at least 60% of the video. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately this edit needs a hero "
+                        "clip of at least 3 seconds plus usable supporting clips, so the hero "
+                        "can keep at least 60% of the video. The most I can do is: Update the "
+                        'selected clips. Reply "Update the selected clips" to go with that, '
+                        "or change your request."
+                    ),
                 ],
             ],
             "coverage_leave_out": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "Some of the selected clips are no longer attached to this edit, so I can't read their footage. Select your clips again, or add them back.",
-                    "The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can't read their footage. Select your clips again, or add them back. Which do you prefer?\n1. Update the selected clips\n2. Leave those clips out (recommended)\nTap an option, or tell me in your own words.",
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately some of the selected clips are no longer attached to "
+                        "this edit, so I can't read their footage. Select your clips again, or "
+                        "add them back. Which do you prefer?\n1. Update the selected clips\n2. "
+                        "Leave those clips out (recommended)\nTap an option, or tell me in your "
+                        "own words."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
                     "Leave those clips out",
                     "I will make this edit from the clips that are still attached.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can\'t read their footage. Select your clips again, or add them back. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately some of the selected clips are no longer attached to "
+                        "this edit, so I can't read their footage. Select your clips again, or "
+                        "add them back. The most I can do is: Update the selected clips. Reply "
+                        '"Update the selected clips" to go with that, or change your request.'
+                    ),
                 ],
                 [
                     ["update footage", "add footage", "choose fewer clips"],
@@ -1034,119 +1128,281 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "Some of the selected clips are no longer attached to this edit, so I can't read their footage. Select your clips again, or add them back.",
-                    "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can't read their footage. Select your clips again, or add them back. Which do you prefer?\n1. Update the selected clips\n2. Leave those clips out (recommended)\nTap an option, or tell me in your own words.",
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately some of the selected "
+                        "clips are no longer attached to this edit, so I can't read their "
+                        "footage. Select your clips again, or add them back. Which do you "
+                        "prefer?\n1. Update the selected clips\n2. Leave those clips out "
+                        "(recommended)\nTap an option, or tell me in your own words."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
                     "Leave those clips out",
                     "I will make this edit from the clips that are still attached.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can\'t read their footage. Select your clips again, or add them back. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately some of the selected "
+                        "clips are no longer attached to this edit, so I can't read their "
+                        "footage. Select your clips again, or add them back. The most I can do "
+                        'is: Update the selected clips. Reply "Update the selected clips" to '
+                        "go with that, or change your request."
+                    ),
                 ],
             ],
             "coverage_no_usable_sources": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "Some of the selected clips are no longer attached to this edit, so I can't read their footage. Select your clips again, or add them back.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can\'t read their footage. Select your clips again, or add them back. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately some of the selected clips are no longer attached to "
+                        "this edit, so I can't read their footage. Select your clips again, or "
+                        "add them back. The most I can do is: Update the selected clips. Reply "
+                        '"Update the selected clips" to go with that, or change your request.'
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can\'t read their footage. Select your clips again, or add them back. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately some of the selected clips are no longer attached to "
+                        "this edit, so I can't read their footage. Select your clips again, or "
+                        "add them back. The most I can do is: Update the selected clips. Reply "
+                        '"Update the selected clips" to go with that, or change your request.'
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "Some of the selected clips are no longer attached to this edit, so I can't read their footage. Select your clips again, or add them back.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can\'t read their footage. Select your clips again, or add them back. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately some of the selected "
+                        "clips are no longer attached to this edit, so I can't read their "
+                        "footage. Select your clips again, or add them back. The most I can do "
+                        'is: Update the selected clips. Reply "Update the selected clips" to '
+                        "go with that, or change your request."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately some of the selected clips are no longer attached to this edit, so I can\'t read their footage. Select your clips again, or add them back. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately some of the selected "
+                        "clips are no longer attached to this edit, so I can't read their "
+                        "footage. Select your clips again, or add them back. The most I can do "
+                        'is: Update the selected clips. Reply "Update the selected clips" to '
+                        "go with that, or change your request."
+                    ),
                 ],
             ],
             "coverage_no_video_sources": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "You picked only photos. A montage needs at least one of your video clips too. Pick a clip, or add footage.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately you picked only photos. A montage needs at least one of your video clips too. Pick a clip, or add footage. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately you picked only photos. A montage needs at least one of "
+                        "your video clips too. Pick a clip, or add footage. The most I can do "
+                        'is: Update the selected clips. Reply "Update the selected clips" to '
+                        "go with that, or change your request."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately you picked only photos. A montage needs at least one of your video clips too. Pick a clip, or add footage. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately you picked only photos. A montage needs at least one of "
+                        "your video clips too. Pick a clip, or add footage. The most I can do "
+                        'is: Update the selected clips. Reply "Update the selected clips" to '
+                        "go with that, or change your request."
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "You picked only photos. A montage needs at least one of your video clips too. Pick a clip, or add footage.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately you picked only photos. A montage needs at least one of your video clips too. Pick a clip, or add footage. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately you picked only photos. A "
+                        "montage needs at least one of your video clips too. Pick a clip, or "
+                        "add footage. The most I can do is: Update the selected clips. Reply "
+                        '"Update the selected clips" to go with that, or change your request.'
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately you picked only photos. A montage needs at least one of your video clips too. Pick a clip, or add footage. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately you picked only photos. A "
+                        "montage needs at least one of your video clips too. Pick a clip, or "
+                        "add footage. The most I can do is: Update the selected clips. Reply "
+                        '"Update the selected clips" to go with that, or change your request.'
+                    ),
                 ],
             ],
             "coverage_single_hero_order_conflict": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "The selected order conflicts with the single-hero composition. Choose the hero first, followed by its supporting clips.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately the selected order conflicts with the single-hero composition. Choose the hero first, followed by its supporting clips. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately the selected order conflicts with the single-hero "
+                        "composition. Choose the hero first, followed by its supporting clips. "
+                        'The most I can do is: Update the selected clips. Reply "Update the '
+                        'selected clips" to go with that, or change your request.'
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately the selected order conflicts with the single-hero composition. Choose the hero first, followed by its supporting clips. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately the selected order conflicts with the single-hero "
+                        "composition. Choose the hero first, followed by its supporting clips. "
+                        'The most I can do is: Update the selected clips. Reply "Update the '
+                        'selected clips" to go with that, or change your request.'
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "The selected order conflicts with the single-hero composition. Choose the hero first, followed by its supporting clips.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately the selected order conflicts with the single-hero composition. Choose the hero first, followed by its supporting clips. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately the selected order "
+                        "conflicts with the single-hero composition. Choose the hero first, "
+                        "followed by its supporting clips. The most I can do is: Update the "
+                        'selected clips. Reply "Update the selected clips" to go with that, '
+                        "or change your request."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately the selected order conflicts with the single-hero composition. Choose the hero first, followed by its supporting clips. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately the selected order "
+                        "conflicts with the single-hero composition. Choose the hero first, "
+                        "followed by its supporting clips. The most I can do is: Update the "
+                        'selected clips. Reply "Update the selected clips" to go with that, '
+                        "or change your request."
+                    ),
                 ],
             ],
             "coverage_source_count_limit": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
                     "This edit can include at most 1 clips. Choose fewer clips so each one can be used.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately this edit can include at most 1 clips. Choose fewer clips so each one can be used. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately this edit can include at most 1 clips. Choose fewer "
+                        "clips so each one can be used. The most I can do is: Choose fewer "
+                        'clips. Reply "Choose fewer clips" to go with that, or change your '
+                        "request."
+                    ),
                     "Choose fewer clips",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately this edit can include at most 1 clips. Choose fewer clips so each one can be used. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately this edit can include at most 1 clips. Choose fewer "
+                        "clips so each one can be used. The most I can do is: Choose fewer "
+                        'clips. Reply "Choose fewer clips" to go with that, or change your '
+                        "request."
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
                     "This edit can include at most 1 clips. Choose fewer clips so each one can be used.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately this edit can include at most 1 clips. Choose fewer clips so each one can be used. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately this edit can include at "
+                        "most 1 clips. Choose fewer clips so each one can be used. The most I "
+                        'can do is: Choose fewer clips. Reply "Choose fewer clips" to go with '
+                        "that, or change your request."
+                    ),
                     "Choose fewer clips",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately this edit can include at most 1 clips. Choose fewer clips so each one can be used. The most I can do is: Choose fewer clips. Reply "Choose fewer clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately this edit can include at "
+                        "most 1 clips. Choose fewer clips so each one can be used. The most I "
+                        'can do is: Choose fewer clips. Reply "Choose fewer clips" to go with '
+                        "that, or change your request."
+                    ),
                 ],
             ],
             "coverage_target_below_coverage": [
                 [
                     "The selected footage cannot meet the included-clip constraints.",
-                    "The requested 4 seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately the requested 4 seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The 4 seconds you asked for can't fit these clips at the lengths you "
+                        "approved. Choose fewer clips or change those lengths before I make the "
+                        "video."
+                    ),
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately the 4 seconds you asked for can't fit these clips at the "
+                        "lengths you approved. Choose fewer clips or change those lengths "
+                        "before I make the video. The most I can do is: Update the selected "
+                        'clips. Reply "Update the selected clips" to go with that, or change '
+                        "your request."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'The selected footage cannot meet the included-clip constraints. Unfortunately the requested 4 seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The selected footage cannot meet the included-clip constraints. "
+                        "Unfortunately the 4 seconds you asked for can't fit these clips at the "
+                        "lengths you approved. Choose fewer clips or change those lengths "
+                        "before I make the video. The most I can do is: Update the selected "
+                        'clips. Reply "Update the selected clips" to go with that, or change '
+                        "your request."
+                    ),
                 ],
                 [["update footage", "add footage", "choose fewer clips"]],
                 [
                     "Your length choice is still waiting. The selected footage cannot meet the included-clip constraints.",
-                    "The requested 4 seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately the requested 4 seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "The 4 seconds you asked for can't fit these clips at the lengths you "
+                        "approved. Choose fewer clips or change those lengths before I make the "
+                        "video."
+                    ),
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately the 4 seconds you asked "
+                        "for can't fit these clips at the lengths you approved. Choose fewer "
+                        "clips or change those lengths before I make the video. The most I can "
+                        'do is: Update the selected clips. Reply "Update the selected clips" '
+                        "to go with that, or change your request."
+                    ),
                     "Update the selected clips",
                     "I will wait for your updated footage before making this edit.",
-                    'Your length choice is still waiting. The selected footage cannot meet the included-clip constraints. Unfortunately the requested 4 seconds cannot include these clips with their approved holds. Choose fewer clips or change those holds before rendering. The most I can do is: Update the selected clips. Reply "Update the selected clips" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. The selected footage cannot meet "
+                        "the included-clip constraints. Unfortunately the 4 seconds you asked "
+                        "for can't fit these clips at the lengths you approved. Choose fewer "
+                        "clips or change those lengths before I make the video. The most I can "
+                        'do is: Update the selected clips. Reply "Update the selected clips" '
+                        "to go with that, or change your request."
+                    ),
                 ],
             ],
             "duration_vs_count": [
                 [
-                    'Your brief says "Keep 15 seconds" and this edit uses 166 clips.',
+                    'Your request says "Keep 15 seconds" and this edit uses 166 clips.',
                     "166 clips can't each stay on screen long enough to be seen in 15 seconds (each needs about 0.1 seconds).",
-                    'Your brief says "Keep 15 seconds" and this edit uses 166 clips. Unfortunately 166 clips can\'t each stay on screen long enough to be seen in 15 seconds (each needs about 0.1 seconds). Which do you prefer?\n1. Extend it to 16.6 seconds (recommended)\n2. Keep 15 seconds with 150 clips\nTap an option, or tell me in your own words.',
+                    (
+                        'Your request says "Keep 15 seconds" and this edit uses 166 clips. '
+                        "Unfortunately 166 clips can't each stay on screen long enough to be "
+                        "seen in 15 seconds (each needs about 0.1 seconds). Which do you "
+                        "prefer?\n1. Extend it to 16.6 seconds (recommended)\n2. Keep 15 "
+                        "seconds with 150 clips\nTap an option, or tell me in your own words."
+                    ),
                     "Extend it to 16.6 seconds",
                     "Every clip gets at least 0.1 seconds, so all 166 stay in.",
                     "Keep 15 seconds with 150 clips",
                     "Uses 150 of your 166 clips, spread evenly through your footage; the others are left out.",
-                    'Your brief says "Keep 15 seconds" and this edit uses 166 clips. Unfortunately 166 clips can\'t each stay on screen long enough to be seen in 15 seconds (each needs about 0.1 seconds). The most I can do is: Extend it to 16.6 seconds. Reply "Extend it to 16.6 seconds" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 15 seconds" and this edit uses 166 clips. '
+                        "Unfortunately 166 clips can't each stay on screen long enough to be "
+                        "seen in 15 seconds (each needs about 0.1 seconds). The most I can do "
+                        'is: Extend it to 16.6 seconds. Reply "Extend it to 16.6 seconds" to '
+                        "go with that, or change your request."
+                    ),
                 ],
                 [
                     [
@@ -1182,14 +1438,31 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     ],
                 ],
                 [
-                    'Your length choice is still waiting. Your brief says "Keep 15 seconds" and this edit uses 166 clips.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 15 '
+                        'seconds" and this edit uses 166 clips.'
+                    ),
                     "166 clips can't each stay on screen long enough to be seen in 15 seconds (each needs about 0.1 seconds).",
-                    'Your length choice is still waiting. Your brief says "Keep 15 seconds" and this edit uses 166 clips. Unfortunately 166 clips can\'t each stay on screen long enough to be seen in 15 seconds (each needs about 0.1 seconds). Which do you prefer?\n1. Extend it to 16.6 seconds (recommended)\n2. Keep 15 seconds with 150 clips\nTap an option, or tell me in your own words.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 15 '
+                        "seconds\" and this edit uses 166 clips. Unfortunately 166 clips can't "
+                        "each stay on screen long enough to be seen in 15 seconds (each needs "
+                        "about 0.1 seconds). Which do you prefer?\n1. Extend it to 16.6 seconds "
+                        "(recommended)\n2. Keep 15 seconds with 150 clips\nTap an option, or "
+                        "tell me in your own words."
+                    ),
                     "Extend it to 16.6 seconds",
                     "Every clip gets at least 0.1 seconds, so all 166 stay in.",
                     "Keep 15 seconds with 150 clips",
                     "Uses 150 of your 166 clips, spread evenly through your footage; the others are left out.",
-                    'Your length choice is still waiting. Your brief says "Keep 15 seconds" and this edit uses 166 clips. Unfortunately 166 clips can\'t each stay on screen long enough to be seen in 15 seconds (each needs about 0.1 seconds). The most I can do is: Extend it to 16.6 seconds. Reply "Extend it to 16.6 seconds" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 15 '
+                        "seconds\" and this edit uses 166 clips. Unfortunately 166 clips can't "
+                        "each stay on screen long enough to be seen in 15 seconds (each needs "
+                        "about 0.1 seconds). The most I can do is: Extend it to 16.6 seconds. "
+                        'Reply "Extend it to 16.6 seconds" to go with that, or change your '
+                        "request."
+                    ),
                 ],
             ],
             "freeze_one_moment": [
@@ -1205,7 +1478,13 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "",
                     "No freeze",
                     "That moment plays normally, without a freeze.",
-                    "You asked me to freeze the frame on that moment. I found it in your clip (5.0–8.0s), but I can't tell the exact instant, and I won't guess it. Unfortunately which frame should hold? The most I can do is: Early in it (5.7s). Reply \"Early in it (5.7s)\" to go with that, or change your request.",
+                    (
+                        "You asked me to freeze the frame on that moment. I found it in your "
+                        "clip (5.0–8.0s), but I can't tell the exact instant, and I won't guess "
+                        "it. Unfortunately which frame should hold? The most I can do is: Early "
+                        'in it (5.7s). Reply "Early in it (5.7s)" to go with that, or change '
+                        "your request."
+                    ),
                 ],
                 [
                     ["early", "earlier", "erken", "başına yakın"],
@@ -1232,14 +1511,27 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 [
                     "You asked me to freeze the frame on a moment, and more than one moment in your footage fits what you described. I won't guess which one.",
                     "Which moment should freeze? I'll hold the middle of it.",
-                    "You asked me to freeze the frame on a moment, and more than one moment in your footage fits what you described. I won't guess which one. Unfortunately which moment should freeze? I'll hold the middle of it. Which do you prefer?\n1. “his bite” (5.0–8.0s, clip 1)\n2. “another bite” (5.0–8.0s, clip 2)\n3. No freeze\nTap an option, or tell me in your own words.",
+                    (
+                        "You asked me to freeze the frame on a moment, and more than one moment "
+                        "in your footage fits what you described. I won't guess which one. "
+                        "Unfortunately which moment should freeze? I'll hold the middle of it. "
+                        "Which do you prefer?\n1. “his bite” (5.0–8.0s, clip 1)\n2. “another "
+                        "bite” (5.0–8.0s, clip 2)\n3. No freeze\nTap an option, or tell me in "
+                        "your own words."
+                    ),
                     "“his bite” (5.0–8.0s, clip 1)",
                     "",
                     "“another bite” (5.0–8.0s, clip 2)",
                     "",
                     "No freeze",
                     "That moment plays normally, without a freeze.",
-                    "You asked me to freeze the frame on a moment, and more than one moment in your footage fits what you described. I won't guess which one. Unfortunately which moment should freeze? I'll hold the middle of it. The most I can do is: “his bite” (5.0–8.0s, clip 1). Reply \"“his bite” (5.0–8.0s, clip 1)\" to go with that, or change your request.",
+                    (
+                        "You asked me to freeze the frame on a moment, and more than one moment "
+                        "in your footage fits what you described. I won't guess which one. "
+                        "Unfortunately which moment should freeze? I'll hold the middle of it. "
+                        'The most I can do is: “his bite” (5.0–8.0s, clip 1). Reply "“his '
+                        'bite” (5.0–8.0s, clip 1)" to go with that, or change your request.'
+                    ),
                 ],
                 [
                     [],
@@ -1263,14 +1555,25 @@ EXPECTED: dict[str, dict[str, Any]] = {
             ],
             "holds_extend": [
                 [
-                    'Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds.',
+                    ('Your request says "Keep 5 seconds" and the photos you timed take 6 seconds.'),
                     "Those photos and your footage need about 12 seconds, more than 5.",
-                    'Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 12 seconds, more than 5. Which do you prefer?\n1. Make it 12 seconds (recommended)\n2. Keep 5 seconds, photos at the usual pace\nTap an option, or tell me in your own words.',
+                    (
+                        'Your request says "Keep 5 seconds" and the photos you timed take 6 '
+                        "seconds. Unfortunately those photos and your footage need about 12 "
+                        "seconds, more than 5. Which do you prefer?\n1. Make it 12 seconds "
+                        "(recommended)\n2. Keep 5 seconds, photos at the usual pace\nTap an "
+                        "option, or tell me in your own words."
+                    ),
                     "Make it 12 seconds",
                     "Every photo plays the length you gave it, with the footage around it.",
                     "Keep 5 seconds, photos at the usual pace",
                     "The photos you timed play at the edit's own pace so everything fits.",
-                    'Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 12 seconds, more than 5. The most I can do is: Make it 12 seconds. Reply "Make it 12 seconds" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 5 seconds" and the photos you timed take 6 '
+                        "seconds. Unfortunately those photos and your footage need about 12 "
+                        "seconds, more than 5. The most I can do is: Make it 12 seconds. Reply "
+                        '"Make it 12 seconds" to go with that, or change your request.'
+                    ),
                 ],
                 [
                     [
@@ -1297,24 +1600,51 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     ],
                 ],
                 [
-                    'Your length choice is still waiting. Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 5 '
+                        'seconds" and the photos you timed take 6 seconds.'
+                    ),
                     "Those photos and your footage need about 12 seconds, more than 5.",
-                    'Your length choice is still waiting. Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 12 seconds, more than 5. Which do you prefer?\n1. Make it 12 seconds (recommended)\n2. Keep 5 seconds, photos at the usual pace\nTap an option, or tell me in your own words.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 5 '
+                        'seconds" and the photos you timed take 6 seconds. Unfortunately those '
+                        "photos and your footage need about 12 seconds, more than 5. Which do "
+                        "you prefer?\n1. Make it 12 seconds (recommended)\n2. Keep 5 seconds, "
+                        "photos at the usual pace\nTap an option, or tell me in your own words."
+                    ),
                     "Make it 12 seconds",
                     "Every photo plays the length you gave it, with the footage around it.",
                     "Keep 5 seconds, photos at the usual pace",
                     "The photos you timed play at the edit's own pace so everything fits.",
-                    'Your length choice is still waiting. Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 12 seconds, more than 5. The most I can do is: Make it 12 seconds. Reply "Make it 12 seconds" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 5 '
+                        'seconds" and the photos you timed take 6 seconds. Unfortunately those '
+                        "photos and your footage need about 12 seconds, more than 5. The most I "
+                        'can do is: Make it 12 seconds. Reply "Make it 12 seconds" to go with '
+                        "that, or change your request."
+                    ),
                 ],
             ],
             "holds_keep_only": [
                 [
-                    'Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds.',
+                    ('Your request says "Keep 5 seconds" and the photos you timed take 6 seconds.'),
                     "Those photos and your footage need about 400 seconds, more than 5.",
-                    'Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 400 seconds, more than 5. The most I can do is: Keep 5 seconds, photos at the usual pace. Reply "Keep 5 seconds, photos at the usual pace" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 5 seconds" and the photos you timed take 6 '
+                        "seconds. Unfortunately those photos and your footage need about 400 "
+                        "seconds, more than 5. The most I can do is: Keep 5 seconds, photos at "
+                        'the usual pace. Reply "Keep 5 seconds, photos at the usual pace" to '
+                        "go with that, or change your request."
+                    ),
                     "Keep 5 seconds, photos at the usual pace",
                     "The photos you timed play at the edit's own pace so everything fits.",
-                    'Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 400 seconds, more than 5. The most I can do is: Keep 5 seconds, photos at the usual pace. Reply "Keep 5 seconds, photos at the usual pace" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 5 seconds" and the photos you timed take 6 '
+                        "seconds. Unfortunately those photos and your footage need about 400 "
+                        "seconds, more than 5. The most I can do is: Keep 5 seconds, photos at "
+                        'the usual pace. Reply "Keep 5 seconds, photos at the usual pace" to '
+                        "go with that, or change your request."
+                    ),
                 ],
                 [
                     [
@@ -1327,145 +1657,332 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     ]
                 ],
                 [
-                    'Your length choice is still waiting. Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 5 '
+                        'seconds" and the photos you timed take 6 seconds.'
+                    ),
                     "Those photos and your footage need about 400 seconds, more than 5.",
-                    'Your length choice is still waiting. Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 400 seconds, more than 5. The most I can do is: Keep 5 seconds, photos at the usual pace. Reply "Keep 5 seconds, photos at the usual pace" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 5 '
+                        'seconds" and the photos you timed take 6 seconds. Unfortunately those '
+                        "photos and your footage need about 400 seconds, more than 5. The most "
+                        'I can do is: Keep 5 seconds, photos at the usual pace. Reply "Keep 5 '
+                        'seconds, photos at the usual pace" to go with that, or change your '
+                        "request."
+                    ),
                     "Keep 5 seconds, photos at the usual pace",
                     "The photos you timed play at the edit's own pace so everything fits.",
-                    'Your length choice is still waiting. Your brief says "Keep 5 seconds" and the photos you timed take 6 seconds. Unfortunately those photos and your footage need about 400 seconds, more than 5. The most I can do is: Keep 5 seconds, photos at the usual pace. Reply "Keep 5 seconds, photos at the usual pace" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 5 '
+                        'seconds" and the photos you timed take 6 seconds. Unfortunately those '
+                        "photos and your footage need about 400 seconds, more than 5. The most "
+                        'I can do is: Keep 5 seconds, photos at the usual pace. Reply "Keep 5 '
+                        'seconds, photos at the usual pace" to go with that, or change your '
+                        "request."
+                    ),
                 ],
             ],
             "length_song": [
                 [
-                    'Your brief says "Keep 20 seconds", but the available song is 14 seconds.',
-                    "That song cannot make a 20-second edit without changing the source timing.",
-                    'Your brief says "Keep 20 seconds", but the available song is 14 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. The most I can do is: Use the available 14 seconds. Reply "Use the available 14 seconds" to go with that, or change your request.',
+                    ('Your request says "Keep 20 seconds", but the available song is 14 seconds.'),
+                    "That song can't make a 20-second edit without changing its timing.",
+                    (
+                        'Your request says "Keep 20 seconds", but the available song is 14 '
+                        "seconds. Unfortunately that song can't make a 20-second edit without "
+                        "changing its timing. The most I can do is: Use the available 14 "
+                        'seconds. Reply "Use the available 14 seconds" to go with that, or '
+                        "change your request."
+                    ),
                     "Use the available 14 seconds",
                     "The video follows the song without reuse or a silent extension.",
-                    'Your brief says "Keep 20 seconds", but the available song is 14 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. The most I can do is: Use the available 14 seconds. Reply "Use the available 14 seconds" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 20 seconds", but the available song is 14 '
+                        "seconds. Unfortunately that song can't make a 20-second edit without "
+                        "changing its timing. The most I can do is: Use the available 14 "
+                        'seconds. Reply "Use the available 14 seconds" to go with that, or '
+                        "change your request."
+                    ),
                 ],
                 [["use available length", "use the available length", "match the source"]],
                 [
-                    'Your length choice is still waiting. Your brief says "Keep 20 seconds", but the available song is 14 seconds.',
-                    "That song cannot make a 20-second edit without changing the source timing.",
-                    'Your length choice is still waiting. Your brief says "Keep 20 seconds", but the available song is 14 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. The most I can do is: Use the available 14 seconds. Reply "Use the available 14 seconds" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 20 '
+                        'seconds", but the available song is 14 seconds.'
+                    ),
+                    "That song can't make a 20-second edit without changing its timing.",
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 20 '
+                        'seconds", but the available song is 14 seconds. Unfortunately that '
+                        "song can't make a 20-second edit without changing its timing. The most "
+                        'I can do is: Use the available 14 seconds. Reply "Use the available '
+                        '14 seconds" to go with that, or change your request.'
+                    ),
                     "Use the available 14 seconds",
                     "The video follows the song without reuse or a silent extension.",
-                    'Your length choice is still waiting. Your brief says "Keep 20 seconds", but the available song is 14 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. The most I can do is: Use the available 14 seconds. Reply "Use the available 14 seconds" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 20 '
+                        'seconds", but the available song is 14 seconds. Unfortunately that '
+                        "song can't make a 20-second edit without changing its timing. The most "
+                        'I can do is: Use the available 14 seconds. Reply "Use the available '
+                        '14 seconds" to go with that, or change your request.'
+                    ),
                 ],
             ],
             "length_song_window": [
                 [
-                    'Your brief says "Keep 20 seconds", but the available song is 30 seconds.',
-                    "That song cannot make a 20-second edit without changing the source timing.",
-                    'Your brief says "Keep 20 seconds", but the available song is 30 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. Which do you prefer?\n1. Trim it to 20 seconds (recommended)\n2. Use the available 30 seconds\nTap an option, or tell me in your own words.',
+                    ('Your request says "Keep 20 seconds", but the available song is 30 seconds.'),
+                    "That song can't make a 20-second edit without changing its timing.",
+                    (
+                        'Your request says "Keep 20 seconds", but the available song is 30 '
+                        "seconds. Unfortunately that song can't make a 20-second edit without "
+                        "changing its timing. Which do you prefer?\n1. Trim it to 20 seconds "
+                        "(recommended)\n2. Use the available 30 seconds\nTap an option, or tell "
+                        "me in your own words."
+                    ),
                     "Trim it to 20 seconds",
                     "Use the supported trim for this song.",
                     "Use the available 30 seconds",
                     "The video follows the song without reuse or a silent extension.",
-                    'Your brief says "Keep 20 seconds", but the available song is 30 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. The most I can do is: Trim it to 20 seconds. Reply "Trim it to 20 seconds" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 20 seconds", but the available song is 30 '
+                        "seconds. Unfortunately that song can't make a 20-second edit without "
+                        "changing its timing. The most I can do is: Trim it to 20 seconds. "
+                        'Reply "Trim it to 20 seconds" to go with that, or change your '
+                        "request."
+                    ),
                 ],
                 [
                     ["trim it", "trim", "keep requested length"],
                     ["use available length", "use the available length", "match the source"],
                 ],
                 [
-                    'Your length choice is still waiting. Your brief says "Keep 20 seconds", but the available song is 30 seconds.',
-                    "That song cannot make a 20-second edit without changing the source timing.",
-                    'Your length choice is still waiting. Your brief says "Keep 20 seconds", but the available song is 30 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. Which do you prefer?\n1. Trim it to 20 seconds (recommended)\n2. Use the available 30 seconds\nTap an option, or tell me in your own words.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 20 '
+                        'seconds", but the available song is 30 seconds.'
+                    ),
+                    "That song can't make a 20-second edit without changing its timing.",
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 20 '
+                        'seconds", but the available song is 30 seconds. Unfortunately that '
+                        "song can't make a 20-second edit without changing its timing. Which do "
+                        "you prefer?\n1. Trim it to 20 seconds (recommended)\n2. Use the "
+                        "available 30 seconds\nTap an option, or tell me in your own words."
+                    ),
                     "Trim it to 20 seconds",
                     "Use the supported trim for this song.",
                     "Use the available 30 seconds",
                     "The video follows the song without reuse or a silent extension.",
-                    'Your length choice is still waiting. Your brief says "Keep 20 seconds", but the available song is 30 seconds. Unfortunately that song cannot make a 20-second edit without changing the source timing. The most I can do is: Trim it to 20 seconds. Reply "Trim it to 20 seconds" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 20 '
+                        'seconds", but the available song is 30 seconds. Unfortunately that '
+                        "song can't make a 20-second edit without changing its timing. The most "
+                        'I can do is: Trim it to 20 seconds. Reply "Trim it to 20 seconds" to '
+                        "go with that, or change your request."
+                    ),
                 ],
             ],
             "length_take": [
                 [
-                    'Your brief says "Keep 30 seconds", but the available spoken take is 12 seconds.',
-                    "That spoken take cannot make a 30-second edit without changing the source timing.",
-                    'Your brief says "Keep 30 seconds", but the available spoken take is 12 seconds. Unfortunately that spoken take cannot make a 30-second edit without changing the source timing. The most I can do is: Use the available 12 seconds. Reply "Use the available 12 seconds" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 30 seconds", but the available spoken take '
+                        "is 12 seconds."
+                    ),
+                    ("That spoken take can't make a 30-second edit without changing its timing."),
+                    (
+                        'Your request says "Keep 30 seconds", but the available spoken take '
+                        "is 12 seconds. Unfortunately that spoken take can't make a 30-second "
+                        "edit without changing its timing. The most I can do is: Use the "
+                        'available 12 seconds. Reply "Use the available 12 seconds" to go '
+                        "with that, or change your request."
+                    ),
                     "Use the available 12 seconds",
                     "The video follows the spoken take without reuse or a silent extension.",
-                    'Your brief says "Keep 30 seconds", but the available spoken take is 12 seconds. Unfortunately that spoken take cannot make a 30-second edit without changing the source timing. The most I can do is: Use the available 12 seconds. Reply "Use the available 12 seconds" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 30 seconds", but the available spoken take '
+                        "is 12 seconds. Unfortunately that spoken take can't make a 30-second "
+                        "edit without changing its timing. The most I can do is: Use the "
+                        'available 12 seconds. Reply "Use the available 12 seconds" to go '
+                        "with that, or change your request."
+                    ),
                 ],
                 [["use available length", "use the available length", "match the source"]],
                 [
-                    'Your length choice is still waiting. Your brief says "Keep 30 seconds", but the available spoken take is 12 seconds.',
-                    "That spoken take cannot make a 30-second edit without changing the source timing.",
-                    'Your length choice is still waiting. Your brief says "Keep 30 seconds", but the available spoken take is 12 seconds. Unfortunately that spoken take cannot make a 30-second edit without changing the source timing. The most I can do is: Use the available 12 seconds. Reply "Use the available 12 seconds" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 30 '
+                        'seconds", but the available spoken take is 12 seconds.'
+                    ),
+                    ("That spoken take can't make a 30-second edit without changing its timing."),
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 30 '
+                        'seconds", but the available spoken take is 12 seconds. Unfortunately '
+                        "that spoken take can't make a 30-second edit without changing its "
+                        "timing. The most I can do is: Use the available 12 seconds. Reply "
+                        '"Use the available 12 seconds" to go with that, or change your '
+                        "request."
+                    ),
                     "Use the available 12 seconds",
                     "The video follows the spoken take without reuse or a silent extension.",
-                    'Your length choice is still waiting. Your brief says "Keep 30 seconds", but the available spoken take is 12 seconds. Unfortunately that spoken take cannot make a 30-second edit without changing the source timing. The most I can do is: Use the available 12 seconds. Reply "Use the available 12 seconds" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 30 '
+                        'seconds", but the available spoken take is 12 seconds. Unfortunately '
+                        "that spoken take can't make a 30-second edit without changing its "
+                        "timing. The most I can do is: Use the available 12 seconds. Reply "
+                        '"Use the available 12 seconds" to go with that, or change your '
+                        "request."
+                    ),
                 ],
             ],
             "length_take_window": [
                 [
                     "Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”.",
                     "That part can't make a 7-second edit without changing those lines.",
-                    'Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 7-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your start and end lines keep about 5 seconds of your take: from “what "
+                        "do you think?” to right after “Nice!”. Unfortunately that part can't "
+                        "make a 7-second edit without changing those lines. The most I can do "
+                        'is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with '
+                        "that, or change your request."
+                    ),
                     "Keep those 5 seconds",
                     "The video plays just the part your lines keep, without reuse or a silent extension.",
-                    'Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 7-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your start and end lines keep about 5 seconds of your take: from “what "
+                        "do you think?” to right after “Nice!”. Unfortunately that part can't "
+                        "make a 7-second edit without changing those lines. The most I can do "
+                        'is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with '
+                        "that, or change your request."
+                    ),
                 ],
                 [["use available length", "use the available length", "match the source"]],
                 [
                     "Your length choice is still waiting. Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”.",
                     "That part can't make a 7-second edit without changing those lines.",
-                    'Your length choice is still waiting. Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 7-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. Your start and end lines keep "
+                        "about 5 seconds of your take: from “what do you think?” to right after "
+                        "“Nice!”. Unfortunately that part can't make a 7-second edit without "
+                        "changing those lines. The most I can do is: Keep those 5 seconds. "
+                        'Reply "Keep those 5 seconds" to go with that, or change your request.'
+                    ),
                     "Keep those 5 seconds",
                     "The video plays just the part your lines keep, without reuse or a silent extension.",
-                    'Your length choice is still waiting. Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 7-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. Your start and end lines keep "
+                        "about 5 seconds of your take: from “what do you think?” to right after "
+                        "“Nice!”. Unfortunately that part can't make a 7-second edit without "
+                        "changing those lines. The most I can do is: Keep those 5 seconds. "
+                        'Reply "Keep those 5 seconds" to go with that, or change your request.'
+                    ),
                 ],
             ],
             "length_take_window_longer": [
                 [
                     "Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”.",
                     "That part can't make a 3-second edit without changing those lines.",
-                    'Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 3-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your start and end lines keep about 5 seconds of your take: from “what "
+                        "do you think?” to right after “Nice!”. Unfortunately that part can't "
+                        "make a 3-second edit without changing those lines. The most I can do "
+                        'is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with '
+                        "that, or change your request."
+                    ),
                     "Keep those 5 seconds",
                     "The video plays just the part your lines keep, without reuse or a silent extension.",
-                    'Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 3-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your start and end lines keep about 5 seconds of your take: from “what "
+                        "do you think?” to right after “Nice!”. Unfortunately that part can't "
+                        "make a 3-second edit without changing those lines. The most I can do "
+                        'is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with '
+                        "that, or change your request."
+                    ),
                 ],
                 [["use available length", "use the available length", "match the source"]],
                 [
                     "Your length choice is still waiting. Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”.",
                     "That part can't make a 3-second edit without changing those lines.",
-                    'Your length choice is still waiting. Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 3-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. Your start and end lines keep "
+                        "about 5 seconds of your take: from “what do you think?” to right after "
+                        "“Nice!”. Unfortunately that part can't make a 3-second edit without "
+                        "changing those lines. The most I can do is: Keep those 5 seconds. "
+                        'Reply "Keep those 5 seconds" to go with that, or change your request.'
+                    ),
                     "Keep those 5 seconds",
                     "The video plays just the part your lines keep, without reuse or a silent extension.",
-                    'Your length choice is still waiting. Your start and end lines keep about 5 seconds of your take: from “what do you think?” to right after “Nice!”. Unfortunately that part can\'t make a 3-second edit without changing those lines. The most I can do is: Keep those 5 seconds. Reply "Keep those 5 seconds" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. Your start and end lines keep "
+                        "about 5 seconds of your take: from “what do you think?” to right after "
+                        "“Nice!”. Unfortunately that part can't make a 3-second edit without "
+                        "changing those lines. The most I can do is: Keep those 5 seconds. "
+                        'Reply "Keep those 5 seconds" to go with that, or change your request.'
+                    ),
                 ],
             ],
             "length_take_window_start_only": [
                 [
                     "Your start line keeps about 11.7 seconds of your take: from “what do you think?” to the end.",
                     "That part can't make a 7-second edit without changing that line.",
-                    'Your start line keeps about 11.7 seconds of your take: from “what do you think?” to the end. Unfortunately that part can\'t make a 7-second edit without changing that line. The most I can do is: Keep those 11.7 seconds. Reply "Keep those 11.7 seconds" to go with that, or change your request.',
+                    (
+                        "Your start line keeps about 11.7 seconds of your take: from “what do "
+                        "you think?” to the end. Unfortunately that part can't make a 7-second "
+                        "edit without changing that line. The most I can do is: Keep those 11.7 "
+                        'seconds. Reply "Keep those 11.7 seconds" to go with that, or change '
+                        "your request."
+                    ),
                     "Keep those 11.7 seconds",
                     "The video plays just the part your lines keep, without reuse or a silent extension.",
-                    'Your start line keeps about 11.7 seconds of your take: from “what do you think?” to the end. Unfortunately that part can\'t make a 7-second edit without changing that line. The most I can do is: Keep those 11.7 seconds. Reply "Keep those 11.7 seconds" to go with that, or change your request.',
+                    (
+                        "Your start line keeps about 11.7 seconds of your take: from “what do "
+                        "you think?” to the end. Unfortunately that part can't make a 7-second "
+                        "edit without changing that line. The most I can do is: Keep those 11.7 "
+                        'seconds. Reply "Keep those 11.7 seconds" to go with that, or change '
+                        "your request."
+                    ),
                 ],
                 [["use available length", "use the available length", "match the source"]],
                 [
                     "Your length choice is still waiting. Your start line keeps about 11.7 seconds of your take: from “what do you think?” to the end.",
                     "That part can't make a 7-second edit without changing that line.",
-                    'Your length choice is still waiting. Your start line keeps about 11.7 seconds of your take: from “what do you think?” to the end. Unfortunately that part can\'t make a 7-second edit without changing that line. The most I can do is: Keep those 11.7 seconds. Reply "Keep those 11.7 seconds" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. Your start line keeps about 11.7 "
+                        "seconds of your take: from “what do you think?” to the end. "
+                        "Unfortunately that part can't make a 7-second edit without changing "
+                        'that line. The most I can do is: Keep those 11.7 seconds. Reply "Keep '
+                        'those 11.7 seconds" to go with that, or change your request.'
+                    ),
                     "Keep those 11.7 seconds",
                     "The video plays just the part your lines keep, without reuse or a silent extension.",
-                    'Your length choice is still waiting. Your start line keeps about 11.7 seconds of your take: from “what do you think?” to the end. Unfortunately that part can\'t make a 7-second edit without changing that line. The most I can do is: Keep those 11.7 seconds. Reply "Keep those 11.7 seconds" to go with that, or change your request.',
+                    (
+                        "Your length choice is still waiting. Your start line keeps about 11.7 "
+                        "seconds of your take: from “what do you think?” to the end. "
+                        "Unfortunately that part can't make a 7-second edit without changing "
+                        'that line. The most I can do is: Keep those 11.7 seconds. Reply "Keep '
+                        'those 11.7 seconds" to go with that, or change your request.'
+                    ),
                 ],
             ],
             "order_basis": [
                 [
                     "You asked for the clips in the order you filmed them.",
                     "none of your clips have a filming time, so I can't put them in that order.",
-                    "You asked for the clips in the order you filmed them. Unfortunately none of your clips have a filming time, so I can't put them in that order. Which do you prefer?\n1. Use the order you added the clips (recommended)\n2. Continue without a fixed order\nTap an option, or tell me in your own words.",
+                    (
+                        "You asked for the clips in the order you filmed them. Unfortunately "
+                        "none of your clips have a filming time, so I can't put them in that "
+                        "order. Which do you prefer?\n1. Use the order you added the clips "
+                        "(recommended)\n2. Continue without a fixed order\nTap an option, or "
+                        "tell me in your own words."
+                    ),
                     "Use the order you added the clips",
                     "The clips play in the order they were added to this project.",
                     "Continue without a fixed order",
                     "I won't promise or check a particular order; the clips still play in a sensible sequence.",
-                    'You asked for the clips in the order you filmed them. Unfortunately none of your clips have a filming time, so I can\'t put them in that order. The most I can do is: Use the order you added the clips. Reply "Use the order you added the clips" to go with that, or change your request.',
+                    (
+                        "You asked for the clips in the order you filmed them. Unfortunately "
+                        "none of your clips have a filming time, so I can't put them in that "
+                        "order. The most I can do is: Use the order you added the clips. Reply "
+                        '"Use the order you added the clips" to go with that, or change your '
+                        "request."
+                    ),
                 ],
                 [
                     [
@@ -1520,7 +2037,13 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "",
                     "Don't cut it",
                     "",
-                    'You asked me to cut "thank you Karo". It is said 2 times in the part of your take I\'m keeping. Unfortunately which one should I cut? The most I can do is: 0:03 “…are at Merope, thank you Karo. Merope is great, thank…”. Reply "0:03 “…are at Merope, thank you Karo. Merope is great, thank…”" to go with that, or change your request.',
+                    (
+                        'You asked me to cut "thank you Karo". It is said 2 times in the part '
+                        "of your take I'm keeping. Unfortunately which one should I cut? The "
+                        "most I can do is: 0:03 “…are at Merope, thank you Karo. Merope is "
+                        'great, thank…”. Reply "0:03 “…are at Merope, thank you Karo. Merope '
+                        'is great, thank…”" to go with that, or change your request.'
+                    ),
                 ],
                 [
                     [
@@ -1595,7 +2118,14 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "",
                     "Leave the text off",
                     "",
-                    'You asked for "MEROPE" when she says "Merope". "Merope" is said 2 times in the part of your take I\'m keeping, and I can\'t tell who is speaking. Unfortunately which one should it appear on? The most I can do is: 0:02 “We are at Merope, thank you Karo. Merope…”. Reply "0:02 “We are at Merope, thank you Karo. Merope…”" to go with that, or change your request.',
+                    (
+                        'You asked for "MEROPE" when she says "Merope". "Merope" is said '
+                        "2 times in the part of your take I'm keeping, and I can't tell who is "
+                        "speaking. Unfortunately which one should it appear on? The most I can "
+                        'do is: 0:02 “We are at Merope, thank you Karo. Merope…”. Reply "0:02 '
+                        '“We are at Merope, thank you Karo. Merope…”" to go with that, or '
+                        "change your request."
+                    ),
                 ],
                 [
                     [
@@ -1675,7 +2205,11 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "",
                     "None of these — keep it to the end",
                     "The video still runs to the end of your take.",
-                    "I couldn't find “Thank you” in what's said in your video. Unfortunately which line should it end on? The most I can do is: “Lucas”. Reply \"“Lucas”\" to go with that, or change your request.",
+                    (
+                        "I couldn't find “Thank you” in what's said in your video. "
+                        "Unfortunately which line should it end on? The most I can do is: "
+                        '“Lucas”. Reply "“Lucas”" to go with that, or change your request.'
+                    ),
                 ],
                 [
                     ["Lucas"],
@@ -1723,7 +2257,12 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "",
                     "None of these — keep it from the start",
                     "The video still opens at the start of your take.",
-                    "I couldn't find “Here we have traditional Argentinian sauces” in what's said in your video. Unfortunately which line should it open on? The most I can do is: “¿Qué te llaman?”. Reply \"“¿Qué te llaman?”\" to go with that, or change your request.",
+                    (
+                        "I couldn't find “Here we have traditional Argentinian sauces” in "
+                        "what's said in your video. Unfortunately which line should it open on? "
+                        'The most I can do is: “¿Qué te llaman?”. Reply "“¿Qué te llaman?”" '
+                        "to go with that, or change your request."
+                    ),
                 ],
                 [
                     ["¿Qué te llaman?"],
@@ -1765,7 +2304,12 @@ EXPECTED: dict[str, dict[str, Any]] = {
                     "Write this in the captions.",
                     "sal marina",
                     "Write this in the captions.",
-                    "I couldn't make out one word around 0:09 in your clip: the two listens heard different words, and I won't guess. Unfortunately what should the captions say? The most I can do is: Leave it out. Reply \"Leave it out\" to go with that, or change your request.",
+                    (
+                        "I couldn't make out one word around 0:09 in your clip: the two listens "
+                        "heard different words, and I won't guess. Unfortunately what should "
+                        'the captions say? The most I can do is: Leave it out. Reply "Leave it '
+                        'out" to go with that, or change your request.'
+                    ),
                 ],
                 [
                     [
@@ -1815,40 +2359,77 @@ EXPECTED: dict[str, dict[str, Any]] = {
             ],
             "voice_short": [
                 [
-                    'Your brief says "Keep 30 seconds" and your voice runs 14 seconds.',
+                    'Your request says "Keep 30 seconds" and your voice runs 14 seconds.',
                     "your voice can't fill the whole video.",
-                    'Your brief says "Keep 30 seconds" and your voice runs 14 seconds. Unfortunately your voice can\'t fill the whole video. Which do you prefer?\n1. End the edit when your voice ends (14 seconds) (recommended)\n2. Keep 30 seconds, the last 16 seconds play without voice\nTap an option, or tell me in your own words.',
+                    (
+                        'Your request says "Keep 30 seconds" and your voice runs 14 seconds. '
+                        "Unfortunately your voice can't fill the whole video. Which do you "
+                        "prefer?\n1. End the edit when your voice ends (14 seconds) "
+                        "(recommended)\n2. Keep 30 seconds, the last 16 seconds play without "
+                        "voice\nTap an option, or tell me in your own words."
+                    ),
                     "End the edit when your voice ends (14 seconds)",
                     "The video is exactly as long as your voice.",
                     "Keep 30 seconds, the last 16 seconds play without voice",
                     "Your voice plays first, then the footage carries on in silence.",
-                    'Your brief says "Keep 30 seconds" and your voice runs 14 seconds. your voice can\'t fill the whole video. I can make it End the edit when your voice ends (14 seconds). Reply "End the edit when your voice ends (14 seconds)" to go with that, or change your request.',
+                    (
+                        'Your request says "Keep 30 seconds" and your voice runs 14 seconds. '
+                        "your voice can't fill the whole video. I can make it End the edit when "
+                        'your voice ends (14 seconds). Reply "End the edit when your voice '
+                        'ends (14 seconds)" to go with that, or change your request.'
+                    ),
                 ],
                 [
                     ["end when my voice ends", "match my voice", "match the voice"],
                     ["keep the length", "keep the length without voice"],
                 ],
                 [
-                    'Your length choice is still waiting. Your brief says "Keep 30 seconds" and your voice runs 14 seconds.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 30 '
+                        'seconds" and your voice runs 14 seconds.'
+                    ),
                     "your voice can't fill the whole video.",
-                    'Your length choice is still waiting. Your brief says "Keep 30 seconds" and your voice runs 14 seconds. Unfortunately your voice can\'t fill the whole video. Which do you prefer?\n1. End the edit when your voice ends (14 seconds) (recommended)\n2. Keep 30 seconds, the last 16 seconds play without voice\nTap an option, or tell me in your own words.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 30 '
+                        'seconds" and your voice runs 14 seconds. Unfortunately your voice '
+                        "can't fill the whole video. Which do you prefer?\n1. End the edit when "
+                        "your voice ends (14 seconds) (recommended)\n2. Keep 30 seconds, the "
+                        "last 16 seconds play without voice\nTap an option, or tell me in your "
+                        "own words."
+                    ),
                     "End the edit when your voice ends (14 seconds)",
                     "The video is exactly as long as your voice.",
                     "Keep 30 seconds, the last 16 seconds play without voice",
                     "Your voice plays first, then the footage carries on in silence.",
-                    'Your length choice is still waiting. Your brief says "Keep 30 seconds" and your voice runs 14 seconds. your voice can\'t fill the whole video. I can make it End the edit when your voice ends (14 seconds). Reply "End the edit when your voice ends (14 seconds)" to go with that, or change your request.',
+                    (
+                        'Your length choice is still waiting. Your request says "Keep 30 '
+                        "seconds\" and your voice runs 14 seconds. your voice can't fill the "
+                        "whole video. I can make it End the edit when your voice ends (14 "
+                        'seconds). Reply "End the edit when your voice ends (14 seconds)" to '
+                        "go with that, or change your request."
+                    ),
                 ],
             ],
             "which_voice": [
                 [
                     "More than one of your clips has someone talking.",
                     "only one recording can be the voice that plays under the rest.",
-                    "More than one of your clips has someone talking. Unfortunately only one recording can be the voice that plays under the rest. Which do you prefer?\n1. Clip 1 (20 s): “hello there”\n2. Clip 2 (30 s): “second speaker here”\nTap an option, or tell me in your own words.",
+                    (
+                        "More than one of your clips has someone talking. Unfortunately only "
+                        "one recording can be the voice that plays under the rest. Which do you "
+                        "prefer?\n1. Clip 1 (20 s): “hello there”\n2. Clip 2 (30 s): “second "
+                        "speaker here”\nTap an option, or tell me in your own words."
+                    ),
                     "Clip 1 (20 s): “hello there”",
                     "Use this recording's voice under the other clips.",
                     "Clip 2 (30 s): “second speaker here”",
                     "Use this recording's voice under the other clips.",
-                    'More than one of your clips has someone talking. Unfortunately only one recording can be the voice that plays under the rest. The most I can do is: Clip 1 (20 s): “hello there”. Reply "Clip 1 (20 s): “hello there”" to go with that, or change your request.',
+                    (
+                        "More than one of your clips has someone talking. Unfortunately only "
+                        "one recording can be the voice that plays under the rest. The most I "
+                        'can do is: Clip 1 (20 s): “hello there”. Reply "Clip 1 (20 s): “hello '
+                        'there”" to go with that, or change your request.'
+                    ),
                 ],
                 [["clip 1", "1. klip"], ["clip 2", "2. klip"]],
             ],
@@ -2098,11 +2679,28 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "coverage_target_below_coverage": [
                 [
                     "Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor.",
-                    "İstenen 4 saniye, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir.",
-                    'Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor. Maalesef istenen 4 saniye, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir. Yapabileceğim en fazla şu: Seçili klipleri güncelle. Bunu istiyorsan "Seçili klipleri güncelle" yaz ya da isteğini değiştir.',
+                    (
+                        "İstediğin 4 saniye, bu klipleri onayladığın uzunluklarda sığdıramıyor. "
+                        "Videoyu yapmadan önce daha az klip seç ya da o uzunlukları değiştir."
+                    ),
+                    (
+                        "Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor. "
+                        "Maalesef istediğin 4 saniye, bu klipleri onayladığın uzunluklarda "
+                        "sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o "
+                        "uzunlukları değiştir. Yapabileceğim en fazla şu: Seçili klipleri "
+                        'güncelle. Bunu istiyorsan "Seçili klipleri güncelle" yaz ya da '
+                        "isteğini değiştir."
+                    ),
                     "Seçili klipleri güncelle",
                     "Bu düzenlemeyi yapmadan önce güncel çekimlerini bekleyeceğim.",
-                    'Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor. Maalesef istenen 4 saniye, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir. Yapabileceğim en fazla şu: Seçili klipleri güncelle. Bunu istiyorsan "Seçili klipleri güncelle" yaz ya da isteğini değiştir.',
+                    (
+                        "Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor. "
+                        "Maalesef istediğin 4 saniye, bu klipleri onayladığın uzunluklarda "
+                        "sığdıramıyor. Videoyu yapmadan önce daha az klip seç ya da o "
+                        "uzunlukları değiştir. Yapabileceğim en fazla şu: Seçili klipleri "
+                        'güncelle. Bunu istiyorsan "Seçili klipleri güncelle" yaz ya da '
+                        "isteğini değiştir."
+                    ),
                 ],
                 [
                     [
@@ -2114,11 +2712,28 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 ],
                 [
                     "Uzunluk seçimin hâlâ bekliyor. Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor.",
-                    "İstenen 4 saniye, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir.",
-                    'Uzunluk seçimin hâlâ bekliyor. Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor. Maalesef istenen 4 saniye, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir. Yapabileceğim en fazla şu: Seçili klipleri güncelle. Bunu istiyorsan "Seçili klipleri güncelle" yaz ya da isteğini değiştir.',
+                    (
+                        "İstediğin 4 saniye, bu klipleri onayladığın uzunluklarda sığdıramıyor. "
+                        "Videoyu yapmadan önce daha az klip seç ya da o uzunlukları değiştir."
+                    ),
+                    (
+                        "Uzunluk seçimin hâlâ bekliyor. Seçili çekimler, dahil edilen kliplerin "
+                        "koşullarını karşılayamıyor. Maalesef istediğin 4 saniye, bu klipleri "
+                        "onayladığın uzunluklarda sığdıramıyor. Videoyu yapmadan önce daha az "
+                        "klip seç ya da o uzunlukları değiştir. Yapabileceğim en fazla şu: "
+                        'Seçili klipleri güncelle. Bunu istiyorsan "Seçili klipleri güncelle" '
+                        "yaz ya da isteğini değiştir."
+                    ),
                     "Seçili klipleri güncelle",
                     "Bu düzenlemeyi yapmadan önce güncel çekimlerini bekleyeceğim.",
-                    'Uzunluk seçimin hâlâ bekliyor. Seçili çekimler, dahil edilen kliplerin koşullarını karşılayamıyor. Maalesef istenen 4 saniye, onaylı bekleme süreleriyle bu klipleri kapsayamıyor. Oluşturmadan önce daha az klip seç ya da bekleme sürelerini değiştir. Yapabileceğim en fazla şu: Seçili klipleri güncelle. Bunu istiyorsan "Seçili klipleri güncelle" yaz ya da isteğini değiştir.',
+                    (
+                        "Uzunluk seçimin hâlâ bekliyor. Seçili çekimler, dahil edilen kliplerin "
+                        "koşullarını karşılayamıyor. Maalesef istediğin 4 saniye, bu klipleri "
+                        "onayladığın uzunluklarda sığdıramıyor. Videoyu yapmadan önce daha az "
+                        "klip seç ya da o uzunlukları değiştir. Yapabileceğim en fazla şu: "
+                        'Seçili klipleri güncelle. Bunu istiyorsan "Seçili klipleri güncelle" '
+                        "yaz ya da isteğini değiştir."
+                    ),
                 ],
             ],
             "duration_vs_count": [
@@ -3178,38 +3793,132 @@ EXPECTED: dict[str, dict[str, Any]] = {
     },
     "clip_intent_planner.salvage_question": {
         "en": [
-            "I understood 2 of your clip instructions. Please restate just those so I can add them.",
-            'I understood 3 of your clip instructions. I couldn\'t safely verify "label: player names". Please restate just those so I can add them.',
-            'I understood 1 of your clip instructions. I couldn\'t safely verify "label: player names"; "the beach"; "group: by city" (and 2 more); I can apply at most 40 clip instructions at a time, so 2 more weren\'t included. Please restate just those so I can add them.',
-            "I understood 0 of your clip instructions. I can apply at most 40 clip instructions at a time, so 4 more weren't included. Please restate just those so I can add them.",
-            "I understood 5 of your clip instructions. I couldn't safely verify… Please restate just those so I can add them.",
-            "I understood 2 of your clip instructions. Please restate just those so I can add them.",
-            'I understood 3 of your clip instructions. I couldn\'t safely verify "label: player names". Please restate just those so I can add them.',
-            'I understood 1 of your clip instructions. I couldn\'t safely verify "label: player names"; "the beach"; "group: by city" (and 2 more); I can apply at most 40 clip instructions at a time, so 2 more weren\'t included. Please restate just those so I can add them.',
-            "I understood 0 of your clip instructions. I can apply at most 40 clip instructions at a time, so 4 more weren't included. Please restate just those so I can add them.",
-            "I understood 5 of your clip instructions. I couldn't safely verify… Please restate just those so I can add them.",
-            "I understood 2 of your clip instructions. Please restate just those so I can add them.",
-            'I understood 3 of your clip instructions. I couldn\'t safely verify "label: player names". Please restate just those so I can add them.',
-            'I understood 1 of your clip instructions. I couldn\'t safely verify "label: player names"; "the beach"; "group: by city" (and 2 more); I can apply at most 40 clip instructions at a time, so 2 more weren\'t included. Please restate just those so I can add them.',
-            "I understood 0 of your clip instructions. I can apply at most 40 clip instructions at a time, so 4 more weren't included. Please restate just those so I can add them.",
-            "I understood 5 of your clip instructions. I couldn't safely verify… Please restate just those so I can add them.",
+            (
+                "I understood 2 of your clip instructions. Send me just those again and I'll "
+                "add them."
+            ),
+            (
+                "I understood 3 of your clip instructions. I couldn't confirm \"label: player "
+                "names\". Send me just those again and I'll add them."
+            ),
+            (
+                "I understood 1 of your clip instructions. I couldn't confirm \"label: player "
+                'names"; "the beach"; "group: by city" (and 2 more); I can apply at most '
+                "40 clip instructions at a time, so 2 more weren't included. Send me just those "
+                "again and I'll add them."
+            ),
+            (
+                "I understood 0 of your clip instructions. I can apply at most 40 clip "
+                "instructions at a time, so 4 more weren't included. Send me just those again "
+                "and I'll add them."
+            ),
+            (
+                "I understood 5 of your clip instructions. I couldn't confirm… Send me just "
+                "those again and I'll add them."
+            ),
+            (
+                "I understood 2 of your clip instructions. Send me just those again and I'll "
+                "add them."
+            ),
+            (
+                "I understood 3 of your clip instructions. I couldn't confirm \"label: player "
+                "names\". Send me just those again and I'll add them."
+            ),
+            (
+                "I understood 1 of your clip instructions. I couldn't confirm \"label: player "
+                'names"; "the beach"; "group: by city" (and 2 more); I can apply at most '
+                "40 clip instructions at a time, so 2 more weren't included. Send me just those "
+                "again and I'll add them."
+            ),
+            (
+                "I understood 0 of your clip instructions. I can apply at most 40 clip "
+                "instructions at a time, so 4 more weren't included. Send me just those again "
+                "and I'll add them."
+            ),
+            (
+                "I understood 5 of your clip instructions. I couldn't confirm… Send me just "
+                "those again and I'll add them."
+            ),
+            (
+                "I understood 2 of your clip instructions. Send me just those again and I'll "
+                "add them."
+            ),
+            (
+                "I understood 3 of your clip instructions. I couldn't confirm \"label: player "
+                "names\". Send me just those again and I'll add them."
+            ),
+            (
+                "I understood 1 of your clip instructions. I couldn't confirm \"label: player "
+                'names"; "the beach"; "group: by city" (and 2 more); I can apply at most '
+                "40 clip instructions at a time, so 2 more weren't included. Send me just those "
+                "again and I'll add them."
+            ),
+            (
+                "I understood 0 of your clip instructions. I can apply at most 40 clip "
+                "instructions at a time, so 4 more weren't included. Send me just those again "
+                "and I'll add them."
+            ),
+            (
+                "I understood 5 of your clip instructions. I couldn't confirm… Send me just "
+                "those again and I'll add them."
+            ),
         ],
         "tr": [
             "Klip talimatlarından 2 tanesini anladım. Sadece bunları yeniden yazar mısın, ekleyeyim.",
-            'Klip talimatlarından 3 tanesini anladım. Şunları güvenle doğrulayamadım: "label: player names". Sadece bunları yeniden yazar mısın, ekleyeyim.',
-            'Klip talimatlarından 1 tanesini anladım. Şunları güvenle doğrulayamadım: "label: player names"; "the beach"; "group: by city" (ve 2 tane daha); Bir seferde en fazla 40 klip talimatı uygulayabiliyorum, bu yüzden 2 talimat daha eklenmedi. Sadece bunları yeniden yazar mısın, ekleyeyim.',
+            (
+                'Klip talimatlarından 3 tanesini anladım. Şunları doğrulayamadım: "label: '
+                'player names". Sadece bunları yeniden yazar mısın, ekleyeyim.'
+            ),
+            (
+                'Klip talimatlarından 1 tanesini anladım. Şunları doğrulayamadım: "label: '
+                'player names"; "the beach"; "group: by city" (ve 2 tane daha); Bir '
+                "seferde en fazla 40 klip talimatı uygulayabiliyorum, bu yüzden 2 talimat daha "
+                "eklenmedi. Sadece bunları yeniden yazar mısın, ekleyeyim."
+            ),
             "Klip talimatlarından 0 tanesini anladım. Bir seferde en fazla 40 klip talimatı uygulayabiliyorum, bu yüzden 4 talimat daha eklenmedi. Sadece bunları yeniden yazar mısın, ekleyeyim.",
-            "Klip talimatlarından 5 tanesini anladım. Şunları güvenle doğrulayamadım… Sadece bunları yeniden yazar mısın, ekleyeyim.",
+            (
+                "Klip talimatlarından 5 tanesini anladım. Şunları doğrulayamadım… Sadece "
+                "bunları yeniden yazar mısın, ekleyeyim."
+            ),
             "Klip talimatlarından 2 tanesini anladım. Sadece bunları yeniden yazar mısın, ekleyeyim.",
-            'Klip talimatlarından 3 tanesini anladım. Şunları güvenle doğrulayamadım: "label: player names". Sadece bunları yeniden yazar mısın, ekleyeyim.',
-            'Klip talimatlarından 1 tanesini anladım. Şunları güvenle doğrulayamadım: "label: player names"; "the beach"; "group: by city" (ve 2 tane daha); Bir seferde en fazla 40 klip talimatı uygulayabiliyorum, bu yüzden 2 talimat daha eklenmedi. Sadece bunları yeniden yazar mısın, ekleyeyim.',
+            (
+                'Klip talimatlarından 3 tanesini anladım. Şunları doğrulayamadım: "label: '
+                'player names". Sadece bunları yeniden yazar mısın, ekleyeyim.'
+            ),
+            (
+                'Klip talimatlarından 1 tanesini anladım. Şunları doğrulayamadım: "label: '
+                'player names"; "the beach"; "group: by city" (ve 2 tane daha); Bir '
+                "seferde en fazla 40 klip talimatı uygulayabiliyorum, bu yüzden 2 talimat daha "
+                "eklenmedi. Sadece bunları yeniden yazar mısın, ekleyeyim."
+            ),
             "Klip talimatlarından 0 tanesini anladım. Bir seferde en fazla 40 klip talimatı uygulayabiliyorum, bu yüzden 4 talimat daha eklenmedi. Sadece bunları yeniden yazar mısın, ekleyeyim.",
-            "Klip talimatlarından 5 tanesini anladım. Şunları güvenle doğrulayamadım… Sadece bunları yeniden yazar mısın, ekleyeyim.",
-            "I understood 2 of your clip instructions. Please restate just those so I can add them.",
-            'I understood 3 of your clip instructions. I couldn\'t safely verify "label: player names". Please restate just those so I can add them.',
-            'I understood 1 of your clip instructions. I couldn\'t safely verify "label: player names"; "the beach"; "group: by city" (and 2 more); I can apply at most 40 clip instructions at a time, so 2 more weren\'t included. Please restate just those so I can add them.',
-            "I understood 0 of your clip instructions. I can apply at most 40 clip instructions at a time, so 4 more weren't included. Please restate just those so I can add them.",
-            "I understood 5 of your clip instructions. I couldn't safely verify… Please restate just those so I can add them.",
+            (
+                "Klip talimatlarından 5 tanesini anladım. Şunları doğrulayamadım… Sadece "
+                "bunları yeniden yazar mısın, ekleyeyim."
+            ),
+            (
+                "I understood 2 of your clip instructions. Send me just those again and I'll "
+                "add them."
+            ),
+            (
+                "I understood 3 of your clip instructions. I couldn't confirm \"label: player "
+                "names\". Send me just those again and I'll add them."
+            ),
+            (
+                "I understood 1 of your clip instructions. I couldn't confirm \"label: player "
+                'names"; "the beach"; "group: by city" (and 2 more); I can apply at most '
+                "40 clip instructions at a time, so 2 more weren't included. Send me just those "
+                "again and I'll add them."
+            ),
+            (
+                "I understood 0 of your clip instructions. I can apply at most 40 clip "
+                "instructions at a time, so 4 more weren't included. Send me just those again "
+                "and I'll add them."
+            ),
+            (
+                "I understood 5 of your clip instructions. I couldn't confirm… Send me just "
+                "those again and I'll add them."
+            ),
         ],
     },
     "clip_intent_planner.unexpressed_notice": {
@@ -3841,42 +4550,64 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "I couldn't prepare the text while keeping your approved wording. Your draft and footage are saved. Try generating this edit again.",
             "I couldn't line your clips up with your song. Film with the song playing out loud, or sing along clearly, then try again.",
             "Your video has no sound, so there's nothing to caption or cut. Record it again and check that nothing is covering the microphone.",
-            "This edit uses something your iPhone can't render yet. Start a new edit with a different clip or format.",
-            "This edit needs an iPhone rendering feature that's switched off right now. Your edit and footage are saved. Try again later, or ask for a different style.",
+            (
+                "This edit uses something your iPhone can't make yet. Start a new edit with a "
+                "different clip or format."
+            ),
+            (
+                "This edit needs an iPhone feature that's switched off right now. Your edit and "
+                "clips are saved. Try again later, or ask for a different style."
+            ),
             "Kria's AI service has reached its usage limit for now, so your video wasn't made. Your edit and footage are saved. Trying again right away won't help; try again later.",
             "Writing the on-screen text for this many clips took longer than our AI allows, so your video wasn't made. Your edit and footage are saved. Try again; if it happens again, use fewer clips or ask for less text.",
             "Our AI took too long to plan this edit, so your video wasn't made. Your edit and footage are saved. Try again in a moment.",
             "Something broke while planning this edit, so your video wasn't made. Your edit and footage are saved. Try again, or ask for a change.",
-            "Something you approved changed before this edit could render, so I didn't make it. Ask Kria to prepare the edit again.",
-            "This edit was prepared by a newer version of Kria than the one rendering it. Ask Kria to prepare it again.",
+            (
+                "Something you approved changed before this video could be made, so it wasn't "
+                "made. Ask Kria to prepare the edit again."
+            ),
+            (
+                "This edit was prepared by a newer version of Kria than the one making the "
+                "video. Ask Kria to prepare it again."
+            ),
             "Only preview copies of your clips are uploaded (the originals stay on your iPhone), so this edit has to be made on your iPhone. Your edit is saved. Open the project on the iPhone that has the clips and ask Kria to make it again.",
             "Processing timed out — your clips are heavy (likely 4K/HDR). Try fewer or shorter clips.",
             "Cleaning up the audio didn't finish. Try again, or turn off speech cleanup.",
             "No matching music was found for this edit. Try again, or pick a track yourself.",
             "Matching your footage to music didn't finish. Try again.",
             "Automatic music matching is turned off right now. Try again later.",
-            "This project can only be rendered on our servers, and server rendering is switched off, so this version wasn't made. Start a new edit on your iPhone with these clips to make it there.",
-            "The render couldn't be handed to the queue. Give it another go.",
+            (
+                "This project's videos are made on our servers, and that is switched off right "
+                "now, so this version wasn't made. Start a new edit on your iPhone with these "
+                "clips to make it there."
+            ),
+            "Your video couldn't be started. Give it another go.",
             "Importing from Drive didn't finish. Try again.",
             "Importing from Drive didn't finish. Try again.",
             "Saving your upload didn't finish. Try again.",
-            "This edit needs a renderer that's temporarily turned off. Try again later.",
-            "This render was cancelled.",
-            "Rendering ran out of memory — your clips are heavy. Try fewer or shorter clips.",
+            "This edit needs a part of Kria that's switched off for now. Try again later.",
+            "This video was cancelled.",
+            "Your clips were too heavy to process in one go. Try fewer or shorter clips.",
             "Something went wrong while assembling your video. Try again.",
             "Analyzing your footage didn't finish. Try again.",
             "Analyzing your footage didn't finish. Try again.",
             "Writing your video's captions didn't finish. Try again.",
             "Your finished video couldn't be saved. Try again.",
             "One of your clips couldn't be downloaded. Reattach it and try again.",
-            "One of your clips couldn't be used (it may be corrupted or unsupported). Try a different clip.",
-            "This template has a configuration problem. Try a different one.",
+            (
+                "One of your clips couldn't be used (it may be damaged or in a format I can't "
+                "read). Try a different clip."
+            ),
+            "Something is wrong with this template. Try a different one.",
             "This template is missing assets it needs. Try a different one.",
             "This export is no longer available.",
             "Something changed while exporting. Try again.",
             None,
             None,
-            "Something went wrong and this render didn't finish. Your direction and footage are still saved — try again.",
+            (
+                "Something went wrong and this video didn't finish. Your plan and clips are "
+                "still saved, so try again."
+            ),
             "The creator-facing detail.",
             "Your video has no sound, so there's nothing to caption or cut. Record it again and check that nothing is covering the microphone.",
             "The creator-facing detail.",
@@ -3887,41 +4618,63 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Çekimlerini şarkınla hizalayamadım. Şarkı yüksek sesle çalarken çekim yap ya da sözleri net söyleyerek eşlik et, sonra tekrar dene.",
             "Videonda hiç ses yok, bu yüzden altyazı ekleyecek ya da kesecek bir şey bulamadım. Tekrar çek ve mikrofonun kapalı olmadığından emin ol.",
             "Bu düzenleme iPhone'unun henüz oluşturamadığı bir şey içeriyor. Farklı bir klip ya da formatla yeni bir düzenleme başlat.",
-            "Bu düzenleme için gereken bir iPhone oluşturma özelliği şu anda kapalı. Düzenlemen ve çekimlerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil iste.",
+            (
+                "Bu düzenleme için gereken bir iPhone özelliği şu anda kapalı. Düzenlemen ve "
+                "kliplerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil iste."
+            ),
             "Kria'nın yapay zekâ hizmeti şimdilik kullanım sınırına ulaştı, bu yüzden videon oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Hemen tekrar denemek işe yaramaz; daha sonra tekrar dene.",
             "Bu kadar klip için ekrandaki yazıları hazırlamak yapay zekânın izin verdiği süreden uzun sürdü, bu yüzden videon oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Tekrar dene; yine olursa daha az klip kullan ya da daha az yazı iste.",
             "Yapay zekâ bu düzenlemeyi planlarken çok uzun sürdü, bu yüzden videon oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Birazdan tekrar dene.",
             "Bu düzenleme planlanırken bir şey bozuldu, bu yüzden videon oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Tekrar dene ya da bir değişiklik iste.",
-            "Onayladığın bir şey bu düzenleme oluşturulmadan önce değişti, bu yüzden videoyu yapmadım. Kria'dan düzenlemeyi yeniden hazırlamasını iste.",
-            "Bu düzenleme, onu oluşturan sürümden daha yeni bir Kria sürümüyle hazırlandı. Kria'dan yeniden hazırlamasını iste.",
+            (
+                "Onayladığın bir şey, video yapılmadan önce değişti; bu yüzden video yapılmadı. "
+                "Kria'dan düzenlemeyi yeniden hazırlamasını iste."
+            ),
+            (
+                "Bu düzenleme, videoyu yapan sürümden daha yeni bir Kria sürümüyle hazırlandı. "
+                "Kria'dan yeniden hazırlamasını iste."
+            ),
             "Kliplerinin yalnızca önizleme kopyaları yüklü (orijinaller iPhone'unda duruyor), bu yüzden bu düzenleme iPhone'unda yapılmalı. Düzenlemen kayıtlı. Projeyi klipler olan iPhone'da aç ve Kria'dan videoyu yeniden yapmasını iste.",
             "İşlem zaman aşımına uğradı; kliplerin çok ağır (muhtemelen 4K/HDR). Daha az ya da daha kısa klip dene.",
             "Sesi temizleme tamamlanmadı. Tekrar dene ya da konuşma temizlemeyi kapat.",
             "Bu düzenleme için uygun müzik bulunamadı. Tekrar dene ya da müziği kendin seç.",
             "Çekimlerini müzikle eşleştirme tamamlanmadı. Tekrar dene.",
             "Otomatik müzik eşleştirme şu anda kapalı. Daha sonra tekrar dene.",
-            "Bu proje yalnızca sunucularımızda oluşturulabiliyor ve sunucuda oluşturma şu anda kapalı, bu yüzden bu sürüm yapılmadı. Bu kliplerle iPhone'unda yeni bir düzenleme başlatarak videoyu orada yap.",
-            "Video sıraya iletilemedi. Bir kez daha dene.",
+            (
+                "Bu projenin videoları sunucularımızda yapılıyor ve bu şu anda kapalı; bu "
+                "yüzden bu sürüm yapılmadı. Bu kliplerle iPhone'unda yeni bir düzenleme "
+                "başlatarak videoyu orada yap."
+            ),
+            "Videon başlatılamadı. Bir kez daha dene.",
             "Drive'dan içe aktarma tamamlanmadı. Tekrar dene.",
             "Drive'dan içe aktarma tamamlanmadı. Tekrar dene.",
             "Yüklemen kaydedilemedi. Tekrar dene.",
-            "Bu düzenleme şu anda geçici olarak kapalı bir oluşturucuya ihtiyaç duyuyor. Daha sonra tekrar dene.",
+            (
+                "Bu düzenleme, Kria'nın şu an geçici olarak kapalı bir parçasına ihtiyaç "
+                "duyuyor. Daha sonra tekrar dene."
+            ),
             "Bu video iptal edildi.",
-            "Video hazırlanırken bellek yetmedi; kliplerin çok ağır. Daha az ya da daha kısa klip dene.",
+            "Kliplerin tek seferde işlenemeyecek kadar ağır. Daha az ya da daha kısa klip dene.",
             "Videon birleştirilirken bir şeyler ters gitti. Tekrar dene.",
             "Çekimlerinin analizi tamamlanmadı. Tekrar dene.",
             "Çekimlerinin analizi tamamlanmadı. Tekrar dene.",
             "Videonun paylaşım metnini yazma tamamlanmadı. Tekrar dene.",
             "Hazır videon kaydedilemedi. Tekrar dene.",
             "Kliplerinden biri indirilemedi. Yeniden ekle ve tekrar dene.",
-            "Kliplerinden biri kullanılamadı (bozuk ya da desteklenmiyor olabilir). Farklı bir klip dene.",
-            "Bu şablonda bir yapılandırma sorunu var. Farklı bir tane dene.",
+            (
+                "Kliplerinden biri kullanılamadı (bozuk ya da okuyamadığım bir formatta "
+                "olabilir). Farklı bir klip dene."
+            ),
+            "Bu şablonda bir sorun var. Farklı bir tane dene.",
             "Bu şablonun ihtiyaç duyduğu dosyalar eksik. Farklı bir tane dene.",
             "Bu dışa aktarma artık kullanılamıyor.",
             "Dışa aktarma sırasında bir şey değişti. Tekrar dene.",
             None,
             None,
-            "Bir şeyler ters gitti ve bu video tamamlanmadı. Yönün ve çekimlerin hâlâ kayıtlı; tekrar dene.",
+            (
+                "Bir şeyler ters gitti ve bu video tamamlanmadı. Planın ve kliplerin hâlâ "
+                "kayıtlı; tekrar dene."
+            ),
             "Videonda hiç ses yok, bu yüzden altyazı ekleyecek ya da kesecek bir şey bulamadım. Tekrar çek ve mikrofonun kapalı olmadığından emin ol.",
             "Videonda hiç ses yok, bu yüzden altyazı ekleyecek ya da kesecek bir şey bulamadım. Tekrar çek ve mikrofonun kapalı olmadığından emin ol.",
             "Çekimlerini şarkınla hizalayamadım. Şarkı yüksek sesle çalarken çekim yap ya da sözleri net söyleyerek eşlik et, sonra tekrar dene.",
@@ -3942,61 +4695,227 @@ EXPECTED: dict[str, dict[str, Any]] = {
     },
     "kria_runtime._phone_gate_refusal_copy": {
         "en": [
-            "This project cannot render entirely on this iPhone. Its existing video is unchanged. Tell me what you'd like to change and I'll try a different approach.",
-            "This project's footage lives on your iPhone and can't be rendered from this account right now. Tell me what you'd like to change and I'll try a different approach.",
-            "This edit plan needs approving again before it can render on your iPhone. Tell me what you'd like to change and I'll try a different approach.",
-            "This kind of video can't render on your iPhone right now. Choose a format that renders on this iPhone (Montage, or Talking to camera / Narrated where available). No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "A voiceover can't render on your iPhone yet, and this project's videos render on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "A voiceover can't render on your iPhone yet, and this project's videos render on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "A voiceover can't render on your iPhone yet, and this project's videos render on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "Talking-to-camera videos render on your iPhone with exactly one clip. Remove the extra clips (or add one) and try again. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "This clip is too long for talking-to-camera on your iPhone. Use a shorter clip (under 5 minutes) and try again. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
+            (
+                "This iPhone can't make every part of this project. Your existing video hasn't "
+                "changed. Tell me what you'd like to change and I'll try a different approach."
+            ),
+            (
+                "This project's clips are on your iPhone, and this account can't make videos "
+                "from them right now. Tell me what you'd like to change and I'll try a "
+                "different approach."
+            ),
+            (
+                "Approve this plan again so your iPhone can make the video. Tell me what you'd "
+                "like to change and I'll try a different approach."
+            ),
+            (
+                "Your iPhone can't make this kind of video right now. Choose a format it can "
+                "make (Montage, or Talking to camera / Narrated where available). No other "
+                "video was made instead. Tell me what you'd like to change and I'll try a "
+                "different approach."
+            ),
+            (
+                "Videos in this project are made on this iPhone, and it can't make a video with "
+                "a voiceover yet. Ask for this edit without a voiceover. No other video was "
+                "made instead. Tell me what you'd like to change and I'll try a different "
+                "approach."
+            ),
+            (
+                "Videos in this project are made on this iPhone, and it can't make a video with "
+                "a voiceover yet. Ask for this edit without a voiceover. No other video was "
+                "made instead. Tell me what you'd like to change and I'll try a different "
+                "approach."
+            ),
+            (
+                "Videos in this project are made on this iPhone, and it can't make a video with "
+                "a voiceover yet. Ask for this edit without a voiceover. No other video was "
+                "made instead. Tell me what you'd like to change and I'll try a different "
+                "approach."
+            ),
+            (
+                "Talking-to-camera videos made on your iPhone need exactly one clip. Remove the "
+                "extra clips (or add one) and try again. No other video was made instead. Tell "
+                "me what you'd like to change and I'll try a different approach."
+            ),
+            (
+                "This clip is too long for a talking-to-camera video on your iPhone. Use a "
+                "shorter clip (up to 10 minutes) and try again. No other video was made instead. "
+                "Tell me what you'd like to change and I'll try a different approach."
+            ),
             "Narrating across several clips isn't on iPhone yet. Record a voiceover, or keep one clip for talking-to-camera. Tell me what you'd like to change and I'll try a different approach.",
-            "Your own song can only be used in videos made on your iPhone right now. Ask for this edit without your song. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "That kind of edit isn't available for iPhone renders yet. Tell me what you'd like to change and I'll try a different approach.",
+            (
+                "Your own song can only be used in videos made on your iPhone right now. Ask "
+                "for this edit without your song. No other video was made instead. Tell me what "
+                "you'd like to change and I'll try a different approach."
+            ),
+            (
+                "That kind of edit isn't available for videos made on your iPhone yet. Tell me "
+                "what you'd like to change and I'll try a different approach."
+            ),
         ],
         "tr": [
-            "Bu proje tamamen bu iPhone'da oluşturulamıyor. Mevcut videon değişmedi. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu projenin çekimleri iPhone'unda duruyor ve şu anda bu hesaptan videoya dönüştürülemiyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu düzenleme planının iPhone'unda videoya dönüşebilmesi için yeniden onaylanması gerekiyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu tür bir video şu anda iPhone'unda oluşturulamıyor. iPhone'da oluşturulabilen bir format seç (Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Kameraya konuşma videoları iPhone'unda tam olarak tek klipten oluşturulur. Fazla klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. 5 dakikadan kısa bir klip kullan ve tekrar dene. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
+            (
+                "Bu iPhone bu projenin tamamını yapamıyor. Mevcut videon değişmedi. Neyi "
+                "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu projenin klipleri iPhone'unda duruyor ve bu hesap şu anda onlardan video "
+                "yapamıyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "iPhone'unun videoyu yapabilmesi için bu planı yeniden onayla. Neyi değiştirmek "
+                "istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "iPhone'un şu anda bu tür bir video yapamıyor. Yapabildiği bir format seç "
+                "(Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yerine başka "
+                "bir video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol "
+                "deneyeyim."
+            ),
+            (
+                "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli "
+                "video yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir "
+                "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli "
+                "video yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir "
+                "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli "
+                "video yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir "
+                "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "iPhone'unda yapılan kameraya konuşma videoları tam olarak tek klip ister. "
+                "Fazla klipleri kaldır (ya da bir klip ekle) ve tekrar dene. Yerine başka bir "
+                "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla 10 "
+                "dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı. Neyi "
+                "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
             "Birden fazla klip üzerinde anlatım iPhone'da henüz yok. Bir seslendirme kaydet ya da kameraya konuşma için tek klip kullan. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. Bu düzenlemeyi şarkın olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
+            (
+                "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda "
+                "kullanılabiliyor. Bu düzenlemeyi şarkın olmadan iste. Yerine başka bir video "
+                "yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
             "Bu tür bir düzenleme iPhone'da henüz kullanılamıyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
         ],
     },
     "kria_runtime._phone_gate_refusal_copy multi-clip": {
         "en": [
-            "This project cannot render entirely on this iPhone. Its existing video is unchanged. Tell me what you'd like to change and I'll try a different approach.",
-            "This project's footage lives on your iPhone and can't be rendered from this account right now. Tell me what you'd like to change and I'll try a different approach.",
-            "This edit plan needs approving again before it can render on your iPhone. Tell me what you'd like to change and I'll try a different approach.",
-            "This kind of video can't render on your iPhone right now. Choose a format that renders on this iPhone (Montage, or Talking to camera / Narrated where available). No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "A voiceover can't render on your iPhone yet, and this project's videos render on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "A voiceover can't render on your iPhone yet, and this project's videos render on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "A voiceover can't render on your iPhone yet, and this project's videos render on this iPhone. Ask for this edit without a voiceover. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "Talking-to-camera videos render on your iPhone with up to 10 clips. Remove the extra clips and try again. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "This clip is too long for talking-to-camera on your iPhone. Use a shorter clip (under 5 minutes) and try again. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
+            (
+                "This iPhone can't make every part of this project. Your existing video hasn't "
+                "changed. Tell me what you'd like to change and I'll try a different approach."
+            ),
+            (
+                "This project's clips are on your iPhone, and this account can't make videos "
+                "from them right now. Tell me what you'd like to change and I'll try a "
+                "different approach."
+            ),
+            (
+                "Approve this plan again so your iPhone can make the video. Tell me what you'd "
+                "like to change and I'll try a different approach."
+            ),
+            (
+                "Your iPhone can't make this kind of video right now. Choose a format it can "
+                "make (Montage, or Talking to camera / Narrated where available). No other "
+                "video was made instead. Tell me what you'd like to change and I'll try a "
+                "different approach."
+            ),
+            (
+                "Videos in this project are made on this iPhone, and it can't make a video with "
+                "a voiceover yet. Ask for this edit without a voiceover. No other video was "
+                "made instead. Tell me what you'd like to change and I'll try a different "
+                "approach."
+            ),
+            (
+                "Videos in this project are made on this iPhone, and it can't make a video with "
+                "a voiceover yet. Ask for this edit without a voiceover. No other video was "
+                "made instead. Tell me what you'd like to change and I'll try a different "
+                "approach."
+            ),
+            (
+                "Videos in this project are made on this iPhone, and it can't make a video with "
+                "a voiceover yet. Ask for this edit without a voiceover. No other video was "
+                "made instead. Tell me what you'd like to change and I'll try a different "
+                "approach."
+            ),
+            (
+                "Talking-to-camera videos made on your iPhone can use up to 10 clips. Remove "
+                "the extra clips and try again. No other video was made instead. Tell me what "
+                "you'd like to change and I'll try a different approach."
+            ),
+            (
+                "This clip is too long for a talking-to-camera video on your iPhone. Use a "
+                "shorter clip (up to 10 minutes) and try again. No other video was made instead. "
+                "Tell me what you'd like to change and I'll try a different approach."
+            ),
             "Narrating across several clips isn't on iPhone yet. Record a voiceover, or keep one clip for talking-to-camera. Tell me what you'd like to change and I'll try a different approach.",
-            "Your own song can only be used in videos made on your iPhone right now. Ask for this edit without your song. No fallback edit was rendered. Tell me what you'd like to change and I'll try a different approach.",
-            "That kind of edit isn't available for iPhone renders yet. Tell me what you'd like to change and I'll try a different approach.",
+            (
+                "Your own song can only be used in videos made on your iPhone right now. Ask "
+                "for this edit without your song. No other video was made instead. Tell me what "
+                "you'd like to change and I'll try a different approach."
+            ),
+            (
+                "That kind of edit isn't available for videos made on your iPhone yet. Tell me "
+                "what you'd like to change and I'll try a different approach."
+            ),
         ],
         "tr": [
-            "Bu proje tamamen bu iPhone'da oluşturulamıyor. Mevcut videon değişmedi. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu projenin çekimleri iPhone'unda duruyor ve şu anda bu hesaptan videoya dönüştürülemiyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu düzenleme planının iPhone'unda videoya dönüşebilmesi için yeniden onaylanması gerekiyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu tür bir video şu anda iPhone'unda oluşturulamıyor. iPhone'da oluşturulabilen bir format seç (Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "iPhone'unda henüz seslendirmeli video oluşturulamıyor ve bu projenin videoları bu iPhone'da oluşturuluyor. Bu düzenlemeyi seslendirme olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Kameraya konuşma videoları iPhone'unda en fazla 10 klipten oluşturulur. Fazla klipleri kaldır ve tekrar dene. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. 5 dakikadan kısa bir klip kullan ve tekrar dene. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
+            (
+                "Bu iPhone bu projenin tamamını yapamıyor. Mevcut videon değişmedi. Neyi "
+                "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu projenin klipleri iPhone'unda duruyor ve bu hesap şu anda onlardan video "
+                "yapamıyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "iPhone'unun videoyu yapabilmesi için bu planı yeniden onayla. Neyi değiştirmek "
+                "istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "iPhone'un şu anda bu tür bir video yapamıyor. Yapabildiği bir format seç "
+                "(Montaj, ya da uygun olduğunda Kameraya konuşma / Seslendirmeli). Yerine başka "
+                "bir video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol "
+                "deneyeyim."
+            ),
+            (
+                "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli "
+                "video yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir "
+                "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli "
+                "video yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir "
+                "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu projenin videoları bu iPhone'da yapılıyor ve iPhone henüz seslendirmeli "
+                "video yapamıyor. Bu düzenlemeyi seslendirme olmadan iste. Yerine başka bir "
+                "video yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "iPhone'unda yapılan kameraya konuşma videoları en fazla 10 klip kullanabilir. "
+                "Fazla klipleri kaldır ve tekrar dene. Yerine başka bir video yapılmadı. Neyi "
+                "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
+            (
+                "Bu klip, iPhone'unda kameraya konuşma videosu için çok uzun. En fazla 10 "
+                "dakikalık bir klip kullan ve tekrar dene. Yerine başka bir video yapılmadı. Neyi "
+                "değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
             "Birden fazla klip üzerinde anlatım iPhone'da henüz yok. Bir seslendirme kaydet ya da kameraya konuşma için tek klip kullan. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
-            "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda kullanılabiliyor. Bu düzenlemeyi şarkın olmadan iste. Yedek bir düzenleme oluşturulmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
+            (
+                "Kendi şarkın şu anda yalnızca iPhone'unda hazırlanan videolarda "
+                "kullanılabiliyor. Bu düzenlemeyi şarkın olmadan iste. Yerine başka bir video "
+                "yapılmadı. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim."
+            ),
             "Bu tür bir düzenleme iPhone'da henüz kullanılamıyor. Neyi değiştirmek istediğini söyle, farklı bir yol deneyeyim.",
         ],
     },
@@ -4006,7 +4925,10 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "None of your clips has sound.",
             "Want me to use music instead?",
             "I can rebuild the edit so it shows this, or you can relax the requirement.",
-            "Ask for it to be rendered on your iPhone, where I can check it, or tell me to drop that requirement.",
+            (
+                "Ask for it to be rendered on your iPhone, where I can check it, or tell me to "
+                "drop that requirement."
+            ),
             "I can rebuild the edit with that soundtrack playing once, or you can pick a different one.",
             "Choose either your recorded voice or the camera audio for this edit.",
             "I can rebuild the edit without that soundtrack, or you can ask for music.",
@@ -4029,9 +4951,18 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "This edit put confirmed text in the wrong place.",
             "This edit keeps confirmed text on screen after the picture has ended.",
             "I can render it again, or you can relax the requirement.",
-            "Ask for a spoken-excerpt montage on your iPhone, which can keep only that camera audio, or tell me to drop that requirement.",
-            "Ask for it to be rendered on your iPhone, which renders clips in the order you confirmed, or tell me to drop that requirement.",
-            "Ask for a spoken-excerpt montage on your iPhone, which keeps or mutes camera audio as you confirmed, or tell me to drop that requirement.",
+            (
+                "Ask for a spoken-excerpt montage on your iPhone, which can keep only that "
+                "camera audio, or tell me to drop that requirement."
+            ),
+            (
+                "Ask for it to be rendered on your iPhone, which renders clips in the order you "
+                "confirmed, or tell me to drop that requirement."
+            ),
+            (
+                "Ask for a spoken-excerpt montage on your iPhone, which keeps or mutes camera "
+                "audio as you confirmed, or tell me to drop that requirement."
+            ),
             "Ask for a different format.",
             "Ask for a montage with your voice, or a different format.",
             "Record your voice for this edit, or ask for a different format.",
@@ -4062,12 +4993,21 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Hangi seçeneği istediğini söyle, devam edeyim.",
             "Kliplerinin hiçbirinde ses yok.",
             "Onun yerine müzik kullanayım mı?",
-            "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği esnetebilirsin.",
-            "Kontrol edebilmem için iPhone'unda oluşturulmasını iste ya da bu isteği bırakmamı söyle.",
+            (
+                "Düzenlemeyi bunu gösterecek şekilde yeniden kurabilirim ya da bu isteği "
+                "esnetebilirsin."
+            ),
+            (
+                "Kontrol edebilmem için iPhone'unda oluşturulmasını iste ya da bu isteği "
+                "bırakmamı söyle."
+            ),
             "Düzenlemeyi o ses bir kez çalacak şekilde yeniden kurabilirim ya da başka bir ses seçebilirsin.",
             "Bu düzenleme için ya kaydettiğin sesi ya da kamera sesini seç.",
             "Düzenlemeyi o ses olmadan yeniden kurabilirim ya da müzik isteyebilirsin.",
-            "Onayladığın uzunluklar birbiriyle çelişiyor, o yüzden videoyu güvenle oluşturamıyorum.",
+            (
+                "Onayladığın uzunluklar birbiriyle çelişiyor, o yüzden videoyu güvenle "
+                "oluşturamıyorum."
+            ),
             "Hangi uzunluğu istediğini söyle.",
             "Bu düzenleme onaylanmış başka bir sürüme ait.",
             "Düzenlemeyi son isteğine göre yeniden yapmamı iste.",
@@ -4086,9 +5026,18 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Bu düzenleme onayladığın yazıyı yanlış yere koydu.",
             "Bu düzenleme onayladığın yazıyı görüntü bittikten sonra da ekranda tutuyor.",
             "Videoyu yeniden oluşturabilirim ya da bu isteği esnetebilirsin.",
-            "iPhone'unda yalnızca o kamera sesini koruyabilen, konuşma kesitli bir montaj iste ya da bu isteği bırakmamı söyle.",
-            "Klipleri onayladığın sırayla oluşturan iPhone'unda oluşturulmasını iste ya da bu isteği bırakmamı söyle.",
-            "iPhone'unda kamera sesini onayladığın gibi koruyan ya da kısan, konuşma kesitli bir montaj iste ya da bu isteği bırakmamı söyle.",
+            (
+                "iPhone'unda yalnızca o kamera sesini koruyabilen, konuşma kesitli bir montaj "
+                "iste ya da bu isteği bırakmamı söyle."
+            ),
+            (
+                "Klipleri onayladığın sırayla oluşturan iPhone'unda oluşturulmasını iste ya da "
+                "bu isteği bırakmamı söyle."
+            ),
+            (
+                "iPhone'unda kamera sesini onayladığın gibi koruyan ya da kısan, konuşma "
+                "kesitli bir montaj iste ya da bu isteği bırakmamı söyle."
+            ),
             "Farklı bir format iste.",
             "Sesinle bir montaj ya da farklı bir format iste.",
             "Bu düzenleme için sesini kaydet ya da farklı bir format iste.",
@@ -4226,7 +5175,10 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "I'll use your song as the background music for this edit.",
             "You picked Lip-sync, so I'll sync your takes to your song, placing each one where it fits the music.",
             "A lip-sync edit follows your song, so I'm not using a day-vlog or single-hero shape.",
-            "Your own song only works on edits that render on your iPhone. Should I make this with licensed music instead?",
+            (
+                "Your own song only works on edits that render on your iPhone. Should I make "
+                "this with licensed music instead?"
+            ),
             "Upload the song first, then I'll build the edit around it. Or should I use licensed music instead?",
             "Lip-sync needs a Lip-sync video: on a Talking video your song plays quietly under your voice. Should I play it under your voice instead?",
             "I'll play your song quietly under your voice.",
@@ -4243,14 +5195,21 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Couldn't find the video you named for the end; kept the normal ending.",
             "Couldn't add that at the end with its own sound: it's a photo, not a video. A photo can be the closing photo instead.",
             "Couldn't add that video at the end: this iPhone can't play videos from Visuals yet.",
-            "Couldn't add that video at the end: this iPhone render can't place pictures and videos around your talk yet.",
+            (
+                "Couldn't add that video at the end: this iPhone render can't place pictures "
+                "and videos around your talk yet."
+            ),
             "Couldn't add that at the end with its own sound: this iPhone can't mix its sound into the video yet.",
             "Couldn't add that clip at the end silent: one of your own clips can only end the video with its own sound.",
             "Couldn't add that clip at the end: you asked to leave it out of this edit.",
             "Couldn't add that clip at the end: it is the only clip in this edit.",
             "Couldn't add that clip at the end: ending on another of your clips needs a Talking edit with several clips, which isn't available yet.",
             "The video you wanted at the end plays only there, not also on a spoken word.",
-            "Couldn't put that behind you: a photo or video background only works on a talking-to-camera edit rendered on your iPhone, and it isn't available here right now.",
+            (
+                "Couldn't put that behind you: a photo or video background only works on a "
+                "talking-to-camera edit rendered on your iPhone, and it isn't available here "
+                "right now."
+            ),
             "Couldn't find the photo or video you named for the background; kept your own background.",
             "Couldn't use the background you picked in the camera: it is no longer in this edit's photos and videos; kept your own background.",
             "Couldn't use that as the background: this iPhone can't draw it behind you yet.",
@@ -4263,7 +5222,10 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Couldn't put a plain colour behind you: your iPhone app can't show one yet; kept your own background.",
             "Couldn't use that colour for your background; kept your own background. Try white, black, green, blue, red, yellow or grey.",
             "The photo or video behind you is only the background, not also a pop-in on a spoken word.",
-            "Sound effects can't render on your iPhone yet. Ask for this edit without the sound effect.",
+            (
+                "Sound effects can't render on your iPhone yet. Ask for this edit without the "
+                "sound effect."
+            ),
             "The requested licensed sound effect is unavailable. Choose another effect.",
             "Sound effects on iPhone are placed only at spoken moments you name (for example: “when I say no, play a buzzer”). No moment was named, so no sound was added.",
             "Picture and video overlays aren't available for this edit yet; left them out.",
@@ -4304,7 +5266,10 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Son için söylediğin videoyu bulamadım; normal bitişi bıraktım.",
             "Bunu kendi sesiyle sona ekleyemedim: bu bir fotoğraf, video değil. Fotoğraf kapanış fotoğrafı olarak girebilir.",
             "Bu videoyu sona ekleyemedim: bu iPhone Visuals'taki videoları henüz oynatamıyor.",
-            "Bu videoyu sona ekleyemedim: bu iPhone oluşturması konuşmanın çevresine resim ve video koyamıyor henüz.",
+            (
+                "Bu videoyu sona ekleyemedim: bu iPhone oluşturması konuşmanın çevresine resim "
+                "ve video koyamıyor henüz."
+            ),
             "Bunu kendi sesiyle sona ekleyemedim: bu iPhone sesini videoya karıştıramıyor henüz.",
             "Bu klibi sessiz olarak sona ekleyemedim: kendi kliplerinden biri videoyu ancak kendi sesiyle bitirebilir.",
             "Bu klibi sona ekleyemedim: bu düzenlemeden çıkarmamı istemiştin.",
@@ -4324,7 +5289,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
             "Arkana düz bir renk koyamadım: iPhone uygulaman henüz bunu gösteremiyor; kendi arka planını bıraktım.",
             "Bu rengi arka planın için kullanamadım; kendi arka planını bıraktım. Beyaz, siyah, yeşil, mavi, kırmızı, sarı ya da gri dene.",
             "Arkandaki fotoğraf ya da video sadece arka plan, söylediğin bir kelimede ayrıca çıkmıyor.",
-            "Ses efektleri iPhone'unda henüz hazırlanamıyor. Bu düzenlemeyi ses efektsiz iste.",
+            ("Ses efektleri iPhone'unda henüz hazırlanamıyor. Bu düzenlemeyi ses efektsiz iste."),
             "İstediğin lisanslı ses efekti yok. Başka bir efekt seç.",
             "iPhone'da ses efektleri sadece söylediğin anlara konuyor (örneğin: “diyince buzzer çal”). Bir an söylemedin, o yüzden ses eklemedim.",
             "Resim ve video katmanları bu düzenleme için henüz yok; koymadım.",

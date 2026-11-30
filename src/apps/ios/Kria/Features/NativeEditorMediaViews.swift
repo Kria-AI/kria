@@ -245,7 +245,7 @@ struct NativeVideoPreview: View {
                     detail: effect.map { nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Sound effect")) }
                 )
             case .mediaOverlay:
-                let overlay = document.mediaOverlays.first { $0.id == item.id }
+                let overlay = document.previewMediaOverlays.first { $0.id == item.id }
                 return NativeEditorPreviewObject(
                     item: item, text: nil,
                     position: overlay.map { renderedCardPosition($0) },
@@ -831,7 +831,7 @@ struct NativeVideoPreview: View {
                 landed = CGPoint(x: x.value, y: y.value)
             }
             if object.item.kind == .mediaOverlay,
-               let raw = session.document.mediaOverlays.first(where: { $0.id == object.item.id })?.raw {
+               let raw = session.mediaOverlay(id: object.item.id)?.raw {
                 landed.y = clampedCardY(landed.y, raw: raw)
                 // KRI-1616: past the side of the frame a drag carries on to the engine's bound, where the card stops.
                 let across = session.mediaOverlayXRange(raw)
@@ -958,7 +958,7 @@ struct NativeVideoPreview: View {
         case .text:
             return session.canEdit(.text)
         case .mediaOverlay:
-            return !object.fullscreen && session.canEdit(.mediaOverlays)
+            return !object.fullscreen && session.canEdit(session.mediaOverlaySection(id: object.item.id))
         case .visualBlock:
             guard !object.fullscreen,
                   session.canEdit(.visualBlocks),
@@ -983,7 +983,7 @@ struct NativeVideoPreview: View {
             return { point in session.setTextPosition(id: object.item.id, x: point.x, y: point.y) }
         case .mediaOverlay:
             return { point in
-                let raw = session.document.mediaOverlays.first { $0.id == object.item.id }?.raw ?? [:]
+                let raw = session.mediaOverlay(id: object.item.id)?.raw ?? [:]
                 session.setMediaOverlayPosition(id: object.item.id, x: point.x, y: clampedCardY(point.y, raw: raw))
             }
         case .visualBlock:
@@ -3085,7 +3085,7 @@ struct NativeMiniStrip: View {
             let effect = session.document.soundEffects.first { $0.id == item.id }
             return effect.map { String(localized: "SFX: \(nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Sound effect")))") } ?? laneTitle
         case .mediaOverlay:
-            let overlay = session.document.mediaOverlays.first { $0.id == item.id }
+            let overlay = session.mediaOverlay(id: item.id)
             return overlay.map { String(localized: "Media: \(nativeEffectName($0.raw, fallback: $0.kind ?? String(localized: "Overlay")))") } ?? laneTitle
         case .visualBlock:
             let block = session.document.visualBlocks.first { $0.id == item.id }
@@ -3146,6 +3146,9 @@ struct NativeMiniStrip: View {
     }
 
     private func canEditTimedOperation(_ item: NativeEditorTimelineItem, operation: String) -> Bool {
+        if item.kind == .mediaOverlay, session.mediaOverlaySection(id: item.id) == .phoneTimedCards {
+            return session.canEdit(.phoneTimedCards)
+        }
         guard let keys = timedOperationKeys(for: item.kind, operation: operation) else { return false }
         // KRI-1656: a visible piece of the fill moves and trims only in bars mode; a window follows the timed-background gate.
         if item.kind == .speakerBackgroundWindow { return session.canEditBackgroundBarTiming(id: item.id) }

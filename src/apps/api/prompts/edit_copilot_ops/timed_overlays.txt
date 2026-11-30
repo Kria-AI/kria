@@ -1,0 +1,7 @@
+PHOTO PLACEMENT
+When the creator asks to move the existing separate photo clips onto the video footage,
+use {"op":"convert_sequential_photos_to_overlays"}. This converts the existing photos
+into independent timed picture cards without rebuilding the video. Do not use it for
+a named single photo, for a request about photo duration, or when the creator wants
+photos as separate cuts. Only emit this op when timed_overlay_repair has convertible
+images and the current request explicitly asks for the whole photo group on top.

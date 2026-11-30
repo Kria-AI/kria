@@ -41,7 +41,7 @@ from app.services.choice_questions import (
     open_conflicts,
     tag_event,
 )
-from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+from app.services.client_protocol import INTRO_STYLES_PROTOCOL, LANDSCAPE_INTRO_PREVIEW_PROTOCOL
 
 CREATOR = uuid.uuid4()
 THREAD = uuid.uuid4()
@@ -419,10 +419,11 @@ _IOS_FIXTURES = Path(__file__).resolve().parents[3] / "ios/Tests/Fixtures"
 _IOS_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLook.json"
 # KRI-1660 all products: the same card for a montage, whose tiles sit over her first clip.
 _IOS_MONTAGE_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLookMontage.json"
+_IOS_LANDSCAPE_FIXTURE = _IOS_FIXTURES / "KRI1660IntroLookLandscapeMontage.json"
 _MONTAGE = {"edit_format": "montage", "audio_strategy": "licensed_music"}
 
 
-def _ios_fixture(monkeypatch: pytest.MonkeyPatch, **draft: object) -> dict:
+def _ios_fixture(monkeypatch: pytest.MonkeyPatch, *, landscape=False, **draft: object) -> dict:
     """What `IntroLookAskUITests` serves through `DesignPickerUITestFixture`, all from the server's
     own code: the intro-look question as the collector and previews build it for the app's
     fixture project (one fixture clip on the phone, an English chat, ``draft`` over the Talking
@@ -440,9 +441,13 @@ def _ios_fixture(monkeypatch: pytest.MonkeyPatch, **draft: object) -> dict:
         "clip_assignments": [{"media_id": "fixture-clip", "kind": "video", "duration_s": 8.0}],
         "clip_paths": ["users/u/analysis-proxy-fixture-clip.mp4"],
     }
+    if landscape:
+        snapshot["clip_assignments"][0]["upload_contract"] = {
+            "proxy": {"original": {"width": 1920, "height": 1080}}
+        }
     capability = ChoiceCapability(
         creator_id="fixture-creator",
-        client_protocol=INTRO_STYLES_PROTOCOL,
+        client_protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL if landscape else INTRO_STYLES_PROTOCOL,
         creator_request=_REQUEST,
         thread_id="fixture-thread",
     )
@@ -483,6 +488,7 @@ def _shape(fixture: dict) -> dict:
                 "label": option["label"],
                 "recommended": option["recommended"],
                 "media_id": option["preview"]["media_id"],
+                "orientation": option["preview"].get("output_orientation", "portrait"),
                 "fonts": sorted(option["preview"]["fonts"].values()),
                 "layers": [
                     " ".join(run["text"] for run in layer["runs"])
@@ -500,8 +506,12 @@ def _shape(fixture: dict) -> dict:
 
 @pytest.mark.parametrize(
     ("path", "draft"),
-    [(_IOS_FIXTURE, {}), (_IOS_MONTAGE_FIXTURE, _MONTAGE)],
-    ids=["talking", "montage"],
+    [
+        (_IOS_FIXTURE, {}),
+        (_IOS_MONTAGE_FIXTURE, _MONTAGE),
+        (_IOS_LANDSCAPE_FIXTURE, {**_MONTAGE, "landscape": True}),
+    ],
+    ids=["talking", "montage", "landscape-montage"],
 )
 def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, looks_on, path, draft):
     fresh = _ios_fixture(monkeypatch, **draft)
@@ -520,3 +530,39 @@ def test_the_ios_ui_fixture_is_what_the_server_sends(monkeypatch, looks_on, path
 
 def _regenerate() -> bool:
     return os.environ.get("KRI1660_REGENERATE") == "1"
+
+
+@pytest.mark.asyncio
+async def test_landscape_montage_old_build_gets_the_same_choices_without_wrong_shape_stills(
+    monkeypatch, looks_on
+):
+    snapshot = {
+        "clip_assignments": [
+            {
+                "media_id": "fixture-clip",
+                "kind": "video",
+                "duration_s": 8.0,
+                "upload_contract": {"proxy": {"original": {"width": 1920, "height": 1080}}},
+            }
+        ],
+        "clip_paths": ["users/u/analysis-proxy-fixture-clip.mp4"],
+    }
+    old = _question(await _gate(monkeypatch, protocol=64, snapshot=snapshot, **_MONTAGE))
+    new = _question(
+        await _gate(
+            monkeypatch, protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL, snapshot=snapshot, **_MONTAGE
+        )
+    )
+    assert old["version"] == 1 and new["version"] == 2
+    assert [option["key"] for option in old["options"]] == [
+        option["key"] for option in new["options"]
+    ]
+    assert all("preview" not in option for option in old["options"])
+    assert all(option["preview"]["output_orientation"] == "landscape" for option in new["options"])
+    assert new["options"][-1]["key"] == fit.PLAIN
+    assert all(
+        run["stroke_width"] > 0
+        for option in new["options"]
+        for layer in option["preview"]["text_layers"]
+        for run in layer["runs"]
+    )

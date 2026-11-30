@@ -440,11 +440,13 @@ def test_a_planner_failure_does_not_claim_the_request_was_unreadable() -> None:
     manifest = SimpleNamespace(manifest_hash="a" * 64, context_hash="b" * 64)
     turn = planner._request_recovery(manifest, None, reason="creator_planning_failed")
     text = turn.plan.response
-    assert "couldn't reliably read" not in text
+    assert "couldn't make out every change" not in text
     assert "Which clip or part of the edit" not in text
     assert "saved" in text and "draft is unchanged" in text
     old = planner._request_recovery(manifest, None, reason="request_extraction_failed")
-    assert "couldn't reliably read" in old.plan.response  # the extractor branch is unchanged
+    assert (
+        "couldn't make out every change" in old.plan.response
+    )  # the extractor branch is unchanged
 
 
 @pytest.mark.asyncio
@@ -488,7 +490,7 @@ async def test_main_creator_failure_on_an_answer_turn_names_the_real_cause(
         )
     assert (result.brief_coverage or {})["reason"] == reason
     # Only a genuine reading failure may say the request could not be read.
-    assert ("couldn't reliably read" in result.plan.response) == (
+    assert ("couldn't make out every change" in result.plan.response) == (
         reason == "request_extraction_failed"
     )
     assert any(e["event"] == "kria_request_recovery_cause" for e in logs)

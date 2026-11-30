@@ -231,7 +231,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "clip_source_gain": _g(
         "agent_ops",
-        "setSelectedClipSourceVolume",
+        "setClipVolume",
         ("patch_slots",),
         fields=("source_audio_volume",),
     ),
@@ -381,6 +381,11 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("add_sfx", "patch_sfx", "remove_sfx"),
     ),
     # ----------------------------------------------------- overlays and motion
+    "timed_overlay_lane_helpers": _g(
+        "not_an_edit",
+        "mediaOverlay mediaOverlaySection mutateMediaOverlay",
+        reason="Resolve the owning card lane; the enclosing edit action owns the mutation.",
+    ),
     "media_overlays": _g(
         "agent_ops",
         "removeMediaOverlay setMediaOverlayDisplayMode setMediaOverlayPosition "
@@ -564,7 +569,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
         "effectiveSourceRate "
         "canAdjustMotionSpeed "
-        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn isCaptionUnitEdited "
+        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn clipVolume "
+        "isCaptionUnitEdited "
         "captionAnimationPhases captionParkTime captionTimelineRange captionTimelineRanges "
         "cameraEffectEasing clipSlotClearValue drawing drawingCapMessage pasteUnavailableMessage "
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "

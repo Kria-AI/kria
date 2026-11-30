@@ -4535,6 +4535,17 @@
             "title": "Orientation",
             "type": "string"
           },
+          "phone_timed_cards": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Phone Timed Cards",
+            "type": "array"
+          },
           "remove_music": {
             "default": false,
             "title": "Remove Music",
@@ -5439,6 +5450,17 @@
             "nullable": true,
             "title": "Orientation",
             "type": "string"
+          },
+          "phone_timed_cards": {
+            "default": null,
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 100,
+            "nullable": true,
+            "title": "Phone Timed Cards",
+            "type": "array"
           },
           "remove_music": {
             "default": false,

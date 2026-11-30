@@ -1668,6 +1668,9 @@ class EditorCommitRequest(BaseModel):
     landscape_fit: Literal["fit", "fill"] | None = None
     sound_effects: list[dict] | None = Field(default=None, max_length=100)
     media_overlays: list[dict] | None = Field(default=None, max_length=100)
+    # Device-only guided-montage card lane. Rows are pinned native card records,
+    # never upload paths from the generic media-overlays API.
+    phone_timed_cards: list[dict] | None = Field(default=None, max_length=100)
     visual_blocks: list[VisualBlock] | None = None
     motion_scenes: list[dict] | None = None
     motion_runtime_hash: str | None = None
@@ -3316,7 +3319,7 @@ _SLIDE_POST_EDIT_ERROR = {
 _DEVICE_RENDER_UNSUPPORTED_ERROR = {
     "code": "device_render_unsupported",
     "message": (
-        "This project cannot render entirely on this iPhone. Its existing video is unchanged."
+        "This iPhone can't make every part of this project. Your existing video hasn't changed."
     ),
 }
 _CLOUD_RENDER_DISABLED_ERROR = {
@@ -8012,6 +8015,14 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         **_device_clamped_editor_capabilities(job, variant),
         "drawings": _drawing_capabilities(job, variant),
     }
+    if (
+        variant.get("render_destination") == "device"
+        and _guided_v2_revision(job, variant) is not None
+    ):
+        from app.services.phone_rollout import phone_timed_cards_supported  # noqa: PLC0415
+
+        if phone_timed_cards_supported():
+            capabilities["timed_overlay"] = True
     from app.services.client_protocol import current_client_protocol
     from app.services.phone_rollout import (
         montage_layouts_client_supported,
@@ -9288,8 +9299,8 @@ def _native_editor_assets(
 
     from app.agents._schemas.sound_effect import validate_sfx_gcs_path  # noqa: PLC0415
 
-    projection = project_public_assembly_plan_with_metadata(job.assembly_plan).value
-    variants = projection.get("variants", []) if isinstance(projection, dict) else []
+    projection = project_public_assembly_plan_with_metadata(job.assembly_plan)
+    variants = projection.value.get("variants", []) if isinstance(projection.value, dict) else []
     variants = variants if isinstance(variants, list) else []
     variant = next(
         (
@@ -9360,6 +9371,51 @@ def _native_editor_assets(
                 and (card.get("source") == "phone_lane" or settings.media_overlay_alpha_enabled),
             }
         )
+    from app.services.phone_editor_sources import editor_visual_bindings  # noqa: PLC0415
+    from app.services.phone_sources import PHONE_VISUALS_FIELD, PhoneVisualBinding  # noqa: PLC0415
+
+    private_variant = _find_variant(job, variant_id) or {}
+    if (
+        variant_id not in projection.media_unavailable_variant_ids
+        and variant_id not in projection.masked_last_good_variant_ids
+        and private_variant.get("phone_timed_cards")
+    ):
+        from app import storage  # noqa: PLC0415
+
+        try:
+            bound = tuple(
+                PhoneVisualBinding.model_validate(row)
+                for row in (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD) or []
+            ) + editor_visual_bindings(private_variant)
+        except ValueError:
+            bound = ()
+        trusted = {
+            (visual.media_id, visual.gcs_path, visual.generation, visual.kind) for visual in bound
+        }
+        for card in rows(private_variant.get("phone_timed_cards")):
+            if not isinstance(card, dict) or not isinstance(card.get("id"), str):
+                continue
+            identity = (
+                card.get("media_id"),
+                card.get("gcs_path"),
+                card.get("generation"),
+                card.get("kind", "image"),
+            )
+            if identity not in trusted:
+                continue
+            try:
+                url = storage.signed_get_url_for_generation(identity[1], generation=identity[2])
+            except Exception:  # noqa: BLE001
+                continue
+            assets.append(
+                {
+                    "id": card["id"],
+                    "kind": "media_overlay",
+                    "media_id": identity[0],
+                    "source_url": url,
+                    "preserve_alpha": identity[3] == "image",
+                }
+            )
     for scene in rows(variant.get("motion_scenes")):
         if not isinstance(scene, dict):
             continue
@@ -11783,6 +11839,7 @@ def require_guided_story_editor_commit(
         and payload.lyrics is None
         and payload.sound_effects is None
         and payload.media_overlays is None
+        and payload.phone_timed_cards is None
         and payload.visual_blocks is None
         and payload.motion_scenes is None
         and payload.camera_effects is None
@@ -13226,6 +13283,7 @@ def _prepare_editor_commit(
         and payload.landscape_fit is None
         and payload.sound_effects is None
         and payload.media_overlays is None
+        and payload.phone_timed_cards is None
         and payload.visual_blocks is None
         and payload.motion_scenes is None
         and payload.camera_effects is None
@@ -13251,6 +13309,7 @@ def _prepare_editor_commit(
     if (
         payload.accepted_suggestion_ids
         and payload.media_overlays is None
+        and payload.phone_timed_cards is None
         and payload.visual_blocks is None
     ):
         raise HTTPException(
@@ -13761,6 +13820,61 @@ def _prepare_editor_commit(
                 variant_context=variant,
             )
 
+    validated_timed_cards: list[dict] | None = None
+    if payload.phone_timed_cards is not None:
+        from app.pipeline.phone_subtitled_lanes import SubtitledOverlayCard  # noqa: PLC0415
+        from app.pipeline.phone_timed_cards import timed_card_rows  # noqa: PLC0415
+        from app.services.phone_rollout import phone_timed_cards_supported  # noqa: PLC0415
+
+        if not (
+            guided_v2
+            and variant.get("render_destination") == "device"
+            and phone_timed_cards_supported()
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Native timed overlay cards are unavailable on this edit.",
+            )
+        current = _guided_v2_revision(job, variant) or {}
+        from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
+
+        approved = {
+            (
+                str(row.get("media_id")),
+                str(row.get("gcs_path")),
+                str(row.get("generation")),
+                row.get("kind"),
+            )
+            for row in current.get("sources") or []
+            if isinstance(row, dict) and row.get("kind") in {"image", "video"}
+        }
+        approved.update(
+            (
+                str(row.get("media_id")),
+                str(row.get("gcs_path")),
+                str(row.get("generation")),
+                row.get("kind"),
+            )
+            for row in (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD, [])
+            if isinstance(row, dict) and row.get("kind") in {"image", "video"}
+        )
+        try:
+            cards = [SubtitledOverlayCard.model_validate(row) for row in payload.phone_timed_cards]
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Invalid native timed overlay card.",
+            ) from exc
+        if len({card.id for card in cards}) != len(cards) or any(
+            (card.media_id, card.gcs_path, card.generation, card.kind) not in approved
+            for card in cards
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Native timed overlay cards must use approved image sources.",
+            )
+        validated_timed_cards = timed_card_rows(cards)
+
     validated_visual_blocks: list[dict] | None = None
     if payload.visual_blocks is not None:
         from app.agents._schemas.visual_block import (  # noqa: PLC0415
@@ -14201,6 +14315,7 @@ def _prepare_editor_commit(
         or validated_landscape_fit is not None
         or validated_sfx is not None
         or validated_overlays is not None
+        or validated_timed_cards is not None
         or validated_visual_blocks is not None
         or validated_motion_scenes is not None
         or validated_camera_effects is not None
@@ -14382,6 +14497,8 @@ def _prepare_editor_commit(
             updated["sound_effects"] = validated_sfx or None
         if validated_overlays is not None:
             updated["media_overlays"] = validated_overlays or None
+        if validated_timed_cards is not None:
+            updated["phone_timed_cards"] = validated_timed_cards
         if validated_visual_blocks is not None:
             updated["visual_blocks"] = validated_visual_blocks or None
             # Keep the old key reachable until the token-gated worker publishes
@@ -14539,6 +14656,7 @@ def _prepare_editor_commit(
             validated_sfx if validated_sfx is not None else list(variant.get("sound_effects") or [])
         ),
         "media_overlays_override": validated_overlays,
+        "phone_timed_cards_override": validated_timed_cards,
         "visual_blocks_override": validated_visual_blocks,
         "motion_scenes_override": validated_motion_scenes,
         "camera_effects_override": validated_camera_effects,
@@ -14582,6 +14700,7 @@ def _prepare_editor_commit(
             # keys off this dict to decide fast-reburn vs full-render queues.
             "sound_effects": validated_sfx is not None,
             "media_overlays": validated_overlays is not None,
+            "phone_timed_cards": validated_timed_cards is not None,
             "visual_blocks": validated_visual_blocks is not None,
             "motion_scenes": validated_motion_scenes is not None,
             "camera_effects": validated_camera_effects is not None,
