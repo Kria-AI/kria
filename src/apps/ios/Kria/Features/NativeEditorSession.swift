@@ -5518,34 +5518,31 @@ enum EditorOpenIntent { case warm, open }
         }
     }
 
-    /// Any refusal (an audio edit since KRI-241, timing, sources) takes the full
-    /// rebuild. DEBUG builds log the refusal, so an edit that should have stayed
-    /// in place, such as a caption keystroke, shows up in the diagnostics file.
+    /// `PreviewUpdatePlan` decides in place versus the full rebuild. Every build records why an edit took the rebuild
+    /// (a feature id, never content), so an edit that should have stayed in place, such as a caption keystroke,
+    /// shows up in the diagnostics file.
     private func updatePreviewInPlace(_ preview: LivePreviewComposition, program: NativeEditorRenderProgram,
                                       ticket: NativeEditorPreviewWork) -> Bool {
-        do {
-            let callback: @Sendable (Double) -> Void = { [weak self] _ in
-                Task { @MainActor [weak self] in self?.playbackFrameWasComposed(ticket) }
-            }
-            try Perf.measure("editor.edit.inPlace") {
-                try preview.updateText(recipe: program.recipe, assetURLs: program.assetURLs, branding: exportBranding, onPlaybackFrame: callback)
-            }
-            guard let player, let item = player.currentItem, let composition = item.videoComposition else { return false }
-            inPlacePreviewFrame = InPlacePreviewFrame(ticket: ticket, player: player, item: item, composition: composition)
-            NativePreviewDiagnostics.note("preview-updated-in-place")
-            Perf.event("editor.preview.inPlace")
-            return true
-        } catch {
-            // Every build records why an edit took the full rebuild (a feature id, never content).
-            NativePreviewDiagnostics.record("live-update-refused", fields: [
-                "feature": (error as? NativePreviewFeatureError)?.feature ?? String(describing: type(of: error))], attachRoutine: true)
+        let callback: @Sendable (Double) -> Void = { [weak self] _ in
+            Task { @MainActor [weak self] in self?.playbackFrameWasComposed(ticket) }
+        }
+        let plan = Perf.measure("editor.edit.inPlace") {
+            preview.update(recipe: program.recipe, assetURLs: program.assetURLs, branding: exportBranding, onPlaybackFrame: callback)
+        }
+        if case .rebuild(let reason) = plan {
+            NativePreviewDiagnostics.record("live-update-refused", fields: ["feature": reason.feature], attachRoutine: true)
             Perf.event("editor.preview.inPlaceRefused")
             #if DEBUG
-            NativePreviewDiagnostics.failure("live-update-refused", error: error)
+            NativePreviewDiagnostics.failure("live-update-refused", error: reason.error)
             #endif
             if splitDividerDrag != nil { splitDragRefusedInPlace = true }
             return false
         }
+        guard let player, let item = player.currentItem, let composition = item.videoComposition else { return false }
+        inPlacePreviewFrame = InPlacePreviewFrame(ticket: ticket, player: player, item: item, composition: composition)
+        NativePreviewDiagnostics.note("preview-updated-in-place")
+        Perf.event("editor.preview.inPlace")
+        return true
     }
 
     /// The Talk-to-camera background is on screen only if the matte answers for it. Report, once per composition,
