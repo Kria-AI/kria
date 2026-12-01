@@ -194,8 +194,8 @@ a failure-list case deviates from the table above, a control passes, or a
 
 ## The designer (KRI-1707): `app/agents/scene_designer.py`
 
-A prompt and the creator's spoken passage become a checked `SceneDoc`. Dark: nothing calls it
-yet (KRI-1706 renders the document, KRI-1709 asks for it).
+A prompt and the creator's spoken passage become a checked `SceneDoc`. The scene set's backend
+(`app/services/scene_set_backend.py`, KRI-1723) calls it for each picked scene.
 
 ```python
 design_scene(
@@ -224,9 +224,9 @@ design_scene(
   Not caught: an uncited invented name (no digits), a real quote cited for the wrong number, a
   wrong claim built from her words, and pitch shirt numbers (skipped as slot numbers, though
   they sit beside real names). `test_an_uncited_invented_name_is_not_caught_by_the_server`
-  keeps the first gap visible. Open for KRI-1709: the prompt counts as her words because she
-  picks or writes it, but if Kria proposes the prompt, a figure the proposing model invented
-  would ground itself; the idea step must ground its own figures or pass them as kept facts.
+  keeps the first gap visible. The prompt counts as her words only when she wrote or edited it
+  (`prompt_is_hers`, KRI-1723): an idea's line as the proposer wrote it is not a fact source, so a
+  figure the proposer invented cannot ground itself.
 - **One repair, then the fallback.** A refused answer goes back once with its codes, paths and
   the previous answer; the checker's black-or-white ink flip (`low_contrast`) also earns that
   turn and is accepted on the last one. A second refusal gives `simplified`: her own words, page

@@ -15,7 +15,8 @@ Prompt: ``prompts/scene_designer.txt`` + the ``scene-design`` skill + the teardo
 limits rendered from the scene schema. ``prompt_version`` is a fingerprint of those files and the
 rendered catalogue, so editing any of them moves it (the prompt-change rule).
 
-Dark: nothing calls ``design_scene`` yet (KRI-1706 renders, KRI-1709 asks).
+Called by the scene set's backend (``services/scene_set_backend.py``, KRI-1723) for each picked
+scene; KRI-1706 renders the document.
 
 Failure list, written before the code. Each case is a replay case in
 ``tests/evals/test_scene_designer_evals.py``; the bracket is the most paid calls it costs.
@@ -166,8 +167,10 @@ class RepairAsk(_Model):
 
 class SceneDesignInput(_Model):
     language: str = Field(pattern=r"^[a-z]{2,3}$")
-    # The scene idea she picked or wrote: creator-approved, so its figures count as hers.
+    # The scene idea she picked or wrote. Its figures count as hers only when she wrote or edited
+    # it: a line the idea proposer wrote would otherwise ground the figures it invented itself.
     prompt: str = Field(min_length=1, max_length=600)
+    prompt_is_hers: bool = True
     # The words the scene covers, with times in the take. Its span is the scene's length.
     passage: list[PassageWord] = Field(default_factory=list, max_length=400)
     # Research facts she kept (KRI-1708); the only other source of on-screen facts.
@@ -197,7 +200,9 @@ class SceneDesignInput(_Model):
         ]
 
     def sources(self) -> rules.Sources:
-        return rules.Sources(self.passage_text(), tuple(self.facts), self.prompt)
+        return rules.Sources(
+            self.passage_text(), tuple(self.facts), self.prompt if self.prompt_is_hers else ""
+        )
 
 
 class SceneAnswer(_Model):
