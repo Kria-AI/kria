@@ -14,8 +14,7 @@ public extension TextAnimationPhases {
             let eased = 1 - pow(1 - progress, 3)
             switch effect {
             case .none: break
-            case .fade: alpha *= eased
-            case .pop: scale *= 0.7 + 0.3 * eased; alpha *= eased
+            case .fade, .pop: alpha *= eased
             case .slide: x += 40 * (1 - eased); alpha *= eased
             case .typewriter: reveal = min(reveal, progress)
             case .silkReveal, .elasticCondensed, .focusPull, .wordRelay, .ribbonWipe, .echoStack: break
@@ -30,6 +29,12 @@ public extension TextAnimationPhases {
         }
         return TextTransformSample(alpha: alpha, scale: scale, xTranslate: x, yTranslate: y, revealProgress: reveal)
     }
+    var canonical: TextAnimationPhases {
+        var phases = self
+        phases.entrance = entrance.canonical
+        phases.exit = exit.canonical
+        return phases
+    }
     func edgeDuration(duration: Double) -> Double {
         min(Self.edgeSeconds / speed, duration / 2)
     }
@@ -40,6 +45,9 @@ public extension TextAnimationPhases {
 }
 
 public extension TextAnimationPhases.Edge {
+    /// Pop stays in the generated enum so old edits and recipes decode, and for the cloud renderers; the phone no longer offers it.
+    static var offered: [Self] { allCases.filter { $0 != .pop } }
+    var canonical: Self { self == .pop ? .fade : self }
     static let designed: [Self] = [.silkReveal, .elasticCondensed, .focusPull, .wordRelay, .ribbonWipe, .echoStack]
     var isDesigned: Bool { Self.designed.contains(self) }
     var title: String {

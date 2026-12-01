@@ -90,7 +90,7 @@ enum CaptionGuides {
 
     /// `deviceCaptions`: the variant renders on the phone, whose caption
     /// compiler (`phone_captions.py`) places every caption cue in the Talking
-    /// frame (lower-third safe zone, pop-in) whatever the format. The preview
+    /// frame (lower-third safe zone, fade-in) whatever the format. The preview
     /// follows it so a phone Narrated caption shows where the phone burns it
     /// (KRI-280); cloud Narrated keeps its low burn position.
     ///
@@ -1005,14 +1005,14 @@ enum CaptionGuides {
                         start: spanStart, end: cueEnd, style: captionStyle, fontURL: font, canvas: canvas, phases: phases))
                 } else {
                     let captionPhases = try appearance["animation_phases"].map {
-                        try JSONDecoder().decode(TextAnimationPhases.self, from: JSONEncoder().encode($0))
+                        try JSONDecoder().decode(TextAnimationPhases.self, from: JSONEncoder().encode($0)).canonical
                     }
                     let layout = try AuthoredTextLayout.compile(id: layerID, text: cue.text,
                         start: spanStart, end: cueEnd, style: captionStyle, fontURL: font, canvas: canvas, phases: captionPhases)
                     if captionPhases != nil { text.append(layout); continue }
                     text.append(PortableTextLayer(id: layout.id, start: layout.start, end: layout.end,
                         anchorX: layout.anchorX, anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs,
-                        effect: appearance["position_y_frac"] != nil ? .popIn : talkingCaptionFrame ? .captionPop : .none, background: layout.background))
+                        effect: appearance["position_y_frac"] != nil || talkingCaptionFrame ? .fadeIn : .none, background: layout.background))
                 }
                 }
                 if let translationTrack, let line = cue.translation, text.count > spokenLayerStart {
@@ -1020,7 +1020,7 @@ enum CaptionGuides {
                     let face = translationFaces[requested] ?? requested
                     let translationFont = try resolveFont(captionFont[face] ?? face)
                     // The server twin animates a translated line with the cue's (or the all-captions) phases, else a
-                    // plain pop-in (`phone_captions._translation_layer`).
+                    // plain fade-in (`phone_captions._translation_layer`).
                     let phases = Self.captionPhases(cue.raw["animation_phases"]) ?? defaultCaptionPhases
                     text.append(contentsOf: try translationLayers(
                         cueID: cue.id, index: renderedCues.firstIndex { $0.id == cue.id } ?? 0, line: line, track: translationTrack,
@@ -1359,7 +1359,7 @@ enum CaptionGuides {
         number("intensity", "intensity", smooth ? 0.7 : 1, 0, 1)
         number("stagger_ms", "staggerMs", smooth ? 45 : 0, 0, 250)
         number("travel_px", "travelPx", smooth ? 18 : (["slide-up", "slide-down"].contains(effect) ? 220 : 0), 0, 600)
-        number("overshoot", "overshoot", ["pop-in", "bounce"].contains(effect) ? 0.15 : 0, 0, 1)
+        number("overshoot", "overshoot", effect == "bounce" ? 0.15 : 0, 0, 1)
         number("blur_px", "blurPx", smooth ? 4 : 0, 0, 12)
         number("cursor_blink_ms", "cursorBlinkMs", 500, 100, 2000)
         number("hold_s", "holdS", 1, 0, 3600)
@@ -1521,7 +1521,7 @@ enum CaptionGuides {
     /// A valid `animation_phases` object, else nil: the server's `phone_captions._phases_or_none`.
     static func captionPhases(_ value: JSONValue?) -> TextAnimationPhases? {
         guard let object = value?.objectValue, let data = try? JSONEncoder().encode(object) else { return nil }
-        return try? JSONDecoder().decode(TextAnimationPhases.self, from: data)
+        return (try? JSONDecoder().decode(TextAnimationPhases.self, from: data))?.canonical
     }
 
     /// Mirror the server constants `_CAPTION_BOX_PAD_X_EM`, `_CAPTION_BOX_PAD_Y_EM`, `_CAPTION_BOX_RADIUS_EM` and
@@ -1606,10 +1606,10 @@ enum CaptionGuides {
         if let value = meta["stroke_width"] { patched.raw["stroke_width"] = value }
         if let value = meta["shadow_enabled"] { patched.raw["shadow_enabled"] = value }
         // The Display choice projects onto the element's entrance exactly as
-        // the backend does: "word" pops each cue in, "sentence" holds it
+        // the backend does: "word" fades each cue in, "sentence" holds it
         // static. Per-word highlighting itself is still not mirrored here.
         switch meta["style"] {
-        case .string("word"): patched.raw["effect"] = .string("pop-in")
+        case .string("word"): patched.raw["effect"] = .string("fade-in")
         case .string("sentence"): patched.raw["effect"] = .string("static")
         default: break
         }
@@ -1709,7 +1709,7 @@ enum CaptionGuides {
     }
 
     /// KRI-1501: the translated line for one cue: one row in plain fill + stroke (no shadow, the spoken stroke colour),
-    /// no karaoke, entering with the cue's phases or a pop-in, one layer per visible part of the cue
+    /// no karaoke, entering with the cue's phases or a fade-in, one layer per visible part of the cue
     /// (`caption-tr-<index>[-n]`). Mirrors `phone_captions._translation_layer` step for step, with the numbers in
     /// `CaptionTranslationLook`:
     ///   - size: the line override, else the track's `size_px`, else `round(0.6 × spoken size)` clamped 28–120;
@@ -1799,7 +1799,7 @@ enum CaptionGuides {
             let layout = try AuthoredTextLayout.compile(id: id, text: row, start: span.0, end: span.1, style: style,
                                                         fontURL: font, canvas: canvas)
             return PortableTextLayer(id: layout.id, start: layout.start, end: layout.end, anchorX: layout.anchorX,
-                                     anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs, effect: .popIn)
+                                     anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs, effect: .fadeIn)
         }
     }
 

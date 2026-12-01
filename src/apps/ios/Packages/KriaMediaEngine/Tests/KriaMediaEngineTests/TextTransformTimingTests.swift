@@ -34,7 +34,13 @@ final class TextTransformTimingTests: XCTestCase {
         let cases = try RecipeJSON.decoder().decode([Case].self, from: Data(contentsOf: fixture))
         XCTAssertEqual(cases.count, 52)
         for test in cases {
-            for expected in test.samples {
+            // The cloud still draws Pop In; the phone retired it (KRI-1702), so these rows are covered by RetiredPopTextTests.
+            if test.effect.canonical != test.effect { continue }
+            // The phone fades a cue shorter than twice its fade over half the cue (KRI-1702); the cloud ramps over the full fade,
+            // so those rows differ by design and RetiredPopTextTests pins the phone curve.
+            let ramp = try test.motion.map { try TextMotionTiming.rendererSettleDuration(effect: test.effect, text: test.text, motion: $0) } ?? 0.4
+            let shortFade = test.effect == .fadeIn && test.duration < 2 * ramp
+            for expected in test.samples where !shortFade {
                 let actual = try TextTransformTiming.sample(effect: test.effect, text: test.text, localTime: expected.time,
                                                           duration: test.duration, motion: test.motion)
                 let label = "\(test.effect) speed=\(test.motion?.speed ?? 1) t=\(expected.time)"

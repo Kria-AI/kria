@@ -65,7 +65,7 @@ extension RecipeTextLayer {
             // A huge authored font can extend far outside the viewport. Retain
             // every pixel that any phase can bring onscreen, not an unbounded
             // offscreen bitmap (the settled and partial caches each own one).
-            let minScale = (phases.entrance == .pop || phases.exit == .pop ? 0.49 : 1) * (phases.loop == .pulse ? 0.96 : 1)
+            let minScale = phases.loop == .pulse ? 0.96 : 1
             let maxScale = phases.loop == .pulse ? 1.04 : 1
             let maxX = phases.entrance == .slide || phases.exit == .slide ? 80.0 : 0
             let minY = phases.loop == .bounce ? -12.0 : phases.loop == .float ? -8.0 : 0

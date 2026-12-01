@@ -57,6 +57,9 @@ public enum PortableTextEffect: String, Codable, CaseIterable, Sendable {
     case lyricLine = "lyric-line", karaokeLine = "karaoke-line", popIn = "pop-in", scaleUp = "scale-up", typewriter
     case streamIn = "stream-in", staggeredSlice = "staggered-slice", inkReveal = "ink-reveal"
     case handwriting, dissolveOut = "dissolve-out", bounce, slideIn = "slide-in", smoothType = "smooth-type"
+
+    /// Retired on the phone, kept so old recipes decode.
+    public var canonical: Self { self == .popIn || self == .captionPop ? .fadeIn : self }
 }
 
 public struct SmoothTypeSample: Codable, Equatable, Sendable {
@@ -87,7 +90,7 @@ public enum TextMotionTiming {
     public static func roundOutputFrame(_ time: Double) -> Double { floor(max(0, time) * outputFPS + 0.5) / outputFPS }
 
     private static func baseDuration(_ effect: PortableTextEffect, _ text: String, _ motion: TextMotionParameters) -> Double {
-        switch effect {
+        switch effect.canonical {
         case .smoothType: return max(0.12, (Double(max(1, text.count) - 1) * motion.staggerMs + motion.revealRampMs) / 1000)
         case .typewriter: return max(0.12, Double(text.count) / 12)
         case .streamIn: return max(0.12, Double(text.split(whereSeparator: \.isWhitespace).count) / 6)
@@ -99,7 +102,6 @@ public enum TextMotionTiming {
         case .bounce: return 0.5
         case .fadeIn: return 0.4
         case .slideUp, .slideDown: return 0.35
-        case .popIn: return 0.25
         default: return 0
         }
     }
