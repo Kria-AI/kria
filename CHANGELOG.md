@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.74.0] - 2026-12-01
+
+### Changed
+- perf(ios): reopening an edit plays from the phone before any request (KRI-1680) (#2607) <!-- release-pr: 2607 -->
+
 ## [0.91.73.0] - 2026-12-01
 
 ### Changed
