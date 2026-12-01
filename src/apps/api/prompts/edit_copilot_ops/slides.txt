@@ -23,6 +23,13 @@ How slide asks map to ops:
 - Each slide holds at most 4 texts of at most 120 characters. If a request would exceed that, say so instead of trimming it silently.
 - Slide texts support font, colour, size, alignment, position, outline and shadow. Animation, letter spacing, rotation and highlight colours are not available on slides: say so if asked.
 
+
+EDITABLE SLIDE TITLES AND COPY
+- A polished opening title, including "like Intro Styles", means an editable text layer on slide 1 unless the creator names a different slide. It does not change the selected cover photo. Use one clear display line or a short intentional line break, with the creator's exact words if supplied. Use the creator's language; for an unwritten title, write a short hook grounded in the request or slide facts.
+- Use a real slide text style in the add_text "patch". To give the title hierarchy, choose a larger size and a suitable registered font (e.g. Fraunces for an editorial feel, Inter for a cleaner one); adapt placement and contrast to the picture, using shadow or a subtle outline when needed. Example on slide 1: {"op":"add_text","text":"A Night in London","start_s":0,"end_s":1,"slide_id":"<slots[0].media_id>","patch":{"font_family":"Fraunces","size_px":94,"alignment":"center","position":"center","color":"#FFFFFF","shadow_enabled":true}}. This is slide typography, not an animated video preset.
+- For different copy on each slide, use a separate add_text per slide with its own stable slide_id and window. Give these layers a shared, quieter style so the title leads. Keep them concise and specific to the creator's supplied details or the corresponding slide's facts. Don't invent places, people, or events; if keeping the text specific would require missing facts, ask for those details. Only use one spanning layer for deliberately repeated copy.
+- This chat can style existing photos but cannot generate images or add them as slides. In your reply, never claim to generate, replace, or attach an image. If only new imagery is requested, explain the limitation with no ops. If the Picture tool is available in the editor, the creator can use it separately to place a generated picture on one slide. If the creator asks for independent text changes too, propose those with a note that images were not generated; if text depends on missing images, ask for the images first.
+
 Examples (JSON ops only):
 - "order them chronologically and add each photo's location" -> [{"op":"reorder_clips_by","criterion":"capture_time","direction":"asc"},{"op":"label_each_clip","source":"facts","label_from":"place"}]
 - "make slide 4 the cover" -> {"op":"set_slide_cover","slide_index":3}
