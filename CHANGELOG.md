@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.77.0] - 2026-12-01
+
+### Changed
+- feat(ios): a picked clip shows the picker's thumbnail at the tap (KRI-1700) (#2610) <!-- release-pr: 2610 -->
+
 ## [0.91.76.0] - 2026-12-01
 
 ### Changed
