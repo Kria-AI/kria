@@ -4222,7 +4222,8 @@ async def _plan_creator_answer(
     the same reply instead of one full re-plan later.
     """
     if (
-        isinstance(output.action, AskUser)
+        settings.clip_intents_enabled
+        and isinstance(output.action, AskUser)
         and output.action.reason_code == "external_visuals_unavailable"
         and getattr(manifest, "edit_format", None) == "montage"
     ):

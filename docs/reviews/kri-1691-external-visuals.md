@@ -34,5 +34,6 @@ No production or customer footage is replayed.
 - A new locale defaults to English -> use the verified German catalog | covered by `test_catalog_language_has_every_key` and `test_external_visuals_request_does_not_become_uploaded_clip_search`
 - User-language patterns bypass the reader -> use only the model's structured classification | covered by `test_no_module_gains_a_regex_that_reads_meaning_from_words`
 - The prompt extension leaks into a direct, flag-off, or non-Montage call -> prompts are byte-identical outside the runtime gate | covered by `test_external_visuals_extension_cannot_change_an_out_of_scope_prompt` and the unchanged prompt hash tests
+- A model emits the external reason when clip resolution is off -> take the normal question path | covered by `test_external_visuals_code_is_not_accepted_when_clip_resolution_is_off`
 - A new mapping widens core journey coverage -> preserve the previous manifest paths | covered by `test_journey_manifest_coverage_is_explicit_and_fail_closed`
 - A real uploaded-clip request or superseding request is blocked as external -> keep genuine upload search and research available | covered by `test_external_visuals_request_does_not_become_uploaded_clip_search` and `test_the_researched_explanation_is_sourced_and_ready_before_approval`

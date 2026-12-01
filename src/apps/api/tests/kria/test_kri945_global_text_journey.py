@@ -828,3 +828,25 @@ async def test_external_visuals_request_does_not_become_uploaded_clip_search(
     )
     assert "pull clips from the web" not in event.content.casefold()
     assert chat.models.calls["clip_intent_planner"] > 0
+
+
+async def test_external_visuals_code_is_not_accepted_when_clip_resolution_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "clip_intents_enabled", False)
+    user_id, thread_id = _seed()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    event = await chat.send(
+        "Could you look inside my clip?",
+        {
+            "main_creator": {
+                "action": {
+                    "kind": "ask_user",
+                    "reason_code": "external_visuals_unavailable",
+                    "question": "Which moment should I look for?",
+                },
+            },
+        },
+    )
+    assert event.content == "Which moment should I look for?"
+    assert all("EXTERNAL FOOTAGE IN MONTAGE" not in prompt for prompt in chat.models.main_prompts)
