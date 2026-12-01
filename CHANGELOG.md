@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.87.0] - 2026-12-01
+
+### Changed
+- fix(kria): keep requested venue and location out of unrelated caption prompts (KRI-1712) (#2617) <!-- release-pr: 2617 -->
+
 ## [0.91.86.0] - 2026-12-01
 
 ### Changed
