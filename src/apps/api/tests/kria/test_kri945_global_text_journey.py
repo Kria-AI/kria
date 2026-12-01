@@ -850,3 +850,124 @@ async def test_external_visuals_code_is_not_accepted_when_clip_resolution_is_off
     )
     assert event.content == "Which moment should I look for?"
     assert all("EXTERNAL FOOTAGE IN MONTAGE" not in prompt for prompt in chat.models.main_prompts)
+
+
+VENUE_OPENING = "a must visit spot for live music in Leeds"
+VENUE_REQUEST = (
+    f"We went to a live music bar in Leeds named Berry Hall”. Let’s add a hook saying "
+    f"{VENUE_OPENING}. Then show the name and location after that"
+)
+VENUE_TITLE = {
+    "kind": "text",
+    "scope": "title",
+    "literal": VENUE_OPENING,
+    "description": "Show the opening hook",
+}
+VENUE_DETAILS = {
+    "kind": "text",
+    "scope": "global",
+    "facts": {"after": "opening_title", "location": "Leeds", "venue_name": "Berry Hall"},
+    "description": "Then show the name and location after the hook: Berry Hall in Leeds.",
+}
+VENUE_CAPTION = {
+    "intent_id": "caption_venue_details",
+    "op": "caption",
+    "attribute": "the live music bar in Leeds",
+    "caption_attribute": "the name and location",
+    "source_quote": "show the name and location after that",
+}
+
+
+async def test_a_following_venue_card_never_needs_a_footage_caption_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user_id, thread_id = _seed()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    proposed = _propose(
+        intents=[], updates=[VENUE_TITLE, VENUE_DETAILS], opening_title=VENUE_OPENING
+    )
+    proposed.pop("creative_decision")
+    proposed["action"]["render_intent_evidence"] = {
+        "opening_title": f"add a hook saying {VENUE_OPENING}"
+    }
+    reply = await chat.send(
+        VENUE_REQUEST,
+        {
+            "main_creator": proposed,
+            "clip_intent_planner": [VENUE_CAPTION],
+            "resolver": [
+                {
+                    "intent_id": VENUE_CAPTION["intent_id"],
+                    "subjects": [CASE["clips"][0]["subject"]],
+                    "evidence": CASE["clips"][0]["summary"],
+                }
+            ],
+            "vision_answer": "a room",
+        },
+    )
+    assert "What should the caption" not in (reply.content or "")
+    assert chat.models.calls["resolver"] == 0
+    assert chat.models.calls["vision"] == 0
+    assert any(row.facts == VENUE_DETAILS["facts"] for row in chat.brief().live())
+    assert {(row.scope, row.literal) for row in chat.brief().live()} >= {
+        ("title", VENUE_OPENING),
+    }
+
+
+@pytest.mark.parametrize("second_answer_is_valid", [True, False])
+async def test_repeating_a_venue_name_does_not_offer_the_city_as_an_outro(
+    monkeypatch: pytest.MonkeyPatch, second_answer_is_valid: bool
+) -> None:
+    user_id, thread_id = _seed()
+    models = _wire(monkeypatch)
+    chat = Chat(user_id, thread_id, models)
+    historical_reply = await chat.send(
+        VENUE_REQUEST,
+        {
+            "main_creator": {
+                "action": {
+                    "kind": "ask_user",
+                    "question": 'What should the caption for "the live music bar in Leeds" say?',
+                    "reason_code": "clarify",
+                },
+                "brief_updates": [VENUE_TITLE, VENUE_DETAILS],
+            }
+        },
+    )
+    assert historical_reply.content.startswith("What should the caption")
+    bad_output = _ask("Leeds", "Do you want it to say Leeds?", [])
+    bad_output["creative_decision"]["target"] = "closing_title"
+    rerun_prompts = []
+    original_invoke = _Models.invoke
+
+    def invoke(self, *, model, prompt, **kwargs):  # noqa: ANN001, ANN003, ANN202
+        if "Do not ask them to approve the city on its own" in prompt:
+            rerun_prompts.append(prompt)
+            if not second_answer_is_valid:
+                return ModelInvocation(raw_text=json.dumps(bad_output))
+            return ModelInvocation(
+                raw_text=json.dumps(
+                    {
+                        "action": {
+                            "kind": "ask_user",
+                            "question": "Which of these ten clips should open the edit?",
+                            "reason_code": "opening_clip",
+                        },
+                        "brief_updates": [],
+                    }
+                )
+            )
+        return original_invoke(self, model=model, prompt=prompt, **kwargs)
+
+    monkeypatch.setattr(_Models, "invoke", invoke)
+    reply = await chat.send("Berry Hall", {"main_creator": bad_output})
+    assert reply.content == (
+        "Which of these ten clips should open the edit?"
+        if second_answer_is_valid
+        else "I couldn't turn that into a plan this time."
+    )
+    assert not (reply.payload or {}).get("choice_question")
+    assert len(rerun_prompts) == 1
+    live = chat.brief().live()
+    assert any(row.facts == VENUE_DETAILS["facts"] for row in live)
+    assert any(row.scope == "title" and row.literal == VENUE_OPENING for row in live)
