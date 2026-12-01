@@ -704,6 +704,10 @@ final class CreationChatFixture: @unchecked Sendable {
                 capabilities["editor_state_turns"] = true
                 capabilities["editor_state_max_bytes"] = 262_144
             }
+            // The perf editor serves pinned source versions, so it files clips by identity; "0" is the old cache.
+            if PerfFixture.editorFixture {
+                capabilities["editor_source_identity_cache"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_SOURCE_IDENTITY_CACHE"] != "0"
+            }
             if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" || PerfFixture.uploadBench {
                 capabilities["phone_rendering"] = ["enabled": true, "recipe_versions": [1, 2], "verified_features": MediaCapability.allCases.map(\.rawValue)]
             }

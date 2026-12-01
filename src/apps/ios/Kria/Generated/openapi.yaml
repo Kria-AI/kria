@@ -1950,6 +1950,11 @@
             "title": "Creation Mode",
             "type": "string"
           },
+          "editor_source_identity_cache": {
+            "default": false,
+            "title": "Editor Source Identity Cache",
+            "type": "boolean"
+          },
           "editor_state_max_bytes": {
             "default": 262144,
             "title": "Editor State Max Bytes",
@@ -9231,6 +9236,12 @@
           },
           "media_id": {
             "title": "Media Id",
+            "type": "string"
+          },
+          "object_generation": {
+            "default": null,
+            "nullable": true,
+            "title": "Object Generation",
             "type": "string"
           },
           "original": {

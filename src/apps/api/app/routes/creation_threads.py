@@ -414,6 +414,8 @@ class CreationCapabilitiesOut(BaseModel):
     # carries `editor_state` (KRIA_EDITOR_STATE_TURNS_ENABLED); max serialized size.
     editor_state_turns: bool = False
     editor_state_max_bytes: int = EDITOR_STATE_MAX_BYTES
+    # KRI-1677: editor sources carry `object_generation` (EDITOR_SOURCE_IDENTITY_CACHE_*).
+    editor_source_identity_cache: bool = False
     # KRI-282: the server may attach `clip_question` to a clip question and accepts
     # `clip_selection` on a turn (KRIA_CLIP_SELECTION_QUESTIONS_ENABLED).
     clip_selection_questions: bool = False
@@ -4302,6 +4304,7 @@ async def capabilities(
         ),
         "editor_state_turns": bool(settings.kria_editor_state_turns_enabled),
         "editor_state_max_bytes": EDITOR_STATE_MAX_BYTES,
+        "editor_source_identity_cache": settings.editor_source_identity_cache_for(user.id),
         "clip_selection_questions": bool(settings.kria_clip_selection_questions_enabled),
         "choice_questions": bool(settings.kria_choice_questions_enabled),
         "slide_post_rich_text": bool(settings.slide_post_rich_text_enabled),

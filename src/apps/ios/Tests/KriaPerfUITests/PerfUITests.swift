@@ -701,6 +701,12 @@ final class PerfUITests: XCTestCase {
         saveCloseReopen("testSaveRebaseLocalOriginals", saveEditorEnvironment.merging(["KRIA_EDITOR_LOCAL_SOURCES": "1"]) { $1 })
     }
 
+    /// `testSaveRebaseDownloads` with `editor_source_identity_cache` off: its counters must equal the baseline's.
+    func testSaveRebaseDownloadsIdentityCacheOff() {
+        saveCloseReopen("testSaveRebaseDownloadsIdentityCacheOff",
+                        saveEditorEnvironment.merging(["KRIA_EDITOR_SOURCE_IDENTITY_CACHE": "0"]) { $1 })
+    }
+
     private func saveCloseReopen(_ test: String, _ environment: [String: String]) {
         continueAfterFailure = false
         let app = launchEditor(environment)
