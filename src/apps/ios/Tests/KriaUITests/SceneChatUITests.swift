@@ -74,8 +74,13 @@ final class SceneChatUITests: XCTestCase {
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
 
-    private func field(_ app: XCUIApplication) -> XCUIElement {
-        app.textViews["scene-editor-field"].exists ? app.textViews["scene-editor-field"] : app.textFields["scene-editor-field"]
+    private func field(_ app: XCUIApplication) -> XCUIElement { textInput(app, "scene-editor-field") }
+
+    /// A vertical SwiftUI field is a text view or a text field depending on the system; one query waits for either, so a
+    /// lookup made before the field appears cannot settle on the wrong type.
+    private func textInput(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@ AND (elementType == %d OR elementType == %d)", id,
+            XCUIElement.ElementType.textView.rawValue, XCUIElement.ElementType.textField.rawValue)).firstMatch
     }
 
     private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
@@ -318,10 +323,7 @@ final class SceneChatUITests: XCTestCase {
         app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
 
-    private func wordField(_ app: XCUIApplication, _ index: Int) -> XCUIElement {
-        let id = "scene-word-\(index)"
-        return app.textViews[id].exists ? app.textViews[id] : app.textFields[id]
-    }
+    private func wordField(_ app: XCUIApplication, _ index: Int) -> XCUIElement { textInput(app, "scene-word-\(index)") }
 
     private func replace(_ field: XCUIElement, with text: String) {
         field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
@@ -341,7 +343,7 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1713-chat-menu")
         app.buttons["Edit prompt"].tap()
 
-        let field = app.textViews["scene-change-field"].exists ? app.textViews["scene-change-field"] : app.textFields["scene-change-field"]
+        let field = textInput(app, "scene-change-field")
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         XCTAssertEqual(field.value as? String, "Eleven dots move from a 4-4-2 to a 4-3-3.", "the editor opens on the scene's prompt")
         field.typeText(" Big title: The switch that won it.")
@@ -423,6 +425,19 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "Try again still makes a new version")
     }
 
+    func testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart() {
+        let app = launch(["KRIA_CHAT_SCENE_CHANGE": "fail"])
+        makeOneScene(app)
+        change(app, "Try again")
+        XCTAssertTrue(waitForLabel(element(app, "scene-change-0-failed"), contains: "all the scenes you can today", timeout: 40),
+                      "the failed change says why")
+        XCTAssertTrue(element(app, "scene-state-0").label.contains("Added"), "the earlier scene stays")
+        XCTAssertTrue(version(app, "[v1] [sent 1]").exists)
+        shot(app, "kri1713-change-failed")
+        change(app, "Try again")
+        XCTAssertTrue(version(app, "[v1] [sent 2]").waitForExistence(timeout: 40), "another change can start after a failed one")
+    }
+
     func testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother() {
         let persist = UUID().uuidString
         let app = launch(["KRIA_CHAT_SCENE_CHANGE": "hold", "KRIA_GENERATED_MEDIA_PERSIST": persist])
@@ -462,6 +477,14 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertFalse(tryAgain.isEnabled, "no second change while one is made")
         XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "one change id made the new version")
         shot(app, "kri1713-editor-changed")
+
+        app.buttons["native-editor-scene-edit-prompt"].tap()
+        let prompt = textInput(app, "scene-change-field")
+        XCTAssertTrue(prompt.waitForExistence(timeout: 10), "Edit prompt opens in the panel")
+        prompt.typeText(" Bigger title.")
+        shot(app, "kri1713-editor-prompt")
+        app.buttons["scene-change-save"].tap()
+        XCTAssertTrue(version(app, "[v3] [sent 2]").waitForExistence(timeout: 40), "the edited prompt made the next version")
 
         app.buttons["native-editor-scene-edit-words"].tap()
         XCTAssertTrue(wordField(app, 0).waitForExistence(timeout: 10), "Edit words opens from the editor too")

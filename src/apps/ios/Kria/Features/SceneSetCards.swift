@@ -222,16 +222,23 @@ private struct SceneChoiceRow: View {
     }
 }
 
-/// A scene's prompt field: it stops at the server's 500 characters and shows a count from 400. `text` is the field's
-/// own state: a binding whose setter shortens the value leaves the field showing what was typed, so the limit is
-/// applied here, where the field sees it.
+/// A scene's prompt field: it stops at the server's 500 characters and shows a count from 400. The field owns its text:
+/// a binding whose setter shortens the value leaves the field showing what was typed, so the limit is applied here,
+/// where the field sees it.
 private struct ScenePromptField: View {
     private static let counterFrom = 400
 
-    @Binding var text: String
     /// `scene-editor` for a pick, `scene-change` for a made scene.
     let identifier: String
+    let changed: (String) -> Void
     @FocusState private var focused: Bool
+    @State private var text: String
+
+    init(initial: String, identifier: String, changed: @escaping (String) -> Void) {
+        self.identifier = identifier
+        self.changed = changed
+        _text = State(initialValue: initial)
+    }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -255,6 +262,7 @@ private struct ScenePromptField: View {
         .onChange(of: text) { _, value in
             let capped = ScenePickDraft.capped(value)
             if capped != value { text = capped }
+            changed(capped)
         }
     }
 
@@ -266,14 +274,6 @@ private struct SceneEditorCard: View {
     let current: SceneSet
     let editor: ScenePickDraft.Editor
     @ObservedObject var coordinator: SceneSetCoordinator
-    @State private var text: String
-
-    init(current: SceneSet, editor: ScenePickDraft.Editor, coordinator: SceneSetCoordinator) {
-        self.current = current
-        self.editor = editor
-        self.coordinator = coordinator
-        _text = State(initialValue: editor.text)
-    }
 
     private var scene: SceneSet.Scene? {
         if case .idea(let id) = editor.target { current.scenes.first { $0.id == id } } else { nil }
@@ -289,7 +289,7 @@ private struct SceneEditorCard: View {
 
     var body: some View {
         KriaQuestionCard(title: title, helper: scene.flatMap(SceneCardText.quoteLine)) {
-            ScenePromptField(text: $text, identifier: "scene-editor")
+            ScenePromptField(initial: editor.text, identifier: "scene-editor") { text in coordinator.changeDraft(current) { $0.setText(text) } }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { cancel; save }
                 VStack(spacing: 8) { save; cancel }
@@ -297,7 +297,6 @@ private struct SceneEditorCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scene-editor-card")
-        .onChange(of: text) { _, value in coordinator.changeDraft(current) { $0.setText(value) } }
     }
 
     private var cancel: some View {
@@ -356,18 +355,12 @@ private struct SceneChangePromptCard: View {
     let scene: SceneSet.Scene
     let card: String
     @ObservedObject var coordinator: SceneSetCoordinator
-    @State private var text: String
-
-    init(scene: SceneSet.Scene, card: String, coordinator: SceneSetCoordinator) {
-        self.scene = scene
-        self.card = card
-        self.coordinator = coordinator
-        _text = State(initialValue: coordinator.promptEdits[card] ?? scene.prompt)
-    }
 
     var body: some View {
         KriaQuestionCard(title: scene.title, helper: SceneCardText.quoteLine(scene)) {
-            ScenePromptField(text: $text, identifier: "scene-change")
+            ScenePromptField(initial: coordinator.promptEdits[card] ?? scene.prompt, identifier: "scene-change") { text in
+                coordinator.setPrompt(card: card, text)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { cancel; save }
                 VStack(spacing: 8) { save; cancel }
@@ -375,7 +368,6 @@ private struct SceneChangePromptCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scene-change-editor")
-        .onChange(of: text) { _, value in coordinator.setPrompt(card: card, value) }
     }
 
     private var cancel: some View {
@@ -714,7 +706,7 @@ struct SceneCardChanges: View {
                         Text(made.scene.title).kriaType(.button).foregroundStyle(KriaColor.ink)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    // Plain buttons, not the chat's menu: a menu item inside the Visuals panel did not fire its action.
+                    // Plain buttons, not the chat's menu: under XCUITest a menu item inside the Visuals panel did not fire (cause unknown).
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: 8) { actions }
                         VStack(alignment: .leading, spacing: 8) { actions }

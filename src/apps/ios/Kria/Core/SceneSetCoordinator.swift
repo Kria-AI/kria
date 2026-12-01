@@ -194,16 +194,16 @@ enum SceneWordsState: Equatable, Sendable {
         promptEdits[card] = ScenePickDraft.capped(text)
     }
 
-    func canSavePrompt(card: String) -> Bool { !ScenePickDraft.clean(promptEdits[card] ?? "").isEmpty }
+    func canSavePrompt(card: String) -> Bool { !ScenePickDraft.clean(promptEdits[card] ?? "").isEmpty && canChange(card: card) }
     func cancelPromptEdit(card: String) { promptEdits[card] = nil }
 
     func savePrompt(card: String) {
         guard canSavePrompt(card: card), let text = promptEdits[card] else { return }
-        promptEdits[card] = nil
-        startChange(card: card, .prompt(ScenePickDraft.clean(text)), operationID: nil)
+        // The prompt stays open unless a change was sent with it.
+        if startChange(card: card, .prompt(ScenePickDraft.clean(text)), operationID: nil) { promptEdits[card] = nil }
     }
 
-    func tryAgain(card: String) { startChange(card: card, .again, operationID: nil) }
+    func tryAgain(card: String) { _ = startChange(card: card, .again, operationID: nil) }
 
     /// Reads the words for the Edit words sheet. The change they make is fenced on the scene they came from.
     func loadWords(card: String) {
@@ -223,7 +223,7 @@ enum SceneWordsState: Equatable, Sendable {
     func saveWords(card: String, _ draft: SceneWordsDraft) {
         let changed = draft.changed
         guard !changed.isEmpty else { return }
-        startChange(card: card, .words(changed), operationID: draft.words.operationID)
+        _ = startChange(card: card, .words(changed), operationID: draft.words.operationID)
     }
 
     /// The creator edited a word the server refused: the old reason no longer describes it.
@@ -231,15 +231,17 @@ enum SceneWordsState: Equatable, Sendable {
 
     /// One change id per tap: a second tap finds the card busy and sends nothing, and every repeat of the request
     /// (a lost answer, an offline round) sends the same id and body, which the server answers as a poll.
-    private func startChange(card: String, _ request: SceneChangeBody.Request, operationID: String?) {
+    @discardableResult
+    private func startChange(card: String, _ request: SceneChangeBody.Request, operationID: String?) -> Bool {
         guard let made = madeScene(card: card), !isBusy(made.set),
-              let fence = operationID ?? made.scene.operationID else { return }
+              let fence = operationID ?? made.scene.operationID else { return false }
         let id = UUID().uuidString.lowercased()
         started.insert(Self.changeKey(id))
         changing.insert(card)
         submitting.insert(card)
         refusals[card] = nil
         enqueue(made.set.id, .change(card: card, id: id, body: SceneChangeBody(operationID: fence, request: request)))
+        return true
     }
 
     private func change(card: String, id: String, body: SceneChangeBody?) async {

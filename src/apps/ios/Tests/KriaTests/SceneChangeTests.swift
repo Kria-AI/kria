@@ -170,6 +170,21 @@ final class SceneChangeTests: XCTestCase {
                        "only the changed word, fenced on the scene the words came from")
     }
 
+    func testAPromptSavedWhileAnotherSceneOfTheSetChangesStaysOpenAndSendsNothing() async {
+        let client = FakeChangeClient()
+        client.answers = [.making, .ready]
+        let coordinator = coordinator(client)
+        coordinator.reconcile([set([row("a", "ready"), row("b", "ready")])])
+        coordinator.beginPromptEdit(card: "card-a")
+        coordinator.setPrompt(card: "card-a", "A stadium map")
+        coordinator.tryAgain(card: "card-b")
+        XCTAssertFalse(coordinator.canSavePrompt(card: "card-a"), "Save waits while the set writes its draft")
+        coordinator.savePrompt(card: "card-a")
+        XCTAssertEqual(coordinator.promptEdits["card-a"], "A stadium map", "her words are kept, not dropped")
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.changes.map(\.card), ["card-b", "card-b"], "nothing was sent for the open prompt")
+    }
+
     func testA409IsAConflictAndA422KeepsTheWordAndItsReason() async {
         let client = FakeChangeClient()
         client.failure = APIError.conflict(detail: ConflictDetail("This scene is still changing"))

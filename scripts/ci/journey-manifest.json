@@ -4551,7 +4551,7 @@
       ]
     },
     {
-      "id": "kri-1713-scene-change",
+      "id": "kri-1713-scene-change-iphone",
       "needs_native": true,
       "api_tests": "tests/kria/test_editor_capability_parity.py",
       "xctests": [
@@ -4563,6 +4563,7 @@
         "KriaTests/SceneChangeTests/testNoChangeStartsWhileAnythingOfTheSetWritesTheDraft",
         "KriaTests/SceneChangeTests/testARelaunchPollsTheChangeInFlightWithAnEmptyBodyOnce",
         "KriaTests/SceneChangeTests/testEditPromptIsFencedOnTheRowsSceneAndEditWordsOnTheScenesWordsWereReadFrom",
+        "KriaTests/SceneChangeTests/testAPromptSavedWhileAnotherSceneOfTheSetChangesStaysOpenAndSendsNothing",
         "KriaTests/SceneChangeTests/testA409IsAConflictAndA422KeepsTheWordAndItsReason",
         "KriaTests/SceneChangeTests/testOutdatedWordsSayWhyAndLeaveEditPromptAndTryAgain",
         "KriaTests/SceneChangeTests/testUndoBringsTheEarlierSceneBackOnlyWhenTheRowNamesAChange",
@@ -4574,6 +4575,7 @@
         "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
         "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo",
         "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",
+        "KriaUITests/SceneChatUITests/testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart",
         "KriaUITests/SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother",
         "KriaUITests/SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes"
       ],
