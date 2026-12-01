@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.101.0] - 2026-12-01
+
+### Changed
+- Review coordinated Picture ideas from Slider chat (KRI-1720) (#2633) <!-- release-pr: 2633 -->
+
 ## [0.91.100.0] - 2026-12-01
 
 ### Changed
