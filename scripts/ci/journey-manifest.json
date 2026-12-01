@@ -4220,6 +4220,19 @@
       ]
     },
     {
+      "id": "kri-1705-generated-scenes",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_scene_doc.py tests/pipeline/test_motion_scene.py tests/test_encoder_policy.py",
+      "paths": [
+        "src/apps/api/app/pipeline/scene_doc.py",
+        "src/apps/api/app/pipeline/scene_render.py",
+        "src/apps/api/app/pipeline/motion_scene.py",
+        "src/apps/api/app/cli/verify_scenes.py",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/tests/pipeline/test_scene_doc.py"
+      ]
+    },
+    {
       "id": "kri-1560-opening-titles",
       "needs_native": true,
       "api_tests": "tests/kria/test_kri1560_opening_titles_postgres.py tests/services/test_creative_copy_decisions.py tests/kria/test_creative_copy_planner.py",
