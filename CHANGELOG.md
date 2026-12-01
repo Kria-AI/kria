@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.75.0] - 2026-12-01
+
+### Changed
+- refactor(ios): one planner decides in-place versus rebuild for the live preview (KRI-1679) (#2608) <!-- release-pr: 2608 -->
+
 ## [0.91.74.0] - 2026-12-01
 
 ### Changed
