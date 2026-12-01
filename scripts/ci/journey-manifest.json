@@ -4444,6 +4444,20 @@
         "src/apps/ios/Tests/KriaUITests/NativeDimUITests.swift",
         "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/ClipDimCompositionTests.swift"
       ]
+    },
+    {
+      "id": "kri-1709-scene-sets",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_thread_events.py",
+      "paths": [
+        "docs/pipelines/scene-sets.md",
+        "src/apps/api/app/kria/scene_backend.py",
+        "src/apps/api/app/kria/scene_set.py",
+        "src/apps/api/app/routes/scene_sets.py",
+        "src/apps/api/app/services/scene_set_open.py",
+        "src/apps/api/app/tasks/scene_sets.py",
+        "src/apps/api/tests/routes/test_scene_thread_events.py"
+      ]
     }
   ]
 }

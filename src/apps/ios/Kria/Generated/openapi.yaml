@@ -2089,6 +2089,11 @@
             "title": "Runtime Versions",
             "type": "array"
           },
+          "scene_sets": {
+            "default": false,
+            "title": "Scene Sets",
+            "type": "boolean"
+          },
           "slide_post_chat_edit": {
             "default": false,
             "title": "Slide Post Chat Edit",
