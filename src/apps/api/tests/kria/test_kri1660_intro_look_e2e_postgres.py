@@ -22,9 +22,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
+import os
 import uuid
 from contextlib import ExitStack
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -682,6 +685,21 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
     chat = Chat(user_id, thread_id, _wire(monkeypatch))
     token = bind_sending_build(INTRO_STYLES_PROTOCOL)
     choices = []
+    capture_path = os.environ.get("KRI1660_SAVED_INTRO_FIXTURE_OUT") if needs_title else None
+    capture = {"variant": variant, "drafts": []}
+
+    def capture_head(draft, style):
+        if capture_path:
+            capture["drafts"].append(
+                {
+                    "snapshot": {
+                        key: copy.deepcopy(draft.snapshot_json[key])
+                        for key in ("kind", "edit_format", "editor_payload")
+                    },
+                    "style": style,
+                }
+            )
+
     try:
         offer = None
         if needs_title:
@@ -711,6 +729,15 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                 candidate.payload,
             )
             offer = await chat.send("Use this wording", {}, option="approve")
+            if capture_path:
+                with sync_session() as db:
+                    row = db.scalar(
+                        select(CreatorEditDraft).where(
+                            CreatorEditDraft.thread_id == thread_id,
+                            CreatorEditDraft.is_head.is_(True),
+                        )
+                    )
+                    capture_head(row, "plain")
         for _ in range(2):
             if offer is None:
                 offer = await chat.send("Try intro styles", {})
@@ -734,6 +761,7 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                 assert draft.snapshot_json["kind"] == "editor"
                 payload = draft.snapshot_json["editor_payload"]
                 rows = payload["text_elements"]
+                capture_head(draft, option["key"])
                 assert payload.get("timeline_slots") is None and payload.get("mix") is None
                 assert db.get(Job, ready.id).assembly_plan == before
                 assert db.get(PlanItem, item_id).current_job_id == ready.id
@@ -753,6 +781,8 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                 layers == option["preview"]["text_layers"] and fonts == option["preview"]["fonts"]
             )
             offer = None
+        if capture_path:
+            Path(capture_path).write_text(json.dumps(capture, ensure_ascii=False, indent=2) + "\n")
         stale = await chat.send("Try intro styles", {})
         card = stale.payload["choice_question"]
         stale_option = card["options"][0]
