@@ -35,15 +35,13 @@ enum SceneCardText {
         return scene.quoteStart.map { "\(quote) · \(clock($0))" } ?? quote
     }
 
-    /// KRI-1737: whether the scene plays over her video or pauses it, so she knows the video gets longer.
-    static func modeLine(_ mode: SceneSet.Scene.Mode, length: Double?) -> String {
-        switch (mode, length) {
-        case (.segment, let length?):
-            let added = Duration.seconds(length.rounded()).formatted(.units(allowed: [.seconds], width: .abbreviated))
-            return String(localized: "Plays on its own · video gets \(added) longer")
-        case (.segment, nil): return String(localized: "Plays on its own · video gets longer")
-        case (.cover, _): return String(localized: "Plays over your video")
-        }
+    /// KRI-1737: a scene that pauses her video says so and how much longer the video gets. A cover, the usual case,
+    /// says nothing.
+    static func modeLine(_ mode: SceneSet.Scene.Mode, length: Double?) -> String? {
+        guard mode == .segment else { return nil }
+        guard let length else { return String(localized: "Plays on its own · video gets longer") }
+        let added = Duration.seconds(length.rounded()).formatted(.units(allowed: [.seconds], width: .abbreviated))
+        return String(localized: "Plays on its own · video gets \(added) longer")
     }
 
     static func timeLine(_ scene: SceneSet.Scene) -> String {
@@ -510,8 +508,8 @@ private struct SceneProgressRow: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(scene.title).kriaType(.button).foregroundStyle(scene.state == .undone ? KriaColor.mutedInk : KriaColor.ink)
             Text(SceneCardText.timeLine(scene)).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-            if scene.state == .making || scene.state == .ready {
-                Text(SceneCardText.modeLine(scene.placedMode, length: scene.length)).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+            if scene.state == .making || scene.state == .ready, let mode = SceneCardText.modeLine(scene.placedMode, length: scene.length) {
+                Text(mode).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                     .accessibilityIdentifier("scene-mode-\(index)")
             }
             state

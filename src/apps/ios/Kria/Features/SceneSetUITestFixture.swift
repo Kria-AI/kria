@@ -28,18 +28,20 @@ enum SceneSetUITestFixture {
 
     static var isEnabled: Bool { environment["KRIA_CHAT_SCENE_SETS"] == "1" }
 
-    /// The second idea pauses the video (`segment`, KRI-1737); the others play over it.
+    /// `KRIA_CHAT_SCENE_SEGMENT_IDEA=1`: the second idea pauses the video (`segment`, KRI-1737); otherwise every idea
+    /// plays over it.
     private static var ideas: [(title: String, shows: String, quote: String, start: Double, length: Double, mode: String)] {
+        let second = environment["KRIA_CHAT_SCENE_SEGMENT_IDEA"] == "1" ? "segment" : "cover"
         if environment["KRIA_CHAT_SCENE_IDEAS"] == "long" {
             return [
                 ("İkinci yarıda dörtlü savunmadan üçlü savunmaya geçişin bütün hikâyesi", "Yeşil bir saha, on bir nokta 4-4-2'den 4-3-3'e kayıyor ve ortada büyük bir başlık beliriyor.", "ikinci yarıda dörtlü savunmayı bıraktık", 12, 4, "cover"),
-                ("Topa sahip olma oranı yüzde altmış sekiz", "Büyük bir sayı sıfırdan altmış sekize sayıyor.", "الاستحواذ كان ثمانية وستين بالمئة", 31, 3, "segment"),
+                ("Topa sahip olma oranı yüzde altmış sekiz", "Büyük bir sayı sıfırdan altmış sekize sayıyor.", "الاستحواذ كان ثمانية وستين بالمئة", 31, 3, second),
                 ("Maçı değiştiren üç şey", "Her biri söylendiğinde beliren üç satırlık bir liste.", "üç şey değişti", 44, 6, "cover"),
             ]
         }
         return [
             ("The 4-3-3 switch", "Eleven dots move from a 4-4-2 to a 4-3-3.", "a 4-3-3 after half-time", 12, 4, "cover"),
-            ("68% of the ball", "A big number counts up to 68%.", "68 percent possession", 31, 3, "segment"),
+            ("68% of the ball", "A big number counts up to 68%.", "68 percent possession", 31, 3, second),
             ("Three things that changed", "A list, one line as you say each.", "three things changed", 44, 6, "cover"),
         ]
     }

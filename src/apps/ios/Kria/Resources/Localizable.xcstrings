@@ -29340,22 +29340,6 @@
         }
       }
     },
-    "Plays over your video" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Läuft über deinem Video"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Videonun üzerinde oynar"
-          }
-        }
-      }
-    },
     "Plays quietly under your voice." : {
       "localizations" : {
         "de" : {
