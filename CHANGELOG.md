@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.73.0] - 2026-12-01
+
+### Changed
+- perf(kria): a chat update carries the reads that followed it (KRI-1682) (#2606) <!-- release-pr: 2606 -->
+
 ## [0.91.72.0] - 2026-12-01
 
 ### Changed
