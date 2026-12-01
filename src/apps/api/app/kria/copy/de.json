@@ -117,6 +117,8 @@
     "Add some clips and I’ll plan a first version.": "Füg ein paar Clips hinzu, dann plane ich eine erste Version.",
     "Add the song you lip-synced to and I'll caption its lyrics.": "Füg den Song hinzu, zu dem du Lip-Sync gemacht hast, dann setze ich den Songtext als Untertitel.",
     "Add your song first and I'll use it.": "Füg zuerst deinen Song hinzu, dann nutze ich ihn.",
+    "A scene can't pause this video yet: it has {lanes}": "Für eine Szene kann dieses Video noch nicht anhalten: es hat {lanes}",
+    "Add a scene": "Szene hinzufügen",
     "Added a scene": "Szene hinzugefügt",
     "Added a shadow to the captions": "Schatten zu den Untertiteln hinzugefügt",
     "Added the filming hour to {count} clip.": "Aufnahmezeit bei {count} Clip ergänzt.",

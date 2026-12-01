@@ -247,9 +247,9 @@ def _op_add_scene_segment(state: Any, op: dict[str, Any]) -> None:
     if blocked:
         raise KriaEditorOpError(
             say(
-                en="A scene can't pause this video yet: it has "
-                + ", ".join(b.replace("_", " ") for b in blocked),
-                tr="Bu videoda bir sahne için video henüz durdurulamıyor",
+                en="A scene can't pause this video yet: it has {lanes}",
+                tr="Bu videoda bir sahne için video henüz durdurulamıyor: {lanes} var",
+                lanes=", ".join(b.replace("_", " ") for b in blocked),
             )
         )
     length = float(asset.duration_s)
