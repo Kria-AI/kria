@@ -315,12 +315,13 @@ def _run_streaming(
             _remove(partial)
             raise SceneRenderError("scene render timed out") from exc
     try:
-        if deno_rc != 0:
-            raise SceneRenderError(f"scene renderer failed (rc={deno_rc}): {_tail(deno_log_path)}")
+        # A dead FFmpeg also fails Deno with a broken pipe, so report FFmpeg's own error first.
         if ffmpeg_rc != 0:
             raise SceneRenderError(
                 f"scene encode failed (rc={ffmpeg_rc}): {_tail(ffmpeg_log_path)}"
             )
+        if deno_rc != 0:
+            raise SceneRenderError(f"scene renderer failed (rc={deno_rc}): {_tail(deno_log_path)}")
         probe = probe_video(partial)
         if (probe["width"], probe["height"], probe["frames"]) != (CANVAS_W, CANVAS_H, frames):
             raise SceneRenderError(

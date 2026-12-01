@@ -419,34 +419,42 @@ def streaming_failures(out_dir: Path) -> list[dict[str, Any]]:
     return cases
 
 
-def controls() -> list[tuple[str, dict[str, Any]]]:
-    """Each must FAIL the drawn-text verdicts while skipping the checker."""
+def controls() -> list[tuple[str, dict[str, Any], str]]:
+    """Each must FAIL the drawn-text verdicts, for its own reason, while skipping the checker."""
     black = {"type": "solid", "color": "#000000"}
     return [
-        ("past_canvas_edge", _doc(_text(x=1000, width=600, max_lines=1))),
-        ("in_caption_zone", _doc(_text(y=1520, max_lines=1))),
-        ("grey_on_black", _doc(_text(color="#333333", max_lines=1), background=black)),
+        ("past_canvas_edge", _doc(_text(x=1000, width=600, max_lines=1)), "ink clipped"),
+        ("in_caption_zone", _doc(_text(y=1520, max_lines=1)), "text_in_caption_zone"),
+        (
+            "grey_on_black",
+            _doc(_text(color="#333333", max_lines=1), background=black),
+            "contrast",
+        ),
         (
             "word_cannot_fit",
             _doc(_text(text="Supercalifragilisticexpialidocious", width=300, max_lines=1, size=80)),
+            "does not fit",
         ),
-        ("below_readable_size", _doc(_text(size=24, max_lines=1))),
+        ("below_readable_size", _doc(_text(size=24, max_lines=1)), "drawn at"),
     ]
 
 
-def run_control(name: str, raw: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+def run_control(name: str, raw: dict[str, Any], expected: str, out_dir: Path) -> dict[str, Any]:
     doc = SceneDoc.model_validate(raw)
     check = check_scene_doc(raw)
     frame = doc.duration_frames // 2
     receipt = render_unchecked(
         doc, None, stills=(frame,), stills_dir=str(out_dir / "frames" / name)
     )
+    reasons = [reason for verdict in receipt.text for reason in verdict.reasons]
     return {
         "name": name,
+        "expected_reason": expected,
         "checker_errors": [issue.code for issue in check.errors],
+        "checker_repairs": [issue.code for issue in check.repairs],
         "text": _verdicts(receipt),
         "stills": [str(Path(p).relative_to(out_dir)) for p in receipt.stills.values()],
-        "ok": not receipt.ok,
+        "ok": any(expected in reason for reason in reasons),
     }
 
 
@@ -518,7 +526,9 @@ def run(out_dir: Path, *, render_scale: float, only: str | None) -> dict[str, An
                 run_failure_case(*case, out_dir, assets) for case in failure_list()
             ]
         report["streaming"] = streaming_failures(out_dir)
-        report["controls"] = [run_control(name, raw, out_dir) for name, raw in controls()]
+        report["controls"] = [
+            run_control(name, raw, expected, out_dir) for name, raw, expected in controls()
+        ]
     sections: list[Callable[[], list[dict[str, Any]]]] = [
         lambda: report["references"],
         lambda: report["failure_list"],
