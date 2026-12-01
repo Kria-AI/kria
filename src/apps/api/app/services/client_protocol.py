@@ -27,6 +27,9 @@ APPROVAL_CLIENT_PROTOCOL_FIELD = "approval_client_protocol"
 CLIENT_FEATURES_HEADER = "X-Kria-Client-Features"
 APPROVAL_CLIENT_FEATURES_FIELD = "approval_client_features"
 SPEAKER_SECTIONS_FEATURE = "speakerSections"
+# KRI-1709: a build at `scene_set_min_client_protocol` that has no scene card would show nothing
+# for a `scene_set` event, so scene routes and events are for a build that names the card here.
+SCENE_SETS_FEATURE = "sceneSets"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -166,6 +169,8 @@ MONTAGE_LAYOUTS_PROTOCOL = 65
 MONTAGE_LAYOUTS_FEATURE = "montageLayouts"
 
 LANDSCAPE_INTRO_PREVIEW_PROTOCOL = 66
+
+SCENE_SET_PROTOCOL = 67
 
 
 def caption_style_scope_supported() -> bool:

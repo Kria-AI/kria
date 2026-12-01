@@ -1494,6 +1494,7 @@ _BOOKKEEPING_EVENTS = frozenset(
         "song_range_set",
         "speaker_background_set",
         "overlay_set",
+        "scene_set",
     }
 )
 _QUESTION_EVENTS = frozenset(

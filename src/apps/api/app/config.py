@@ -1923,6 +1923,10 @@ class Settings(BaseSettings):
     # declaring `X-Kria-Client-Protocol` >= this are told the capability, may write or read them.
     # Kill switch: `fly secrets set OVERLAY_SET_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
     overlay_set_min_client_protocol: int = 61
+    # The `scene_set` thread events (GENERATED_SCENES_ENABLED + _USER_IDS, defined with the scene
+    # asset above, plus a registered scene backend): only builds declaring `X-Kria-Client-Protocol`
+    # >= this are told the capability, may write or read them. Docs: docs/pipelines/scene-sets.md.
+    scene_set_min_client_protocol: int = 67
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
     kria_suggester_model: str = "gpt-6.1-sol"
