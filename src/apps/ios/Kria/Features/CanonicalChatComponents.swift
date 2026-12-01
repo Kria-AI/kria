@@ -1030,8 +1030,8 @@ struct ReadyStage: View {
                 : AnyLayout(HStackLayout(spacing: 13))
             cardLayout {
                 Group {
-                    if let posterURL = project.posterURL {
-                        AsyncImage(url: posterURL) { phase in
+                    if let posterURL = project.posterURL, let key = project.posterCacheKey {
+                        CachedPosterImage(url: posterURL, key: key) { phase in
                             if let image = phase.image {
                                 image.resizable().scaledToFill()
                             } else if phase.error == nil {

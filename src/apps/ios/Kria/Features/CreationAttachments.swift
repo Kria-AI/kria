@@ -1012,10 +1012,15 @@ struct AttachmentSheet: View {
         let canRetry = asset.status == "failed" && asset.retryable != false && !mutatingVisual && autoRetry.canRetryManually(asset.id)
         return KriaMediaRow(name: name, status: status, trailing: trailing,
                             onRetry: canRetry ? { Task { await retry(asset) } } : nil, onFill: asFootage) {
-            AnyView(AsyncImage(url: asset.previewURL ?? (asset.kind == "image" ? asset.displayURL : nil)) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                KriaThumbnailPlaceholder(systemImage: asset.kind == "image" ? "photo" : "video")
+            AnyView(Group {
+                if let url = asset.thumbnailURL, let key = asset.thumbnailCacheKey {
+                    CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
+                        if let image = phase.image { image.resizable().scaledToFill() }
+                        else { KriaThumbnailPlaceholder(systemImage: asset.kind == "image" ? "photo" : "video") }
+                    }
+                } else {
+                    KriaThumbnailPlaceholder(systemImage: asset.kind == "image" ? "photo" : "video")
+                }
             })
         }
         .accessibilityIdentifier("visual-row-\(asset.id)")
@@ -1197,7 +1202,12 @@ struct CreationAttachmentThumbnail: View {
         Group {
             if media.kind == "audio" { Image(systemName: media.isSong ? "music.note" : "waveform") }
             else if let image = UIImage(contentsOfFile: CreationMediaPreview.url(mediaID: media.id).path) { Image(uiImage: image).resizable().scaledToFill() }
-            else { AsyncImage(url: media.previewURL) { image in image.resizable().scaledToFill() } placeholder: { Image(systemName: "video") } }
+            else if let url = media.previewURL, let key = media.thumbnailCacheKey {
+                CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { Image(systemName: "video") }
+                }
+            }
+            else { Image(systemName: "video") }
         }.frame(width: 52, height: 64).clipped().clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

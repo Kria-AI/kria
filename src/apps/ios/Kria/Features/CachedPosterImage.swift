@@ -9,17 +9,20 @@ struct CachedPosterImage<Content: View>: View {
     let key: String
     /// Only the image cache, never `url`: a row restored from an earlier launch, whose signed URL may have expired.
     var cacheOnly = false
+    var variant: SlidePostImageCache.Variant = .poster
     let content: (AsyncImagePhase) -> Content
     @State private var phase: AsyncImagePhase
     @State private var shownKey: String?
 
-    init(url: URL, key: String, cacheOnly: Bool = false, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
+    init(url: URL, key: String, cacheOnly: Bool = false, variant: SlidePostImageCache.Variant = .poster,
+         @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
         self.url = url
         self.key = key
         self.cacheOnly = cacheOnly
+        self.variant = variant
         self.content = content
         // A picture already decoded in memory is on the first frame, with no placeholder in between.
-        if let hit = SlidePostImageCache.library.cachedImage(assetID: key, variant: .poster) {
+        if let hit = SlidePostImageCache.library.cachedImage(assetID: key, variant: variant) {
             _phase = State(initialValue: .success(Image(uiImage: hit)))
             _shownKey = State(initialValue: key)
         } else {
@@ -29,21 +32,23 @@ struct CachedPosterImage<Content: View>: View {
     }
 
     var body: some View {
-        content(phase).task(id: "\(key)|\(cacheOnly)") { await load() }
+        // Until a picture is shown, a freshly signed URL retries (a failed or expired one never reloads by itself);
+        // once shown, re-signs change nothing.
+        content(phase).task(id: "\(key)|\(cacheOnly)|\(shownKey == key ? "" : url.absoluteString)") { await load() }
     }
 
     private func load() async {
         guard shownKey != key else { return }
         phase = .empty
         if cacheOnly {
-            if let image = await SlidePostImageCache.library.storedImage(assetID: key, variant: .poster) {
+            if let image = await SlidePostImageCache.library.storedImage(assetID: key, variant: variant) {
                 phase = .success(Image(uiImage: image))
                 shownKey = key
             }
             return
         }
         do {
-            let image = try await SlidePostImageCache.library.image(assetID: key, variant: .poster, url: url)
+            let image = try await SlidePostImageCache.library.image(assetID: key, variant: variant, url: url)
             phase = .success(Image(uiImage: image))
             shownKey = key
         } catch {

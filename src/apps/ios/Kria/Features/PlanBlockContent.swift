@@ -119,8 +119,8 @@ struct PlanClipTile: View {
                 .fill(LinearGradient(colors: [Color(red: 0.92, green: 0.93, blue: 0.95), Color(red: 0.82, green: 0.84, blue: 0.88)], startPoint: .top, endPoint: .bottom))
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
-            } else if let url = clip.thumbnailURL {
-                AsyncImage(url: url) { phase in
+            } else if let url = clip.thumbnailURL, let key = clip.thumbnailCacheKey {
+                CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
                     if let loaded = phase.image { loaded.resizable().scaledToFill() } else { Color.clear }
                 }
             }
