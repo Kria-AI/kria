@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.84.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene idea proposer (#2622) <!-- release-pr: 2622 -->
+
 ## [0.91.83.0] - 2026-12-01
 
 ### Changed
