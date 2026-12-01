@@ -224,20 +224,23 @@ private struct SceneChoiceRow: View {
 
 /// A scene's prompt field: it stops at the server's 500 characters and shows a count from 400. The field owns its text:
 /// a binding whose setter shortens the value leaves the field showing what was typed, so the limit is applied here,
-/// where the field sees it.
+/// where the field sees it. `kept` is the draft's capped text: the count reads it, and its change redraws the field,
+/// which brings a field that ran past the limit back to it.
 private struct ScenePromptField: View {
     private static let counterFrom = 400
 
+    let kept: String
     /// `scene-editor` for a pick, `scene-change` for a made scene.
     let identifier: String
     let changed: (String) -> Void
     @FocusState private var focused: Bool
     @State private var text: String
 
-    init(initial: String, identifier: String, changed: @escaping (String) -> Void) {
+    init(kept: String, identifier: String, changed: @escaping (String) -> Void) {
+        self.kept = kept
         self.identifier = identifier
         self.changed = changed
-        _text = State(initialValue: initial)
+        _text = State(initialValue: kept)
     }
 
     var body: some View {
@@ -266,7 +269,7 @@ private struct ScenePromptField: View {
         }
     }
 
-    private var length: Int { ScenePickDraft.length(text) }
+    private var length: Int { ScenePickDraft.length(kept) }
 }
 
 /// The prompt of one idea, one own prompt, or a new own prompt, edited inside the card.
@@ -289,7 +292,7 @@ private struct SceneEditorCard: View {
 
     var body: some View {
         KriaQuestionCard(title: title, helper: scene.flatMap(SceneCardText.quoteLine)) {
-            ScenePromptField(initial: editor.text, identifier: "scene-editor") { text in coordinator.changeDraft(current) { $0.setText(text) } }
+            ScenePromptField(kept: editor.text, identifier: "scene-editor") { text in coordinator.changeDraft(current) { $0.setText(text) } }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { cancel; save }
                 VStack(spacing: 8) { save; cancel }
@@ -358,7 +361,7 @@ private struct SceneChangePromptCard: View {
 
     var body: some View {
         KriaQuestionCard(title: scene.title, helper: SceneCardText.quoteLine(scene)) {
-            ScenePromptField(initial: coordinator.promptEdits[card] ?? scene.prompt, identifier: "scene-change") { text in
+            ScenePromptField(kept: coordinator.promptEdits[card] ?? scene.prompt, identifier: "scene-change") { text in
                 coordinator.setPrompt(card: card, text)
             }
             ViewThatFits(in: .horizontal) {
