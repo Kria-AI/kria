@@ -4285,10 +4285,12 @@
     {
       "id": "kri-1611-intro-scene-pick",
       "needs_native": false,
-      "api_tests": "tests/pipeline/test_intro_scene_pick.py tests/pipeline/test_intro_scene.py tests/pipeline/test_phone_title_look.py",
+      "api_tests": "tests/pipeline/test_intro_scene_pick.py tests/pipeline/test_intro_scene.py tests/pipeline/test_phone_title_look.py tests/tasks/test_intro_look_montage_worker.py",
       "paths": [
         "src/apps/api/app/pipeline/intro_scene_pick.py",
-        "src/apps/api/tests/pipeline/test_intro_scene_pick.py"
+        "src/apps/api/app/pipeline/phone_title_look.py",
+        "src/apps/api/tests/pipeline/test_intro_scene_pick.py",
+        "src/apps/api/tests/tasks/test_intro_look_montage_worker.py"
       ]
     },
     {
