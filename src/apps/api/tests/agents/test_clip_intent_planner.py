@@ -2578,3 +2578,48 @@ def test_kri993_on_prompt_keeps_a_blank_line_around_the_scope_paragraph() -> Non
     on = _agent().render_prompt(ClipIntentPlannerInput(creator_request="x", clip_exclusions=True))
     assert "\n\nAn edit limited to a subject" in on
     assert "`exclusive` is false on every other intent.\n\nShowing a clip when" in on
+
+
+def test_venue_salvage_keeps_real_clip_instruction_using_the_same_words() -> None:
+    quote = 'Write "Leeds" on the Leeds station clip'
+    derived = {
+        "op": "caption",
+        "attribute": "Leeds",
+        "creator_text": "Leeds",
+        "source_quote": "The bar in Leeds was called Berry Hall",
+    }
+    actual = {
+        "op": "caption",
+        "attribute": "Leeds station clip",
+        "creator_text": "Leeds",
+        "source_quote": quote,
+    }
+    user_request = f"The bar in Leeds was called Berry Hall. {quote}."
+    parsed = _agent().parse(
+        json.dumps({"intents": [derived, actual]}),
+        ClipIntentPlannerInput(
+            creator_request=user_request, venue_copies=[("Berry Hall", "Leeds")]
+        ),
+    )
+    assert parsed.salvage_question is None
+    assert parsed.silent_drops == {"venue_card_component": 1}
+    assert [(row.attribute, row.creator_text) for row in parsed.intents] == [
+        ("Leeds station clip", "Leeds"),
+    ]
+
+
+def test_venue_salvage_does_not_hide_a_different_malformed_clip_instruction() -> None:
+    raw = {
+        "op": "caption",
+        "attribute": "Leeds station clip",
+        "creator_text": "Leeds",
+        "source_quote": "not said",
+    }
+    with pytest.raises(SchemaError, match="was rejected"):
+        _agent().parse(
+            json.dumps({"intents": [raw]}),
+            ClipIntentPlannerInput(
+                creator_request="Then show the name and location. Berry Hall is in Leeds.",
+                venue_copies=[("Berry Hall", "Leeds")],
+            ),
+        )

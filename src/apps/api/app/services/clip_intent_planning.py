@@ -112,6 +112,7 @@ def _inventory_key(planner_input: ClipIntentPlannerInput, request: str) -> str:
         "clip_facts": planner_input.clip_facts,
         "reply_language": planner_input.reply_language,
         "clip_exclusions": planner_input.clip_exclusions,
+        **({"venue_copies": planner_input.venue_copies} if planner_input.venue_copies else {}),
     }
     return hashlib.sha256(json.dumps(basis, sort_keys=True).encode()).hexdigest()
 
@@ -1330,6 +1331,7 @@ async def plan_and_resolve_clip_intents(
     kept_labels: Sequence[KeptLabel] = (),
     shot_captions: bool = True,
     whole_video_texts: Sequence[str] = (),
+    venue_copies: Sequence[tuple[str, str]] = (),
     sequence_texts: Sequence[str] = (),
     checked_inventory: Any = None,
     brief_anchors: Mapping[str, str] | None = None,
@@ -1399,6 +1401,7 @@ async def plan_and_resolve_clip_intents(
         generated_brief=generated_brief,
         candidate_intents=candidate_intents,
         confirmed_titles=list(confirmed_titles or ()),
+        venue_copies=list(venue_copies),
         available_clip_count=len(clips),
         **({"clip_facts": True} if clip_facts_on else {}),
         reply_language=current_reply_language(),

@@ -1688,7 +1688,30 @@ VENUE_REQUEST = (
 )
 
 
-def _venue_brief(**timing) -> CreativeBrief:
+def _venue_brief(*, legacy=False, **timing) -> CreativeBrief:
+    if legacy:
+        return CreativeBrief(
+            version=1,
+            requirements=[
+                BriefRequirement(id="r1", kind="text", scope="title", literal=VENUE_TITLE),
+                BriefRequirement(
+                    id="r2",
+                    kind="text",
+                    scope="per_clip",
+                    literal="Berry Hall",
+                    description="Show the bar’s name after the opening hook.",
+                ),
+                BriefRequirement(
+                    id="r3",
+                    kind="text",
+                    scope="per_clip",
+                    literal="Leeds",
+                    description=(
+                        "Show the location after the opening hook, along with the bar’s name."
+                    ),
+                ),
+            ],
+        )
     return CreativeBrief(
         version=1,
         requirements=[
@@ -1711,7 +1734,12 @@ def _venue_brief(**timing) -> CreativeBrief:
 
 @pytest.mark.parametrize(
     ("timing", "expected_window"),
-    [({}, None), ({"start_s": 5, "end_s": 7}, (5, 7)), ({"start_s": 1}, "no_fit")],
+    [
+        ({}, None),
+        ({"start_s": 5, "end_s": 7}, (5, 7)),
+        ({"start_s": 1}, "no_fit"),
+        ({"legacy": True}, None),
+    ],
 )
 def test_after_opening_venue_renders_exact_copy_on_the_native_timeline(
     harness,
@@ -1765,3 +1793,46 @@ def test_after_opening_venue_never_uses_the_model_briefs_unproven_place():
 
     assert not anchored
     assert bound == brief
+
+
+def test_mis_scoped_venue_normalization_preserves_a_real_neighbor_and_needs_explicit_card():
+    from app.kria.venue_copy import normalize_venue_copy
+
+    brief = _venue_brief(legacy=True)
+    clip = BriefRequirement(
+        id="r4",
+        kind="text",
+        scope="per_clip",
+        literal="Leeds",
+        description="Add the city to the station clip after the opener.",
+    )
+    brief = brief.model_copy(update={"requirements": [*brief.requirements, clip]})
+
+    result = normalize_venue_copy(brief, f'{VENUE_REQUEST} Add "Leeds" to the station clip.')
+
+    assert [r.id for r in result.live()] == ["r1", "r2", "r4"]
+    assert result.live()[-1] == clip
+    without_card = f"Berry Hall is in Leeds. Use this hook: {VENUE_TITLE}."
+    assert normalize_venue_copy(brief, without_card) == brief
+    negative = f"Berry Hall is in Leeds. Use this hook: {VENUE_TITLE}. "
+    negative += "Do not show the name and location after that."
+    assert normalize_venue_copy(brief, negative) == brief
+    different_turn = brief.model_copy(
+        update={
+            "requirements": [
+                *brief.requirements[:2],
+                brief.requirements[2].model_copy(update={"source_turn_id": "a different turn"}),
+                *brief.requirements[3:],
+            ],
+        }
+    )
+    assert normalize_venue_copy(different_turn, VENUE_REQUEST) == different_turn
+    conflicting = brief.model_copy(
+        update={
+            "requirements": [
+                *brief.requirements,
+                brief.requirements[2].model_copy(update={"id": "r5", "literal": "York"}),
+            ],
+        }
+    )
+    assert normalize_venue_copy(conflicting, f"{VENUE_REQUEST} In York.") == conflicting

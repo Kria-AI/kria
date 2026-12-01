@@ -39,6 +39,7 @@ from app.kria.brief import (
     start_fresh_updates,
 )
 from app.kria.reply_language import conversation_language_line, model_language
+from app.kria.venue_copy import venue_brief_guidance
 from app.pipeline.prompt_loader import load_prompt
 
 # A fingerprint of these files (app/agents/_prompt_fingerprint.py): main_creator.py is listed
@@ -48,6 +49,7 @@ BRIEF_EXTRACTOR_PROMPT_SOURCES = (
     "app/agents/brief_extractor.py",
     "app/agents/main_creator.py",
     "app/kria/brief.py",
+    "app/kria/venue_copy.py",
     "app/kria/reply_language.py",  # the CHAT LANGUAGE line
     "app/agents/prompt_vocab.py",
     "app/agents/_schemas/text_animation_phases.py",  # {{TEXT_ANIMATION_EDGES}}
@@ -197,8 +199,9 @@ class BriefExtractorAgent(Agent[BriefExtractionInput, BriefExtractionOutput]):
             user_message=input.user_message,
             conversation=json.dumps(input.conversation, ensure_ascii=False),
             # Parent KRI-1151: the planner says whether the item can pause the take for a clip.
-            brief_section=_narrow_brief_section(
-                input.insert_clips_open, input.photo_placement_open
+            brief_section=(
+                _narrow_brief_section(input.insert_clips_open, input.photo_placement_open)
+                + venue_brief_guidance(input.user_message)
             ),
             preview_scope_choice=(
                 "`preview` for text suggestions or wording options the creator wants to see "

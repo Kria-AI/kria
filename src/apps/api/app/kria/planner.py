@@ -182,7 +182,7 @@ from app.kria.turn_outcome import (
     refusal_diagnostics,
     stamp_outcome,
 )
-from app.kria.venue_copy import after_opening_venue
+from app.kria.venue_copy import after_opening_venue, bind_venue_copy, normalize_venue_copy
 from app.kria.voiceover_clips import keep_every_voiceover_clip
 from app.models import (
     ContentPlan,
@@ -5093,6 +5093,10 @@ async def _plan_turn_clip_intents(
     shot_captions = shot_captions_safe(effective_brief, shot_labels)
     kept_labels = await _load_kept_labels(db, item_id) if effective_brief is not None else []
     whole_video_texts = whole_video_text_asks(effective_brief)
+    _, grounded_venue = bind_venue_copy(effective_brief, inputs.raw_creator_request or user_message)
+    venue_copies = tuple(
+        names for req in grounded_venue if (names := after_opening_venue(req)) is not None
+    )
     sequence_texts = sequence_text_literals(effective_brief)
     # KRI-1067: a filming-order brief's first / last clip the inventory may leave out.
     brief_anchors = stated_anchors(effective_brief) if wants_capture_order else {}
@@ -5143,6 +5147,7 @@ async def _plan_turn_clip_intents(
         **({} if shot_captions else {"shot_captions": False}),
         # KRI-945: a caption for the brief's researched text or title is never asked.
         **({"whole_video_texts": whole_video_texts} if whole_video_texts else {}),
+        **({"venue_copies": venue_copies} if venue_copies else {}),
         # 29 Ekim: the brief's word-by-word text is the text lane's, never a caption.
         **({"sequence_texts": sequence_texts} if sequence_texts else {}),
         **({"checked_inventory": checked_inventory} if checked_inventory else {}),
@@ -10135,6 +10140,7 @@ async def _plan_live_turn(
             reason="request_extraction_failed",
             cause={**_recovery_cause("apply_updates", exc), "error": str(exc)[:80]},
         )
+    effective = normalize_venue_copy(effective, inputs.raw_creator_request or user_message)
     effective_request = render_brief_request(effective, latest_message=user_message)
     if (
         len(outputs) > 1

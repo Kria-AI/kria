@@ -51,6 +51,7 @@ from app.kria.brief import LONG_REQUEST_MAX_UPDATES, BriefUpdate, parse_brief_up
 from app.kria.reply_language import conversation_language_line, model_language
 from app.kria.take_trim import refile_take_trim
 from app.kria.text_sequence import last_quoted_literal, refile_text_sequences
+from app.kria.venue_copy import venue_brief_guidance
 from app.pipeline.phone_talking_cutaways import HOOK_FREE_S, MAX_WINDOW_S, TAIL_FREE_S
 from app.pipeline.phone_talking_mentions import SOUND_WINDOW_S
 from app.pipeline.prompt_loader import load_prompt
@@ -97,6 +98,7 @@ MAIN_CREATOR_PROMPT_SOURCES = (
     "app/agents/_writing_context.py",
     "app/kria/reply_language.py",
     "app/kria/brief.py",
+    "app/kria/venue_copy.py",
     "app/pipeline/phone_talking_cutaways.py",
     "app/pipeline/phone_talking_mentions.py",
     "app/agents/skills/edit-story/SKILL.md",
@@ -1927,6 +1929,7 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
                     chosen_videos_taught(input.capability_manifest),
                     photo_placement_open=photo_placement_taught(input.capability_manifest),
                 )
+                + venue_brief_guidance(input.user_message)
                 if input.brief_enabled
                 else ""
             ),

@@ -17,6 +17,7 @@ from app.agents._schemas.creator_agent import CREATOR_REQUEST_MAX_CHARS
 from app.kria.reply_language import current_reply_language, prompt_language_line, say_in
 from app.kria.speed_ask import says_clip_speed
 from app.kria.text_trim import trim_at_word
+from app.kria.venue_copy import requests_venue_card
 from app.pipeline.prompt_loader import load_prompt
 from app.schemas.clip_intents import (
     CREATOR_CAPTION_MAX_CHARS,
@@ -327,6 +328,44 @@ def _preview(raw_intent: object, language: str | None = None) -> str:
     text = " ".join(_sanitize_text(value).split()) if isinstance(value, str) else ""
     # KRI-552: whole words only; "...restart the kilometer t" read like a broken message.
     return trim_at_word(text, _LABEL_PREVIEW_CHARS).strip() or fallback
+
+
+def _is_venue_component(
+    raw: object, venue_copies: list[tuple[str, str]], sources: tuple[str, ...]
+) -> bool:
+    if not venue_copies or not isinstance(raw, dict) or raw.get("op") not in ("caption", "label"):
+        return False
+    attribute = raw.get("attribute")
+    copy = raw.get("creator_text")
+    if not isinstance(attribute, str) or (copy is not None and not isinstance(copy, str)):
+        return False
+    component = _norm(attribute)
+    if copy and _norm(copy) != component:
+        return False
+    quote = raw.get("source_quote")
+    quote = _norm(quote) if isinstance(quote, str) else ""
+    for name, city in venue_copies:
+        name, city = _norm(name), _norm(city)
+        if component not in (name, city):
+            continue
+        if not quote or quote in (name, city) or not any(quote in source for source in sources):
+            return True
+        # Preserve any separate clip ask with these same words. A plain statement
+        # identifying the venue and city is not a separate clip instruction.
+        words = set(_words(quote))
+        metadata = {"venue", "bar", "place", "club", "spot"}
+        action = {"clip", "clips", "shot", "footage", "caption", "label", "write"}
+        if (
+            words & metadata
+            and words & {"called", "named", "is", "was"}
+            and not words & action
+            and _creator_spelling(name, (quote,), ignore_case=False) is not None
+            and _creator_spelling(city, (quote,), ignore_case=False) is not None
+        ):
+            return True
+        if requests_venue_card(quote):
+            return True
+    return False
 
 
 def _ask_preview(raw_intent: object, sources: tuple[str, ...], language: str | None) -> str:
@@ -1274,6 +1313,9 @@ class ClipIntentPlannerInput(BaseModel):
     confirmed_titles: list[ConfirmedTitleCopy] = Field(
         default_factory=list, max_length=2, exclude_if=lambda value: not value
     )
+    venue_copies: list[tuple[str, str]] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     available_clip_count: int | None = Field(default=None, ge=0, exclude_if=lambda v: v is None)
     # KRI-189: CLIP_FACTS is on for this creator, so the prompt also teaches the
     # fact-based `order_by` field. Omitted from dumps when off (byte-identical).
@@ -1468,6 +1510,9 @@ class ClipIntentPlannerAgent(Agent[ClipIntentPlannerInput, ClipIntentPlannerOutp
         silent: list[str] = []
         unexpressed: list[str] = []
         for index, raw_intent in enumerate(raw_intents):
+            if _is_venue_component(raw_intent, input.venue_copies, sources):
+                silent.append("venue_card_component")
+                continue
             try:
                 intent = self._build_intent(raw_intent, sources, input, index=index, silent=silent)
             except _IntentUnexpressible:

@@ -971,3 +971,106 @@ async def test_repeating_a_venue_name_does_not_offer_the_city_as_an_outro(
     live = chat.brief().live()
     assert any(row.facts == VENUE_DETAILS["facts"] for row in live)
     assert any(row.scope == "title" and row.literal == VENUE_OPENING for row in live)
+
+
+MISSCOPED_VENUE_ROWS = [
+    {
+        "kind": "text",
+        "scope": "per_clip",
+        "literal": "Berry Hall",
+        "description": "Show the bar’s name after the opening hook.",
+    },
+    {
+        "kind": "text",
+        "scope": "per_clip",
+        "literal": "Leeds",
+        "description": "Show the location after the opening hook, along with the bar’s name.",
+    },
+]
+
+
+@pytest.mark.parametrize("restatement", [False, True])
+@pytest.mark.parametrize("paraphrased", [False, True])
+async def test_misscoped_venue_copy_does_not_trigger_clip_salvage(
+    monkeypatch,
+    restatement,
+    paraphrased,
+):
+    user_id, thread_id = _seed()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    components = copy.deepcopy(MISSCOPED_VENUE_ROWS)
+    creator_request = VENUE_REQUEST
+    if paraphrased:
+        components[0]["description"] = "After the intro, reveal the venue name."
+        components[1]["description"] = "Display the city after the opener, beside the venue name."
+        creator_request = (
+            "The bar is Berry Hall in Leeds. "
+            f"Let’s add a hook saying {VENUE_OPENING}. After the opener, display its name and city."
+        )
+    restatement_request = (
+        "The venue is Berry Hall, in Leeds"
+        if paraphrased
+        else "The bar in Leeds was called Berry Hall"
+    )
+    if restatement:
+        # Persist the already-broken v1 as an older deployment would have done.
+        with monkeypatch.context() as legacy:
+            for module in ("app.kria.brief", "app.kria.planner"):
+                legacy.setattr(f"{module}.normalize_venue_copy", lambda brief, _source: brief)
+            await chat.send(
+                creator_request,
+                {
+                    "main_creator": {
+                        "action": {
+                            "kind": "ask_user",
+                            "question": "Which bar?",
+                            "reason_code": "clarify",
+                        },
+                        "brief_updates": [VENUE_TITLE, *components],
+                    }
+                },
+            )
+        assert [row.literal for row in chat.brief().live() if row.scope == "per_clip"] == [
+            "Berry Hall",
+            "Leeds",
+        ]
+    output = _propose(
+        intents=[],
+        updates=[] if restatement else [VENUE_TITLE, *components],
+        opening_title=VENUE_OPENING,
+    )
+    output.pop("creative_decision")
+    output["action"]["render_intent_evidence"] = {
+        "opening_title": f"add a hook saying {VENUE_OPENING}"
+    }
+    # Parser-invalid caption candidates: the words are real, the footprint that
+    # the clip inventory invented is not a creator-owned source quote.
+    rows = [
+        {
+            "op": "caption",
+            "attribute": word,
+            "creator_text": word,
+            "source_quote": restatement_request
+            if paraphrased and restatement
+            else ("invented specific clip"),
+        }
+        for word in ("Berry Hall", "Leeds")
+    ]
+    if not restatement and not paraphrased:
+        rows.insert(0, VENUE_CAPTION)
+    reply = await chat.send(
+        restatement_request if restatement else creator_request,
+        {"main_creator": output, "clip_intent_planner": rows},
+    )
+    assert "couldn't confirm" not in (reply.content or "")
+    assert "clip instructions" not in (reply.content or "")
+    assert chat.models.calls["resolver"] == 0
+    assert chat.strategy.get("opening_title") == VENUE_OPENING
+    assert chat.readiness().get("ready"), chat.readiness()
+    brief = chat.brief()
+    if restatement:
+        assert brief.version == 2
+    live = brief.live()
+    assert any(row.scope == "title" and row.literal == VENUE_OPENING for row in live)
+    assert any(row.facts == VENUE_DETAILS["facts"] for row in live)
+    assert not any(row.scope == "per_clip" for row in live)

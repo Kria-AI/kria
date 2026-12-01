@@ -59,6 +59,7 @@ from app.kria.reply_language import detect_chat_language
 from app.kria.select_asks import withdrawn_photo_asks
 from app.kria.spoken_text_ask import with_valid_hold_fact
 from app.kria.text_shape_ask import TEXT_SHAPE_FACT, with_text_shape
+from app.kria.venue_copy import normalize_venue_copy, venue_copy_source_turn
 from app.models import CreationThreadEvent, CreativeBriefVersion, CreatorAgentTurn
 from app.schemas.clip_intents import asks_clip_description
 from app.schemas.text_style_intent import normalize_title_animation
@@ -966,7 +967,8 @@ def apply_updates(
         else:
             requirements.append(req)
     requirements.extend(incoming)
-    return CreativeBrief(version=prior.version, requirements=requirements)
+    merged = CreativeBrief(version=prior.version, requirements=requirements)
+    return normalize_venue_copy(merged, creator_text or "") or merged
 
 
 def new_requirements(before: CreativeBrief | None, after: CreativeBrief) -> list[BriefRequirement]:
@@ -1965,9 +1967,20 @@ def persist_brief_version_sync(
             )
         return result
     prior = load_latest_brief_sync(db, thread_id)
+    source_turn = venue_copy_source_turn(prior)
+    old_venue_request = ""
+    if source_turn is not None:
+        try:
+            source_id = uuid.UUID(source_turn)
+        except ValueError:
+            pass
+        else:
+            old_venue_request = _creator_turn_text_sync(db, thread_id, source_id) or ""
+    repaired = normalize_venue_copy(prior, old_venue_request)
     if (
         order_replacement is None
         and not updates
+        and repaired == prior
         and not (
             record_empty
             and prior is None
@@ -2001,6 +2014,8 @@ def persist_brief_version_sync(
             creator_text=creator_text,
             server_removed_ids=server_removed_ids,
         )
+    if order_replacement is None and old_venue_request:
+        merged = normalize_venue_copy(merged, old_venue_request) or merged
     next_version = (
         int(
             db.execute(
