@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.79.0] - 2026-12-01
+
+### Changed
+- perf(api): chat list loads only the job and thread columns it returns (KRI-1701) (#2613) <!-- release-pr: 2613 -->
+
 ## [0.91.78.0] - 2026-12-01
 
 ### Changed
