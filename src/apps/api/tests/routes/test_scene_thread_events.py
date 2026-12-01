@@ -110,6 +110,8 @@ class Backend:
         self.undo_fails = False
         self.entered = threading.Event()
         self.release: threading.Event | None = None
+        self.thread_id: uuid.UUID | None = None
+        self.lock_probes = 0
 
     def propose_ideas(self, *, owner_id, item_id, request):  # noqa: ANN001, ANN201
         self.propose_calls.append(request)
@@ -120,7 +122,21 @@ class Backend:
             raise RuntimeError("proposer down")
         return self.ideas
 
+    def _thread_is_unlocked(self) -> None:
+        """A real backend edits the draft and reads the thread: it must not wait on a lock the
+        route still holds, so the recorder takes the same lock without waiting."""
+        if self.thread_id is None:
+            return
+        with sync_session() as db:
+            db.execute(
+                select(CreationThread.id)
+                .where(CreationThread.id == self.thread_id)
+                .with_for_update(nowait=True)
+            )
+            self.lock_probes += 1
+
     def make_scene(self, *, owner_id, item_id, spec, event_id):  # noqa: ANN001, ANN201
+        self._thread_is_unlocked()
         self.make_calls.append({"spec": spec, "event_id": event_id})
         if event_id not in self.made:
             if spec.prompt in self.unknown:
@@ -142,6 +158,7 @@ class Backend:
         return SceneMade(state, event_id, placement, failure)  # type: ignore[arg-type]
 
     def undo_scene(self, *, owner_id, item_id, placement_id):  # noqa: ANN001, ANN201
+        self._thread_is_unlocked()
         if self.undo_fails:
             raise RuntimeError("draft locked")
         self.undo_calls.append(placement_id)
@@ -164,6 +181,7 @@ def seeded():
     user_id, thread_id, _session_id = _seed_runtime_project()
     with sync_session() as db:
         item_id = db.get(CreationThread, thread_id).active_plan_item_id
+    scene_backend.backend().thread_id = thread_id
     return SimpleNamespace(user_id=user_id, thread_id=thread_id, item_id=item_id)
 
 
@@ -701,6 +719,24 @@ async def test_f11_a_failed_undo_leaves_the_scene_ready_and_can_be_repeated(seed
     assert _events(seeded, set_id=set_id)[-1].payload["scenes"][0]["state"] == "ready"
     backend.undo_fails = False
     assert (await _undo(seeded, set_id, a)).scenes[0].state == "undone"
+
+
+@pytest.mark.asyncio
+async def test_f11_the_backend_runs_with_no_lock_held_on_the_thread(seeded, backend):
+    backend.stall_first = {"shows 0"}
+    set_id, (a, b) = await _picked_set(seeded, backend)
+    await _make(seeded, set_id, a)
+    await _make(seeded, set_id, a)
+    await _make(seeded, set_id, b)
+    await _undo(seeded, set_id, b)
+    assert backend.lock_probes == 4
+
+
+def test_f11_the_worker_task_module_imports_and_stays_dark_with_the_flag_off(monkeypatch):
+    from app.tasks.scene_sets import enqueue_server_scene_set
+
+    monkeypatch.setattr(settings, "generated_scenes_enabled", False)
+    assert enqueue_server_scene_set(uuid.uuid4(), creator_id=uuid.uuid4()) is False
 
 
 # -- F12 -----------------------------------------------------------------------------------

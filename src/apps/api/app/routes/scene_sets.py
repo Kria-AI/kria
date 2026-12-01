@@ -79,20 +79,23 @@ async def make_scene(
     """Make one picked scene, repeat a request that was cut off or poll one still in flight, or
     retry a failed one. A relaunch repeats it for every scene still ``making``."""
     backend = scene_set.admit(user.id, native_client, client_protocol)
+    owner_id = user.id
     done, spec, attempt, item_id = await scene_set.begin_make(
-        db, thread_id, user.id, set_id, scene_id
+        db, thread_id, owner_id, set_id, scene_id
     )
     if done is not None:
         return done
     made = await run_in_threadpool(
         lambda: backend.make_scene(
-            owner_id=user.id,
+            owner_id=owner_id,
             item_id=item_id,
             spec=spec,
             event_id=scene_set.attempt_event_id(str(set_id), str(scene_id), attempt),
         )
     )
-    return await scene_set.finish_make(db, thread_id, user.id, set_id, scene_id, attempt, made=made)
+    return await scene_set.finish_make(
+        db, thread_id, owner_id, set_id, scene_id, attempt, made=made
+    )
 
 
 @thread_router.post(
@@ -108,8 +111,9 @@ async def undo_scene(
     client_protocol: KriaClientProtocol = None,
 ):
     backend = scene_set.admit(user.id, native_client, client_protocol)
+    owner_id = user.id
     done, placement_id, item_id = await scene_set.begin_undo(
-        db, thread_id, user.id, set_id, scene_id
+        db, thread_id, owner_id, set_id, scene_id
     )
     if done is not None:
         return done
@@ -117,10 +121,10 @@ async def undo_scene(
         if placement_id is not None:
             await run_in_threadpool(
                 lambda: backend.undo_scene(
-                    owner_id=user.id, item_id=item_id, placement_id=placement_id
+                    owner_id=owner_id, item_id=item_id, placement_id=placement_id
                 )
             )
     except Exception:
         log.warning("scene_set_undo_failed", thread_id=thread_id, exc_info=True)
         raise HTTPException(502, "Could not take the scene out right now") from None
-    return await scene_set.finish_undo(db, thread_id, user.id, set_id, scene_id)
+    return await scene_set.finish_undo(db, thread_id, owner_id, set_id, scene_id)

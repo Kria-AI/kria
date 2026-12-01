@@ -444,7 +444,9 @@ async def begin_make(
             raise HTTPException(409, "This scene cannot be made again")
         row.update(state="making", attempt=row["attempt"] + 1, error_code=None, retryable=False)
         await _save(db, thread, sets, str(set_id))
-    return None, _spec(row), row["attempt"], item_id
+    spec, attempt = _spec(row), row["attempt"]
+    await db.rollback()  # the backend call must not run under the thread lock
+    return None, spec, attempt, item_id
 
 
 async def finish_make(
@@ -502,7 +504,9 @@ async def begin_undo(
         return _view(str(set_id), rec), None, thread.active_plan_item_id
     if row["state"] != "ready":
         raise HTTPException(409, "Only a finished scene can be undone")
-    return None, row["placement_id"], thread.active_plan_item_id
+    placement_id, item_id = row["placement_id"], thread.active_plan_item_id
+    await db.rollback()  # the backend call must not run under the thread lock
+    return None, placement_id, item_id
 
 
 async def finish_undo(
