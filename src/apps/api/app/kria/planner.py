@@ -3740,6 +3740,10 @@ async def _load_creator_inputs(
         ],
         capability_manifest=manifest_for_model,
         creative_copy_state=compact_copy_state,
+        montage_external_visuals=(
+            settings.clip_intents_enabled
+            and getattr(manifest_for_model, "edit_format", None) == "montage"
+        ),
         # KRI-520: bound per Kria turn by the task; None leaves the prompt unchanged.
         reply_language=current_reply_language(),
         # KRI-815: footage attached and no voiceover (the claim's own predicate).
