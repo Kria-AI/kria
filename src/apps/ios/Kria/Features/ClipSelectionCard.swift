@@ -443,8 +443,8 @@ struct ClipThumbnailView: View {
             KriaColor.zinc.opacity(0.14)
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
-            } else if let url = media.previewURL {
-                AsyncImage(url: url) { phase in
+            } else if let url = media.previewURL, let key = media.thumbnailCacheKey {
+                CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
                     if let loaded = phase.image { loaded.resizable().scaledToFill() } else { placeholder }
                 }
             } else {
