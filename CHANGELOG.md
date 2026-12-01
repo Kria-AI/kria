@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.103.0] - 2026-12-01
+
+### Changed
+- feat(scenes): open scene sets after a render (KRI-1723) (#2636) <!-- release-pr: 2636 -->
+
 ## [0.91.102.0] - 2026-12-01
 
 ### Changed
