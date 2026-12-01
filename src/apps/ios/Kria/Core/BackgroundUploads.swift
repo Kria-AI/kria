@@ -295,6 +295,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// can cancel the work. Keyed `"<projectID>|<assetIdentifier>"`.
     private var selectionTasks: [String: Task<Void, Never>] = [:]
     private var earlyPreviewTasks: [UUID: Task<Void, Never>] = [:]
+    private var pickPreviewTasks: [UUID: Task<Void, Never>] = [:]
     /// Crash-resume tasks, so un-choosing a clip that a relaunch is resuming can stop it. Without this
     /// the resumed upload would carry on and attach a clip the user had already un-ticked.
     private var resumeTasks: [UUID: Task<Void, Never>] = [:]
@@ -315,6 +316,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     static let pickSettleDelay: Duration = .milliseconds(500)
     /// Waits until a pick's settle deadline. A seam so tests can park a pick there or skip the wait.
     var pickSettle: @MainActor (ContinuousClock.Instant) async throws -> Void = { try await Task.sleep(until: $0, clock: .continuous) }
+    /// Where a Photos pick's thumbnail comes from at the tap: the picker's own image cache, keyed by asset identifier.
+    /// The upload bench swaps the source; whatever it yields goes through the same write as a real pick.
+    var pickThumbnails: @MainActor (String) -> AsyncStream<UIImage> = { GalleryThumbnailLoader.shared.images(assetIdentifier: $0) }
     /// Re-runs the intake of a clip that never got an upload record because the server stayed busy
     /// (nothing for `retryUpload(recordID:)` to find). Keyed by the failure's id; only honored while
     /// that failure is still listed.
@@ -647,6 +651,9 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     /// can be shown while it is still being prepared and uploaded. Best-effort: on failure there is
     /// simply no thumbnail yet, and the attach step tries again.
     private func startEarlyPreview(of file: URL, recordID: UUID) {
+        // The file's own frame becomes the clip's poster once attached (`finalize`), so the picker's image stops here.
+        // If no frame can be read, the picker's image stays.
+        pickPreviewTasks.removeValue(forKey: recordID)?.cancel()
         guard earlyPreviewTasks[recordID] == nil else { return }
         earlyPreviewTasks[recordID] = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -655,7 +662,20 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         }
     }
 
+    /// The picker already drew this asset, so its row shows that image from the tap instead of waiting for the export.
+    private func startPickPreview(assetIdentifier: String, recordID: UUID) {
+        let images = pickThumbnails(assetIdentifier)
+        pickPreviewTasks[recordID] = Task { @MainActor [weak self] in
+            for await image in images {
+                // Checked after every wait: an untick, a failed export or the export's own frame may have taken over.
+                guard !Task.isCancelled, let self, let data = image.jpegData(compressionQuality: 0.8) else { return }
+                if CreationMediaPreview.write(data, recordID: recordID) { previewVersion += 1 }
+            }
+        }
+    }
+
     private func discardEarlyPreview(recordID: UUID) {
+        pickPreviewTasks.removeValue(forKey: recordID)?.cancel()
         earlyPreviewTasks[recordID]?.cancel()
         CreationMediaPreview.discard(recordID: recordID)
     }
@@ -664,6 +684,8 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     func finishEarlyPreviewForTesting(recordID: UUID) async {
         await earlyPreviewTasks[recordID]?.value
     }
+
+    func pickPreviewForTesting(recordID: UUID) -> Task<Void, Never>? { pickPreviewTasks[recordID] }
     #endif
 
     /// Duration is UI metadata, never an admission requirement. Start this from
@@ -793,6 +815,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         let recordID = UUID()
         if montageFootage { rememberMontageFootage([recordID.uuidString], projectID: request.projectID) }
         claim(request, recordID: recordID)
+        startPickPreview(assetIdentifier: request.assetIdentifier, recordID: recordID)
         let work = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.selectionTasks[key] = nil }
@@ -825,6 +848,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 }
             } catch {
                 if let loaded { try? FileManager.default.removeItem(at: loaded) }
+                self.discardEarlyPreview(recordID: recordID)
                 self.releaseSelection(recordID: recordID, projectID: request.projectID)
                 if !(error is CancellationError) {
                     self.recordFailure(id: recordID, projectID: request.projectID, role: request.role, filename: String(localized: "Selected item"), message: String(localized: "This file couldn’t be read. Try Files or choose it again."), selectionKey: key)
@@ -1170,6 +1194,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         for (pid, var selection) in photoSelections {
             for (key, entry) in selection.entries where entry.mediaID == nil && !live.contains(entry.recordID) {
                 selection.entries[key] = nil
+                CreationMediaPreview.discard(recordID: entry.recordID)
                 changed = true
             }
             photoSelections[pid] = selection.entries.isEmpty ? nil : selection
@@ -2272,6 +2297,8 @@ enum CreationUploadError: LocalizedError {
         guard !Task.isCancelled, let data = await jpegData(for: localURL), !Task.isCancelled else { return false }
         return write(data, to: url(recordID: recordID))
     }
+
+    static func write(_ data: Data, recordID: UUID) -> Bool { write(data, to: url(recordID: recordID)) }
 
     /// Makes the thumbnail available under the media id: reuses the early one, or generates it now.
     static func finalize(recordID: UUID, localURL: URL, mediaID: String) async {

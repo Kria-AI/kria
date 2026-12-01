@@ -987,6 +987,7 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
         let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
         coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration, backgroundActivity: RecordingBackgroundActivityAssertion(), maxConcurrentCloudPreparations: cloudSlots)
         coordinator.pickSettle = { _ in }
+        coordinator.pickThumbnails = { _ in AsyncStream { $0.finish() } }
         // Weak: the harness is a test's local and can be gone before tearDown clears the handler.
         UploadRetryProtocol.handler = { [weak self] transport in
             guard let self, transport.request.httpMethod != "PUT" else { return }
@@ -1045,11 +1046,12 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
 
     @discardableResult
     /// `exporting`: Photos is still handing the file over, until the selection is cancelled.
-    func select(_ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, exporting: Bool = false, attached: Set<String> = [], contents: Data? = nil) throws -> URL {
+    func select(_ identifier: String, role: CreationMediaRole = .clip, itemID: String? = nil, exporting: Bool = false, export: HeldExport? = nil, attached: Set<String> = [], contents: Data? = nil) throws -> URL {
         let file = FileManager.default.temporaryDirectory.appending(path: "pick-\(UUID().uuidString).mp4")
         try (contents ?? Data("clip \(identifier)".utf8)).write(to: file)
         let work = coordinator.select(.init(assetIdentifier: identifier, projectID: projectID, role: role, purpose: .cloudRenderSource, itemID: itemID, limit: nil, attachedMediaIDs: attached)) {
             if exporting { try await Task.sleep(for: .seconds(3600)) }
+            try await export?.wait()
             return file
         }
         started.append(work)
@@ -1092,6 +1094,57 @@ private let reservationResponse = Data(#"[{"media_id":"clip-1","upload_url":"htt
     func cancelled() async { for await _ in cancellations { return } }
 
     func release() { waiting?.resume(); waiting = nil }
+}
+
+/// A Photos export the test ends: `finish()` hands the file over, `fail(_:)` throws.
+@MainActor private final class HeldExport {
+    private var waiting: CheckedContinuation<Void, Error>?
+
+    func wait() async throws { try await withCheckedThrowingContinuation { waiting = $0 } }
+    func finish() { waiting?.resume(); waiting = nil }
+    func fail(_ error: Error) { waiting?.resume(throwing: error); waiting = nil }
+}
+
+/// The picker's images for one asset: `first` at once, `late` only when the test calls `deliverLate()`, the way an
+/// opportunistic Photos request hands over a quick image and then a better one.
+private final class PickerImages: @unchecked Sendable {
+    private let first: UIImage
+    private let late: UIImage
+    private let (handedOver, noteHandedOver) = AsyncStream<Void>.makeStream()
+    private let (lateGate, openLateGate) = AsyncStream<Void>.makeStream()
+    private var delivered = 0
+
+    init(first: UIImage = pickerImage(.red), late: UIImage = pickerImage(.blue)) {
+        self.first = first
+        self.late = late
+    }
+
+    var stream: AsyncStream<UIImage> {
+        AsyncStream(unfolding: { [self] in
+            delivered += 1
+            switch delivered {
+            case 1: return first
+            case 2:
+                // Asked for the next image, so the first has been dealt with.
+                noteHandedOver.yield()
+                for await _ in lateGate { break }
+                return late
+            default: return nil
+            }
+        })
+    }
+
+    /// Returns once the coordinator has taken the first image and asked for the next.
+    func firstTaken() async { for await _ in handedOver { return } }
+
+    func deliverLate() { openLateGate.yield(); openLateGate.finish() }
+}
+
+private func pickerImage(_ color: UIColor) -> UIImage {
+    UIGraphicsImageRenderer(size: CGSize(width: 24, height: 40)).image { context in
+        color.setFill()
+        context.fill(CGRect(x: 0, y: 0, width: 24, height: 40))
+    }
 }
 
 /// The persisted `PreparingUpload` entries under `key`, as `recoverInterruptedPreparations` sees them.
@@ -1442,6 +1495,97 @@ extension BackgroundUploadRetryTests {
         _ = await h.deselect("asset-1")
         XCTAssertFalse(FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: inFlight.key).path),
                        "un-choosing it must not leave its thumbnail behind")
+    }
+
+    // KRI-1700: the picker already holds a thumbnail for every tile, so a pick's row shows it from the tap instead of
+    // waiting for Photos to hand the file over. Ways these can go wrong: the image is written after the row has been
+    // read and nothing tells the row (`previewVersion`); a picker image that arrives late overwrites the export's own
+    // frame, or rewrites a preview that an untick or a failed export already removed; the export's frame never
+    // replaces the picker image, so the poster the clip keeps after attach (`finalize` moves it to the media id) is
+    // the picker's square crop instead of a frame of the uploaded file.
+
+    private func recordID(_ h: SelectionHarness, _ identifier: String) throws -> UUID {
+        try XCTUnwrap(h.coordinator.photoSelections[h.projectID.uuidString]?.entries.values.first { $0.assetIdentifier == identifier }?.recordID)
+    }
+
+    func testAPickShowsThePickerThumbnailWhilePhotosIsStillExporting() async throws {
+        let h = harness()
+        h.coordinator.pickThumbnails = { _ in AsyncStream { $0.yield(pickerImage(.red)); $0.finish() } }
+        try h.select("asset-1", exporting: true)
+        let id = try recordID(h, "asset-1")
+
+        await (try XCTUnwrap(h.coordinator.pickPreviewForTesting(recordID: id), "the pick starts its thumbnail at the tap")).value
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: id).path), "the row has an image")
+        XCTAssertGreaterThan(h.coordinator.previewVersion, 0, "and the row is told to read it")
+        XCTAssertEqual(h.received, 0, "while Photos is still exporting")
+        XCTAssertTrue(h.coordinator.inFlight.isEmpty)
+        _ = await h.deselect("asset-1")
+    }
+
+    func testUntickingAPickRemovesItsPickerThumbnailEvenIfAnotherImageArrives() async throws {
+        let h = harness()
+        let images = PickerImages()
+        h.coordinator.pickThumbnails = { _ in images.stream }
+        try h.select("asset-1", exporting: true)
+        let id = try recordID(h, "asset-1")
+        let preview = try XCTUnwrap(h.coordinator.pickPreviewForTesting(recordID: id), "the pick starts its thumbnail at the tap")
+        await images.firstTaken()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: id).path))
+
+        let outcome = await h.deselect("asset-1")
+        images.deliverLate()
+        await preview.value
+
+        XCTAssertEqual(outcome, .discarded)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: id).path),
+                       "an un-ticked pick leaves no thumbnail, even when Photos hands over a better image afterwards")
+    }
+
+    func testTheExportedFrameReplacesThePickerThumbnailAndALatePickerImageNeverOverwritesIt() async throws {
+        let video = try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")))
+        let h = harness(answerImmediately: false)
+        let images = PickerImages()
+        h.coordinator.pickThumbnails = { _ in images.stream }
+        let export = HeldExport()
+        try h.select("asset-1", export: export, contents: video)
+        let id = try recordID(h, "asset-1")
+        let url = CreationMediaPreview.url(recordID: id)
+        let preview = try XCTUnwrap(h.coordinator.pickPreviewForTesting(recordID: id), "the pick starts its thumbnail at the tap")
+        await images.firstTaken()
+        let picker = try Data(contentsOf: url)
+
+        export.finish()
+        await h.requests(1)   // staged, early preview started, reservation held
+        await h.coordinator.finishEarlyPreviewForTesting(recordID: id)
+        let exported = try Data(contentsOf: url)
+        XCTAssertNotEqual(exported, picker, "the uploaded file's own frame replaces the picker image")
+
+        images.deliverLate()
+        await preview.value
+        XCTAssertEqual(try Data(contentsOf: url), exported, "a picker image that arrives later never overwrites the export's frame")
+        _ = await h.deselect("asset-1")
+    }
+
+    func testAPickWhoseExportFailsLeavesNoThumbnail() async throws {
+        let h = harness()
+        let images = PickerImages()
+        h.coordinator.pickThumbnails = { _ in images.stream }
+        let export = HeldExport()
+        try h.select("asset-1", export: export)
+        let id = try recordID(h, "asset-1")
+        let preview = try XCTUnwrap(h.coordinator.pickPreviewForTesting(recordID: id), "the pick starts its thumbnail at the tap")
+        await images.firstTaken()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: id).path))
+
+        export.fail(LibraryAssetExportError.noResource)
+        await h.finishSelections()
+        images.deliverLate()
+        await preview.value
+
+        XCTAssertEqual(h.coordinator.failures.map(\.id), [id], "the failure is listed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: id).path),
+                       "and no thumbnail is left behind, even when Photos hands over a better image afterwards")
     }
 
     func testUnchoosingAnAssetTheCoordinatorNeverHeardOfIsHarmless() async {
