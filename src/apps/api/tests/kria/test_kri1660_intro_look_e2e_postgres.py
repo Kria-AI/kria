@@ -604,42 +604,13 @@ async def test_intro_look_selection_preserves_title_in_runtime(
         unbind_sending_build(token)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "needs_title,native_state",
-    [
-        (False, None),
-        (True, None),
-        (True, "roundtrip"),
-        (True, "changed_words"),
-        (True, "changed_position"),
-        (True, "changed_size"),
-    ],
-    ids=[
-        "existing-title",
-        "new-title",
-        "native-roundtrip",
-        "native-changed-words",
-        "native-changed-position",
-        "native-changed-size",
-    ],
-)
-async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(
-    monkeypatch, needs_title, native_state
-):
-    from sqlalchemy import select
-
+def _saved_talking_edit(monkeypatch, *, needs_title: bool, native: bool) -> SimpleNamespace:
+    """A ready portrait Talking edit (no title when ``needs_title``) and the chat that edits it.
+    ``native``: the phone sends its editor state, and the offered looks are pinned."""
     from app.cli import intro_styles_fixtures as fx
     from app.kria.brief import BriefUpdate
-    from app.models import (
-        CreationThreadEvent,
-        CreatorAgentApproval,
-        CreatorAgentSession,
-        CreatorEditDraft,
-    )
+    from app.models import CreatorAgentSession
     from app.pipeline import intro_styles
-    from app.pipeline.canvas import PORTRAIT
-    from app.services.client_protocol import bind_sending_build, unbind_sending_build
     from tests.kria.test_kri945_global_text_journey import Chat, _wire
 
     for key, value in fx.flag_overrides().items():
@@ -647,7 +618,7 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
     monkeypatch.setattr(settings, "kria_runtime_v2_enabled", True)
     monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
     monkeypatch.setattr("app.tasks.kria_runtime.extract_kria_brief.apply_async", lambda **_: None)
-    if native_state:
+    if native:
         monkeypatch.setattr(settings, "kria_editor_state_turns_enabled", True)
         # Stable fitted options, independently of the scratch database's job UUID.
         monkeypatch.setattr(intro_styles, "offer_seed", lambda *_: "d455ec0061b2731a")
@@ -704,7 +675,209 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
         session.target_variant_id = variant_id
         session.target_generation_id = variant["render_generation_id"]
         db.commit()
-    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    return SimpleNamespace(
+        user_id=user_id,
+        thread_id=thread_id,
+        item_id=item_id,
+        ready=ready,
+        before=before,
+        variant=variant,
+        chat=Chat(user_id, thread_id, _wire(monkeypatch)),
+    )
+
+
+def _head_draft(thread_id):
+    from sqlalchemy import select
+
+    from app.models import CreatorEditDraft
+
+    with sync_session() as db:
+        return db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.thread_id == thread_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+
+
+def _swift_json(value):
+    """``value`` after the phone decodes it as `JSONValue` and encodes it with `JSONEncoder`
+    (`Core/Services.swift`): every number is a Double, written without a fraction when whole."""
+    if value is None or isinstance(value, (bool, str)):
+        return value
+    if isinstance(value, (int, float)):
+        return int(value) if float(value).is_integer() else float(value)
+    if isinstance(value, dict):
+        return {key: _swift_json(item) for key, item in value.items()}
+    return [_swift_json(item) for item in value]
+
+
+def _ios_editor_state(thread_id, base_generation: str) -> dict:
+    """The `EditorStateRequest` build 2172 sends with a turn: `exportEditorStateSyncingDraft` first
+    stages the chat's head draft (KRI-529), then a changed text lane is each row as
+    `NativeEditorDocument.encodeText` writes it (the decoded row, with ``role`` null when it has
+    none) and a clean editor sends no lane (`EditorCommitRequest.encode`)."""
+    lanes: dict = {"remove_music": False, "editor_state_version": 2}
+    state: dict = {"version": 1, "client_state_id": str(uuid.uuid4()).upper(), "lanes": lanes}
+    head = _head_draft(thread_id)
+    if head is not None:
+        state["draft_revision"] = head.draft_revision
+        payload = head.snapshot_json["editor_payload"]
+        rows = (payload.get("sections") or {}).get("text_elements", payload.get("text_elements"))
+        if rows is not None:
+            lanes["text_elements"] = [
+                _swift_json(
+                    {**row, "role": row["role"] if isinstance(row.get("role"), str) else None}
+                )
+                for row in rows
+            ]
+    lanes["base_generation"] = state["base_generation"] = base_generation
+    return state
+
+
+def _outcome_of(turn_id) -> tuple[str, str] | None:
+    from app.kria.turn_outcome import read_outcome
+    from app.models import CreatorAgentTurn
+
+    with sync_session() as db:
+        return read_outcome((db.get(CreatorAgentTurn, turn_id).plan_json or {}).get("diagnostics"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pick_key", ["grotesk_pen", "none"])
+@pytest.mark.parametrize("editor_open", [False, True], ids=["no-editor-state", "ios-editor-state"])
+async def test_approved_wording_asks_the_look_before_the_title_is_added(
+    monkeypatch, editor_open, pick_key
+):
+    """KRI-1734: approving generated wording on a saved Talking edit asks for the look and stages
+    nothing; her tap adds the title in that look, or "Just the title" adds it plain, in one draft.
+    A later restyle through the phone's own editor state (whole numbers written as integers)
+    applies too."""
+    from app.pipeline import intro_styles
+    from app.pipeline.canvas import PORTRAIT
+    from app.routes.generative_jobs import variant_render_baseline
+    from app.services.client_protocol import bind_sending_build, unbind_sending_build
+
+    saved = _saved_talking_edit(monkeypatch, needs_title=True, native=True)
+    chat = saved.chat
+    generation = variant_render_baseline(saved.variant)
+
+    def state():
+        return _ios_editor_state(saved.thread_id, generation) if editor_open else None
+
+    def staged_title():
+        head = _head_draft(saved.thread_id)
+        assert head is not None and head.snapshot_json["kind"] == "editor"
+        return intro_styles.read_title_rows(
+            head.snapshot_json["editor_payload"]["text_elements"], "talking"
+        )
+
+    token = bind_sending_build(INTRO_STYLES_PROTOCOL)
+    try:
+        first = await chat.send("Add an opening title", {}, editor_state=state())
+        assert first.payload["choice_question"]["kind"] == "creative_copy_authorship"
+        candidate = await chat.send(
+            "Generate one",
+            {
+                "main_creator": {
+                    "action": {
+                        "kind": "ask_user",
+                        "question": "Use this title?",
+                        "reason_code": "title",
+                    },
+                    "creative_decision": {
+                        "target": "opening_title",
+                        "status": "candidate",
+                        "proposed_text": EN,
+                        "source_evidence": "Generate one",
+                    },
+                }
+            },
+            editor_state=state(),
+        )
+        assert candidate.payload["choice_question"]["candidate"] == EN
+
+        asked = await chat.send("Use this wording", {}, option="approve", editor_state=state())
+        question = asked.payload.get("choice_question") or {}
+        assert question.get("conflict") == "saved_editor_intro", asked.content
+        assert asked.event_type == "assistant_response", "the title waits for her look"
+        assert _head_draft(saved.thread_id) is None
+        options = {option["key"]: option for option in question["options"]}
+        assert options["grotesk_pen"]["label"] == "Bold + marker"
+        assert question["options"][-1]["key"] == "none"
+        assert options["none"]["label"] == "Just the title"
+
+        picked = options[pick_key]
+        tapped = await chat.send(picked["label"], {}, option=pick_key, editor_state=state())
+        assert tapped.event_type == "draft_applied", (
+            tapped.content,
+            _outcome_of(chat.turn_ids[-1]),
+        )
+        title = staged_title()
+        assert title.words == EN
+        assert title.intro_key == (None if pick_key == "none" else pick_key)
+        assert title.is_intro_stack is (pick_key != "none")
+        time_s, layers, fonts = intro_styles.preview_layers(list(title.rows), canvas=PORTRAIT)
+        assert (time_s, layers, fonts) == (
+            picked["preview"]["time_s"],
+            picked["preview"]["text_layers"],
+            picked["preview"]["fonts"],
+        )
+
+        offer = await chat.send("Try intro styles", {}, editor_state=state())
+        restyle = offer.payload["choice_question"]
+        assert restyle["conflict"] == "saved_editor_intro", offer.content
+        other = next(o for o in restyle["options"] if o["key"] not in {pick_key, "none"})
+        restyled = await chat.send(other["label"], {}, option=other["key"], editor_state=state())
+        assert restyled.event_type == "draft_applied", (
+            restyled.content,
+            _outcome_of(chat.turn_ids[-1]),
+        )
+        title = staged_title()
+        assert title.words == EN and title.intro_key == other["key"]
+        with sync_session() as db:
+            assert db.get(Job, saved.ready.id).assembly_plan == saved.before
+            assert db.get(PlanItem, saved.item_id).current_job_id == saved.ready.id
+    finally:
+        unbind_sending_build(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "needs_title,native_state",
+    [
+        (False, None),
+        (True, None),
+        (True, "roundtrip"),
+        (True, "changed_words"),
+        (True, "changed_position"),
+        (True, "changed_size"),
+    ],
+    ids=[
+        "existing-title",
+        "new-title",
+        "native-roundtrip",
+        "native-changed-words",
+        "native-changed-position",
+        "native-changed-size",
+    ],
+)
+async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(
+    monkeypatch, needs_title, native_state
+):
+    from sqlalchemy import select
+
+    from app.models import (
+        CreationThreadEvent,
+        CreatorAgentApproval,
+        CreatorEditDraft,
+    )
+    from app.pipeline import intro_styles
+    from app.pipeline.canvas import PORTRAIT
+    from app.services.client_protocol import bind_sending_build, unbind_sending_build
+
+    saved = _saved_talking_edit(monkeypatch, needs_title=needs_title, native=bool(native_state))
+    thread_id, item_id, ready = saved.thread_id, saved.item_id, saved.ready
+    before, variant, chat = saved.before, saved.variant, saved.chat
     token = bind_sending_build(INTRO_STYLES_PROTOCOL)
     choices = []
     capture_path = (
