@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.72.0] - 2026-12-01
+
+### Changed
+- perf(ios): a Save of the same clips keeps the playing preview (KRI-1678) (#2602) <!-- release-pr: 2602 -->
+
 ## [0.91.71.0] - 2026-12-01
 
 ### Changed
