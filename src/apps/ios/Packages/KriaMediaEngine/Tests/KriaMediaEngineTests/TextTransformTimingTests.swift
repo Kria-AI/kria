@@ -34,6 +34,8 @@ final class TextTransformTimingTests: XCTestCase {
         let cases = try RecipeJSON.decoder().decode([Case].self, from: Data(contentsOf: fixture))
         XCTAssertEqual(cases.count, 52)
         for test in cases {
+            // The cloud still draws Pop In; the phone retired it (KRI-1702), so these rows are covered by RetiredPopTextTests.
+            if test.effect.canonical != test.effect { continue }
             for expected in test.samples {
                 let actual = try TextTransformTiming.sample(effect: test.effect, text: test.text, localTime: expected.time,
                                                           duration: test.duration, motion: test.motion)

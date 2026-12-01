@@ -32,13 +32,10 @@ public enum TextTransformTiming {
             yTranslate: state.yTranslate, revealProgress: state.revealProgress, blurPx: state.blurPx)
     }
 
-    private static func baseSample(effect: PortableTextEffect, text: String, localTime: Double,
+    private static func baseSample(effect rawEffect: PortableTextEffect, text: String, localTime: Double,
                                    duration: Double, motion: TextMotionParameters?, fade: TextFadeEnvelope?) throws -> TextTransformSample {
         guard duration.isFinite, duration > 0, localTime.isFinite else { throw RecipeError.invalidTimeline }
-        if effect == .captionPop {
-            return TextTransformSample(alpha: min(1, max(0, localTime / 0.12)),
-                scale: 0.94 + 0.06 * min(1, max(0, localTime / 0.14)), xTranslate: 0, yTranslate: 0)
-        }
+        let effect = rawEffect.canonical
         // The current cloud renderer treats slide-in as a static hold.
         if effect == .staggeredSlice || effect == .dissolveOut || effect == .slideIn || effect == .karaokeLine { return TextTransformSample(alpha: 1, scale: 1, xTranslate: 0, yTranslate: 0, revealProgress: 1) }
         guard let motion else { return try legacySample(effect: effect, localTime: localTime, duration: duration, fade: fade) }
@@ -67,10 +64,6 @@ public enum TextTransformTiming {
             case .down: y = distance
             case .none: break
             }
-        case .popIn:
-            if time < 0.15 { scale = 0.30 + 0.85 * time / 0.15 }
-            else if time < 0.25 { scale = 1.15 - 0.15 * (time - 0.15) / 0.10 }
-            if scale > 1 { scale = 1 + (scale - 1) * motion.overshoot / 0.15 }
         case .bounce:
             let p = time / base
             if p < 0.36 { scale = 1 + 0.25 * p / 0.36 }
@@ -94,8 +87,7 @@ public enum TextTransformTiming {
         return TextTransformSample(alpha: alpha, scale: scale, xTranslate: x, yTranslate: y, revealProgress: reveal, blurPx: blur)
     }
 
-    /// Legacy curves use the authored layer duration, including compressed
-    /// pop keyframes and the shorter entrance window on brief slides/bounces.
+    /// Legacy curves use the authored layer duration, including the shorter entrance window on brief slides/bounces.
     private static func legacySample(effect: PortableTextEffect, localTime time: Double,
                                      duration: Double, fade: TextFadeEnvelope?) throws -> TextTransformSample {
         var alpha = 1.0, scale = 1.0, y = 0.0, reveal = 1.0
@@ -111,12 +103,6 @@ public enum TextTransformTiming {
         case .slideUp, .slideDown:
             let distance = 220 * (1 - ease(time / min(0.35, duration * 0.5)))
             y = effect == .slideUp ? -distance : distance
-        case .popIn:
-            let ratio = min(1, duration / 0.25)
-            let peak = 0.15 * ratio, end = 0.25 * ratio
-            if time <= 0 { scale = 0.30 }
-            else if time < peak { scale = 0.30 + 0.85 * time / peak }
-            else if time < end { scale = 1.15 - 0.15 * (time - peak) / (end - peak) }
         case .bounce:
             let p = time / min(0.5, duration * 0.8)
             if p < 0.36 { scale = 1 + 0.25 * p / 0.36 }
