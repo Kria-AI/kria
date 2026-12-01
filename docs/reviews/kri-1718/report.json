@@ -1,0 +1,772 @@
+{
+  "corpus": {
+    "n": 20,
+    "by_source": {
+      "cassette": 10,
+      "reference": 5,
+      "teardown": 5
+    },
+    "by_language": {
+      "en": 10,
+      "tr": 10
+    },
+    "invalid": []
+  },
+  "rules": {
+    "layout_cap": 0.5,
+    "top3_cap": 0.75,
+    "min_scenes": 10,
+    "min_language_scenes": 6
+  },
+  "scenes": [
+    {
+      "scene_id": "reference/big_number",
+      "language": "en",
+      "source": "reference",
+      "layout": "header + stack · mass mid",
+      "palette": "field-dots dark · orange",
+      "parts": "big_number",
+      "motion": "count+fade",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "reference/comparison",
+      "language": "en",
+      "source": "reference",
+      "layout": "header + split · mass mid",
+      "palette": "solid dark · red",
+      "parts": "comparison",
+      "motion": "fade+pop+slide",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "reference/football_formation",
+      "language": "en",
+      "source": "reference",
+      "layout": "diagram · mass mid",
+      "palette": "field-grid dark · orange",
+      "parts": "pitch",
+      "motion": "draw+fade+pop+slide",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "reference/numbered_steps",
+      "language": "en",
+      "source": "reference",
+      "layout": "header + rows · mass mid",
+      "palette": "gradient dark · orange",
+      "parts": "list",
+      "motion": "fade+slide",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "reference/route_map",
+      "language": "en",
+      "source": "reference",
+      "layout": "diagram · mass mid",
+      "palette": "solid dark · orange",
+      "parts": "route",
+      "motion": "draw+fade+pop",
+      "settled_frame": 239
+    },
+    {
+      "scene_id": "teardown/football_formation/tr",
+      "language": "tr",
+      "source": "teardown",
+      "layout": "diagram · mass mid",
+      "palette": "field-grid dark · orange",
+      "parts": "pitch",
+      "motion": "draw+fade+pop+slide",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "teardown/big_number/tr",
+      "language": "tr",
+      "source": "teardown",
+      "layout": "header + stack · mass mid",
+      "palette": "field-dots dark · orange",
+      "parts": "big_number",
+      "motion": "count+fade",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "teardown/comparison/tr",
+      "language": "tr",
+      "source": "teardown",
+      "layout": "header + split · mass mid",
+      "palette": "solid dark · red",
+      "parts": "comparison",
+      "motion": "fade+pop+slide",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "teardown/numbered_steps/tr",
+      "language": "tr",
+      "source": "teardown",
+      "layout": "header + rows · mass mid",
+      "palette": "gradient dark · orange",
+      "parts": "list",
+      "motion": "fade+slide",
+      "settled_frame": 179
+    },
+    {
+      "scene_id": "teardown/route_map/tr",
+      "language": "tr",
+      "source": "teardown",
+      "layout": "diagram · mass mid",
+      "palette": "solid dark · orange",
+      "parts": "route",
+      "motion": "draw+fade+pop",
+      "settled_frame": 239
+    },
+    {
+      "scene_id": "cassette/en_big_number",
+      "language": "en",
+      "source": "cassette",
+      "layout": "header + stack · mass mid",
+      "palette": "gradient dark · orange",
+      "parts": "big_number",
+      "motion": "count+fade",
+      "settled_frame": 123
+    },
+    {
+      "scene_id": "cassette/en_comparison",
+      "language": "en",
+      "source": "cassette",
+      "layout": "header + split · mass mid",
+      "palette": "solid dark · red",
+      "parts": "comparison",
+      "motion": "fade+pop+slide",
+      "settled_frame": 171
+    },
+    {
+      "scene_id": "cassette/en_football_formation",
+      "language": "en",
+      "source": "cassette",
+      "layout": "diagram · mass mid",
+      "palette": "field-grid dark · orange",
+      "parts": "pitch",
+      "motion": "draw+fade+pop+slide",
+      "settled_frame": 183
+    },
+    {
+      "scene_id": "cassette/en_numbered_steps",
+      "language": "en",
+      "source": "cassette",
+      "layout": "header + rows · mass mid",
+      "palette": "gradient dark · orange",
+      "parts": "list",
+      "motion": "fade+slide",
+      "settled_frame": 161
+    },
+    {
+      "scene_id": "cassette/en_route_map",
+      "language": "en",
+      "source": "cassette",
+      "layout": "header + diagram · mass mid",
+      "palette": "solid dark · orange",
+      "parts": "route",
+      "motion": "draw+fade+pop",
+      "settled_frame": 151
+    },
+    {
+      "scene_id": "cassette/tr_big_number",
+      "language": "tr",
+      "source": "cassette",
+      "layout": "header + stack · mass mid",
+      "palette": "gradient dark · orange",
+      "parts": "big_number",
+      "motion": "count+fade",
+      "settled_frame": 103
+    },
+    {
+      "scene_id": "cassette/tr_comparison",
+      "language": "tr",
+      "source": "cassette",
+      "layout": "header + split · mass mid",
+      "palette": "solid dark · red",
+      "parts": "comparison",
+      "motion": "fade+pop+slide",
+      "settled_frame": 142
+    },
+    {
+      "scene_id": "cassette/tr_football_formation",
+      "language": "tr",
+      "source": "cassette",
+      "layout": "diagram · mass mid",
+      "palette": "field-grid dark · orange",
+      "parts": "pitch",
+      "motion": "draw+fade+pop+slide",
+      "settled_frame": 120
+    },
+    {
+      "scene_id": "cassette/tr_numbered_steps",
+      "language": "tr",
+      "source": "cassette",
+      "layout": "header + rows · mass mid",
+      "palette": "gradient dark · orange",
+      "parts": "list",
+      "motion": "fade+slide",
+      "settled_frame": 142
+    },
+    {
+      "scene_id": "cassette/tr_route_map",
+      "language": "tr",
+      "source": "cassette",
+      "layout": "header + diagram · mass mid",
+      "palette": "solid dark · orange",
+      "parts": "route",
+      "motion": "draw+fade+pop",
+      "settled_frame": 123
+    }
+  ],
+  "verdict": {
+    "n": 20,
+    "axes": [
+      {
+        "stratum": "all",
+        "axis": "layout",
+        "n": 20,
+        "distinct": 5,
+        "top": "diagram · mass mid",
+        "top_count": 6,
+        "share": 0.3,
+        "cap": 0.5,
+        "ok": true,
+        "counts": {
+          "diagram · mass mid": 6,
+          "header + stack · mass mid": 4,
+          "header + split · mass mid": 4,
+          "header + rows · mass mid": 4,
+          "header + diagram · mass mid": 2
+        }
+      },
+      {
+        "stratum": "all",
+        "axis": "palette",
+        "n": 20,
+        "distinct": 5,
+        "top": "gradient dark · orange",
+        "top_count": 6,
+        "share": 0.3,
+        "cap": 0.5,
+        "ok": true,
+        "counts": {
+          "gradient dark · orange": 6,
+          "solid dark · red": 4,
+          "field-grid dark · orange": 4,
+          "solid dark · orange": 4,
+          "field-dots dark · orange": 2
+        }
+      },
+      {
+        "stratum": "all",
+        "axis": "parts",
+        "n": 20,
+        "distinct": 5,
+        "top": "big_number",
+        "top_count": 4,
+        "share": 0.2,
+        "cap": 0.5,
+        "ok": true,
+        "counts": {
+          "big_number": 4,
+          "comparison": 4,
+          "pitch": 4,
+          "list": 4,
+          "route": 4
+        }
+      },
+      {
+        "stratum": "all",
+        "axis": "motion",
+        "n": 20,
+        "distinct": 5,
+        "top": "count+fade",
+        "top_count": 4,
+        "share": 0.2,
+        "cap": 0.5,
+        "ok": true,
+        "counts": {
+          "count+fade": 4,
+          "fade+pop+slide": 4,
+          "draw+fade+pop+slide": 4,
+          "fade+slide": 4,
+          "draw+fade+pop": 4
+        }
+      },
+      {
+        "stratum": "en",
+        "axis": "layout",
+        "n": 10,
+        "distinct": 5,
+        "top": "diagram · mass mid",
+        "top_count": 3,
+        "share": 0.3,
+        "cap": 0.5,
+        "ok": true,
+        "counts": {
+          "diagram · mass mid": 3,
+          "header + stack · mass mid": 2,
+          "header + split · mass mid": 2,
+          "header + rows · mass mid": 2,
+          "header + diagram · mass mid": 1
+        }
+      },
+      {
+        "stratum": "tr",
+        "axis": "layout",
+        "n": 10,
+        "distinct": 5,
+        "top": "diagram · mass mid",
+        "top_count": 3,
+        "share": 0.3,
+        "cap": 0.5,
+        "ok": true,
+        "counts": {
+          "diagram · mass mid": 3,
+          "header + stack · mass mid": 2,
+          "header + split · mass mid": 2,
+          "header + rows · mass mid": 2,
+          "header + diagram · mass mid": 1
+        }
+      }
+    ],
+    "looks": {
+      "distinct": 7,
+      "top3_share": 0.6
+    },
+    "failures": []
+  },
+  "controls": [
+    {
+      "name": "same_scene_20_times",
+      "guards": "V3",
+      "expected": "fail",
+      "got": "fail",
+      "ok": true,
+      "n": 20,
+      "layout_share": 1.0,
+      "palettes": 1,
+      "failures": [
+        {
+          "stratum": "all",
+          "axis": "layout",
+          "check": "dominance",
+          "detail": "20 of 20 scenes share layout 'header + stack · mass mid' (cap 50%)",
+          "share": 1.0
+        },
+        {
+          "stratum": "all",
+          "axis": "palette",
+          "check": "dominance",
+          "detail": "20 of 20 scenes share palette 'field-dots dark · orange' (cap 85%)",
+          "share": 1.0
+        },
+        {
+          "stratum": "all",
+          "axis": "parts",
+          "check": "dominance",
+          "detail": "20 of 20 scenes share parts 'big_number' (cap 85%)",
+          "share": 1.0
+        },
+        {
+          "stratum": "all",
+          "axis": "motion",
+          "check": "dominance",
+          "detail": "20 of 20 scenes share motion 'count+fade' (cap 85%)",
+          "share": 1.0
+        },
+        {
+          "stratum": "en",
+          "axis": "layout",
+          "check": "dominance",
+          "detail": "20 of 20 scenes share layout 'header + stack · mass mid' (cap 50%)",
+          "share": 1.0
+        },
+        {
+          "stratum": "all",
+          "axis": "look",
+          "check": "collapse",
+          "detail": "the three most common looks cover 100% of scenes (cap 75%)",
+          "share": 1.0
+        }
+      ]
+    },
+    {
+      "name": "one_scene",
+      "guards": "V4",
+      "expected": "fail",
+      "got": "fail",
+      "ok": true,
+      "n": 1,
+      "layout_share": 1.0,
+      "palettes": 1,
+      "failures": [
+        {
+          "stratum": "all",
+          "axis": "*",
+          "check": "too_small",
+          "detail": "1 scenes; a variety verdict needs at least 10"
+        }
+      ]
+    },
+    {
+      "name": "reskinned_layout_takes_11_of_20",
+      "guards": "V1 V2",
+      "expected": "fail",
+      "got": "fail",
+      "ok": true,
+      "n": 20,
+      "layout_share": 0.55,
+      "palettes": 9,
+      "failures": [
+        {
+          "stratum": "all",
+          "axis": "layout",
+          "check": "dominance",
+          "detail": "11 of 20 scenes share layout 'header + stack · mass mid' (cap 50%)",
+          "share": 0.55
+        },
+        {
+          "stratum": "all",
+          "axis": "parts",
+          "check": "dominance",
+          "detail": "11 of 20 scenes share parts 'big_number' (cap 50%)",
+          "share": 0.55
+        },
+        {
+          "stratum": "all",
+          "axis": "motion",
+          "check": "dominance",
+          "detail": "11 of 20 scenes share motion 'count+fade' (cap 50%)",
+          "share": 0.55
+        },
+        {
+          "stratum": "en",
+          "axis": "layout",
+          "check": "dominance",
+          "detail": "6 of 10 scenes share layout 'header + stack · mass mid' (cap 50%)",
+          "share": 0.6
+        }
+      ]
+    },
+    {
+      "name": "turkish_collapses_alone",
+      "guards": "V5",
+      "expected": "fail",
+      "got": "fail",
+      "ok": true,
+      "n": 20,
+      "layout_share": 0.4,
+      "palettes": 8,
+      "failures": [
+        {
+          "stratum": "tr",
+          "axis": "layout",
+          "check": "dominance",
+          "detail": "6 of 10 scenes share layout 'header + stack · mass mid' (cap 50%)",
+          "share": 0.6
+        }
+      ]
+    },
+    {
+      "name": "layout_10_of_20",
+      "guards": "V7",
+      "expected": "pass",
+      "got": "pass",
+      "ok": true,
+      "n": 20,
+      "layout_share": 0.5,
+      "palettes": 9,
+      "failures": []
+    }
+  ],
+  "rendered": true,
+  "montage": "../../../docs/reviews/kri-1718/montage.png",
+  "pixel_check": [
+    {
+      "scene_id": "reference/big_number",
+      "frames": [
+        9,
+        94,
+        179
+      ],
+      "texts_judged": [
+        1,
+        3,
+        3
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "reference/comparison",
+      "frames": [
+        17,
+        98,
+        179
+      ],
+      "texts_judged": [
+        3,
+        7,
+        7
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "reference/football_formation",
+      "frames": [
+        32,
+        105,
+        179
+      ],
+      "texts_judged": [
+        9,
+        23,
+        23
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "reference/numbered_steps",
+      "frames": [
+        25,
+        102,
+        179
+      ],
+      "texts_judged": [
+        3,
+        7,
+        7
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "reference/route_map",
+      "frames": [
+        15,
+        127,
+        239
+      ],
+      "texts_judged": [
+        0,
+        3,
+        3
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "teardown/football_formation/tr",
+      "frames": [
+        32,
+        105,
+        179
+      ],
+      "texts_judged": [
+        9,
+        23,
+        23
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "teardown/big_number/tr",
+      "frames": [
+        9,
+        94,
+        179
+      ],
+      "texts_judged": [
+        1,
+        3,
+        3
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "teardown/comparison/tr",
+      "frames": [
+        17,
+        98,
+        179
+      ],
+      "texts_judged": [
+        3,
+        7,
+        7
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "teardown/numbered_steps/tr",
+      "frames": [
+        25,
+        102,
+        179
+      ],
+      "texts_judged": [
+        3,
+        7,
+        7
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "teardown/route_map/tr",
+      "frames": [
+        15,
+        127,
+        239
+      ],
+      "texts_judged": [
+        0,
+        3,
+        3
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/en_big_number",
+      "frames": [
+        26,
+        74,
+        123
+      ],
+      "texts_judged": [
+        1,
+        2,
+        3
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/en_comparison",
+      "frames": [
+        47,
+        109,
+        171
+      ],
+      "texts_judged": [
+        3,
+        6,
+        7
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/en_football_formation",
+      "frames": [
+        32,
+        107,
+        183
+      ],
+      "texts_judged": [
+        9,
+        23,
+        23
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/en_numbered_steps",
+      "frames": [
+        71,
+        116,
+        161
+      ],
+      "texts_judged": [
+        3,
+        9,
+        9
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/en_route_map",
+      "frames": [
+        11,
+        81,
+        151
+      ],
+      "texts_judged": [
+        0,
+        3,
+        3
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/tr_big_number",
+      "frames": [
+        64,
+        83,
+        103
+      ],
+      "texts_judged": [
+        1,
+        3,
+        3
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/tr_comparison",
+      "frames": [
+        38,
+        90,
+        142
+      ],
+      "texts_judged": [
+        3,
+        6,
+        7
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/tr_football_formation",
+      "frames": [
+        32,
+        76,
+        120
+      ],
+      "texts_judged": [
+        9,
+        23,
+        23
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/tr_numbered_steps",
+      "frames": [
+        51,
+        96,
+        142
+      ],
+      "texts_judged": [
+        3,
+        9,
+        9
+      ],
+      "findings": []
+    },
+    {
+      "scene_id": "cassette/tr_route_map",
+      "frames": [
+        11,
+        67,
+        123
+      ],
+      "texts_judged": [
+        0,
+        2,
+        3
+      ],
+      "findings": []
+    }
+  ],
+  "pixel_failures": [],
+  "ok": true,
+  "failed_controls": []
+}
