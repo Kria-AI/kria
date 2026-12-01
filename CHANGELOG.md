@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.90.0] - 2026-12-01
+
+### Changed
+- fix(ios): captions align to the frame centre and mirrored guides (#2620) <!-- release-pr: 2620 -->
+
 ## [0.91.89.0] - 2026-12-01
 
 ### Changed
