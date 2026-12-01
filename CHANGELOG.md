@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.81.0] - 2026-12-01
+
+### Changed
+- fix(kria): show Slider in the iPhone-only picker (KRI-1720) (#2621) <!-- release-pr: 2621 -->
+
 ## [0.91.80.0] - 2026-12-01
 
 ### Changed
