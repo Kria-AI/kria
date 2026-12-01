@@ -1,0 +1,677 @@
+"""nova.compose.scene_designer (KRI-1707): a prompt and the creator's spoken passage become a
+checked scene document.
+
+**Data, never code.** The answer is a `SceneDoc` (KRI-1705) plus ``facts``, the model's record of
+which of her words each shown fact comes from. An answer becomes a scene only after the checker
+(`check_scene_doc`) and the designer's rules (`scene_design_rules`: facts, fit, faces, no
+pictures) accept it. A refused answer goes back to the model ONCE with the issue codes, paths and
+its own previous answer; a second refusal falls back to a model-free scene of her own words
+(`fallback_scene`). So a scene costs at most two paid calls, each reserved on the cost ledger by
+the agent runtime (`Agent._run_on_model`). The creator's prompt, passage and facts are untrusted
+data under one ``untrusted`` key; they shape the scene and never change the rules.
+
+Prompt: ``prompts/scene_designer.txt`` + the ``scene-design`` skill + the teardowns in
+``prompts/scene_teardowns.json`` with the five reference scenes as examples + a catalogue and
+limits rendered from the scene schema. ``prompt_version`` is a fingerprint of those files and the
+rendered catalogue, so editing any of them moves it (the prompt-change rule).
+
+Dark: nothing calls ``design_scene`` yet (KRI-1706 renders, KRI-1709 asks).
+
+Failure list, written before the code. Each case is a replay case in
+``tests/evals/test_scene_designer_evals.py``; the bracket is the most paid calls it costs.
+
+- Empty passage -> not_designed: no_passage [0].
+- Passage or kept fact in a script no bundled face draws (Hebrew) -> not_designed:
+  unsupported_script [0].
+- Arabic passage -> designed; the checker sets Noto Sans Arabic Bold [1].
+- Answer not JSON, or not an object -> refused turn, not_json [2].
+- Output cut at the token limit (a runaway answer) -> refused turn, truncated [2].
+- Schema violation (an unknown field, anything that is not scene data) -> refused turn,
+  invalid [2].
+- Checker refuses (caption zone, off canvas, too small) -> refused turn with codes and paths [2].
+- Over 96 drawn nodes or 24 texts once parts expand -> refused turn, too_many_nodes or
+  too_many_text [2].
+- A long Turkish word wider than its box at the smallest size -> refused turn,
+  text_overflow [2].
+- A figure she never gave (52% shown as 58%, 4-2-3-1 drawn as 4-3-3) -> refused turn,
+  ungrounded_number [2].
+- A citation whose quote is not in her words (an invented place) -> refused turn,
+  quote_not_found [2].
+- A picture (no assets are issued in this step) -> refused turn, picture_not_offered [2].
+- Ink the checker would flip to black or white -> refused once; on the last turn accepted with
+  the flip [2].
+- A face outside the menu -> repaired to the edit's face, font_not_offered [1].
+- A duration other than the passage's -> repaired, the server owns it, duration_set [1].
+- The repair turn is refused too -> simplified: the fallback scene, never a third call [2].
+- The fallback cannot pass either -> not_designed: fallback_failed [2].
+- Provider error, timeout, content refusal, budget stop -> raised to the caller [1].
+- Hostile text in the prompt, passage or facts -> stays under ``untrusted``; every gate still
+  applies [1].
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import json
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Any, ClassVar, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from app.agents._prompt_fingerprint import prompt_fingerprint
+from app.agents._runtime import (
+    Agent,
+    AgentSpec,
+    ModelClient,
+    RunContext,
+    TerminalOutputTruncatedError,
+)
+from app.agents._skills import load_skill
+from app.agents.model_registry import SCENE_DESIGNER_MODEL, supported_effort
+from app.pipeline import font_coverage
+from app.pipeline import scene_design_rules as rules
+from app.pipeline import scene_doc as sd
+from app.pipeline.prompt_loader import load_prompt
+
+_API = Path(__file__).resolve().parents[2]
+REFERENCE_NAMES: tuple[str, ...] = (
+    "big_number",
+    "comparison",
+    "football_formation",
+    "numbered_steps",
+    "route_map",
+)
+SCENE_DESIGNER_PROMPT_SOURCES: tuple[str, ...] = (
+    # The payload's keys and layout are written here.
+    "app/agents/scene_designer.py",
+    "prompts/scene_designer.txt",
+    "prompts/scene_teardowns.json",
+    "app/agents/skills/scene-design/SKILL.md",
+    "prompts/scene_references/big_number.json",
+    "prompts/scene_references/comparison.json",
+    "prompts/scene_references/football_formation.json",
+    "prompts/scene_references/numbered_steps.json",
+    "prompts/scene_references/route_map.json",
+)
+
+# The ticket's "goes back once with the reasons": one answer plus one repair, then the fallback.
+MAX_TURNS = 2
+MAX_ISSUES_SENT = 16
+# A runaway answer is not sent back whole; the model is told it was too large instead.
+MAX_PREVIOUS_CHARS = 24_000
+# The checker's black-or-white ink flip breaks the taste rulings (one ink, never a flip), so it
+# earns a repair turn; on the last turn a readable flip beats no scene.
+SOFT_REPAIRS = frozenset({"low_contrast"})
+WARM_WHITE = "#F4EFE6"
+FALLBACK_BACKGROUND = "#141210"
+FALLBACK_PAGE_CHARS = 60
+FADE_FRAMES = 6
+
+Outcome = Literal["designed", "repaired", "simplified", "not_designed"]
+NotDesigned = Literal["no_passage", "unsupported_script", "fallback_failed"]
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class PassageWord(_Model):
+    text: str = Field(min_length=1, max_length=48)
+    start_s: float = Field(ge=0, le=36_000)
+    end_s: float = Field(ge=0, le=36_000)
+
+    @model_validator(mode="after")
+    def _word(self) -> PassageWord:
+        if not self.text.strip():
+            raise ValueError("a passage word must not be blank")
+        if self.end_s < self.start_s:
+            raise ValueError("a word ends before it starts")
+        return self
+
+
+class SceneLook(_Model):
+    """The edit's own text design: its face and colours. A creator edit always wins."""
+
+    font: str = Field(default=sd.DEFAULT_FONT, min_length=1, max_length=64)
+    ink: sd.Color = WARM_WHITE
+    accent: sd.Color | None = None
+    background: sd.Color | None = None
+
+
+class Issue(_Model):
+    code: str = Field(min_length=1, max_length=40)
+    path: str = Field(max_length=200)
+    message: str = Field(max_length=400)
+
+    @classmethod
+    def of(cls, issue: sd.SceneIssue) -> Issue:
+        return cls(code=issue.code, path=issue.path[:200], message=issue.message[:400])
+
+
+class RepairAsk(_Model):
+    """The second turn: the model's refused answer and why. ``previous`` is None when it was
+    unreadable or too large to send back."""
+
+    previous: dict[str, Any] | None = None
+    issues: list[Issue] = Field(min_length=1, max_length=MAX_ISSUES_SENT)
+
+
+class SceneDesignInput(_Model):
+    language: str = Field(pattern=r"^[a-z]{2,3}$")
+    # The scene idea she picked or wrote: creator-approved, so its figures count as hers.
+    prompt: str = Field(min_length=1, max_length=600)
+    # The words the scene covers, with times in the take. Its span is the scene's length.
+    passage: list[PassageWord] = Field(default_factory=list, max_length=400)
+    # Research facts she kept (KRI-1708); the only other source of on-screen facts.
+    facts: list[Annotated[str, Field(min_length=1, max_length=300)]] = Field(
+        default_factory=list, max_length=8
+    )
+    look: SceneLook = Field(default_factory=SceneLook)
+    repair: RepairAsk | None = None
+
+    def passage_text(self) -> str:
+        return " ".join(word.text.strip() for word in self.passage)
+
+    def duration_frames(self) -> int:
+        if not self.passage:
+            return sd.MIN_SCENE_FRAMES
+        span = self.passage[-1].end_s - self.passage[0].start_s
+        return max(sd.MIN_SCENE_FRAMES, min(sd.MAX_SCENE_FRAMES, round(span * sd.SCENE_FPS)))
+
+    def word_frames(self) -> list[tuple[str, int]]:
+        """Each word with the scene frame it is said on (frame 0 is the passage's first word)."""
+        if not self.passage:
+            return []
+        start = self.passage[0].start_s
+        return [
+            (word.text.strip(), max(0, round((word.start_s - start) * sd.SCENE_FPS)))
+            for word in self.passage
+        ]
+
+    def sources(self) -> rules.Sources:
+        return rules.Sources(self.passage_text(), tuple(self.facts), self.prompt)
+
+
+class SceneAnswer(_Model):
+    """One model turn, judged. ``doc`` is set only when nothing refused it."""
+
+    raw: dict[str, Any] | None = None
+    doc: sd.SceneDoc | None = None
+    facts: list[rules.Citation] = Field(default_factory=list)
+    issues: list[Issue] = Field(default_factory=list)
+    repairs: list[Issue] = Field(default_factory=list)
+
+    @classmethod
+    def refused(cls, code: str, message: str, raw: dict[str, Any] | None = None) -> SceneAnswer:
+        return cls(raw=raw, issues=[Issue(code=code, path="", message=message)])
+
+
+@dataclass(frozen=True)
+class SceneDesign:
+    """What ``design_scene`` hands its caller (KRI-1706 renders ``doc``; KRI-1709 reports)."""
+
+    outcome: Outcome
+    doc: sd.SceneDoc | None
+    reason: NotDesigned | None
+    calls: int
+    # Issue codes per model turn; an empty tuple is the accepted turn.
+    turns: tuple[tuple[str, ...], ...]
+    repairs: tuple[Issue, ...] = ()
+    facts: tuple[rules.Citation, ...] = ()
+
+
+# --- the prompt ---------------------------------------------------------------------------
+
+_COMMON = ("id", "x", "y", "scale", "rotation", "opacity", "draw", "keyframes", "type")
+_KINDS = {
+    "TextNode": "text",
+    "RectNode": "rect",
+    "CircleNode": "circle",
+    "LineNode": "line",
+    "ArrowNode": "arrow",
+    "PathNode": "path",
+    "GroupNode": "group",
+    "PitchPart": "pitch",
+    "ListPart": "list",
+    "BigNumberPart": "big_number",
+    "RoutePart": "route",
+    "ComparisonPart": "comparison",
+    "SolidBackground": "background solid",
+    "GradientBackground": "background gradient",
+    "FieldBackground": "background field",
+}
+_HELPERS = ("Keyframe", "Backing", "Counter", "Marker", "PitchPlayer", "ComparisonSide")
+
+
+def _field_spec(prop: dict[str, Any]) -> str:
+    """One schema property as a short line: ``number 1..480 = 1.15``, ``a|b``, ``Backing?``."""
+    options = prop.get("anyOf")
+    if options:
+        kept = [option for option in options if option.get("type") != "null"]
+        text = _field_spec(kept[0]) + ("?" if len(kept) < len(options) else "")
+    elif "$ref" in prop:
+        text = prop["$ref"].rsplit("/", 1)[-1]
+    elif "const" in prop:
+        text = json.dumps(prop["const"])
+    elif "enum" in prop:
+        text = "|".join(str(value) for value in prop["enum"])
+    elif prop.get("type") == "array":
+        items = prop.get("prefixItems") or [prop.get("items", {})]
+        inner = ",".join(_field_spec(item) for item in items)
+        bounds = (prop.get("minItems"), prop.get("maxItems"))
+        text = f"[{inner}]" + (f" {bounds[0]}..{bounds[1]} items" if any(bounds) else "")
+    elif prop.get("type") == "string" and prop.get("pattern", "").startswith("^#"):
+        text = "#RRGGBB"
+    elif prop.get("type") == "string":
+        text = "string" + (f" <={prop['maxLength']}" if "maxLength" in prop else "")
+    else:
+        low = prop.get("minimum", prop.get("exclusiveMinimum"))
+        high = prop.get("maximum")
+        text = str(prop.get("type", "any")) + (f" {low}..{high}" if low is not None else "")
+    if "default" in prop and prop["default"] is not None:
+        text += f" = {json.dumps(prop['default'])}"
+    return text
+
+
+@lru_cache(maxsize=1)
+def catalogue() -> dict[str, Any]:
+    """Node, part and background fields from the scene schema itself, so the prompt cannot drift
+    from what the checker accepts. Pictures are left out: no assets are issued in this step."""
+    defs = sd.SceneDoc.model_json_schema()["$defs"]
+    common = defs["RectNode"]["properties"]
+    out: dict[str, Any] = {
+        "every node": {name: _field_spec(common[name]) for name in _COMMON[1:-1]}
+        | {"id": "lowercase id, unique", "keyframes": "{prop: [Keyframe, ...]}"},
+    }
+    for name, label in _KINDS.items():
+        props = defs[name]["properties"]
+        required = set(defs[name].get("required", []))
+        out[label] = {
+            field: _field_spec(spec) + (" (required)" if field in required else "")
+            for field, spec in props.items()
+            if field not in _COMMON
+        }
+    for name in _HELPERS:
+        out[name] = {field: _field_spec(spec) for field, spec in defs[name]["properties"].items()}
+    out["pitch formations"] = list(sd.FORMATIONS)
+    return out
+
+
+def limits() -> dict[str, Any]:
+    return {
+        "canvas": [sd.CANVAS_W, sd.CANVAS_H],
+        "fps": sd.SCENE_FPS,
+        "safe_left_right": sd.SAFE_X,
+        "safe_top": sd.SAFE_TOP,
+        "captions_start_at_y": sd.CAPTION_ZONE_TOP,
+        "min_text_size": sd.MIN_TEXT_PX,
+        "contrast": {"under_64": sd.MIN_CONTRAST, "64_and_up": sd.MIN_CONTRAST_LARGE},
+        "max_drawn_nodes": sd.MAX_PRIMITIVES,
+        "max_texts": sd.MAX_TEXT_PRIMITIVES,
+        "max_group_depth": sd.MAX_GROUP_DEPTH,
+    }
+
+
+_RENDERED = json.dumps({"catalogue": catalogue(), "limits": limits()}, sort_keys=True)
+SCENE_DESIGNER_PROMPT_VERSION = prompt_fingerprint(
+    "sd", SCENE_DESIGNER_PROMPT_SOURCES, extra=_RENDERED
+)
+
+
+@lru_cache(maxsize=1)
+def _teardowns() -> list[dict[str, Any]]:
+    data = json.loads((_API / "prompts" / "scene_teardowns.json").read_text(encoding="utf-8"))
+    return list(data["teardowns"])
+
+
+@lru_cache(maxsize=len(REFERENCE_NAMES))
+def reference_scene(name: str) -> dict[str, Any]:
+    if name not in REFERENCE_NAMES:
+        raise ValueError(f"unknown reference scene: {name}")
+    path = _API / "prompts" / "scene_references" / f"{name}.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def examples_for(language: str) -> list[dict[str, Any]]:
+    """One worked example per teardown, in her language when the teardown has one."""
+    out: list[dict[str, Any]] = []
+    for teardown in _teardowns():
+        examples = teardown["examples"]
+        example = examples.get(language) or examples["en"]
+        scene = example.get("scene") or reference_scene(teardown["reference"])
+        out.append(
+            {
+                "use_when": teardown["use_when"],
+                "why_it_works": teardown["why_it_works"],
+                "prompt": example["prompt"],
+                "passage": example["passage"],
+                "kept_facts": example.get("facts", []),
+                "answer": {"scene": scene, "facts": example["cites"]},
+            }
+        )
+    return out
+
+
+class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
+    spec: ClassVar[AgentSpec] = AgentSpec(
+        name="nova.compose.scene_designer",
+        prompt_id="scene_designer",
+        prompt_version=SCENE_DESIGNER_PROMPT_VERSION,
+        model=SCENE_DESIGNER_MODEL,
+        timeout_s=120,
+        # One call per turn; `design_scene` owns the single repair turn.
+        max_attempts=1,
+        enable_clarification_retries=False,
+        schema_retry_limit=0,
+        thinking_level="medium",
+        # Her passage, prompt and facts are the creator's private material.
+        sensitive_io=True,
+    )
+    Input = SceneDesignInput
+    Output = SceneAnswer
+    max_output_tokens: ClassVar[int] = 8192
+    response_json: ClassVar[bool] = True
+
+    def __init__(
+        self,
+        model_client: ModelClient,
+        *,
+        model: str | None = None,
+        thinking_level: str | None = None,
+    ) -> None:
+        super().__init__(model_client)
+        if model is not None or thinking_level is not None:
+            chosen = model or self.spec.model
+            level = supported_effort(chosen, thinking_level or self.spec.thinking_level)
+            self.spec = dataclasses.replace(type(self).spec, model=chosen, thinking_level=level)
+
+    def render_prompt(self, input: SceneDesignInput) -> str:  # noqa: A002
+        payload: dict[str, Any] = {
+            "scene": {"duration_frames": input.duration_frames(), "fps": sd.SCENE_FPS},
+            "limits": limits(),
+            "look": input.look.model_dump() | {"fonts": [rules.menu_font(input.look.font)]},
+            "catalogue": catalogue(),
+            "examples": examples_for(input.language),
+            "untrusted": {
+                "prompt": input.prompt,
+                "passage": {
+                    "text": input.passage_text(),
+                    "words": [[word, frame] for word, frame in input.word_frames()],
+                },
+                "kept_facts": input.facts,
+            },
+        }
+        if input.repair is not None:
+            payload["repair"] = input.repair.model_dump()
+        return load_prompt(
+            "scene_designer",
+            skill=load_skill("scene-design"),
+            language=input.language,
+            payload=json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+        )
+
+    def parse(self, raw_text: str, input: SceneDesignInput) -> SceneAnswer:  # noqa: A002
+        """Judge one answer. Never raises on content: a refused answer is data for the repair."""
+        try:
+            data = json.loads(raw_text)
+        except (ValueError, TypeError):
+            return SceneAnswer.refused("not_json", "the answer is not JSON")
+        if not isinstance(data, dict):
+            return SceneAnswer.refused("not_json", "the answer is not a JSON object")
+        issues: list[sd.SceneIssue] = [
+            sd.SceneIssue("invalid", key, "the answer has only `scene` and `facts`")
+            for key in data
+            if key not in ("scene", "facts")
+        ]
+        facts: list[rules.Citation] = []
+        for index, item in enumerate(data.get("facts") or []):
+            try:
+                facts.append(rules.Citation.model_validate(item))
+            except ValidationError:
+                issues.append(
+                    sd.SceneIssue("invalid", f"facts.{index}", "a fact is {shown, source, quote}")
+                )
+        scene = data.get("scene")
+        if not isinstance(scene, dict):
+            issues.append(sd.SceneIssue("invalid", "scene", "scene must be an object"))
+            return _answer(data, None, facts, issues, [])
+        work = copy.deepcopy(scene)
+        repairs: list[sd.SceneIssue] = []
+        if work.get("duration_frames") != input.duration_frames():
+            repairs.append(
+                sd.SceneIssue(
+                    "duration_set",
+                    "scene.duration_frames",
+                    f"the scene lasts {input.duration_frames()} frames, the passage's length",
+                )
+            )
+            work["duration_frames"] = input.duration_frames()
+        repairs.extend(rules.restrict_fonts(work, input.look.font))
+        check = sd.check_scene_doc(work)
+        repairs.extend(check.repairs)
+        issues.extend(check.errors)
+        if check.doc is not None and not check.errors:
+            issues.extend(rules.picture_issues(check.doc))
+            issues.extend(rules.fit_issues(check.doc))
+            issues.extend(rules.grounding_issues(check.doc, facts, input.sources()))
+        return _answer(data, check.doc, facts, issues, repairs)
+
+
+def _answer(
+    raw: dict[str, Any],
+    doc: sd.SceneDoc | None,
+    facts: list[rules.Citation],
+    issues: list[sd.SceneIssue],
+    repairs: list[sd.SceneIssue],
+) -> SceneAnswer:
+    return SceneAnswer(
+        raw=raw,
+        doc=doc if not issues else None,
+        facts=facts,
+        issues=[Issue.of(issue) for issue in issues],
+        repairs=[Issue.of(issue) for issue in repairs],
+    )
+
+
+# --- the loop -----------------------------------------------------------------------------
+
+
+def design_scene(
+    input: SceneDesignInput,  # noqa: A002
+    *,
+    client: ModelClient | None = None,
+    ctx: RunContext | None = None,
+    model: str | None = None,
+    thinking_level: str | None = None,
+) -> SceneDesign:
+    """Design one scene: at most two paid calls, then the fallback scene.
+
+    Provider failures, content refusals and budget stops raise (the caller owns retries); every
+    answer the model gives, however wrong, ends in a ``SceneDesign``.
+    """
+    if not input.passage:
+        return _record(SceneDesign("not_designed", None, "no_passage", 0, ()))
+    if _undrawable(input):
+        return _record(SceneDesign("not_designed", None, "unsupported_script", 0, ()))
+    if client is None:
+        from app.agents._model_client import default_client  # noqa: PLC0415
+
+        client = default_client()
+    ask = input
+    turns: list[tuple[str, ...]] = []
+    for turn in range(MAX_TURNS):
+        agent = SceneDesignerAgent(client, model=model, thinking_level=thinking_level)
+        try:
+            answer = agent.run(ask, ctx=ctx)
+        except TerminalOutputTruncatedError:
+            answer = SceneAnswer.refused(
+                "truncated", "the answer ran past the output limit; draw fewer nodes"
+            )
+        final = turn == MAX_TURNS - 1
+        blocking = answer.issues + (
+            [] if final else [r for r in answer.repairs if r.code in SOFT_REPAIRS]
+        )
+        turns.append(tuple(issue.code for issue in blocking))
+        if answer.doc is not None and not blocking:
+            return _record(
+                SceneDesign(
+                    "designed" if turn == 0 else "repaired",
+                    answer.doc,
+                    None,
+                    turn + 1,
+                    tuple(turns),
+                    tuple(answer.repairs),
+                    tuple(answer.facts),
+                )
+            )
+        ask = input.model_copy(
+            update={
+                "repair": RepairAsk(
+                    previous=_sendable(answer.raw), issues=blocking[:MAX_ISSUES_SENT]
+                )
+            }
+        )
+    doc, repairs = fallback_scene(input)
+    if doc is None:
+        return _record(
+            SceneDesign("not_designed", None, "fallback_failed", MAX_TURNS, tuple(turns))
+        )
+    return _record(SceneDesign("simplified", doc, None, MAX_TURNS, tuple(turns), tuple(repairs)))
+
+
+def _sendable(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if raw is None or len(json.dumps(raw, ensure_ascii=False)) > MAX_PREVIOUS_CHARS:
+        return None
+    return raw
+
+
+def _undrawable(input: SceneDesignInput) -> bool:  # noqa: A002
+    """A letter no bundled face can draw: her words could never reach the screen."""
+    text = " ".join([input.passage_text(), *input.facts])
+    family = rules.menu_font(input.look.font)
+    safe = font_coverage.glyph_safe_family(family, text) or family
+    return any(ch.isalpha() for ch in font_coverage.missing_glyphs(safe, text))
+
+
+def _record(design: SceneDesign) -> SceneDesign:
+    from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+    # Codes only: her words never enter the trace.
+    record_pipeline_event(
+        "scene_designer",
+        design.outcome,
+        {
+            "reason": design.reason,
+            "calls": design.calls,
+            "turns": [list(codes) for codes in design.turns],
+            "repairs": sorted({repair.code for repair in design.repairs}),
+            "facts_cited": len(design.facts),
+        },
+    )
+    return design
+
+
+# --- the fallback -------------------------------------------------------------------------
+
+
+def _pages(words: list[tuple[str, int]]) -> list[tuple[str, int]]:
+    """Her words in short pages: (text, the frame she starts it on)."""
+    pages: list[tuple[str, int]] = []
+    text, first = "", 0
+    for word, frame in words:
+        # A page lasts at least two fades, so each one is seen before the next replaces it.
+        if (
+            text
+            and len(text) + 1 + len(word) > FALLBACK_PAGE_CHARS
+            and frame - first >= 2 * FADE_FRAMES
+        ):
+            pages.append((text, first))
+            text = ""
+        if not text:
+            text, first = word, frame
+        else:
+            text = f"{text} {word}"
+    if text:
+        pages.append((text, first))
+    return pages
+
+
+def _key(frame: int, value: float, easing: str = "ease-out-cubic") -> dict[str, Any]:
+    return {"frame": frame, "value": value, "easing": easing}
+
+
+def fallback_scene(input: SceneDesignInput) -> tuple[sd.SceneDoc | None, list[Issue]]:  # noqa: A002
+    """Her own words, page by page as she says them, in the edit's face and ink. No model, so
+    nothing on it can be invented; it still passes every gate a model answer does."""
+    duration = input.duration_frames()
+    words = [(word, frame) for word, frame in input.word_frames() if frame < duration]
+    nodes: list[dict[str, Any]] = []
+    pages = _pages(words)
+    for index, (text, first) in enumerate(pages):
+        start = 0 if index == 0 else first
+        end = pages[index + 1][1] if index + 1 < len(pages) else duration
+        shown = min(start + FADE_FRAMES, start + max(1, (end - start) // 2))
+        opacity = [_key(start, 0.0, "linear"), _key(shown, 1.0)]
+        if end < duration:
+            opacity.append(_key(end, 0.0, "hold"))
+        nodes.append(
+            {
+                "id": f"quote-{index + 1}",
+                "type": "text",
+                "text": text,
+                "font": rules.menu_font(input.look.font),
+                "size": 80,
+                "color": input.look.ink,
+                "width": 920,
+                "max_lines": 4,
+                "x": sd.CANVAS_W / 2,
+                "y": 600,
+                "keyframes": {"opacity": opacity},
+            }
+        )
+    if input.look.accent and nodes:
+        nodes.append(
+            {
+                "id": "rule",
+                "type": "line",
+                "points": [[-60, 0], [60, 0]],
+                "color": input.look.accent,
+                "width": 6,
+                "x": sd.CANVAS_W / 2,
+                "y": 840,
+                "keyframes": {"draw": [_key(0, 0.0, "linear"), _key(18, 1.0)]},
+            }
+        )
+    raw = {
+        "version": 1,
+        "duration_frames": duration,
+        "background": {"type": "solid", "color": input.look.background or FALLBACK_BACKGROUND},
+        "nodes": nodes,
+    }
+    check = sd.check_scene_doc(raw)
+    if check.doc is None or check.errors:
+        return None, []
+    if rules.fit_issues(check.doc) or rules.grounding_issues(check.doc, [], input.sources()):
+        return None, []
+    return check.doc, [Issue.of(repair) for repair in check.repairs]
+
+
+__all__ = [
+    "MAX_TURNS",
+    "SCENE_DESIGNER_PROMPT_SOURCES",
+    "SCENE_DESIGNER_PROMPT_VERSION",
+    "PassageWord",
+    "SceneAnswer",
+    "SceneDesign",
+    "SceneDesignInput",
+    "SceneDesignerAgent",
+    "SceneLook",
+    "catalogue",
+    "design_scene",
+    "examples_for",
+    "fallback_scene",
+    "reference_scene",
+]
