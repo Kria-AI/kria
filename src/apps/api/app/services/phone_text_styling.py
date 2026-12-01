@@ -689,7 +689,11 @@ def _place_default_caption(row: dict, canvas, *, size_authored: bool) -> None:
 def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
     from dataclasses import replace
 
-    from app.pipeline.phone_captions import ASKED_CAPTION_FRAME_BUDGET_FRAC, PhoneCaptionLook
+    from app.pipeline.phone_captions import (
+        ASKED_CAPTION_FRAME_BUDGET_FRAC,
+        CaptionGuides,
+        PhoneCaptionLook,
+    )
     from app.pipeline.phone_text_style import drawable_family
 
     policy = _POLICY.get()
@@ -803,7 +807,7 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
         x, y, alignment = LABEL_ANCHORS[rule["position"]]
         resolved = replace(
             resolved,
-            position_x_frac=0.06 if alignment == "left" else 0.82 if alignment == "right" else x,
+            position_x_frac=x if alignment == "center" else CaptionGuides.x_for(alignment),
             position_y_frac=y,
             text_anchor=alignment,
         )
@@ -897,6 +901,13 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
                     obstacles=[] if spot_asked else obstacles,
                     position_fixed=spot_requested,
                 )
+            # The shared fit anchors a corner at 0.06 / 0.82 for titles and pins; a caption sits on
+            # the mirrored guides the phone draws it on.
+            if row["alignment"] in ("left", "right"):
+                row["x_frac"] = CaptionGuides.x_for(row["alignment"])
+            row["max_width_frac"] = CaptionGuides.width_fraction(
+                row["max_width_frac"], row["alignment"]
+            )
             resolved = replace(
                 resolved,
                 text_size_px=asked_px or row["size_px"],
