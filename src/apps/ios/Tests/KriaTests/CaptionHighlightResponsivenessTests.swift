@@ -8,7 +8,7 @@ import XCTest
 /// title, and records how long the main thread was unreachable, paused and while the preview plays.
 ///
 /// Run with `TEST_RUNNER_KRIA_TALK_BENCH=1` to also read the `editor.edit.*` interval of each toggle; the results are
-/// written to `KRIA_HL_OUT` (default `/tmp/kria-highlight-bench.json`).
+/// written to `KRIA_HL_OUT` (default: the test's temporary directory).
 @MainActor
 final class CaptionHighlightResponsivenessTests: XCTestCase {
     private static let words = [
@@ -139,7 +139,7 @@ final class CaptionHighlightResponsivenessTests: XCTestCase {
         var scenario: String
         var round: Int
         var highlight: Bool
-        var toSettledMs: Double
+        var toAppliedMs: Double
         var longestMainStallMs: Double
         var intervalsMs: [String: Double]
     }
@@ -195,9 +195,11 @@ final class CaptionHighlightResponsivenessTests: XCTestCase {
                 appearance["highlight_spoken_word"] = .bool(on)
                 $0.captionMeta["appearance"] = .object(appearance)
             }
-            while session.sourcePreviewCompileCount == before {
+            func applied(_ counts: [String: Int]) -> Int { (counts["editor.preview.inPlace"] ?? 0) + (counts["editor.preview.rebuilt"] ?? 0) }
+            let appliedBefore = applied(counters)
+            while applied(PerfCounters.shared.snapshot()) == appliedBefore {
                 try await Task.sleep(for: .milliseconds(2))
-                if MainStallWatchdog.clock() - mark > 30_000 { XCTFail("the preview never rebuilt"); return }
+                if MainStallWatchdog.clock() - mark > 30_000 { XCTFail("the preview never applied the toggle (compile count \(before) -> \(session.sourcePreviewCompileCount))"); return }
             }
             let settled = MainStallWatchdog.clock() - mark
             try await Task.sleep(for: .milliseconds(600))
@@ -207,22 +209,22 @@ final class CaptionHighlightResponsivenessTests: XCTestCase {
             var intervals = benchIntervals(after: &seen)
             intervals["path.inPlace"] = Double(inPlace)
             intervals["path.rebuilt"] = Double(rebuilt)
-            samples.append(Sample(scenario: scenario, round: round, highlight: on, toSettledMs: settled,
+            samples.append(Sample(scenario: scenario, round: round, highlight: on, toAppliedMs: settled,
                                   longestMainStallMs: watchdog.longestWait(since: mark), intervalsMs: intervals))
             let last = samples[samples.count - 1]
-            print("HLBENCH \(scenario) round=\(round) highlight=\(on) toSettled=\(Int(last.toSettledMs))ms longestMainStall=\(Int(last.longestMainStallMs))ms intervals=\(last.intervalsMs.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value))" }.joined(separator: " "))")
+            print("HLBENCH \(scenario) round=\(round) highlight=\(on) toApplied=\(Int(last.toAppliedMs))ms longestMainStall=\(Int(last.longestMainStallMs))ms intervals=\(last.intervalsMs.sorted { $0.key < $1.key }.map { "\($0.key)=\(Int($0.value))" }.joined(separator: " "))")
         }
 
         session.seek(to: 20)
         try await Task.sleep(for: .milliseconds(500))
-        for round in 0..<5 {
+        for round in 0..<3 {
             try await toggle(true, scenario: "paused", round: round)
             try await toggle(false, scenario: "paused", round: round)
         }
         session.togglePlayback()
         XCTAssertTrue(session.isPlaying)
         try await Task.sleep(for: .seconds(2))
-        for round in 0..<5 {
+        for round in 0..<3 {
             try await toggle(true, scenario: "playing", round: round)
             try await Task.sleep(for: .milliseconds(1_200))
             try await toggle(false, scenario: "playing", round: round)
@@ -231,10 +233,18 @@ final class CaptionHighlightResponsivenessTests: XCTestCase {
         XCTAssertTrue(session.isPlaying, "the preview kept playing through the toggles")
         session.togglePlayback()
 
-        let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KRIA_HL_OUT"] ?? "/tmp/kria-highlight-bench.json")
+        let out = URL(fileURLWithPath: ProcessInfo.processInfo.environment["KRIA_HL_OUT"] ?? FileManager.default.temporaryDirectory.appendingPathComponent("kria-highlight-bench.json").path)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(samples).write(to: out)
         print("HLBENCH wrote \(out.path)")
+
+        let turnedOn = samples.filter(\.highlight)
+        XCTAssertEqual(turnedOn.count, 6)
+        for sample in samples {
+            XCTAssertEqual(sample.intervalsMs["path.inPlace"], 1, "\(sample.scenario) round \(sample.round) took the full rebuild")
+            XCTAssertLessThan(sample.longestMainStallMs, 150,
+                "\(sample.scenario) round \(sample.round) highlight=\(sample.highlight): the main thread was unreachable for \(Int(sample.longestMainStallMs)) ms")
+        }
     }
 }
