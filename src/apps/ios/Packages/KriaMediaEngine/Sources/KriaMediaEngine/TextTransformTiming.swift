@@ -53,7 +53,9 @@ public enum TextTransformTiming {
             alpha = state.alpha; x = state.xTranslate; y = state.yTranslate
             reveal = state.revealProgress; blur = state.blurPx
         case .inkReveal, .handwriting: reveal = ease(inkRevealProgress(time: time, duration: base))
-        case .fadeIn: alpha = ease(time / max(base, 0.01))
+        case .fadeIn:
+            let settle = try TextMotionTiming.rendererSettleDuration(effect: effect, text: text, motion: motion)
+            alpha = ease(time / max(base, 0.01) * (settle / fadeInRamp(settle, duration: duration)))
         case .scaleUp: scale = 0.6 + 0.4 * ease(time / max(base, 0.01))
         case .slideUp, .slideDown:
             let distance = motion.travelPx * (1 - ease(time / base))
@@ -87,6 +89,9 @@ public enum TextTransformTiming {
         return TextTransformSample(alpha: alpha, scale: scale, xTranslate: x, yTranslate: y, revealProgress: reveal, blurPx: blur)
     }
 
+    /// A cue shorter than twice the fade is fully opaque by its midpoint, as the phase-form fade is (`TextAnimationPhases.edgeDuration`).
+    private static func fadeInRamp(_ ramp: Double, duration: Double) -> Double { min(ramp, duration / 2) }
+
     /// Legacy curves use the authored layer duration, including the shorter entrance window on brief slides/bounces.
     private static func legacySample(effect: PortableTextEffect, localTime time: Double,
                                      duration: Double, fade: TextFadeEnvelope?) throws -> TextTransformSample {
@@ -98,7 +103,7 @@ public enum TextTransformTiming {
             guard let fade, fade.kind == .lyric else { throw RecipeError.invalidTimeline }
             alpha = try fade.alpha(localTime: time, duration: duration)
         case .inkReveal, .handwriting: reveal = inkRevealProgress(time: time, duration: duration)
-        case .fadeIn: alpha = ease(time / max(min(0.4, duration), 0.01))
+        case .fadeIn: alpha = ease(time / max(fadeInRamp(0.4, duration: duration), 0.01))
         case .scaleUp: scale = 0.6 + 0.4 * ease(time / max(min(0.6, duration), 0.01))
         case .slideUp, .slideDown:
             let distance = 220 * (1 - ease(time / min(0.35, duration * 0.5)))

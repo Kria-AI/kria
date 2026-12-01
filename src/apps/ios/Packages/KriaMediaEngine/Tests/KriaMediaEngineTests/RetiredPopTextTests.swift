@@ -18,7 +18,7 @@ final class RetiredPopTextTests: XCTestCase {
     }()
 
     func testEveryRetiredEffectSamplesAsFadeIn() throws {
-        for duration in [2.0, 0.3] {
+        for duration in [2.0, 0.3, 0.24] {
             for time in times where time < duration {
                 for params in [nil, motion] {
                     let fade = try TextTransformTiming.sample(effect: .fadeIn, text: "hi", localTime: time, duration: duration, motion: params)
@@ -28,6 +28,31 @@ final class RetiredPopTextTests: XCTestCase {
                         XCTAssertEqual(sample.scale, 1, "no scale overshoot or settle remains")
                     }
                 }
+            }
+        }
+    }
+
+    func testAShortCueFadesInOverHalfItsLengthOnBothSamplingPaths() throws {
+        for params in [nil, motion] {
+            let path = params == nil ? "legacy" : "authored motion"
+            for (duration, ramp) in [(0.24, 0.12), (0.5, 0.25), (0.7, 0.35)] {
+                let halfway = try TextTransformTiming.sample(effect: .fadeIn, text: "hi", localTime: ramp / 2, duration: duration, motion: params)
+                XCTAssertEqual(halfway.alpha, 0.875, accuracy: 1e-9, "\(path) \(duration)s cue at \(ramp / 2)s")
+                for time in [ramp, (ramp + duration) / 2, duration - 1.0 / 30] {
+                    let sample = try TextTransformTiming.sample(effect: .fadeIn, text: "hi", localTime: time, duration: duration, motion: params)
+                    XCTAssertEqual(sample.alpha, 1, accuracy: 1e-9, "\(path) \(duration)s cue is opaque by \(time)s")
+                }
+            }
+        }
+    }
+
+    func testACueOfEightTenthsOrMoreKeepsTheFullFadeLength() throws {
+        for params in [nil, motion] {
+            for duration in [0.8, 2.0, 6.0] {
+                let early = try TextTransformTiming.sample(effect: .fadeIn, text: "hi", localTime: 0.2, duration: duration, motion: params)
+                XCTAssertEqual(early.alpha, 0.875, accuracy: 1e-12, "\(duration)s cue, motion \(params == nil ? "off" : "on")")
+                let late = try TextTransformTiming.sample(effect: .fadeIn, text: "hi", localTime: 0.39, duration: duration, motion: params)
+                XCTAssertLessThan(late.alpha, 1, "\(duration)s cue still fades until 0.4 s")
             }
         }
     }
