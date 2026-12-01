@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.86.0] - 2026-12-01
+
+### Changed
+- fix(kria): verify styled titles within their own time window (KRI-1710) (#2616) <!-- release-pr: 2616 -->
+
 ## [0.91.85.0] - 2026-12-01
 
 ### Changed
