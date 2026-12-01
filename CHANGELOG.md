@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.78.0] - 2026-12-01
+
+### Changed
+- perf(ios): a chat opened again shows its thumbnails without fetching them (KRI-1699) (#2611) <!-- release-pr: 2611 -->
+
 ## [0.91.77.0] - 2026-12-01
 
 ### Changed
