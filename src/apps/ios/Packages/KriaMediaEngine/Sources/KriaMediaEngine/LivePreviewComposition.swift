@@ -262,111 +262,41 @@ public struct LivePreviewExportSnapshot: Sendable {
         compositor.playbackFrameReceipt.arm(revision: playbackRevision, callback: callback)
     }
 
+    /// What this composition is built from, and the parts of it an in-place update reuses (`PreviewUpdatePlan`).
+    var source: PreviewSource { PreviewSource(recipe: recipe, assetURLs: assetURLs, branding: branding) }
+    var built: BuiltPreview {
+        BuiltPreview(composition: preview.playerItem.videoComposition,
+                     observesPlaybackFrames: preview.playerItem.customVideoCompositor is RecipeVideoCompositor)
+    }
+
+    /// Carries out the plan for `next`: a swap of the compositor instructions, or no change at all when it takes the
+    /// full rebuild. A plan whose layers fail to paint comes back as `.rebuild(.failed)`.
+    public func update(recipe next: EditRecipe, assetURLs nextURLs: [String: URL]? = nil,
+                       branding nextBranding: KriaBranding.Options? = nil,
+                       onPlaybackFrame: (@Sendable (Double) -> Void)? = nil) -> PreviewUpdatePlan {
+        let plan = PreviewUpdatePlan.make(old: source, new: PreviewSource(recipe: next, assetURLs: nextURLs ?? assetURLs,
+                                                                          branding: nextBranding ?? branding),
+                                          built: built, observesNextFrame: onPlaybackFrame != nil)
+        guard case .instructions(let patch) = plan else { return plan }
+        do { try apply(patch, recipe: next, assetURLs: nextURLs ?? assetURLs, onPlaybackFrame: onPlaybackFrame) }
+        catch { return .rebuild(.failed(error)) }
+        return plan
+    }
+
     public func updateText(recipe next: EditRecipe, assetURLs nextURLs: [String: URL]? = nil,
                            branding nextBranding: KriaBranding.Options? = nil,
                            onPlaybackFrame: (@Sendable (Double) -> Void)? = nil) throws {
-        guard nextBranding == nil || nextBranding == branding else {
-            throw NativePreviewFeatureError("LivePreviewComposition-branding-changed")
+        if case .rebuild(let reason) = update(recipe: next, assetURLs: nextURLs, branding: nextBranding, onPlaybackFrame: onPlaybackFrame) {
+            throw reason.error
         }
-        try next.validate()
-        let urls = nextURLs ?? assetURLs
-        func nonFontReferences(_ value: EditRecipe) -> [RenderAssetReference] {
-            (value.assetManifest?.assets ?? []).filter {
-                if case .library(catalog: .font, catalogID: _, generation: _) = $0.source { return false }
-                return true
-            }
-        }
-        let mediaIDs = Set(nonFontReferences(recipe).map(\.id))
-        guard nonFontReferences(recipe) == nonFontReferences(next),
-              recipe.assets.filter({ mediaIDs.contains($0.id) }) == next.assets.filter({ mediaIDs.contains($0.id) }),
-              mediaIDs.allSatisfy({ urls[$0] == assetURLs[$0] }) else {
-            throw NativePreviewFeatureError("LivePreviewComposition-59")
-        }
-        // Font membership can change while the AV source tracks stay intact.
-        for asset in next.assets where !mediaIDs.contains(asset.id) {
-            if recipe.assets.contains(asset), urls[asset.id] == assetURLs[asset.id] { continue }
-            guard let url = urls[asset.id],
-                  try SHA256Fingerprinter().fingerprint(file: url) == asset.fingerprint else {
-                throw MediaEngineError.missingAsset(asset.id)
-            }
-        }
-        // An in-place edit may only move or restyle pixels: the clip fields
-        // cleared here. Audio stays as built. On iPhone, re-assigning the live
-        // item's audioMix, even an identical one, silenced the voice until the
-        // next full rebuild (KRI-241), so a change to `audio` or to any other
-        // clip field (volume, timing, audio fades) throws and takes the full
-        // rebuild. `visualPlacement` and `overlayPreserveAlpha` also decide at
-        // build time whether a clip gets an audio track; the editor compiles
-        // those clips at volume 0, so flipping them here never changes a sound.
-        func withoutVisuals(_ tracks: [TimelineTrack]) -> [TimelineTrack] {
-            tracks.map { track in
-                var copy = track
-                copy.clips = track.clips.map { clip in var value = clip; value.transform = .identity; value.overlayAboveText = nil; value.overlayPopIn = nil; value.overlayPreserveAlpha = nil; value.visualPlacement = nil; value.overlayDissolveSeed = nil; value.overlayFadeIn = nil; value.overlayFadeOut = nil; value.backdrop = nil; value.dim = nil; return value }
-                return copy
-            }
-        }
-        for clip in next.tracks.flatMap(\.clips) where clip.look != nil {
-            guard recipe.tracks.flatMap(\.clips).first(where: { $0.id == clip.id })?.transform == clip.transform else { throw NativePreviewFeatureError("LivePreviewComposition-77") }
-        }
-        // A supporting card's tilt is baked into its bitmap, so changing it takes the full rebuild.
-        for clip in next.tracks.flatMap(\.clips) where clip.stillLayout != nil {
-            guard recipe.tracks.flatMap(\.clips).first(where: { $0.id == clip.id })?.transform.rotationDegrees == clip.transform.rotationDegrees else {
-                throw NativePreviewFeatureError("LivePreviewComposition-still-tilt")
-            }
-        }
-        // Any speaker-background change (asset, source start, loop, subject track, added or removed) re-inserts
-        // the background track, so it always takes the full rebuild. Checked before the tracks: the editor names its
-        // speaker track after the background, so a changed background also changes a track id, and the refusal
-        // should name the background. Moving or resizing an existing speaker frame is the one background change that stays
-        // in place (SF5): the frame is read per instruction, and the background track and its matte are untouched.
-        let movesSpeakerFrame: Bool
-        switch (recipe.speakerBackground, next.speakerBackground) {
-        case (nil, nil): movesSpeakerFrame = false
-        case let (current?, updated?) where current == updated: movesSpeakerFrame = false
-        case let (current?, updated?) where current.onlyMovesTheSpeakerFrame(to: updated): movesSpeakerFrame = true
-        default: throw NativePreviewFeatureError("LivePreviewComposition-speaker-background")
-        }
-        guard next.audio == recipe.audio, withoutVisuals(recipe.tracks) == withoutVisuals(next.tracks) else { throw NativePreviewFeatureError("LivePreviewComposition-79") }
-        if next.visualFills.contains(where: { $0.kind == .blurPrevious }), recipe.cameraPulses != next.cameraPulses {
-            throw NativePreviewFeatureError("LivePreviewComposition-81")
-        }
-        var expected = recipe
-        expected.tracks = next.tracks
-        expected.assets = next.assets
-        expected.assetManifest = next.assetManifest
-        expected.cameraPulses = next.cameraPulses
-        expected.motionScenes = next.motionScenes
-        expected.visualFills = next.visualFills
-        expected.textLayers = next.textLayers
-        expected.drawingLayers = next.drawingLayers
-        expected.requiredCapabilities = next.requiredCapabilities
-        if movesSpeakerFrame { expected.speakerBackground = next.speakerBackground }
-        // Dragging a split divider changes only a section's weights or gutter, so it stays in place: each member
-        // layer's panel viewport is recomputed below. Any other section change is a layout built into the layers.
-        let relayout = Self.movesOnlySplitDividers(from: recipe.splitScreenSections, to: next.splitScreenSections)
-        if relayout { expected.splitScreenSections = next.splitScreenSections }
-        guard expected == next,
-              let current = preview.playerItem.videoComposition,
-              let replacement = current.mutableCopy() as? AVMutableVideoComposition else {
-            throw NativePreviewFeatureError("LivePreviewComposition-97")
-        }
-        let instructions = current.instructions.compactMap { $0 as? RecipeVideoInstruction }
-        guard instructions.count == current.instructions.count, let first = instructions.first else {
-            throw NativePreviewFeatureError("LivePreviewComposition-101")
-        }
-        // A media backdrop is drawn from a layer built with the composition; one the build never made (or no longer
-        // needed) takes the full rebuild instead of silently drawing nothing.
-        guard Set(AVPlayerPreviewComposer.mediaBackdrops(in: next).map(\.poolID)) == Set(instructions.flatMap(\.layers).compactMap(\.backdropAssetID)) else {
-            throw NativePreviewFeatureError("LivePreviewComposition-media-backdrop")
-        }
-        // A card is drawn for its panel's size, and a matted speaker's layers were built for it, so resizing a
-        // panel under either one takes the full rebuild.
-        if relayout {
-            guard next.speakerBackground == nil else { throw NativePreviewFeatureError("LivePreviewComposition-split-relayout-speaker") }
-            guard !next.tracks.flatMap(\.clips).contains(where: { $0.splitScreen != nil && $0.stillLayout != nil }) else {
-                throw NativePreviewFeatureError("LivePreviewComposition-split-relayout-card")
-            }
-        }
+    }
+
+    private func apply(_ patch: PreviewInstructionPatch, recipe next: EditRecipe, assetURLs urls: [String: URL],
+                       onPlaybackFrame: (@Sendable (Double) -> Void)?) throws {
+        let current = patch.composition
+        let replacement = current.mutableCopy() as! AVMutableVideoComposition
+        let instructions = patch.instructions
+        let first = instructions[0]
         let previous = first.text
         var painted = previous.filter { $0.portable == nil }
         let remaining = 64 * 1024 * 1024 - painted.reduce(0) { $0 + $1.bitmapBytes }
@@ -386,30 +316,10 @@ public struct LivePreviewExportSnapshot: Sendable {
         let drawings = next.drawingLayers.isEmpty ? nil
             : recipe.drawingLayers == next.drawingLayers ? first.drawings
             : NativeDrawingStore(layers: next.drawingLayers, canvas: current.renderSize)
-        let oldFillIDs = Set(recipe.visualFills.map(\.id))
-        var seen = Set<String>()
-        let sourceLayers = instructions.flatMap(\.layers).filter { layer in
-            if let id = layer.clipID, oldFillIDs.contains(id) { return false }
-            return seen.insert("\(layer.trackID ?? -1):\(layer.clipID ?? "clock"):\(layer.start)").inserted
-        }
-        var relaidViewports: [String: [PanelPlacement]] = [:]
-        if relayout {
-            // The same placements a fresh build and the export compute, so every layer finds its own window.
-            let canvas = CGRect(origin: .zero, size: current.renderSize)
-            for (id, clip) in nextClips where clip.splitScreen != nil {
-                let own = sourceLayers.filter { $0.clipID == id }.sorted { $0.start < $1.start }
-                guard let start = own.first?.start, let end = own.map(\.end).max() else { continue }
-                let placements = next.panelPlacements(of: clip, start: start, end: end, canvas: canvas)
-                guard placements.map({ [$0.start, $0.end] }) == own.map({ [$0.start, $0.end] }) else {
-                    throw NativePreviewFeatureError("LivePreviewComposition-split-relayout-windows")
-                }
-                relaidViewports[id] = placements
-            }
-        }
-        var layers = try sourceLayers.map { layer in
+        var layers = try patch.sourceLayers.map { layer in
                 guard let id = layer.clipID, let clip = nextClips[id], let size = layer.naturalSize else { return layer }
                 var updated = layer
-                if let placement = relaidViewports[id]?.first(where: { $0.start == layer.start && $0.end == layer.end }) {
+                if let placement = patch.relaidViewports?[id]?.first(where: { $0.start == layer.start && $0.end == layer.end }) {
                     updated.panelViewport = placement.viewport
                 }
                 updated.transform = AVPlayerPreviewComposer.transform(naturalSize: size, preferred: layer.preferredTransform, canvas: updated.panelViewport?.size ?? current.renderSize, clip: clip)
@@ -439,9 +349,6 @@ public struct LivePreviewExportSnapshot: Sendable {
                let cached = instructions.flatMap(\.layers).first(where: { $0.clipID == fill.id })?.image {
                 image = cached
             } else {
-                // A blur snapshot depends on the source frame at its start;
-                // the asynchronous builder prepares that frame before publishing.
-                guard fill.kind != .blurPrevious else { throw NativePreviewFeatureError("LivePreviewComposition-158") }
                 image = try fill.image(canvas: current.renderSize)
             }
             layers.append(RecipeVideoLayer(trackID: nil, image: image, transform: .identity,
@@ -454,20 +361,17 @@ public struct LivePreviewExportSnapshot: Sendable {
         let subjectMatte = next.textLayers.contains(where: { $0.behindSubject == true }) ? (first.subjectMatte ?? NativeSubjectMatte()) : nil
         let playbackRevision = UUID()
         let playbackCompositor = preview.playerItem.customVideoCompositor as? RecipeVideoCompositor
-        if onPlaybackFrame != nil, playbackCompositor == nil {
-            throw NativePreviewFeatureError("LivePreviewComposition-playback-receipt-unavailable")
-        }
         replacement.instructions = RecipeInstructionTiming.tiledRanges(total: total, layers: layers).map { range, active in
             RecipeVideoInstruction(timeRange: range, layers: active, text: painted, canvas: current.renderSize,
                 cameraPulses: next.cameraPulses, motionScenes: motion, textStore: textStore, drawings: drawings, subjectMatte: subjectMatte,
-                // The background is unchanged apart from a moved frame (guarded above), so its layer, its matte and its
+                // The background is unchanged apart from a moved frame (the plan's rule), so its layer, its matte and its
                 // full-screen windows carry over.
-                speakerMatte: first.speakerMatte, speakerFrame: movesSpeakerFrame ? next.speakerBackground?.speakerFrame : first.speakerFrame,
+                speakerMatte: first.speakerMatte, speakerFrame: patch.movesSpeakerFrame ? next.speakerBackground?.speakerFrame : first.speakerFrame,
                 fullScreenWindows: first.fullScreenWindows, layoutWindows: first.layoutWindows, playbackRevision: playbackRevision,
                 colorMoments: ColorMomentProgram(recipe: next, total: total))
         }
         // Publish only after every layer validates successfully. Never touch
-        // `audioMix` here (see `withoutVisuals`).
+        // `audioMix` here (see `PreviewUpdatePlan.make`).
         if let onPlaybackFrame {
             playbackCompositor?.playbackFrameReceipt.arm(revision: playbackRevision, callback: onPlaybackFrame)
         } else {
@@ -477,20 +381,6 @@ public struct LivePreviewExportSnapshot: Sendable {
         self.playbackRevision = playbackRevision
         assetURLs = urls
         recipe = next
-    }
-}
-
-extension LivePreviewComposition {
-    /// True when the sections differ, and only in the weights or gutter of sections that keep their ids, spans,
-    /// background, collapse flag and panel count.
-    fileprivate static func movesOnlySplitDividers(from old: [SplitScreenSection], to new: [SplitScreenSection]) -> Bool {
-        guard old != new, old.count == new.count else { return false }
-        return zip(old, new).allSatisfy { before, after in
-            var moved = before
-            moved.panelWeights = after.panelWeights
-            moved.gutter = after.gutter
-            return moved == after && before.panelWeights.count == after.panelWeights.count
-        }
     }
 }
 

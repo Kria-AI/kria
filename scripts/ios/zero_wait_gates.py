@@ -209,6 +209,14 @@ GATES = [
     Gate("B2", "editor.preview.build == 0 and the preparing label never shown across a text-only Save and close",
          [c(SAVE, f"{span}.{name}", "==", 0) for span in ("save", "close") for name in ("editor.preview.build", "editor.preparingLabel.shown")],
          committed_save(SAVE) + [c(SAVE, "open.editor.preview.build", ">=", 1)]),
+    Gate("B3", "the preview planner keeps today's in-place/rebuild split: a caption edit stays in place, a trim and a reorder rebuild once",
+         [c(EDIT_TEXT, "editor.preview.inPlace", "==", 1), c(EDIT_TEXT, "editor.preview.inPlaceRefused", "==", 0),
+          c(EDIT_TEXT, "editor.preview.rebuilt", "==", 0)]
+         + [c(test, name, "==", want) for test in (EDIT_TRIM, EDIT_REORDER)
+            for name, want in (("editor.preview.inPlace", 0), ("editor.preview.inPlaceRefused", 1), ("editor.preview.rebuilt", 1))]
+         + [c(test, "editor.preview.build", "==", 0) for test in (EDIT_TEXT, EDIT_TRIM, EDIT_REORDER)],
+         [c(test, "editor.frame.admitted", ">=", 1) for test in (EDIT_TEXT, EDIT_TRIM, EDIT_REORDER)],
+         note="behaviour-preserving: passes on the baseline by construction; per-reason identity is the planner's table test"),
     Gate("B4", "0 requests between the reopen tap and its first frame",
          [c(REOPEN, "editor.requestsBeforeFrame", "==", 0)],
          [c(REOPEN, "editor.frames", ">=", 1), c(REOPEN, "editor.firstLoadReads", ">=", 1)],
