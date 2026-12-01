@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.100.0] - 2026-12-01
+
+### Changed
+- feat(ios): scene cards in chat (KRI-1711) (#2634) <!-- release-pr: 2634 -->
+
 ## [0.91.99.0] - 2026-12-01
 
 ### Changed
