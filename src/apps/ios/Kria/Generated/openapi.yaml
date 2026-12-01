@@ -1987,6 +1987,11 @@
             "title": "Generated Narration",
             "type": "boolean"
           },
+          "held_send": {
+            "default": false,
+            "title": "Held Send",
+            "type": "boolean"
+          },
           "idea_example_feedback": {
             "default": false,
             "title": "Idea Example Feedback",

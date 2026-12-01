@@ -857,6 +857,20 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.creator_editorial_taste_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    # KRI-1676: held send. The iPhone keeps Send live while picked footage uploads and posts the
+    # turn once every clip has attached (the hold is phone-side; the turn API is unchanged).
+    # Per-account JSON list of ids, ["*"] admits every account (ENABLED stays the kill switch).
+    # Off = capability `held_send: false`, Send waits for the footage as before. Apply: fly
+    # secret + restart api.
+    kria_held_send_enabled: bool = False
+    kria_held_send_user_ids: list[str] = []
+
+    def held_send_for(self, user_id: object) -> bool:
+        if not self.kria_held_send_enabled:
+            return False
+        allowed = {value.strip() for value in self.kria_held_send_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # KRI-1611: a fitted intro scene (`pipeline/intro_scene_pick.py`) on Talking edits. Read once at
     # dispatch (`stamp_intro_scene`); workers branch on the stamp. Per-account JSON list of ids,
     # ["*"] admits every account (ENABLED stays the kill switch). Off = today's title rows.

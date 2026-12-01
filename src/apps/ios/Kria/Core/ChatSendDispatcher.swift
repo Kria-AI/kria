@@ -1,0 +1,332 @@
+import Combine
+import Foundation
+
+/// What can happen to a chat's one outgoing message (`ChatSendReceipt`).
+enum ChatSendEvent: CaseIterable, Sendable {
+    /// Composer Send while picked clips are still exporting, uploading or attaching.
+    case holdForFootage
+    /// Any send with nothing to wait for.
+    case send
+    /// Every awaited clip attached (or was taken out).
+    case footageIn
+    case footageFailed
+    case retryUpload
+    case sendWithoutFailed
+    case edit
+    /// The request left the phone.
+    case posted
+    case accepted
+    /// The server refused it, or it never left: the text goes back to the composer.
+    case refused
+    /// The transcript shows the message.
+    case acknowledged
+    case relaunched
+}
+
+enum ChatSendStep: Equatable, Sendable { case to(ChatSendReceipt.Phase), cleared }
+
+enum ChatSendMachine {
+    /// The phase after `event`, `.cleared` when the receipt goes away, nil when the event is illegal there.
+    static func step(from phase: ChatSendReceipt.Phase?, on event: ChatSendEvent) -> ChatSendStep? {
+        switch (phase, event) {
+        case (nil, .holdForFootage): .to(.held)
+        case (nil, .send): .to(.preparing)
+        case (.held, .footageIn): .to(.preparing)
+        case (.held, .footageFailed), (.blocked, .footageFailed): .to(.blocked)
+        case (.blocked, .retryUpload), (.blocked, .sendWithoutFailed): .to(.held)
+        case (.blocked, .edit): .cleared
+        case (.preparing, .posted), (.unconfirmed, .posted): .to(.unconfirmed)
+        case (.preparing, .refused), (.unconfirmed, .refused): .cleared
+        case (.unconfirmed, .accepted): .to(.accepted)
+        case (.unconfirmed, .acknowledged), (.accepted, .acknowledged): .cleared
+        // Nothing reached the server from `preparing`, so a relaunch gives the text back (`restoreSubmission`).
+        case (.preparing, .relaunched): .cleared
+        case (.some(let phase), .relaunched): .to(phase)
+        default: nil
+        }
+    }
+}
+
+extension ChatSendReceipt.Phase {
+    var waitsForFootage: Bool { self == .held || self == .blocked }
+}
+
+/// The composer's Send rule while footage is on its way. With `holdsForFootage` off it is the rule from before held
+/// send: nothing goes until every clip is in (a clip that failed never blocks, KRI-211).
+struct ChatSendGate: Equatable {
+    let holdsForFootage: Bool
+    let awaitedUploads: Int
+    let readyMedia: Int
+
+    var blocksForFootage: Bool { awaitedUploads > 0 && !holdsForFootage }
+    var holds: Bool { awaitedUploads > 0 && holdsForFootage }
+    var canSendWithoutText: Bool { readyMedia > 0 || holds }
+
+    func message(text: String) -> String? {
+        guard !blocksForFootage else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        return canSendWithoutText ? ChatSubmission.mediaOnlyMessage : nil
+    }
+}
+
+/// What a held message reads from the uploads, keyed by the record id a pick keeps from selection to attach.
+@MainActor protocol HeldSendUploads: AnyObject {
+    var heldSendChanges: AnyPublisher<Void, Never> { get }
+    func pendingUploadIDs(projectID: UUID) -> Set<UUID>
+    /// Also true for a preparation saved on disk that this launch has not resumed yet.
+    func containsIntake(recordID: UUID) -> Bool
+    func failedUploadIDs(projectID: UUID) -> Set<UUID>
+    func latestAttachedRevision(projectID: UUID) -> Int?
+    func retryUpload(recordID: UUID) async
+    func dropFailedUpload(recordID: UUID) async
+    func turnAccepted(projectID: UUID)
+}
+
+extension BackgroundUploadCoordinator: HeldSendUploads {
+    var heldSendChanges: AnyPublisher<Void, Never> {
+        Publishers.Merge4($records.map { _ in }, $inFlight.map { _ in }, $photoSelections.map { _ in }, $failures.map { _ in })
+            .eraseToAnyPublisher()
+    }
+
+    func pendingUploadIDs(projectID: UUID) -> Set<UUID> {
+        var ids = Set(Self.inProgressRecords(records).filter { $0.projectID == projectID }.map(\.id))
+        ids.formUnion(inFlight.filter { $0.value.projectID == projectID }.keys)
+        if let selection = photoSelections[projectID.uuidString] {
+            ids.formUnion(selection.entries.values.filter { $0.mediaID == nil }.map(\.recordID))
+        }
+        return ids
+    }
+
+    func failedUploadIDs(projectID: UUID) -> Set<UUID> {
+        Set(records.filter { $0.projectID == projectID && $0.uploadFailed == true }.map(\.id))
+            .union(failures.filter { $0.projectID == projectID }.map(\.id))
+    }
+
+    func latestAttachedRevision(projectID: UUID) -> Int? { attachedThreads[projectID]?.revision }
+
+    func dropFailedUpload(recordID: UUID) async {
+        await cancel(recordID: recordID)
+        dismissFailure(id: recordID)
+    }
+
+    func turnAccepted(projectID: UUID) { clearUnreadableFailures(projectID: projectID) }
+}
+
+/// The one owner of when a composer message is posted (KRI-1676). A message sent while its footage is still on the way
+/// is saved as `held`, posted exactly once when every clip it waits for is in, and `blocked` when one of them fails.
+/// It lives on the app model, so a held message posts with its chat off screen and after a relaunch.
+@MainActor final class ChatSendDispatcher: ObservableObject {
+    /// What the open chat knows better than the dispatcher: its newest revision and the editor state a turn carries.
+    struct Context {
+        let threadRevision: @MainActor () -> Int
+        /// Readies the open editor for the turn as Send does: the editor state the turn can carry, or else the
+        /// creator's unsaved changes saved. Throws `HeldSendError.editorUnsaved` when they could not be saved.
+        let prepareEditor: @MainActor () async throws -> EditorStateRequest?
+        let outcomeContext: @MainActor () -> RequestOutcomeContext?
+    }
+
+    enum HeldSendError: Error { case editorUnsaved }
+
+    /// A held post the server refused or never confirmed, for the chat to explain.
+    @Published private(set) var problems: [UUID: String] = [:]
+
+    private let drafts: ChatDraftStore
+    private let uploads: HeldSendUploads
+    private let api: KriaAPIClient
+    private let defaults: UserDefaults
+    private static let indexKey = "kria.chat-held-sends"
+    private var contexts: [UUID: Context] = [:]
+    private var posting: Set<UUID> = []
+    private var work: [Task<Void, Never>] = []
+    private var subscription: AnyCancellable?
+
+    init(drafts: ChatDraftStore, uploads: HeldSendUploads, api: KriaAPIClient, defaults: UserDefaults = .standard) {
+        self.drafts = drafts
+        self.uploads = uploads
+        self.api = api
+        self.defaults = defaults
+        // `@Published` fires before the value changes; the next main-queue turn reads the new state.
+        subscription = uploads.heldSendChanges.receive(on: DispatchQueue.main).sink { [weak self] in self?.reconcile() }
+        reconcile()
+    }
+
+    func attach(_ context: Context, projectID: UUID) {
+        contexts[projectID] = context
+        reconcile()
+    }
+
+    func detach(projectID: UUID) { contexts[projectID] = nil }
+
+    func takeProblem(projectID: UUID) -> String? { problems.removeValue(forKey: projectID) }
+
+    /// Saves `receipt` as held on the uploads now pending for `projectID`. Nothing is posted until they are in.
+    @discardableResult
+    func hold(_ receipt: ChatSendReceipt, projectID: UUID) throws -> ChatSendReceipt {
+        guard case .to(let phase)? = ChatSendMachine.step(from: drafts.submission(for: projectID)?.phase, on: .holdForFootage) else {
+            throw ChatSubmissionStorageError.alreadyPending
+        }
+        var held = receipt
+        held.phase = phase
+        // A clip that already failed is left out, as Send always did (KRI-211).
+        held.awaitedUploadIDs = uploads.pendingUploadIDs(projectID: projectID)
+            .subtracting(uploads.failedUploadIDs(projectID: projectID)).sorted { $0.uuidString < $1.uuidString }
+        try drafts.setSubmission(held, for: projectID)
+        index.insert(projectID)
+        reconcile()
+        return held
+    }
+
+    func retryUpload(projectID: UUID) async {
+        guard var receipt = drafts.submission(for: projectID), let awaited = receipt.awaitedUploadIDs,
+              case .to(let phase)? = ChatSendMachine.step(from: receipt.phase, on: .retryUpload) else { return }
+        let failed = Set(awaited).intersection(uploads.failedUploadIDs(projectID: projectID))
+        for id in failed { await uploads.retryUpload(recordID: id) }
+        // A clip that never reached a reservation retries as a new pick with a new record id.
+        receipt.awaitedUploadIDs = Array(Set(awaited).union(uploads.pendingUploadIDs(projectID: projectID)))
+            .sorted { $0.uuidString < $1.uuidString }
+        receipt.phase = phase
+        guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return }
+        try? drafts.setSubmission(receipt, for: projectID)
+        reconcile()
+    }
+
+    func sendWithoutFailed(projectID: UUID) async {
+        guard var receipt = drafts.submission(for: projectID), let awaited = receipt.awaitedUploadIDs,
+              case .to(let phase)? = ChatSendMachine.step(from: receipt.phase, on: .sendWithoutFailed) else { return }
+        let failed = Set(awaited).intersection(uploads.failedUploadIDs(projectID: projectID))
+        for id in failed { await uploads.dropFailedUpload(recordID: id) }
+        receipt.awaitedUploadIDs = awaited.filter { !failed.contains($0) }
+        receipt.phase = phase
+        guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return }
+        try? drafts.setSubmission(receipt, for: projectID)
+        reconcile()
+    }
+
+    /// Takes a blocked message back into the composer. Returns the restored draft.
+    func edit(projectID: UUID) -> String? {
+        guard let receipt = drafts.submission(for: projectID),
+              ChatSendMachine.step(from: receipt.phase, on: .edit) == .cleared else { return nil }
+        index.remove(projectID)
+        return drafts.recoverSubmission(clientEventID: receipt.clientEventID, for: projectID)
+    }
+
+    /// Waits for every release this dispatcher has started. Tests use it in place of polling.
+    func settle() async {
+        for _ in 0..<3 { await Task.yield() }
+        while !work.isEmpty {
+            let running = work
+            work.removeAll()
+            for task in running { await task.value }
+            for _ in 0..<3 { await Task.yield() }
+        }
+    }
+
+    // MARK: Holding
+
+    private var index: Set<UUID> {
+        get { Set((defaults.stringArray(forKey: Self.indexKey) ?? []).compactMap(UUID.init(uuidString:))) }
+        set { defaults.set(newValue.map(\.uuidString).sorted(), forKey: Self.indexKey) }
+    }
+
+    private func reconcile() {
+        for projectID in index {
+            guard let receipt = drafts.submission(for: projectID), receipt.phase.waitsForFootage,
+                  let awaited = receipt.awaitedUploadIDs.map(Set.init) else {
+                if !posting.contains(projectID) { index.remove(projectID) }
+                continue
+            }
+            if !awaited.isDisjoint(with: uploads.failedUploadIDs(projectID: projectID)) {
+                guard receipt.phase == .held, case .to(let phase)? = ChatSendMachine.step(from: .held, on: .footageFailed) else { continue }
+                var blocked = receipt
+                blocked.phase = phase
+                try? drafts.setSubmission(blocked, for: projectID)
+            } else if receipt.phase == .held, !posting.contains(projectID),
+                      awaited.isDisjoint(with: uploads.pendingUploadIDs(projectID: projectID)),
+                      !awaited.contains(where: uploads.containsIntake) {
+                posting.insert(projectID)
+                work.append(Task { await self.release(projectID) })
+            }
+        }
+    }
+
+    // MARK: Posting
+
+    private func release(_ projectID: UUID) async {
+        defer { posting.remove(projectID) }
+        guard var receipt = drafts.submission(for: projectID), receipt.phase == .held,
+              case .to(let preparing)? = ChatSendMachine.step(from: .held, on: .footageIn) else { return }
+        receipt.phase = preparing
+        receipt.awaitedUploadIDs = nil
+        // The one claim: the store refuses a second attempt for this chat while this one runs.
+        guard (try? drafts.beginSubmission(receipt, for: projectID)) == true else { return }
+        defer { drafts.endSubmission(clientEventID: receipt.clientEventID, for: projectID) }
+        index.remove(projectID)
+        do {
+            // As Send: the editor is readied first, since saving it can move the thread's revision on.
+            let editorState = try await contexts[projectID]?.prepareEditor()
+            receipt.expectedRevision = try await revision(for: projectID)
+            let turnID = try await post(&receipt, projectID: projectID, editorState: editorState)
+            guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID,
+                  case .to(let phase)? = ChatSendMachine.step(from: receipt.phase, on: .accepted) else { return }
+            receipt.phase = phase
+            receipt.turnID = turnID
+            try? drafts.setSubmission(receipt, for: projectID)
+            uploads.turnAccepted(projectID: projectID)
+        } catch {
+            fail(receipt, projectID: projectID, error: error)
+        }
+    }
+
+    /// Posts the turn with the revision stamped now, re-reading it once when the server says it moved on.
+    private func post(_ receipt: inout ChatSendReceipt, projectID: UUID, editorState: EditorStateRequest?) async throws -> String? {
+        do {
+            return try await submit(&receipt, projectID: projectID, editorState: editorState)
+        } catch APIError.conflict {
+            receipt.expectedRevision = try await api.project(threadID: projectID).revision
+            return try await submit(&receipt, projectID: projectID, editorState: editorState)
+        }
+    }
+
+    private func submit(_ receipt: inout ChatSendReceipt, projectID: UUID, editorState: EditorStateRequest?) async throws -> String? {
+        guard case .to(let unconfirmed)? = ChatSendMachine.step(from: receipt.phase, on: .posted) else { return nil }
+        if receipt.runtimeVersion != 2 {
+            receipt.phase = unconfirmed
+            try drafts.setSubmission(receipt, for: projectID)
+            _ = try await api.sendCreationMessage(threadID: projectID, message: receipt.message,
+                                                  expectedRevision: receipt.expectedRevision, clientEventID: receipt.clientEventID)
+            return nil
+        }
+        var request = SubmitTurnRequest(message: receipt.message, clientEventID: receipt.clientEventID,
+                                        expectedThreadRevision: receipt.expectedRevision, editorState: editorState)
+        request.outcomeContext = contexts[projectID]?.outcomeContext()
+        receipt.requestBody = try JSONEncoder().encode(request)
+        receipt.phase = unconfirmed
+        try drafts.setSubmission(receipt, for: projectID)
+        return try await api.submitTurn(threadID: projectID, request: request).turnID
+    }
+
+    private func revision(for projectID: UUID) async throws -> Int {
+        let known = [contexts[projectID]?.threadRevision(), uploads.latestAttachedRevision(projectID: projectID)].compactMap { $0 }.max()
+        if let known { return known }
+        return try await api.project(threadID: projectID).revision
+    }
+
+    private func fail(_ receipt: ChatSendReceipt, projectID: UUID, error: Error) {
+        guard drafts.submission(for: projectID)?.clientEventID == receipt.clientEventID else { return }
+        let conflict = (error as? APIError).map { $0 == .conflict } == true
+        if receipt.phase == .preparing || conflict || ChatSendReceipt.isRejected(error),
+           ChatSendMachine.step(from: receipt.phase, on: .refused) == .cleared {
+            _ = drafts.recoverSubmission(clientEventID: receipt.clientEventID, for: projectID)
+            problems[projectID] = if conflict {
+                String(localized: "This conversation changed. Your message is still here; review the latest direction and send again.")
+            } else if case HeldSendError.editorUnsaved? = error as? HeldSendError {
+                String(localized: "Your message is still here. Save or resolve your editor changes before sending it.")
+            } else {
+                String(localized: "Your message was not sent. Your draft is ready to edit.")
+            }
+        } else {
+            problems[projectID] = String(localized: "Kria couldn’t confirm your message arrived. Tap Retry message to check. It won’t be sent twice.")
+        }
+    }
+}
