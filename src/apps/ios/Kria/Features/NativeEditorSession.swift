@@ -1630,8 +1630,17 @@ enum EditorOpenIntent { case warm, open }
         // Chat changes authored fields; rendered authority remains the current one.
         latest.revision = document.revision
         latest.capabilities = document.capabilities
+        // A source read can fail before installing the compiler. The document observer then
+        // cannot schedule a local rebuild, and the same-generation rebase would skip a new read.
+        let needsSourceRetry: Bool
+        if case .failed = sourcePreviewState {
+            needsSourceRetry = !sourcePreviewFailureIsPermanent && (resolvedSources == nil || sourceCompiler == nil)
+        } else {
+            needsSourceRetry = false
+        }
         applyConverged(ConvergeTarget(base: base, clean: cleanDocument, latest: latest, variant: previewVariant,
-            destination: (jobID, variantKey, itemID), isNewVersion: false, stagedSections: staged.sections, stagedRevision: revision))
+            destination: (jobID, variantKey, itemID), isNewVersion: false, forcePreview: needsSourceRetry,
+            stagedSections: staged.sections, stagedRevision: revision))
     }
 
     var hasOnlyChatStagedChanges: Bool {
