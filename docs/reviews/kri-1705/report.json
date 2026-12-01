@@ -17,11 +17,11 @@
       "name": "big_number",
       "duration_frames": 180,
       "error": null,
-      "render_seconds": 2.53,
+      "render_seconds": 1.82,
       "renderer_ms": {
-        "init_ms": 99.8,
-        "render_ms": 1677.2,
-        "probe_ms": 22.3
+        "init_ms": 45.6,
+        "render_ms": 1112.8,
+        "probe_ms": 37.9
       },
       "text": [
         {
@@ -77,11 +77,11 @@
       "name": "comparison",
       "duration_frames": 180,
       "error": null,
-      "render_seconds": 2.41,
+      "render_seconds": 1.56,
       "renderer_ms": {
-        "init_ms": 71.2,
-        "render_ms": 1902.4,
-        "probe_ms": 59.2
+        "init_ms": 49.2,
+        "render_ms": 1255.5,
+        "probe_ms": 34.2
       },
       "text": [
         {
@@ -186,11 +186,11 @@
       "name": "football_formation",
       "duration_frames": 180,
       "error": null,
-      "render_seconds": 2.2,
+      "render_seconds": 1.33,
       "renderer_ms": {
-        "init_ms": 71.5,
-        "render_ms": 1478.4,
-        "probe_ms": 127.6
+        "init_ms": 54.1,
+        "render_ms": 859.2,
+        "probe_ms": 81.9
       },
       "text": [
         {
@@ -426,11 +426,11 @@
       "name": "numbered_steps",
       "duration_frames": 180,
       "error": null,
-      "render_seconds": 2.19,
+      "render_seconds": 1.59,
       "renderer_ms": {
-        "init_ms": 69.2,
-        "render_ms": 1652.8,
-        "probe_ms": 59.6
+        "init_ms": 49.3,
+        "render_ms": 1231.0,
+        "probe_ms": 34.1
       },
       "text": [
         {
@@ -522,11 +522,11 @@
       "name": "route_map",
       "duration_frames": 240,
       "error": null,
-      "render_seconds": 3.91,
+      "render_seconds": 1.96,
       "renderer_ms": {
-        "init_ms": 72.2,
-        "render_ms": 3363.7,
-        "probe_ms": 25.2
+        "init_ms": 49.3,
+        "render_ms": 1608.3,
+        "probe_ms": 17.3
       },
       "text": [
         {
@@ -622,7 +622,7 @@
           "probe_frame": 45
         }
       ],
-      "render_seconds": 0.29,
+      "render_seconds": 0.17,
       "ok": true
     },
     {
@@ -646,7 +646,7 @@
           "probe_frame": 45
         }
       ],
-      "render_seconds": 0.33,
+      "render_seconds": 0.22,
       "ok": true
     },
     {
@@ -670,7 +670,7 @@
           "probe_frame": 45
         }
       ],
-      "render_seconds": 0.34,
+      "render_seconds": 0.22,
       "ok": true
     },
     {
@@ -931,7 +931,7 @@
           "probe_frame": 120
         }
       ],
-      "render_seconds": 4.16,
+      "render_seconds": 2.52,
       "ok": true
     },
     {
@@ -983,7 +983,7 @@
           "probe_frame": 51
         }
       ],
-      "render_seconds": 0.33,
+      "render_seconds": 0.17,
       "ok": true
     },
     {
@@ -1007,7 +1007,7 @@
           "probe_frame": 45
         }
       ],
-      "render_seconds": 0.34,
+      "render_seconds": 0.17,
       "ok": true
     },
     {
@@ -1051,7 +1051,7 @@
           "probe_frame": 90
         }
       ],
-      "render_seconds": 18.47,
+      "render_seconds": 12.63,
       "ok": true
     }
   ],
@@ -1072,9 +1072,11 @@
   "controls": [
     {
       "name": "past_canvas_edge",
+      "expected_reason": "ink clipped",
       "checker_errors": [
         "text_off_canvas"
       ],
+      "checker_repairs": [],
       "text": [
         {
           "id": "t",
@@ -1097,9 +1099,11 @@
     },
     {
       "name": "in_caption_zone",
+      "expected_reason": "text_in_caption_zone",
       "checker_errors": [
         "text_in_caption_zone"
       ],
+      "checker_repairs": [],
       "text": [
         {
           "id": "t",
@@ -1121,7 +1125,11 @@
     },
     {
       "name": "grey_on_black",
+      "expected_reason": "contrast",
       "checker_errors": [],
+      "checker_repairs": [
+        "low_contrast"
+      ],
       "text": [
         {
           "id": "t",
@@ -1142,7 +1150,9 @@
     },
     {
       "name": "word_cannot_fit",
+      "expected_reason": "does not fit",
       "checker_errors": [],
+      "checker_repairs": [],
       "text": [
         {
           "id": "t",
@@ -1163,9 +1173,11 @@
     },
     {
       "name": "below_readable_size",
+      "expected_reason": "drawn at",
       "checker_errors": [
         "text_too_small"
       ],
+      "checker_repairs": [],
       "text": [
         {
           "id": "t",
@@ -1186,6 +1198,6 @@
     }
   ],
   "ok": true,
-  "elapsed_seconds": 43.5,
+  "elapsed_seconds": 28.9,
   "montage": "montage.png"
 }
