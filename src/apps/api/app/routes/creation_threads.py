@@ -33,7 +33,7 @@ from pydantic import (
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, load_only, selectinload
 
 from app import storage
 from app.agents._schemas.edit_format import GUIDED_EDIT_FORMATS, NARRATED_EDIT_FORMATS
@@ -4649,7 +4649,11 @@ async def list_threads(
     """Newest first. `cursor` (the `X-Next-Cursor` of the previous page) continues past it, so
     chats beyond the newest ``limit`` stay reachable. The body is unchanged for a client that
     sends no cursor; the header is the only addition and appears only when more chats exist."""
-    stmt = select(CreationThread).where(CreationThread.creator_id == user.id)
+    stmt = (
+        select(CreationThread)
+        .options(defer(CreationThread.creator_direction_snapshot, raiseload=True))
+        .where(CreationThread.creator_id == user.id)
+    )
     if not include_archived:
         stmt = stmt.where(CreationThread.status == "active")
     if cursor is not None:
@@ -4681,7 +4685,26 @@ async def list_threads(
     if job_ids:
         jobs_by_id = {
             job.id: job
-            for job in ((await db.execute(select(Job).where(Job.id.in_(job_ids)))).scalars().all())
+            for job in (
+                (
+                    await db.execute(
+                        # Only what a summary shows: never the trace, phase log or transcript.
+                        select(Job)
+                        .options(
+                            load_only(
+                                Job.status,
+                                Job.current_phase,
+                                Job.failure_reason,
+                                Job.assembly_plan,
+                                raiseload=True,
+                            )
+                        )
+                        .where(Job.id.in_(job_ids))
+                    )
+                )
+                .scalars()
+                .all()
+            )
         }
     session_ids = {
         row.active_creator_agent_session_id
