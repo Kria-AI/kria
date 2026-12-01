@@ -4300,7 +4300,8 @@
       "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
       "xctests": [
         "KriaUITests/IntroLookAskUITests/testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey",
-        "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey"
+        "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey",
+        "KriaTests/SavedIntroPreviewTests/testSavedChatIntroDraftChangesTheActualPausedAndPlayingPreview"
       ],
       "paths": [
         "src/apps/api/app/pipeline/intro_look_fit.py",
@@ -4313,6 +4314,9 @@
         "src/apps/ios/Kria/Core/ChoiceQuestion.swift",
         "src/apps/ios/Kria/Features/DesignPreviewStrip.swift",
         "src/apps/ios/Tests/KriaUITests/IntroLookAskUITests.swift",
+        "src/apps/ios/Kria/Features/NativeEditorSession.swift",
+        "src/apps/ios/Tests/KriaTests/SavedIntroPreviewTests.swift",
+        "src/apps/ios/Tests/Fixtures/KRI1660SavedIntroEditor.json",
         "src/apps/ios/Tests/Fixtures/KRI1660IntroLookLandscapeMontage.json",
         "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/LandscapeIntroPickerExportTests.swift",
         "tests/fixtures/landscape-intro-picker/"
