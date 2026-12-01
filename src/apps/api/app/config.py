@@ -804,6 +804,9 @@ class Settings(BaseSettings):
     ai_anthropic_monthly_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_evaluation_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_intent_review_budget_usd: float = Field(default=0, ge=0, le=1000)
+    # KRI-1718: the scene frame check's monthly capability (`scene_frame_check`), always
+    # metered, inside AI_OPENAI_MONTHLY_BUDGET_USD. 0 rejects every reserve, so nothing is checked.
+    ai_openai_scene_frame_check_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_image_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_openai_narration_budget_usd: float = Field(default=0, ge=0, le=1000)
     ai_anthropic_evaluation_budget_usd: float = Field(default=0, ge=0, le=1000)

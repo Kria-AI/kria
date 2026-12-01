@@ -64,6 +64,9 @@ class MediaReviewRequest:
     prompt_version: str
     model: str = VISION_MODEL
     timeout_s: float = DEFAULT_TIMEOUT_S
+    # The ledger feature and capability the reservation books, and the schema's name on the wire.
+    feature: str = INTENT_REVIEW_FEATURE
+    capability: str = "intent_review"
 
 
 @dataclass(frozen=True)
@@ -169,12 +172,12 @@ def invoke_bounded_media_review(
         receipt = costs.reserve_paid_call(
             costs.PaidCallRequest(
                 idempotency_key=request.idempotency_key,
-                feature=INTENT_REVIEW_FEATURE,
+                feature=request.feature,
                 model=request.model,
                 estimated_cost_usd=estimate,
                 ctx=request.run_context,
                 provider="openai",
-                capability="intent_review",
+                capability=request.capability,
             )
         )
     except AiBudgetExceededError as exc:
@@ -211,6 +214,7 @@ def invoke_bounded_media_review(
             request.frames,
             request.response_schema,
             timeout_s=request.timeout_s,
+            schema_name=request.capability,
         )
     except ProviderOutcomeUnknownError:
         costs.mark_paid_call_unknown(receipt)

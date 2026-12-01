@@ -1,0 +1,65 @@
+{
+  "agent": "nova.compose.scene_frame_check",
+  "prompt_version": "sfc-e18e651e6445",
+  "input": {
+    "language": "en",
+    "idea": "Most viewers decide in the first three seconds: show the 73 percent",
+    "frames": [
+      {
+        "frame_id": "f0",
+        "frame": 9,
+        "t_s": 0.3
+      },
+      {
+        "frame_id": "f1",
+        "frame": 94,
+        "t_s": 3.1333333333333333
+      },
+      {
+        "frame_id": "f2",
+        "frame": 179,
+        "t_s": 5.966666666666667
+      }
+    ],
+    "texts": [
+      {
+        "text_id": "kicker",
+        "shown": "The hook window",
+        "frame_ids": [
+          "f0",
+          "f1",
+          "f2"
+        ]
+      },
+      {
+        "text_id": "stat.value",
+        "shown": "73%",
+        "frame_ids": [
+          "f1",
+          "f2"
+        ]
+      },
+      {
+        "text_id": "stat.label",
+        "shown": "of viewers decide in the first three seconds",
+        "frame_ids": [
+          "f1",
+          "f2"
+        ]
+      }
+    ]
+  },
+  "raw_text": "{\"schema_version\": 1, \"readable\": false, \"matches_idea\": true, \"problems\": [{\"code\": \"unreadable_text\", \"frame_id\": \"f1\", \"text_id\": \"caption\"}]}",
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-written reply, NOT recorded model output (no paid run, KRI-1718). Replay proves the reply contract and the server's judgment, not that a model sees the problem.",
+    "case": "unissued_text_id",
+    "frames_dir": "healthy",
+    "expect": {
+      "status": "unchecked",
+      "reason": "invalid_reply",
+      "calls": 1
+    }
+  },
+  "prompt_sha": "5338eb21b6e633c0"
+}
