@@ -248,7 +248,7 @@ failure-list case through the real loop with the provider replayed).
 
 ```bash
 python -m app.cli.compare_scene_models estimate                                   # free
-python -m app.cli.compare_scene_models controls                                   # free: fit rule vs renderer
+python -m app.cli.compare_scene_models controls --json-out fit-controls.json      # free: fit rule vs renderer
 python -m app.cli.compare_scene_models build --mode replay --out .scene-compare   # free: checks the tool
 python -m app.cli.compare_scene_models build --mode live --passages <ids> \
   --test-run-id scene-compare-<date>-<n> --max-cost-usd 2 --approve-reservation --out .scene-compare-<n>

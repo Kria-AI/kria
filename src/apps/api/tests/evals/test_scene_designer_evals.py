@@ -527,3 +527,36 @@ def test_the_tally_leaves_out_a_row_an_arm_could_not_answer(tmp_path: Path) -> N
     result = score(tmp_path / "key.json", tmp_path / "picks.json")
     assert result["wins"]["y"]["en"] == 1 and result["wins"]["x"]["all"] == 0
     assert result["excluded_incomplete"] == 1
+
+
+def test_a_live_build_keeps_every_answer_and_seals_the_key(tmp_path: Path, monkeypatch) -> None:
+    """The paid branch, free: a cassette stands in for the provider and the renderer is stubbed
+    (this CI job has no Deno). A provider failure on one arm is that arm's result, not a crash."""
+    from app.agents import _model_client
+    from app.agents.model_registry import SONNET
+    from app.cli import compare_scene_models as compare
+
+    passage = next(p for p in compare.load_passages() if p["id"] == GOOD)
+    calls: list[str] = []
+
+    class Provider(ModelClient):
+        def invoke(self, *, model: str, prompt: str, **_: Any) -> ModelInvocation:
+            calls.append(model)
+            if model == SONNET:
+                raise TransientError("provider 503")
+            return ModelInvocation(raw_text=_fixture(GOOD).raw_text)
+
+    monkeypatch.setattr(_model_client, "default_client", Provider)
+    monkeypatch.setattr(compare, "render_strip", lambda doc, png: {"render_ok": True})
+    monkeypatch.setattr(compare, "_montage", lambda rows, out: None)
+    ctx = build_eval_run_context("scene-compare", is_live=False)
+    arms = [designer.SceneDesignerAgent.spec.model, SONNET]
+    report = compare.build([passage], arms, tmp_path, mode="live", ctx=ctx, seed=1)
+
+    assert report["arms"][arms[0]]["outcomes"] == {"designed": 1}
+    assert report["arms"][SONNET]["outcomes"] == {"error": 1}
+    assert sorted(calls) == sorted(arms)
+    saved = [json.loads(p.read_text()) for p in (tmp_path / "answers").glob("item-*.json")]
+    assert len(saved) == 2 and all("arm" not in answer for answer in saved)
+    assert [len(a["raw_texts"]) for a in saved if a["doc"]] == [1]
+    assert (tmp_path / "key.json").exists() and not (tmp_path / "key.partial.json").exists()

@@ -90,6 +90,8 @@ REFERENCE_NAMES: tuple[str, ...] = (
 SCENE_DESIGNER_PROMPT_SOURCES: tuple[str, ...] = (
     # The payload's keys and layout are written here.
     "app/agents/scene_designer.py",
+    # SCENE_FONTS, the prompt's face menu, is defined there.
+    "app/pipeline/scene_design_rules.py",
     "prompts/scene_designer.txt",
     "prompts/scene_teardowns.json",
     "app/agents/skills/scene-design/SKILL.md",

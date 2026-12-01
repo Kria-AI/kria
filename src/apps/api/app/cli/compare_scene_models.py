@@ -6,7 +6,7 @@
     python -m app.cli.compare_scene_models build --mode live --arms <models> --passages <ids> \\
         --test-run-id scene-compare-<date> --max-cost-usd 2 --approve-reservation --out .scene-compare
     python -m app.cli.compare_scene_models score --key .scene-compare/key.json --picks picks.json
-    python -m app.cli.compare_scene_models controls                                  # free: fit rule vs renderer
+    python -m app.cli.compare_scene_models controls --json-out fit-controls.json     # free: fit rule vs renderer
 
 ``build`` runs each passage of ``tests/evals/scene_designer/compare_passages.json`` (20 fixed
 passages, English and Turkish) through the REAL ``design_scene`` loop once per arm, then draws
@@ -15,8 +15,11 @@ writes ``index.html``: one row per passage with her prompt and passage, the arms
 letters in a random order per passage, radio buttons, and a button that downloads
 ``picks.json``. ``montage.png`` is the same board as one image. Which letter was which arm is in
 ``key.json`` only; its sha256 is on the page and checked by ``score``: do not open it before
-picking. ``report.json`` holds per-arm totals only (outcomes, calls, render verdicts, cost), so it
-is safe to read before picking.
+picking. ``report.json`` holds per-arm totals only (outcomes, calls, render verdicts), so it is
+safe to read before picking; spend is in the ledger under the run's ``--test-run-id``.
+``answers/`` keeps every raw answer and scene under the image's neutral name, written as each
+arm answers, so a crash or a ledger stop loses nothing paid for (``key.partial.json`` holds the
+mapping until the sealed key is written).
 
 Arms. ``--mode live``: each ``--arms`` model (default ``SCENE_DESIGNER_CANDIDATES``) through
 ``default_client()``, one paid call per turn, each reserved on the cost ledger under
@@ -48,7 +51,7 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379")
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from app.agents import scene_designer as designer  # noqa: E402
-from app.agents._runtime import AgentError, ModelClient, ModelInvocation, RunContext  # noqa: E402
+from app.agents._runtime import ModelClient, ModelInvocation, RunContext  # noqa: E402
 from app.agents.model_registry import (  # noqa: E402
     SCENE_DESIGNER_CANDIDATES,
     exact_spec,
@@ -88,6 +91,20 @@ class _Cassette(ModelClient):
         return ModelInvocation(raw_text=self.raw_text)
 
 
+class _Recording(ModelClient):
+    """Keeps every answer a paid arm gave, so a picked arm can be re-rendered or replayed later
+    without paying again."""
+
+    def __init__(self, delegate: ModelClient) -> None:
+        self.delegate = delegate
+        self.raw_texts: list[str] = []
+
+    def invoke(self, **kwargs: Any) -> ModelInvocation:
+        invocation = self.delegate.invoke(**kwargs)
+        self.raw_texts.append(invocation.raw_text)
+        return invocation
+
+
 def _summary(design: designer.SceneDesign | None, **extra: Any) -> dict[str, Any]:
     if design is None:
         return extra
@@ -103,28 +120,30 @@ def _summary(design: designer.SceneDesign | None, **extra: Any) -> dict[str, Any
 
 def run_arm(
     arm: str, passage: dict[str, Any], *, mode: str, ctx: RunContext | None
-) -> tuple[Any, dict]:
-    """(scene document or None, what happened) for one passage on one arm. Never raises."""
+) -> tuple[Any, dict, list[str]]:
+    """(scene document or None, what happened, the raw answers) for one passage on one arm.
+    Never raises."""
     inp = designer.SceneDesignInput.model_validate(passage["input"])
     if mode == "replay":
         if arm == "fallback":
-            doc, repairs = designer.fallback_scene(inp)
-            return doc, {"outcome": "simplified" if doc else "not_designed", "calls": 0}
+            doc, _ = designer.fallback_scene(inp)
+            return doc, {"outcome": "simplified" if doc else "not_designed", "calls": 0}, []
         cassette = CASSETTES / f"{passage['id']}.json"
         if not cassette.exists():
-            return None, {"outcome": "no_answer", "calls": 0}
-        raw = json.loads(cassette.read_text(encoding="utf-8"))["raw_text"]
-        design = designer.design_scene(inp, client=_Cassette(raw), ctx=ctx)
-        return design.doc, _summary(design)
+            return None, {"outcome": "no_answer", "calls": 0}, []
+        client = _Recording(_Cassette(json.loads(cassette.read_text(encoding="utf-8"))["raw_text"]))
+        design = designer.design_scene(inp, client=client, ctx=ctx)
+        return design.doc, _summary(design), client.raw_texts
     from app.agents._model_client import default_client  # noqa: PLC0415
 
+    client = _Recording(default_client())
     try:
         design = designer.design_scene(
-            inp, client=default_client(), ctx=ctx, model=arm, thinking_level=THINKING_LEVEL
+            inp, client=client, ctx=ctx, model=arm, thinking_level=THINKING_LEVEL
         )
-    except AgentError as exc:  # a provider failure is a result of the arm, not a crash
-        return None, {"outcome": "error", "error": type(exc).__name__, "calls": None}
-    return design.doc, _summary(design)
+    except Exception as exc:  # noqa: BLE001 - a provider failure or a ledger stop is the arm's result
+        return None, {"outcome": "error", "error": type(exc).__name__}, client.raw_texts
+    return design.doc, _summary(design), client.raw_texts
 
 
 # --- drawing ------------------------------------------------------------------------------
@@ -180,6 +199,8 @@ def build(
     rng = random.Random(seed if seed is not None else int.from_bytes(os.urandom(8), "big"))
     images = out_dir / "images"
     images.mkdir(parents=True, exist_ok=True)
+    answers = out_dir / "answers"
+    answers.mkdir(exist_ok=True)
     rows: list[dict[str, Any]] = []
     totals: dict[str, dict[str, Any]] = {
         arm: {"outcomes": {}, "calls": 0, "render_failed": 0} for arm in arms
@@ -190,8 +211,19 @@ def build(
         token = hashlib.sha256(f"{passage['id']}|{rng.random()}".encode()).hexdigest()[:10]
         candidates = []
         for letter, arm in zip("ABCDEFGH", order, strict=False):
-            doc, info = run_arm(arm, passage, mode=mode, ctx=ctx)
+            doc, info, raw_texts = run_arm(arm, passage, mode=mode, ctx=ctx)
             name = f"item-{token}-{letter.lower()}.png"
+            # Written before rendering, under the neutral name and without the arm, so a crash
+            # later in the run loses nothing that was paid for and the file does not unblind.
+            answer = {
+                "passage": passage["id"],
+                "outcome": info.get("outcome"),
+                "raw_texts": raw_texts,
+                "doc": doc.model_dump(mode="json") if doc is not None else None,
+            }
+            (answers / name.replace(".png", ".json")).write_text(
+                json.dumps(answer, ensure_ascii=False), encoding="utf-8"
+            )
             if doc is None:
                 _placeholder(images / name, f"no scene ({info.get('outcome')})")
                 info["render_ok"] = None
@@ -215,12 +247,16 @@ def build(
                 "candidates": candidates,
             }
         )
+        # The sealed key is written once at the end; until then this holds the mapping.
+        partial = json.dumps({"mode": mode, "arms": arms, "rows": rows}, ensure_ascii=False)
+        (out_dir / "key.partial.json").write_text(partial, encoding="utf-8")
     rng.shuffle(rows)
     for number, row in enumerate(rows, start=1):
         row["n"] = number
     key = {"version": 1, "mode": mode, "arms": arms, "rows": rows}
     key_text = json.dumps(key, indent=2, ensure_ascii=False)
     (out_dir / "key.json").write_text(key_text, encoding="utf-8")
+    (out_dir / "key.partial.json").unlink(missing_ok=True)
     digest = hashlib.sha256(key_text.encode()).hexdigest()
     (out_dir / "index.html").write_text(_page(rows, digest, demo=mode != "live"), encoding="utf-8")
     _montage(rows, out_dir)
@@ -478,6 +514,13 @@ def _live_ctx(args: argparse.Namespace) -> RunContext:
     )
 
 
+def _emit(result: Any, path: str | None) -> None:
+    text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+    print(text, end="")
+    if path:
+        Path(path).write_text(text, encoding="utf-8")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="compare_scene_models",
@@ -496,7 +539,10 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--test-run-id")
     b.add_argument("--max-cost-usd", type=float)
     b.add_argument("--approve-reservation", action="store_true")
-    sub.add_parser("controls", help="the fit rule against the renderer (free, needs Deno)")
+    c = sub.add_parser("controls", help="the fit rule against the renderer (free, needs Deno)")
+    for p in (c, sub.choices["estimate"]):
+        # The renderer logs to stdout, so a result kept as evidence goes to its own file.
+        p.add_argument("--json-out", help="also write the result to this file")
     s = sub.add_parser("score")
     s.add_argument("--key", required=True)
     s.add_argument("--picks", required=True)
@@ -506,7 +552,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "controls":
         results = fit_controls()
-        print(json.dumps(results, indent=2))
+        _emit(results, args.json_out)
         return 0 if all(result["agree"] for result in results) else 1
     passages = load_passages(args.passages.split(",") if args.passages else None)
     live_arms = args.arms.split(",") if args.arms else list(SCENE_DESIGNER_CANDIDATES)
@@ -516,7 +562,7 @@ def main(argv: list[str] | None = None) -> int:
     ]:
         raise SystemExit(f"unknown model(s), not in model_registry: {unknown}")
     if args.cmd == "estimate":
-        print(json.dumps(estimate(passages, live_arms), indent=2))
+        _emit(estimate(passages, live_arms), args.json_out)
         return 0
     if args.mode == "replay":
         report = build(
