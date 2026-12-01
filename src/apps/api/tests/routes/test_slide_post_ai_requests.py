@@ -210,14 +210,23 @@ def body(rig, request_id=None):
     }
 
 
-def test_lost_response_retry_recovers_identical_result_once(client, rig):
+@pytest.mark.parametrize("global_cutover", [False, True])
+def test_lost_response_retry_recovers_identical_result_once(
+    client, rig, monkeypatch, global_cutover
+):
+    monkeypatch.setattr(settings, "ios_device_only_mode", global_cutover)
+    monkeypatch.setattr(settings, "ios_native_device_only_enabled", True)
+    headers = {
+        "Authorization": "Bearer test-native",
+        "X-Kria-Client-Protocol": str(settings.kria_minimum_client_protocol),
+    }
     payload = body(rig)
     path = f"/plan-items/{rig.item.id}/slide-post/ai-requests"
-    first = client.post(path, json=payload)
+    first = client.post(path, json=payload, headers=headers)
     assert first.status_code == 200, first.text
     # Discard the response; a recreated client first observes the durable receipt.
-    observed = client.get(path + "/" + payload["client_request_id"])
-    repeated = client.post(path, json=payload)
+    observed = client.get(path + "/" + payload["client_request_id"], headers=headers)
+    repeated = client.post(path, json=payload, headers=headers)
     assert observed.json() == repeated.json() == first.json()
     assert observed.json()["result"]["reply"] == "original result"
     assert len(rig.calls) == 1

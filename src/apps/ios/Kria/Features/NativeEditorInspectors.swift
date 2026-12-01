@@ -447,7 +447,10 @@ private struct NativeSelectedTextInspector: View {
                         Text(nativeEditorWireLabel(value)).tag(value)
                     }
                 }
-                .onChange(of: animation) { _, value in session.setTextAnimation(id: selection.id, animation: value) }
+                .onChange(of: animation) { _, value in
+                    let stored = session.document.textElements.first { $0.id == selection.id }?.raw["effect"]?.stringValue
+                    if value != NativeEditorWireContract.shownTextAnimation(stored) { session.setTextAnimation(id: selection.id, animation: value) }
+                }
                 .accessibilityIdentifier("native-editor-selected-text-animation")
                 if !nativeEditorEditable(session, keys: ["text_elements"], fallback: session.canEditText) {
                     nativeLockedNote(session: session, keys: ["text_elements"], fallback: String(localized: "Text layout is locked for this render."))
@@ -511,7 +514,7 @@ private struct NativeSelectedTextInspector: View {
                 x = record.anchor.x
                 y = record.anchor.y
                 alignment = nativeString(record.raw["alignment"]) ?? "center"
-                animation = nativeString(record.raw["effect"]) ?? "none"
+                animation = NativeEditorWireContract.shownTextAnimation(nativeString(record.raw["effect"]))
                 shadow = nativeBool(record.raw["shadow_enabled"]) ?? false
                 behindSubject = nativeBool(record.raw["behind_subject"]) ?? false
                 stroke = nativeNumber(record.raw["stroke_width"]) ?? 0

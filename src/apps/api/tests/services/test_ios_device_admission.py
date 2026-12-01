@@ -199,15 +199,19 @@ _NATIVE_HEADERS = {
         ("PUT", "/plan-items/item-id/slide-post"),
         ("POST", "/plan-items/item-id/slide-post/propose"),
         ("POST", "/plan-items/item-id/slide-post/chat-edit"),
+        ("POST", "/plan-items/item-id/slide-post/ai-requests"),
+        ("GET", "/plan-items/item-id/slide-post/ai-requests/2ed19e27-67bc-41da-ad67-912a0ff53b0f"),
+        (
+            "POST",
+            "/plan-items/item-id/slide-post/ai-requests/2ed19e27-67bc-41da-ad67-912a0ff53b0f/cancel",
+        ),
     ],
 )
 @pytest.mark.parametrize("fixture_name", ["client", "native_only_client"])
-def test_native_slide_post_draft_writes_pass_the_fence(
+def test_native_slide_post_draft_and_ai_routes_pass_the_fence(
     request: pytest.FixtureRequest, fixture_name: str, method: str, path: str
 ) -> None:
-    """KRI-581: slide posts render on the phone and are saved by the server, so the
-    native fence must not refuse a draft save, proposal or chat edit. With a fake JWT
-    the request gets past admission and fails authentication instead."""
+    """Draft and recoverable AI requests reach auth rather than the cloud-render fence."""
     test_client: TestClient = request.getfixturevalue(fixture_name)
 
     response = test_client.request(method, path, headers=_NATIVE_HEADERS)
@@ -221,6 +225,9 @@ def test_native_slide_post_draft_writes_pass_the_fence(
         "/plan-items/item-id/slide-post/generate",
         "/plan-items/item-id/slide-post/compose",
         "/plan-items/item-id/slide-post/render",
+        "/plan-items/item-id/slide-post/ai-requests/2ed19e27-67bc-41da-ad67-912a0ff53b0f/render",
+        "/plan-items/item-id/slide-post/ai-requests/not-a-request-id/cancel",
+        "/plan-items/item-id/slide-post/ai-requests//cancel",
         "/plan-items/item-id/slide-post/",
     ],
 )

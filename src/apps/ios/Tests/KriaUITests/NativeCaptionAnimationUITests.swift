@@ -152,23 +152,23 @@ final class NativeCaptionAnimationUITests: XCTestCase {
         XCTAssertTrue(silk.isSelected, "\(prefix): Word display keeps the Text motion entrance")
         shot(app, "\(prefix)-1-word-keeps-silk")
 
-        let pop = app.buttons["In animation Pop"]
+        let slide = app.buttons["In animation Slide"]
         for _ in 0..<4 {
-            if pop.isHittable { break }
+            if slide.isHittable { break }
             app.scrollViews["native-editor-captions-scroll"].swipeDown()
         }
-        pop.tap()
+        slide.tap()
         app.buttons["Out"].tap()
         let fade = app.buttons["Out animation Fade"]
         XCTAssertTrue(fade.waitForExistence(timeout: 3))
         fade.tap()
         display(app, "sentence")
         display(app, "word")
-        XCTAssertTrue(app.buttons["In animation Pop"].isSelected, "\(prefix): switching Display keeps In")
+        XCTAssertTrue(app.buttons["In animation Slide"].isSelected, "\(prefix): switching Display keeps In")
         app.buttons["Out"].tap()
         XCTAssertTrue(fade.waitForExistence(timeout: 3))
         XCTAssertTrue(fade.isSelected, "\(prefix): switching Display keeps Out")
-        shot(app, "\(prefix)-2-word-keeps-pop")
+        shot(app, "\(prefix)-2-word-keeps-slide")
 
         pickLine(app, row: row)
         app.buttons["native-editor-play-pause"].firstMatch.tap()

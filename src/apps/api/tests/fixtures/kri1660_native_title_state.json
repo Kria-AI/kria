@@ -1,0 +1,33 @@
+{
+  "base_generation": "first",
+  "client_state_id": "synthetic-native-title-state",
+  "draft_revision": 1,
+  "lanes": {
+    "base_generation": "first",
+    "editor_state_version": 2,
+    "remove_music": false,
+    "text_elements": [
+      {
+        "alignment": "center",
+        "behind_subject": false,
+        "effect": "fade-in",
+        "end_s": 3,
+        "font_family": "Playfair Display",
+        "id": "opening-title",
+        "position": "custom",
+        "removed": false,
+        "role": "generative_intro",
+        "size_class": "large",
+        "size_px": 117,
+        "source_params": {
+          "source": "opening_title"
+        },
+        "start_s": 0,
+        "text": "the biggest design trend right now",
+        "x_frac": 0.5,
+        "y_frac": 0.15
+      }
+    ]
+  },
+  "version": 1
+}

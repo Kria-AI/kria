@@ -120,6 +120,95 @@ final class ChatImageIdentityTests: XCTestCase {
         XCTAssertEqual(server.fetches, 2, "exactly one fetch for the new generation")
     }
 
+    private func songArt(track: String, art: String) throws -> PlanMusicPayload {
+        let json = #"{"source": "catalog", "track_id": "\#(track)", "title": "Song", "art_url": "\#(art)"}"#
+        return try JSONDecoder().decode(PlanMusicPayload.self, from: Data(json.utf8))
+    }
+
+    private func operation(_ id: String, path: String) throws -> GeneratedMediaOperation {
+        let json = """
+        {"id": "\(id)", "state": "ready", "capability": "image", "retryable": false, "asset_id": "a-\(id)",
+         "preview_url": "\(signed(path))", "source_url": "\(signed(path))"}
+        """
+        return try JSONDecoder().decode(GeneratedMediaOperation.self, from: Data(json.utf8))
+    }
+
+    private func load(_ cache: SlidePostImageCache, _ picture: CachedPicture?) async throws -> UIColor {
+        let picture = try XCTUnwrap(picture)
+        return try await load(cache, key: picture.key, url: picture.url)
+    }
+
+    /// The Review sheet reads the plan again on every open; the song's art (a stored, unsigned URL) must come from
+    /// the phone. An admin who changes the track's art changes the URL, and that one new picture is fetched once.
+    func testSongArtReadAgainIsNotFetchedAgainAndChangedArtIsFetchedOnce() async throws {
+        let server = Server(); server.put("/vi/a/hq.jpg", .red); server.put("/vi/b/hq.jpg", .blue)
+        let cache = cache(server)
+        let first = try songArt(track: "t-1", art: "https://img.test/vi/a/hq.jpg")
+        assertRed(try await load(cache, first.art), "the art")
+        assertRed(try await load(cache, try songArt(track: "t-1", art: "https://img.test/vi/a/hq.jpg").art), "read again")
+        XCTAssertEqual(server.fetches, 1, "the same art must not download again")
+        let changed = try songArt(track: "t-1", art: "https://img.test/vi/b/hq.jpg")
+        assertBlue(try await load(cache, changed.art), "the new art, not the cached old one")
+        assertBlue(try await load(cache, try songArt(track: "t-1", art: "https://img.test/vi/b/hq.jpg").art), "and it stays")
+        XCTAssertEqual(server.fetches, 2, "exactly one fetch for the changed art")
+    }
+
+    /// Editor tiles show an image's display (or original) picture, keyed by that object and the source generation.
+    func testEditorImageTileIsKeyedByTheObjectItShowsAndItsGeneration() async throws {
+        let server = Server(); server.put("/bucket/v/original.png", .red)
+        let cache = cache(server)
+        func original(_ generation: String) throws -> CreationVisual {
+            let json = """
+            {"id": "v-1", "kind": "image", "status": "ready", "source_url": "\(signed("/bucket/v/original.png"))", "generation": "\(generation)"}
+            """
+            return try JSONDecoder().decode(CreationVisual.self, from: Data(json.utf8))
+        }
+        assertRed(try await load(cache, NativeVisualThumbnail.still(for: try original("100"))), "the original")
+        _ = try await load(cache, NativeVisualThumbnail.still(for: try original("100")))
+        XCTAssertEqual(server.fetches, 1, "re-signed, same generation: no second download")
+        server.put("/bucket/v/original.png", .blue)
+        assertBlue(try await load(cache, NativeVisualThumbnail.still(for: try original("101"))), "the edited picture")
+        XCTAssertEqual(server.fetches, 2, "exactly one fetch for the new generation")
+    }
+
+    /// A made overlay is an immutable object per operation: a re-signed preview never downloads again, a new
+    /// operation's picture downloads once.
+    func testGeneratedOverlayPreviewIsKeyedByOperationNotSignature() async throws {
+        let server = Server(); server.put("/bucket/g/op-1.png", .red); server.put("/bucket/g/op-2.png", .blue)
+        let cache = cache(server)
+        assertRed(try await load(cache, try operation("op-1", path: "/bucket/g/op-1.png").preview), "first overlay")
+        _ = try await load(cache, try operation("op-1", path: "/bucket/g/op-1.png").preview)
+        XCTAssertEqual(server.fetches, 1)
+        assertBlue(try await load(cache, try operation("op-2", path: "/bucket/g/op-2.png").preview), "the remade overlay")
+        XCTAssertEqual(server.fetches, 2)
+    }
+
+    /// Transparent overlays and stickers sit on a coloured wash: the copy read back from disk must stay transparent.
+    func testTransparentPictureStaysTransparentWhenReadBackFromDisk() async throws {
+        let format = UIGraphicsImageRendererFormat(); format.scale = 1; format.opaque = false
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64), format: format).pngData { ctx in
+            UIColor.red.setFill(); ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+        let url = URL(string: signed("/bucket/g/sticker.png"))!
+        _ = try await SlidePostImageCache(directory: directory) { _ in png }.image(assetID: "sticker", variant: .thumb, url: url)
+        let reread = SlidePostImageCache(directory: directory) { _ in throw URLError(.notConnectedToInternet) }
+        let image = try await reread.image(assetID: "sticker", variant: .thumb, url: url)
+        let cg = try XCTUnwrap(image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        context?.draw(cg, in: CGRect(x: -CGFloat(cg.width) / 2, y: -CGFloat(cg.height) / 2, width: CGFloat(cg.width), height: CGFloat(cg.height)))
+        XCTAssertEqual(pixel[3], 0, "the clear centre must stay clear after a disk round trip")
+    }
+
+    func testOpaquePhotoIsStillStoredAsJPEG() async throws {
+        let server = Server(); server.put("/bucket/p/photo.jpg", .red)
+        _ = try await load(cache(server), key: "photo", url: URL(string: signed("/bucket/p/photo.jpg")))
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 1)
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(files.first)).prefix(2), Data([0xFF, 0xD8]), "a photo stays a small JPEG on disk")
+    }
+
     func testPlanClipThumbnailIsKeyedByObjectNotSignature() async throws {
         let server = Server(); server.put("/bucket/p/photo.jpg", .red); server.put("/bucket/p/other.jpg", .blue)
         let cache = cache(server)

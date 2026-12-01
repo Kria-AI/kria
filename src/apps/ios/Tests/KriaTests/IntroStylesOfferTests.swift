@@ -271,6 +271,26 @@ final class IntroStylesOfferTests: XCTestCase {
         }
     }
 
+    /// Looks the server wrote before KRI-1702 still say pop (`effect` "pop-in", entrance "pop"). They apply, and every
+    /// row shows and draws Fade; the saved rows are not rewritten.
+    func testAnOldPopIntroStyleShowsFadeSelectedAndSavesItsRowsRaw() throws {
+        for (editor, block) in [("editor_talking_en", "offer_talking_en"), ("editor_montage_tr", "offer_montage_tr"), ("editor_narrated_en", "offer_narrated_en")] {
+            let (session, offer) = try session(editor: editor, offer: block)
+            for option in offer.options {
+                XCTAssertTrue(session.applyIntroStyle(option), "\(block) \(option.rows.count) rows")
+                XCTAssertEqual(titleLane(session), option.rows, "\(block): saved rows are untouched")
+                for row in session.document.textElements {
+                    let phases = NativeEditorSession.textPhases(for: row)
+                    XCTAssertNotEqual(phases["entrance"], .string("pop"), "\(block) \(row.id)")
+                    XCTAssertNotEqual(phases["exit"], .string("pop"), "\(block) \(row.id)")
+                    if row.raw["effect"] == .string("pop-in") && row.raw["animation_phases"] == nil {
+                        XCTAssertEqual(phases["entrance"], .string("fade"), "\(block) \(row.id)")
+                    }
+                }
+            }
+        }
+    }
+
     /// A session whose title is the stack of `look` (as after a pick and a Save, or a pick, Done and reopen), with the
     /// offer still the one fetched for the plain title: its `replace_ids` name only the old plain row.
     private func stackedSession(look: IntroStylesOffer.Option, editor: String, offer block: String) throws -> NativeEditorSession {
