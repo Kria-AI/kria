@@ -87,7 +87,7 @@ struct OverlayGeneration {
         }
     }
 
-    var previewURL: URL? { operation.flatMap { $0.previewURL ?? $0.sourceURL } }
+    var preview: CachedPicture? { operation?.preview }
 }
 
 struct OverlayCard: Identifiable {
