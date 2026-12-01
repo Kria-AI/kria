@@ -221,7 +221,12 @@ jobs:
         if: matrix.lane == 'native' && (!matrix.shard || startsWith(matrix.shard, '1/')) && github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run testflight.yml --ref main -f head_sha="${{ github.sha }}"
+        run: |
+          for delay in 5 15 0; do
+            gh workflow run testflight.yml --ref main -f head_sha="${{ github.sha }}" && exit 0
+            sleep "$delay"
+          done
+          exit 1
       - name: Native UI tests (reuse compiled build)
         # Full coverage runs nightly/manual. Main's smoke consumed its receipt
         # and completed the release tripwire; it never starts the long suite.
