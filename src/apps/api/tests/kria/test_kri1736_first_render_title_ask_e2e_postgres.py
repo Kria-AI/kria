@@ -23,7 +23,9 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import uuid
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
@@ -34,7 +36,7 @@ from app.database import AsyncSessionLocal, sync_session
 from app.database import engine as async_engine
 from app.kria.api_schemas import ApprovalDecisionBody
 from app.kria.runtime import approval_fingerprint, decide_approval
-from app.models import CreationThread, CreationThreadEvent, CreatorAgentApproval, Job
+from app.models import CreationThread, CreationThreadEvent, CreatorAgentApproval, Job, PlanItem
 from app.pipeline import intro_look_fit as fit
 from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
@@ -70,19 +72,33 @@ STRATEGY = {
 SEED = "seed-3"
 
 
-def _proposed(*, delegates: bool = True, updates: list | None = None) -> dict:
-    return {
-        "main_creator": {
-            "action": {
-                "kind": "propose_strategy",
-                "strategy": copy.deepcopy(STRATEGY),
-                "summary": "A talking video that opens on your question.",
-            },
-            "brief_updates": list(updates or []),
-            "delegates_all_choices": delegates,
-            "starts_fresh": False,
-        }
+def _proposed(
+    *,
+    delegates: bool = True,
+    updates: list | None = None,
+    decision: str | None = None,
+    said: str | None = None,
+) -> dict:
+    """The Main Creator's strategy; ``decision``: the title status it also states, quoting
+    ``said`` (models do write ``unresolved`` or ``cancelled`` beside a proposal)."""
+    answer = {
+        "action": {
+            "kind": "propose_strategy",
+            "strategy": copy.deepcopy(STRATEGY),
+            "summary": "A talking video that opens on your question.",
+        },
+        "brief_updates": list(updates or []),
+        "delegates_all_choices": delegates,
+        "starts_fresh": False,
     }
+    if decision is not None:
+        answer["creative_decision"] = {
+            "target": "opening_title",
+            "status": decision,
+            "proposed_text": None,
+            "source_evidence": said,
+        }
+    return {"main_creator": answer}
 
 
 GENERATED = {
@@ -99,6 +115,7 @@ GENERATED = {
         "starts_fresh": False,
     }
 }
+REQUEST_NO_TITLE = "Make a talking video from my take, no title."
 NO_TITLE = [
     {"kind": "text", "scope": "title", "description": "no title", "facts": {"title": "off"}}
 ]
@@ -302,25 +319,134 @@ async def test_the_chip_offers_a_title_then_its_look_before_the_first_render(
     assert " ".join(row["text"] for row in rows) == EN
 
 
-# -- 3: skipped, typed away or ignored, the video is today's and the offer is not repeated -------
+# The KRI-1560 fixture's English take: what production offers when her talk gives titles.
+TALK = json.loads(
+    (
+        Path(__file__).parents[1] / "fixtures/kria_replay/kri1560_opening_titles/fixture.json"
+    ).read_text(encoding="utf-8")
+)["en"]
+
+
+def _with_talk(monkeypatch, chat: Chat) -> None:
+    """Her take says the fixture's sentences to camera; the titles model answers as recorded."""
+    from app.agents.opening_title import OpeningTitleAgent
+
+    with sync_session() as db:
+        item = db.get(PlanItem, db.get(CreationThread, chat.thread_id).active_plan_item_id)
+        rows = copy.deepcopy(item.clip_assignments)
+        rows[0]["analysis"]["understanding"] = {
+            "speech": {
+                "has_speech": True,
+                "to_camera": True,
+                "transcript": " ".join(text for _s, _e, text in TALK["talk"]),
+                "segments": [
+                    {"start_s": start, "end_s": end, "text": text}
+                    for start, end, text in TALK["talk"]
+                ],
+                "language": "en",
+            }
+        }
+        item.clip_assignments = rows
+        db.commit()
+
+    def run(self, request, *, ctx=None):  # noqa: ANN001, ANN202, ARG001
+        return self.parse(json.dumps(TALK["model_answer"]), request)
+
+    monkeypatch.setattr(OpeningTitleAgent, "run", run)
+    monkeypatch.setattr("app.agents._model_client.default_client", lambda: object())
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("taps_a_title", [True, False], ids=["a-title", "no-title"])
+async def test_with_her_talk_the_offer_is_the_titles_card(monkeypatch, build, taps_a_title):
+    chat = _chat(monkeypatch)
+    _with_talk(monkeypatch, chat)
+
+    offer = await chat.send(CHIP, _proposed())
+    card = _question(offer)
+    assert card.get("kind") == "creative_copy_candidates", offer.content
+    assert card.get("title_offer") is True
+    titles = [option for option in card["options"] if option["key"].startswith("title_")]
+    assert [option["label"] for option in titles] == [
+        row["label"] for row in TALK["expected_titles"]
+    ]
+    if not taps_a_title:
+        skip = next(option for option in card["options"] if option["key"] == "cancel")
+        drafted = await chat.send(skip["label"], _proposed(delegates=False), option="cancel")
+        _assert_drafted(chat, drafted)
+        assert not {"opening_title", "omitted_copy_targets"} & set(chat.strategy)
+        return
+
+    picked = titles[0]
+    asked = await chat.send(picked["label"], _proposed(delegates=False), option=picked["key"])
+    question = _question(asked)
+    assert question.get("kind") == CONFLICT_INTRO_LOOK, asked.content
+    look = next(option for option in question["options"] if option["key"] != fit.PLAIN)
+    drafted = await chat.send(look["label"], _proposed(delegates=False), option=look["key"])
+    _assert_drafted(chat, drafted)
+    assert chat.strategy["opening_title"] == picked["label"]
+    assert [
+        answer["option"]
+        for answer in chat.strategy["choice_answers"]
+        if answer["kind"] == CONFLICT_INTRO_LOOK
+    ] == [look["key"]]
+
+
+@pytest.mark.asyncio
+async def test_her_own_words_typed_back_from_the_card_open_the_look(monkeypatch, build):
+    """The card's pencil puts a title in the composer, quoted; she edits it and sends it."""
+    chat = _chat(monkeypatch)
+    _with_talk(monkeypatch, chat)
+    offer = await chat.send(CHIP, _proposed())
+    assert _question(offer).get("title_offer") is True, offer.content
+
+    own = "Black never suited me"
+    answer = _proposed(delegates=False)
+    answer["main_creator"]["action"]["strategy"]["opening_title"] = own
+    asked = await chat.send(f"\u201c{own}\u201d", answer)
+    assert _question(asked).get("kind") == CONFLICT_INTRO_LOOK, asked.content
+
+
+# -- 3: skipped, typed away or ignored, the video is today's and the offer is not repeated -------
+
+
+def _stored_selection(chat: Chat, words: str) -> str | None:
+    with sync_session() as db:
+        payload = db.scalars(
+            select(CreationThreadEvent.payload)
+            .where(
+                CreationThreadEvent.thread_id == chat.thread_id,
+                CreationThreadEvent.event_type == "user_message",
+                CreationThreadEvent.content == words,
+            )
+            .order_by(CreationThreadEvent.sequence.desc())
+        ).first()
+    return ((payload or {}).get("choice_selection") or {}).get("option_key")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decision", [None, "unresolved", "cancelled"])
 @pytest.mark.parametrize(
     "answer",
-    [("Skip it", "cancel"), ("başlık istemiyorum", None), ("just make it", None)],
+    [
+        ("Skip it", "cancel", "cancel"),
+        ("başlık istemiyorum", None, "cancel"),
+        ("just make it", None, None),
+    ],
     ids=["skip-tap", "typed-turkish-skip", "ignored"],
 )
 async def test_without_a_title_the_first_render_is_today_s_and_never_asked_again(
-    monkeypatch, build, answer
+    monkeypatch, build, answer, decision
 ):
     today_strategy, today_job = await _today(monkeypatch)
     chat = _chat(monkeypatch)
     offer = await chat.send(CHIP, _proposed())
     assert _question(offer).get("kind") == "creative_copy_authorship", offer.content
 
-    words, option = answer
-    drafted = await chat.send(words, _proposed(delegates=False), option=option)
+    words, option, stored = answer
+    reply = _proposed(delegates=False, decision=decision, said=words)
+    drafted = await chat.send(words, reply, option=option)
+    assert _stored_selection(chat, words) == stored
     _assert_drafted(chat, drafted)
     assert chat.strategy == today_strategy
 
@@ -346,6 +472,17 @@ async def test_a_request_that_declines_a_title_is_never_offered_one(monkeypatch,
     chat = _chat(monkeypatch)
     reply = await chat.send(f"{CHIP} No title.", _proposed(delegates=False, updates=NO_TITLE))
     _assert_drafted(chat, reply)
+    assert "opening_title" not in chat.strategy
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_no_title_is_never_offered_one_by_a_later_chip(monkeypatch, build):
+    chat = _chat(monkeypatch)
+    first = await chat.send(REQUEST_NO_TITLE, _proposed(delegates=False, updates=NO_TITLE))
+    _assert_drafted(chat, first)
+    await _dismiss_card(chat)
+    again = await chat.send(CHIP, _proposed())
+    _assert_drafted(chat, again)
     assert "opening_title" not in chat.strategy
 
 
