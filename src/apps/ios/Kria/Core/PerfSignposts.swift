@@ -26,6 +26,7 @@ enum Perf {
         registry.store(key, state)
         #if DEBUG
         TalkBench.shared.began(key)
+        PerfCounters.shared.snapshotWorkBegan(at: String(describing: name))
         #endif
     }
 
@@ -36,7 +37,14 @@ enum Perf {
         signposter.endInterval(name, state, "\(detail, privacy: .public)")
         #if DEBUG
         TalkBench.shared.ended(Registry.key(name, id), name: String(describing: name), detail: detail)
+        PerfCounters.shared.snapshotWork(at: String(describing: name))
         #endif
+    }
+
+    /// Forgets an open interval without recording it (the work it timed failed, so nothing it waited for arrived).
+    /// The next `begin` for the name starts a fresh one.
+    static func abandon(_ name: StaticString, id: String = "") {
+        _ = registry.take(Registry.key(name, id))
     }
 
     /// Closes `name` once it has been ticked `needed` times ("the first 6 posters are drawn").
@@ -46,15 +54,23 @@ enum Perf {
         end(name, id: id, detail)
     }
 
-    /// Closes every open interval called `name` on the first display frame after now: what was just laid out is on
-    /// screen. `launch.toTranscript` / `chat.open` end when state is *set*; with a long transcript the main thread
+    /// Closes every open interval with one of `names` on the first display frame after the commit that carries what was
+    /// just laid out. `launch.toTranscript` / `chat.open` end when state is *set*; with a long transcript the main thread
     /// can then stay busy laying it out for most of a second, so these are the figures that match what a creator sees.
     /// Call it from the first row's `onAppear`; later calls with nothing open are free.
-    static func endOpenOnNextFrame(_ name: StaticString) {
-        let keys = registry.openKeys(name)
-        guard !keys.isEmpty else { return }
-        DispatchQueue.main.async {
-            FrameWaiter.shared.after { for (id) in keys { end(name, id: id) } }
+    ///
+    /// Core Animation runs the transaction's completion block as that commit happens, and the vsync after it is counted
+    /// on a thread of its own: the render server shows a committed frame whether or not the main thread is free, so
+    /// main-thread work queued behind the commit (the network projection landing) does not move the end. A completion
+    /// block someone else already set is left alone (replacing it would run it early); the next main-queue turn stands in.
+    static func endOpenOnNextFrame(_ names: StaticString...) {
+        let open = names.map { ($0, registry.claimOpenKeys($0)) }.filter { !$0.1.isEmpty }
+        guard !open.isEmpty else { return }
+        let close = { FrameTick.after { for (name, keys) in open { for id in keys { end(name, id: id) } } } }
+        if CATransaction.completionBlock() == nil {
+            CATransaction.setCompletionBlock(close)
+        } else {
+            DispatchQueue.main.async(execute: close)
         }
     }
 
@@ -133,26 +149,32 @@ enum Perf {
         return "\(method ?? "GET") /" + parts.joined(separator: "/")
     }
 
-    /// Runs a closure on the next display-link tick (one vsync, after the commit that carries the layout).
-    @MainActor private final class FrameWaiter: NSObject {
-        static let shared = FrameWaiter()
-        private var pending: [() -> Void] = []
-        private var link: CADisplayLink?
+    /// Runs a closure on the next display-link tick, on a thread of its own so a busy main thread cannot hold it.
+    private final class FrameTick: NSObject, @unchecked Sendable {
+        private let work: () -> Void
+        private var fired = false
 
-        func after(_ work: @escaping () -> Void) {
-            pending.append(work)
-            guard link == nil else { return }
+        private init(_ work: @escaping () -> Void) { self.work = work }
+
+        static func after(_ work: @escaping () -> Void) {
+            let tick = FrameTick(work)
+            let thread = Thread { tick.run() }
+            thread.name = "kria.perf-frame-tick"
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+
+        private func run() {
             let link = CADisplayLink(target: self, selector: #selector(tick))
-            link.add(to: .main, forMode: .common)
-            self.link = link
+            link.add(to: .current, forMode: .default)
+            while !fired { RunLoop.current.run(mode: .default, before: .distantFuture) }
+            link.invalidate()
         }
 
         @objc private func tick() {
-            link?.invalidate()
-            link = nil
-            let work = pending
-            pending = []
-            for item in work { item() }
+            guard !fired else { return }
+            fired = true
+            work()
         }
     }
 
@@ -179,11 +201,15 @@ enum Perf {
             lock.lock(); defer { lock.unlock() }
             return reserved.insert(key).inserted
         }
-        /// The ids of every open interval named `name` (the part of the key after `#`).
-        func openKeys(_ name: StaticString) -> [String] {
+        private var claimed: Set<String> = []
+        /// The ids of every open interval named `name` (the part of the key after `#`) that no earlier call has claimed,
+        /// so the first row to appear owns the end and later rows cannot schedule an earlier one.
+        func claimOpenKeys(_ name: StaticString) -> [String] {
             lock.lock(); defer { lock.unlock() }
             let prefix = "\(name)#"
-            return open.keys.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
+            let keys = open.keys.filter { $0.hasPrefix(prefix) && !claimed.contains($0) }
+            claimed.formUnion(keys)
+            return keys.map { String($0.dropFirst(prefix.count)) }
         }
         func store(_ key: String, _ state: OSSignpostIntervalState) {
             lock.lock(); defer { lock.unlock() }
@@ -192,6 +218,7 @@ enum Perf {
         func take(_ key: String) -> OSSignpostIntervalState? {
             lock.lock(); defer { lock.unlock() }
             reserved.remove(key)
+            claimed.remove(key)
             return open.removeValue(forKey: key)
         }
     }
@@ -242,6 +269,34 @@ final class PerfCounters: @unchecked Sendable {
     func snapshot() -> [String: Int] {
         lock.lock(); defer { lock.unlock() }
         return counts
+    }
+
+    /// The intervals whose every end writes the requests, downloads and hashes made since its begin
+    /// (`@<interval> <counter>`, replaced at each end) and counts the ends (`@<interval>`), so "requests between the tap
+    /// and the frame" is read at the frame and not at whatever moment a test next looks.
+    static let snapshotIntervals: Set<String> = ["editor.tap.toFrame"]
+    private var workAtBegin: [String: [String: Int]] = [:]
+
+    private static func isWork(_ key: String) -> Bool {
+        key.hasPrefix("net ") || key.hasPrefix("source.") || key.hasPrefix("sha256.")
+    }
+
+    func snapshotWorkBegan(at interval: String) {
+        guard Self.snapshotIntervals.contains(interval) else { return }
+        lock.lock(); defer { lock.unlock() }
+        workAtBegin[interval] = counts.filter { Self.isWork($0.key) }
+    }
+
+    func snapshotWork(at interval: String) {
+        guard Self.snapshotIntervals.contains(interval) else { return }
+        lock.lock(); defer { lock.unlock() }
+        let marker = "@\(interval)"
+        let before = workAtBegin.removeValue(forKey: interval) ?? [:]
+        for key in counts.keys where key.hasPrefix("\(marker) ") { counts[key] = nil }
+        for (key, value) in counts where Self.isWork(key) {
+            counts["\(marker) \(key)"] = value - (before[key] ?? 0)
+        }
+        counts[marker, default: 0] += 1
     }
 
     func reset() {

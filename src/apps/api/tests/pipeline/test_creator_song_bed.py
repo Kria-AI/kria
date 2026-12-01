@@ -87,7 +87,7 @@ def test_every_shipped_bed_compiles_byte_identical_to_before():
         "guided_lipsync": _digest_without_font_measurements(guided["lipsync"]),
         "guided_background": _digest_without_font_measurements(guided["background"]),
     } == {
-        "talking_library": "d1641c69651610ab5e67125d010ddd308b419c0e1cc394b642f7694aa3f5b9ae",
+        "talking_library": "d710811b466a8ff0165b25838f2a6be28e49f88111beb40495db34ba75b84a9b",
         "speech_montage": "6a1775cd9055a670ff74ea00448e329e2948ee109a8c6e676bc14767262e37f8",
         "guided_lipsync": "ec572445b2626b5d7571921c7a5be5c5fb5475d96b6a3111ed32a903e2298092",
         "guided_background": "690b9ca0efe681e111442f7f9ea9ce59c00ec8a5a4d3c170e19e029cb1d386f7",

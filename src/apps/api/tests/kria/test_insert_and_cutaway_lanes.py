@@ -114,10 +114,10 @@ TAIL_OPEN_INSERT = "exists only as `insert_clips`"
 # KRI-1651: removing the new six-line per-photo/overlay duration paragraph restores all four
 # previous digests; the insert/cutaway lane gates are unchanged.
 MAIN_PROMPT_SHA = {
-    "neither": "cd507b79d0ab681d35cbb6ccc273ee47bd1c8dea95a52e55e9361f4eff3784a5",
-    (True, True): "79401a5b7ae232334b1491e05669f2189bf69db83580865fafcd6355cb3200fc",
-    (True, False): "542737f38d7e9391b758b4e0f6e4a0570bc081be7c6805d1222755987070bc42",
-    (False, True): "753af38f184c5638fd1784898b3a95c39f34d3e298432a5301944f898dbeddd9",
+    "neither": "cb5a53eefd0ddb48db215362d14ed746ef2d92a87a162ca982c58aa34b33073b",
+    (True, True): "a90ba7546a158301aaf5bbd87b95825155d52e5f84a26c48cec79aa6234e6fae",
+    (True, False): "07a83215f7783d6b464bd95d7f96714ab685029f2b0b23411b09954e48a6da23",
+    (False, True): "10bfb26bd2065dda1663247d9be9406e8a9e0da32b243ad170d12b7d7acbe474",
 }
 MAIN_NOTE_SHA = {
     ask_refusals.CAPABILITY_MENTION: (

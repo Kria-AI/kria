@@ -237,6 +237,7 @@ extension SourcePrewarmer {
             release: { Task { @MainActor in UploadAdmissionGate.proxyExports.release() } }
         ),
         makeProxy: { source, destination in
-            try await AVFoundationProxyGenerator(preset: .analysis).makeProxy(for: source, destination: destination)
+            Perf.event("upload.proxyTranscode.started")
+            return try await AVFoundationProxyGenerator(preset: .analysis).makeProxy(for: source, destination: destination)
         })
 }

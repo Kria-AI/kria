@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from app.agents._schemas.text_animation_phases import TextAnimationPhases
+from app.agents._schemas.text_animation_phases import RETIRED_TEXT_EDGES, TextAnimationPhases
 
 
 class _TextModel(BaseModel):
@@ -357,6 +357,11 @@ BEND_SUPPORTED_EFFECTS = frozenset(
 )
 
 
+# KRI-1702: the phone no longer draws Pop for text. Old saved edits keep "pop" in storage and
+# on the wire schema (the generated Swift enum decodes it); every phone recipe reads it as Fade.
+RETIRED_TEXT_EFFECTS = {"pop-in": "fade-in"}
+
+
 class PortableTextLayer(_TextModel):
     id: str = Field(min_length=1, max_length=160)
     start: float = Field(ge=0, le=1800)
@@ -410,6 +415,29 @@ class PortableTextLayer(_TextModel):
     fade: TextFadeEnvelope | None = None
     giant_title: GiantTitleTransition | None = None
     dissolve_seed: int | None = Field(default=None, strict=True, ge=0, le=4294967295)
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_retired_pop_as_fade(cls, data):
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        effect = data.get("effect")
+        if isinstance(effect, str):
+            data["effect"] = RETIRED_TEXT_EFFECTS.get(effect, effect)
+        phases = data.get("animation_phases")
+        if isinstance(phases, TextAnimationPhases):
+            phases = phases.model_dump()
+        if isinstance(phases, dict):
+            data["animation_phases"] = {
+                key: (
+                    RETIRED_TEXT_EDGES.get(value, value)
+                    if key in ("entrance", "exit") and isinstance(value, str)
+                    else value
+                )
+                for key, value in phases.items()
+            }
+        return data
 
     @model_serializer(mode="wrap")
     def preserve_legacy_wire_shape(self, handler):

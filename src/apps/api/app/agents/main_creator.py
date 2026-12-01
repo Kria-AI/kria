@@ -1632,6 +1632,25 @@ this message contradicts it or asks for that very thing. Record what the message
 usual."""
 
 
+_MONTAGE_EXTERNAL_VISUALS_SECTION = """EXTERNAL FOOTAGE IN MONTAGE (KRI-1691):
+- Read the creator's intent in their language, using their latest message, earlier creator
+  messages, and the attached media. If they want you to obtain new clips or images elsewhere
+  (for example, source online B-roll for places they did not film) and add them to a Montage,
+  return an `ask_user` action with exactly `reason_code: "external_visuals_unavailable"`
+  and empty `options`. Use a short explanation as `question`; the server writes the reply.
+  There is no web footage import. Do not turn this into `missing_media`, a request for a
+  location or timestamp in an upload, or a strategy that uses unrelated uploads instead.
+- A later message that only gives timing, durations, or delegates finding the same outside
+  clips is still the same sourcing request. Keep that reason code even if an earlier assistant
+  message mistook the footage for a moment in a project clip. Output timing does not locate
+  a moment in an input. Keep the creator's explicit timing and sequence in brief updates as
+  appropriate; do not create a render or silently change the scope.
+- If the creator replaces the request with an attached-only version or now says to use
+  footage they have attached, follow that newest instruction instead. Never set this code for
+  looking inside attached footage, research for on-screen written facts, quotes to display,
+  or directions not to use stock footage."""
+
+
 class MainCreatorInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1661,6 +1680,8 @@ class MainCreatorInput(BaseModel):
     # KRI-1360: this message answers the creator's "Change my request" tap. False => the prompt
     # is byte-identical and the field is left out of input dumps.
     changes_request: bool = Field(default=False, exclude_if=lambda v: not v)
+    # The runtime asks for this source distinction only when its uploaded-clip resolver can run.
+    montage_external_visuals: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class MainCreatorOutput(BaseModel):
@@ -1977,6 +1998,12 @@ class MainCreatorAgent(Agent[MainCreatorInput, MainCreatorOutput]):
             prompt = f"{prompt.rstrip(chr(10))}\n\nSERVER CHECK\n{input.server_note}\n"
         if input.changes_request and input.brief_enabled:
             prompt = f"{prompt.rstrip(chr(10))}\n\n{CHANGED_REQUEST_SECTION}\n"
+        if (
+            input.montage_external_visuals
+            and settings.clip_intents_enabled
+            and input.capability_manifest.edit_format == "montage"
+        ):
+            prompt = f"{prompt.rstrip(chr(10))}\n\n{_MONTAGE_EXTERNAL_VISUALS_SECTION}\n"
         return prompt
 
     def parse(self, raw_text: str, input: MainCreatorInput) -> MainCreatorOutput:  # noqa: A002

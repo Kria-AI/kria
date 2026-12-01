@@ -5287,6 +5287,154 @@
     },
     "ThreadDeltaOut": {
       "$defs": {
+        "ApprovalSnapshotOut": {
+          "properties": {
+            "approval_fingerprint": {
+              "maxLength": 64,
+              "minLength": 64,
+              "title": "Approval Fingerprint",
+              "type": "string"
+            },
+            "approval_id": {
+              "title": "Approval Id",
+              "type": "string"
+            },
+            "automatic_repair_limit": {
+              "default": 0,
+              "enum": [
+                0,
+                2
+              ],
+              "title": "Automatic Repair Limit",
+              "type": "integer"
+            },
+            "consequence_summary": {
+              "title": "Consequence Summary",
+              "type": "string"
+            },
+            "cost_summary": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Cost Summary"
+            },
+            "draft_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Draft Id"
+            },
+            "draft_revision": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Draft Revision"
+            },
+            "expires_at": {
+              "format": "date-time",
+              "title": "Expires At",
+              "type": "string"
+            },
+            "retry_of_execution_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Retry Of Execution Id"
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "approved",
+                "denied",
+                "expired",
+                "cancelled",
+                "consumed"
+              ],
+              "title": "Status",
+              "type": "string"
+            },
+            "turn_id": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          },
+          "required": [
+            "approval_id",
+            "turn_id",
+            "status",
+            "consequence_summary",
+            "expires_at",
+            "approval_fingerprint"
+          ],
+          "title": "ApprovalSnapshotOut",
+          "type": "object"
+        },
+        "DeltaCarriedStateOut": {
+          "description": "KRI-1682: what the phone would read after this delta, each part only when asked for and\nreadable. The bytes are the separate routes' own: `projection` is\n`GET /creation-threads/{id}?projection=full` (`CreationThreadOut`), `approval` the newest\n`approval_requested` event's `GET .../approvals/{id}`, `draft` `GET .../draft`.",
+          "properties": {
+            "approval": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApprovalSnapshotOut"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "draft": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/DraftSnapshotOut"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "projection": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Projection"
+            }
+          },
+          "title": "DeltaCarriedStateOut",
+          "type": "object"
+        },
         "DeltaEvent": {
           "properties": {
             "client_event_id": {
@@ -5367,6 +5515,105 @@
           ],
           "title": "DeltaEvent",
           "type": "object"
+        },
+        "DraftSnapshotOut": {
+          "properties": {
+            "base_generation": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Base Generation"
+            },
+            "base_generation_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Base Generation Id"
+            },
+            "base_job_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "title": "Base Job Id"
+            },
+            "can_undo": {
+              "title": "Can Undo",
+              "type": "boolean"
+            },
+            "created_at": {
+              "format": "date-time",
+              "title": "Created At",
+              "type": "string"
+            },
+            "draft_id": {
+              "title": "Draft Id",
+              "type": "string"
+            },
+            "draft_revision": {
+              "minimum": 0,
+              "title": "Draft Revision",
+              "type": "integer"
+            },
+            "etag": {
+              "title": "Etag",
+              "type": "string"
+            },
+            "head_current": {
+              "default": true,
+              "title": "Head Current",
+              "type": "boolean"
+            },
+            "item_id": {
+              "title": "Item Id",
+              "type": "string"
+            },
+            "snapshot": {
+              "additionalProperties": true,
+              "title": "Snapshot",
+              "type": "object"
+            },
+            "snapshot_hash": {
+              "maxLength": 64,
+              "minLength": 64,
+              "title": "Snapshot Hash",
+              "type": "string"
+            },
+            "variant_key": {
+              "title": "Variant Key",
+              "type": "string"
+            }
+          },
+          "required": [
+            "draft_id",
+            "item_id",
+            "variant_key",
+            "draft_revision",
+            "snapshot_hash",
+            "etag",
+            "snapshot",
+            "can_undo",
+            "created_at"
+          ],
+          "title": "DraftSnapshotOut",
+          "type": "object"
         }
       },
       "properties": {
@@ -5385,6 +5632,17 @@
           ],
           "default": null,
           "title": "Before Sequence"
+        },
+        "carried": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DeltaCarriedStateOut"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "events": {
           "items": {

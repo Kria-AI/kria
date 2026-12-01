@@ -1,0 +1,22 @@
+{
+  "mode": "replay",
+  "passages": 20,
+  "arms": {
+    "cassette": {
+      "outcomes": {
+        "designed": 10,
+        "no_answer": 10
+      },
+      "calls": 10,
+      "render_failed": 0
+    },
+    "fallback": {
+      "outcomes": {
+        "simplified": 20
+      },
+      "calls": 0,
+      "render_failed": 0
+    }
+  },
+  "key_sha256": "2298c55c183e9dfc148f78b45e6f55811e962c454ec4c5c2ece2c55e38216280"
+}

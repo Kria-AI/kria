@@ -40,7 +40,8 @@ def percentile(values: list[float], fraction: float) -> float:
 
 
 def parse_logs(texts: list[str]) -> tuple[dict, dict]:
-    """Pools every `measured` line across logs (one log per pass, many passes per side) and averages the counters.
+    """Pools every `measured` line across logs (one log per pass, many passes per side), averages the counters and
+    keeps each counter's values.
 
     Pooling is what makes interleaved A/B honest: the spread (MAD) then includes the drift between passes."""
     pooled: dict[str, dict] = {}
@@ -75,7 +76,7 @@ def parse_logs(texts: list[str]) -> tuple[dict, dict]:
                 except ValueError:
                     continue
     counters = {key: round(statistics.fmean(values), 3) for key, values in samples.items()}
-    return metrics, counters
+    return metrics, counters, samples
 
 
 def fmt(value: float, unit: str) -> str:
@@ -94,10 +95,12 @@ def render_table(result: dict) -> str:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    metrics, counters = parse_logs([Path(path).read_text(errors="replace") for path in args.log])
+    metrics, counters, counter_values = parse_logs([Path(path).read_text(errors="replace") for path in args.log])
+    # `counter_values`: every line's value per counter (tests print one line per iteration), so a judge can tell an
+    # average of agreeing iterations from one of disagreeing ones.
     result = {
         "label": args.label, "sha": args.sha, "dest": args.dest, "iterations": args.iterations,
-        "metrics": metrics, "counters": counters,
+        "metrics": metrics, "counters": counters, "counter_values": counter_values,
     }
     Path(args.out).write_text(json.dumps(result, indent=2, sort_keys=True))
     print(f"\nbench: {len(metrics)} metrics, {len(counters)} counters -> {args.out}\n")

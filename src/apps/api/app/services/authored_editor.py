@@ -824,6 +824,7 @@ def authored_cloud_timeline_clips(
                     source.get("media_id") or f"clip-{index}",
                     sign_url=sign_url,
                     variant=variant,
+                    generation=source.get("source_generation"),
                 ),
                 "duration_s": source.get("source_duration_s"),
                 "kind": source["source_kind"],

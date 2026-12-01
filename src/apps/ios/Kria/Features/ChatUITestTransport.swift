@@ -118,8 +118,26 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     private var delayedResponse: DispatchWorkItem?
     private var buffered: URLRequest?
+    /// This request is the upload bench's held reservation; its answer closes the bench's overlap window.
+    private var answersHeldReserve = false
     override func startLoading() {
         buffered = ChatRequestCapture.record(request)
+        if PerfFixture.offline {
+            countOutcome(nil)
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        if PerfFixture.uploadBench {
+            PerfUploadBench.shared.arrived(request)
+            let reserveHold = PerfUploadBench.shared.reserveHold(for: request)
+            answersHeldReserve = reserveHold != nil
+            if let delay = reserveHold ?? PerfUploadBench.shared.putDelay(for: request) {
+                let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
+                delayedResponse = work
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
+                return
+            }
+        }
         if request.httpMethod == "POST", request.url?.path == "/creation-threads",
            let delay = ProcessInfo.processInfo.environment["KRIA_CHAT_CREATE_DELAY"].flatMap(Double.init), delay > 0 {
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
@@ -157,14 +175,16 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
             delayedResponse = work
             DispatchQueue.global().asyncAfter(deadline: .now() + (slowRead ? 10 : slowCapabilities ? 6 : 5), execute: work)
-        } else if PerfFixture.delay(for: request) > 0 {
+        } else if case let delay = PerfFixture.delay(for: request), delay > 0 {
+            PerfFixture.recordScheduledDelay(request, seconds: delay)
             // Concurrent queue: parallel requests overlap the way they do on a real network.
             let work = DispatchWorkItem { [weak self] in self?.finishLoading() }
             delayedResponse = work
-            DispatchQueue.global().asyncAfter(deadline: .now() + PerfFixture.delay(for: request), execute: work)
+            DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: work)
         } else { finishLoading() }
     }
     private func finishLoading() {
+        if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
         if let perf = DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
@@ -173,6 +193,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
                 return
             }
+            countOutcome(perf.status)
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: perf.data)
             client?.urlProtocolDidFinishLoading(self)
@@ -183,20 +204,77 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
             : (503, Data())
         // No fixture response means the connection dropped before the server answered.
         guard let result = fixture else {
+            countOutcome(nil)
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
+        countOutcome(result.0)
         guard let url = request.url,
               let response = HTTPURLResponse(url: url, statusCode: result.0, httpVersion: nil, headerFields: ["Content-Type": "application/json"]) else {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: result.1)
+        client?.urlProtocol(self, didLoad: DeltaCarryFixture.carry(served, status: result.0, body: result.1))
         client?.urlProtocolDidFinishLoading(self)
     }
     override func stopLoading() { delayedResponse?.cancel() }
+
+    /// `http 2xx` / `http 4xx` / `http 5xx` / `http dropped`: what the fixture server answered, so a bench run can show
+    /// that its numbers do not come from refused or dropped requests.
+    private func countOutcome(_ status: Int?) {
+        guard PerfFixture.countersProbe else { return }
+        PerfCounters.shared.increment(status.map { "http \($0 / 100)xx" } ?? "http dropped")
+    }
 }
+/// KRI-1682 (`KRIA_CHAT_DELTA_CARRY=1`): a `/delta` that asks with `carry=` gets `carried` built from this fixture's
+/// own answers to the separate reads, under the server's rules: the approval its newest `approval_requested` names,
+/// the draft head when asked and events came, the full projection when events came or the revision passed
+/// `known_revision` (or none was sent). A part whose read does not answer 200 is left out.
+enum DeltaCarryFixture {
+    static func carry(_ request: URLRequest, status: Int, body: Data) -> Data {
+        guard ProcessInfo.processInfo.environment["KRIA_CHAT_DELTA_CARRY"] == "1", status == 200,
+              request.httpMethod ?? "GET" == "GET", let url = request.url, url.lastPathComponent == "delta",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
+              let asked = items.first(where: { $0.name == "carry" })?.value?.split(separator: ",").map(String.init),
+              var delta = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return body }
+        let threadPath = url.deletingLastPathComponent().path
+        let events = delta["events"] as? [[String: Any]] ?? []
+        let knownRevision = items.first(where: { $0.name == "known_revision" })?.value.flatMap(Int.init)
+        var carried: [String: Any] = [:]
+        if asked.contains("approval"),
+           let approvalID = (events.last(where: { $0["event_type"] as? String == "approval_requested" })?["payload"] as? [String: Any])?["approval_id"] as? String,
+           let approval = read(request, path: "\(threadPath)/approvals/\(approvalID)") {
+            carried["approval"] = approval
+        }
+        if asked.contains("projection"),
+           !events.isEmpty || knownRevision.map({ (delta["thread_revision"] as? Int ?? 0) > $0 }) ?? true,
+           let projection = read(request, path: threadPath, query: [URLQueryItem(name: "projection", value: "full")]) {
+            carried["projection"] = projection
+        }
+        if asked.contains("draft"), !events.isEmpty, let draft = read(request, path: "\(threadPath)/draft") {
+            carried["draft"] = draft
+        }
+        guard !carried.isEmpty else { return body }
+        delta["carried"] = carried
+        return (try? JSONSerialization.data(withJSONObject: delta)) ?? body
+    }
+
+    /// What this fixture answers a separate GET of `path`, through the same chain `ChatUITestURLProtocol` uses.
+    private static func read(_ original: URLRequest, path: String, query: [URLQueryItem] = []) -> Any? {
+        var components = URLComponents(url: original.url!, resolvingAgainstBaseURL: false)!
+        components.path = path
+        components.queryItems = query.isEmpty ? nil : query
+        var request = original
+        request.url = components.url
+        request.httpMethod = "GET"
+        let answer: (Int, Data)? = (DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? PerfFixture.respond(request))
+            .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
+        guard let answer, answer.0 == 200 else { return nil }
+        return try? JSONSerialization.jsonObject(with: answer.1)
+    }
+}
+
 /// KRI-1625 (`KRIA_CHAT_REQUEST_CAPTURE=<path>`): every editor-commit and chat-turn POST the app sends is appended to
 /// the file as one `{"path": ..., "body": ...}` line, so a UI test (another process) can read what left the phone.
 enum ChatRequestCapture {
@@ -538,6 +616,7 @@ final class CreationChatFixture: @unchecked Sendable {
             let reply = AccountTextPreferenceFixture.shared.reply(request, stale: false, learning: true, initiallyEnabled: true)
             return (reply.0, Data(reply.1.utf8))
         }
+        if PerfFixture.uploadBench { PerfUploadBench.shared.answered(request, body: body) }
         if let reply = rerecordRespond(request, path: path, body: body) { return reply }
         if Self.uploadsLand, request.url?.host == "fixture.invalid", request.httpMethod == "PUT" {
             if Self.partialUploads, let id = request.url?.lastPathComponent,
@@ -571,6 +650,15 @@ final class CreationChatFixture: @unchecked Sendable {
             // `KRIA_SUGGESTION_CHIPS=1` (KRI-756): the server offers footage-aware suggestion chips. Unset = an old server.
             if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CHIPS"] == "1" { capabilities["suggestion_chips"] = true }
             if steerSwitchOn { capabilities["steer_now"] = true }
+            // KRI-1676: held send. On for the upload bench (its A7 gate) and `KRIA_CHAT_HELD_SEND=1`; `0` turns it off.
+            let heldSend = ProcessInfo.processInfo.environment["KRIA_CHAT_HELD_SEND"]
+                ?? (ProcessInfo.processInfo.environment["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" ? "1" : "0")
+            if heldSend == "1" { capabilities["held_send"] = true }
+            // KRI-1682: `KRIA_CHAT_DELTA_CARRY=1` offers `delta_carries_state` and carries the state (`DeltaCarryFixture`);
+            // `omit` offers it but the delta never carries anything, as from a server whose flag is off for the account.
+            if ["1", "omit"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_DELTA_CARRY"] ?? "") {
+                capabilities["delta_carries_state"] = true
+            }
             // `KRIA_CHAT_PLAN_BLOCKS_VERSION=2`: the server speaks live-plan contract v2 (structured payloads,
             // 8 sections including post_caption, Review entry points). Absent = an older feed-only server.
             if ProcessInfo.processInfo.environment["KRIA_CHAT_PLAN_BLOCKS"] == "1",
@@ -673,7 +761,15 @@ final class CreationChatFixture: @unchecked Sendable {
                 capabilities["editor_state_turns"] = true
                 capabilities["editor_state_max_bytes"] = 262_144
             }
-            if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" {
+            // The perf editor serves pinned source versions, so it files clips by identity; "0" is the old cache.
+            if PerfFixture.editorFixture {
+                capabilities["editor_source_identity_cache"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_SOURCE_IDENTITY_CACHE"] != "0"
+                // A Save of the same clips keeps the playing preview (KRI-1678); "0" rebuilds it, as before.
+                capabilities["editor_keep_preview_on_save"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_KEEP_PREVIEW_ON_SAVE"] != "0"
+                // Reopening an edit plays from the phone's open snapshot (KRI-1680); "0" reads the server first, as before.
+                capabilities["editor_disk_first_open"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_DISK_FIRST_OPEN"] != "0"
+            }
+            if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" || PerfFixture.uploadBench {
                 capabilities["phone_rendering"] = ["enabled": true, "recipe_versions": [1, 2], "verified_features": MediaCapability.allCases.map(\.rawValue)]
             }
             return response(capabilities)
@@ -955,7 +1051,7 @@ final class CreationChatFixture: @unchecked Sendable {
         // real server, one `media_added` per file, so the pending rows turn into the media strip.
         if Self.uploadsLand, parts.count == 3, parts[2] == "upload-urls", request.httpMethod == "POST" {
             let files = body["files"] as? [[String: Any]] ?? []
-            return response(files.map { file -> [String: Any] in
+            let reservations = files.map { file -> [String: Any] in
                 let isProxy = (file["upload_contract"] as? [String: Any])?["purpose"] as? String == "analysis_proxy"
                 let clientID = file["client_upload_id"] as? String
                 let mediaID = (isProxy ? "analysis-proxy-" : "") + (Self.partialUploads ? clientID ?? UUID().uuidString : UUID().uuidString) + ".mp4"
@@ -963,11 +1059,14 @@ final class CreationChatFixture: @unchecked Sendable {
                 return ["media_id": mediaID, "upload_url": "https://fixture.invalid/upload/\(mediaID)",
                         "gcs_path": "fixture/\(mediaID)", "content_type": file["content_type"] as? String ?? "video/mp4",
                         "upload_headers": [String: String]()]
-            })
+            }
+            if PerfFixture.uploadBench { PerfUploadBench.shared.reserved(files: files, reservations: reservations) }
+            return response(reservations)
         }
         if Self.uploadsLand, parts.count == 3, parts[2] == "media", request.httpMethod == "POST" {
             let key = body["client_event_id"] as? String
             if let key, events.contains(where: { $0["client_event_id"] as? String == key }) { return response(thread) }
+            guard (body["expected_revision"] as? Int) == revision else { return response(["detail": "Creation thread changed"], status: 409) }
             var media = state["media"] as? [[String: Any]] ?? []
             let incoming = (body["media"] as? [[String: Any]] ?? []).map { item -> [String: Any] in
                 ["media_id": item["media_id"] ?? UUID().uuidString, "kind": item["kind"] ?? "video",

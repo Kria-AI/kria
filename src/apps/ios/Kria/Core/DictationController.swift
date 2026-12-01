@@ -1,4 +1,5 @@
 import AVFoundation
+import NaturalLanguage
 import Observation
 import Speech
 import SwiftUI
@@ -8,7 +9,7 @@ import SwiftUI
 // Hybrid by design. While the creator talks, Apple's on-device recognizer streams words into the
 // composer so they see it working. On stop, the same recording goes to the server's Whisper pass,
 // which handles Turkish/English mixing and the creator's own clip and song names, and its text
-// replaces the live words. If that fails the live words stay: dictation never loses what was said.
+// replaces the live words unless it fails or clearly switches languages.
 
 struct DictationRecording: Sendable, Equatable {
     let url: URL
@@ -40,6 +41,32 @@ enum DictationLanguage {
     static func resolve(stored: String?, preferred: [String]) -> Locale {
         if let stored, !stored.isEmpty { return Locale(identifier: stored) }
         return preferred.first.map { Locale(identifier: $0) } ?? Locale.current
+    }
+
+    static func shouldKeepLive(_ live: String, over transcript: DictationTranscript) -> Bool {
+        guard let code = transcript.language?.lowercased(),
+              code == "en" || code == "tr" else { return false }
+        let liveWords = live.split(whereSeparator: \.isWhitespace)
+        let finalWords = transcript.text.split(whereSeparator: \.isWhitespace)
+        guard liveWords.count >= 8, finalWords.count >= 8,
+              liveWords.count * 3 >= finalWords.count * 2 else { return false }
+        let finalLanguage = NLLanguage(rawValue: code)
+        let liveLanguage: NLLanguage = finalLanguage == .english ? .turkish : .english
+        let recognizer = NLLanguageRecognizer()
+        func confidence(_ text: String, in language: NLLanguage) -> Double {
+            recognizer.reset()
+            recognizer.processString(text)
+            return recognizer.languageHypotheses(withMaximum: 1)[language] ?? 0
+        }
+        guard confidence(live, in: liveLanguage) >= 0.95,
+              confidence(transcript.text, in: finalLanguage) >= 0.95 else { return false }
+        // A dominant-language guess can miss code-switching, even within one sentence.
+        for start in 0...(finalWords.count - 5) {
+            if confidence(finalWords[start..<start + 5].joined(separator: " "), in: liveLanguage) >= 0.8 {
+                return false
+            }
+        }
+        return true
     }
 }
 
@@ -101,7 +128,11 @@ protocol DictationTranscriber: Sendable {
     static func make(api: any KriaAPIClient) -> DictationController {
         #if DEBUG
         if ProcessInfo.processInfo.environment["KRIA_VOICE_DICTATION"] == "1" {
-            return DictationController(engine: ScriptedDictationEngine(), transcriber: ScriptedDictationTranscriber())
+            let environment = ProcessInfo.processInfo.environment
+            return DictationController(
+                engine: ScriptedDictationEngine(partialText: environment["KRIA_UI_DICTATION_PARTIAL"]),
+                transcriber: ScriptedDictationTranscriber(finalText: environment["KRIA_UI_DICTATION_FINAL"])
+            )
         }
         #endif
         return DictationController(engine: SystemDictationEngine(), transcriber: APIDictationTranscriber(api: api))
@@ -222,7 +253,9 @@ protocol DictationTranscriber: Sendable {
             do {
                 let transcript = try await transcriber.transcribe(recording, contextTerms: contextTerms)
                 guard generation == current else { return }
-                if !transcript.text.isEmpty {
+                if !transcript.isNoSpeech, !transcript.text.isEmpty {
+                    guard !DictationLanguage.shouldKeepLive(partial, over: transcript) else { return }
+                    DictationLanguage.remember(transcript.language)
                     onText(Self.join(base, transcript.text))
                     return
                 }
@@ -286,7 +319,6 @@ struct APIDictationTranscriber: DictationTranscriber {
     func transcribe(_ recording: DictationRecording, contextTerms: [String]) async throws -> DictationTranscript {
         let audio = try Data(contentsOf: recording.url)
         let response = try await api.transcribeDictation(audio: audio, contextTerms: contextTerms)
-        DictationLanguage.remember(response.language)
         return DictationTranscript(text: response.text, isNoSpeech: response.reason == "no_speech", language: response.language)
     }
 }
@@ -498,7 +530,10 @@ private final class DictationTapSink: @unchecked Sendable {
 // run is scripted. The controller, composer and send path under test are the real ones.
 
 @MainActor final class ScriptedDictationEngine: DictationEngine {
-    static let partialText = "make the intro shorter"
+    private let partialText: String
+    init(partialText: String?) {
+        self.partialText = partialText ?? "make the intro shorter"
+    }
     private var onPartial: (@MainActor (String) -> Void)?
 
     func start(
@@ -511,7 +546,8 @@ private final class DictationTapSink: @unchecked Sendable {
         onLevel(0.6)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
-            self?.onPartial?(Self.partialText)
+            guard let self else { return }
+            self.onPartial?(self.partialText)
         }
     }
 
@@ -526,11 +562,14 @@ private final class DictationTapSink: @unchecked Sendable {
 }
 
 struct ScriptedDictationTranscriber: DictationTranscriber {
-    static let finalText = "Make the intro shorter and add the beach clip first."
+    private let finalText: String
+    init(finalText: String?) {
+        self.finalText = finalText ?? "Make the intro shorter and add the beach clip first."
+    }
 
     func transcribe(_ recording: DictationRecording, contextTerms: [String]) async throws -> DictationTranscript {
         try await Task.sleep(for: .milliseconds(300))
-        return DictationTranscript(text: Self.finalText, isNoSpeech: false)
+        return DictationTranscript(text: finalText, isNoSpeech: false)
     }
 }
 #endif

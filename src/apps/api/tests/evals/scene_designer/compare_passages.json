@@ -1,0 +1,1715 @@
+{
+ "version": 1,
+ "_note": "KRI-1707 blind compare: 20 fixed passages, 10 English and 10 Turkish, hand-written (not creator data). The first ten are the eval cassettes' inputs (same ids); tests/evals/test_scene_designer_evals.py keeps them equal.",
+ "passages": [
+  {
+   "id": "en_big_number",
+   "input": {
+    "language": "en",
+    "prompt": "Show the 52% as one big number",
+    "passage": [
+     {
+      "text": "fifty-two",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "percent",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "of",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "my",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "new",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "followers",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "this",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "month",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "came",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "from",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "one",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "single",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "video",
+      "start_s": 4.24,
+      "end_s": 4.52
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": "#16181D"
+    }
+   }
+  },
+  {
+   "id": "en_comparison",
+   "input": {
+    "language": "en",
+    "prompt": "Compare the flight and the train",
+    "passage": [
+     {
+      "text": "flying",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "to",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "Madrid",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "cost",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "me",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "89",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "euros,",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "the",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "train",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "was",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "64",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "euros",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "but",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "it",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "took",
+      "start_s": 4.88,
+      "end_s": 5.16
+     },
+     {
+      "text": "five",
+      "start_s": 5.2,
+      "end_s": 5.48
+     },
+     {
+      "text": "hours",
+      "start_s": 5.52,
+      "end_s": 5.8
+     },
+     {
+      "text": "longer",
+      "start_s": 5.84,
+      "end_s": 6.12
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": null,
+     "background": "#121417"
+    }
+   }
+  },
+  {
+   "id": "en_football_formation",
+   "input": {
+    "language": "en",
+    "prompt": "Show the 4-2-3-1 we switched to",
+    "passage": [
+     {
+      "text": "at",
+      "start_s": 0.4,
+      "end_s": 0.64
+     },
+     {
+      "text": "half",
+      "start_s": 0.68,
+      "end_s": 0.92
+     },
+     {
+      "text": "time",
+      "start_s": 0.96,
+      "end_s": 1.2
+     },
+     {
+      "text": "we",
+      "start_s": 1.24,
+      "end_s": 1.48
+     },
+     {
+      "text": "switched",
+      "start_s": 1.52,
+      "end_s": 1.76
+     },
+     {
+      "text": "to",
+      "start_s": 1.8,
+      "end_s": 2.04
+     },
+     {
+      "text": "a",
+      "start_s": 2.08,
+      "end_s": 2.32
+     },
+     {
+      "text": "4-2-3-1",
+      "start_s": 2.36,
+      "end_s": 2.6
+     },
+     {
+      "text": "with",
+      "start_s": 2.64,
+      "end_s": 2.88
+     },
+     {
+      "text": "Osimhen",
+      "start_s": 2.92,
+      "end_s": 3.16
+     },
+     {
+      "text": "up",
+      "start_s": 3.2,
+      "end_s": 3.44
+     },
+     {
+      "text": "top",
+      "start_s": 3.48,
+      "end_s": 3.72
+     },
+     {
+      "text": "and",
+      "start_s": 3.76,
+      "end_s": 4.0
+     },
+     {
+      "text": "Ziyech",
+      "start_s": 4.04,
+      "end_s": 4.28
+     },
+     {
+      "text": "on",
+      "start_s": 4.32,
+      "end_s": 4.56
+     },
+     {
+      "text": "the",
+      "start_s": 4.6,
+      "end_s": 4.84
+     },
+     {
+      "text": "right",
+      "start_s": 4.88,
+      "end_s": 5.12
+     },
+     {
+      "text": "and",
+      "start_s": 5.16,
+      "end_s": 5.4
+     },
+     {
+      "text": "it",
+      "start_s": 5.44,
+      "end_s": 5.68
+     },
+     {
+      "text": "changed",
+      "start_s": 5.72,
+      "end_s": 5.96
+     },
+     {
+      "text": "the",
+      "start_s": 6.0,
+      "end_s": 6.24
+     },
+     {
+      "text": "game",
+      "start_s": 6.28,
+      "end_s": 6.52
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "en_numbered_steps",
+   "input": {
+    "language": "en",
+    "prompt": "List my morning routine",
+    "passage": [
+     {
+      "text": "my",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "morning",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "routine",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "is",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "four",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "things:",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "water",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "first,",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "ten",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "minutes",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "outside,",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "no",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "phone",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "until",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "nine,",
+      "start_s": 4.88,
+      "end_s": 5.16
+     },
+     {
+      "text": "then",
+      "start_s": 5.2,
+      "end_s": 5.48
+     },
+     {
+      "text": "coffee",
+      "start_s": 5.52,
+      "end_s": 5.8
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "en_route_map",
+   "input": {
+    "language": "en",
+    "prompt": "Draw our drive to Ankara",
+    "passage": [
+     {
+      "text": "we",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "drove",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "from",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "Istanbul",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "to",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "Ankara,",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "about",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "450",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "kilometres,",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "and",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "stopped",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "once",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "in",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "Bolu",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "for",
+      "start_s": 4.88,
+      "end_s": 5.16
+     },
+     {
+      "text": "breakfast",
+      "start_s": 5.2,
+      "end_s": 5.48
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": "#13202B"
+    }
+   }
+  },
+  {
+   "id": "tr_big_number",
+   "input": {
+    "language": "tr",
+    "prompt": "Yüzde elli ikiyi tek büyük sayı olarak göster",
+    "passage": [
+     {
+      "text": "bu",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "ay",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "yeni",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "takipçilerimin",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "yüzde",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "elli",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "ikisi",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "tek",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "bir",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "videodan",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "geldi",
+      "start_s": 3.6,
+      "end_s": 3.88
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": "#16181D"
+    }
+   }
+  },
+  {
+   "id": "tr_comparison",
+   "input": {
+    "language": "tr",
+    "prompt": "Uçakla treni karşılaştır",
+    "passage": [
+     {
+      "text": "Madrid'e",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "uçakla",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "gitmek",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "89",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "euro",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "tuttu,",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "tren",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "64",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "euroydu",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "ama",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "beş",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "saat",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "daha",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "uzun",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "sürdü",
+      "start_s": 4.88,
+      "end_s": 5.16
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": null,
+     "background": "#121417"
+    }
+   }
+  },
+  {
+   "id": "tr_football_formation",
+   "input": {
+    "language": "tr",
+    "prompt": "Geçtiğimiz 4-2-3-1'i göster",
+    "passage": [
+     {
+      "text": "devre",
+      "start_s": 0.4,
+      "end_s": 0.7
+     },
+     {
+      "text": "arasında",
+      "start_s": 0.74,
+      "end_s": 1.04
+     },
+     {
+      "text": "4-2-3-1'e",
+      "start_s": 1.08,
+      "end_s": 1.38
+     },
+     {
+      "text": "geçtik,",
+      "start_s": 1.42,
+      "end_s": 1.72
+     },
+     {
+      "text": "Osimhen",
+      "start_s": 1.76,
+      "end_s": 2.06
+     },
+     {
+      "text": "en",
+      "start_s": 2.1,
+      "end_s": 2.4
+     },
+     {
+      "text": "önde,",
+      "start_s": 2.44,
+      "end_s": 2.74
+     },
+     {
+      "text": "Ziyech",
+      "start_s": 2.78,
+      "end_s": 3.08
+     },
+     {
+      "text": "sağda",
+      "start_s": 3.12,
+      "end_s": 3.42
+     },
+     {
+      "text": "ve",
+      "start_s": 3.46,
+      "end_s": 3.76
+     },
+     {
+      "text": "maç",
+      "start_s": 3.8,
+      "end_s": 4.1
+     },
+     {
+      "text": "değişti",
+      "start_s": 4.14,
+      "end_s": 4.44
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "tr_numbered_steps",
+   "input": {
+    "language": "tr",
+    "prompt": "Sabah rutinimi listele",
+    "passage": [
+     {
+      "text": "sabah",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "rutinim",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "dört",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "şey:",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "önce",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "su,",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "on",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "dakika",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "dışarıda,",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "dokuza",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "kadar",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "telefon",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "yok,",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "sonra",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "kahve",
+      "start_s": 4.88,
+      "end_s": 5.16
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "tr_route_map",
+   "input": {
+    "language": "tr",
+    "prompt": "Ankara yolculuğumuzu çiz",
+    "passage": [
+     {
+      "text": "İstanbul'dan",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "Ankara'ya",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "arabayla",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "gittik,",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "yaklaşık",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "450",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "kilometre,",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "bir",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "kez",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "Bolu'da",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "kahvaltı",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "için",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "durduk",
+      "start_s": 4.24,
+      "end_s": 4.52
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": "#13202B"
+    }
+   }
+  },
+  {
+   "id": "en_savings",
+   "input": {
+    "language": "en",
+    "prompt": "Make the 4,000 dollars land",
+    "passage": [
+     {
+      "text": "I",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "saved",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "4,000",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "dollars",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "this",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "year",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "just",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "by",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "cooking",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "at",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "home",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "five",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "nights",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "a",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "week",
+      "start_s": 4.88,
+      "end_s": 5.16
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "tr_savings",
+   "input": {
+    "language": "tr",
+    "prompt": "4.000 doları vurgula",
+    "passage": [
+     {
+      "text": "bu",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "yıl",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "haftada",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "beş",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "akşam",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "evde",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "yemek",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "yaparak",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "4.000",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "dolar",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "biriktirdim",
+      "start_s": 3.6,
+      "end_s": 3.88
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "en_comeback",
+   "input": {
+    "language": "en",
+    "prompt": "Show how the score turned",
+    "passage": [
+     {
+      "text": "we",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "were",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "2-0",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "down",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "at",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "half",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "time",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "and",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "won",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "it",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "3-2",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "in",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "the",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "last",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "ten",
+      "start_s": 4.88,
+      "end_s": 5.16
+     },
+     {
+      "text": "minutes",
+      "start_s": 5.2,
+      "end_s": 5.48
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "tr_comeback",
+   "input": {
+    "language": "tr",
+    "prompt": "Skorun nasıl döndüğünü göster",
+    "passage": [
+     {
+      "text": "devreye",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "2-0",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "geride",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "girdik",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "ve",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "son",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "on",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "dakikada",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "maçı",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "3-2",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "kazandık",
+      "start_s": 3.6,
+      "end_s": 3.88
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "en_japan_week",
+   "input": {
+    "language": "en",
+    "prompt": "Map out the week in Japan",
+    "passage": [
+     {
+      "text": "seven",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "days",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "in",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "Japan:",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "Tokyo",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "for",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "three",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "nights,",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "Kyoto",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "for",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "two,",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "then",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "Osaka",
+      "start_s": 4.24,
+      "end_s": 4.52
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "tr_japan_week",
+   "input": {
+    "language": "tr",
+    "prompt": "Japonya haftasını çiz",
+    "passage": [
+     {
+      "text": "Japonya'da",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "yedi",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "gün:",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "üç",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "gece",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "Tokyo,",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "iki",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "gece",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "Kyoto,",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "sonra",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "Osaka",
+      "start_s": 3.6,
+      "end_s": 3.88
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "en_gym_split",
+   "input": {
+    "language": "en",
+    "prompt": "Show my weekly split",
+    "passage": [
+     {
+      "text": "my",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "weekly",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "split",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "is",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "push",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "on",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "Monday,",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "pull",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "on",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "Wednesday",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "and",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "legs",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "on",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "Friday",
+      "start_s": 4.56,
+      "end_s": 4.84
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "tr_gym_split",
+   "input": {
+    "language": "tr",
+    "prompt": "Haftalık programımı göster",
+    "passage": [
+     {
+      "text": "haftalık",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "programım",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "pazartesi",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "itiş,",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "çarşamba",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "çekiş",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "ve",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "cuma",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "bacak",
+      "start_s": 2.96,
+      "end_s": 3.24
+     }
+    ],
+    "facts": [],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "en_coffee",
+   "input": {
+    "language": "en",
+    "prompt": "Cafe latte versus home latte",
+    "passage": [
+     {
+      "text": "a",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "latte",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "at",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "the",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "cafe",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "costs",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "me",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "5.50,",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "making",
+      "start_s": 2.96,
+      "end_s": 3.24
+     },
+     {
+      "text": "it",
+      "start_s": 3.28,
+      "end_s": 3.56
+     },
+     {
+      "text": "at",
+      "start_s": 3.6,
+      "end_s": 3.88
+     },
+     {
+      "text": "home",
+      "start_s": 3.92,
+      "end_s": 4.2
+     },
+     {
+      "text": "is",
+      "start_s": 4.24,
+      "end_s": 4.52
+     },
+     {
+      "text": "about",
+      "start_s": 4.56,
+      "end_s": 4.84
+     },
+     {
+      "text": "80",
+      "start_s": 4.88,
+      "end_s": 5.16
+     },
+     {
+      "text": "cents",
+      "start_s": 5.2,
+      "end_s": 5.48
+     }
+    ],
+    "facts": [
+     "A home espresso machine pays for itself in about four months of daily lattes."
+    ],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  },
+  {
+   "id": "tr_coffee",
+   "input": {
+    "language": "tr",
+    "prompt": "Kafe ile ev lattesini karşılaştır",
+    "passage": [
+     {
+      "text": "kafede",
+      "start_s": 0.4,
+      "end_s": 0.68
+     },
+     {
+      "text": "latte",
+      "start_s": 0.72,
+      "end_s": 1.0
+     },
+     {
+      "text": "120",
+      "start_s": 1.04,
+      "end_s": 1.32
+     },
+     {
+      "text": "lira,",
+      "start_s": 1.36,
+      "end_s": 1.64
+     },
+     {
+      "text": "evde",
+      "start_s": 1.68,
+      "end_s": 1.96
+     },
+     {
+      "text": "yapınca",
+      "start_s": 2.0,
+      "end_s": 2.28
+     },
+     {
+      "text": "yaklaşık",
+      "start_s": 2.32,
+      "end_s": 2.6
+     },
+     {
+      "text": "15",
+      "start_s": 2.64,
+      "end_s": 2.92
+     },
+     {
+      "text": "lira",
+      "start_s": 2.96,
+      "end_s": 3.24
+     }
+    ],
+    "facts": [
+     "Ev tipi bir espresso makinesi her gün latte içen biri için yaklaşık dört ayda kendini amorti ediyor."
+    ],
+    "look": {
+     "font": "Inter",
+     "ink": "#F4EFE6",
+     "accent": "#E8B04B",
+     "background": null
+    }
+   }
+  }
+ ]
+}

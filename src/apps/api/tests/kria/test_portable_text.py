@@ -192,3 +192,32 @@ def test_active_word_caption_accepts_shaped_emoji_without_changing_legacy_karaok
     layer["karaoke"]["active_only"] = False
     with pytest.raises(ValidationError):
         EditRecipeV2.model_validate(document)
+
+
+def test_a_saved_document_with_retired_pop_reads_back_as_fade():
+    document = text_document()
+    document["text_layers"][0]["effect"] = "pop-in"
+    document["text_layers"][0]["animation_phases"] = {
+        "entrance": "pop",
+        "exit": "pop",
+        "loop": "pulse",
+        "speed": 1.5,
+    }
+    layer = EditRecipeV2.model_validate(document).text_layers[0]
+    assert layer.effect == "fade-in"
+    assert layer.animation_phases.model_dump() == {
+        "entrance": "fade",
+        "exit": "fade",
+        "loop": "pulse",
+        "speed": 1.5,
+    }
+    assert layer.model_dump()["effect"] == "fade-in"
+
+
+def test_retirement_leaves_every_other_effect_and_edge_alone():
+    document = text_document()
+    document["text_layers"][0]["effect"] = "bounce"
+    document["text_layers"][0]["animation_phases"] = {"entrance": "slide", "exit": "none"}
+    layer = EditRecipeV2.model_validate(document).text_layers[0]
+    assert layer.effect == "bounce"
+    assert (layer.animation_phases.entrance, layer.animation_phases.exit) == ("slide", "none")

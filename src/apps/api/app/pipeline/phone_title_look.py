@@ -254,9 +254,13 @@ def _intro_stack_matches(
         except (KeyError, TypeError, ValueError):
             continue
     timed.sort(key=lambda item: item[0])
-    for first in range(len(timed)):
-        for last in range(first + _MIN_LINES, min(len(timed), first + _MAX_LINES) + 1):
-            window = timed[first:last]
+    for first, entry in enumerate(timed):
+        # A later card can reuse a title word and sit between its lines geometrically.
+        # Consider vertical neighbours only among rows that could share the title's exit.
+        end = entry[2]
+        neighbours = [row for row in timed[first:] if abs(row[2] - end) <= tolerance_s]
+        for count in range(_MIN_LINES, min(len(neighbours), _MAX_LINES) + 1):
+            window = neighbours[:count]
             ys = [item[0] for item in window]
             starts = [item[1] for item in window]
             ends = [item[2] for item in window]

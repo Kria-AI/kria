@@ -1,0 +1,112 @@
+{
+  "agent": "nova.compose.scene_designer",
+  "prompt_version": "",
+  "prompt_sha": "ecffbdad4ffac7e0",
+  "input": {
+    "language": "en",
+    "prompt": "List my morning routine",
+    "passage": [
+      {
+        "text": "my",
+        "start_s": 0.4,
+        "end_s": 0.68
+      },
+      {
+        "text": "morning",
+        "start_s": 0.72,
+        "end_s": 1.0
+      },
+      {
+        "text": "routine",
+        "start_s": 1.04,
+        "end_s": 1.32
+      },
+      {
+        "text": "is",
+        "start_s": 1.36,
+        "end_s": 1.64
+      },
+      {
+        "text": "four",
+        "start_s": 1.68,
+        "end_s": 1.96
+      },
+      {
+        "text": "things:",
+        "start_s": 2.0,
+        "end_s": 2.28
+      },
+      {
+        "text": "water",
+        "start_s": 2.32,
+        "end_s": 2.6
+      },
+      {
+        "text": "first,",
+        "start_s": 2.64,
+        "end_s": 2.92
+      },
+      {
+        "text": "ten",
+        "start_s": 2.96,
+        "end_s": 3.24
+      },
+      {
+        "text": "minutes",
+        "start_s": 3.28,
+        "end_s": 3.56
+      },
+      {
+        "text": "outside,",
+        "start_s": 3.6,
+        "end_s": 3.88
+      },
+      {
+        "text": "no",
+        "start_s": 3.92,
+        "end_s": 4.2
+      },
+      {
+        "text": "phone",
+        "start_s": 4.24,
+        "end_s": 4.52
+      },
+      {
+        "text": "until",
+        "start_s": 4.56,
+        "end_s": 4.84
+      },
+      {
+        "text": "nine,",
+        "start_s": 4.88,
+        "end_s": 5.16
+      },
+      {
+        "text": "then",
+        "start_s": 5.2,
+        "end_s": 5.48
+      },
+      {
+        "text": "coffee",
+        "start_s": 5.52,
+        "end_s": 5.8
+      }
+    ],
+    "facts": [],
+    "look": {
+      "font": "Inter",
+      "ink": "#F4EFE6",
+      "accent": "#E8B04B",
+      "background": null
+    }
+  },
+  "raw_text": "{\"scene\": {\"version\": 1, \"duration_frames\": 162, \"background\": {\"type\": \"gradient\", \"colors\": [\"#1A1630\", \"#2C2346\"], \"angle\": 90}, \"nodes\": [{\"id\": \"title\", \"type\": \"text\", \"text\": \"My 4-step morning\", \"size\": 72, \"color\": \"#F4EFE6\", \"width\": 900, \"max_lines\": 2, \"x\": 540, \"y\": 270, \"keyframes\": {\"opacity\": [{\"frame\": 0, \"value\": 0}, {\"frame\": 10, \"value\": 1, \"easing\": \"ease-out-cubic\"}], \"scale\": [{\"frame\": 0, \"value\": 0.94}, {\"frame\": 14, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}, {\"id\": \"steps\", \"type\": \"list\", \"x\": 540, \"y\": 720, \"width\": 920, \"items\": [\"Water first\", \"10 minutes outside\", \"No phone until 9\", \"Then coffee\"], \"size\": 60, \"color\": \"#F4EFE6\", \"accent\": \"#E8B04B\", \"start_frame\": 58, \"stagger_frames\": 10}]}, \"facts\": [{\"shown\": \"4-step\", \"source\": \"passage\", \"quote\": \"four things\"}, {\"shown\": \"10 minutes outside\", \"source\": \"passage\", \"quote\": \"ten minutes outside\"}, {\"shown\": \"No phone until 9\", \"source\": \"passage\", \"quote\": \"no phone until nine\"}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-authored answer, NOT recorded model output (no paid run, KRI-1707).",
+    "kind": "numbered_steps",
+    "language": "en",
+    "expect": "designed"
+  }
+}

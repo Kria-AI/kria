@@ -1,4 +1,6 @@
 #if DEBUG
+import AVFoundation
+import CryptoKit
 import Foundation
 import KriaMediaEngine
 import SwiftData
@@ -21,6 +23,20 @@ import SwiftUI
 /// | `KRIA_EDITOR_FIXTURE`            | `1` = seeded chats have a finished render the editor can open: job status, timeline, three source clips |
 /// | `KRIA_EDITOR_TIMELINE_DELAY_MS`  | delay only editor source-pool responses while real preparation is pending |
 /// | `KRIA_EDITOR_CHANGED_HANDOFF`    | `1` = a completing followup changes the same target's title/generation; encoded render stays pending |
+/// | `KRIA_FIXTURE_CAPABILITIES_DELAY_MS` | every `GET /creation-threads/capabilities`, the first included, answers this much later |
+/// | `KRIA_FIXTURE_OFFLINE`           | `1` = no request gets a response (`notConnectedToInternet`), as with no connection |
+/// | `KRIA_FIXTURE_GALLERY_LIST_DELAY_MS` | every `GET /me/jobs` answers this much later |
+/// | `KRIA_CHAT_SEED_MEDIA`           | every seeded chat has this many attached clips whose thumbnails load from the network, re-signed on every read |
+/// | `KRIA_EDITOR_SAVE_FIXTURE`       | `1` = the editor fixture has one text element and accepts Save (`editor-commit`): each Save is a new generation |
+/// | `KRIA_EDITOR_KEEP_PREVIEW_ON_SAVE` | `0` = the server does not announce `editor_keep_preview_on_save`: every Save rebuilds the preview |
+/// | `KRIA_EDITOR_DISK_FIRST_OPEN`    | `0` = the server does not announce `editor_disk_first_open`: every open reads the server first |
+/// | `KRIA_EDITOR_LOCAL_SOURCES`      | `1` = the editor's source clips are originals on this phone (`local_required`), bound in the project's source store |
+/// | `KRIA_FIXTURE_UPLOAD_BENCH`      | `1` = the upload bench: `perf-pick-five` picks five clips through the app's own pipeline (see `PerfUploadBench`) |
+/// | `KRIA_FIXTURE_UPLINK_KBPS`       | the storage PUT takes its bytes at this rate, one upload's bytes at a time; unset = no pacing |
+/// | `KRIA_FIXTURE_PUT_HOLD_MS`       | every storage PUT is held this long first (storage that accepts nothing yet) |
+/// | `KRIA_FIXTURE_RESERVE_DELAY_MS`  | the first `POST .../upload-urls` answers this much later (see `PerfUploadBench.reserveHold`) |
+/// | `KRIA_FIXTURE_EXPORT_HOLD_MS`    | every Photos export stand-in takes this much longer (an asset still in iCloud) |
+/// | `KRIA_FIXTURE_UNTICK_AFTER_MS`   | the bench un-chooses its first clip this long after the pick |
 ///
 /// `-perf-reset` wipes the disk store on launch.
 enum PerfFixture {
@@ -29,6 +45,18 @@ enum PerfFixture {
     static var latencyMS: Int { Int(env["KRIA_FIXTURE_LATENCY_MS"] ?? "") ?? 0 }
     static var fullProjectionMS: Int { Int(env["KRIA_FIXTURE_FULL_PROJECTION_MS"] ?? "") ?? 0 }
     static var editorTimelineMS: Int { Int(env["KRIA_EDITOR_TIMELINE_DELAY_MS"] ?? "") ?? 0 }
+    static var capabilitiesDelayMS: Int { Int(env["KRIA_FIXTURE_CAPABILITIES_DELAY_MS"] ?? "") ?? 0 }
+    static var offline: Bool { env["KRIA_FIXTURE_OFFLINE"] == "1" }
+    static var galleryListDelayMS: Int { Int(env["KRIA_FIXTURE_GALLERY_LIST_DELAY_MS"] ?? "") ?? 0 }
+    static var seedMediaCount: Int { Int(env["KRIA_CHAT_SEED_MEDIA"] ?? "") ?? 0 }
+    static var editorSaveFixture: Bool { editorFixture && env["KRIA_EDITOR_SAVE_FIXTURE"] == "1" }
+    static var editorLocalSources: Bool { editorFixture && env["KRIA_EDITOR_LOCAL_SOURCES"] == "1" }
+    static var uploadBench: Bool { env["KRIA_FIXTURE_UPLOAD_BENCH"] == "1" }
+    static var uplinkKbps: Int { Int(env["KRIA_FIXTURE_UPLINK_KBPS"] ?? "") ?? 0 }
+    static var putHoldMS: Int { Int(env["KRIA_FIXTURE_PUT_HOLD_MS"] ?? "") ?? 0 }
+    static var reserveDelayMS: Int { Int(env["KRIA_FIXTURE_RESERVE_DELAY_MS"] ?? "") ?? 0 }
+    static var exportHoldMS: Int { Int(env["KRIA_FIXTURE_EXPORT_HOLD_MS"] ?? "") ?? 0 }
+    static var untickAfterMS: Int? { Int(env["KRIA_FIXTURE_UNTICK_AFTER_MS"] ?? "") }
     static var seedThreadCount: Int { Int(env["KRIA_CHAT_SEED_THREADS"] ?? "") ?? 0 }
     static var galleryItemCount: Int { Int(env["KRIA_GALLERY_ITEMS"] ?? "") ?? 0 }
     static var expiredToken: Bool { env["KRIA_FIXTURE_EXPIRED_TOKEN"] == "1" }
@@ -52,6 +80,8 @@ enum PerfFixture {
     static func delay(for request: URLRequest) -> TimeInterval {
         var milliseconds = latencyMS
         if fullProjectionMS > 0, isFullProjectionRead(request) { milliseconds += fullProjectionMS }
+        if capabilitiesDelayMS > 0, request.url?.path == "/creation-threads/capabilities" { milliseconds += capabilitiesDelayMS }
+        if galleryListDelayMS > 0, request.url?.path == "/me/jobs" { milliseconds += galleryListDelayMS }
         if editorFixture, editorTimelineMS > 0, (request.httpMethod ?? "GET") == "GET", let url = request.url {
             let parts = url.path.split(separator: "/")
             if parts.count == 5, parts[0] == "generative-jobs", parts[2] == "variants", parts[4] == "timeline" {
@@ -67,6 +97,18 @@ enum PerfFixture {
             }
         }
         return TimeInterval(milliseconds) / 1000
+    }
+
+    /// The hold a slow-route knob actually put on a request, written when the response is scheduled (a build that no
+    /// longer waits for the answer may end the run before it arrives): `capabilities.delayMs`, `gallery.listDelayMs`.
+    static func recordScheduledDelay(_ request: URLRequest, seconds: TimeInterval) {
+        guard countersProbe else { return }
+        let key = switch request.url?.path ?? "" {
+        case "/creation-threads/capabilities" where capabilitiesDelayMS > 0: "capabilities.delayMs"
+        case "/me/jobs" where galleryListDelayMS > 0: "gallery.listDelayMs"
+        default: ""
+        }
+        if !key.isEmpty { PerfCounters.shared.setOnce(key, Int(seconds * 1000)) }
     }
 
     static func isFullProjectionRead(_ request: URLRequest) -> Bool {
@@ -106,11 +148,13 @@ enum PerfFixture {
             }
             if !PerfTokenState.shared.accepts(request) { return unauthorized }
         }
+        if editorSaveFixture, method == "POST", let response = PerfEditorSaveState.shared.commit(request) { return response }
         if editorFixture, method == "GET", let response = editorResponse(path: path) { return response }
         if method == "GET", path == "/creation-threads", seedThreadCount > 0 {
             return seededThreadList(query: query)
         }
         if method == "GET", path == "/me/jobs", galleryItemCount > 0 {
+            Perf.mark("fixture.jobs.sent")
             return galleryPage(query: query)
         }
         return nil
@@ -125,6 +169,9 @@ enum PerfFixture {
     }
     /// Three source clips per project: the bundled montage, the bundled Istanbul clip, and the montage again.
     static let editorSourceFiles = ["montage", "istanbul", "montage"]
+    /// As on the server with `EDITOR_SOURCE_IDENTITY_CACHE_ENABLED`: each source URL is pinned to an object version
+    /// and says which. The bundled clips never change, so every version is "1".
+    static var sourceIdentityCache: Bool { editorFixture && env["KRIA_EDITOR_SOURCE_IDENTITY_CACHE"] != "0" }
     static var editorChangedHandoff: Bool { editorFixture && env["KRIA_EDITOR_CHANGED_HANDOFF"] == "1" }
 
     /// One opt-in, same-target authoritative edit. No encoded output is fabricated for the new title.
@@ -173,22 +220,30 @@ enum PerfFixture {
             let slots: [[String: Any]] = [(4.6, 0), (6.0, 1), (4.6, 2)].map { duration, index in
                 ["slot_id": "s\(index)", "clip_index": index, "in_s": 0, "duration_s": 2, "source_duration_s": duration, "removed": false]
             }
-            return json(["variants": [[
+            var variant: [String: Any] = [
                 "variant_id": "montage", "render_generation_id": "gen-1", "render_status": "ready", "duration_s": 6.0,
                 "output_url": editorRenderURL, "resolved_archetype": "montage",
                 "editor_capabilities": ["timeline": true, "text_elements": true, "mix": false],
                 "user_timeline": ["slots": slots],
-            ]]])
+            ]
+            if editorSaveFixture {
+                variant["render_generation_id"] = PerfEditorSaveState.shared.generation(parts[1])
+                variant["text_elements"] = PerfEditorSaveState.shared.textElements(parts[1])
+            }
+            return json(["variants": [variant]])
         }
         if parts.count == 5, parts[0] == "generative-jobs", parts[2] == "variants", parts[4] == "timeline" {
             let clips: [[String: Any]] = editorSourceFiles.indices.map { index in
-                ["clip_index": index, "native_source": [
-                    "media_id": "clip-\(index)", "source_url": "https://\(PerfSourceURLProtocol.host)/clip\(index).mp4",
-                    "original": NSNull(), "local_required": false,
-                ] as [String: Any]]
+                let source: [String: Any] = editorLocalSources
+                    ? PerfLocalOriginals.shared.nativeSource(threadID: parts[1], index: index)
+                    : ["media_id": "clip-\(index)", "source_url": "https://\(PerfSourceURLProtocol.host)/clip\(index).mp4",
+                       "original": NSNull(), "local_required": false]
+                        .merging(sourceIdentityCache ? ["object_generation": "1"] : [:]) { $1 }
+                return ["clip_index": index, "native_source": source]
             }
             let changed = editorChangedHandoff && PerfEditorHandoffState.shared.hasChanged(parts[1])
-            return json(["base_generation": changed ? "gen-2" : "gen-1", "clips": clips, "slots": [], "native_assets": []])
+            let generation = editorSaveFixture ? PerfEditorSaveState.shared.generation(parts[1]) : changed ? "gen-2" : "gen-1"
+            return json(["base_generation": generation, "clips": clips, "slots": [], "native_assets": []])
         }
         if parts.count == 3, parts[0] == "creation-threads", parts[2] == "draft" {
             return json(["detail": "No draft"], status: 404)
@@ -202,6 +257,10 @@ enum PerfFixture {
         SHA256Fingerprinter.observer = { byteCount in
             PerfCounters.shared.increment("sha256.files")
             PerfCounters.shared.increment("sha256.bytes", by: Int(byteCount))
+            if uploadBench, PerfUploadBench.clipsBySize[byteCount] != nil {
+                PerfCounters.shared.increment("sha256.pickFiles")
+                PerfCounters.shared.increment("sha256.pickBytes", by: Int(byteCount))
+            }
         }
     }
 
@@ -209,7 +268,7 @@ enum PerfFixture {
         Response(status: 401, data: Data(#"{"detail":"Not authenticated"}"#.utf8))
     }
 
-    private static func json(_ object: Any, status: Int = 200, headers: [String: String] = [:]) -> Response {
+    fileprivate static func json(_ object: Any, status: Int = 200, headers: [String: String] = [:]) -> Response {
         Response(status: status, data: (try? JSONSerialization.data(withJSONObject: object)) ?? Data(), headers: headers)
     }
 
@@ -228,7 +287,7 @@ enum PerfFixture {
     static func seededThread(_ index: Int, runtime: Int, includeEvents: Bool = true) -> [String: Any] {
         let id = seededThreadID(index)
         let count = longHistoryCount ?? 12
-        let events: [[String: Any]] = !includeEvents ? [] : (0..<count).map { sequence in
+        var events: [[String: Any]] = !includeEvents ? [] : (0..<count).map { sequence in
             let isUser = sequence.isMultiple(of: 2)
             return [
                 "id": UUID().uuidString, "sequence": sequence, "revision": sequence + 1,
@@ -240,9 +299,26 @@ enum PerfFixture {
                 "payload": [String: Any](), "created_at": timestamp(hoursAgo: index),
             ]
         }
+        var state: [String: Any] = ["format": "montage", "edit_format": "montage"]
+        var revision = count
+        if seedMediaCount > 0 {
+            let media: [[String: Any]] = (0..<seedMediaCount).map { item in
+                ["media_id": "seed-\(index)-\(item).mp4", "kind": "video", "filename": "Clip \(item + 1).mp4", "duration_s": 5.0,
+                 "content_type": "video/mp4",
+                 "poster_url": "https://\(PerfPosterURLProtocol.host)/chat-\(index)-\(item).jpg?sig=\(UUID().uuidString)"]
+            }
+            state["media"] = media
+            if includeEvents {
+                revision += 1
+                events.append([
+                    "id": UUID().uuidString, "sequence": count, "revision": revision, "role": "user", "event_type": "media_added",
+                    "content": "", "payload": ["media": media, "media_count": media.count], "created_at": timestamp(hoursAgo: index),
+                ])
+            }
+        }
         var thread: [String: Any] = [
-            "id": id, "title": "Chat \(index + 1)", "status": "active", "revision": count, "runtime_version": runtime,
-            "state": ["format": "montage", "edit_format": "montage"], "events": events,
+            "id": id, "title": "Chat \(index + 1)", "status": "active", "revision": revision, "runtime_version": runtime,
+            "state": state, "events": events,
             "active_plan_item_id": id, "updated_at": timestamp(hoursAgo: index),
         ]
         if editorFixture {
@@ -364,17 +440,32 @@ final class PerfTokenState: @unchecked Sendable {
 }
 
 /// Serves the gallery's poster and video URLs (`https://fixture-posters.invalid/<id>.jpg?sig=...`) from a bundled
-/// image, with the fixture latency, and counts every one that reaches "the network". Registered process-wide so
-/// `AsyncImage` and `URLSession.shared` are intercepted, not only the fixture API session.
+/// image, with the fixture latency, and counts every one that reaches "the network". Registered process-wide for
+/// `URLSession.shared`, and added to every session configuration made after launch, because `AsyncImage` loads
+/// through its own session, which never consults the process-wide list (its chat thumbnails were never counted).
 final class PerfPosterURLProtocol: URLProtocol, @unchecked Sendable {
     static let host = "fixture-posters.invalid"
     private static let posters = ["montage", "voiceover", "broll", "talking", "trulli-street", "lisbon"]
     private var pending: DispatchWorkItem?
 
     static func registerIfNeeded() {
-        guard PerfFixture.galleryItemCount > 0 else { return }
+        guard PerfFixture.galleryItemCount > 0 || PerfFixture.seedMediaCount > 0 else { return }
         URLProtocol.registerClass(PerfPosterURLProtocol.self)
+        for name in ["defaultSessionConfiguration", "ephemeralSessionConfiguration"] { addToNewConfigurations(name) }
         PerfCounters.shared.increment("poster.protocolRegistered")
+    }
+
+    private static func addToNewConfigurations(_ name: String) {
+        let selector = NSSelectorFromString(name)
+        guard let method = class_getClassMethod(URLSessionConfiguration.self, selector) else { return }
+        typealias Make = @convention(c) (AnyClass, Selector) -> URLSessionConfiguration
+        let original = unsafeBitCast(method_getImplementation(method), to: Make.self)
+        let replacement: @convention(block) (AnyClass) -> URLSessionConfiguration = { type in
+            let configuration = original(type, selector)
+            configuration.protocolClasses = [PerfPosterURLProtocol.self] + (configuration.protocolClasses ?? [])
+            return configuration
+        }
+        method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
@@ -460,6 +551,7 @@ extension PerfFixture {
         let models: [any PersistentModel.Type] = [CachedProject.self, CachedAsset.self, CachedUploadJob.self, CachedReceipt.self]
         let schema = Schema(models)
         let directory = URL.applicationSupportDirectory.appending(path: "perf", directoryHint: .isDirectory)
+        if uploadBench { PerfUploadBench.wipeDisk() }
         if resetRequested {
             // An image a suggestion card was making, and the overlays handed to the review: both survive a closed app.
             for key in UserDefaults.standard.dictionaryRepresentation().keys
@@ -472,6 +564,9 @@ extension PerfFixture {
                 UserDefaults.standard.removeObject(forKey: "kria.chat-drafts")
             }
             try? FileManager.default.removeItem(at: directory)
+            // An edit's open snapshot (KRI-1680) would make a reset launch's first open a warm one.
+            let accounts = (try? FileManager.default.contentsOfDirectory(at: EditorOpenSnapshots.defaultRoot, includingPropertiesForKeys: nil)) ?? []
+            for account in accounts { try? FileManager.default.removeItem(at: account.appending(path: "editor-open", directoryHint: .isDirectory)) }
             // Synchronous before AppModel creation, including in-memory fixture launches.
             let transcripts = URL.applicationSupportDirectory
                 .appending(path: "Transcripts", directoryHint: .isDirectory)
@@ -480,6 +575,8 @@ extension PerfFixture {
             let threadIDs = (0..<max(seedThreadCount, 0)).compactMap { UUID(uuidString: seededThreadID($0)) }
             ChatDraftStore.resetFixtureThreads(threadIDs)
         }
+        // Saved server answers live as long as the chats do: wiped with a reset, and with the in-memory store.
+        if resetRequested || !diskStore { try? FileManager.default.removeItem(at: AccountSnapshots.defaultRoot) }
         guard diskStore else {
             return try! ModelContainer(for: schema, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         }
@@ -490,6 +587,138 @@ extension PerfFixture {
         }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try! ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: directory.appending(path: "Kria.store")))
+    }
+}
+
+/// `KRIA_EDITOR_SAVE_FIXTURE`: what the server keeps of an editor Save, per chat. A Save stores the text it was sent
+/// and moves the edit to the next generation, which the status and the source pool then report, as the real commit
+/// does. The source clips and their URLs do not change with the generation.
+final class PerfEditorSaveState: @unchecked Sendable {
+    static let shared = PerfEditorSaveState()
+    private let lock = NSLock()
+    private var generations: [String: Int] = [:]
+    private var texts: [String: [Any]] = [:]
+
+    private static var initialText: [Any] {
+        [[
+            "id": "00000000-0000-4000-8000-000000000100", "text": "LISBON IN A DAY",
+            "start_s": 0, "end_s": 6, "x_frac": 0.5, "y_frac": 0.4, "font_family": "Inter", "size_px": 72, "z": 1,
+        ] as [String: Any]]
+    }
+
+    func generation(_ threadID: String) -> String {
+        lock.lock(); defer { lock.unlock() }
+        return "gen-\(generations[threadID.lowercased(), default: 1])"
+    }
+
+    func textElements(_ threadID: String) -> [Any] {
+        lock.lock(); defer { lock.unlock() }
+        return texts[threadID.lowercased()] ?? Self.initialText
+    }
+
+    /// `POST /plan-items/<id>/variants/<variant>/editor-commit`; nil for any other request.
+    func commit(_ request: URLRequest) -> PerfFixture.Response? {
+        let parts = (request.url?.path ?? "").split(separator: "/").map(String.init)
+        guard parts.count == 5, parts[0] == "plan-items", parts[4] == "editor-commit" else { return nil }
+        let body = (try? JSONSerialization.jsonObject(with: Self.bodyData(request))) as? [String: Any] ?? [:]
+        lock.lock(); defer { lock.unlock() }
+        let id = parts[1].lowercased()
+        let current = generations[id, default: 1]
+        guard body["base_generation"] as? String == "gen-\(current)" else {
+            return PerfFixture.json(["detail": "baseline_conflict"], status: 409)
+        }
+        if let posted = body["text_elements"] as? [Any] { texts[id] = posted }
+        generations[id] = current + 1
+        PerfCounters.shared.increment("editor.commits")
+        return PerfFixture.json(["ok": true, "generation": "gen-\(current + 1)", "sections": ["text_elements": true],
+                                 "revision_number": current + 1, "revision_hash": "perf-save-\(current + 1)",
+                                 "expected_duration_s": 6.0])
+    }
+}
+
+extension PerfEditorSaveState {
+    fileprivate static func bodyData(_ request: URLRequest) -> Data {
+        if let data = request.httpBody { return data }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open(); defer { stream.close() }
+        var data = Data(), buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+}
+
+/// `KRIA_EDITOR_LOCAL_SOURCES`: the editor's three source clips as originals already on this phone, the way a clip the
+/// creator uploaded from it is: a file in the project's `originals`, bound to its media id in the source store, which
+/// the server reports as `local_required` with the original's digest. Hashed here with CryptoKit, not through
+/// `SHA256Fingerprinter`, so the fixture's own preparation never shows in `sha256.files`.
+final class PerfLocalOriginals: @unchecked Sendable {
+    static let shared = PerfLocalOriginals()
+    private let lock = NSLock()
+    private var prepared: [String: [String: Any]] = [:]
+
+    /// The `native_source` for clip `index` of the chat `threadID`, preparing its original on first use.
+    func nativeSource(threadID: String, index: Int) -> [String: Any] {
+        let mediaID = "local-clip-\(index)"
+        let key = "\(threadID.lowercased())/\(index)"
+        lock.lock(); defer { lock.unlock() }
+        if let ready = prepared[key] { return ready }
+        let source: [String: Any]
+        do {
+            source = ["media_id": mediaID, "source_url": NSNull(), "local_required": true,
+                      "original": try Self.prepare(threadID: threadID, index: index, mediaID: mediaID)]
+        } catch {
+            PerfCounters.shared.increment("fixture.localOriginal.failed")
+            return ["media_id": mediaID, "source_url": NSNull(), "local_required": true, "original": NSNull()]
+        }
+        prepared[key] = source
+        return source
+    }
+
+    private static func prepare(threadID: String, index: Int, mediaID: String) throws -> [String: Any] {
+        guard let projectID = UUID(uuidString: threadID),
+              let bundled = Bundle.main.url(forResource: PerfFixture.editorSourceFiles[index], withExtension: "mp4") else {
+            throw URLError(.fileDoesNotExist)
+        }
+        let project = BackgroundUploadCoordinator.projectDirectory(projectID)
+        try project.createIfNeeded()
+        let name = "perf-local-\(index).mp4"
+        let file = project.originals.appendingPathComponent(name)
+        if !FileManager.default.fileExists(atPath: file.path) { try FileManager.default.copyItem(at: bundled, to: file) }
+        let data = try Data(contentsOf: file)
+        let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let probe = try probe(file)
+        try SourceAssetStore(project: project).bind(mediaID: mediaID, original: MediaAsset(
+            id: "perf-local-\(index)", relativePath: "originals/\(name)",
+            fingerprint: AssetFingerprint(hex: hex, byteCount: Int64(data.count)), duration: probe.duration,
+            naturalSize: MediaSize(width: probe.size.width, height: probe.size.height), frameRate: probe.frameRate))
+        return ["kind": "video", "sha256": hex, "byte_count": data.count, "duration_s": probe.duration,
+                "width": Int(probe.size.width), "height": Int(probe.size.height), "orientation_degrees": 0, "has_audio": probe.hasAudio]
+    }
+
+    private struct Probe: Sendable { let duration: Double; let size: CGSize; let frameRate: Double; let hasAudio: Bool }
+
+    /// The fixture answers requests synchronously; the clip's tracks load asynchronously, so wait for them here.
+    private static func probe(_ file: URL) throws -> Probe {
+        final class Outcome: @unchecked Sendable { var value: Result<Probe, any Error> = .failure(URLError(.timedOut)) }
+        let done = DispatchSemaphore(value: 0), outcome = Outcome()
+        Task.detached {
+            do {
+                let asset = AVURLAsset(url: file)
+                guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw URLError(.cannotDecodeContentData) }
+                let (size, rate) = try await track.load(.naturalSize, .nominalFrameRate)
+                outcome.value = .success(Probe(duration: try await asset.load(.duration).seconds, size: size, frameRate: Double(rate),
+                                               hasAudio: !(try await asset.loadTracks(withMediaType: .audio)).isEmpty))
+            } catch {
+                outcome.value = .failure(error)
+            }
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + 10) == .success else { throw URLError(.timedOut) }
+        return try outcome.value.get()
     }
 }
 

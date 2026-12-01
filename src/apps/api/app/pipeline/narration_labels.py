@@ -604,13 +604,13 @@ def _append_element(
         x_frac = 0.92
         y_frac = 0.12
         alignment = "right"
-        effect = "pop-in"
+        effect = "fade-in"
     elif kind == "topic":
         position = "custom"
         x_frac = 0.08
         y_frac = 0.12
         alignment = "left"
-        effect = "pop-in"
+        effect = "fade-in"
     else:
         position = "top"
         x_frac = None

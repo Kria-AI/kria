@@ -222,10 +222,13 @@ final class ChatTimelineTests: XCTestCase {
     }
 
     func testChatSubmissionUsesMediaFallbackOnlyWhenReady() {
-        XCTAssertEqual(ChatSubmission.message(text: "  ", readyMediaCount: 2, pendingUploadCount: 0), ChatSubmission.mediaOnlyMessage)
-        XCTAssertNil(ChatSubmission.message(text: "  ", readyMediaCount: 0, pendingUploadCount: 0))
-        XCTAssertNil(ChatSubmission.message(text: "Make it cinematic", readyMediaCount: 2, pendingUploadCount: 1))
-        XCTAssertEqual(ChatSubmission.message(text: "  Make it cinematic \n", readyMediaCount: 0, pendingUploadCount: 0), "Make it cinematic")
+        func message(_ text: String, ready: Int, pending: Int) -> String? {
+            ChatSendGate(holdsForFootage: false, awaitedUploads: pending, readyMedia: ready).message(text: text)
+        }
+        XCTAssertEqual(message("  ", ready: 2, pending: 0), ChatSubmission.mediaOnlyMessage)
+        XCTAssertNil(message("  ", ready: 0, pending: 0))
+        XCTAssertNil(message("Make it cinematic", ready: 2, pending: 1))
+        XCTAssertEqual(message("  Make it cinematic \n", ready: 0, pending: 0), "Make it cinematic")
     }
 
     /// KRI-211: the banner says what actually happened, and only an upload that failed on the way (and

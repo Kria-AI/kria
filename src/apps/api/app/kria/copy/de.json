@@ -1,6 +1,11 @@
 {
   "source": "German chat copy, AI-drafted 2026-11-10, needs review by a German speaker (docs/reviews/kri-1362-german-copy-review.md)",
   "messages": {
+    "I can't pull clips from the web into this edit. Upload the clips you want, or ask me to make a version using only what's already attached.": "Ich kann keine Clips aus dem Internet in diesen Schnitt einfügen. Lade die gewünschten Clips hoch oder bitte mich, nur das bereits hinzugefügte Material zu verwenden.",
+    "Keep the title only": "Nur den Titel verwenden",
+    "No title added.": "Kein Titel hinzugefügt.",
+    "Updated the opening title.": "Anfangstitel aktualisiert.",
+    "Use “{candidate}” as the opening title?": "„{candidate}“ als Anfangstitel verwenden?",
     "I couldn't prepare text options this time. Your edit is unchanged. Try again.": "Ich konnte diesmal keine Textvorschläge vorbereiten. Dein Video bleibt unverändert. Versuche es erneut.",
     "I don't see any photo overlays. Do you mean the photos on the main timeline?": "Ich sehe keine Foto-Overlays. Meinst du die Fotos auf der Hauptzeitleiste?",
     "Full-screen photo overlays need at least 0.3 seconds. I left the edit unchanged.": "Vollbild-Foto-Overlays brauchen mindestens 0,3 Sekunden. Ich habe den Schnitt unverändert gelassen.",

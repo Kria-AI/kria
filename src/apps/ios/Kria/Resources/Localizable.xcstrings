@@ -3968,6 +3968,22 @@
         }
       }
     },
+    "A clip didn’t upload." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ein Clip wurde nicht hochgeladen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir klip yüklenmedi."
+          }
+        }
+      }
+    },
     "A clip is shorter than the %@ second minimum. Lengthen it a little and save again. Your edits are still here." : {
       "localizations" : {
         "de" : {
@@ -33350,6 +33366,22 @@
         }
       }
     },
+    "Retry upload" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Erneut hochladen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeniden yükle"
+          }
+        }
+      }
+    },
     "Retry your approved edit" : {
       "localizations" : {
         "de" : {
@@ -35147,6 +35179,22 @@
         }
       }
     },
+    "Send without it" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ohne ihn senden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Onsuz gönder"
+          }
+        }
+      }
+    },
     "Sending message" : {
       "localizations" : {
         "de" : {
@@ -35207,6 +35255,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bunu Kria’ya gönderir"
+          }
+        }
+      }
+    },
+    "Sends when your footage is in" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wird gesendet, sobald dein Material da ist"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görüntülerin yüklenince gönderilir"
           }
         }
       }

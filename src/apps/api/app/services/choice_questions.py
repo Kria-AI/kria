@@ -54,6 +54,7 @@ from app.kria.freeze_ask import (
 )
 from app.kria.reply_language import current_reply_language, say
 from app.pipeline.best_parts import edit_cap_s
+from app.pipeline.canvas import PORTRAIT, Canvas
 from app.services.clip_facts import (
     CAPTURE_ORDER_KEYS,
     capture_from_assignment,
@@ -2240,6 +2241,7 @@ class IntroLookOffer:
     looks: tuple[Any, ...]  # `intro_look_fit.IntroLook`, at least two
     family: str = "talking"  # the title family that draws it (`intro_look_fit.LookTarget`)
     route: str = "talking_head"  # the route that draws it
+    canvas: Canvas = PORTRAIT
 
 
 def intro_look_offer(
@@ -2289,7 +2291,7 @@ def intro_look_offer(
         seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
         language = pick.language_of(title, current_reply_language())
         looks = fit.fitted_intro_looks(
-            title, seed, language, pick.excluded_font_families(policy), target.family
+            title, seed, language, pick.excluded_font_families(policy), target.family, target.canvas
         )
     except Exception:  # noqa: BLE001 - an intro look never holds up the turn
         log.exception("kria_intro_look_ask_failed")
@@ -2304,6 +2306,7 @@ def intro_look_offer(
         looks=looks,
         family=target.family,
         route=target.route,
+        canvas=target.canvas,
     )
 
 
@@ -6362,6 +6365,34 @@ def answered_length_card(events: Events) -> dict[str, Any] | None:
             kinds = {question.get("kind"), question.get("conflict")}
             return dict(question) if kinds & LENGTH_ANSWER_KINDS else None
     return None
+
+
+def answers_intro_look_card(events: Events) -> bool:
+    """Whether this turn is a tap on an open intro-look card.
+
+    The choice gate owns the selected look, including the plain option. Treating
+    its label as a new text requirement loses the approved wording's lineage.
+    """
+    history = _event_list(events)
+    last = next(
+        (index for index in range(len(history) - 1, -1, -1) if history[index][0] == "user"),
+        None,
+    )
+    if last is not None and isinstance(history[last][1], Mapping):
+        selection = history[last][1].get("choice_selection")
+        question = latest_open_choice_question(history[:last])
+        if (
+            isinstance(selection, Mapping)
+            and question is not None
+            and question.get("kind") == CONFLICT_INTRO_LOOK
+            and question.get("question_id") == selection.get("question_id")
+            and any(
+                option.get("key") == selection.get("option_key")
+                for option in question.get("options") or []
+            )
+        ):
+            return True
+    return False
 
 
 def without_length_answer_echo(prior: Any, updates: Iterable[Any], events: Events) -> tuple:

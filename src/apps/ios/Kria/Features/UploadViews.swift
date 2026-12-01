@@ -594,7 +594,7 @@ struct FootagePickerView: View {
                 let knownAttached = target == .clip ? attachedMediaIDs : montagePhotos.attachedIDs
                 let work = uploads.select(.init(assetIdentifier: identifier, projectID: projectID, role: target, purpose: purpose,
                                                 itemID: itemID, limit: targetLimit, attachedMediaIDs: knownAttached),
-                                          debounce: .zero, montageFootage: true) {
+                                          montageFootage: true) {
                     try await PhotoItemFileLoader().load(item: item, identifier: identifier)
                 }
                 didStart = didStart || work != nil

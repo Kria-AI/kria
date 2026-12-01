@@ -788,6 +788,16 @@ class Settings(BaseSettings):
     generated_images_enabled: bool = False
     generated_narration_enabled: bool = False
     generated_media_live_approved: bool = False
+    # KRI-1706: a scene (`services/generated_scenes.py`) is rendered on our own worker, so it
+    # spends no provider credit and needs none of the paid gates above. Per-account JSON list of
+    # ids, ["*"] admits every account (ENABLED stays the kill switch). The daily limit counts
+    # every scene a creator started in the last 24 hours, failed ones included, because each one
+    # held the one shared render worker. Off = capability `generated_scenes: false`, no scene is
+    # made or offered, and a queued render fails as `scenes_disabled`. Apply: fly secret +
+    # restart api and worker.
+    generated_scenes_enabled: bool = False
+    generated_scenes_user_ids: list[str] = []
+    generated_scenes_daily_limit: int = Field(default=20, ge=0, le=200)
     generated_media_billing_organization: str = ""
     generated_media_max_request_usd: float = Field(default=0, ge=0, le=2.0)
     ai_openai_monthly_budget_usd: float = Field(default=0, ge=0, le=1000)
@@ -857,6 +867,34 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.creator_editorial_taste_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    # KRI-1676: held send. The iPhone keeps Send live while picked footage uploads and posts the
+    # turn once every clip has attached (the hold is phone-side; the turn API is unchanged).
+    # Per-account JSON list of ids, ["*"] admits every account (ENABLED stays the kill switch).
+    # Off = capability `held_send: false`, Send waits for the footage as before. Apply: fly
+    # secret + restart api.
+    kria_held_send_enabled: bool = False
+    kria_held_send_user_ids: list[str] = []
+
+    def held_send_for(self, user_id: object) -> bool:
+        if not self.kria_held_send_enabled:
+            return False
+        allowed = {value.strip() for value in self.kria_held_send_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    # KRI-1682 (Zero-wait C3): a `/delta` the phone asks with `carry=` also carries the full
+    # projection, the pending approval and the draft head it would otherwise read next, so a
+    # delta with events is one request. Per-account JSON list of ids, ["*"] admits every account
+    # (ENABLED stays the kill switch). Off = capability `delta_carries_state: false` and the
+    # delta's bytes are unchanged. Apply: fly secret + restart api.
+    kria_delta_carries_state_enabled: bool = False
+    kria_delta_carries_state_user_ids: list[str] = []
+
+    def delta_carries_state_for(self, user_id: object) -> bool:
+        if not self.kria_delta_carries_state_enabled:
+            return False
+        allowed = {value.strip() for value in self.kria_delta_carries_state_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # KRI-1611: a fitted intro scene (`pipeline/intro_scene_pick.py`) on Talking edits. Read once at
     # dispatch (`stamp_intro_scene`); workers branch on the stamp. Per-account JSON list of ids,
     # ["*"] admits every account (ENABLED stays the kill switch). Off = today's title rows.
@@ -902,6 +940,12 @@ class Settings(BaseSettings):
         if not self.intro_scene_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.intro_scene_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def generated_scenes_for(self, user_id: object) -> bool:
+        if not self.generated_scenes_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.generated_scenes_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     # Daily comparison of delayed Standard Usage Cost export with Nova's
@@ -1010,6 +1054,46 @@ class Settings(BaseSettings):
     # build on it instead of the saved variant / stale head. Off (default) = the
     # field is accepted and silently dropped, nothing stored, byte-identical to before.
     kria_editor_state_turns_enabled: bool = False
+    # KRI-1677: editor source URLs are signed for the exact storage generation the
+    # source row records, which the response names as `object_generation`; the app
+    # then files downloaded clips by that identity, so Save and reopen reuse them.
+    # Off (default) = path-only URLs and no new field, byte-identical to before.
+    # Per-account JSON list; ["*"] admits every account (ENABLED stays the kill switch).
+    editor_source_identity_cache_enabled: bool = False
+    editor_source_identity_cache_user_ids: list[str] = []
+
+    def editor_source_identity_cache_for(self, user_id: object) -> bool:
+        if not self.editor_source_identity_cache_enabled:
+            return False
+        allowed = {value.strip() for value in self.editor_source_identity_cache_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    # KRI-1678: a Save whose clips are the same content keeps the editor's playing
+    # preview instead of rebuilding it. Client behaviour only, announced as the
+    # `editor_keep_preview_on_save` capability. Off (default) = every Save rebuilds the
+    # preview, as before. Per-account JSON list; ["*"] admits every account.
+    editor_keep_preview_on_save_enabled: bool = False
+    editor_keep_preview_on_save_user_ids: list[str] = []
+
+    def editor_keep_preview_on_save_for(self, user_id: object) -> bool:
+        if not self.editor_keep_preview_on_save_enabled:
+            return False
+        allowed = {value.strip() for value in self.editor_keep_preview_on_save_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    # KRI-1680: reopening an edit plays from the open snapshot already on the phone, then
+    # revalidates. Client behaviour only, announced as the `editor_disk_first_open`
+    # capability. Off (default) = every open reads the server before it plays, as before.
+    # Per-account JSON list; ["*"] admits every account.
+    editor_disk_first_open_enabled: bool = False
+    editor_disk_first_open_user_ids: list[str] = []
+
+    def editor_disk_first_open_for(self, user_id: object) -> bool:
+        if not self.editor_disk_first_open_enabled:
+            return False
+        allowed = {value.strip() for value in self.editor_disk_first_open_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # KRI-282: thumbnail clip-picker questions. The server attaches `clip_question` to a
     # "couldn't verify clips for X" question and honours the app's `clip_selection`
     # answer as authoritative. Default TRUE; kill switch = false + restart (the field

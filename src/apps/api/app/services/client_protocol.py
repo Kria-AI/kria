@@ -165,6 +165,8 @@ INTRO_EDGE_BLEED_PROTOCOL = 64
 MONTAGE_LAYOUTS_PROTOCOL = 65
 MONTAGE_LAYOUTS_FEATURE = "montageLayouts"
 
+LANDSCAPE_INTRO_PREVIEW_PROTOCOL = 66
+
 
 def caption_style_scope_supported() -> bool:
     protocol = current_client_protocol()

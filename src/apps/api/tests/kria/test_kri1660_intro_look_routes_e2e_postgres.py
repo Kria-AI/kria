@@ -77,7 +77,7 @@ from app.pipeline import intro_look_fit as fit
 from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
 from app.services.choice_questions import CONFLICT_INTRO_LOOK, CONTENT_KEY, tag_event
-from app.services.client_protocol import INTRO_STYLES_PROTOCOL
+from app.services.client_protocol import INTRO_STYLES_PROTOCOL, LANDSCAPE_INTRO_PREVIEW_PROTOCOL
 from app.services.creator_render_contract import CONTRACT_FIELD
 from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD
 from app.tasks import generative_build as gb
@@ -213,7 +213,7 @@ async def _gate(monkeypatch, route, user_id, thread_id, item, title, events, bri
         plan=plan,
         manifest_hash="a" * 64,
         context_hash="b" * 64,
-        client_protocol=INTRO_STYLES_PROTOCOL,
+        client_protocol=LANDSCAPE_INTRO_PREVIEW_PROTOCOL,
     )
     planned = replace(planned, media_snapshot=snapshot_media(item))
     with reply_language_for(LANGUAGE.get(title)):
@@ -268,7 +268,7 @@ def _run(coro):
 # -- approval and dispatch ---------------------------------------------------------------------
 
 
-def _seed(route: str):
+def _seed(route: str, orientation="portrait"):
     shape = ROUTES[route]
     user_id, thread_id, _session = _seed_runtime_project()
     with sync_session() as db:
@@ -296,8 +296,8 @@ def _seed(route: str):
                             "sha256": "c" * 64,
                             "byte_count": 9_000_000,
                             "duration_s": 12.0,
-                            "width": 1080,
-                            "height": 1920,
+                            "width": 1920 if orientation == "landscape" else 1080,
+                            "height": 1080 if orientation == "landscape" else 1920,
                             "has_audio": True,
                         },
                         "duration_s": 12.0,
@@ -341,7 +341,15 @@ def _seed(route: str):
     return user_id, thread_id, thread_item, snapshot
 
 
-def _dispatch(route: str, item_id, thread_id, strategy: dict, *, protocol=INTRO_STYLES_PROTOCOL):
+def _dispatch(
+    route: str,
+    item_id,
+    thread_id,
+    strategy: dict,
+    *,
+    protocol=INTRO_STYLES_PROTOCOL,
+    orientation=None,
+):
     request = ROUTES[route]["request"]
     answers = strategy.get("choice_answers") or []
     with sync_session() as db:
@@ -379,6 +387,9 @@ def _dispatch(route: str, item_id, thread_id, strategy: dict, *, protocol=INTRO_
             creator_request=binding["creator_request"],
             creator_brief_binding=binding,
             creator_client_protocol=protocol,
+            creator_render_shape={"output_orientation": orientation, "landscape_fit": "fill"}
+            if orientation
+            else None,
         )
     assert result.outcome == "dispatched", result
     with sync_session() as db:
@@ -514,9 +525,9 @@ def test_her_tapped_look_opens_the_voiceover_video(monkeypatch, title):
 
 
 def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
-    """Her face fills the lower half, so her captions rise to the top where the look sits. Each
-    look line's drawn ink is clear of each caption's by the placement's own bound
-    (`_MAX_COVERAGE` either way round)."""
+    """Her face fills the lower half and her captions keep their default low, centred spot over
+    it, while her look is placed up top. Each look line's drawn ink is clear of each caption's by
+    the placement's own bound (`_MAX_COVERAGE` either way round)."""
     from app.pipeline import phone_subtitled_title as title_mod
     from app.pipeline.canvas import PORTRAIT
     from app.pipeline.phone_title_look import _MAX_COVERAGE, _ink_insets
@@ -540,7 +551,7 @@ def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
     assert len(rows) >= 2
     end = max(float(row["end_s"]) for row in rows)
     captions = [NormalizedBox(*c["box"]) for c in drawn if float(c["start_s"]) < end]
-    assert captions and all(c.top < 0.5 for c in captions), "the captions rose above her face"
+    assert captions and all(c.top >= 0.5 for c in captions), "the captions left their low spot"
     for row in rows:
         box = title_mod._measure_title_box(row, canvas=PORTRAIT)
         above, below = _ink_insets(row, PORTRAIT)
@@ -672,6 +683,7 @@ def _montage(
     faces=(),
     frames=(),
     title=None,
+    orientation="portrait",
 ) -> object:
     """The real unified planner and guided writer over the dispatched pins, ``faces`` (canvas
     space) sampled on her clips."""
@@ -709,7 +721,7 @@ def _montage(
     # Her clip votes portrait, so the app approves the portrait shape (the harness's clips are
     # landscape, which on their own make a landscape montage).
     job.all_candidates["creator_render_shape"] = {
-        "output_orientation": "portrait",
+        "output_orientation": orientation,
         "landscape_fit": "fill",
     }
     gb._run_generative_job(str(job.id))
@@ -735,20 +747,33 @@ def _shown(layers: list, at_s: float) -> list[str]:
     ]
 
 
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 @pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
-def test_her_tapped_look_opens_the_montage(monkeypatch, harness, title):  # noqa: F811
+def test_her_tapped_look_opens_the_montage(monkeypatch, harness, title, orientation):  # noqa: F811
     from app.text_fold import fold_text
 
-    user_id, thread_id, item_id, item = _seed("montage")
+    user_id, thread_id, item_id, item = _seed("montage", orientation)
     chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, title, pick_key=1))
     question = chat["asked"]
     assert question["kind"] == CONFLICT_INTRO_LOOK
     assert question["version"] == 2 and all(o.get("preview") for o in question["options"])
+    assert all(
+        o["preview"].get("output_orientation", "portrait") == orientation
+        for o in question["options"]
+    )
     picked = [o for o in question["options"] if o["key"] != fit.PLAIN][1]["key"]
-    plan, candidates, owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
+    plan, candidates, owner = _dispatch(
+        "montage", item_id, thread_id, chat["strategy"], orientation=orientation
+    )
     assert plan[pick.INTRO_SCENE_ASK_FIELD]["look"] == picked
 
-    job = _montage(monkeypatch, harness, plan, candidates, owner)
+    job = _montage(monkeypatch, harness, plan, candidates, owner, orientation=orientation)
+    from app.services.device_render import device_status
+
+    recipe = device_status(job, "guided_story").request.recipe
+    assert (recipe.canvas.width, recipe.canvas.height) == (
+        (1920, 1080) if orientation == "landscape" else (1080, 1920)
+    )
     rows, layers = _montage_title(job)
     pair = scene_mod.FONT_PAIRS[picked]
     assert len(rows) >= 2, "the look was drawn, not today's single row"
@@ -766,10 +791,38 @@ def test_her_tapped_look_opens_the_montage(monkeypatch, harness, title):  # noqa
     receipt = job.assembly_plan["variants"][0][pick.INTRO_LOOK_FIT_FIELD]
     assert receipt["intro_scene"]["font_pair"] == picked
 
+    import json
+    import os
+    from pathlib import Path
+
+    if evidence_dir := os.environ.get("KRIA_LANDSCAPE_INTRO_EVIDENCE_DIR"):
+        preview = next(o["preview"] for o in question["options"] if o["key"] == picked)
+        fonts = {
+            asset.id: asset.catalog_id
+            for asset in recipe.asset_manifest.assets
+            if getattr(asset, "catalog", None) == "font"
+        }
+        fixture = {
+            "title": title,
+            "canvas": recipe.canvas.model_dump(),
+            "preview": preview,
+            "layers": [
+                layer.model_dump(mode="json", exclude_none=True)
+                for layer in layers
+                if fold_text(" ".join(run.text for run in layer.runs))
+                in {fold_text(row["text"]) for row in rows}
+            ],
+            "fonts": fonts,
+        }
+        output = Path(evidence_dir) / f"{orientation}-{LANGUAGE[title] or 'en'}.json"
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(json.dumps(fixture, indent=2) + "\n")
+
 
 @pytest.mark.parametrize("arm", ["just_the_title", "unanswered", "older_title"])
-def test_every_other_answer_is_today_s_montage(monkeypatch, harness, arm):  # noqa: F811
-    user_id, thread_id, item_id, item = _seed("montage")
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
+def test_every_other_answer_is_today_s_montage(monkeypatch, harness, arm, orientation):  # noqa: F811
+    user_id, thread_id, item_id, item = _seed("montage", orientation)
     args = (monkeypatch, "montage", user_id, thread_id, item)
     if arm == "just_the_title":
         chat = _run(_chat(*args, EN, pick_key=fit.PLAIN))
@@ -779,32 +832,57 @@ def test_every_other_answer_is_today_s_montage(monkeypatch, harness, arm):  # no
     else:
         chat = _run(_chat(*args, "my morning routine in five steps", pick_key=0))
         chat["strategy"]["opening_title"] = EN
-    plan, candidates, owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
+    plan, candidates, owner = _dispatch(
+        "montage", item_id, thread_id, chat["strategy"], orientation=orientation
+    )
     assert pick.INTRO_SCENE_ASK_FIELD not in plan
     control_plan, control_candidates, control_owner = _control(monkeypatch, "montage", EN)
-    video = _video(_montage(monkeypatch, harness, plan, candidates, owner), "guided_story")
+    video = _video(
+        _montage(monkeypatch, harness, plan, candidates, owner, orientation=orientation),
+        "guided_story",
+    )
     control = _video(
-        _montage(monkeypatch, harness, control_plan, control_candidates, control_owner),
+        _montage(
+            monkeypatch,
+            harness,
+            control_plan,
+            control_candidates,
+            control_owner,
+            orientation=orientation,
+        ),
         "guided_story",
     )
     assert [row["id"] for row in control[0]["text_elements"]].count("guided-title") == 1
     assert video == control
 
 
-def test_a_face_that_fills_her_clips_keeps_the_montage_title_and_says_so(monkeypatch, harness):  # noqa: F811
-    user_id, thread_id, item_id, item = _seed("montage")
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
+def test_a_face_that_fills_her_clips_keeps_the_montage_title_and_says_so(
+    monkeypatch,
+    harness,  # noqa: F811
+    orientation,
+):
+    user_id, thread_id, item_id, item = _seed("montage", orientation)
     chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0))
-    plan, candidates, owner = _dispatch("montage", item_id, thread_id, chat["strategy"])
-    job = _montage(monkeypatch, harness, plan, candidates, owner, faces=[(0.01, 0.01, 0.99, 0.99)])
+    plan, candidates, owner = _dispatch(
+        "montage", item_id, thread_id, chat["strategy"], orientation=orientation
+    )
+    job = _montage(
+        monkeypatch,
+        harness,
+        plan,
+        candidates,
+        owner,
+        faces=[(0.01, 0.01, 0.99, 0.99)],
+        orientation=orientation,
+    )
     rows, _layers = _montage_title(job)
     assert len(rows) == 1, "today's title is kept"
     assert UNFIT in _reply(monkeypatch, job)
 
 
-@pytest.mark.parametrize("case", ["title_animation", "her_title_entrance", "landscape_clips"])
-def test_a_montage_title_the_planner_animates_or_a_landscape_montage_is_not_asked(
-    monkeypatch, case
-):
+@pytest.mark.parametrize("case", ["title_animation", "her_title_entrance"])
+def test_a_montage_title_the_planner_animates_is_not_asked(monkeypatch, case):
     from app.kria.brief import BriefRequirement
     from app.schemas.text_style_intent import _TITLE_ANIMATIONS
 
@@ -825,9 +903,6 @@ def test_a_montage_title_the_planner_animates_or_a_landscape_montage_is_not_aske
                 )
             ],
         )
-    else:
-        proxy = item.clip_assignments[0]["upload_contract"]["proxy"]["original"]
-        proxy["width"], proxy["height"] = 1920, 1080
     chat = _run(_chat(monkeypatch, "montage", user_id, thread_id, item, EN, pick_key=0, **extra))
     assert chat["asked"] is None or chat["asked"].get("kind") != CONFLICT_INTRO_LOOK
 
@@ -841,7 +916,13 @@ def song_harness(monkeypatch):
 
 
 def _lipsync(
-    monkeypatch, song_harness, plan: dict, candidates: dict, owner, sync="lipsync"
+    monkeypatch,
+    song_harness,
+    plan: dict,
+    candidates: dict,
+    owner,
+    sync="lipsync",
+    orientation="portrait",
 ) -> object:
     """The real song planner (lip-sync, or ``sync="background"``: the unified planner on her
     song) and guided writer over the dispatched pins."""
@@ -875,28 +956,36 @@ def _lipsync(
     pins = {key: copy.deepcopy(plan[key]) for key in _PINS if key in plan}
     job.assembly_plan = {**job.assembly_plan, **pins}
     job.all_candidates["creator_client_protocol"] = INTRO_STYLES_PROTOCOL
+    job.all_candidates["creator_render_shape"] = {
+        "output_orientation": orientation,
+        "landscape_fit": "fill",
+    }
     gb._run_generative_job(str(job.id))
     assert job.status == "awaiting_device", job.error_detail
     return job
 
 
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 @pytest.mark.parametrize(
     ("route", "title"),
     [("lipsync", EN), ("lipsync", TR), ("song", EN)],
     ids=["lipsync-en", "lipsync-tr", "background-song-en"],
 )
-def test_her_tapped_look_opens_the_song_video(monkeypatch, song_harness, route, title):
+def test_her_tapped_look_opens_the_song_video(monkeypatch, song_harness, route, title, orientation):
     sync = ROUTES[route]["song_sync"]
-    user_id, thread_id, item_id, item = _seed(route)
+    user_id, thread_id, item_id, item = _seed(route, orientation)
     chat = _run(_chat(monkeypatch, route, user_id, thread_id, item, title, pick_key=0))
     question = chat["asked"]
     assert question["kind"] == CONFLICT_INTRO_LOOK
     picked = [o for o in question["options"] if o["key"] != fit.PLAIN][0]["key"]
-    plan, candidates, owner = _dispatch(route, item_id, thread_id, chat["strategy"])
+    plan, candidates, owner = _dispatch(
+        route, item_id, thread_id, chat["strategy"], orientation=orientation
+    )
     assert plan[pick.INTRO_SCENE_ASK_FIELD]["look"] == picked
 
-    job = _lipsync(monkeypatch, song_harness, plan, candidates, owner, sync)
+    job = _lipsync(monkeypatch, song_harness, plan, candidates, owner, sync, orientation)
     assert job.assembly_plan["guided_story_execution_plan"]["user_song"]["mode"] == sync
+    assert job.assembly_plan["variants"][0]["orientation"] == orientation
     rows, _layers = _montage_title(job)
     pair = scene_mod.FONT_PAIRS[picked]
     assert len(rows) >= 2, "the look was drawn, not today's single row"
@@ -994,16 +1083,29 @@ def test_another_title_at_render_keeps_its_plain_look(monkeypatch, harness):  # 
     assert pick.INTRO_LOOK_FIT_FIELD not in job.assembly_plan["variants"][0]
 
 
-@pytest.mark.parametrize("route", ["narrated", "montage"])
-def test_the_legibility_receipt_is_her_look_s(monkeypatch, harness, route):  # noqa: F811
-    user_id, thread_id, item_id, item = _seed(route)
+@pytest.mark.parametrize(
+    ("route", "orientation"),
+    [("narrated", "portrait"), ("montage", "portrait"), ("montage", "landscape")],
+)
+def test_the_legibility_receipt_is_her_look_s(monkeypatch, harness, route, orientation):  # noqa: F811
+    user_id, thread_id, item_id, item = _seed(route, orientation)
     chat = _run(_chat(monkeypatch, route, user_id, thread_id, item, EN, pick_key=0))
-    plan, candidates, owner = _dispatch(route, item_id, thread_id, chat["strategy"])
+    plan, candidates, owner = _dispatch(
+        route, item_id, thread_id, chat["strategy"], orientation=orientation
+    )
     if route == "narrated":
         job = _narrated(monkeypatch, plan, candidates, owner, frames=[_LIGHT_TOP])
         rows, _layers = _narrated_title(job)
     else:
-        job = _montage(monkeypatch, harness, plan, candidates, owner, frames=[_LIGHT_TOP])
+        job = _montage(
+            monkeypatch,
+            harness,
+            plan,
+            candidates,
+            owner,
+            frames=[_LIGHT_TOP],
+            orientation=orientation,
+        )
         rows, _layers = _montage_title(job)
     assert len(rows) >= 2
     receipt = job.assembly_plan["variants"][0]["title_legibility"]

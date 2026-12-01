@@ -86,6 +86,65 @@ final class ChatDraftStagingTests: XCTestCase {
             canUndo: false, createdAt: .now)
     }
 
+    func testTitleOnlyChatDraftAppearsInNativeTextLane() async throws {
+        let words = "A midnight plate worth crossing town for"
+        let label: JSONValue = .object([
+            "id": .string("clip-label-existing"), "text": .string("Existing location label"),
+            "start_s": .number(4), "end_s": .number(6), "role": .string("label"),
+            "font_family": .string("Inter"), "size_px": .number(48), "color": .string("#FFFFFF"),
+            "effect": .string("static"), "alignment": .string("center"), "position": .string("bottom")
+        ])
+        let title: JSONValue = .object([
+            "id": .string("kria-title"), "text": .string(words), "role": .string("title"),
+            "start_s": .number(0), "end_s": .number(3), "font_family": .string("Playfair Display"),
+            "size_px": .number(72), "color": .string("#FFFFFF"), "alignment": .string("center"),
+            "position": .string("middle"), "effect": .string("static")
+        ])
+        var variant = Self.variant()
+        variant["resolved_archetype"] = .string("montage")
+        variant["text_elements"] = .array([label])
+        let snapshot = DraftSnapshot(draftID: "title-only", itemID: "item", variantKey: "initial",
+            draftRevision: 3, snapshotHash: "h", etag: "e", baseJobID: Self.jobID, baseGenerationID: "g1",
+            snapshot: ["kind": .string("editor"), "editor_payload": .object([
+                "base_generation": .string("g1"), "text_elements": .array([label, title]),
+                "deletions": .array([]), "remove_music": .bool(false), "retry_guided_revision": .bool(false),
+            ])], canUndo: true, createdAt: .now)
+        let fake = EditorCommitSpy(draftSnapshot: snapshot, authoritativeVariant: variant,
+            commitResponse: EditorCommitResponse(ok: true, generation: "g2",
+                sections: EditorCommitSections(textElements: true, captionMeta: false, timeline: false, mix: false),
+                revisionNumber: 4, revisionHash: "r4", expectedDuration: nil))
+        let session = NativeEditorSession()
+        await session.load(api: fake, threadID: UUID())
+
+        XCTAssertNil(session.document.title, "The opening title is timed canvas text, not metadata.")
+        XCTAssertTrue(session.hasUnsavedChanges)
+        XCTAssertEqual(session.document.clips.compactMap(\.id), ["s1", "s2", "s3"])
+        XCTAssertEqual(session.document.clips.map(\.durationS), [2, 2, 2])
+        XCTAssertEqual(session.document.textElements.map(\.text), ["Existing location label", words])
+        let previousMusic = session.document.music
+        let previousMix = session.document.mix
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        XCTAssertEqual(fake.commitCount, 1)
+        XCTAssertNil(request.title)
+        XCTAssertNil(request.timelineSlots)
+        XCTAssertNil(request.mix)
+        XCTAssertFalse(request.removeMusic)
+        XCTAssertNotNil(request.textElements)
+
+        variant["render_generation_id"] = .string("g2")
+        variant["text_elements"] = .array(try XCTUnwrap(request.textElements))
+        fake.authoritativeVariant = variant
+        let reopened = NativeEditorSession()
+        await reopened.load(api: fake, threadID: UUID())
+        XCTAssertFalse(reopened.hasUnsavedChanges)
+        XCTAssertEqual(reopened.document.textElements.map(\.text), ["Existing location label", words])
+        XCTAssertEqual(reopened.document.clips.compactMap(\.id), ["s1", "s2", "s3"])
+        XCTAssertEqual(reopened.document.clips.map(\.durationS), [2, 2, 2])
+        XCTAssertEqual(reopened.document.music, previousMusic)
+        XCTAssertEqual(reopened.document.mix, previousMix)
+    }
+
     func testRecoveredPermissionsUnlockRangeWithoutSavingLocalText() async throws {
         var locked = Self.variant()
         locked["editor_capabilities"] = .object(["timeline": .bool(false), "text_elements": .bool(true)])

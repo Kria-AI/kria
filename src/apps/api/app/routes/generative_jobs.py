@@ -1224,6 +1224,8 @@ class NativeTimelineSourceOut(BaseModel):
     source_url: str | None = None
     original: OriginalMediaDescriptor | None = None
     local_required: bool = False
+    # The storage generation `source_url` is signed for; omitted when the URL is not pinned.
+    object_generation: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class TimelineClipOut(BaseModel):
@@ -9231,8 +9233,11 @@ def _native_timeline_source(
     *,
     sign_url: Callable[[str, int], str] | None = None,
     variant: dict | None = None,
+    generation: str | None = None,
 ) -> dict | None:
+    """`generation` is the storage generation of `path` that the source row recorded."""
     sign_url = sign_url or _timeline_url_signer()
+    pin = settings.editor_source_identity_cache_for(getattr(job, "user_id", None))
     from app.kria.media_sources import is_analysis_proxy_path
     from app.services.phone_editor_sources import editor_source_bindings
     from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding
@@ -9267,11 +9272,32 @@ def _native_timeline_source(
                 )
             except Exception:  # noqa: BLE001 - report an unavailable source, never stale bytes
                 return None
-            return {"media_id": binding.media_id, "source_url": url, "local_required": False}
+            pinned = {"object_generation": binding.pool_source.generation} if pin else {}
+            return {
+                "media_id": binding.media_id,
+                "source_url": url,
+                "local_required": False,
+                **pinned,
+            }
         return {
             "media_id": binding.media_id,
             "original": binding.original.model_dump(),
             "local_required": True,
+        }
+    if pin and generation:
+        from app import storage  # noqa: PLC0415
+
+        try:
+            url = storage.signed_get_url_for_generation(
+                path, generation=generation, expiration_minutes=PLAYBACK_URL_TTL_MIN
+            )
+        except Exception:  # noqa: BLE001 - report an unavailable source, never other bytes
+            return None
+        return {
+            "media_id": source_id,
+            "source_url": url,
+            "local_required": False,
+            "object_generation": generation,
         }
     try:
         url = sign_url(path, PLAYBACK_URL_TTL_MIN)
@@ -9521,6 +9547,7 @@ def dispatch_get_timeline(
                         source["media_id"],
                         sign_url=sign_url,
                         variant=variant,
+                        generation=source.get("generation"),
                     ),
                     "duration_s": source.get("duration_s"),
                     "media_id": source["media_id"],
@@ -10478,7 +10505,12 @@ def _guided_v2_timeline_projection(
             {
                 "clip_index": index,
                 "native_source": _native_timeline_source(
-                    job, path, str(source.get("media_id")), sign_url=sign_url, variant=variant
+                    job,
+                    path,
+                    str(source.get("media_id")),
+                    sign_url=sign_url,
+                    variant=variant,
+                    generation=source.get("generation"),
                 ),
                 "signed_url": url,
                 "duration_s": source.get("duration_s"),

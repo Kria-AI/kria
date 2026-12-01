@@ -1,0 +1,665 @@
+{
+ "version": 1,
+ "_note": "Authored for KRI-1707 from the five reference scenes in prompts/scene_references/ (KRI-1705), not from real creator videos. English examples use the reference file as the answer; Turkish examples carry their own scene. Every example passes the designer's own gates (tests/evals/test_scene_designer_evals.py).",
+ "teardowns": [
+  {
+   "id": "football_formation",
+   "reference": "football_formation",
+   "use_when": "She names a formation, a line-up or a move on the pitch.",
+   "why_it_works": "The headline is just the shape she named; the pitch draws it, players pop in back to front, and one arrow shows the move she describes a beat after the shape lands.",
+   "examples": {
+    "en": {
+     "prompt": "Show our formation and the winger's run",
+     "passage": "we lined up in a 4-3-3 and our left winger kept cutting inside behind their full back",
+     "cites": [
+      {
+       "shown": "4-3-3",
+       "source": "passage",
+       "quote": "4-3-3"
+      }
+     ]
+    },
+    "tr": {
+     "prompt": "Dizilişimizi ve kanadın koşusunu göster",
+     "passage": "4-3-3 dizildik, sol kanadımız sürekli beklerinin arkasına içeri kat etti",
+     "cites": [
+      {
+       "shown": "4-3-3",
+       "source": "passage",
+       "quote": "4-3-3"
+      }
+     ],
+     "scene": {
+      "version": 1,
+      "duration_frames": 180,
+      "background": {
+       "type": "field",
+       "pattern": "grid",
+       "color": "#0E1A12",
+       "ink": "#FFFFFF",
+       "ink_opacity": 0.06,
+       "speed": 0.5
+      },
+      "nodes": [
+       {
+        "id": "title",
+        "type": "text",
+        "text": "Bizim 4-3-3",
+        "size": 64,
+        "width": 900,
+        "max_lines": 1,
+        "x": 540,
+        "y": 150,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 0,
+           "value": 0
+          },
+          {
+           "frame": 10,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "y": [
+          {
+           "frame": 0,
+           "value": 172
+          },
+          {
+           "frame": 14,
+           "value": 150,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "pitch",
+        "type": "pitch",
+        "x": 540,
+        "y": 670,
+        "width": 620,
+        "height": 940,
+        "formation": "4-3-3",
+        "team_color": "#C62828",
+        "start_frame": 4,
+        "players": [
+         {
+          "number": 1,
+          "name": "GK"
+         },
+         {
+          "number": 3,
+          "name": "LB"
+         },
+         {
+          "number": 4,
+          "name": "CB"
+         },
+         {
+          "number": 5,
+          "name": "CB"
+         },
+         {
+          "number": 2,
+          "name": "RB"
+         },
+         {
+          "number": 8,
+          "name": "CM"
+         },
+         {
+          "number": 6,
+          "name": "DM"
+         },
+         {
+          "number": 10,
+          "name": "CM"
+         },
+         {
+          "number": 11,
+          "name": "LW"
+         },
+         {
+          "number": 9,
+          "name": "ST"
+         },
+         {
+          "number": 7,
+          "name": "RW"
+         }
+        ]
+       },
+       {
+        "id": "run",
+        "type": "arrow",
+        "x": 540,
+        "y": 670,
+        "color": "#FFD400",
+        "width": 9,
+        "head": 34,
+        "smooth": true,
+        "points": [
+         [
+          -140,
+          -236
+         ],
+         [
+          -110,
+          -320
+         ],
+         [
+          -40,
+          -380
+         ]
+        ],
+        "keyframes": {
+         "draw": [
+          {
+           "frame": 70,
+           "value": 0
+          },
+          {
+           "frame": 104,
+           "value": 1,
+           "easing": "ease-in-out-cubic"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "big_number",
+   "reference": "big_number",
+   "use_when": "She quotes one figure that carries the point: a share, a price, a count.",
+   "why_it_works": "A short kicker sets up the question, the figure counts up to land as she says it, and the label says what it counts in a few of her words.",
+   "examples": {
+    "en": {
+     "prompt": "Make the 73% hit hard",
+     "passage": "seventy-three percent of viewers decide in the first three seconds whether they keep watching",
+     "cites": [
+      {
+       "shown": "73%",
+       "source": "passage",
+       "quote": "seventy-three percent"
+      }
+     ]
+    },
+    "tr": {
+     "prompt": "Yüzde yetmiş üçü büyük göster",
+     "passage": "izleyicilerin yüzde yetmiş üçü ilk üç saniyede izlemeye devam edip etmeyeceğine karar veriyor",
+     "cites": [
+      {
+       "shown": "%73",
+       "source": "passage",
+       "quote": "yüzde yetmiş üçü"
+      }
+     ],
+     "scene": {
+      "version": 1,
+      "duration_frames": 180,
+      "background": {
+       "type": "field",
+       "pattern": "dots",
+       "color": "#101828",
+       "ink": "#FFFFFF",
+       "ink_opacity": 0.12,
+       "speed": 0.6
+      },
+      "nodes": [
+       {
+        "id": "kicker",
+        "type": "text",
+        "text": "İlk üç saniye",
+        "size": 44,
+        "color": "#FFD400",
+        "width": 800,
+        "max_lines": 1,
+        "x": 540,
+        "y": 300,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 0,
+           "value": 0
+          },
+          {
+           "frame": 10,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "stat",
+        "type": "big_number",
+        "x": 540,
+        "y": 640,
+        "value": 73,
+        "label": "izleyici izlemeye devam edip etmeyeceğine karar veriyor",
+        "size": 300,
+        "label_size": 60,
+        "width": 960,
+        "start_frame": 6,
+        "count_frames": 36,
+        "prefix": "%"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "comparison",
+   "reference": "comparison",
+   "use_when": "She weighs two options against each other with a figure for each.",
+   "why_it_works": "The question is the hook; two panels slide in from opposite sides with one title and one value each, and the small print she gave lands last.",
+   "examples": {
+    "en": {
+     "prompt": "Compare renting and buying",
+     "passage": "renting a two-bed flat in Lisbon costs me 1,200 euros a month, buying it with a 30-year mortgage at 3.9% would be 1,650 a month",
+     "cites": [
+      {
+       "shown": "€1,200/mo",
+       "source": "passage",
+       "quote": "1,200 euros a month"
+      },
+      {
+       "shown": "€1,650/mo",
+       "source": "passage",
+       "quote": "1,650 a month"
+      },
+      {
+       "shown": "Lisbon",
+       "source": "passage",
+       "quote": "Lisbon"
+      }
+     ]
+    },
+    "tr": {
+     "prompt": "Kira ile satın almayı karşılaştır",
+     "passage": "Lizbon'da iki odalı bir daire kiralamak ayda 1.200 euro, aynı daireyi 30 yıllık %3,9 krediyle almak ayda 1.650 euro",
+     "cites": [
+      {
+       "shown": "€1.200/ay",
+       "source": "passage",
+       "quote": "ayda 1.200 euro"
+      },
+      {
+       "shown": "€1.650/ay",
+       "source": "passage",
+       "quote": "ayda 1.650 euro"
+      },
+      {
+       "shown": "Lizbon",
+       "source": "passage",
+       "quote": "Lizbon'da"
+      }
+     ],
+     "scene": {
+      "version": 1,
+      "duration_frames": 180,
+      "background": {
+       "type": "solid",
+       "color": "#111111"
+      },
+      "nodes": [
+       {
+        "id": "title",
+        "type": "text",
+        "text": "Lizbon'da kira mı, ev mi?",
+        "size": 68,
+        "width": 900,
+        "max_lines": 2,
+        "x": 540,
+        "y": 300,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 0,
+           "value": 0
+          },
+          {
+           "frame": 10,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "versus",
+        "type": "comparison",
+        "x": 540,
+        "y": 700,
+        "width": 920,
+        "height": 520,
+        "left": {
+         "title": "Kira",
+         "value": "€1.200/ay",
+         "color": "#2D6CDF"
+        },
+        "right": {
+         "title": "Satın al",
+         "value": "€1.650/ay",
+         "color": "#E4572E"
+        },
+        "start_frame": 8,
+        "vs_label": "VS"
+       },
+       {
+        "id": "note",
+        "type": "text",
+        "text": "İki odalı daire, 30 yıllık kredi, %3,9",
+        "size": 40,
+        "color": "#BBBBBB",
+        "width": 900,
+        "max_lines": 1,
+        "x": 540,
+        "y": 1060,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 40,
+           "value": 0
+          },
+          {
+           "frame": 52,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "numbered_steps",
+   "reference": "numbered_steps",
+   "use_when": "She lists steps, tips or reasons, two to six of them.",
+   "why_it_works": "The headline promises a count, the rows enter one after another as she reaches each one, and each row is a few of her own words, not a sentence.",
+   "examples": {
+    "en": {
+     "prompt": "List the three steps",
+     "passage": "three things: start in the middle of the action, say the payoff first, and cut every single pause",
+     "cites": [
+      {
+       "shown": "3 steps",
+       "source": "passage",
+       "quote": "three things"
+      }
+     ]
+    },
+    "tr": {
+     "prompt": "Üç adımı listele",
+     "passage": "üç şey: aksiyonun ortasından başla, sonucu önce söyle ve her duraksamayı kes",
+     "cites": [
+      {
+       "shown": "3 adımda",
+       "source": "passage",
+       "quote": "üç şey"
+      }
+     ],
+     "scene": {
+      "version": 1,
+      "duration_frames": 180,
+      "background": {
+       "type": "gradient",
+       "colors": [
+        "#1B1B3A",
+        "#3D1C5C"
+       ],
+       "angle": 90
+      },
+      "nodes": [
+       {
+        "id": "title",
+        "type": "text",
+        "text": "3 adımda kanca çek",
+        "size": 72,
+        "width": 900,
+        "max_lines": 2,
+        "x": 540,
+        "y": 260,
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 0,
+           "value": 0
+          },
+          {
+           "frame": 10,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ],
+         "scale": [
+          {
+           "frame": 0,
+           "value": 0.94
+          },
+          {
+           "frame": 14,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       },
+       {
+        "id": "steps",
+        "type": "list",
+        "x": 540,
+        "y": 720,
+        "width": 920,
+        "items": [
+         "Aksiyonun ortasından başla",
+         "Sonucu önce söyle",
+         "Her duraksamayı kes"
+        ],
+        "size": 64,
+        "accent": "#FFD400",
+        "start_frame": 14,
+        "stagger_frames": 8
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "route_map",
+   "reference": "route_map",
+   "use_when": "She describes a journey from one place to another.",
+   "why_it_works": "The route draws on as she travels it, the start and end pins carry the places she named, and the distance lands once the line arrives. The land is a loose schematic, never a map.",
+   "examples": {
+    "en": {
+     "prompt": "Draw our train route",
+     "passage": "we took the train from Porto down to Lisbon in under three hours",
+     "facts": [
+      "The Porto to Lisbon railway line is 313 km long."
+     ],
+     "cites": [
+      {
+       "shown": "Porto",
+       "source": "passage",
+       "quote": "Porto"
+      },
+      {
+       "shown": "Lisbon",
+       "source": "passage",
+       "quote": "Lisbon"
+      },
+      {
+       "shown": "313 km by train",
+       "source": "facts",
+       "quote": "313 km"
+      }
+     ]
+    },
+    "tr": {
+     "prompt": "Tren rotamızı çiz",
+     "passage": "Porto'dan Lizbon'a trenle üç saatten kısa sürede indik",
+     "facts": [
+      "Porto ile Lizbon arasındaki demiryolu 313 km."
+     ],
+     "cites": [
+      {
+       "shown": "Porto",
+       "source": "passage",
+       "quote": "Porto'dan"
+      },
+      {
+       "shown": "Lizbon",
+       "source": "passage",
+       "quote": "Lizbon'a"
+      },
+      {
+       "shown": "Trenle 313 km",
+       "source": "facts",
+       "quote": "313 km"
+      }
+     ],
+     "scene": {
+      "version": 1,
+      "duration_frames": 240,
+      "background": {
+       "type": "solid",
+       "color": "#0D2B45"
+      },
+      "nodes": [
+       {
+        "id": "trip",
+        "type": "route",
+        "x": 540,
+        "y": 650,
+        "width": 900,
+        "height": 1000,
+        "land": [
+         [
+          0.3,
+          0.05
+         ],
+         [
+          0.62,
+          0.04
+         ],
+         [
+          0.7,
+          0.18
+         ],
+         [
+          0.66,
+          0.35
+         ],
+         [
+          0.74,
+          0.52
+         ],
+         [
+          0.7,
+          0.7
+         ],
+         [
+          0.76,
+          0.86
+         ],
+         [
+          0.62,
+          0.96
+         ],
+         [
+          0.36,
+          0.95
+         ],
+         [
+          0.3,
+          0.8
+         ],
+         [
+          0.24,
+          0.62
+         ],
+         [
+          0.28,
+          0.45
+         ],
+         [
+          0.22,
+          0.28
+         ],
+         [
+          0.26,
+          0.14
+         ]
+        ],
+        "route": [
+         [
+          0.33,
+          0.3
+         ],
+         [
+          0.4,
+          0.45
+         ],
+         [
+          0.36,
+          0.58
+         ],
+         [
+          0.3,
+          0.72
+         ]
+        ],
+        "land_color": "#2F5D50",
+        "route_color": "#FFD400",
+        "start_label": "Porto",
+        "end_label": "Lizbon",
+        "start_frame": 6,
+        "draw_frames": 60
+       },
+       {
+        "id": "distance",
+        "type": "text",
+        "text": "Trenle 313 km",
+        "size": 56,
+        "width": 700,
+        "max_lines": 1,
+        "x": 540,
+        "y": 170,
+        "backing": {
+         "color": "#111111",
+         "padding": 14,
+         "radius": 16
+        },
+        "keyframes": {
+         "opacity": [
+          {
+           "frame": 80,
+           "value": 0
+          },
+          {
+           "frame": 92,
+           "value": 1,
+           "easing": "ease-out-cubic"
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

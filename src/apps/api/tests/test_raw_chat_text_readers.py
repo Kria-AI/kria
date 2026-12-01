@@ -93,6 +93,13 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
     ),
     "agents/semantic_edit_proposal.py": ("agent_prompt", "semantic proposal prompt", None),
     "agents/speech_excerpt_planner.py": ("agent_prompt", "excerpt planner input/prompt", None),
+    "services/scene_ideas.py": (
+        "agent_prompt",
+        "KRI-1708: propose_scene_ideas renders the creator's request and brief as model context "
+        "for which passages could be shown. It never decides a route, duration, voice, order or "
+        "required text; every idea is checked against the transcript's own words.",
+        frozenset({"propose_scene_ideas"}),
+    ),
     "services/suggestion_serve.py": (
         "agent_prompt",
         "brief_headline hands the creator's live requests to the suggestion agent as one line of "

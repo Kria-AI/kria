@@ -24,3 +24,19 @@ extension ProjectSummary {
         return "\(id.uuidString)|\(posterIdentity ?? posterURL.path)"
     }
 }
+
+extension CreationAttachedMedia {
+    /// The object path of the poster, which a re-sign keeps. Chat uploads are create-only
+    /// (`x-goog-if-generation-match: 0`), so a new picture arrives under a new path or media id.
+    var thumbnailCacheKey: String? { previewURL.map { "media|\(id)|\($0.path)" } }
+}
+
+extension PlanClipItem {
+    var thumbnailCacheKey: String? { thumbnailURL.map { ["plan-clip", mediaID ?? "", $0.path].joined(separator: "|") } }
+}
+
+extension CreationVisual {
+    var thumbnailURL: URL? { previewURL ?? (kind == "image" ? displayURL : nil) }
+    /// Path plus the source generation: an edited image can keep its path.
+    var thumbnailCacheKey: String? { thumbnailURL.map { "visual|\(id)|\($0.path)|\(sourceGeneration ?? "")" } }
+}

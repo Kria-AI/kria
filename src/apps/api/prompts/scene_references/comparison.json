@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "duration_frames": 180,
+  "background": {"type": "solid", "color": "#111111"},
+  "nodes": [
+    {
+      "id": "title", "type": "text", "text": "Rent or buy in Lisbon?", "size": 68, "width": 900,
+      "max_lines": 2, "x": 540, "y": 300,
+      "keyframes": {"opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}]}
+    },
+    {
+      "id": "versus", "type": "comparison", "x": 540, "y": 700, "width": 920, "height": 520,
+      "left": {"title": "Rent", "value": "€1,200/mo", "color": "#2D6CDF"},
+      "right": {"title": "Buy", "value": "€1,650/mo", "color": "#E4572E"},
+      "start_frame": 8
+    },
+    {
+      "id": "note", "type": "text", "text": "Two-bed flat, 30-year mortgage at 3.9%", "size": 40,
+      "color": "#BBBBBB", "width": 900, "max_lines": 1, "x": 540, "y": 1060,
+      "keyframes": {"opacity": [{"frame": 40, "value": 0}, {"frame": 52, "value": 1, "easing": "ease-out-cubic"}]}
+    }
+  ]
+}

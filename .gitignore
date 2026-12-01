@@ -20,6 +20,7 @@ tmp/
 # Pre-PR overlay-verify outputs (reports + montages from `make verify-overlays`)
 .overlay-verify/
 .intro-verify/
+.scene-verify/
 .intro-variety/
 .intro-styles-verify/
 .intro-intake/

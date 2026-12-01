@@ -2090,7 +2090,7 @@ def test_pinned_pop_in_narration_label_compiles_instead_of_failing_the_render(mo
 
     label = recipe.text_layers[-1]
     assert label.id == "narration-0"
-    assert label.effect == "pop-in"
+    assert label.effect == "fade-in"
     assert label.fade is None
     assert [layer.id for layer in recipe.text_layers[:-1]] == [
         f"text-{index}" for index in range(len(plan.text_elements))
@@ -2098,7 +2098,7 @@ def test_pinned_pop_in_narration_label_compiles_instead_of_failing_the_render(mo
     _assert_pilot_ready(recipe, monkeypatch)
 
 
-def test_narration_topic_and_score_labels_compile_as_independent_pop_in(monkeypatch):
+def test_narration_topic_and_score_labels_compile_as_independent_fade_in(monkeypatch):
     plan, bindings = fixture()
     words = [
         NarrationWord(text=text, start_s=0.2 + index * 0.35, end_s=0.5 + index * 0.35)
@@ -2120,7 +2120,7 @@ def test_narration_topic_and_score_labels_compile_as_independent_pop_in(monkeypa
 
     assert [layer.id for layer in recipe.text_layers] == ["text-0", "narration-0", "narration-1"]
     for layer in recipe.text_layers[1:]:
-        assert layer.effect == "pop-in"
+        assert layer.effect == "fade-in"
         assert layer.fade is None
     _assert_pilot_ready(recipe, monkeypatch)
 

@@ -153,6 +153,24 @@ def test_rows_are_her_words_in_order():
     assert " ".join(r["text"] for r in out.rows).split() == TITLE_EN.split()
 
 
+def test_a_retired_pop_entrance_draws_the_fade_rows():
+    pop = _compile(_compose(EN_VOICES, entrance="pop"))
+    fade = _compile(_compose(EN_VOICES, entrance="fade"))
+    assert [r["effect"] for r in pop.rows] == [r["effect"] for r in fade.rows]
+    assert "pop-in" not in {r["effect"] for r in pop.rows}
+
+
+def test_the_designer_is_never_offered_the_retired_pop_entrance():
+    from app.agents.intro_scene_designer import build_input
+
+    assert (
+        mod.check_scene(_compose(EN_VOICES, entrance="pop"), TITLE_EN, mod.issue_menu(TITLE_EN))
+        is None
+    )
+    offered = build_input(TITLE_EN, language="en", brightness="mid", footage_notes="")
+    assert offered is not None and "pop" not in offered.entrances
+
+
 def test_rows_validate_as_text_elements_with_no_new_keys():
     from app.agents._schemas.text_element import TextElement
 

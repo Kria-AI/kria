@@ -3,7 +3,7 @@ import KriaMediaEngine
 
 struct ChatWorkspaceView: View {
     @EnvironmentObject private var model: AppModel
-    @AppStorage("kria.workspace.last-project-id") private var lastProjectID = ""
+    @AppStorage(AppModel.lastProjectDefaultsKey) private var lastProjectID = ""
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     // Discrete drawer state only. The per-frame drag lives in `ProjectsDrawerContainer`
     // so a drag tick never re-evaluates the (heavy) workspace below.
@@ -28,7 +28,7 @@ struct ChatWorkspaceView: View {
             close: { setDrawerOpen(false) },
             drawer: ProjectsDrawer(
                 close: { setDrawerOpen(false) },
-                openGallery: { setDrawerOpen(false); Perf.begin("gallery.open"); showsGallery = true },
+                openGallery: { setDrawerOpen(false); Perf.mark("gallery.tap"); Perf.begin("gallery.open"); showsGallery = true },
                 openAccount: { setDrawerOpen(false); showsAccount = true },
                 openCollections: collectionsEnabled ? { openCameraRoll() } : nil
             ),
@@ -41,17 +41,24 @@ struct ChatWorkspaceView: View {
             guard isOpen else { return }
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             // The drawer holds New chat: have capabilities ready before it is tapped.
-            Task { [api = model.api] in await api.prefetchCreationCapabilities() }
+            Task { [api = model.api] in
+                await api.prefetchCreationCapabilities()
+                // A launch whose own read failed still picks up a later answer here.
+                if let recent = await api.recentCreationCapabilities(maxAge: CreationCapabilitiesCache.reuseWindow) { applyCollectionCapabilities(recent) }
+            }
         }
         .task {
-            let collectionCapabilities = try? await model.api.creationCapabilities()
-            collectionsEnabled = collectionCapabilities?.mediaCollections == true
-            collectionCacheOnlyRequired = collectionCapabilities?.mediaCollectionCacheOnly ?? false
+            // The chat on disk opens at once. The drawer's collection entry starts from the last answer this account
+            // saw and follows the fresh read (the task below) whenever it lands.
+            if let known = await model.api.lastKnownCreationCapabilities() { applyCollectionCapabilities(known) }
             Perf.mark("workspace.task")
             await model.openWorkspace(preferredProjectID: UUID(uuidString: lastProjectID))
             Perf.mark("workspace.opened")
             await model.sweepAbandonedChats()
             Perf.mark("sweep.done")
+        }
+        .task {
+            if let fresh = try? await model.api.creationCapabilities() { applyCollectionCapabilities(fresh) }
         }
         .onChange(of: model.selectedProject?.id) { previous, identifier in
             lastProjectID = identifier?.uuidString ?? ""
@@ -79,6 +86,12 @@ struct ChatWorkspaceView: View {
         .sheet(isPresented: $showsAccount) {
             NavigationStack { AccountView() }
         }
+    }
+
+    private func applyCollectionCapabilities(_ capabilities: CreationCapabilities) {
+        collectionsEnabled = capabilities.mediaCollections == true
+        collectionCacheOnlyRequired = capabilities.mediaCollectionCacheOnly ?? false
+        cameraRoll?.cacheOnlyRequired = collectionCacheOnlyRequired
     }
 
     private func openCameraRoll() {
@@ -460,6 +473,7 @@ private struct WorkspaceLoadingView: View {
         .background(WorkspaceSurface())
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Opening your creation conversation")
+        .onAppear { Perf.event("workspace.loading.shown") }
     }
 }
 
@@ -479,6 +493,7 @@ private struct WorkspaceRecoveryView: View {
         .padding(24)
         .frame(maxWidth: 480, maxHeight: .infinity, alignment: .leading)
         .background(WorkspaceSurface())
+        .onAppear { Perf.event("workspace.recovery.shown") }
     }
 }
 
@@ -525,7 +540,8 @@ private struct CreationWorkspaceView: View {
     @State private var briefRequirements: [String: CreativeBriefRequirement] = [:]
     /// The brief loaded (or, after one retry, definitively failed): chips can show their final titles.
     @State private var briefSettled = false
-    @State private var events: [ThreadEvent] = []
+    @State private var eventLog = ChatEventLog()
+    private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
     @State private var pendingMessages: [ChatPendingMessage] = []
     @State private var submissionAnchor: ChatPendingMessage?
@@ -865,7 +881,7 @@ private struct CreationWorkspaceView: View {
         // A pending message that carries a song answer also changes how its card reads: always rebuild for those.
         let cacheable = !pendingMessages.contains { $0.songOrder != nil || $0.songRange != nil || $0.protectedRegion != nil || $0.momentOrder != nil }
         var hasher = Hasher()
-        hasher.combine(ChatFingerprint.events(events))
+        hasher.combine(eventLog.fingerprint)
         for message in pendingMessages {
             hasher.combine(message.id); hasher.combine(message.content)
             hasher.combine(message.afterSequence); hasher.combine(message.localOrder)
@@ -929,7 +945,7 @@ private struct CreationWorkspaceView: View {
 
     /// The newest assistant event that carries a clip picker, if any.
     private var latestClipQuestionID: String? {
-        let key = ChatFingerprint.events(events)
+        let key = eventLog.fingerprint
         if derived.clipQuestionKey == key { return derived.clipQuestionID }
         let found = events.last { ChatTranscriptMessage.from(event: $0)?.clipQuestion != nil }?.id
         derived.clipQuestionKey = key
@@ -939,7 +955,7 @@ private struct CreationWorkspaceView: View {
 
     /// KRI-1591: the newest clip-order card and the message rows it sits under, folded over the events.
     private var clipOrderThread: ClipOrderThread {
-        let key = ChatFingerprint.events(events)
+        let key = eventLog.fingerprint
         if derived.clipOrderKey == key { return derived.clipOrder }
         let folded = ClipOrderThread.fold(events)
         derived.clipOrderKey = key
@@ -1099,7 +1115,7 @@ private struct CreationWorkspaceView: View {
 
     /// KRI-443: the live plan feed, reduced from the thread's `plan_block` events.
     private var planFeed: PlanBlockFeedState {
-        let key = ChatFingerprint.events(events)
+        let key = eventLog.fingerprint
         if derived.feedKey == key, let feed = derived.feed { return feed }
         Perf.event("planFeed.reduce")
         let reduced = PlanBlockFeedState.reduce(events: events)
@@ -1659,6 +1675,7 @@ private struct CreationWorkspaceView: View {
         case .message(let message):
             messageRow(message)
                 .id(entry.id)
+            heldSendNote(for: message)
             if let operationID = message.memoryOperationID {
                 SavedTextPreferenceUndo(operationID: operationID, api: model.api)
             }
@@ -2130,6 +2147,12 @@ private struct CreationWorkspaceView: View {
         BackgroundUploadCoordinator.inProgressRecords(uploadRecords).filter { $0.projectID == project.id }.count + preparingUploadCount
     }
 
+    /// KRI-1676: the composer's Send rule while footage is on its way. With `held_send` the message is held, not refused.
+    private func sendGate(holding: Bool = true) -> ChatSendGate {
+        ChatSendGate(holdsForFootage: holding && capabilities?.heldSendEnabled == true,
+                     awaitedUploads: pendingUploadCount, readyMedia: readyMediaCount)
+    }
+
     private var isUITesting: Bool {
         #if DEBUG
         ProcessInfo.processInfo.arguments.contains("-ui-testing-chat")
@@ -2270,6 +2293,14 @@ private struct CreationWorkspaceView: View {
             Task { await loadCompletedThoughtSummaries() }
         }
         .onReceive(chatDrafts.$revision) { _ in synchronizeSubmissionStorage() }
+        .onAppear { model.sendDispatcher.attach(heldSendContext, projectID: project.id) }
+        .onDisappear { model.sendDispatcher.detach(projectID: project.id) }
+        .onReceive(model.sendDispatcher.$problems) { problems in
+            guard problems[project.id] != nil else { return }
+            Task { @MainActor in
+                if let text = model.sendDispatcher.takeProblem(projectID: project.id) { failure = ChatFailure(text) }
+            }
+        }
         .onChange(of: renderShapeScope) { _, scope in renderShapePick.reset(scope: scope) }
         .task {
             Perf.begin("chat.open", id: project.id.uuidString)
@@ -2519,9 +2550,8 @@ private struct CreationWorkspaceView: View {
                     text: promptBinding,
                     isSending: isSending || isActing,
                     canAttach: canAttachMedia,
-                    canSendWithoutText: readyMediaCount > 0,
-                    // be99a3f12 (origin/main): a failed attach never blocks Send.
-                    blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
+                    canSendWithoutText: sendGate().canSendWithoutText,
+                    blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
                     placeholder: composerAnswering != nil ? String(localized: "Type your answer") : (readyMediaCount > 0 ? String(localized: "Add instructions (optional)") : String(localized: "Tell Kria what you want…")),
                     answering: composerAnswering,
                     showAnsweringQuestion: jumpToQuestion,
@@ -2598,7 +2628,7 @@ private struct CreationWorkspaceView: View {
                 waitingBar
                 ChatComposer(
                     text: promptBinding, isSending: isSending || isActing,
-                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || pendingUploadCount > 0,
+                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
                     placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
                     answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
                     cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
@@ -2668,6 +2698,7 @@ private struct CreationWorkspaceView: View {
                     awaitsResearchChoice: awaitsResearchChoice,
                     replyLanguage: ClipAnswerLanguage(threadState: threadState),
                     isBusy: isActing || pendingUploadCount > 0,
+                    waitsForFootage: capabilities?.heldSendEnabled == true && pendingUploadCount > 0,
                     responseStartedAt: activeProposalEvent.flatMap { responsePresentation.startTime(for: $0.id) },
                     decide: decide,
                     retrySpeechCheck: { analysisID in
@@ -3096,10 +3127,10 @@ private struct CreationWorkspaceView: View {
             }
         }
         guard sendReceipt == nil || retrying?.clientEventID == sendReceipt?.clientEventID else { return }
-        guard let message = retrying?.message ?? ChatSubmission.message(
-            text: submittedMessage ?? prompt, readyMediaCount: readyMediaCount,
-            pendingUploadCount: pendingUploadCount
-        ), !ChatSubmission.isBareCorrectionStub(message) else { return }
+        // Only a composer message is held for footage; chips, card answers and retries keep waiting for it.
+        let gate = sendGate(holding: composerSend)
+        guard let message = retrying?.message ?? gate.message(text: submittedMessage ?? prompt),
+              !ChatSubmission.isBareCorrectionStub(message) else { return }
         let draftToRestore = retrying?.draft ?? (keepsDraft ? "" : (submittedMessage == nil ? prompt : message))
         var submission = retrying.map {
             ChatTurnSubmissionIdentity(message: $0.message, clientEventID: $0.clientEventID, expectedRevision: $0.expectedRevision)
@@ -3111,6 +3142,10 @@ private struct CreationWorkspaceView: View {
             if let songRange { receipt.responseContext = .songRange(songRange.questionID) }
             else if let momentOrder { receipt.responseContext = .momentOrder(momentOrder.questionID) }
             else if protectedRegion != nil { receipt.responseContext = .protectedRegion(markQuestionID) }
+        }
+        if retrying == nil, gate.holds {
+            holdForFootage(receipt)
+            return
         }
         let songRangeQuestionID = receipt.responseContext?.songRangeQuestionID
         let momentOrderQuestionID = receipt.responseContext?.momentOrderQuestionID
@@ -3382,6 +3417,67 @@ private struct CreationWorkspaceView: View {
         if !waitsUpNext { await fetchFinalThoughtSummary(requestID: submission.clientEventID) }
     }
 
+    /// KRI-1676: the message is saved as held and shown at once; `ChatSendDispatcher` posts it when the footage is in.
+    private func holdForFootage(_ receipt: ChatSendReceipt) {
+        ownsSendAttempt = true
+        defer { ownsSendAttempt = false }
+        let held: ChatSendReceipt
+        do { held = try model.sendDispatcher.hold(receipt, projectID: project.id) }
+        catch {
+            failure = ChatFailure(String(localized: "Your message is still here. It could not be saved for recovery."), error: error)
+            return
+        }
+        sendReceipt = held
+        pendingTurnSubmission = ChatTurnSubmissionIdentity(message: held.message, clientEventID: held.clientEventID,
+                                                           expectedRevision: held.expectedRevision)
+        nextLocalOrder += 1
+        let optimistic = ChatPendingMessage(content: held.message, clientEventID: held.clientEventID,
+                                            afterSequence: held.afterSequence, localOrder: nextLocalOrder)
+        submissionAnchor = optimistic
+        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
+            pendingMessages.append(optimistic)
+        }
+        prompt = ""
+        answeringQuestion = nil
+        failure = nil
+        scrollRequest += 1
+    }
+
+    private var heldSendContext: ChatSendDispatcher.Context {
+        ChatSendDispatcher.Context(threadRevision: { threadRevision }, prepareEditor: {
+            // As `send()`: the turn carries the editor state, or the creator's unsaved changes are saved first.
+            var state: EditorStateRequest?
+            if currentProject.runtimeVersion == 2, capabilities?.editorStateTurnsEnabled == true {
+                state = await editorSession.exportEditorStateSyncingDraft(maxBytes: capabilities?.editorStateMaxBytes)
+            }
+            if state == nil, editorSession.hasUnsavedChanges, !editorSession.hasOnlyChatStagedChanges {
+                await editorSession.save()
+                guard !editorSession.hasUnsavedChanges else { throw ChatSendDispatcher.HeldSendError.editorUnsaved }
+                await refreshNow()
+            }
+            return state
+        }, outcomeContext: {
+            guard capabilities?.requestOutcomeContext == true else { return nil }
+            return .forSubmission(events: events, continuation: false)
+        })
+    }
+
+    @ViewBuilder private func heldSendNote(for message: ChatTranscriptMessage) -> some View {
+        if message.isPending, let anchor = submissionAnchor, message.id == "pending-\(anchor.id.uuidString)",
+           let phase = sendReceipt?.phase, phase.waitsForFootage {
+            HeldSendNote(
+                isBlocked: phase == .blocked,
+                retryUpload: { Task { await model.sendDispatcher.retryUpload(projectID: project.id) } },
+                sendWithout: { Task { await model.sendDispatcher.sendWithoutFailed(projectID: project.id) } },
+                edit: {
+                    guard let draft = model.sendDispatcher.edit(projectID: project.id) else { return }
+                    prompt = draft
+                    composerFocused = true
+                }
+            )
+        }
+    }
+
     /// A turn can settle before the one-second live poll sees its completed
     /// record. Read once after the successful request path, then let the
     /// timeline own completed display so it cannot duplicate the live row.
@@ -3622,7 +3718,7 @@ private struct CreationWorkspaceView: View {
         guard let owner = auth.localStorageIdentity,
               let cached = await TranscriptCache.shared.load(owner: owner, threadID: project.id),
               !cached.events.isEmpty, !Task.isCancelled, events.isEmpty else { return }
-        events = ChatTranscriptHistory.merge(events, with: cached.events)
+        eventLog.merge(cached.events)
         observeResponses()
         // The server's first projection is still the baseline: a reply that landed while the app was closed must
         // not fire a reveal or haptic as if it had just arrived.
@@ -3693,7 +3789,7 @@ private struct CreationWorkspaceView: View {
             current: threadRevision,
             incoming: thread.revision
         )
-        events = ChatTranscriptHistory.merge(events, with: thread.events)
+        eventLog.merge(thread.events)
         observeResponses()
 
         afterSequence = ChatTranscriptHistory.nextAfterSequence(
@@ -3730,7 +3826,15 @@ private struct CreationWorkspaceView: View {
             clearChatRefreshRecoveryMessage(&failure)
             return changed
         }
-        let delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence)
+        let delta: ThreadDelta
+        if capabilities?.deltaCarriesStateEnabled == true {
+            let rendering = currentProject.status == .rendering || fullThread?.deliveryNeedsAttention == true
+            let carry = DeltaCarry(draft: editorSession.loadState == .loaded && !isThinking,
+                                   knownRevision: rendering ? nil : fullThread?.revision ?? project.serverRevision)
+            delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence, carry: carry)
+        } else {
+            delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence)
+        }
         let revisionBeforeDelta = threadRevision
         // `threadRevision` advances as soon as the delta is acknowledged, even
         // if the subsequent full-projection request fails. Keep the revision
@@ -3740,6 +3844,19 @@ private struct CreationWorkspaceView: View {
         threadRevision = ThreadRevisionOrder.advance(current: threadRevision, incoming: delta.threadRevision)
         let known = Set(events.map(\.id))
         let fresh = delta.events.filter { !known.contains($0.id) }
+        #if DEBUG
+        let followReadsBefore = fresh.isEmpty ? nil : Self.deltaFollowReadCount()
+        defer {
+            if let followReadsBefore {
+                PerfCounters.shared.increment("delta.eventful")
+                PerfCounters.shared.increment("delta.followReads", by: Self.deltaFollowReadCount() - followReadsBefore)
+                if fresh.contains(where: { $0.eventType == "approval_requested" }) {
+                    PerfCounters.shared.set("delta.approvalReady", approval == nil ? 0 : 1)
+                }
+                PerfCounters.shared.set("delta.projectionCurrent", (fullThread?.revision ?? -1) >= delta.threadRevision ? 1 : 0)
+            }
+        }
+        #endif
         // KRI-1403: a draft that arrives with its approval request is shown together with its card. Merged
         // first, the draft drew as a plain message for one round trip and was then swapped for the card, so
         // the chat jumped twice (and a tall card swapped in at the end blanked it). A failed read falls back
@@ -3748,9 +3865,13 @@ private struct CreationWorkspaceView: View {
         if fresh.contains(where: { $0.eventType == "approval_requested" }),
            let request = Self.pendingApprovalRequest(in: ChatTranscriptHistory.merge(events, with: fresh)),
            approval.flatMap({ UUID(uuidString: $0.approvalID) }) != request.id {
-            arrivingApproval = try? await model.api.approval(threadID: project.id, approvalID: request.id)
+            if let carried = delta.carried?.approval, UUID(uuidString: carried.approvalID) == request.id {
+                arrivingApproval = carried
+            } else {
+                arrivingApproval = try? await model.api.approval(threadID: project.id, approvalID: request.id)
+            }
         }
-        events = ChatTranscriptHistory.merge(events, with: fresh)
+        eventLog.merge(fresh)
         if let arrivingApproval,
            Self.pendingApprovalRequest(in: events)?.id == UUID(uuidString: arrivingApproval.approvalID) {
             applyApproval(arrivingApproval)
@@ -3785,19 +3906,25 @@ private struct CreationWorkspaceView: View {
             // A device delivery changes without a thread revision (KRI-823).
             isRendering: currentProject.status == .rendering || fullThread?.deliveryNeedsAttention == true
         ) {
-            if let thread = try? await model.api.project(threadID: project.id) { apply(thread) }
+            if let thread = try? await carriedOrRead(delta.carried?.projection) { apply(thread) }
         }
         // A re-plan can finish as a NEW render job while the editor (or its chat
         // sheet) is open; the thread summary is the authority on the active job.
         if currentProject.runtimeVersion == 2, editorSession.loadState == .loaded,
            fresh.contains(where: { ["generation_ready", "assistant_review"].contains($0.eventType) && $0.payload?["job_id"]?.stringValue != nil }),
-           let thread = try? await model.api.project(threadID: project.id) {
+           let thread = try? await carriedOrRead(delta.carried?.projection) {
             apply(thread)
             await editorSession.adoptLatestJob(thread.summary, api: model.api)
         }
-        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision() }
+        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision(carriedDraft: delta.carried?.draft) }
         if !fresh.isEmpty { scheduleTranscriptSave() }
         return !fresh.isEmpty || threadRevision > revisionBeforeDelta
+    }
+
+    /// The full projection a delta carried, else the separate read the delta used to be followed by.
+    private func carriedOrRead(_ carried: CreationThread?) async throws -> CreationThread {
+        if let carried { return carried }
+        return try await model.api.project(threadID: project.id)
     }
 
     /// Clears `isThinking` once the reply or a render-state event has landed in `events`, no matter
@@ -3841,6 +3968,11 @@ private struct CreationWorkspaceView: View {
         }
         if sendReceipt == nil, stored != nil { restoreSubmission() }
         else if let stored {
+            if sendReceipt?.phase.waitsForFootage == true, !stored.phase.waitsForFootage {
+                // The dispatcher released the held message: follow its thoughts as for a send made here.
+                thoughtRequestID = stored.clientEventID
+                liveThoughtSummaries = []
+            }
             sendReceipt = stored
             if stored.phase == .accepted {
                 thinkingAnchor = stored.afterSequence
@@ -3917,6 +4049,16 @@ private struct CreationWorkspaceView: View {
     private static let approvalTerminalTypes: Set<String> = ["approval_approved", "approval_denied", "approval_cancelled", "approval_expired"]
 
     /// The newest `approval_requested` in `events` that no later event closed, with its approval id.
+    #if DEBUG
+    /// Requests for the reads a delta with events used to be followed by (projection, approval, draft head), so the
+    /// C3 bench can count what one event-bearing delta costs beyond itself.
+    private static func deltaFollowReadCount() -> Int {
+        let counts = PerfCounters.shared.snapshot()
+        return ["GET /creation-threads/:id", "GET /creation-threads/:id/approvals/:id", "GET /creation-threads/:id/draft"]
+            .reduce(0) { $0 + (counts["net \($1)"] ?? 0) }
+    }
+    #endif
+
     private static func pendingApprovalRequest(in events: [ThreadEvent]) -> (event: ThreadEvent, id: UUID)? {
         guard let request = events.last(where: { $0.eventType == "approval_requested" }),
               !events.contains(where: { $0.sequence > request.sequence && approvalTerminalTypes.contains($0.eventType) }),
@@ -4153,6 +4295,18 @@ final class ChatDerivedMemo {
     var clipOrder: ClipOrderThread = .empty
     var askKey: Int?
     var ask = AskFold()
+}
+
+/// The transcript's events with their fingerprint. Only `merge` changes the events, so the fingerprint is worked out
+/// once per change: every row of every redraw reads it, and recomputing it there was O(rows x events) on the main thread.
+struct ChatEventLog {
+    private(set) var events: [ThreadEvent] = []
+    private(set) var fingerprint = ChatFingerprint.events([])
+
+    mutating func merge(_ incoming: [ThreadEvent]) {
+        events = ChatTranscriptHistory.merge(events, with: incoming)
+        fingerprint = ChatFingerprint.events(events)
+    }
 }
 
 /// Cheap identity of a transcript: events are append-only, so id and revision say whether any of them changed.

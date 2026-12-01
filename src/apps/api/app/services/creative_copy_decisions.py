@@ -21,6 +21,7 @@ CREATIVE_COPY_CONFLICT = "creative_copy"
 OPT_WRITE_MY_OWN = "write_my_own"
 OPT_GENERATE = "generate"
 OPT_APPROVE = "approve"
+OPT_APPROVE_TITLE_ONLY = "approve_title_only"
 OPT_REVISE = "revise"
 OPT_CANCEL = "cancel"
 # KRI-1560: one question offering several titles built from what the creator said
@@ -512,7 +513,10 @@ def fold_creative_copy(
                 provenance="generated",
                 question_id=str(selection.get("question_id")),
             )
-        elif option == OPT_APPROVE and question.get("kind") == "creative_copy_wording":
+        elif (
+            option in {OPT_APPROVE, OPT_APPROVE_TITLE_ONLY}
+            and question.get("kind") == "creative_copy_wording"
+        ):
             candidate = normalize_copy(question.get("candidate", ""))
             candidate_digest = hashlib.sha256(candidate.encode()).hexdigest()[:24]
             if candidate and question.get("candidate_digest") == candidate_digest:
@@ -522,7 +526,9 @@ def fold_creative_copy(
                     status="approved",
                     candidate=candidate,
                     approved=candidate,
-                    provenance="generated",
+                    provenance="creator"
+                    if question.get("creator_wording_confirmation")
+                    else "generated",
                     question_id=str(selection.get("question_id")),
                 )
         elif option == OPT_CANCEL:

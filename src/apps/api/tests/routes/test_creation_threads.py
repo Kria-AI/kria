@@ -180,7 +180,7 @@ async def test_kria_client_protocol_treats_absent_or_malformed_headers_as_legacy
 
 
 @pytest.mark.asyncio
-async def test_device_only_capabilities_hide_cloud_only_slide_format(
+async def test_device_only_capabilities_do_not_advertise_slider_to_web(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.services import phone_rollout
@@ -327,18 +327,71 @@ def test_native_picker_keeps_slider_under_the_phone_format_filter(
     assert _available_formats(native_mode=native_mode) == {"montage": "montage"}  # type: ignore[arg-type]
 
 
-def test_global_device_only_cutover_still_hides_slider_in_strict_mode(
+@pytest.mark.asyncio
+async def test_global_device_only_picker_advertises_slider_to_native_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """KRI-599 scope: only the native-only fence regains Slider; the global mode is unchanged."""
     from app.services import phone_rollout
 
     monkeypatch.setattr(settings, "slide_posts_enabled", True)
     monkeypatch.setattr(settings, "ios_device_only_mode", True)
+    monkeypatch.setattr(settings, "ios_native_device_only_enabled", True)
     monkeypatch.setattr(
         phone_rollout, "phone_render_supported_formats", lambda: frozenset({"montage"})
     )
-    assert _available_formats(native_mode="strict") == {"montage": "montage"}
+    user = SimpleNamespace(id=uuid.uuid4())
+    native = await capabilities(user, native_client=True)
+    web = await capabilities(user, native_client=False)
+    assert native["creation_mode"] == "device_only"
+    assert [entry["id"] for entry in native["formats"]] == ["montage", "slides"]
+    assert [entry["id"] for entry in web["formats"]] == ["montage"]
+    assert _available_formats(native_mode="strict") == {"montage": "montage", "slides": "slides"}
+    monkeypatch.setattr(settings, "slide_posts_enabled", False)
+    disabled = await capabilities(user, native_client=True)
+    assert [entry["id"] for entry in disabled["formats"]] == ["montage"]
+
+
+@pytest.mark.asyncio
+async def test_global_device_only_native_slider_tap_selects_slides(monkeypatch):
+    from app.routes import creation_threads as routes
+
+    monkeypatch.setattr(settings, "slide_posts_enabled", True)
+    monkeypatch.setattr(settings, "ios_device_only_mode", True)
+    monkeypatch.setattr(settings, "ios_native_device_only_enabled", True)
+    user = SimpleNamespace(id=uuid.uuid4())
+    thread = SimpleNamespace(
+        id=uuid.uuid4(),
+        creator_id=user.id,
+        status="active",
+        revision=0,
+        active_plan_item_id=uuid.uuid4(),
+        state={},
+        active_job_id=None,
+    )
+    db = Mock(get=AsyncMock(return_value=None), commit=AsyncMock(), refresh=AsyncMock())
+    monkeypatch.setattr(routes, "_load", AsyncMock(return_value=thread))
+    monkeypatch.setattr(routes, "_duplicate", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes, "_reject_input_mutation_while_rendering", AsyncMock())
+    monkeypatch.setattr(routes, "_append", AsyncMock())
+    monkeypatch.setattr(routes, "_response", AsyncMock(return_value=thread))
+
+    response = await routes.action_thread(
+        _request(),
+        str(thread.id),
+        routes.ActionBody(
+            action="select_format",
+            payload={"format": "slides"},
+            client_action_id="slider-picker-test",
+            expected_revision=0,
+        ),
+        user,
+        db,
+        native_client=True,
+        client_protocol=settings.kria_minimum_client_protocol,
+    )
+    assert response.state["edit_format"] == "slides"
+    assert response.state["native_device_only"] is True
+    db.commit.assert_awaited_once()
 
 
 def test_slide_posts_default_on_is_present_in_capability_manifest() -> None:
@@ -363,6 +416,58 @@ async def test_extended_slide_export_capability_is_fail_closed_and_tracks_kill_s
     monkeypatch.setattr(settings, "slide_post_extended_device_export_enabled", True)
     enabled = CreationCapabilitiesOut.model_validate(await capabilities(user, True, 2))
     assert enabled.slide_post_extended_device_export is True
+
+
+@pytest.mark.asyncio
+async def test_keep_preview_on_save_is_announced_only_to_admitted_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.routes.creation_threads import CreationCapabilitiesOut, capabilities  # noqa: PLC0415
+
+    user = SimpleNamespace(id=uuid.uuid4())
+
+    async def announced() -> bool:
+        manifest = CreationCapabilitiesOut.model_validate(await capabilities(user, True, 2))
+        return manifest.editor_keep_preview_on_save
+
+    monkeypatch.setattr(settings, "editor_keep_preview_on_save_enabled", False)
+    monkeypatch.setattr(settings, "editor_keep_preview_on_save_user_ids", ["*"])
+    assert await announced() is False, "the kill switch wins over the allowlist"
+    monkeypatch.setattr(settings, "editor_keep_preview_on_save_enabled", True)
+    monkeypatch.setattr(settings, "editor_keep_preview_on_save_user_ids", [])
+    assert await announced() is False, "an empty allowlist admits nobody"
+    monkeypatch.setattr(settings, "editor_keep_preview_on_save_user_ids", ["someone-else"])
+    assert await announced() is False
+    monkeypatch.setattr(settings, "editor_keep_preview_on_save_user_ids", [f" {user.id} "])
+    assert await announced() is True
+    monkeypatch.setattr(settings, "editor_keep_preview_on_save_user_ids", ["*"])
+    assert await announced() is True
+
+
+@pytest.mark.asyncio
+async def test_disk_first_open_is_announced_only_to_admitted_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.routes.creation_threads import CreationCapabilitiesOut, capabilities  # noqa: PLC0415
+
+    user = SimpleNamespace(id=uuid.uuid4())
+
+    async def announced() -> bool:
+        manifest = CreationCapabilitiesOut.model_validate(await capabilities(user, True, 2))
+        return manifest.editor_disk_first_open
+
+    monkeypatch.setattr(settings, "editor_disk_first_open_enabled", False)
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", ["*"])
+    assert await announced() is False, "the kill switch wins over the allowlist"
+    monkeypatch.setattr(settings, "editor_disk_first_open_enabled", True)
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", [])
+    assert await announced() is False, "an empty allowlist admits nobody"
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", ["someone-else"])
+    assert await announced() is False
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", [f" {user.id} "])
+    assert await announced() is True
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", ["*"])
+    assert await announced() is True
 
 
 def test_chat_format_clip_limits_match_plan_item_setup() -> None:

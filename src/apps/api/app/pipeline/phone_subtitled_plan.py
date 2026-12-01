@@ -331,7 +331,7 @@ def compile_phone_subtitled_plan(
     just without captions (matches the cloud's own "no detectable speech"
     fallback, which ships the clean clip).
 
-    ``caption_style`` is ``"sentence"`` (default, pop-in blocks) or ``"word"``
+    ``caption_style`` is ``"sentence"`` (default, fade-in blocks) or ``"word"``
     (word-by-word lime pop) -- forwarded verbatim to
     `compile_caption_layers`.
 

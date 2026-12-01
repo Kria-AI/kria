@@ -465,7 +465,7 @@ def test_caption_meta_save_applies_every_field_to_the_compiled_recipe(monkeypatc
     assert run.fill.blue == pytest.approx(0x33 / 255)
     assert run.stroke_width == pytest.approx(14)  # outline_px(7) * 2
     assert run.blur_layers == []  # shadow_enabled False, no competing override
-    assert layers[0].anchor_x == pytest.approx(80.0)  # alignment=left safe margin
+    assert layers[0].anchor_x == pytest.approx(0.16 * 1080)  # left guide
 
 
 def test_caption_meta_enabled_false_compiles_no_caption_layers(monkeypatch):

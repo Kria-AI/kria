@@ -394,6 +394,21 @@ class DeltaEvent(BaseModel):
     created_at: datetime
 
 
+def _absent(value: object) -> bool:
+    return value is None
+
+
+class DeltaCarriedStateOut(BaseModel):
+    """KRI-1682: what the phone would read after this delta, each part only when asked for and
+    readable. The bytes are the separate routes' own: `projection` is
+    `GET /creation-threads/{id}?projection=full` (`CreationThreadOut`), `approval` the newest
+    `approval_requested` event's `GET .../approvals/{id}`, `draft` `GET .../draft`."""
+
+    projection: dict[str, Any] | None = Field(default=None, exclude_if=_absent)
+    approval: ApprovalSnapshotOut | None = Field(default=None, exclude_if=_absent)
+    draft: DraftSnapshotOut | None = Field(default=None, exclude_if=_absent)
+
+
 class ThreadDeltaOut(BaseModel):
     thread_id: str
     runtime_version: Literal[2]
@@ -405,6 +420,8 @@ class ThreadDeltaOut(BaseModel):
     before_sequence: int | None = None
     previous_before_sequence: int | None = None
     has_more: bool
+    # Absent unless the phone asked (`carry=`) and `KRIA_DELTA_CARRIES_STATE` admits the account.
+    carried: DeltaCarriedStateOut | None = Field(default=None, exclude_if=_absent)
 
 
 class KriaProblemOut(BaseModel):

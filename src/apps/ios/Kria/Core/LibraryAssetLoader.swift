@@ -1,4 +1,5 @@
 import Foundation
+import KriaMediaEngine
 import Photos
 import PhotosUI
 import SwiftUI
@@ -26,6 +27,29 @@ struct PhotoItemFileLoader {
         try await load(identifier: identifier, hasProvider: !item.supportedContentTypes.isEmpty) {
             try await item.loadTransferable(type: ImportedMedia.self)?.url
         }
+    }
+}
+
+/// The SHA-256 of each exported file, computed from the bytes as they were written, found again by the file's identity.
+/// Staging renames the export and the import hardlinks it, and neither changes the identity, so the import reuses the
+/// digest instead of reading the whole original again (`importAsset(reusing:)`). A file that changed has another identity
+/// and is hashed afresh.
+enum ExportedFingerprints {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var known: [FileIdentity: AssetFingerprint] = [:]
+
+    static func record(_ fingerprint: KnownFingerprint) {
+        lock.lock(); defer { lock.unlock() }
+        // Exports that never reach an import (un-chosen, failed) must not pile up.
+        if known.count >= 64 { known.removeAll() }
+        known[fingerprint.identity] = fingerprint.fingerprint
+    }
+
+    /// The digest recorded for the file now at `url`, removed so it is used once.
+    static func take(for url: URL) -> KnownFingerprint? {
+        guard let identity = try? FileIdentity(of: url) else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return known.removeValue(forKey: identity).map { KnownFingerprint(identity: identity, fingerprint: $0) }
     }
 }
 
@@ -73,10 +97,14 @@ struct PhotosLibraryAssetExporter: LibraryAssetExporting {
         guard FileManager.default.createFile(atPath: destination.path, contents: nil) else { throw LibraryAssetExportError.writeFailed }
         let box = RequestBox()
         do {
-            try await withTaskCancellationHandler {
+            let digest = try await withTaskCancellationHandler {
                 try await Self.stream(resource, to: destination, box: box, maximumBytes: maximumBytes)
             } onCancel: {
                 box.cancel()
+            }
+            // The handle is closed, so the identity is that of the bytes hashed.
+            if let identity = try? FileIdentity(of: destination), identity.size == digest.byteCount {
+                ExportedFingerprints.record(KnownFingerprint(identity: identity, fingerprint: digest))
             }
         } catch {
             try? FileManager.default.removeItem(at: destination)
@@ -91,27 +119,38 @@ struct PhotosLibraryAssetExporter: LibraryAssetExporting {
     }
 
     /// Streams the resource to disk chunk by chunk (never the whole video in memory), allowing the iCloud
-    /// download. Cancelling the task cancels the Photos request.
-    private static func stream(_ resource: PHAssetResource, to destination: URL, box: RequestBox, maximumBytes: Int64?) async throws {
+    /// download. Cancelling the task cancels the Photos request. Returns the SHA-256 of the bytes written, hashed as
+    /// they arrive.
+    private static func stream(_ resource: PHAssetResource, to destination: URL, box: RequestBox, maximumBytes: Int64?) async throws -> AssetFingerprint {
         let handle = try FileHandle(forWritingTo: destination)
         defer { try? handle.close() }
         let options = PHAssetResourceRequestOptions()
         options.isNetworkAccessAllowed = true
         let failure = FailureBox()
         let budget = ReadBudget(maximumBytes)
+        let digest = DigestBox()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let id = PHAssetResourceManager.default().requestData(for: resource, options: options, dataReceivedHandler: { chunk in
                 guard failure.value == nil else { return }
                 guard budget.consume(chunk.count) else {
                     failure.set(LibraryAssetExportError.byteLimitExceeded); box.cancel(); return
                 }
-                do { try handle.write(contentsOf: chunk) } catch { failure.set(error) }
+                do { try handle.write(contentsOf: chunk); digest.update(chunk) } catch { failure.set(error) }
             }, completionHandler: { error in
                 if let error = failure.value ?? error { continuation.resume(throwing: error) }
                 else { continuation.resume() }
             })
             box.set(id)
         }
+        return digest.finalize()
+    }
+
+    private final class DigestBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var hasher = StreamingSHA256()
+        private var count: Int64 = 0
+        func update(_ chunk: Data) { lock.lock(); hasher.update(chunk); count += Int64(chunk.count); lock.unlock() }
+        func finalize() -> AssetFingerprint { lock.lock(); defer { lock.unlock() }; return AssetFingerprint(hex: hasher.finalize(), byteCount: count) }
     }
 
     private final class ReadBudget: @unchecked Sendable {

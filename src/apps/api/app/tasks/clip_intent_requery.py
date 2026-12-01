@@ -33,6 +33,7 @@ from app.services.clip_intent_resolution import (
     vision_query_pending,
 )
 from app.services.content_plan_persona import load_owned_plan_persona_sync
+from app.services.generated_scenes import is_generated_scene
 from app.services.pipeline_trace import pipeline_trace_for
 from app.worker import celery_app
 
@@ -81,6 +82,7 @@ def _owned_asset(db: Any, job: VisionQueryJob) -> PlanItemAsset | None:
         or asset.user_id != job.user_id
         or asset.status != "ready"
         or asset.kind != "video"
+        or is_generated_scene(asset.analysis)
         or asset.deduplicated_to_asset_id is not None
         or asset.gcs_path != job.gcs_path
         or asset.gcs_generation != job.gcs_generation

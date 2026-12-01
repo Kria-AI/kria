@@ -56,7 +56,7 @@ def test_suffix_positions_match_real_cloud_draw_at_every_time(anchor, preserve, 
         assert all(not run.shaped and run.letter_spacing == 0 for run in layer.runs)
 
 
-def test_invalid_suffix_keeps_regular_pop_animation():
+def test_invalid_suffix_keeps_regular_animation():
     layer, _ = compile_text_overlay(
         dict(
             text="Hello world",
@@ -69,7 +69,7 @@ def test_invalid_suffix_keeps_regular_pop_animation():
         layer_id="fallback",
         canvas=Canvas(300, 200),
     )
-    assert layer.effect == "pop-in"
+    assert layer.effect == "fade-in"
 
 
 @pytest.mark.parametrize("effect", ["static", "pop-in", "fade-in"])

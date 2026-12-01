@@ -149,6 +149,20 @@ final class SlidePostImageCache: @unchecked Sendable {
         return try await task.value
     }
 
+    /// Memory, then disk, never the network: for a caller whose URL may have expired.
+    func storedImage(assetID: String, variant: Variant) async -> UIImage? {
+        if let hit = cachedImage(assetID: assetID, variant: variant) { return hit }
+        if bypass { return nil }
+        let key = Self.key(assetID, variant)
+        let file = directory.appending(path: Self.fileName(key))
+        return await Task.detached(priority: .userInitiated) { [self] () -> UIImage? in
+            guard let data = try? Data(contentsOf: file), let image = Self.decode(data, maxPixel: variant.maxPixel) else { return nil }
+            store(image, key: key)
+            lock.withLock { counts.diskHits += 1 }
+            return image
+        }.value
+    }
+
     /// Warms the cache in the background with capped concurrency, in request order (the caller queues the
     /// selected slide's +/-1 previews first, then +/-2, then thumbnails). Failures (including an expired URL)
     /// are ignored. `workingSet` (asset ids) is pinned against eviction. A newer call supersedes an older one.

@@ -2923,9 +2923,9 @@ def _complete_draft_turn(
             if any(op.get("op") == "add_overlay" for op in arguments.operations):
                 from app.services import generated_overlay_pool  # noqa: PLC0415
 
-                pool_assets = generated_overlay_pool.paths_by_asset_id(
+                pool_assets = generated_overlay_pool.pool_by_asset_id(
                     generated_overlay_pool.load_pool_sync(db, item.id, thread.creator_id)
-                    if generated_overlay_pool.enabled_for(variant)
+                    if generated_overlay_pool.enabled_for(variant, thread.creator_id)
                     else []
                 )
             compiled = compile_editor_ops(
@@ -4619,6 +4619,7 @@ def _complete_draft_turn(
                     "can_undo": parent_draft is not None,
                     "receipt_ids": [str(draft_execution.id)],
                     "render_requested": False,
+                    **({"choice_question": plan.choice_question} if plan.choice_question else {}),
                     **repair_receipt,
                     **(
                         {"creative_copy_resolution": planned.creative_copy_resolution}

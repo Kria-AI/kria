@@ -30,12 +30,23 @@ public struct FileFingerprintCache: Sendable {
             return AssetFingerprint(hex: saved.hex, byteCount: saved.byteCount)
         }
         let fingerprint = try fingerprinter.fingerprint(file: file)
-        if let modified {
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let fresh = Record(hex: fingerprint.hex, byteCount: fingerprint.byteCount, modified: modified)
-            if let data = try? JSONEncoder().encode(fresh) { try? data.write(to: record, options: .atomic) }
-        }
+        if let modified { write(fingerprint, modified: modified, to: record) }
         return fingerprint
+    }
+
+    /// Records a fingerprint the caller computed from these exact bytes (a download hashed before it was moved into
+    /// place), so the file's next lookup does not read it again.
+    public func remember(_ fingerprint: AssetFingerprint, for file: URL) {
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
+              (attributes[.size] as? NSNumber)?.int64Value == fingerprint.byteCount,
+              let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 else { return }
+        write(fingerprint, modified: modified, to: recordURL(for: file))
+    }
+
+    private func write(_ fingerprint: AssetFingerprint, modified: TimeInterval, to record: URL) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let fresh = Record(hex: fingerprint.hex, byteCount: fingerprint.byteCount, modified: modified)
+        if let data = try? JSONEncoder().encode(fresh) { try? data.write(to: record, options: .atomic) }
     }
 
     private func recordURL(for file: URL) -> URL {

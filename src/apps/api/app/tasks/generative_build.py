@@ -8411,8 +8411,11 @@ def _run_phone_unified_montage_job(
     contract = read_render_contract(snapshot)
 
     user_id, assignments, brief = _load_unified_montage_inputs(job_id)
+    from app.kria.venue_copy import bind_venue_copy  # noqa: PLC0415
+
+    brief, venue_text = bind_venue_copy(brief, str(all_candidates.get("creator_request") or ""))
     approved_length_plan = _approved_length_plan_envelope(snapshot)
-    view = brief_view(brief)
+    view = brief_view(brief, after_opening_texts=venue_text)
     # The bound brief is the server-owned proof for a creator length. A raw
     # strategy target is deliberately not proof at this worker boundary.
     creator_duration_proven = creator_duration_s(brief=brief) is not None
@@ -8608,6 +8611,21 @@ def _run_phone_unified_montage_job(
         ):
             return None
         raise UnsupportedPhonePlan(message) from asked
+    if venue_text:
+        from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
+        from app.services.creation_text_composition import CreationTextCompositionError  # noqa: PLC0415
+
+        rows = compile_proposal_execution_plan(plan.snapshot)["text_elements"]
+        title_end = next((row["end_s"] for row in rows if row["id"] == "guided-title"), None)
+        if title_end is None or any(
+            not any(
+                row["text"] == req.literal and row["start_s"] >= title_end - 1e-7 for row in rows
+            )
+            for req in venue_text
+        ):
+            raise CreationTextCompositionError(
+                "Verified venue copy does not fit after the opening title"
+            )
     record = plan.record()
     from app.kria.brief_checks import FINAL_SOURCE_CUTS, montage_final_source_cuts  # noqa: PLC0415
 
@@ -20771,10 +20789,11 @@ def _run_phone_narrated_job(
     )
 
 
-def _text_boxes(rows: Sequence[Mapping[str, Any]], start_s: float, end_s: float) -> list[Any]:
+def _text_boxes(
+    rows: Sequence[Mapping[str, Any]], start_s: float, end_s: float, *, canvas: Canvas = PORTRAIT
+) -> list[Any]:
     """The boxes (`NormalizedBox`) of ``rows`` on screen during ``[start_s, end_s)``: styled
     rows are measured, a registered box (``{"box": (l, t, r, b), ...}``) is read as it is."""
-    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
     from app.pipeline.phone_text_style import animation_box, measure_box  # noqa: PLC0415
     from app.pipeline.render_geometry import NormalizedBox  # noqa: PLC0415
 
@@ -20784,9 +20803,7 @@ def _text_boxes(rows: Sequence[Mapping[str, Any]], start_s: float, end_s: float)
             float(row.get("start_s") or 0.0) < end_s and start_s < float(row.get("end_s") or 0.0)
         ):
             continue
-        box = (
-            row["box"] if "box" in row else animation_box(row, measure_box(row, PORTRAIT), PORTRAIT)
-        )
+        box = row["box"] if "box" in row else animation_box(row, measure_box(row, canvas), canvas)
         boxes.append(NormalizedBox(*(float(edge) for edge in box)))
     return boxes
 
@@ -20813,7 +20830,7 @@ def _guided_creator_look(
 ) -> tuple[dict, dict[str, Any]]:
     """KRI-1660: ``raw_plan`` with the intro look she picked in the chat in place of its one
     plain ``guided-title`` row, and the fit receipt. Unchanged without a creator stamp, on a
-    landscape plan, or when the plan draws no plain title (her words as a pin or a label, a
+    plan that draws no plain title (her words as a pin or a label, a
     stack she already has)."""
     from app.pipeline.title_family import title_family_of  # noqa: PLC0415
 
@@ -20822,7 +20839,7 @@ def _guided_creator_look(
         family = [
             i for i, row in enumerate(rows) if title_family_of(row.get("id")) == "guided-title"
         ]
-        if raw_plan.get("output_orientation") == "landscape" or len(family) != 1:
+        if len(family) != 1:
             return raw_plan, {}
         [index] = family
         lanes = ("text_elements", "context_label_text_elements", "narration_label_text_elements")
@@ -20833,6 +20850,7 @@ def _guided_creator_look(
             job_id,
             snapshot,
             route="montage",
+            canvas=canvas_for_orientation(raw_plan.get("output_orientation")),
             timeline_s=float(raw_plan["resolved_duration_s"]),
             language=None,
             shown_rows=others,
@@ -20854,6 +20872,7 @@ def _creator_look_hook(
     route: str,
     timeline_s: float,
     language: str | None,
+    canvas: Canvas = PORTRAIT,
     shown_rows: Sequence[Mapping[str, Any]] = (),
     faces: Sequence[Any] | None = None,
 ) -> tuple[Any, dict[str, Any]]:
@@ -20896,8 +20915,7 @@ def _creator_look_hook(
             register_title_legibility(legible)
             return rows
         from app.agents._schemas.text_element import TextElement  # noqa: PLC0415
-        from app.kria.recipes import Canvas  # noqa: PLC0415
-        from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+        from app.kria.recipes import Canvas as RecipeCanvas  # noqa: PLC0415
         from app.pipeline.phone_guided_plan import UnsupportedPhonePlan  # noqa: PLC0415
         from app.pipeline.phone_narrated_plan import _compile_title_layers  # noqa: PLC0415
         from app.services.phone_text_styling import (  # noqa: PLC0415
@@ -20912,11 +20930,13 @@ def _creator_look_hook(
             [row],
             route=route,
             user_id=owner,
-            canvas=PORTRAIT,
+            canvas=canvas,
             timeline_duration_s=timeline_s,
             language=language,
             faces=_sampled_faces(generation_face_boxes() if faces is None else faces),
-            avoid=_text_boxes([*shown_rows, *(policy.get("_caption_boxes") or [])], start, end),
+            avoid=_text_boxes(
+                [*shown_rows, *(policy.get("_caption_boxes") or [])], start, end, canvas=canvas
+            ),
             frames=generation_title_frames(),
             policy=policy,
         )
@@ -20924,7 +20944,7 @@ def _creator_look_hook(
             try:
                 _compile_title_layers(
                     [TextElement.model_validate(line) for line in rows],
-                    canvas=Canvas(width=PORTRAIT.width, height=PORTRAIT.height),
+                    canvas=RecipeCanvas(width=canvas.width, height=canvas.height),
                     timeline_duration_s=timeline_s,
                 )
             except UnsupportedPhonePlan:
