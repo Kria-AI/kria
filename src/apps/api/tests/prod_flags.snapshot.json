@@ -457,6 +457,10 @@
       "source": "default",
       "value": false
     },
+    "generated_scene_pictures_enabled": {
+      "source": "default",
+      "value": false
+    },
     "generated_scenes_enabled": {
       "source": "default",
       "value": false

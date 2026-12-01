@@ -65,6 +65,8 @@ class SceneRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=1500)
     title: str = Field(default="", max_length=200)
     scene: dict[str, Any]
+    # KRI-1714: what happened to the pictures the design asked for (`scene_pictures.realize`).
+    pictures: dict[str, Any] | None = None
 
 
 def generated_scenes_available(user_id: object) -> bool:
@@ -129,9 +131,9 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
     if not generated_scenes_available(owner_id):
         raise SceneRefused("scenes_unavailable", "Generated scenes are unavailable")
     owned_item(db, owner_id, item_id)
-    digest = hashlib.sha256(
-        json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()
-    ).hexdigest()
+    # A request without pictures keeps the digest it had before they existed.
+    digest_body = body.model_dump(mode="json", exclude={"pictures"} if not body.pictures else None)
+    digest = hashlib.sha256(json.dumps(digest_body, sort_keys=True).encode()).hexdigest()
     # One lock per creator: the daily count and the new row are one decision.
     db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
@@ -164,8 +166,11 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
             "; ".join(f"{e.code} at {e.path}: {e.message}" for e in check.errors),
         )
     assert check.doc is not None
-    if check.doc.asset_ids():
-        raise SceneRefused("scene_pictures_unsupported", "Scenes cannot draw pictures yet")
+    from app.services import scene_pictures  # noqa: PLC0415
+
+    refused = scene_pictures.refusal(db, owner_id, item_id, check.doc.asset_ids())
+    if refused is not None:
+        raise SceneRefused(refused, "A scene draws only her own generated pictures, at most two")
     if not scenes_left_today(db, owner_id):
         raise SceneRefused("scene_limit_reached", "That's all the scenes for today")
     operation = GeneratedMediaOperation(
@@ -180,6 +185,7 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
             "prompt": body.prompt,
             "repairs": [issue.code for issue in check.repairs],
             "render_attempts": 0,
+            **({"pictures": body.pictures} if body.pictures else {}),
         },
         scene_doc=check.doc.model_dump(mode="json"),
     )

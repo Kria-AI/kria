@@ -10,9 +10,14 @@ frame count and a background colour read back from the MP4. Then it runs every c
 failure list in docs/pipelines/generated-scenes.md and five negative controls that skip the
 checker and MUST fail the drawn-text verdicts.
 
-Outputs to `.scene-verify/`: `report.json`, `montage.png` (three decoded frames per reference,
-then the failure-list and control stills) and one MP4 per reference. Exit 1 when a reference
-fails, a failure-list case deviates, a control passes, or a 6-second scene takes 60 s or more.
+Then a picture scene (KRI-1714): a photo background and a cut-out of another aspect, drawn from
+deterministic stand-ins of the image provider's output, at the scale picture scenes ship at and
+at full size for the timing, and the same scene with its pictures gone (images off).
+
+Outputs to `.scene-verify/`: `report.json`, `montage.png` (three decoded frames per reference and
+picture scene, then the failure-list and control stills) and one MP4 per reference. Exit 1 when
+a reference fails, a failure-list case deviates, a control passes, or a 6-second scene takes 60 s
+or more.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from app.pipeline import scene_render
@@ -49,6 +55,11 @@ from app.pipeline.scene_render import (
 
 REFERENCES = Path(__file__).resolve().parents[2] / "prompts" / "scene_references"
 SIX_SECOND_TARGET_S = 60.0
+# The earlier worst Fly x86 estimate over the arm64 measurement of the zooming picture case
+# (46 s over 12.6 s). An estimate, not a measurement: Fly x86 has not been timed.
+X86_OVER_ARM64 = 46 / 12.6
+# A picture scene is at risk when its x86 estimate passes this share of the target.
+AT_RISK_SHARE = 0.75
 _GREEN, _RED, _GREY = (46, 160, 67), (218, 54, 51), (110, 118, 129)
 
 
@@ -458,6 +469,186 @@ def run_control(name: str, raw: dict[str, Any], expected: str, out_dir: Path) ->
     }
 
 
+# --- pictures (KRI-1714) ------------------------------------------------------------------
+
+
+def stub_picture(role: str, seed: int = 1714) -> bytes:
+    """What the image provider hands back, deterministically: a 1024x1536 PNG. A background is a
+    photo-like gradient with grain (it compresses and decodes like a photo, unlike a flat fill);
+    a cut-out is a textured disc on a transparent background."""
+    import io  # noqa: PLC0415
+
+    rng = np.random.default_rng(seed)
+    height, width = 1536, 1024
+    rows = np.linspace(0.0, 1.0, height)[:, None, None]
+    top, bottom = np.array([28, 64, 52]), np.array([150, 186, 92])
+    base = top + (bottom - top) * rows
+    grain = rng.normal(0.0, 18.0, (height, width, 3))
+    pixels = np.clip(base + grain, 0, 255).astype(np.uint8)
+    if role == "background":
+        image = Image.fromarray(pixels, "RGB")
+        draw = ImageDraw.Draw(image)
+        for x in range(0, width, 128):
+            draw.line([(x, 900), (width // 2, 520)], fill=(232, 236, 228), width=6)
+    else:
+        alpha = np.zeros((height, width), dtype=np.uint8)
+        yy, xx = np.mgrid[0:height, 0:width]
+        alpha[(xx - width / 2) ** 2 + (yy - height / 2) ** 2 < 420**2] = 255
+        image = Image.fromarray(np.dstack([pixels, alpha]), "RGBA")
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def picture_answer() -> dict[str, Any]:
+    """A designed picture scene as the designer answers it (KRI-1714): the photo background and
+    the cut-out are asked for in ``pictures`` and drawn by those ids."""
+    backing = {"color": "#141210", "padding": 24, "radius": 18}
+    return {
+        "scene": {
+            "version": 1,
+            "duration_frames": 180,
+            "background": {"type": "picture", "asset_id": "pitch", "dim": 0.45, "zoom": 0.08},
+            "nodes": [
+                {
+                    "id": "ball",
+                    "type": "picture",
+                    "asset_id": "ball",
+                    "x": 540,
+                    "y": 760,
+                    "width": 560,
+                    "height": 560,
+                    "fit": "contain",
+                    "keyframes": {
+                        "opacity": [{"frame": 6, "value": 0}, {"frame": 20, "value": 1}],
+                        "scale": [
+                            {"frame": 6, "value": 0.8},
+                            {"frame": 24, "value": 1, "easing": "ease-out-back"},
+                        ],
+                    },
+                },
+                {
+                    "id": "head",
+                    "type": "text",
+                    "text": "3 in a row",
+                    "font": "Inter",
+                    "size": 92,
+                    "color": "#F4EFE6",
+                    "width": 900,
+                    "max_lines": 1,
+                    "x": 540,
+                    "y": 380,
+                    "backing": backing,
+                },
+                {
+                    "id": "sub",
+                    "type": "text",
+                    "text": "this month",
+                    "font": "Inter",
+                    "size": 56,
+                    "color": "#F4EFE6",
+                    "width": 700,
+                    "max_lines": 1,
+                    "x": 540,
+                    "y": 1100,
+                    "backing": backing,
+                    "keyframes": {
+                        "opacity": [{"frame": 30, "value": 0}, {"frame": 42, "value": 1}]
+                    },
+                },
+            ],
+        },
+        "facts": [{"shown": "3 in a row", "source": "passage", "quote": "We won 3 games in a row"}],
+        "pictures": [
+            {
+                "id": "pitch",
+                "prompt": "A grass football pitch under floodlights at night, seen from the stands",
+                "source": "passage",
+                "quote": "We won 3 games",
+            },
+            {
+                "id": "ball",
+                "prompt": "A worn leather football",
+                "source": "passage",
+                "quote": "3 games",
+            },
+        ],
+    }
+
+
+def _picture_files(directory: Path) -> dict[str, str]:
+    files = {}
+    for asset_id, role, seed in (("pitch", "background", 1), ("ball", "cutout", 2)):
+        path = directory / f"{asset_id}.png"
+        path.write_bytes(stub_picture(role, seed))
+        files[asset_id] = str(path)
+    # A cut-out of another aspect: the renderer bounds it and `contain` letterboxes it.
+    wide = Image.open(files["ball"]).transpose(Image.Transpose.ROTATE_90)
+    wide.save(directory / "ball_wide.png")
+    files["ball"] = str(directory / "ball_wide.png")
+    return files
+
+
+def picture_cases(out_dir: Path) -> list[dict[str, Any]]:
+    """The picture scene at the shipped scale and at full size, then without its pictures."""
+    from app.agents.scene_designer import PassageWord, SceneDesignInput, drop_pictures  # noqa: PLC0415
+    from app.services.scene_pictures import PICTURE_RENDER_SCALE  # noqa: PLC0415
+
+    doc = SceneDoc.model_validate(picture_answer()["scene"])
+    words = "We won 3 games in a row this month.".split()
+    design_input = SceneDesignInput(
+        language="en",
+        prompt="A counter that climbs to 3 wins",
+        passage=[
+            PassageWord(text=w, start_s=i * 0.75, end_s=i * 0.75 + 0.7) for i, w in enumerate(words)
+        ],
+        pictures=2,
+    )
+    without = drop_pictures(doc, doc.asset_ids(), design_input)
+    runs = [
+        ("picture_scene", doc, PICTURE_RENDER_SCALE),
+        ("picture_scene_full_size", doc, 1.0),
+        ("picture_scene_images_off", without, 1.0),
+    ]
+    cases = []
+    with tempfile.TemporaryDirectory() as tmpdir:
+        assets = _picture_files(Path(tmpdir))
+        for name, case_doc, scale in runs:
+            case: dict[str, Any] = {"name": name, "render_scale": scale, "stills": []}
+            if case_doc is None:
+                cases.append({**case, "error": "no scene without pictures", "ok": False})
+                continue
+            video = out_dir / f"{name}.mp4"
+            started = time.perf_counter()
+            try:
+                receipt = render_scene(case_doc, str(video), assets=assets, render_scale=scale)
+                case["error"] = None
+                case["text"] = _verdicts(receipt)
+                case["renderer_ms"] = receipt.renderer_ms
+            except (SceneCheckError, SceneRenderError) as exc:
+                case["error"] = str(exc)
+            case["render_seconds"] = round(time.perf_counter() - started, 2)
+            case["asset_ids"] = sorted(case_doc.asset_ids())
+            if video.is_file():
+                case["probe"] = probe_video(str(video))
+                for frame in (12, case_doc.duration_frames // 2, case_doc.duration_frames - 6):
+                    png = out_dir / "frames" / f"{name}_{frame:03d}.png"
+                    _extract_frame(str(video), frame, str(png))
+                    case["stills"].append(str(png.relative_to(out_dir)))
+            estimate = round(case["render_seconds"] * X86_OVER_ARM64, 1)
+            case["x86_estimate_seconds"] = estimate
+            case["at_risk"] = estimate >= AT_RISK_SHARE * SIX_SECOND_TARGET_S
+            case["ok"] = bool(
+                case["error"] is None
+                and video.is_file()
+                and case["probe"]["frames"] == case_doc.duration_frames
+                and case["render_seconds"] < SIX_SECOND_TARGET_S
+                and (name != "picture_scene_images_off" or not case["asset_ids"])
+            )
+            cases.append(case)
+    return cases
+
+
 # --- montage -----------------------------------------------------------------------------
 
 
@@ -466,6 +657,9 @@ def build_montage(report: dict[str, Any], out_dir: Path) -> None:
     tiles: list[tuple[str, bool, list[str]]] = []
     for case in report["references"]:
         tiles.append((f"{case['name']} {case['render_seconds']}s", case["ok"], case["stills"]))
+    for case in report["pictures"]:
+        label = f"{case['name']} x{case['render_scale']} {case.get('render_seconds')}s"
+        tiles.append((label, case["ok"], case["stills"]))
     for section in ("failure_list", "controls"):
         for case in report[section]:
             if case.get("stills"):
@@ -513,11 +707,13 @@ def run(out_dir: Path, *, render_scale: float, only: str | None) -> dict[str, An
         "render_scale": render_scale,
         "target": {"six_second_scene_seconds": SIX_SECOND_TARGET_S},
         "references": references,
+        "pictures": [],
         "failure_list": [],
         "streaming": [],
         "controls": [],
     }
     if only is None:
+        report["pictures"] = picture_cases(out_dir)
         with tempfile.TemporaryDirectory() as tmpdir:
             assets = {"photo": str(Path(tmpdir) / "photo.png"), "bg": str(Path(tmpdir) / "bg.png")}
             _png(Path(assets["photo"]), (196, 92, 40), (1200, 900))
@@ -531,6 +727,7 @@ def run(out_dir: Path, *, render_scale: float, only: str | None) -> dict[str, An
         ]
     sections: list[Callable[[], list[dict[str, Any]]]] = [
         lambda: report["references"],
+        lambda: report["pictures"],
         lambda: report["failure_list"],
         lambda: report["streaming"],
         lambda: report["controls"],
@@ -559,6 +756,13 @@ def main(argv: list[str] | None = None) -> int:
             f"  [{'PASS' if case['ok'] else 'FAIL'}] {case['name']}: {case['render_seconds']}s"
             + (f" {case['error']}" if case.get("error") else "")
             + (f" {bad}" if bad else "")
+        )
+    for case in report["pictures"]:
+        print(
+            f"  [{'PASS' if case['ok'] else 'FAIL'}] {case['name']} x{case['render_scale']}: "
+            f"{case.get('render_seconds')}s (x86 estimate {case.get('x86_estimate_seconds')}s"
+            f"{', AT RISK' if case.get('at_risk') else ''})"
+            + (f" {case['error']}" if case.get("error") else "")
         )
     for section in ("failure_list", "streaming", "controls"):
         for case in report[section]:

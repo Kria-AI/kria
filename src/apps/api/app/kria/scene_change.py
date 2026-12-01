@@ -169,7 +169,7 @@ def _card_row(sets: dict[str, Any], card_id: str) -> tuple[str, dict[str, Any], 
     return found[0]
 
 
-def _spec(row: dict[str, Any], change: dict[str, Any]) -> SceneChange:
+def _spec(row: dict[str, Any], change: dict[str, Any], rec: dict[str, Any]) -> SceneChange:
     return SceneChange(
         kind=change["kind"],
         card_id=row["placement_id"],
@@ -178,6 +178,8 @@ def _spec(row: dict[str, Any], change: dict[str, Any]) -> SceneChange:
         prompt_by_creator=change["prompt_by_creator"],
         title=row["title"],
         words=tuple((key, text) for key, text in change["words"] or []),
+        # A changed scene may make the pictures she agreed to when she picked it (KRI-1714).
+        pictures=rec.get("pictures", 0),
     )
 
 
@@ -282,7 +284,7 @@ async def begin_change(
             await db.commit()
         else:
             await db.rollback()
-        return None, _spec(row, change), item_id
+        return None, _spec(row, change, rec), item_id
     if body.empty:
         raise HTTPException(404, "Change not found")
     if row["state"] != "ready":
@@ -311,7 +313,7 @@ async def begin_change(
     changes.append(change)
     del changes[:-MAX_CHANGES]
     await _save(db, thread, sets, set_id)
-    return None, _spec(row, change), item_id
+    return None, _spec(row, change, rec), item_id
 
 
 async def finish_change(

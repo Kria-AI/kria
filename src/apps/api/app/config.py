@@ -798,6 +798,12 @@ class Settings(BaseSettings):
     generated_scenes_enabled: bool = False
     generated_scenes_user_ids: list[str] = []
     generated_scenes_daily_limit: int = Field(default=20, ge=0, le=200)
+    # KRI-1714: generated pictures inside scenes, the paid part. Also needs every image gate above
+    # (`generated_media_enabled("image")`) and the scene gate, and a creator who agreed to
+    # pictures on the scene card. Each picture spends the `image` capability under the ledger
+    # feature `generated_scene_picture`. Off = new scene sets offer no pictures and a make
+    # designs without them. Apply: fly secret + restart api and worker.
+    generated_scene_pictures_enabled: bool = False
     generated_media_billing_organization: str = ""
     generated_media_max_request_usd: float = Field(default=0, ge=0, le=2.0)
     ai_openai_monthly_budget_usd: float = Field(default=0, ge=0, le=1000)

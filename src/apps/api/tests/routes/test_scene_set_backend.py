@@ -267,7 +267,7 @@ async def test_w6_a_repeat_while_a_retry_designs_waits_too(world):
     (row,) = (s for s in view.scenes if s.state == "making")
     await chain.make(world, set_id, row.id)
 
-    def broken(doc, out_path):  # noqa: ANN001, ANN202
+    def broken(doc, out_path, **_):  # noqa: ANN001, ANN003, ANN202
         raise RuntimeError("renderer crashed")
 
     chain.render_pending(world, render=broken)
@@ -405,7 +405,7 @@ async def test_w11_a_failed_render_retries_as_a_new_attempt(world):
     (row,) = (s for s in view.scenes if s.state == "making")
     await chain.make(world, set_id, row.id)
 
-    def broken(doc, out_path):  # noqa: ANN001, ANN202
+    def broken(doc, out_path, **_):  # noqa: ANN001, ANN003, ANN202
         raise RuntimeError("renderer crashed")
 
     chain.render_pending(world, render=broken)
