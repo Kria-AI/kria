@@ -12,7 +12,9 @@ The chain is the ticket's done-when:
 2. The set holds four text-only ideas. Nothing is designed or rendered yet.
 3. The creator picks two of the four and edits the prompt of one.
 4. Each picked scene is designed once, made into a video in Visuals by the real render task, and
-   placed full screen over its passage as a new draft revision.
+   placed full screen over its passage as a new draft revision. A Save of that draft (the real
+   commit preparation and device recipe, nothing persisted) plays both scenes muted on the
+   full-screen track at their windows.
 5. Undo takes out exactly the first scene. The second stays, and undoing twice changes the draft
    once.
 

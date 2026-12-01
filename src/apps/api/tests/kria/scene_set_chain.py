@@ -391,6 +391,33 @@ def drafts(world: World) -> int:
         )
 
 
+def save_plays(world: World) -> dict[str, Any]:
+    """What the phone would play if the creator saved the draft now: the Save the native editor
+    posts (the head's cards), through the real commit preparation and the device recipe (the
+    KRI-1706 S2 path). Nothing is persisted."""
+    from app.services.device_render import device_status
+    from tests.e2e_suggestions.test_r9_place_generated_image import commit, load_job
+
+    draft = head(world)
+    cards = (draft.snapshot_json or {}).get("editor_payload", {}).get("media_overlays") or []
+    job = load_job(world)
+    prep = commit(job, world, media_overlays=list(cards))
+    track = next(
+        t
+        for t in device_status(job, "subtitled").request.recipe.tracks
+        if t.id == "subtitled-fullscreen"
+    )
+    scenes = [c for c in track.clips if round(c.timeline_start, 3) in (2.6, 9.8)]
+    return {
+        "destination": prep["render_destination"],
+        "windows": sorted(
+            [round(c.timeline_start, 3), round(c.timeline_start + c.source_duration, 3)]
+            for c in track.clips
+        ),
+        "muted": bool(scenes) and all(c.volume == 0 for c in scenes),
+    }
+
+
 async def run_done_when(world: World) -> dict[str, Any]:
     """The ticket's done-when, from ``fixture.json``: every check with its evidence."""
     from app.kria import scene_set
@@ -445,6 +472,14 @@ async def run_done_when(world: World) -> dict[str, Any]:
     cards = scene_cards(world)
     windows = sorted([card["start_s"], card["end_s"]] for card in cards)
     check("placed full screen over their passages", windows == expect["windows"], windows)
+    saved = save_plays(world)
+    check(
+        "a Save of the draft plays both scenes full screen, muted, at their windows",
+        saved["destination"] == "device"
+        and [w for w in saved["windows"] if w in expect["windows"]] == expect["windows"]
+        and saved["muted"],
+        saved,
+    )
     docs = {str(op.id): op.scene_doc for op in operations(world)}
     edited = next(s for s in done.values() if s.prompt == EDITED_PROMPT)
     shown = [node.get("text") for node in docs[edited.operation_id]["nodes"]]

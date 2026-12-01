@@ -155,7 +155,7 @@ async def test_w2_two_picked_one_edited_both_placed_and_undo_takes_one_out(world
     report = await chain.run_done_when(world)
     failed = [c for c in report["checks"] if not c["ok"]]
     assert report["verdict"] == "VERIFIED", failed
-    assert len(report["checks"]) == 11
+    assert len(report["checks"]) == 12
     assert chain.head(world).parent_draft_id is not None, "the draft's own Undo can revert it"
 
 
