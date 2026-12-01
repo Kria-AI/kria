@@ -440,8 +440,9 @@ final class PerfTokenState: @unchecked Sendable {
 }
 
 /// Serves the gallery's poster and video URLs (`https://fixture-posters.invalid/<id>.jpg?sig=...`) from a bundled
-/// image, with the fixture latency, and counts every one that reaches "the network". Registered process-wide so
-/// `AsyncImage` and `URLSession.shared` are intercepted, not only the fixture API session.
+/// image, with the fixture latency, and counts every one that reaches "the network". Registered process-wide for
+/// `URLSession.shared`, and added to every session configuration made after launch, because `AsyncImage` loads
+/// through its own session, which never consults the process-wide list (its chat thumbnails were never counted).
 final class PerfPosterURLProtocol: URLProtocol, @unchecked Sendable {
     static let host = "fixture-posters.invalid"
     private static let posters = ["montage", "voiceover", "broll", "talking", "trulli-street", "lisbon"]
@@ -450,7 +451,21 @@ final class PerfPosterURLProtocol: URLProtocol, @unchecked Sendable {
     static func registerIfNeeded() {
         guard PerfFixture.galleryItemCount > 0 || PerfFixture.seedMediaCount > 0 else { return }
         URLProtocol.registerClass(PerfPosterURLProtocol.self)
+        for name in ["defaultSessionConfiguration", "ephemeralSessionConfiguration"] { addToNewConfigurations(name) }
         PerfCounters.shared.increment("poster.protocolRegistered")
+    }
+
+    private static func addToNewConfigurations(_ name: String) {
+        let selector = NSSelectorFromString(name)
+        guard let method = class_getClassMethod(URLSessionConfiguration.self, selector) else { return }
+        typealias Make = @convention(c) (AnyClass, Selector) -> URLSessionConfiguration
+        let original = unsafeBitCast(method_getImplementation(method), to: Make.self)
+        let replacement: @convention(block) (AnyClass) -> URLSessionConfiguration = { type in
+            let configuration = original(type, selector)
+            configuration.protocolClasses = [PerfPosterURLProtocol.self] + (configuration.protocolClasses ?? [])
+            return configuration
+        }
+        method_setImplementation(method, imp_implementationWithBlock(replacement))
     }
 
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == host }
