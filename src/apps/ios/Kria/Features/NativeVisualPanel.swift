@@ -35,9 +35,10 @@ struct NativeVisualPanel: View {
     private var style: [String: JSONValue] { NativeVisualAuthoring.style(for: raw) }
     private var animation: [String: JSONValue] { style["animation"]?.objectValue ?? [:] }
     private var mediaSelected: Bool { selected?.kind == .mediaOverlay || block?.kind == "media" }
+    private var sceneSegmentSelected: Bool { session.isSceneSegment(selected) }
     private var canEditSelection: Bool {
         switch selected?.kind {
-        case .mediaOverlay: return selected.map { session.canEdit(session.mediaOverlaySection(id: $0.id)) } ?? false
+        case .mediaOverlay: return selected.map { session.canEdit(session.mediaOverlaySection(id: $0.id)) && !session.isSceneSegment($0) } ?? false
         case .visualBlock: return session.canEdit(.visualBlocks)
         case .motionScene: return session.canEdit(.motionScenes)
         case .cameraEffect: return session.canEdit(.cameraEffects)
@@ -46,7 +47,7 @@ struct NativeVisualPanel: View {
     }
 
     private var editorTabs: [Tab] {
-        guard selected != nil else { return [] }
+        guard selected != nil, !sceneSegmentSelected else { return [] }
         return mediaSelected || cardElement != nil ? [.edit, .animation] : [.edit]
     }
     // Transitions is the one Visuals category deliberately available on
@@ -73,7 +74,7 @@ struct NativeVisualPanel: View {
     private var addAction: (() -> Void)? { selected == nil ? nil : { openLibrary() } }
 
     private var removeAction: (() -> Void)? {
-        guard let selected else { return nil }
+        guard let selected, !session.isSceneSegment(selected) else { return nil }
         return { session.removeVisualSelection(selected); openLibrary() }
     }
 
@@ -110,7 +111,7 @@ struct NativeVisualPanel: View {
                     .accessibilityIdentifier("native-editor-pending-visual-import")
                 }
                 // KRI-1264: a Talking card that zooms and animates has only its fit closed, and the Fit row says so.
-                if mediaSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
+                if mediaSelected && !sceneSegmentSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
                     Text(styleUnavailableNote)
                         .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                         .accessibilityIdentifier("native-editor-visual-style-unavailable")
@@ -122,6 +123,12 @@ struct NativeVisualPanel: View {
                             session.select(.init(kind: row.kind == .text ? .text : .visualBlock, id: row.id))
                         })
                     } else { browse }
+                } else if sceneSegmentSelected {
+                    // KRI-1737: the take pauses for this scene; nothing here moves or changes it.
+                    Text("This scene plays as its own part of the video. To take it out, use Undo or ask Kria.")
+                        .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("native-editor-scene-segment-locked")
                 } else {
                     switch panelDrafts.visualTab {
                     case .edit:

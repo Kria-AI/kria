@@ -1445,7 +1445,7 @@
     },
     "scene_segments_min_client_protocol": {
       "source": "default",
-      "value": 999
+      "value": 69
     },
     "scene_set_min_client_protocol": {
       "source": "default",

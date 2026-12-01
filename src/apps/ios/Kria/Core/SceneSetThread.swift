@@ -7,6 +7,8 @@ struct SceneSet: Equatable, Identifiable, Sendable {
 
     struct Scene: Equatable, Identifiable, Sendable {
         enum State: String, Sendable { case idea, passed, making, ready, failed, undone }
+        /// KRI-1737: `cover` plays over her video; `segment` pauses it, so the video grows by the scene's length.
+        enum Mode: String, Sendable { case cover, segment }
         let id: String
         let title: String
         /// What Kria proposed the scene shows; an unedited pick is made from these words.
@@ -27,6 +29,13 @@ struct SceneSet: Equatable, Identifiable, Sendable {
         var change: SceneChange? = nil
         /// The change Undo takes back. Nil: Undo takes the scene out.
         var undoChangeID: String? = nil
+        /// What Kria proposed. A made scene says how it was placed: a build or edit that cannot pause gets a cover.
+        var mode: Mode = .cover
+
+        var placedMode: Mode {
+            guard let placementID else { return mode }
+            return placementID.hasPrefix("scene-segment-") ? .segment : .cover
+        }
 
         /// Only a failed scene whose reservation was released. `retryable: false` may already have been paid for.
         var canRetry: Bool { state == .failed && retryable }
@@ -69,7 +78,8 @@ struct SceneSet: Equatable, Identifiable, Sendable {
                 length: number(row["length_s"]), own: row["own"] == .bool(true), prompt: row["prompt"]?.stringValue ?? "",
                 state: state, retryable: row["retryable"] == .bool(true),
                 operationID: row["operation_id"]?.stringValue, placementID: row["placement_id"]?.stringValue,
-                change: SceneChange.parse(row["change"]), undoChangeID: row["undo_change_id"]?.stringValue))
+                change: SceneChange.parse(row["change"]), undoChangeID: row["undo_change_id"]?.stringValue,
+                mode: row["mode"]?.stringValue.flatMap(Scene.Mode.init(rawValue:)) ?? .cover))
         }
         return SceneSet(id: id, phase: phase, maxScenes: number(payload["max_scenes"]).map(Int.init) ?? 4,
                         skipped: payload["skipped"]?.stringValue, scenes: scenes)

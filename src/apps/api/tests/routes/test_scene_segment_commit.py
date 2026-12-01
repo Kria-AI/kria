@@ -405,6 +405,59 @@ def test_an_older_build_is_not_offered_the_pause(monkeypatch):
     assert ops == [None]
 
 
+def test_an_older_build_keeps_a_scene_it_leaves_alone_and_must_update_to_change_one(monkeypatch):
+    """KRI-1737: the editor read sends the segment row to every build. One below the floor (or
+    without `sceneSegments`) cannot lock it, so it may drag or delete it like a card; the pause
+    and the lanes after it would not move with it. Its Save keeps an untouched row and refuses
+    a changed one instead of desyncing every caption after the scene."""
+    job = segment_job(monkeypatch)
+    _draft_and_save(job, [{"op": "add_scene_segment", "asset_id": BETWEEN, "at_s": GAP_S}])
+    pinned = _main(job)
+    rows = project_phone_subtitled_editor_sections(
+        job.assembly_plan, job.assembly_plan["variants"][0]
+    )["media_overlays"]
+    assert [r["id"] for r in rows if r["display_mode"] == "segment"] == [f"scene-segment-{BETWEEN}"]
+
+    def save(media_overlays):
+        variant = job.assembly_plan["variants"][0]
+        gj.prepare_editor_commit(
+            job,
+            "subtitled",
+            gj.EditorCommitRequest(
+                base_generation=gj.variant_render_baseline(variant), media_overlays=media_overlays
+            ),
+            user_id="owner",
+            plan_item_id="item",
+        )
+
+    moved = [
+        {**r, "start_s": r["start_s"] + 1.0, "end_s": r["end_s"] + 1.0}
+        if r["display_mode"] == "segment"
+        else r
+        for r in rows
+    ]
+    deleted = [r for r in rows if r["display_mode"] != "segment"]
+    for protocol, features in (
+        (settings.scene_segments_min_client_protocol - 1, SCENE_SEGMENTS_FEATURE),
+        (settings.scene_segments_min_client_protocol, ""),
+    ):
+        clear_request_context()
+        set_client_protocol(protocol)
+        set_client_features(features)
+        save(rows)
+        assert _main(job) == pinned, "left alone, the scene stays where the recipe plays it"
+        for changed in (moved, deleted):
+            with pytest.raises(HTTPException) as refused:
+                save(changed)
+            assert refused.value.status_code == 426
+            assert refused.value.detail == {
+                "code": "client_update_required",
+                "feature": "scene_segments",
+                "minimum_client_protocol": settings.scene_segments_min_client_protocol,
+            }
+            assert _main(job) == pinned
+
+
 def test_a_lane_the_pause_cannot_move_refuses_it(monkeypatch):
     job = segment_job(monkeypatch)
     job.assembly_plan["variants"][0]["color_moments"] = {

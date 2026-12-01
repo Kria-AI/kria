@@ -2039,6 +2039,66 @@ import KriaMediaEngine
         XCTAssertEqual(try XCTUnwrap(muted.tracks.first { $0.kind == .video }?.clips)[1].volume, 0)
     }
 
+    /// KRI-1737: the recipe plays a scene on its main track at volume 0 while the take pauses. The preview holds one
+    /// muted frame of the take for the scene's length and draws the segment row full screen over exactly that gap, under
+    /// every card and caption; a document whose gap disagrees with its row is not previewed at all.
+    func testSceneSegmentPlaysFullScreenOverAMutedPauseOfTheTake() throws {
+        let scene = EditorTimedEffect(id: "scene-segment-b", startS: 5, endS: 8, kind: "video",
+            raw: ["kind": .string("video"), "display_mode": .string("segment"), "position": .string("custom"), "src_gcs_path": .string("s.mp4"),
+                  "clip_trim_start_s": .number(0), "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(1), "z": .number(0)])
+        let pip = EditorTimedEffect(id: "card", startS: 8.5, endS: 9.5, kind: "image",
+            raw: ["kind": .string("image"), "display_mode": .string("pip"), "scale": .number(0.35), "z": .number(-5)])
+        var document = EditorDocument(editFormat: "subtitled", captionCues: [.init(id: "after", startS: 9, endS: 10, text: "after the scene")],
+            mediaOverlays: [pip, scene], capabilities: ["timeline": .init(editable: false)], revision: .init(baseGeneration: "g"))
+        document = try NativePhoneTalkingSource.hydrate(document, speakers: [.init(clipIndex: 0, duration: 20)])
+        let projection = NativeEditorInteraction.timelineProjection(slots: document.clips, carousel: nil)
+        func clips(_ document: EditorDocument) -> [EditorClip] {
+            projection.clipWindows.map { window in
+                let slot = document.clips[window.sourceIndex]
+                let span = slot.raw["native_source_span_s"]?.numberValue ?? (slot.durationS ?? 0)
+                return EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: slot.clipIndex, start: window.start, end: window.end,
+                    trimIn: slot.inS, trimOut: slot.inS + span, sourceDuration: 20, muted: slot.raw["muted"] == .bool(true), slotID: slot.id)
+            }
+        }
+        let take = ResolvedEditorSource(clipIndex: 0, mediaID: "take", asset: MediaAsset(id: "take", relativePath: "take.mov",
+            fingerprint: AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100), duration: 20), url: URL(fileURLWithPath: "/fixture/take.mov"))
+        func media(_ id: String, duration: Double?, size: MediaSize) -> ResolvedEditorSource {
+            ResolvedEditorSource(preserveAlpha: false, clipIndex: -1, mediaID: id, asset: MediaAsset(id: id, relativePath: "\(id).mp4",
+                fingerprint: AssetFingerprint(hex: String(repeating: "b", count: 64), byteCount: 50), duration: duration, naturalSize: size),
+                url: URL(fileURLWithPath: "/fixture/\(id).mp4"))
+        }
+        let items = [NativeEditorTimelineItem(selection: .init(kind: .mediaOverlay, id: "scene-segment-b"), start: 5, end: 8),
+                     NativeEditorTimelineItem(selection: .init(kind: .mediaOverlay, id: "card"), start: 8.5, end: 9.5),
+                     NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "after"), start: 9, end: 10)]
+        let mediaSources = ["overlay:scene-segment-b": media("scene", duration: 3, size: MediaSize(width: 1080, height: 1920)),
+                            "overlay:card": media("card", duration: nil, size: MediaSize(width: 400, height: 400))]
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let recipe = try compiler.compile(document: document, clips: clips(document), items: items, sources: [0: take],
+                                          mediaSources: mediaSources, deviceCaptions: true).recipe
+        XCTAssertNoThrow(try recipe.validate())
+        XCTAssertEqual(TimelineMath.totalDuration(of: recipe), 23, accuracy: 0.001, "the video grows by the scene")
+        let video = try XCTUnwrap(recipe.tracks.first { $0.kind == .video }?.clips)
+        XCTAssertEqual(video.map(\.timelineStart), [0, 5, 8])
+        XCTAssertEqual(video[1].volume, 0, "nothing of the take is heard under the scene")
+        XCTAssertEqual(video[1].sourceDuration, 1.0 / 30, accuracy: 0.000_001)
+        XCTAssertEqual(try XCTUnwrap(video[1].holdDuration), 3 - 1.0 / 30, accuracy: 0.000_001, "one frame held for the scene's length")
+        XCTAssertEqual(video[2].sourceStart, 5, "the take resumes at the second it stopped")
+        let cards = try XCTUnwrap(recipe.tracks.first { $0.id == "overlays" }?.clips)
+        XCTAssertEqual(cards.map(\.id), ["overlay:scene-segment-b", "overlay:card"], "the scene is the lowest card, as on the main track")
+        XCTAssertEqual(cards[0].timelineStart, 5)
+        XCTAssertEqual(cards[0].sourceDuration, 3, accuracy: 0.000_001, "the whole scene plays")
+        XCTAssertEqual(cards[0].transform, .identity, "full screen")
+        XCTAssertEqual(cards[0].volume, 0)
+        XCTAssertEqual(try XCTUnwrap(recipe.textLayers.first).start, 9, accuracy: 0.001, "captions stay on the shifted clock")
+
+        var stale = document
+        stale.mediaOverlays[1].startS = 6; stale.mediaOverlays[1].endS = 9
+        let staleItems = [NativeEditorTimelineItem(selection: .init(kind: .mediaOverlay, id: "scene-segment-b"), start: 6, end: 9)] + items.dropFirst()
+        XCTAssertThrowsError(try compiler.compile(document: stale, clips: clips(stale), items: staleItems, sources: [0: take],
+                                                  mediaSources: mediaSources, deviceCaptions: true),
+                             "a row the take does not pause for is never previewed over a playing take")
+    }
+
     func testClipTrimAndAuthoredTextCompileFromPublicDocument() throws {
         let id = UUID()
         let clip = EditorClip(id: id, assetID: UUID(), sourceClipIndex: 2, start: 0, end: 4,

@@ -35,6 +35,17 @@ enum SceneCardText {
         return scene.quoteStart.map { "\(quote) · \(clock($0))" } ?? quote
     }
 
+    /// KRI-1737: whether the scene plays over her video or pauses it, so she knows the video gets longer.
+    static func modeLine(_ mode: SceneSet.Scene.Mode, length: Double?) -> String {
+        switch (mode, length) {
+        case (.segment, let length?):
+            let added = Duration.seconds(length.rounded()).formatted(.units(allowed: [.seconds], width: .abbreviated))
+            return String(localized: "Plays on its own · video gets \(added) longer")
+        case (.segment, nil): return String(localized: "Plays on its own · video gets longer")
+        case (.cover, _): return String(localized: "Plays over your video")
+        }
+    }
+
     static func timeLine(_ scene: SceneSet.Scene) -> String {
         guard let start = scene.start else { return String(localized: "Your scene") }
         guard let length = scene.length else { return clock(start) }
@@ -92,7 +103,8 @@ private struct SceneIdeasCard: View {
         KriaQuestionCard(title: String(localized: "Add scenes"), helper: ideas.isEmpty ? SceneCardText.skipped(current.skipped) : nil) {
             VStack(spacing: 8) {
                 ForEach(Array(ideas.enumerated()), id: \.element.id) { index, scene in
-                    SceneChoiceRow(title: scene.title, quote: SceneCardText.quoteLine(scene), prompt: draft.prompt(for: scene),
+                    SceneChoiceRow(title: scene.title, quote: SceneCardText.quoteLine(scene),
+                                   mode: SceneCardText.modeLine(scene.mode, length: scene.length), prompt: draft.prompt(for: scene),
                                    isEdited: draft.isEdited(scene.id), isPicked: draft.isPicked(scene.id),
                                    isLocked: isSending || (draft.isFull && !draft.isPicked(scene.id)), identifier: "scene-idea-\(index)",
                                    toggle: { change { $0.toggle(idea: scene.id) } }, edit: { change { $0.beginEdit(scene) } })
@@ -163,6 +175,7 @@ private struct SceneIdeasCard: View {
 private struct SceneChoiceRow: View {
     let title: String
     let quote: String?
+    var mode: String? = nil
     let prompt: String
     let isEdited: Bool
     let isPicked: Bool
@@ -182,6 +195,9 @@ private struct SceneChoiceRow: View {
                             Text(quote).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                         }
                         Text(prompt).kriaType(.label).foregroundStyle(KriaColor.ink)
+                        if let mode {
+                            Text(mode).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        }
                         if isEdited {
                             Text("Edited").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                         }
@@ -494,6 +510,10 @@ private struct SceneProgressRow: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(scene.title).kriaType(.button).foregroundStyle(scene.state == .undone ? KriaColor.mutedInk : KriaColor.ink)
             Text(SceneCardText.timeLine(scene)).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+            if scene.state == .making || scene.state == .ready {
+                Text(SceneCardText.modeLine(scene.placedMode, length: scene.length)).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("scene-mode-\(index)")
+            }
             state
         }
         .multilineTextAlignment(.leading)

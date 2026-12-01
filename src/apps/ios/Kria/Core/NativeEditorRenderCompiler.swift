@@ -584,12 +584,23 @@ enum CaptionGuides {
         // `_compile_fullscreen_track`). The preview follows it so what the creator sees is what exports.
         // Cloud variants keep the legacy ffmpeg order: cards above text, in z order.
         let cardsFollowDeviceRecipe = deviceCaptions
-        func isFullscreenCard(_ card: EditorTimedEffect) -> Bool { card.raw["display_mode"]?.stringValue == "fullscreen" }
+        // KRI-1737: a scene the take pauses for plays on the recipe's main track, under every card, while the take holds
+        // one muted frame (`NativePhoneTalkingSource`). The preview draws its row full screen over exactly that gap.
+        func isFullscreenCard(_ card: EditorTimedEffect) -> Bool { card.raw["display_mode"]?.stringValue == "fullscreen" || card.isSceneSegment }
+        for scene in document.mediaOverlays where scene.isSceneSegment {
+            let gap = clips.first { clip in
+                document.clips.first { $0.id == clip.slotID }?.raw[NativePhoneTalkingSource.sceneSegmentField] == .string(scene.id)
+            }
+            guard let gap, let item = items.first(where: { $0.kind == .mediaOverlay && $0.id == scene.id }),
+                  abs(gap.start - item.start) < 0.002, abs(gap.end - item.end) < 0.002 else {
+                throw NativeEditorRenderError.unsupportedLane("scene segment")
+            }
+        }
         let orderedCards: [EditorTimedEffect]
         if cardsFollowDeviceRecipe {
             func z(_ card: EditorTimedEffect) -> Double { card.raw["z"]?.numberValue ?? 0 }
             let fullscreenCards = document.previewMediaOverlays.filter(isFullscreenCard)
-                .sorted { ($0.startS, $0.endS, $0.id) < ($1.startS, $1.endS, $1.id) }
+                .sorted { ($0.isSceneSegment ? 0 : 1, $0.startS, $0.endS, $0.id) < ($1.isSceneSegment ? 0 : 1, $1.startS, $1.endS, $1.id) }
             let pipCards = document.previewMediaOverlays.filter { !isFullscreenCard($0) }
                 .sorted { (z($0), $0.startS, $0.id) < (z($1), $1.startS, $1.id) }
             orderedCards = fullscreenCards + pipCards
@@ -624,7 +635,7 @@ enum CaptionGuides {
             let timedFade = document.phoneTimedCards.contains { $0.id == overlay.id } && overlay.raw["fade"]?.boolValue == true
             let fadeIn = timedFade || overlay.raw["entrance_token"] == .string("fade")
             let fadeOut = timedFade || overlay.raw["exit_token"] == .string("fade")
-            let fullscreen = overlay.raw["display_mode"]?.stringValue == "fullscreen"
+            let fullscreen = isFullscreenCard(overlay)
             let width = Double(canvas.width), height = Double(canvas.height)
             let coverWidth = size.width * max(width / size.width, height / size.height)
             let cardWidth = (width * (overlay.raw["scale"]?.numberValue ?? 0.35)).rounded(.toNearestOrEven)

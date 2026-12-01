@@ -81,10 +81,10 @@ def generated_scenes_available(user_id: object) -> bool:
     )
 
 
-def scene_segments_available(user_id: object) -> bool:
-    """May a made scene pause this account's Talking take (KRI-1715): scenes are available and
-    the build locks and previews a scene that is its own part of the video. A request names
-    ``sceneSegments``; a chat turn's worker reads the sending build's protocol."""
+def scene_segments_client_supported() -> bool:
+    """Does the calling build lock and preview a scene that is its own part of the video
+    (KRI-1737)? A request names ``sceneSegments``; a chat turn's worker reads the sending
+    build's protocol."""
     from app.services.client_protocol import (  # noqa: PLC0415
         SCENE_SEGMENTS_FEATURE,
         current_client_features,
@@ -94,11 +94,16 @@ def scene_segments_available(user_id: object) -> bool:
 
     protocol = current_client_protocol()
     return bool(
-        generated_scenes_available(user_id)
-        and protocol is not None
+        protocol is not None
         and protocol >= settings.scene_segments_min_client_protocol
         and (not in_http_request() or SCENE_SEGMENTS_FEATURE in current_client_features())
     )
+
+
+def scene_segments_available(user_id: object) -> bool:
+    """May a made scene pause this account's Talking take (KRI-1715): scenes are available and
+    the build locks and previews a scene that is its own part of the video."""
+    return generated_scenes_available(user_id) and scene_segments_client_supported()
 
 
 def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001

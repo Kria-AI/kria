@@ -29308,6 +29308,54 @@
         }
       }
     },
+    "Plays on its own · video gets %@ longer" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Läuft als eigener Teil · Video wird %@ länger"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ayrı bir bölüm olarak oynar · video %@ uzar"
+          }
+        }
+      }
+    },
+    "Plays on its own · video gets longer" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Läuft als eigener Teil · Video wird länger"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ayrı bir bölüm olarak oynar · video uzar"
+          }
+        }
+      }
+    },
+    "Plays over your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Läuft über deinem Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videonun üzerinde oynar"
+          }
+        }
+      }
+    },
     "Plays quietly under your voice." : {
       "localizations" : {
         "de" : {
@@ -44218,6 +44266,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bu sahne artık videonda değil."
+          }
+        }
+      }
+    },
+    "This scene plays as its own part of the video. To take it out, use Undo or ask Kria." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Szene läuft als eigener Teil des Videos. Nimm sie mit Rückgängig heraus oder frag Kria."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahne videonun ayrı bir bölümü olarak oynar. Çıkarmak için Geri Al'ı kullan ya da Kria'ya sor."
           }
         }
       }

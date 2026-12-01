@@ -216,9 +216,17 @@ struct NativeEditorBaseSource: Sendable {
 /// `phone_insert_clips.placed` rows (`media_id`, `at_take_s`, `duration_s`, `keep_audio`) say where; the take is
 /// split there, so the preview is as long as the video and every caption burns over the words it speaks.
 /// `at_take_s` is a position on the TAKE timeline: the first speaker's kept seconds with no insert counted.
+///
+/// A generated scene can pause the take too (KRI-1715/KRI-1737). It is not in the source pool: the document carries it
+/// as a `media_overlays` row with `display_mode: "segment"` on the VIDEO clock, as long as its scene, and the receipt
+/// row (`scene: true`) only repeats it. The pause comes from the document's own rows, so a chat draft, an Undo or a
+/// restored lane opens or closes the gap with the row. Under the scene the take holds one frame, muted, and the
+/// compiler draws the row full screen over it, the way the recipe plays the scene silent on the main track.
 enum NativePhoneTalkingSource {
     static let slotID = "native-phone-talking-source"
     static let insertSlotID = "native-phone-talking-insert"
+    static let sceneSlotID = "native-phone-talking-scene"
+    static let sceneSegmentField = "scene_segment_id"
     static let multiClipReceiptField = "phone_talking_multi_clip"
     static let insertReceiptField = "phone_insert_clips"
 
@@ -270,6 +278,65 @@ enum NativePhoneTalkingSource {
     /// An `Insert` with the full length of its source clip, as the preview resolved it.
     typealias PlacedInsert = (insert: Insert, sourceDuration: Double)
 
+    /// A scene's segment row: where it starts on the video and how long the take pauses for it.
+    struct Scene: Equatable, Sendable {
+        let id: String
+        let start: Double
+        let length: Double
+    }
+
+    static func scenes(in document: EditorDocument) -> [Scene] {
+        document.mediaOverlays.filter(\.isSceneSegment).map { Scene(id: $0.id, start: $0.startS, length: $0.endS - $0.startS) }
+    }
+
+    /// One pause of the take in play order, with its point on the take timeline.
+    private enum Pause {
+        case footage(PlacedInsert)
+        case scene(Scene, atTake: Double)
+
+        var atTake: Double {
+            switch self {
+            case .footage(let entry): entry.insert.atTake
+            case .scene(_, let atTake): atTake
+            }
+        }
+
+        func clamped(to takeLength: Double) -> Pause {
+            switch self {
+            case .footage(var entry):
+                entry.insert = Insert(clipIndex: entry.insert.clipIndex, atTake: min(entry.insert.atTake, takeLength),
+                                      duration: entry.insert.duration, keepAudio: entry.insert.keepAudio)
+                return .footage(entry)
+            case .scene(let scene, let atTake): return .scene(scene, atTake: min(atTake, takeLength))
+            }
+        }
+    }
+
+    /// The server's `merge_pauses`: her clips keep their take points, and a scene's take point is its video start less
+    /// every pause that plays before it, so a scene at the instant one of her clips starts plays first. A scene that
+    /// starts inside another pause is not a video the server makes.
+    private static func pauses(footage: [PlacedInsert], scenes: [Scene]) throws -> [Pause] {
+        let tolerance = 0.001
+        var pending = footage.enumerated().sorted { ($0.element.insert.atTake, $0.offset) < ($1.element.insert.atTake, $1.offset) }.map(\.element)
+        var result: [Pause] = []
+        var shift = 0.0
+        var reach = 0.0
+        for scene in scenes.enumerated().sorted(by: { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }).map(\.element) {
+            guard scene.start.isFinite, scene.length.isFinite, scene.length > 0 else { throw RecipeError.invalidTimeline }
+            while let next = pending.first, next.insert.atTake + shift < scene.start - tolerance {
+                pending.removeFirst()
+                result.append(.footage(next))
+                reach = next.insert.atTake + shift + next.insert.duration
+                shift += next.insert.duration
+            }
+            guard scene.start >= reach - tolerance else { throw RecipeError.invalidTimeline }
+            result.append(.scene(scene, atTake: max(0, scene.start - shift)))
+            shift += scene.length
+            reach = scene.start + scene.length
+        }
+        return result + pending.map(Pause.footage)
+    }
+
     /// Inserted clips from the receipt's `placed` rows, sorted by where the take pauses. `[]` when the variant
     /// has no receipt (an old render, the flag off) or it placed nothing, so those previews are unchanged. Nil
     /// when any row is malformed, names a clip that is not in the pool or is a speaker, or repeats a clip: a
@@ -283,6 +350,7 @@ enum NativePhoneTalkingSource {
         guard case .array(let rows) = placedValue else { return nil }
         var result: [Insert] = []
         for row in rows {
+            if row.objectValue?["scene"] == .bool(true) { continue }
             guard let fields = row.objectValue, let mediaID = fields["media_id"]?.stringValue,
                   let at = fields["at_take_s"]?.numberValue, let duration = fields["duration_s"]?.numberValue,
                   at.isFinite, duration.isFinite, at >= 0, duration > 0,
@@ -423,7 +491,7 @@ enum NativePhoneTalkingSource {
     /// cuts any speaker and wins over `removed` for the first. Every speaker plays its kept segments back to
     /// back, right after the one before; a later speaker with no entry plays in full. `inserts` pause the first
     /// speaker's kept seconds (take timeline): the take plays up to each point, the inserted clip plays whole,
-    /// and the take resumes from the second it stopped.
+    /// and the take resumes from the second it stopped. The document's scene rows pause it the same way.
     static func hydrate(_ document: EditorDocument, speakers: [Speaker],
                         removed: [(start: Double, end: Double)] = [],
                         speakerRemoved: [Int: [(start: Double, end: Double)]] = [:],
@@ -434,7 +502,7 @@ enum NativePhoneTalkingSource {
         guard document.clips.isEmpty || document.clips.allSatisfy({ $0.raw["native_composite_source"] == .bool(true) }) else { return document }
         let kept = keptSegments(duration: first.duration, removed: speakerRemoved[first.clipIndex] ?? removed)
         guard !kept.isEmpty else { throw RecipeError.invalidTimeline }
-        let take = try takePieces(kept: kept, speaker: first, inserts: inserts)
+        let take = try takePieces(kept: kept, speaker: first, pauses: pauses(footage: inserts, scenes: scenes(in: document)))
         let extra = try speakers.dropFirst().flatMap { speaker -> [Piece] in
             let segments = keptSegments(duration: speaker.duration, removed: speakerRemoved[speaker.clipIndex] ?? [])
             guard !segments.isEmpty else { throw RecipeError.invalidTimeline }
@@ -442,16 +510,27 @@ enum NativePhoneTalkingSource {
         }
         var result = document
         var insertCount = 0
+        var sceneCount = 0
         result.clips = (take + extra).enumerated().map { index, piece in
             var raw: [String: JSONValue] = ["native_composite_source": .bool(true), "source_duration_s": .number(piece.sourceDuration)]
             var id = index == 0 ? slotID : slotID + "-\(index)"
-            if let keepAudio = piece.insertKeepAudio {
+            var duration = piece.end - piece.start
+            if let scene = piece.scene {
+                id = sceneSlotID + "-\(sceneCount)"
+                sceneCount += 1
+                duration = scene.length
+                // One frame of the take, held for the scene's length at 1x: nothing of the take plays twice or is heard.
+                raw["muted"] = .bool(true)
+                raw["playback_rate"] = .number(1)
+                raw["native_source_span_s"] = .number(piece.end - piece.start)
+                raw[sceneSegmentField] = .string(scene.id)
+            } else if let keepAudio = piece.insertKeepAudio {
                 id = insertSlotID + "-\(insertCount)"
                 insertCount += 1
                 // Explicit either way: the clip's own sound is the level the recipe gives it (1, or 0 when asked silent).
                 raw["muted"] = .bool(!keepAudio)
             }
-            return .init(id: id, clipIndex: piece.clipIndex, inS: piece.start, durationS: piece.end - piece.start, raw: raw)
+            return .init(id: id, clipIndex: piece.clipIndex, inS: piece.start, durationS: duration, raw: raw)
         }
         return result
     }
@@ -462,50 +541,66 @@ enum NativePhoneTalkingSource {
         let end: Double
         let sourceDuration: Double
         var insertKeepAudio: Bool?
+        var scene: Scene?
     }
 
-    /// The first speaker's kept segments with the inserted clips between them. Each insert's point is a second
-    /// of the take (kept seconds, in order): inside a segment it splits it, on a seam it sits between two, at 0
-    /// it plays before the take and at its end after it. Clips at one instant play one after another in the
-    /// order given, with no speaker piece between them. A point a hair past the end (the persisted seconds
-    /// are rounded to milliseconds) is the end.
-    private static func takePieces(kept: [(start: Double, end: Double)], speaker: Speaker, inserts: [PlacedInsert]) throws -> [Piece] {
+    /// The first speaker's kept segments with the pauses between them, in the order given (play order). Each
+    /// pause's point is a second of the take (kept seconds, in order): inside a segment it splits it, on a seam it
+    /// sits between two, at 0 it plays before the take and at its end after it. Pauses at one instant play one
+    /// after another with no speaker piece between them. A point a hair past the end (the persisted seconds are
+    /// rounded to milliseconds) is the end.
+    private static func takePieces(kept: [(start: Double, end: Double)], speaker: Speaker, pauses: [Pause]) throws -> [Piece] {
         let epsilon = 1e-6
         let roundingSlack = 0.05
         let takeLength = kept.reduce(0) { $0 + ($1.end - $1.start) }
-        var queue = inserts.enumerated().sorted { ($0.element.insert.atTake, $0.offset) < ($1.element.insert.atTake, $1.offset) }.map(\.element)
-        guard queue.allSatisfy({ $0.insert.atTake >= 0 && $0.insert.atTake <= takeLength + roundingSlack && $0.sourceDuration.isFinite
-            && $0.sourceDuration > 0 && $0.insert.duration > 0 }) else { throw RecipeError.invalidTimeline }
-        queue = queue.map { entry in
-            guard entry.insert.atTake > takeLength else { return entry }
-            var clamped = entry
-            clamped.insert = Insert(clipIndex: entry.insert.clipIndex, atTake: takeLength, duration: entry.insert.duration,
-                                    keepAudio: entry.insert.keepAudio)
-            return clamped
+        guard pauses.allSatisfy({ pause in
+            guard pause.atTake >= 0, pause.atTake <= takeLength + roundingSlack else { return false }
+            if case .footage(let entry) = pause { return entry.sourceDuration.isFinite && entry.sourceDuration > 0 && entry.insert.duration > 0 }
+            return true
+        }) else { throw RecipeError.invalidTimeline }
+        // Play order wins over a sub-millisecond disagreement between two points.
+        var floor = 0.0
+        var queue = pauses.map { pause -> Pause in
+            let clamped = pause.clamped(to: takeLength)
+            floor = max(floor, clamped.atTake)
+            switch clamped {
+            case .footage(var entry):
+                entry.insert = Insert(clipIndex: entry.insert.clipIndex, atTake: floor, duration: entry.insert.duration,
+                                      keepAudio: entry.insert.keepAudio)
+                return .footage(entry)
+            case .scene(let scene, _): return .scene(scene, atTake: floor)
+            }
         }
-        func placed(_ entry: PlacedInsert) -> Piece {
-            // The server laid the clip out at `duration`; the file may be a hair shorter, never longer.
-            Piece(clipIndex: entry.insert.clipIndex, start: 0, end: min(entry.insert.duration, entry.sourceDuration),
-                  sourceDuration: entry.sourceDuration, insertKeepAudio: entry.insert.keepAudio)
+        func placed(_ pause: Pause, source: Double) -> Piece {
+            switch pause {
+            case .footage(let entry):
+                // The server laid the clip out at `duration`; the file may be a hair shorter, never longer.
+                return Piece(clipIndex: entry.insert.clipIndex, start: 0, end: min(entry.insert.duration, entry.sourceDuration),
+                             sourceDuration: entry.sourceDuration, insertKeepAudio: entry.insert.keepAudio)
+            case .scene(let scene, _):
+                let frame = min(1.0 / Double(EditorLimits.outputFPS), speaker.duration)
+                let held = min(max(0, source), speaker.duration - frame)
+                return Piece(clipIndex: speaker.clipIndex, start: held, end: held + frame, sourceDuration: speaker.duration, scene: scene)
+            }
         }
         var pieces: [Piece] = []
         var cursor = 0.0
         for segment in kept {
             var start = segment.start
             var remaining = segment.end - segment.start
-            while let next = queue.first, next.insert.atTake < cursor + remaining - epsilon {
-                let before = next.insert.atTake - cursor
+            while let next = queue.first, next.atTake < cursor + remaining - epsilon {
+                let before = next.atTake - cursor
                 if before > epsilon {
                     pieces.append(Piece(clipIndex: speaker.clipIndex, start: start, end: start + before, sourceDuration: speaker.duration))
                     start += before; remaining -= before; cursor += before
                 }
-                pieces.append(placed(next))
+                pieces.append(placed(next, source: start))
                 queue.removeFirst()
             }
             pieces.append(Piece(clipIndex: speaker.clipIndex, start: start, end: start + remaining, sourceDuration: speaker.duration))
             cursor += remaining
-            while let next = queue.first, abs(next.insert.atTake - cursor) <= epsilon {
-                pieces.append(placed(next))
+            while let next = queue.first, abs(next.atTake - cursor) <= epsilon {
+                pieces.append(placed(next, source: start + remaining))
                 queue.removeFirst()
             }
         }
