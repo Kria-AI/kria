@@ -14,7 +14,7 @@
     {
       "id": "steps", "type": "list", "x": 540, "y": 720, "width": 920,
       "items": ["Start mid-action", "Say the payoff first", "Cut every pause"],
-      "size": 56, "accent": "#FFD400", "start_frame": 14, "stagger_frames": 8
+      "size": 64, "accent": "#FFD400", "start_frame": 14, "stagger_frames": 8
     }
   ]
 }

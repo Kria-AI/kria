@@ -1383,13 +1383,13 @@ def _comparison_children(part: ComparisonPart, duration: int) -> list[Any]:
                 id=f"{gid}.value",
                 type="text",
                 x=0,
-                y=part.height * 0.14,
+                y=part.height * 0.1,
                 text=side.value,
                 font=part.font,
                 size=part.value_size,
                 color=ink,
                 width=panel_w - 48,
-                max_lines=2,
+                max_lines=1,
                 on=f"{gid}.panel",
             ),
         ]
@@ -1406,12 +1406,13 @@ def _comparison_children(part: ComparisonPart, duration: int) -> list[Any]:
     if part.vs_label:
         vid = f"{part.id}.vs"
         appear = part.start_frame + 20
+        # On the panels' bottom edge, clear of both titles and values.
         children.append(
             GroupNode(
                 id=vid,
                 type="group",
                 x=0,
-                y=0,
+                y=part.height / 2,
                 keyframes=_pop(duration, appear),
                 children=[
                     CircleNode(

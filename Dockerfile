@@ -135,7 +135,9 @@ RUN deno cache --node-modules-dir=none \
     deno cache --node-modules-dir=none \
       /app/motion-runtime/server/render-sequence.ts && \
     deno cache --node-modules-dir=none \
-      /app/motion-runtime/server/render-frame.ts
+      /app/motion-runtime/server/render-frame.ts && \
+    deno cache --node-modules-dir=none \
+      /app/motion-runtime/server/render-scene.ts
 
 # Own everything under /app by nova
 RUN chown -R nova:nova /app
