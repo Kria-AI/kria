@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.99.0] - 2026-12-01
+
+### Changed
+- fix(kria): preserve saved intro style picks through native editor state (KRI-1660) (#2615) <!-- release-pr: 2615 -->
+
 ## [0.91.98.0] - 2026-12-01
 
 ### Changed
