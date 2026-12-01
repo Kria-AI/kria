@@ -12,7 +12,11 @@ from __future__ import annotations
 import re
 from typing import Literal, get_args
 
-from app.agents._schemas.text_animation_phases import TEXT_ANIMATION_VOCAB, TextAnimationEdge
+from app.agents._schemas.text_animation_phases import (
+    RETIRED_TEXT_EDGES,
+    TEXT_ANIMATION_VOCAB,
+    TextAnimationEdge,
+)
 
 _TITLE_ANIMATIONS = tuple(edge for edge in get_args(TextAnimationEdge) if edge != "none")
 TitleAnimation = Literal[_TITLE_ANIMATIONS]  # type: ignore[valid-type]
@@ -28,7 +32,7 @@ def _fold(value: object) -> str:
 
 
 _TITLE_ANIMATION_ALIASES: dict[str, TitleAnimation] = {
-    phrase: edge
+    phrase: RETIRED_TEXT_EDGES.get(edge, edge)
     for edge in _TITLE_ANIMATIONS
     for phrase in (
         _fold(edge),

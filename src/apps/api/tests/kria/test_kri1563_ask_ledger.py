@@ -66,7 +66,7 @@ def test_turn_2_names_the_title_it_added_and_the_corner_it_moved_her_into(monkey
     assert result.reply == (
         "- Yapıldı: 'Renk Kavgası' eklendi\n"
         "- Bir göz at: görseller koy (Değiştirdiklerim: Arkana 2 görsel kondu; "
-        "Sağ alt köşede küçük gösteriliyorsun; Altyazılar artık pop ile giriyor)"
+        "Sağ alt köşede küçük gösteriliyorsun; Altyazılar artık solma ile giriyor)"
     )
 
 

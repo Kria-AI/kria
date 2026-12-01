@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_serializer, model_validator
 
-from app.agents._schemas.text_animation_phases import TextAnimationPhases
+from app.agents._schemas.text_animation_phases import RETIRED_TEXT_EDGES, TextAnimationPhases
 
 
 class _TextModel(BaseModel):
@@ -359,7 +359,6 @@ BEND_SUPPORTED_EFFECTS = frozenset(
 
 # KRI-1702: the phone no longer draws Pop for text. Old saved edits keep "pop" in storage and
 # on the wire schema (the generated Swift enum decodes it); every phone recipe reads it as Fade.
-RETIRED_TEXT_EDGES = {"pop": "fade"}
 RETIRED_TEXT_EFFECTS = {"pop-in": "fade-in"}
 
 
