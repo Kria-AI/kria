@@ -19,6 +19,32 @@ enum NativeEditorRenderError: Error, Equatable {
     case tooManyTextLayers
 }
 
+/// Where captions sit horizontally, as fractions of the video canvas (portrait and landscape alike, never the
+/// editor viewport). Left-aligned captions start at `leftEdge`, right-aligned ones end at `rightEdge`, centred
+/// ones are centred on the frame. Every caption fallback and writer reads these, so alignment, Position and the
+/// renderer agree. Regular text, titles and the cloud ASS renderer do not use them.
+enum CaptionGuides {
+    static let leftEdge = 0.16
+    static let center = 0.5
+    static let rightEdge = 0.84
+    /// The most a left- or right-aligned caption wraps across.
+    static let sideWidthFraction = 0.68
+    static let centerWidthFraction = 920.0 / 1080
+
+    static func isSide(_ alignment: String) -> Bool { alignment == "left" || alignment == "right" }
+
+    /// The anchor `position_x_frac` of a caption aligned `alignment`.
+    static func x(for alignment: String) -> Double {
+        switch alignment { case "left": leftEdge; case "right": rightEdge; default: center }
+    }
+
+    /// `max_width_frac` as drawn: the stored width, never wider than the side width for a side alignment.
+    static func widthFraction(stored: Double?, alignment: String) -> Double {
+        let width = stored ?? centerWidthFraction
+        return isSide(alignment) ? min(width, sideWidthFraction) : width
+    }
+}
+
 /// Compiles the public editor document. Internal backend assembly state never
 /// participates in local rendering, and an unknown lane cannot silently vanish.
 @MainActor final class NativeEditorRenderCompiler {
@@ -821,9 +847,9 @@ enum NativeEditorRenderError: Error, Equatable {
             let appearance = meta["appearance"]?.objectValue ?? [:]
             let explicitHighlight = appearance["highlight_spoken_word"]?.boolValue
             let captionAlignment = AuthoredTextLayout.Alignment(rawValue: appearance["alignment"]?.stringValue ?? "center") ?? .center
-            let captionX = appearance["position_x_frac"]?.numberValue ?? (captionAlignment == .left ? 80.0 / 1080 : captionAlignment == .right ? 1000.0 / 1080 : 0.5)
+            let captionX = appearance["position_x_frac"]?.numberValue ?? CaptionGuides.x(for: captionAlignment.rawValue)
             let defaultCaptionStyle = AuthoredTextLayout.Style(fontAssetID: fontID, size: meta["size_px"]?.numberValue ?? 78,
-                widthFraction: appearance["max_width_frac"]?.numberValue ?? 920.0 / 1080, xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 0.82 : 1740.0 / 1920),
+                widthFraction: CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: captionAlignment.rawValue), xFraction: captionX, yFraction: appearance["position_y_frac"]?.numberValue ?? meta["y_frac"]?.numberValue ?? (talkingCaptionFrame ? 0.82 : 1740.0 / 1920),
                 alignment: captionAlignment,
                 color: try ink(meta["color"], fallback: "#FFFFFF"), stroke: try ink(appearance["stroke_color"], fallback: "#000000"), strokeWidth: meta["stroke_width"]?.numberValue ?? 4,
                 shadows: meta["shadow_enabled"] == .bool(false) ? [] : [TextBlurLayer(color: try ink(appearance["shadow_color"], fallback: "#000000", alpha: appearance["shadow_opacity"]?.numberValue ?? 0.5), sigma: 0, dx: 1, dy: 1)],
@@ -1573,6 +1599,9 @@ enum NativeEditorRenderError: Error, Equatable {
             }
         }
         if let value = appearance["max_width_frac"] { patched.raw["max_width_frac"] = value }
+        if case .string(let alignment)? = appearance["alignment"], CaptionGuides.isSide(alignment) {
+            patched.raw["max_width_frac"] = .number(CaptionGuides.widthFraction(stored: patched.raw["max_width_frac"]?.numberValue ?? 1, alignment: alignment))
+        }
         if let value = meta["color"] { patched.raw["color"] = value }
         if let value = meta["stroke_width"] { patched.raw["stroke_width"] = value }
         if let value = meta["shadow_enabled"] { patched.raw["shadow_enabled"] = value }
