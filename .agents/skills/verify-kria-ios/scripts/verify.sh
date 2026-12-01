@@ -51,6 +51,7 @@ case "${1:-}" in
       account) selection='KriaUITests/AccountPrivacyUITests' ;;
       camera) selection='KriaUITests/TeleprompterUITests' ;;
       retention) selection='KriaUITests/SavedUploadsUITests/testExpiringCloudCopyWarnsAndRemainsReusableAcrossPosts' ;;
+      scenes) selection='KriaUITests/SceneChatUITests' ;;
       billing|publication)
         attempt="$(mktemp -d "$EVIDENCE/${2}.XXXXXX")"
         python3 - "$2" "$attempt/gap.json" <<'PY'
@@ -66,7 +67,7 @@ PY
         echo "Unverified product gap retained at $attempt/gap.json" >&2
         exit 3
         ;;
-      *) echo 'Choose chat, media, editor, delivery, slides, account, camera, retention, billing or publication.' >&2; exit 2 ;;
+      *) echo 'Choose chat, media, editor, delivery, slides, account, camera, retention, scenes, billing or publication.' >&2; exit 2 ;;
     esac
     attempt="$(mktemp -d "$EVIDENCE/${2}.XXXXXX")"
     cp "$EVIDENCE/input-fingerprint" "$attempt/input-fingerprint"

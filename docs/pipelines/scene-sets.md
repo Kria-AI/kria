@@ -86,6 +86,27 @@ All under `/creation-threads/{thread_id}`; native, protocol at or above the floo
 **Resume.** The phone drives the makes: after a relaunch it reads the thread and repeats route 3
 for every scene still `making`.
 
+## The iPhone card (KRI-1711)
+
+`Kria/Core/SceneSetThread.swift` reads the events, `Kria/Core/SceneSetCoordinator.swift` makes the
+calls and `Kria/Features/SceneSetCards.swift` draws the card. The ideas are one ask in the chat's
+one-at-a-time ask stack (`AskKind.scene`). A typed reply walks away from them, like an overlay set.
+
+- The card builds the pick from ticks, the pencil and own prompts. The pencil edits the prompt
+  inside the card, not in the composer, because a composer send is a chat turn and never reaches
+  `/pick`. The field stops at 500 characters and shows a count from 400. Ideas and own prompts
+  count together against `max_scenes`.
+- An unedited idea sends no `prompt`. "Not now" sends the empty pick.
+- The phone runs one make or undo of a set at a time, because each one changes the same draft: Undo
+  waits until no scene of the set is being made. It repeats a make while the scene is in flight or
+  the phone is offline, and shows a make the server refuses (404, 409, 426) as failed. Retry is the
+  creator's tap, and only for a `retryable` row.
+- The field counts code points, as the server does, so an emoji with a skin tone counts two.
+- Every request names `sceneSets` in `X-Kria-Client-Features`. Open on a made scene opens the
+  editor. It selects nothing yet: the shape of a placement in the draft comes with KRI-1723.
+- UI test fixture: `SceneSetUITestFixture` (`KRIA_CHAT_SCENE_SETS=1`), driven by
+  `SceneChatUITests` and `verify-kria-ios drive scenes`.
+
 ## The server opens a set
 
 `open_server_set(thread_id)` (task `tasks.open_server_scene_set`, queue `agent-control`; enqueue with
