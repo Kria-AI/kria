@@ -55,6 +55,24 @@ def load_words(source: dict[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
+def load_real_clips() -> list[dict[str, Any]]:
+    """Seven clip records from a real prod thread (KRI-1028 Plaza de Mayo), analysis as stored."""
+    data = json.loads((FIXTURES / "kri1028_plaza_m1_recoleta.json").read_text())
+    return [
+        {"media_id": c["media_id"], "kind": c["kind"], "analysis": c["analysis"]}
+        for c in data["clips"]
+    ]
+
+
+def load_real_brief() -> tuple[Any, str]:
+    """The brief and request of the real KRI-1176 Green 3 thread (the Curvan take)."""
+    from app.kria.brief import BriefRequirement, CreativeBrief
+
+    data = json.loads((FIXTURES / "kri1176_green3_restart.json").read_text())
+    brief = CreativeBrief(version=1, requirements=[BriefRequirement(**data["brief_r2_turn1"])])
+    return brief, data["request"]
+
+
 def replay_runner(answer: dict[str, Any], label: str):
     """The real agent over a cassette: it renders the real prompt and parses the answer."""
     agent = SceneProposerAgent(CassetteModelClient(json.dumps(answer, ensure_ascii=False)))
@@ -314,7 +332,31 @@ CONTROLS: list[Control] = [
         dropped=[(7, "overlaps_idea")],
     ),
     Control(
+        "pause_inside_a_kept_cover",
+        "F9",
+        "tr_fener_stat_teklifi",
+        [
+            _i(3, "Kulağa güzel gelse de bunun bir şartı var", length_s=4.0),
+            _i(4, "Kadıköy'den vazgeçmemiz", mode="segment"),
+        ],
+        kept=[3],
+        dropped=[(4, "overlaps_idea")],
+        note="cover 6.28-10.28 s, pause at 9.96 s",
+    ),
+    Control(
         "cover_over_a_kept_pause",
+        "F9",
+        "tr_fener_stat_teklifi",
+        [
+            _i(4, "Kadıköy'den vazgeçmemiz", mode="segment"),
+            _i(3, "Kulağa güzel gelse de bunun bir şartı var", length_s=4.0),
+        ],
+        kept=[4],
+        dropped=[(3, "overlaps_idea")],
+        note="the pause at 9.96 s is kept first; the cover that would run over it is dropped",
+    ),
+    Control(
+        "cover_clear_of_a_kept_pause",
         "F9",
         "tr_cusco_t2_depremde_inkalar",
         [
@@ -327,6 +369,50 @@ CONTROLS: list[Control] = [
         ],
         kept=[10, 11],
         note="the pause is at 24.9 s; the next cover starts at 26.0 s, clear of it",
+    ),
+    Control(
+        "quote_key_missing",
+        "F13",
+        "en_curvan_fashion_show",
+        [
+            {k: v for k, v in _i(9, "x").items() if k != "quote"},
+            _i(5, "the whole show was filmed on Lumo phones"),
+        ],
+        kept=[5],
+        dropped=[(9, "no_quote")],
+        note="one bad row does not cost the good idea beside it",
+    ),
+    Control(
+        "quote_empty",
+        "F13",
+        "en_curvan_fashion_show",
+        [_i(9, ""), _i(5, "the whole show was filmed on Lumo phones")],
+        kept=[5],
+        dropped=[(9, "no_quote")],
+    ),
+    Control(
+        "quote_only_punctuation",
+        "F13",
+        "en_curvan_fashion_show",
+        [_i(9, "... — ..."), _i(5, "the whole show was filmed on Lumo phones")],
+        kept=[5],
+        dropped=[(9, "no_quote")],
+    ),
+    Control(
+        "title_missing",
+        "F13",
+        "en_curvan_fashion_show",
+        [_i(9, "1 plus 1 equals 3", title=""), _i(5, "the whole show was filmed on Lumo phones")],
+        kept=[5],
+        dropped=[(9, "incomplete")],
+    ),
+    Control(
+        "sentence_id_not_a_number",
+        "F13",
+        "en_curvan_fashion_show",
+        [_i("nine", "1 plus 1 equals 3"), _i(5, "the whole show was filmed on Lumo phones")],
+        kept=[5],
+        dropped=[(0, "unknown_sentence")],
     ),
     Control(
         "unknown_sentence_id",

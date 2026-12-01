@@ -10,7 +10,8 @@ cut). ``occupied`` windows must be on that same clock.
 
 Checks, in order, per idea (the model's order is its ranking):
 
-1. the sentence id exists;
+1. the idea names a sentence that exists and carries a quote, a title and a line (a row that
+   does not is dropped on its own; the rest of the answer stands);
 2. the quote is found exactly (one fold, no fuzzy match) inside that sentence. Real words found in
    a different sentence are ``wrong_sentence``, a run that straddles a boundary is
    ``quote_spans_sentences``, anything else ``not_said``;
@@ -63,6 +64,8 @@ _SPLIT_EPS = 1e-6
 SkipReason = Literal["no_speech", "too_short", "too_long", "no_room"]
 DropReason = Literal[
     "unknown_sentence",
+    "no_quote",
+    "incomplete",
     "not_said",
     "wrong_sentence",
     "quote_spans_sentences",
@@ -184,8 +187,6 @@ def _occurrences(keys: list[str], stream: list[_Word]) -> list[tuple[int, int]]:
 
 def _find_quote(quote: str, sentence: int, stream: list[_Word]) -> tuple[int, int] | DropReason:
     keys = _quote_keys(quote)
-    if not keys:
-        return "not_said"
     spans = _occurrences(keys, stream)
     within = [(a, b) for a, b in spans if stream[a].sentence == stream[b].sentence]
     here = [span for span in within if stream[span[0]].sentence == sentence]
@@ -378,6 +379,12 @@ def _check(
         sentence = by_id.get(idea.sentence)
         if sentence is None:
             drop("unknown_sentence", idea)
+            continue
+        if not _quote_keys(idea.quote):
+            drop("no_quote", idea)
+            continue
+        if not (idea.title.strip() and idea.shows.strip()):
+            drop("incomplete", idea)
             continue
         found = _find_quote(idea.quote, idea.sentence, stream)
         if isinstance(found, str):

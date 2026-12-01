@@ -76,6 +76,7 @@ transcript and expects the idea to be dropped (or, for the Turkish rows, kept).
 | F9 | Two ideas on one passage, or two ideas that overlap in time | A repeated or stacked scene | One idea per sentence (`sentence_taken`); cover windows and pause points must not overlap each other (`overlaps_idea`). |
 | F10 | A transcript with nothing to show | Filler scenes the creator has to dismiss | The prompt names an empty answer as correct. Code never invents one: zero valid ideas is a valid result. |
 | F11 | More than four ideas | A wall of options | The model may overshoot (six) so a dropped idea does not shrink the set; the service keeps the first four that pass. `over_limit` otherwise. |
+| F13 | A row with no quote, no sentence id, or no title or line (a truncated or sloppy answer) | The whole answer lost, or an idea with nothing under it | Dropped row by row: `no_quote`, `unknown_sentence`, `incomplete`. A punctuation-only quote is `no_quote`. The parse keeps the empty field so the good ideas beside it stand and no paid retry is spent. |
 | F12 | A sentence is in the model's text but not the transcript's (model reworded a word) | The idea quotes words the creator did not say | The idea's `quote` returned to the caller is the transcript's own words for the matched span, never the model's string. |
 
 ## Evidence
@@ -84,13 +85,17 @@ transcript and expects the idea to be dropped (or, for the Turkish rows, kept).
 
 - **Ten real Talking transcripts, 5 English and 5 Turkish** (`tests/fixtures/scene_idea_talks.json`).
   Each entry names an existing fixture and the path to its word list, so the words are the repo's
-  real prod/whisper output and are not copied. Two are "nothing to show" talks (an English waiter
+  recorded whisper output and are not copied. They are real takes from prod jobs and team test kits,
+  and several use made-up brand names (Curvan, Lumo, Vila); the two "nothing to show" answers are
+  the author's judgement. Two are "nothing to show" talks (an English waiter
   exchange, a Turkish chat about asking for likes); the expected answer is no ideas and no drops.
 - **Hand-authored model answers** for each. They go through the real agent (prompt render, JSON
   parse) and the real service. Nothing here is a recorded model reply.
-- **One bad answer per failure row (22 controls)** replayed on the same real words, each with the
+- **One bad answer per failure row (29 controls)** replayed on the same real words, each with the
   exact drop reason it must get. Mutating the service (use `overlay_generation._tokens`, ignore the
   sentence id, drop the hook rule) turns the matching controls red.
+- One run with the real clip records (KRI-1028) and the real brief and request (KRI-1176): both reach
+  the prompt, a clip's own transcript does not, and the trace projection holds none of them.
 - An independent re-check of every kept idea from the raw words: the quote is what was said between
   its two times, inside its own sentence; the scene keeps the speaker on screen and clear of cards
   and of the other ideas.
@@ -106,6 +111,9 @@ different words, which is why this module folds with `app.text_fold.word_key`.
 
 ### Not proven
 
+- Live, judge and shadow eval modes cannot run this agent yet: it has no `eval_runner` branch, no
+  structural check and no stamped fixtures, because nothing records a live answer. Add them with the
+  first approved paid run.
 - What the live model answers. The answers are hand-authored, so "a transcript with nothing to show
   returns no ideas" is proven for the checks around the model (an empty answer yields no ideas and
   nothing invented), not for the model's own restraint. A paid live eval needs approval.

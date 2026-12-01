@@ -796,7 +796,67 @@
    "note": ""
   },
   {
+   "id": "pause_inside_a_kept_cover",
+   "failure": "F9",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "Kulağa güzel gelse de bunun bir şartı var.",
+     "quote_start_s": 6.28,
+     "quote_end_s": 8.0,
+     "start_s": 6.28,
+     "length_s": 4.0,
+     "sentence": 3
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "overlaps_idea",
+     "sentence": 4,
+     "quote": "Kadıköy'den vazgeçmemiz",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": "cover 6.28-10.28 s, pause at 9.96 s"
+  },
+  {
    "id": "cover_over_a_kept_pause",
+   "failure": "F9",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "segment",
+     "quote": "Kadıköy'den vazgeçmemiz.",
+     "quote_start_s": 8.46,
+     "quote_end_s": 9.96,
+     "start_s": 9.96,
+     "length_s": 3.0,
+     "sentence": 4
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "overlaps_idea",
+     "sentence": 3,
+     "quote": "Kulağa güzel gelse de bunun bir şartı var",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": "the pause at 9.96 s is kept first; the cover that would run over it is dropped"
+  },
+  {
+   "id": "cover_clear_of_a_kept_pause",
    "failure": "F9",
    "talk": "tr_cusco_t2_depremde_inkalar",
    "passed": true,
@@ -828,6 +888,156 @@
    "dropped": [],
    "skipped": null,
    "note": "the pause is at 24.9 s; the next cover starts at 26.0 s, clear of it"
+  },
+  {
+   "id": "quote_key_missing",
+   "failure": "F13",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "the whole show was filmed on Lumo phones,",
+     "quote_start_s": 12.64,
+     "quote_end_s": 14.98,
+     "start_s": 12.64,
+     "length_s": 3.0,
+     "sentence": 5
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "no_quote",
+     "sentence": 9,
+     "quote": "",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": "one bad row does not cost the good idea beside it"
+  },
+  {
+   "id": "quote_empty",
+   "failure": "F13",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "the whole show was filmed on Lumo phones,",
+     "quote_start_s": 12.64,
+     "quote_end_s": 14.98,
+     "start_s": 12.64,
+     "length_s": 3.0,
+     "sentence": 5
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "no_quote",
+     "sentence": 9,
+     "quote": "",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "quote_only_punctuation",
+   "failure": "F13",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "the whole show was filmed on Lumo phones,",
+     "quote_start_s": 12.64,
+     "quote_end_s": 14.98,
+     "start_s": 12.64,
+     "length_s": 3.0,
+     "sentence": 5
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "no_quote",
+     "sentence": 9,
+     "quote": "... — ...",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "title_missing",
+   "failure": "F13",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "the whole show was filmed on Lumo phones,",
+     "quote_start_s": 12.64,
+     "quote_end_s": 14.98,
+     "start_s": 12.64,
+     "length_s": 3.0,
+     "sentence": 5
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "incomplete",
+     "sentence": 9,
+     "quote": "1 plus 1 equals 3",
+     "title": ""
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "sentence_id_not_a_number",
+   "failure": "F13",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "the whole show was filmed on Lumo phones,",
+     "quote_start_s": 12.64,
+     "quote_end_s": 14.98,
+     "start_s": 12.64,
+     "length_s": 3.0,
+     "sentence": 5
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "unknown_sentence",
+     "sentence": 0,
+     "quote": "1 plus 1 equals 3",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
   },
   {
    "id": "unknown_sentence_id",

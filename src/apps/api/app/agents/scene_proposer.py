@@ -53,10 +53,12 @@ class SceneProposerInput(BaseModel):
 
 
 class ProposedScene(BaseModel):
-    sentence: int = Field(ge=1)
-    quote: str = Field(min_length=1, max_length=MAX_QUOTE_CHARS)
-    title: str = Field(min_length=1, max_length=MAX_TITLE_CHARS)
-    shows: str = Field(min_length=1, max_length=MAX_SHOWS_CHARS)
+    # A row with a missing id, quote, title or line is kept as an empty field and dropped by the
+    # service with a reason, so one bad row never costs the good ideas beside it a paid retry.
+    sentence: int = Field(default=0, ge=0)
+    quote: str = Field(default="", max_length=MAX_QUOTE_CHARS)
+    title: str = Field(default="", max_length=MAX_TITLE_CHARS)
+    shows: str = Field(default="", max_length=MAX_SHOWS_CHARS)
     mode: SceneMode = "cover"
     length_s: float = Field(default=3.0, ge=0)
 
@@ -141,7 +143,7 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
                 ideas.append(
                     ProposedScene.model_validate(
                         {
-                            "sentence": row.get("sentence"),
+                            "sentence": _sentence(row.get("sentence")),
                             "quote": _clean(row.get("quote"), MAX_QUOTE_CHARS),
                             "title": _clean(row.get("title"), MAX_TITLE_CHARS),
                             "shows": _clean(row.get("shows"), MAX_SHOWS_CHARS),
@@ -163,6 +165,10 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
 
     def refusal_clarification(self) -> str:
         return self.schema_clarification()
+
+
+def _sentence(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
 def _length(value: object) -> float:

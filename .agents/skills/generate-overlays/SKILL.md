@@ -21,7 +21,7 @@ Use native editable typography for exact numbers and short labels. Prefer a supp
 
 ## Choose and place the asset
 
-Prefer a transparent PNG cutout for an icon or illustration that should sit over footage. Avoid a rectangular stock-photo card or fake transparency checkerboard unless requested. Do not add a full-screen scene to an overlay plan: a scene is its own proposal (up to four ideas, each quoting the creator's words) from `services/scene_ideas.py`, and the creator picks one. Keep adequate source resolution for the displayed size and inspect actual alpha edges. Match the palette and visual weight to the footage and the creator's taste notes.
+Prefer a transparent PNG cutout for an icon or illustration that should sit over footage. Avoid a rectangular stock-photo card or fake transparency checkerboard unless requested. Do not add a full-screen scene to an overlay plan: a scene is its own proposal (up to four ideas, each quoting the creator's words) from `services/scene_ideas.py`, and the creator picks which to add. Keep adequate source resolution for the displayed size and inspect actual alpha edges. Match the palette and visual weight to the footage and the creator's taste notes.
 
 Place graphics away from faces, hands demonstrating something, screen content and captions throughout their whole interval. Evaluate moving subjects at more than one frame. Choose a smaller graphic or another interval when no clear area remains. Do not claim a safe zone is verified when only a text summary is available. The review must say which context was missing.
 
