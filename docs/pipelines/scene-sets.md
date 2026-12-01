@@ -150,8 +150,14 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   row's `placement_id`). The chat card and a card selected in the editor both name the card; the
   server finds the row. A card whose set was trimmed (past 8 sets) cannot be changed.
 - **Edit prompt and Try again** design again (`design_scene`) for the words under the card's window
-  as the draft holds it now, so a card the creator moved gets a scene for its new passage. Try again
+  as the draft holds it now, so a card the creator moved gets a scene for its new passage. The window
+  is on the video's clock; `scene_placement.card_window` maps it back onto the take's
+  (`Clock.to_original`, KRI-1715), where the words are. Try again
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
+- **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
+  fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
+  (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
+  segment row too. Changing one needs remove, then add, so the pause takes the new length.
 - **Edit words** renders the stored document with her words and calls no model. The edited document
   goes through `check_scene_doc` and the designer's fit and emoji rules before anything is recorded,
   so a word too long for its place is refused with its key and a reason in the edit's language

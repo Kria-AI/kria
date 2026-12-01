@@ -44,6 +44,11 @@ Failure list (written before the code; ``tests/routes/test_scene_change.py`` run
   C14 more changes than the chat's asset pool lists (six): Undo still reaches the first scene
       and a Save pins it.
   C2b Edit prompt sent back with Kria's line unchanged is still Kria's line.
+  C15 (KRI-1715) a card after a scene that pauses the take sits later on the video than its words
+      on the take: Edit prompt and Try again design for the words under it on the take's clock.
+  C16 (KRI-1715) a scene that plays as its own part (a ``segment`` row) is not changed: every kind
+      fails as placement_refused before anything is designed, rendered or counted, and the scene
+      stays. Changing it would need remove, then add (the pause takes the new scene's length).
 """
 
 from __future__ import annotations

@@ -159,9 +159,9 @@ def _passage(words: tuple[dict[str, Any], ...], start_s: float, length_s: float)
 
 def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float, float] | str:
     """Where the scene plays. Once designed, the window the set keeps: the scene shows that
-    passage. Before, a picked idea follows its quote in the take as it is now (a ``segment``
-    idea, which would pause the take, plays over its quote: there is no pause card yet) and an
-    own prompt takes the first free sentence."""
+    passage. Before, a picked idea follows its quote in the take as it is now (a ``segment`` idea
+    too: its pause point is chosen when it is placed, `_pause_at`) and an own prompt takes the
+    first free sentence."""
     from app.services.scene_ideas import free_window, scene_window  # noqa: PLC0415
 
     if designed and spec.start_s is not None and spec.length_s is not None:

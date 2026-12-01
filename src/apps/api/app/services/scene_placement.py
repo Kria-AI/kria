@@ -264,6 +264,23 @@ def _compile(ed: Editable, base: Any, ops: list[dict], pool: Any = None) -> dict
     return merge_editor_draft(base.prior_payload, editor_payload_dump(compiled.payload))
 
 
+def _check_save_accepts(ed: Editable, payload: dict) -> None:
+    """The chat compiler checks full-screen cards only against each other; the Save checks them
+    against every card but a segment row (KRI-1715), which it validates apart. A draft the Save
+    would refuse is never written."""
+    try:
+        validate_fullscreen_constraints(
+            [
+                SimpleNamespace(**row)
+                for row in payload.get("media_overlays") or []
+                if not is_segment_row(row)
+            ],
+            ed.variant,
+        )
+    except ValueError as exc:
+        raise PlacementRefused("placement_refused", str(exc)) from None
+
+
 def _card_showing(edit: dict[str, Any], path: str) -> dict[str, Any] | None:
     return next(
         (
@@ -336,19 +353,7 @@ def place(
     card = _card_showing(payload, asset.gcs_path)
     if card is None:
         raise PlacementRefused("placement_refused", "the editor did not place the scene")
-    try:
-        # The chat compiler checks full-screen cards only against each other; the Save checks
-        # them against every card. A draft the Save would refuse is never written.
-        validate_fullscreen_constraints(
-            [
-                SimpleNamespace(**row)
-                for row in payload.get("media_overlays") or []
-                if not is_segment_row(row)
-            ],
-            ed.variant,
-        )
-    except ValueError as exc:
-        raise PlacementRefused("placement_refused", str(exc)) from None
+    _check_save_accepts(ed, payload)
     _write(db, ed, head, payload, _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi"))
     db.commit()
     return str(card["id"])
@@ -365,15 +370,24 @@ def _card_index(edit: dict[str, Any], card_id: str) -> int | None:
 def card_window(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
 ) -> tuple[float, float, str]:
-    """Where the card plays now and the file it shows, as the creator last left it in the draft
-    (KRI-1713)."""
+    """Where the card plays now, on the original take (the clock of the words it shows), and the
+    file it shows, as the creator last left it in the draft (KRI-1713). A scene that plays as its
+    own part (KRI-1715) cannot be changed in place, so it is refused before anything is paid for:
+    the swap would desync the pause from the new scene's length."""
     ed = editable(db, owner_id, item_id, lock=False)
     edit = projected(db, ed).projected
     index = _card_index(edit, card_id)
     if index is None:
         raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
     card = edit["media_overlays"][index]
-    return float(card["start_s"]), float(card["end_s"]), str(card.get("src_gcs_path") or "")
+    if is_segment_row(card):
+        raise PlacementRefused("placement_refused", "a scene that pauses the take is not changed")
+    on_take = clock(ed, edit)
+    return (
+        on_take.to_original(float(card["start_s"])),
+        on_take.to_original(float(card["end_s"])),
+        str(card.get("src_gcs_path") or ""),
+    )
 
 
 def replace(
@@ -418,12 +432,7 @@ def replace(
         return BUSY
     op = {"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}
     payload = _compile(ed, base, [op], pool)
-    try:
-        validate_fullscreen_constraints(
-            [SimpleNamespace(**row) for row in payload.get("media_overlays") or []], ed.variant
-        )
-    except ValueError as exc:
-        raise PlacementRefused("placement_refused", str(exc)) from None
+    _check_save_accepts(ed, payload)
     label = (
         _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
         if undo

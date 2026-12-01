@@ -391,9 +391,8 @@ def _op_replace_overlay_media(state: Any, op: dict[str, Any]) -> None:
     card id stays found; a scene shorter than the window gives the speaker back at its end."""
     from app.services.kria_editor_ops import KriaEditorOpError, _require_index  # noqa: PLC0415
 
-    card = state.media_overlays[
-        _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
-    ]
+    index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
+    card = _card_not_segment(state.media_overlays[index])
     asset = state.pool_assets.get(str(op.get("asset_id")))
     if asset is None:
         raise KriaEditorOpError(

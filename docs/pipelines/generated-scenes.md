@@ -535,7 +535,7 @@ proposer changes.
 | A card or text row across `p` | Split around the scene; nothing is drawn on the scene; rows keep their order | `test_a_scene_between_two_sentences...`, `test_text_rows_move_with_the_scenes...` |
 | Two scenes in one chat bundle | The second reads its `at_s` on the snapshot's clock | `test_one_bundle_with_an_opening_and_a_between_scene...`; E2E |
 | Undo before and after Save | The gap closes; the recipe is back to the take's length | `test_taking_the_scene_out...`, W16 |
-| A scene replaced by a different one (KRI-1713) | Remove, then add: the gap closes and opens at the new length. Swapping the asset on a segment row in place would desync | not tested (verdict for KRI-1713) |
+| A scene replaced by a different one (KRI-1713) | Refused as `placement_refused` before anything is designed, rendered or counted; the scene stays. Swapping the asset on a segment row in place would desync the pause from the new length, so a change is remove, then add (not built) | `test_c16_a_scene_playing_as_its_own_part...` |
 | A segment row whose length was edited | Refused at Save (`length_changed`) | `test_a_scene_row_whose_length_was_edited...` |
 | A build without `sceneSegments`, or scenes off | Cover, as before; a Save keeps a pinned segment | `test_an_older_build...`, `test_a_save_keeps_a_pinned_scene...`, W16 |
 | A lane that cannot move (see 2) | Refused; the scene set places a cover | `test_a_lane_the_pause_cannot_move...` |
