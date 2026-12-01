@@ -928,16 +928,7 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                 candidate.payload,
             )
             offer = await chat.send("Use this wording", {}, option="approve")
-            if capture_path:
-                with sync_session() as db:
-                    row = db.scalar(
-                        select(CreatorEditDraft).where(
-                            CreatorEditDraft.thread_id == thread_id,
-                            CreatorEditDraft.is_head.is_(True),
-                        )
-                    )
-                    assert row is not None
-                    capture_head(row, "plain")
+            assert offer.event_type == "assistant_response", "her look is asked before the title"
         for index in range(2):
             if offer is None:
                 offer = await chat.send("Try intro styles", {})
@@ -965,24 +956,30 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                             CreatorEditDraft.is_head.is_(True),
                         )
                     )
-                    assert prior is not None
-                    state["draft_revision"] = prior.draft_revision
-                    persisted = prior.snapshot_json["editor_payload"]["text_elements"]
-                    # Use the actual saved rows, not the captured device's font
-                    # metrics (the fitted size varies between Mac and Linux).
-                    # Model only the integral numeric spelling observed in Swift.
-                    state["lanes"]["text_elements"] = json.loads(
-                        json.dumps(persisted),
-                        parse_float=lambda raw: (
-                            int(float(raw)) if float(raw).is_integer() else float(raw)
-                        ),
-                    )
-                    if index:
-                        state["client_state_id"] = "synthetic-native-title-state-next"
-                    assert persisted == state["lanes"]["text_elements"]
-                    assert json.dumps(persisted, sort_keys=True) != json.dumps(
-                        state["lanes"]["text_elements"], sort_keys=True
-                    )
+                    if prior is None:
+                        # Her look is asked before the title is added (KRI-1734): the phone's
+                        # editor holds no chat draft and sends no text lane.
+                        del state["draft_revision"]
+                        del state["lanes"]["text_elements"]
+                    else:
+                        state["draft_revision"] = prior.draft_revision
+                        persisted = prior.snapshot_json["editor_payload"]["text_elements"]
+                        # Use the actual saved rows, not the captured device's font
+                        # metrics (the fitted size varies between Mac and Linux).
+                        # Model only the integral numeric spelling observed in Swift.
+                        state["lanes"]["text_elements"] = json.loads(
+                            json.dumps(persisted),
+                            parse_float=lambda raw: (
+                                int(float(raw)) if float(raw).is_integer() else float(raw)
+                            ),
+                        )
+                        if index:
+                            state["client_state_id"] = "synthetic-native-title-state-next"
+                        assert persisted == state["lanes"]["text_elements"]
+                        assert json.dumps(persisted, sort_keys=True) != json.dumps(
+                            state["lanes"]["text_elements"], sort_keys=True
+                        )
+            if state is not None and "text_elements" in state["lanes"]:
                 if native_state == "changed_words":
                     state["lanes"]["text_elements"][0]["text"] = "Different words"
                 elif native_state == "changed_position":
@@ -991,7 +988,7 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                     state["lanes"]["text_elements"][0]["size_px"] += 1
             choices.append(option["key"])
             replied = await chat.send(option["label"], {}, option=option["key"], editor_state=state)
-            if native_state in {"changed_words", "changed_position", "changed_size"}:
+            if index and native_state in {"changed_words", "changed_position", "changed_size"}:
                 assert replied.content == "I couldn't apply that edit, so your video is unchanged."
                 assert _outcome_of(chat.turn_ids[-1]) == ("recovery", "editor_intro_stale_pin")
                 assert not chat.planned.plan.intents
