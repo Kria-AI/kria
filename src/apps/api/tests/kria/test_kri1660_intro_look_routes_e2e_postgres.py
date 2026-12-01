@@ -525,9 +525,9 @@ def test_her_tapped_look_opens_the_voiceover_video(monkeypatch, title):
 
 
 def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
-    """Her face fills the lower half, so her captions rise to the top where the look sits. Each
-    look line's drawn ink is clear of each caption's by the placement's own bound
-    (`_MAX_COVERAGE` either way round)."""
+    """Her face fills the lower half and her captions keep their default low, centred spot over
+    it, while her look is placed up top. Each look line's drawn ink is clear of each caption's by
+    the placement's own bound (`_MAX_COVERAGE` either way round)."""
     from app.pipeline import phone_subtitled_title as title_mod
     from app.pipeline.canvas import PORTRAIT
     from app.pipeline.phone_title_look import _MAX_COVERAGE, _ink_insets
@@ -551,7 +551,7 @@ def test_the_captions_keep_off_every_line_of_her_look(monkeypatch):
     assert len(rows) >= 2
     end = max(float(row["end_s"]) for row in rows)
     captions = [NormalizedBox(*c["box"]) for c in drawn if float(c["start_s"]) < end]
-    assert captions and all(c.top < 0.5 for c in captions), "the captions rose above her face"
+    assert captions and all(c.top >= 0.5 for c in captions), "the captions left their low spot"
     for row in rows:
         box = title_mod._measure_title_box(row, canvas=PORTRAIT)
         above, below = _ink_insets(row, PORTRAIT)

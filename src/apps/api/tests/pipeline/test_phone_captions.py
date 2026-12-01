@@ -422,13 +422,13 @@ def test_caption_look_from_variant_margin_v_out_of_band_falls_back():
 def test_caption_look_from_variant_alignment_left():
     look = caption_look_from_variant({"caption_editor_style": {"alignment": "left"}})
     assert look.text_anchor == "left"
-    assert look.position_x_frac == pytest.approx(80 / 1080)
+    assert look.position_x_frac == pytest.approx(0.16)
 
 
 def test_caption_look_from_variant_alignment_right():
     look = caption_look_from_variant({"caption_editor_style": {"alignment": "right"}})
     assert look.text_anchor == "right"
-    assert look.position_x_frac == pytest.approx(1 - 80 / 1080)
+    assert look.position_x_frac == pytest.approx(0.84)
 
 
 def test_caption_look_from_variant_alignment_center_is_none():
