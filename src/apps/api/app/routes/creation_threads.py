@@ -1435,8 +1435,8 @@ async def _probe_attach_before_lock(
     it stalls the creator's other uploads. A result counts only for the exact generation
     and proxy descriptor it was read with; the locked verifier re-reads both and probes
     again when either moved. A failure here is not a verdict: the locked path decides.
-    Rows read here are expunged so the locked FOR UPDATE reads load them afresh instead of
-    being handed these unlocked copies from the identity map.
+    The locked reads use ``populate_existing``, so the unlocked copies read here never
+    stand in for the rows they lock.
     """
     thread = await _load(thread_id, user, db)
     if (
@@ -1457,8 +1457,6 @@ async def _probe_attach_before_lock(
             return {}
     item_id = getattr(thread, "active_plan_item_id", None)
     item = await db.get(PlanItem, item_id) if item_id else None
-    if item is not None:
-        db.expunge(item)
     try:
         _reject_unattachable(thread, item, body, user, _refuse_quietly)
     except _ProbeRefused:
@@ -1481,7 +1479,6 @@ async def _probe_attach_before_lock(
         ):
             contract = MediaUploadContract.model_validate(reservation.upload_contract or {})
             proxies[reservation.media_id] = contract.proxy
-            db.expunge(reservation)
     probed: dict[_ProbeKey, tuple[float, bool]] = {}
     for media in uploads:
         if media.kind not in ("video", "audio"):
@@ -1539,11 +1536,11 @@ async def _reject_input_mutation_while_rendering(db: AsyncSession, thread: Creat
     # The thread projection can lag a confirmation commit.  Lock and inspect
     # PlanItem.current_job_id, which is the authoritative forward link, before
     # allowing source/format mutation.
-    item = await db.get(PlanItem, item_id, with_for_update=True)
+    item = await db.get(PlanItem, item_id, with_for_update=True, populate_existing=True)
     current_job_id = getattr(item, "current_job_id", None) if item is not None else None
     if not current_job_id:
         return
-    job = await db.get(Job, current_job_id, with_for_update=True)
+    job = await db.get(Job, current_job_id, with_for_update=True, populate_existing=True)
     if job is not None and job.status not in PLAN_ITEM_JOB_TERMINAL:
         _reject_media(
             "creation_thread.media_mutation.blocked",
@@ -7207,6 +7204,7 @@ async def _verify_registered_uploads(
                         CreationThreadUploadReservation.media_id.in_(proxy_ids),
                     )
                     .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
             )
             .scalars()
@@ -7626,7 +7624,9 @@ async def attach_media(
                 media_id=media.media_id,
             )
     await _reject_input_mutation_while_rendering(db, thread)
-    item = await db.get(PlanItem, thread.active_plan_item_id, with_for_update=True)
+    item = await db.get(
+        PlanItem, thread.active_plan_item_id, with_for_update=True, populate_existing=True
+    )
     _reject_unattachable(
         thread,
         item,
