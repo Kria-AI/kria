@@ -829,3 +829,44 @@ def test_t09_three_caption_ideas_reach_the_creator(
     assert len({s.casefold() for s in body["suggestions"]}) == 3
     assert all("seen" in slot for slot in snapshots[-1]["slots"])
     _write_evidence("t09_ideas", {"request": golden["input"]["utterance"], "response": body})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("client_version", "request_version", "stickers", "images", "durable", "enabled"),
+    [
+        ("current", 1, True, True, True, True),
+        ("old", 1, True, True, True, False),
+        ("current", None, True, True, True, False),
+        ("current", 1, False, True, True, False),
+        ("current", 1, True, False, True, False),
+        ("current", 1, True, True, False, False),
+    ],
+)
+async def test_picture_review_requires_compatible_client_and_existing_picture_admission(
+    monkeypatch, client_version, request_version, stickers, images, durable, enabled
+):
+    from starlette.requests import Request
+
+    from app.services.client_protocol import SLIDE_PICTURE_DIRECTION_PROTOCOL
+
+    ids = [uuid.uuid4()]
+    item, run = _install(monkeypatch, _draft(ids, version=1), ids)
+    monkeypatch.setattr(settings, "slide_post_stickers_enabled", stickers)
+    monkeypatch.setattr(
+        "app.services.generated_media.generated_images_available", lambda *_: images
+    )
+    await plan_items._chat_edit_slide_post_impl(
+        Request({"type": "http", "headers": []}),
+        str(item.id),
+        plan_items.SlidePostChatEditBody(
+            message="Make a cobalt picture for slide 1",
+            expected_version=1,
+            picture_direction_version=request_version,
+        ),
+        SimpleNamespace(id=uuid.uuid4()),
+        AsyncMock(),
+        client_protocol=SLIDE_PICTURE_DIRECTION_PROTOCOL - (client_version == "old"),
+        paid_execution=SimpleNamespace(request_id=uuid.uuid4()) if durable else None,
+    )
+    assert run.await_args.kwargs.get("picture_direction_enabled", False) is enabled

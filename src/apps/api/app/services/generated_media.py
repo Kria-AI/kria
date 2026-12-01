@@ -336,8 +336,17 @@ def _request_metadata(body: GeneratedMediaRequest) -> dict:
 
 
 def execute_generated_media(
-    db: Session, *, owner_id, item_id, body: GeneratedMediaRequest, ctx: RunContext, transport=None
+    db: Session,
+    *,
+    owner_id,
+    item_id,
+    body: GeneratedMediaRequest,
+    ctx: RunContext,
+    transport=None,
+    feature: str | None = None,
 ):
+    """``feature`` names the paying product on the ledger (a scene picture, KRI-1714); the
+    capability and its budget follow from ``body.capability`` either way."""
     if not generated_media_enabled(body.capability):
         raise ValueError("Generated media is unavailable")
     owned_item(db, owner_id, item_id)
@@ -389,11 +398,14 @@ def execute_generated_media(
     )
     db.add(operation)
     db.commit()
-    feature = {
-        "image": "generated_image",
-        "image_edit": "generated_image_edit",
-        "narration": "generated_narration",
-    }[body.capability]
+    feature = (
+        feature
+        or {
+            "image": "generated_image",
+            "image_edit": "generated_image_edit",
+            "narration": "generated_narration",
+        }[body.capability]
+    )
     model = NARRATION_MODEL if body.capability == "narration" else IMAGE_MODEL
     try:
         receipt = reserve_paid_call(

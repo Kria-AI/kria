@@ -42,6 +42,7 @@ from app.pipeline.phone_subtitled_plan import (
     compile_phone_subtitled_plan,
 )
 from app.pipeline.phone_voiceover_montage_plan import voiceover_music_gain
+from app.services.phone_sources import PhoneVisualBinding
 from tests.pipeline.test_phone_subtitled_plan import _CUES, _binding
 from tests.pipeline.test_phone_voiceover_montage_plan import (
     compile_phone_voiceover_montage_plan as compile_voiceover,
@@ -444,3 +445,28 @@ def test_a_longer_voiceover_cut_re_lays_the_duck_over_the_voice_it_regains(monke
     relaid = with_speech_windows(longer, windows)
     assert relaid.audio.speech_windows[-1].end == pytest.approx(voice_end)
     assert with_speech_windows(recipe, windows) is recipe
+
+
+def test_the_bed_plays_on_under_a_silent_scene_and_is_not_ducked_there():
+    # KRI-1715: a 3 s scene pauses the take at 3 s; her words after it play 3 s later.
+    scene = PhoneVisualBinding(
+        media_id="scene",
+        gcs_path="users/owner/plan/item/pool/scene/abc.mp4",
+        generation="5",
+        sha256="c" * 64,
+        byte_count=4096,
+        kind="video",
+        duration_s=3.0,
+        width=1080,
+        height=1920,
+    )
+    recipe = _talking(
+        visuals=(scene,),
+        inserts=(PhoneInsert(binding=scene, at_take_s=3.0, keep_audio=False),),
+        music=_bed(),
+        speech_source_windows={"speaker": _words((1.0, 2.0), (3.5, 4.5))},
+    )
+    assert _windows(recipe) == [(1.0, 2.0), (6.5, 7.5)]
+    bed = _music(recipe)
+    assert bed.clips[0].timeline_start == 0.0
+    assert sum(c.source_duration for c in bed.clips) == pytest.approx(recipe.duration)

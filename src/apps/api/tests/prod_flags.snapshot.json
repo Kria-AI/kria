@@ -457,6 +457,10 @@
       "source": "default",
       "value": false
     },
+    "generated_scene_pictures_enabled": {
+      "source": "default",
+      "value": false
+    },
     "generated_scenes_enabled": {
       "source": "default",
       "value": false
@@ -1438,6 +1442,14 @@
     "route_registry_enabled": {
       "source": "default",
       "value": true
+    },
+    "scene_segments_min_client_protocol": {
+      "source": "default",
+      "value": 999
+    },
+    "scene_set_min_client_protocol": {
+      "source": "default",
+      "value": 67
     },
     "script_fonts_min_client_protocol": {
       "source": "default",

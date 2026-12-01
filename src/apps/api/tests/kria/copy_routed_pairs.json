@@ -4070,6 +4070,81 @@
    "app/agents/edit_copilot.py",
    "I prepared the photos as overlays on the existing videos.",
    "Fotoğrafları mevcut videoların üzerine katman olarak hazırladım."
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Added a scene",
+   "Sahne eklendi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Took the scene out",
+   "Sahne çıkarıldı"
+  ],
+  [
+   "app/kria/scene_change.py",
+   "“{text}” doesn't fit in its place. Use shorter words.",
+   "“{text}” yerine sığmıyor. Daha kısa kelimeler kullan."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "“{text}” is too long here. Use at most {limit} characters.",
+   "“{text}” burada çok uzun. En fazla {limit} karakter kullan."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "A word on the scene can't be empty.",
+   "Sahnedeki bir yazı boş olamaz."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "Scenes can't show emoji yet.",
+   "Sahneler henüz emoji gösteremiyor."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "Scenes can't show some of these letters yet.",
+   "Sahneler bu harflerin bazılarını henüz gösteremiyor."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "The words are the same as before.",
+   "Yazılar öncekiyle aynı."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "This scene was made by an older version of Kria, so its words can't be edited. Edit its prompt or try again instead.",
+   "Bu sahne Kria'nın eski bir sürümüyle yapıldı, bu yüzden yazıları düzenlenemiyor. Bunun yerine istemini düzenle ya da yeniden dene."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "These words can't go on this scene.",
+   "Bu yazılar bu sahneye konamıyor."
+  ],
+  [
+   "app/kria/scene_change.py",
+   "This scene is no longer in your edit, so the earlier one can't come back.",
+   "Bu sahne artık videonda değil, bu yüzden önceki sahne geri gelemiyor."
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Brought back the earlier scene",
+   "Önceki sahne geri geldi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Changed the scene",
+   "Sahne değiştirildi"
+  ],
+  [
+   "app/agents/editor_ops_v2/scene_segments.py",
+   "Add a scene",
+   "Sahne ekle"
+  ],
+  [
+   "app/agents/editor_ops_v2/scene_segments.py",
+   "A scene can't pause this video yet: it has {lanes}",
+   "Bu videoda bir sahne için video henüz durdurulamıyor: {lanes} var"
   ]
  ],
  "retired": [

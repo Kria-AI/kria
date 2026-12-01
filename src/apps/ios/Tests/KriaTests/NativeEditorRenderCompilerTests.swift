@@ -461,8 +461,8 @@ import KriaMediaEngine
         }
     }
 
-    /// Sentence mode is untouched: one pop-in layer per cue, no karaoke.
-    func testSentenceDisplayStaysOneCaptionPopLayerPerCue() throws {
+    /// Sentence mode is untouched: one fade-in layer per cue, no karaoke.
+    func testSentenceDisplayStaysOneCaptionFadeLayerPerCue() throws {
         let (source, clip) = talkingSource(duration: 4)
         let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
             captionMeta: ["style": .string("sentence")], captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
@@ -471,7 +471,18 @@ import KriaMediaEngine
         let layers = try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers
         XCTAssertEqual(layers.count, 1)
         XCTAssertNil(layers[0].karaoke)
-        XCTAssertEqual(layers[0].effect, .captionPop)
+        XCTAssertEqual(layers[0].effect, .fadeIn)
+    }
+
+    func testAPositionedCaptionFadesInInsteadOfPopping() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "appearance": .object(["position_y_frac": .number(0.4)])],
+            captionCues: [.init(id: "cue", startS: 0.5, endS: 3.5, text: "One more game")])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0.5, end: 3.5)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let layers = try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers
+        XCTAssertEqual(layers.map(\.effect), [.fadeIn])
     }
 
     // KRI-1344: a line generation hid over a text-dense full-screen picture (`hidden_spans`, seconds from the
@@ -627,9 +638,9 @@ import KriaMediaEngine
     }
 
     // KRI-280: the phone compiles every caption cue in the Talking frame
-    // (`phone_captions.py`: lower-third safe zone, pop-in) whatever the format,
+    // (`phone_captions.py`: lower-third safe zone, fade-in) whatever the format,
     // so a phone Narrated preview must place and animate captions like phone
-    // Talking. A cloud Narrated burn keeps its low position and no pop.
+    // Talking. A cloud Narrated burn keeps its low position and no fade.
     func testDeviceNarratedCaptionsPreviewInTheTalkingFrame() throws {
         let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "local", relativePath: "original.mov",
             fingerprint: AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)), url: URL(fileURLWithPath: "/fixture/original.mov"))
@@ -647,7 +658,7 @@ import KriaMediaEngine
         let cloudNarrated = try caption(format: "narrated_planned", device: false)
         XCTAssertEqual(phoneNarrated.anchorY, phoneTalking.anchorY, accuracy: 0.001)
         XCTAssertEqual(phoneNarrated.effect, phoneTalking.effect)
-        XCTAssertEqual(phoneNarrated.effect, .captionPop)
+        XCTAssertEqual(phoneNarrated.effect, .fadeIn)
         XCTAssertEqual(cloudNarrated.effect, PortableTextLayer.Effect.none)
         XCTAssertGreaterThan(cloudNarrated.anchorY, phoneNarrated.anchorY, "cloud Narrated burns lower than the phone")
     }
@@ -891,6 +902,7 @@ import KriaMediaEngine
         let recipe = try compiler.compile(document: EditorDocument(textElements: elements), clips: [clip], items: items, sources: [0: source]).recipe
         XCTAssertEqual(recipe.textLayers.map(\.id), elements.map(\.id))
         XCTAssertEqual(recipe.textLayers.map(\.behindSubject), [true, true, true, nil])
+        XCTAssertEqual(recipe.textLayers[1].animationPhases?.entrance, .fade, "an old saved Pop entrance previews as Fade")
         XCTAssertTrue(recipe.effectiveCapabilities.contains(.behindSubject))
 
         let plainOnly = try compiler.compile(document: EditorDocument(textElements: [elements[3]]), clips: [clip],
@@ -1061,7 +1073,7 @@ import KriaMediaEngine
     }
 
     // KRI-110: the Display choice projects onto the caption's entrance the way
-    // the backend's _apply_guided_caption_meta does — "word" pops in,
+    // the backend's _apply_guided_caption_meta does — "word" fades in,
     // "sentence" is static — so the toggle is visible in the local preview.
     func testGuidedStoryCaptionDisplayStyleProjectsOntoTheEntranceEffect() throws {
         let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "local", relativePath: "original.mov",
@@ -1076,7 +1088,7 @@ import KriaMediaEngine
             NativeEditorTimelineItem(selection: .init(kind: .text, id: "caption-1"), start: 0, end: 2),
             NativeEditorTimelineItem(selection: .init(kind: .text, id: "title-1"), start: 0, end: 2),
         ]
-        for (style, effect) in [("word", "pop-in"), ("sentence", "static")] {
+        for (style, effect) in [("word", "fade-in"), ("sentence", "static")] {
             let recipe = try compiler.compile(document: EditorDocument(textElements: [captionElement, plainElement], captionMeta: ["style": .string(style)]),
                 clips: [clip], items: items, sources: [0: source]).recipe
             XCTAssertEqual(recipe.textLayers.first(where: { $0.id == "caption-1" })?.effect.rawValue, effect, style)

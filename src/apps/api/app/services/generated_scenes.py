@@ -65,6 +65,8 @@ class SceneRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=1500)
     title: str = Field(default="", max_length=200)
     scene: dict[str, Any]
+    # KRI-1714: what happened to the pictures the design asked for (`scene_pictures.realize`).
+    pictures: dict[str, Any] | None = None
 
 
 def generated_scenes_available(user_id: object) -> bool:
@@ -77,6 +79,41 @@ def generated_scenes_available(user_id: object) -> bool:
         and settings.phone_subtitled_fullscreen_overlays_enabled
         and phone_subtitled_video_overlays_supported()
     )
+
+
+def scene_segments_available(user_id: object) -> bool:
+    """May a made scene pause this account's Talking take (KRI-1715): scenes are available and
+    the build locks and previews a scene that is its own part of the video. A request names
+    ``sceneSegments``; a chat turn's worker reads the sending build's protocol."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        SCENE_SEGMENTS_FEATURE,
+        current_client_features,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    protocol = current_client_protocol()
+    return bool(
+        generated_scenes_available(user_id)
+        and protocol is not None
+        and protocol >= settings.scene_segments_min_client_protocol
+        and (not in_http_request() or SCENE_SEGMENTS_FEATURE in current_client_features())
+    )
+
+
+def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
+    """Under ``GENERATED_SCENES_DAILY_LIMIT`` scenes started in 24 hours, failed ones included.
+    The scene set asks before it pays for a design; ``request_scene`` decides under its lock."""
+    started_today = db.scalar(
+        select(func.count())
+        .select_from(GeneratedMediaOperation)
+        .where(
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.capability == "scene",
+            GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
+        )
+    )
+    return started_today < settings.generated_scenes_daily_limit
 
 
 def _one_line(value: str, limit: int) -> str:
@@ -94,9 +131,9 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
     if not generated_scenes_available(owner_id):
         raise SceneRefused("scenes_unavailable", "Generated scenes are unavailable")
     owned_item(db, owner_id, item_id)
-    digest = hashlib.sha256(
-        json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()
-    ).hexdigest()
+    # A request without pictures keeps the digest it had before they existed.
+    digest_body = body.model_dump(mode="json", exclude={"pictures"} if not body.pictures else None)
+    digest = hashlib.sha256(json.dumps(digest_body, sort_keys=True).encode()).hexdigest()
     # One lock per creator: the daily count and the new row are one decision.
     db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
@@ -129,18 +166,12 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
             "; ".join(f"{e.code} at {e.path}: {e.message}" for e in check.errors),
         )
     assert check.doc is not None
-    if check.doc.asset_ids():
-        raise SceneRefused("scene_pictures_unsupported", "Scenes cannot draw pictures yet")
-    started_today = db.scalar(
-        select(func.count())
-        .select_from(GeneratedMediaOperation)
-        .where(
-            GeneratedMediaOperation.user_id == owner_id,
-            GeneratedMediaOperation.capability == "scene",
-            GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
-        )
-    )
-    if started_today >= settings.generated_scenes_daily_limit:
+    from app.services import scene_pictures  # noqa: PLC0415
+
+    refused = scene_pictures.refusal(db, owner_id, item_id, check.doc.asset_ids())
+    if refused is not None:
+        raise SceneRefused(refused, "A scene draws only her own generated pictures, at most two")
+    if not scenes_left_today(db, owner_id):
         raise SceneRefused("scene_limit_reached", "That's all the scenes for today")
     operation = GeneratedMediaOperation(
         user_id=owner_id,
@@ -154,6 +185,7 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
             "prompt": body.prompt,
             "repairs": [issue.code for issue in check.repairs],
             "render_attempts": 0,
+            **({"pictures": body.pictures} if body.pictures else {}),
         },
         scene_doc=check.doc.model_dump(mode="json"),
     )

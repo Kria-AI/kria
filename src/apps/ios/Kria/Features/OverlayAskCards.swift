@@ -154,7 +154,7 @@ private struct OverlayStatusCard: View {
             if allReady {
                 HStack(spacing: 8) {
                     ForEach(current.overlays) { overlay in
-                        OverlayThumbnail(url: coordinator.thumbnail(for: overlay.operationID), phase: .ready, width: 72, height: 72, radius: 12)
+                        OverlayThumbnail(picture: coordinator.thumbnail(for: overlay.operationID), phase: .ready, width: 72, height: 72, radius: 12)
                     }
                 }
             } else if total == 0 {
@@ -207,7 +207,7 @@ private struct OverlayProgressRow: View {
 
     var body: some View {
         HStack(alignment: failed ? .top : .center, spacing: 12) {
-            OverlayThumbnail(url: coordinator.thumbnail(for: overlay.operationID), phase: overlay.state == .ready ? .ready : (failed ? .failed : .making),
+            OverlayThumbnail(picture: coordinator.thumbnail(for: overlay.operationID), phase: overlay.state == .ready ? .ready : (failed ? .failed : .making),
                              width: 44, height: 52, radius: 12)
             VStack(alignment: .leading, spacing: 4) {
                 Text(overlay.title).kriaType(.button).foregroundStyle(KriaColor.ink).fixedSize(horizontal: false, vertical: true)

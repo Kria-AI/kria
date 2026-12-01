@@ -109,6 +109,7 @@ import KriaMediaEngine
         XCTAssertEqual(line.runs[0].strokeWidth, 2 * 2, "max(2, round(0.6 × 4)) drawn as a double-width stroke run")
         XCTAssertEqual(line.runs[0].fill, TextInk(red: 0xF5 / 255.0, green: 0xD3 / 255.0, blue: 0x3C / 255.0, alpha: 1))
         XCTAssertNil(line.karaoke)
+        XCTAssertEqual(line.effect, .fadeIn, "an unanimated translated line fades in, never pops")
         XCTAssertEqual(line.start, spoken.start); XCTAssertEqual(line.end, spoken.end)
         let spokenBox = try bounds(spoken), lineBox = try bounds(line)
         XCTAssertGreaterThanOrEqual(lineBox.minY, spokenBox.maxY + 0.25 * 47 - 0.5, "attached under the spoken ink with a 0.25 × size gap")

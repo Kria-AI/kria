@@ -679,6 +679,7 @@ private struct CreationWorkspaceView: View {
     /// CA-8: overlay sets asked for, answered and made in this chat, and the review sheet opened from a finished one.
     @StateObject private var overlaySets = OverlaySetCoordinator()
     @State private var reviewOverlaySet: GeneratedOverlaySet?
+    @StateObject private var sceneSets = SceneSetCoordinator()
     /// The creator's own re-record steps; the rest of the flow is read from uploads and the thread (`rerecordPhase`).
     @State private var rerecordLocal: RerecordPhase.Local = .none
     /// The camera for a re-record. Open independently of `rerecordLocal` so it is not torn down by the flow moving on.
@@ -872,6 +873,12 @@ private struct CreationWorkspaceView: View {
         timeline.compactMap { entry in if case .overlaySet(let set) = entry.content { set } else { nil } }
     }
 
+    private var showsSceneSets: Bool { capabilities?.sceneSetsEnabled == true }
+
+    private var sceneSetEntries: [SceneSetEntry] {
+        timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
+    }
+
     /// The merged, sorted, parsed transcript. Building it parses every event, and one redraw reads it several times
     /// (the body, the scroll token, each question card), so the result is kept until one of its inputs changes.
     private var timeline: [ChatTimelineEntry] {
@@ -889,6 +896,7 @@ private struct CreationWorkspaceView: View {
         hasher.combine(stage?.id); hasher.combine(stage?.afterSequence)
         hasher.combine(waitingClientEventID)
         hasher.combine(showsOverlaySets)
+        hasher.combine(showsSceneSets)
         for id in suppressed.sorted() { hasher.combine(id) }
         for upload in uploads { hasher.combine(upload.id); hasher.combine(upload.afterSequence); hasher.combine(upload.localOrder) }
         for requestID in completedThoughtSummaries.keys.sorted() {
@@ -907,7 +915,7 @@ private struct CreationWorkspaceView: View {
         let built = ChatTimeline.build(
             events: events, pending: pendingMessages.filter { $0.clientEventID != waitingClientEventID }, stage: stage,
             suppressedMessageIDs: suppressed, uploads: uploads, thoughtSummaries: completedThoughtSummaries,
-            showsOverlaySets: showsOverlaySets
+            showsOverlaySets: showsOverlaySets, showsSceneSets: showsSceneSets
         )
         derived.timelineKey = cacheable ? key : nil
         derived.timeline = built
@@ -975,6 +983,7 @@ private struct CreationWorkspaceView: View {
         if capabilities?.choiceQuestionsEnabled == true { kinds.insert(.choice) }
         if capabilities?.researchSelectionsEnabled == true { kinds.insert(.research) }
         if capabilities?.overlaySetsEnabled == true { kinds.insert(.overlay) }
+        if capabilities?.sceneSetsEnabled == true { kinds.insert(.scene) }
         return kinds
     }
 
@@ -996,6 +1005,7 @@ private struct CreationWorkspaceView: View {
             switch entry.content {
             case .message(let message): message.askEntry(enabled: kinds)
             case .overlaySet(let set): set.askEntry(enabled: kinds)
+            case .sceneSet(let set): set.askEntry(enabled: kinds)
             default: nil
             }
         }
@@ -1017,7 +1027,8 @@ private struct CreationWorkspaceView: View {
     private var composerAnswering: String? {
         if let answeringQuestion { return answeringQuestion }
         guard pendingMessages.isEmpty, let openID = askFold.openMessageID, openID != dismissedAskMessageID else { return nil }
-        if timelineMessages.contains(where: { $0.id == openID }) || overlaySetEntries.contains(where: { $0.id == openID }) { return openID }
+        if timelineMessages.contains(where: { $0.id == openID }) || overlaySetEntries.contains(where: { $0.id == openID })
+            || sceneSetEntries.contains(where: { $0.id == openID }) { return openID }
         return nil
     }
 
@@ -1699,6 +1710,8 @@ private struct CreationWorkspaceView: View {
             ThoughtSummaryDisclosure(summaries: summaries).id(entry.id)
         case .overlaySet(let set):
             overlaySetRow(set).id(entry.id)
+        case .sceneSet(let set):
+            sceneSetRow(set).id(entry.id)
         case .media:
             EmptyView() // Drawn one file per row by `mediaReceipt`.
         }
@@ -2432,6 +2445,8 @@ private struct CreationWorkspaceView: View {
         .onChange(of: capabilities?.overlaySetsEnabled) { _, _ in configureOverlaySets() }
         .onChange(of: overlaySetEntries) { _, entries in overlaySets.reconcile(entries.map(\.set)) }
         .onChange(of: editorSession.loadState) { _, _ in overlaySets.reconcile(overlaySetEntries.map(\.set)) }
+        .onAppear { configureSceneSets() }
+        .onChange(of: sceneSetEntries) { _, entries in sceneSets.reconcile(entries.map(\.set)) }
         .fullScreenCover(item: $rerecordCamera, onDismiss: rerecordCameraClosed) { target in
             attachmentSheet(rerecordTarget: target)
         }
@@ -2506,6 +2521,7 @@ private struct CreationWorkspaceView: View {
                     conversationCloseID: editorConversationCloseID,
                     conversationActivity: editorAIActivity,
                     conversation: { AnyView(editorConversation) },
+                    sceneSets: showsSceneSets ? sceneSets : nil,
                     onBack: close
                 )
                 .environmentObject(model)
@@ -3039,6 +3055,21 @@ private struct CreationWorkspaceView: View {
                                  failed: overlaySets.failure(for: set.id) == .answer, isClosed: overlaySets.closed.contains(set.id))
         if let phase {
             OverlaySetRow(current: set, phase: phase, coordinator: overlaySets, review: reviewOverlays)
+        }
+    }
+
+    private func configureSceneSets() {
+        // A change or undo writes a draft head; the open editor reads it even when the chat is mid-turn.
+        sceneSets.configure(client: model.api, threadID: project.id, refresh: { await refreshNow() },
+                            draftChanged: { await editorSession.synchronizePromptRevision() })
+        sceneSets.reconcile(sceneSetEntries.map(\.set))
+    }
+
+    @ViewBuilder private func sceneSetRow(_ entry: SceneSetEntry) -> some View {
+        let set = sceneSets.shown(entry.set)
+        if let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: sceneSets.isSending(set.id),
+                                    failure: sceneSets.failure(for: set.id)) {
+            SceneSetRow(current: set, phase: phase, coordinator: sceneSets, open: { openEditor() }, revealEditor: { scrollRequest += 1 })
         }
     }
 

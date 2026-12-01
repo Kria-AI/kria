@@ -1158,10 +1158,10 @@ enum EditorOpenIntent { case warm, open }
     /// `overlay:<id>` cards whose photo or video could not be loaded for the live preview. They stay in the
     /// document; the preview just doesn't draw them. Cleared whenever the sources are re-resolved from scratch.
     private var skippedPreviewMedia: Set<String> = []
-    /// KRI-1615: intro-card photos by storage path. A card id is a slot, so a later look (or undo) can put another of
-    /// her photos behind the same id; keying by id would draw the old photo.
-    private var introCardMedia: [String: ResolvedEditorSource] = [:]
-    private var introCardMediaUnreadable: Set<String> = []
+    /// Card media by storage path (KRI-1615 intro cards, KRI-1713 changed scenes). A card id is a slot, so a later look,
+    /// a changed scene or an undo can put another file behind the same id; keying by id would draw the old file.
+    private var cardMediaByPath: [String: ResolvedEditorSource] = [:]
+    private var cardMediaUnreadable: Set<String> = []
     /// How many of the edit's cards the live preview is not drawing (a non-blocking note, never an error).
     @Published private(set) var previewSkippedMediaCount = 0
     /// Cards loaded for the preview at once. Each file keeps its own request/resource timeouts.
@@ -4768,7 +4768,7 @@ enum EditorOpenIntent { case warm, open }
         deviceNarrationPresence = nil
         resolvedMedia = [:]
         skippedPreviewMedia = []
-        introCardMedia = [:]; introCardMediaUnreadable = []
+        cardMediaByPath = [:]; cardMediaUnreadable = []
         previewSkippedMediaCount = 0
         previewDeviceRenderStatus = nil
         do {
@@ -5049,7 +5049,7 @@ enum EditorOpenIntent { case warm, open }
         deviceNarrationPresence = nil
         resolvedMedia.removeAll()
         skippedPreviewMedia = []
-        introCardMedia = [:]; introCardMediaUnreadable = []
+        cardMediaByPath = [:]; cardMediaUnreadable = []
         previewSkippedMediaCount = 0
         sourcePreview = nil
         liveSongVolumeActive = false; previewBuiltDocument = nil
@@ -5274,55 +5274,66 @@ enum EditorOpenIntent { case warm, open }
         return resolvedAudio
     }
 
-    /// KRI-1615: the photo behind each intro card, by its storage path. A saved card reads from the source pool like any
-    /// card; one a look just added is one of her Visuals photos, read from her library (the speaker-background
-    /// precedent). A photo that cannot be read leaves its card undrawn, never the preview failed: the card stays in the
-    /// edit and in its Save.
-    private func prepareIntroCardMedia(document: EditorDocument, sequence: Int) async throws -> [String: ResolvedEditorSource] {
-        let cards = document.mediaOverlays.filter { IntroStyleCard.isCardID($0.id) }
-        func path(_ card: EditorTimedEffect) -> String { card.raw["src_gcs_path"]?.stringValue ?? "" }
+    private static func cardPath(_ card: EditorTimedEffect) -> String { card.raw["src_gcs_path"]?.stringValue ?? "" }
+
+    /// A card read by its storage path rather than its id: every intro card, and a card whose file is not the saved
+    /// card's (a scene the chat changed keeps its card id and gets a new file; a scene the server placed has no saved
+    /// card). The source pool and the media already resolved for an id belong to the saved card.
+    private func readsCardByPath(_ card: EditorTimedEffect) -> Bool {
+        if IntroStyleCard.isCardID(card.id) { return true }
+        let path = Self.cardPath(card)
+        return !path.isEmpty && cleanDocument.previewMediaOverlays.first(where: { $0.id == card.id }).map(Self.cardPath) != path
+    }
+
+    /// The file behind each card read by path. A saved card reads from the source pool like any card; one a look just
+    /// added, or a scene the chat placed or changed, is one of her Visuals, read from her library (the
+    /// speaker-background precedent). A file that cannot be read leaves its card undrawn, never the preview failed: the
+    /// card stays in the edit and in its Save.
+    private func preparePathCardMedia(document: EditorDocument, sequence: Int) async throws -> [String: ResolvedEditorSource] {
+        let cards = document.mediaOverlays.filter(readsCardByPath)
+        let path = Self.cardPath
         func pooled(_ card: EditorTimedEffect) -> NativeEditorAsset? {
-            // The pool lists the saved edit's cards by id; it is this card's photo only while the path is the saved one.
+            // The pool lists the saved edit's cards by id; it is this card's file only while the path is the saved one.
             guard cleanDocument.mediaOverlays.first(where: { $0.id == card.id }).map(path) == path(card) else { return nil }
             return sourcePool?.nativeAssets.first { $0.kind == "media_overlay" && $0.id == card.id }
         }
-        func photo(at path: String) -> CreationVisual? {
-            visualLibrary.first { $0.gcsPath == path && $0.kind == "image" && $0.status == "ready" }
+        func visual(at path: String) -> CreationVisual? {
+            visualLibrary.first { $0.gcsPath == path && ["image", "video"].contains($0.kind) && $0.status == "ready" }
         }
         if let resolver = sourceResolver {
-            let pending = cards.filter { !path($0).isEmpty && introCardMedia[path($0)] == nil && !introCardMediaUnreadable.contains(path($0)) }
-            if pending.contains(where: { pooled($0) == nil && photo(at: path($0)) == nil }) { await refreshVisualLibrary() }
-            for card in pending where introCardMedia[path(card)] == nil {
+            let pending = cards.filter { !path($0).isEmpty && cardMediaByPath[path($0)] == nil && !cardMediaUnreadable.contains(path($0)) }
+            if pending.contains(where: { pooled($0) == nil && visual(at: path($0)) == nil }) { await refreshVisualLibrary() }
+            for card in pending where cardMediaByPath[path(card)] == nil {
                 sourcePreviewState = .preparing
                 do {
                     if let asset = pooled(card) {
                         var resolved = try await resolver.resolveMedia(id: asset.mediaID, url: asset.sourceURL, generation: document.revision.baseGeneration)
                         resolved.preserveAlpha = asset.preserveAlpha == true
-                        introCardMedia[path(card)] = resolved
-                    } else if let visual = photo(at: path(card)), let url = visual.originalMediaURL {
+                        cardMediaByPath[path(card)] = resolved
+                    } else if let visual = visual(at: path(card)), let url = visual.originalMediaURL {
                         var resolved = try await resolver.resolveMedia(id: visual.id, url: url,
                             generation: visual.sourceGeneration ?? document.revision.baseGeneration)
-                        // KRI-1616: the export keeps every card picture's alpha, so a sticker is drawn over her before
-                        // the Save as after it (the saved card's pool asset says `preserve_alpha`).
-                        resolved.preserveAlpha = true
-                        introCardMedia[path(card)] = resolved
+                        // KRI-1616: the export keeps every intro card picture's alpha, so a sticker is drawn over her
+                        // before the Save as after it (the saved card's pool asset says `preserve_alpha`).
+                        resolved.preserveAlpha = IntroStyleCard.isCardID(card.id)
+                        cardMediaByPath[path(card)] = resolved
                     } else {
-                        introCardMediaUnreadable.insert(path(card))
+                        cardMediaUnreadable.insert(path(card))
                     }
                 } catch {
                     guard sequence == sourcePreviewSequence, !Task.isCancelled else { throw CancellationError() }
-                    introCardMediaUnreadable.insert(path(card))
+                    cardMediaUnreadable.insert(path(card))
                 }
                 guard sequence == sourcePreviewSequence, !Task.isCancelled else { throw CancellationError() }
-                if introCardMedia[path(card)] == nil {
-                    NativePreviewDiagnostics.record("preview-media-skipped", fields: ["reason": "intro-card-photo"])
+                if cardMediaByPath[path(card)] == nil {
+                    NativePreviewDiagnostics.record("preview-media-skipped", fields: ["reason": "card-by-path"])
                 }
             }
         }
         var media: [String: ResolvedEditorSource] = [:]
         for card in cards {
             let key = "overlay:" + card.id
-            if let source = introCardMedia[path(card)] {
+            if let source = cardMediaByPath[path(card)] {
                 media[key] = source
                 skippedPreviewMedia.remove(key)
             } else {
@@ -5333,18 +5344,20 @@ enum EditorOpenIntent { case warm, open }
     }
 
     private func preparePreviewMedia(document: EditorDocument, sequence: Int) async throws -> [String: ResolvedEditorSource] {
-        let introCards = try await prepareIntroCardMedia(document: document, sequence: sequence)
+        let pathCards = try await preparePathCardMedia(document: document, sequence: sequence)
         guard let resolver = sourceResolver else {
-            return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(introCards) { _, card in card }
+            return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }
         }
         // One unloadable card must not drop the whole live preview (a 33-card edit once fell back to the
         // finished video over a single bad file): it is skipped, kept in the document, and noted. Cards load
         // a few at a time rather than one after another.
         let generation = document.revision.baseGeneration
         var wanted: [(key: String, asset: NativeEditorAsset)] = []
-        for overlay in document.previewMediaOverlays where !IntroStyleCard.isCardID(overlay.id) {
+        for overlay in document.previewMediaOverlays where !readsCardByPath(overlay) {
             let key = "overlay:" + overlay.id
-            guard resolvedMedia[key] == nil, authoredVisualSources[key] == nil, !skippedPreviewMedia.contains(key) else { continue }
+            // An Undo back to the saved file finds that file still resolved for the id.
+            if resolvedMedia[key] != nil || authoredVisualSources[key] != nil { skippedPreviewMedia.remove(key); continue }
+            guard !skippedPreviewMedia.contains(key) else { continue }
             guard let asset = sourcePool?.nativeAssets.first(where: { $0.kind == "media_overlay" && $0.id == overlay.id }) else {
                 skippedPreviewMedia.insert(key)
                 NativePreviewDiagnostics.record("preview-media-skipped", fields: ["reason": "no-source"])
@@ -5413,7 +5426,7 @@ enum EditorOpenIntent { case warm, open }
             guard sequence == sourcePreviewSequence, !Task.isCancelled else { throw CancellationError() }
             if let resolved { resolvedMedia[key] = resolved }
         }
-        return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(introCards) { _, card in card }
+        return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }
     }
 
     /// Runs `work` for every item with at most `limit` in flight. A failing item is returned as a failure and
@@ -6990,7 +7003,7 @@ enum EditorOpenIntent { case warm, open }
     }
     func setTextPhase(id: String, phase: String, effect: String) {
         guard canEditSection(.text), ["entrance", "exit", "loop"].contains(phase),
-              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.allCases.map(\.rawValue)).contains(effect) else { return }
+              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.offered.map(\.rawValue)).contains(effect) else { return }
         mutateText(id: id) {
             var phases = Self.textPhases(for: $0)
             phases[phase] = .string(effect)
@@ -7009,17 +7022,27 @@ enum EditorOpenIntent { case warm, open }
             $0.raw["animation_phases"] = .object(phases)
         }
     }
+    /// The phases a text element shows and draws, with the retired Pop edge read as Fade (KRI-1702). The stored
+    /// JSON is not rewritten: an old edit keeps `"pop"` until the creator changes that edge.
     static func textPhases(for item: EditorTextElement) -> [String: JSONValue] {
-        if let phases = object(item.raw["animation_phases"]) { return phases }
+        if let phases = object(item.raw["animation_phases"]) { return canonicalPhases(phases) }
         let entrance: String
         switch item.raw["effect"]?.stringValue {
-        case "fade-in": entrance = "fade"
-        case "pop-in": entrance = "pop"
+        case "fade-in", "pop-in": entrance = "fade"
         case "slide-in": entrance = "slide"
         case "typewriter": entrance = "typewriter"
         default: entrance = "none"
         }
         return ["entrance": .string(entrance), "exit": .string("none"), "loop": .string("none"), "speed": .number(1)]
+    }
+    static func canonicalPhases(_ phases: [String: JSONValue]) -> [String: JSONValue] {
+        var phases = phases
+        for key in ["entrance", "exit"] {
+            if let edge = phases[key]?.stringValue.flatMap(TextAnimationPhases.Edge.init(rawValue:)) {
+                phases[key] = .string(edge.canonical.rawValue)
+            }
+        }
+        return phases
     }
     static func textSize(for element: EditorTextElement) -> Double {
         if let size = element.raw["size_px"]?.numberValue { return size }
@@ -9403,29 +9426,29 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// The phases the picker shows as selected, in the renderer's order: the line's own, else the
-    /// all-captions default, else today's look (cue captions pop in; a word highlight and text-lane
-    /// captions hold still).
+    /// all-captions default, else today's look (cue captions fade in; a word highlight and text-lane
+    /// captions hold still). A saved Pop shows as Fade, as it draws.
     func captionAnimationPhases(_ scope: CaptionAnimationScope) -> [String: JSONValue] {
         let meta = document.captionMeta
         let sweep = meta["style"] == .string("word") || meta["appearance"]?.objectValue?["highlight_spoken_word"] == .bool(true)
-        let today: [String: JSONValue] = ["entrance": .string(document.isCueNative && !sweep ? "pop" : "none"),
+        let today: [String: JSONValue] = ["entrance": .string(document.isCueNative && !sweep ? "fade" : "none"),
                                           "exit": .string("none"), "loop": .string("none"), "speed": .number(1)]
         // Style > Text motion (before KRI-1007) stored the all-captions entrance in `appearance`; it stays the
         // effective default until All captions writes `caption_meta.animation_phases`.
         let fallback = meta["animation_phases"]?.objectValue
             ?? meta["appearance"]?.objectValue?["animation_phases"]?.objectValue ?? today
-        guard case .line(let id) = scope else { return fallback }
+        guard case .line(let id) = scope else { return Self.canonicalPhases(fallback) }
         if document.isCueNative {
-            return document.captionCues.first { $0.id == id }?.raw["animation_phases"]?.objectValue ?? fallback
+            return Self.canonicalPhases(document.captionCues.first { $0.id == id }?.raw["animation_phases"]?.objectValue ?? fallback)
         }
         let line = captionLineRowIDs(containing: id)
-        return document.textElements.lazy.filter { line.contains($0.id) }
-            .compactMap { $0.raw["animation_phases"]?.objectValue }.first ?? fallback
+        return Self.canonicalPhases(document.textElements.lazy.filter { line.contains($0.id) }
+            .compactMap { $0.raw["animation_phases"]?.objectValue }.first ?? fallback)
     }
 
     func setCaptionPhase(_ scope: CaptionAnimationScope, phase: String, effect: String) {
         guard ["entrance", "exit", "loop"].contains(phase),
-              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.allCases.map(\.rawValue)).contains(effect) else { return }
+              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.offered.map(\.rawValue)).contains(effect) else { return }
         var phases = captionAnimationPhases(scope)
         phases[phase] = .string(effect)
         writeCaptionPhases(scope, phases)
@@ -9548,9 +9571,9 @@ enum EditorOpenIntent { case warm, open }
         endTransaction()
     }
 
-    /// Where the preview parks for a caption line: 0.15s after it starts (word
+    /// Where the preview parks for a caption line: one fade (`edgeSeconds`) after it starts (word
     /// styles: after its last word starts), clamped inside the line. Captions
-    /// pop in over 0.12s, so the exact start is a blank frame (plan 026 R5).
+    /// fade in, so the exact start is a blank frame (plan 026 R5).
     func captionParkTime(id: String) -> TimeInterval? {
         guard let unit = document.captionUnits.first(where: { $0.id == id }) else { return nil }
         var anchor = unit.startS
@@ -9560,7 +9583,7 @@ enum EditorOpenIntent { case warm, open }
             anchor = max(unit.startS, start)
         }
         let latest = max(unit.startS, unit.endS - 1.0 / 30)
-        return timelineProjection.projectBaseTime(min(max(unit.startS, anchor + 0.15), latest))
+        return timelineProjection.projectBaseTime(min(max(unit.startS, anchor + TextAnimationPhases.edgeSeconds), latest))
     }
 
     /// The line's window on the timeline, for loop-play.
@@ -10659,8 +10682,8 @@ enum EditorOpenIntent { case warm, open }
             source = clip.sourceClipIndex.flatMap { resolvedSources?[$0] }
             time = clip.trimIn
         case .mediaOverlay:
-            source = resolvedMedia["overlay:" + selection.id] ?? mediaOverlay(id: selection.id)?
-                .raw["src_gcs_path"]?.stringValue.flatMap { introCardMedia[$0] }
+            source = mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
+                ?? resolvedMedia["overlay:" + selection.id]
         case .visualBlock: source = resolvedMedia["visual:" + selection.id] ?? authoredVisualSources["visual:" + selection.id]
         default: source = nil
         }

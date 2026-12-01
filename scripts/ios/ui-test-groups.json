@@ -49,6 +49,7 @@
     "ResearchSelectionUITests": "creation",
     "ResearchSourcesUITests": "editor",
     "SavedUploadsUITests": "creation",
+    "SceneChatUITests": "creation",
     "SignInUITests": "projects",
     "SlidePostUITests": "creation",
     "SongOrderUITests": "creation",
@@ -86,6 +87,8 @@
     "DesignPickerUITests/testFourDesignsRenderOnThePhoneThePickRendersAndHerHeadingColourSticks": "editor",
     "OverlayChatUITests/testWithTheCapabilityOffTheEditorGenerateMediaOpensItsPanelAndAddsToTheTimeline": "editor",
     "OverlayChatUITests/testWithTheCapabilityOnTheEditorGenerateMediaStillOpensItsPanelAndAddsToTheTimeline": "editor",
+    "SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne": "editor",
+    "SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes": "editor",
     "SlidePostUITests/testAddStyleAndApplyTextToAllSlides": "editor",
     "SlidePostUITests/testBendSliderCurvesTheTextAndApplyToAllCopiesIt": "editor",
     "SlidePostUITests/testDrawOnASlideLeavesInkThatSurvivesSaveAndSlideSwitching": "editor",
@@ -283,6 +286,10 @@
     "src/apps/ios/Kria/Core/IntroStyles.swift": "editor",
     "src/apps/ios/Kria/Features/NativeEditorSession+IntroStyles.swift": "editor",
     "src/apps/ios/Kria/Features/NativeIntroStylesPanel.swift": "editor",
-    "src/apps/ios/Kria/Features/IntroStylesUITestFixture.swift": "editor"
+    "src/apps/ios/Kria/Features/IntroStylesUITestFixture.swift": "editor",
+    "src/apps/ios/Kria/Core/SceneSetThread.swift": "creation",
+    "src/apps/ios/Kria/Core/SceneSetCoordinator.swift": "creation",
+    "src/apps/ios/Kria/Features/SceneSetCards.swift": "creation",
+    "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift": "creation"
   }
 }

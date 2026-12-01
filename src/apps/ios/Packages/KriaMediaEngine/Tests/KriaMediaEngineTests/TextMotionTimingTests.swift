@@ -37,8 +37,11 @@ final class TextMotionTimingTests: XCTestCase {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../api/tests/fixtures/phone_text_motion_v2.json").standardizedFileURL
         let cases = try RecipeJSON.decoder().decode([MotionCase].self, from: Data(contentsOf: fixture))
-        XCTAssertEqual(Set(cases.map(\.effect)), Set(PortableTextEffect.allCases))
+        let retired = Set(PortableTextEffect.allCases.filter { $0.canonical != $0 })
+        XCTAssertEqual(Set(cases.map(\.effect)).union(retired), Set(PortableTextEffect.allCases))
         for test in cases {
+            // The cloud still draws Pop In; the phone retired it (KRI-1702), so these rows are covered by RetiredPopTextTests.
+            if retired.contains(test.effect) { continue }
             XCTAssertEqual(try TextMotionTiming.settleDuration(effect: test.effect, text: test.text, motion: test.motion), test.settleDuration, accuracy: 1e-9, test.text)
             XCTAssertEqual(try TextMotionTiming.rendererSettleDuration(effect: test.effect, text: test.text, motion: test.motion), test.rendererSettleDuration, accuracy: 1e-9, test.text)
             XCTAssertEqual(try TextMotionTiming.totalDuration(effect: test.effect, text: test.text, motion: test.motion), test.totalDuration, accuracy: 1e-9, test.text)

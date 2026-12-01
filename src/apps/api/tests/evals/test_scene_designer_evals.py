@@ -560,3 +560,140 @@ def test_a_live_build_keeps_every_answer_and_seals_the_key(tmp_path: Path, monke
     assert len(saved) == 2 and all("arm" not in answer for answer in saved)
     assert [len(a["raw_texts"]) for a in saved if a["doc"]] == [1]
     assert (tmp_path / "key.json").exists() and not (tmp_path / "key.partial.json").exists()
+
+
+# --- pictures (KRI-1714) ------------------------------------------------------------------
+# The picture answer is `app.cli.verify_scenes.picture_answer`, the scene `make verify-scenes`
+# renders with stand-in pictures. Hand-authored, not recorded model output.
+
+
+def _picture_input(pictures: int = 2, **over: Any) -> designer.SceneDesignInput:
+    words = "We won 3 games in a row this month.".split()
+    passage = [
+        designer.PassageWord(text=w, start_s=2.6 + i * 0.4, end_s=2.95 + i * 0.4)
+        for i, w in enumerate(words)
+    ]
+    return designer.SceneDesignInput(
+        language="en",
+        prompt="A counter that climbs to 3 wins",
+        prompt_is_hers=False,
+        passage=passage,
+        pictures=pictures,
+        **over,
+    )
+
+
+def _picture_answer(**edit: Any) -> dict[str, Any]:
+    from app.cli.verify_scenes import picture_answer  # noqa: PLC0415
+
+    answer = picture_answer()
+    for key, value in edit.items():
+        answer[key] = value
+    return answer
+
+
+def test_offered_pictures_are_asked_by_id_and_cited_to_her_words() -> None:
+    result, client = _design(_picture_input(), _picture_answer())
+    assert (result.outcome, result.calls) == ("designed", 1)
+    assert [p.id for p in result.pictures] == ["pitch", "ball"]
+    offer = _payload(client.prompts[0])["pictures"]
+    assert offer["max"] == 2 and set(offer["catalogue"]) == {"picture", "background picture"}
+
+
+def test_no_offer_leaves_the_prompt_without_pictures_and_refuses_one() -> None:
+    result, client = _design(_picture_input(0), _picture_answer(), _picture_answer())
+    assert "pictures" not in _payload(client.prompts[0])
+    assert "picture_not_offered" in result.turns[0] and result.outcome == "simplified"
+    assert result.pictures == () and not result.doc.asset_ids()
+
+
+@pytest.mark.parametrize(
+    ("offered", "edit", "code"),
+    [
+        (1, {}, "too_many_pictures"),
+        (
+            2,
+            {
+                "pictures": [
+                    {
+                        "id": "pitch",
+                        "prompt": "A pitch",
+                        "source": "passage",
+                        "quote": "We won 3 games",
+                    }
+                ]
+            },
+            "unknown_picture",
+        ),
+        (
+            2,
+            {
+                "pictures": [
+                    {
+                        "id": "pitch",
+                        "prompt": "A pitch",
+                        "source": "passage",
+                        "quote": "Galatasaray won",
+                    },
+                    {"id": "ball", "prompt": "A ball", "source": "passage", "quote": "3 games"},
+                ]
+            },
+            "picture_not_grounded",
+        ),
+    ],
+)
+def test_a_picture_rule_broken_is_a_refused_turn(offered: int, edit: dict, code: str) -> None:
+    fixed = _picture_answer()
+    result, _ = _design(_picture_input(offered), _picture_answer(**edit), fixed)
+    assert code in result.turns[0]
+
+
+def test_text_straight_on_a_picture_background_is_refused() -> None:
+    answer = _picture_answer()
+    for node in answer["scene"]["nodes"]:
+        node.pop("backing", None)
+    result, _ = _design(_picture_input(), answer, _picture_answer())
+    assert "text_on_picture" in result.turns[0]
+    assert result.outcome == "repaired" and len(result.pictures) == 2
+
+
+def test_a_picture_asked_and_never_drawn_is_dropped_before_it_is_paid_for() -> None:
+    answer = _picture_answer()
+    answer["pictures"].append(
+        {"id": "crowd", "prompt": "Stands", "source": "passage", "quote": "this month"}
+    )
+    result, _ = _design(_picture_input(), answer)
+    assert result.outcome == "designed"
+    assert [p.id for p in result.pictures] == ["pitch", "ball"]
+    assert "picture_unused" in {r.code for r in result.repairs}
+
+
+def test_a_turkish_picture_quote_is_found_with_turkish_i_folded() -> None:
+    words = "İstanbul'da ışıklar yandı ve 3 maç kazandık.".split()
+    passage = [
+        designer.PassageWord(text=w, start_s=1 + i * 0.4, end_s=1.35 + i * 0.4)
+        for i, w in enumerate(words)
+    ]
+    answer = _picture_answer()
+    answer["facts"] = [{"shown": "3 in a row", "source": "passage", "quote": "3 maç kazandık"}]
+    answer["pictures"][0]["quote"] = "ISTANBUL'DA IŞIKLAR"
+    answer["pictures"][1]["quote"] = "3 maç"
+    inp = designer.SceneDesignInput(
+        language="tr", prompt="Üç galibiyet", prompt_is_hers=False, passage=passage, pictures=2
+    )
+    result, _ = _design(inp, answer)
+    assert result.outcome == "designed" and len(result.pictures) == 2
+
+
+def test_a_scene_without_the_pictures_that_could_not_be_made_still_passes_every_gate() -> None:
+    result, _ = _design(_picture_input(), _picture_answer())
+    doc, inp = result.doc, _picture_input()
+    no_ball = designer.drop_pictures(doc, {"ball"}, inp)
+    assert no_ball.asset_ids() == {"pitch"} and "ball" not in [n.id for n in no_ball.nodes]
+    no_pitch = designer.drop_pictures(doc, {"pitch"}, inp)
+    assert no_pitch.background.type == "solid" and no_pitch.asset_ids() == {"ball"}
+    alone = sd.SceneDoc.model_validate(
+        {**doc.model_dump(mode="json"), "nodes": [doc.model_dump(mode="json")["nodes"][0]]}
+    )
+    fallback = designer.drop_pictures(alone, {"ball", "pitch"}, inp)
+    assert fallback.asset_ids() == set() and fallback.nodes[0].id == "quote-1"

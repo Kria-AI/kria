@@ -1,0 +1,639 @@
+"""``scene_set`` thread events: generated scenes proposed, picked and made in chat (KRI-1709).
+
+Same shape as ``overlay_set``: one set is one offer, the thread state holds it
+(``state["scene_sets"][set_id]``, server bookkeeping, never in the public thread state) and every
+change appends one ``scene_set`` event carrying the whole set, so the newest event of a set is what
+the creator last saw and a replay in order is the history. Events are only written for, and only
+read by, builds at ``scene_set_min_client_protocol`` that name ``sceneSets`` in
+``X-Kria-Client-Features``, for accounts admitted by ``GENERATED_SCENES_*``, with a scene backend
+registered.
+
+Phases: ``ideas`` (up to four text-only ideas wait for an answer, nothing is rendered or spent),
+``making`` (the creator answered; at least one picked scene is ``making``) and ``done`` (none is).
+
+Differences from ``overlay_set``: the ideas are the first event (a set never exists without them),
+the server may open a set itself (``services/scene_set_open.py``), and the answer is one pick:
+which ideas, an edited prompt for any of them, and prompts of the creator's own. Only a picked row
+is ever made. Every paid step is idempotent: a scene's operation id is derived from (set, scene,
+attempt), and only a failed attempt whose reservation was released starts the next one.
+"""
+
+from __future__ import annotations
+
+import copy
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any, Literal
+
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.kria import scene_backend
+from app.kria.scene_backend import SceneSpec
+from app.models import CreationThread
+from app.services.client_protocol import (
+    SCENE_SETS_FEATURE,
+    current_client_features,
+    current_client_protocol,
+)
+from app.services.scene_ideas import SceneIdeas
+from app.services.scene_pictures import PICTURE_PRICE_USD
+
+EVENT_TYPE = "scene_set"
+STATE_KEY = "scene_sets"
+SCHEMA_VERSION = 1
+MAX_SETS = 8
+MAX_SCENES = 4
+MAX_REQUEST_CHARS = 500
+MAX_PROMPT_CHARS = 500
+ATTEMPT_NAMESPACE = uuid.UUID("5b1e7d3a-92c4-5f60-a8d1-4e0c6b7f3a29")
+SERVER_SET_NAMESPACE = uuid.UUID("c3a8f1d6-47be-5d92-b0e5-19a74c2d6e83")
+# Longer than one make request: the scene designer's two paid turns at their 120 s timeout, then
+# its pictures (KRI-1714), made side by side at the image transport's 90 s timeout.
+MAKE_LEASE = timedelta(seconds=480)
+
+Phase = Literal["ideas", "making", "done"]
+Origin = Literal["server", "creator", "chat"]
+SceneState = Literal["idea", "passed", "making", "ready", "failed", "undone"]
+ChangeState = Literal["making", "ready", "failed", "undone"]
+
+
+class SceneChangeView(BaseModel):
+    """The newest change of a made scene (KRI-1713). The row stays ``ready`` while it is made:
+    the earlier scene is still in the draft until the new one replaces it."""
+
+    id: str
+    kind: Literal["prompt", "again", "words"]
+    state: ChangeState
+    prompt: str
+    error_code: str | None = None
+
+
+class SceneRow(BaseModel):
+    id: str
+    title: str
+    shows: str
+    mode: Literal["cover", "segment"]
+    quote: str
+    quote_start_s: float | None = None
+    quote_end_s: float | None = None
+    start_s: float | None = None
+    length_s: float | None = None
+    own: bool = False
+    prompt: str
+    state: SceneState
+    operation_id: str | None = None
+    placement_id: str | None = None
+    error_code: str | None = None
+    retryable: bool = False
+    change: SceneChangeView | None = None
+    # The change Undo takes back; None means Undo takes the scene out.
+    undo_change_id: str | None = None
+    # KRI-1714: generated pictures the scene draws, and why one it asked for is missing
+    # (picture_refused, picture_budget, picture_failed, pictures_off).
+    pictures_made: int = 0
+    pictures_note: str | None = None
+
+
+# Rows written before a field existed lack it; those are read with their default.
+_DEFAULTED_ROW_KEYS = ("change", "undo_change_id", "pictures_made", "pictures_note")
+_STORED_ROW_KEYS = tuple(k for k in SceneRow.model_fields if k not in _DEFAULTED_ROW_KEYS)
+
+
+class SceneSetEvent(BaseModel):
+    """The payload of every ``scene_set`` event and the body of every route's answer."""
+
+    v: int = SCHEMA_VERSION
+    set_id: str
+    phase: Phase
+    origin: Origin
+    request: str = ""
+    max_scenes: int = MAX_SCENES
+    skipped: str | None = None
+    # KRI-1714: each scene she picks may make up to this many generated pictures, at this price
+    # each, only when her pick agrees (`pictures_agreed`). 0: no pictures are offered.
+    max_pictures: int = 0
+    picture_price_usd: float = PICTURE_PRICE_USD
+    pictures_agreed: bool = False
+    scenes: list[SceneRow] = Field(default_factory=list)
+    scene_ids: list[str] = Field(default_factory=list)
+
+
+class SceneSetOpen(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    set_id: uuid.UUID
+    request: str = Field(default="", max_length=MAX_REQUEST_CHARS)
+
+    @field_validator("request")
+    @classmethod
+    def _clean(cls, value: str) -> str:
+        return " ".join(value.split())
+
+
+def _clean_prompt(value: str) -> str:
+    cleaned = " ".join(value.split())
+    if len(cleaned) > MAX_PROMPT_CHARS:
+        raise ValueError(f"A scene prompt is at most {MAX_PROMPT_CHARS} characters")
+    return cleaned
+
+
+class ScenePick(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    scene_id: uuid.UUID
+    prompt: str | None = None
+
+    @field_validator("prompt")
+    @classmethod
+    def _clean(cls, value: str | None) -> str | None:
+        return (_clean_prompt(value) or None) if value is not None else None
+
+
+class ScenePickBody(BaseModel):
+    """The creator's one answer. ``picks`` and ``own`` both empty means "not now". ``pictures`` is
+    her yes to the set's ``max_pictures``: only a build that shows that notice sends it."""
+
+    model_config = ConfigDict(extra="forbid")
+    picks: list[ScenePick] = Field(default_factory=list)
+    own: list[str] = Field(default_factory=list)
+    pictures: bool = False
+
+    @field_validator("own")
+    @classmethod
+    def _clean_own(cls, rows: list[str]) -> list[str]:
+        cleaned = [_clean_prompt(row) for row in rows]
+        if not all(cleaned):
+            raise ValueError("Describe the scene you want")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _within_cap(self) -> ScenePickBody:
+        if len({pick.scene_id for pick in self.picks}) != len(self.picks):
+            raise ValueError("A scene can be picked once")
+        if len(self.picks) + len(self.own) > MAX_SCENES:
+            raise ValueError(f"Pick at most {MAX_SCENES} scenes")
+        return self
+
+    def normal_form(self) -> dict[str, Any]:
+        """The answer as stored, so the same pick sent again (in any order) compares equal."""
+        form: dict[str, Any] = {
+            "picks": sorted([str(p.scene_id), p.prompt] for p in self.picks),
+            "own": list(self.own),
+        }
+        # Only when true, so a pick stored before pictures existed still compares equal.
+        if self.pictures:
+            form["pictures"] = True
+        return form
+
+
+def _build_ok(protocol: int | None, features: frozenset[str]) -> bool:
+    floor = settings.scene_set_min_client_protocol
+    return bool(
+        floor < 999
+        and protocol is not None
+        and protocol >= floor
+        and SCENE_SETS_FEATURE in features
+    )
+
+
+def capability(user_id: Any, native_client: bool, protocol: int | None) -> bool:
+    return bool(
+        native_client
+        and settings.generated_scenes_for(user_id)
+        and scene_backend.backend() is not None
+        and _build_ok(protocol, current_client_features())
+    )
+
+
+def visible_events(rows: list[Any]) -> list[Any]:
+    """The events the calling build may decode: an older build gets none of this type."""
+    if settings.generated_scenes_enabled and _build_ok(
+        current_client_protocol(), current_client_features()
+    ):
+        return rows
+    return [row for row in rows if row.event_type != EVENT_TYPE]
+
+
+def admit(user_id: Any, native_client: bool, protocol: int | None) -> scene_backend.SceneBackend:
+    backend = scene_backend.backend()
+    if not (
+        native_client
+        and settings.generated_scenes_for(user_id)
+        and settings.scene_set_min_client_protocol < 999
+        and backend is not None
+    ):
+        raise HTTPException(404, "Scenes are unavailable")
+    if not _build_ok(protocol, current_client_features()):
+        raise HTTPException(426, "Update Kria to continue")
+    return backend
+
+
+def _phase(rec: dict[str, Any]) -> Phase:
+    if rec["answer"] is None:
+        return "ideas"
+    return "making" if any(row["state"] == "making" for row in rec["scenes"]) else "done"
+
+
+def undoable_change(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The newest change whose scene the card shows now, while no other change is being made."""
+    changes = row.get("changes") or []
+    if any(change["state"] == "making" for change in changes):
+        return None
+    return next(
+        (
+            change
+            for change in reversed(changes)
+            if change["state"] == "ready" and change["operation_id"] == row["operation_id"]
+        ),
+        None,
+    )
+
+
+def _row_view(row: dict[str, Any]) -> SceneRow:
+    changes = row.get("changes") or []
+    undo = undoable_change(row)
+    return SceneRow(
+        **{k: row[k] for k in _STORED_ROW_KEYS},
+        change=SceneChangeView(**{k: changes[-1][k] for k in SceneChangeView.model_fields})
+        if changes
+        else None,
+        undo_change_id=undo["id"] if undo else None,
+        pictures_made=row.get("pictures_made", 0),
+        pictures_note=row.get("pictures_note"),
+    )
+
+
+def event_payload(set_id: str, rec: dict[str, Any]) -> dict[str, Any]:
+    return SceneSetEvent(
+        set_id=set_id,
+        phase=_phase(rec),
+        origin=rec["origin"],
+        request=rec["request"],
+        skipped=rec["skipped"],
+        max_pictures=rec.get("max_pictures", 0),
+        pictures_agreed=rec.get("pictures", 0) > 0,
+        scenes=[_row_view(row) for row in rec["scenes"]],
+        scene_ids=[row["id"] for row in rec["scenes"] if row["state"] == "ready"],
+    ).model_dump(mode="json")
+
+
+def attempt_event_id(set_id: str, scene_id: str, attempt: int) -> uuid.UUID:
+    return uuid.uuid5(ATTEMPT_NAMESPACE, f"{set_id}:{scene_id}:{attempt}")
+
+
+def server_set_id(thread_id: uuid.UUID, generation_id: str) -> uuid.UUID:
+    """One server-opened set per rendered video: the same video always names the same set."""
+    return uuid.uuid5(SERVER_SET_NAMESPACE, f"{thread_id}:{generation_id}")
+
+
+def new_record(
+    ideas: SceneIdeas, *, origin: Origin, request: str, max_pictures: int = 0
+) -> dict[str, Any]:
+    return {
+        "opened_at": datetime.now(UTC).isoformat(),
+        "n": 0,
+        "origin": origin,
+        "request": request,
+        "skipped": ideas.skipped,
+        "max_pictures": max_pictures,
+        "answer": None,
+        "scenes": [
+            {
+                "id": str(uuid.uuid4()),
+                "title": idea.title,
+                "shows": idea.shows,
+                "mode": idea.mode,
+                "quote": idea.quote,
+                "quote_start_s": idea.quote_start_s,
+                "quote_end_s": idea.quote_end_s,
+                "start_s": idea.start_s,
+                "length_s": idea.length_s,
+                "own": False,
+                "prompt": idea.shows,
+                "state": "idea",
+                "attempt": 0,
+                "operation_id": None,
+                "placement_id": None,
+                "error_code": None,
+                "retryable": False,
+            }
+            for idea in ideas.ideas
+        ],
+    }
+
+
+def trim(sets: dict[str, Any]) -> None:
+    while len(sets) > MAX_SETS:
+        del sets[min(sets, key=lambda key: sets[key]["opened_at"])]
+
+
+async def _locked(
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID
+) -> tuple[CreationThread, dict[str, Any]]:
+    try:
+        identifier = uuid.UUID(thread_id)
+    except ValueError:
+        raise HTTPException(404, "Creation thread not found") from None
+    thread = (
+        await db.execute(
+            select(CreationThread)
+            .where(CreationThread.id == identifier, CreationThread.creator_id == owner_id)
+            .with_for_update()
+            # A request locks twice around its slow backend call and the session keeps objects
+            # after a commit (expire_on_commit=False): a thread still referenced from the first
+            # lock would otherwise be read back as it was then.
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if thread is None:
+        raise HTTPException(404, "Creation thread not found")
+    if thread.status != "active" or thread.active_plan_item_id is None:
+        raise HTTPException(409, "This video is not open for scenes")
+    return thread, copy.deepcopy((thread.state or {}).get(STATE_KEY) or {})
+
+
+def _rec(sets: dict[str, Any], set_id: uuid.UUID) -> dict[str, Any]:
+    rec = sets.get(str(set_id))
+    if rec is None:
+        raise HTTPException(404, "Scene set not found")
+    return rec
+
+
+def _scene(rec: dict[str, Any], scene_id: uuid.UUID) -> dict[str, Any]:
+    row = next((s for s in rec["scenes"] if s["id"] == str(scene_id)), None)
+    if row is None:
+        raise HTTPException(404, "Scene not found")
+    return row
+
+
+async def _save(
+    db: AsyncSession,
+    thread: CreationThread,
+    sets: dict[str, Any],
+    set_id: str,
+    *,
+    role: Literal["assistant", "user"] = "assistant",
+) -> SceneSetEvent:
+    from app.kria.runtime import _append_event  # noqa: PLC0415
+
+    rec = sets[set_id]
+    rec["n"] += 1
+    payload = event_payload(set_id, rec)
+    await _append_event(
+        db,
+        thread,
+        role=role,
+        event_type=EVENT_TYPE,
+        content=None,
+        payload=payload,
+        client_event_id=f"{EVENT_TYPE}:{set_id}:{rec['n']}",
+    )
+    trim(sets)
+    thread.state = {**(thread.state or {}), STATE_KEY: sets}
+    await db.commit()
+    return SceneSetEvent.model_validate(payload)
+
+
+def _view(set_id: str, rec: dict[str, Any]) -> SceneSetEvent:
+    return SceneSetEvent.model_validate(event_payload(set_id, rec))
+
+
+async def begin_open(
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID, set_id: uuid.UUID
+) -> tuple[SceneSetEvent | None, uuid.UUID]:
+    """``(existing set, item id)``: a set that is already open is returned and proposes nothing.
+
+    The row lock is released before the caller's model call; a racing duplicate that also
+    proposed is settled by ``record_ideas``, which keeps the first set.
+    """
+    thread, sets = await _locked(db, thread_id, owner_id)
+    item_id = thread.active_plan_item_id
+    key = str(set_id)
+    existing = _view(key, sets[key]) if key in sets else None
+    await db.rollback()
+    return existing, item_id
+
+
+async def record_ideas(
+    db: AsyncSession,
+    thread_id: str,
+    owner_id: uuid.UUID,
+    set_id: uuid.UUID,
+    ideas: SceneIdeas,
+    *,
+    origin: Origin,
+    request: str,
+) -> SceneSetEvent:
+    thread, sets = await _locked(db, thread_id, owner_id)
+    key = str(set_id)
+    if key in sets:
+        return _view(key, sets[key])
+    from app.services import scene_pictures  # noqa: PLC0415
+
+    sets[key] = new_record(
+        ideas, origin=origin, request=request, max_pictures=scene_pictures.offer(owner_id)
+    )
+    return await _save(db, thread, sets, key)
+
+
+async def answer_pick(
+    db: AsyncSession,
+    thread_id: str,
+    owner_id: uuid.UUID,
+    set_id: uuid.UUID,
+    body: ScenePickBody,
+) -> SceneSetEvent:
+    thread, sets = await _locked(db, thread_id, owner_id)
+    rec = _rec(sets, set_id)
+    answer = body.normal_form()
+    if rec["answer"] is not None:
+        if rec["answer"] != answer:
+            raise HTTPException(409, "This set was already answered")
+        return _view(str(set_id), rec)
+    picked = {str(p.scene_id): p.prompt for p in body.picks}
+    unknown = picked.keys() - {row["id"] for row in rec["scenes"]}
+    if unknown:
+        raise HTTPException(404, "Scene not found")
+    for row in rec["scenes"]:
+        if row["id"] in picked:
+            row.update(state="making", prompt=picked[row["id"]] or row["shows"])
+        else:
+            row["state"] = "passed"
+    for index, prompt in enumerate(body.own):
+        rec["scenes"].append(
+            {
+                "id": str(uuid.uuid5(ATTEMPT_NAMESPACE, f"{set_id}:own:{index}")),
+                "title": prompt[:60],
+                "shows": prompt,
+                "mode": "cover",
+                "quote": "",
+                "quote_start_s": None,
+                "quote_end_s": None,
+                "start_s": None,
+                "length_s": None,
+                "own": True,
+                "prompt": prompt,
+                "state": "making",
+                "attempt": 0,
+                "operation_id": None,
+                "placement_id": None,
+                "error_code": None,
+                "retryable": False,
+            }
+        )
+    rec["answer"] = answer
+    # Her yes covers what the card showed, never more: a set opened with none offered stays none.
+    rec["pictures"] = rec.get("max_pictures", 0) if body.pictures else 0
+    return await _save(db, thread, sets, str(set_id), role="user")
+
+
+def _spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
+    return SceneSpec(
+        title=row["title"],
+        prompt=row["prompt"],
+        mode=row["mode"],
+        quote=row["quote"],
+        start_s=row["start_s"],
+        length_s=row["length_s"],
+        own=row["own"],
+        prompt_by_creator=row["own"] or row["prompt"] != row["shows"],
+        pictures=rec.get("pictures", 0),
+    )
+
+
+async def begin_make(
+    db: AsyncSession,
+    thread_id: str,
+    owner_id: uuid.UUID,
+    set_id: uuid.UUID,
+    scene_id: uuid.UUID,
+) -> tuple[SceneSetEvent | None, SceneSpec, int, uuid.UUID]:
+    """``(receipt, spec, attempt, item_id)``: a scene that needs no making returns its set.
+
+    A ``failed`` scene whose attempt released its reservation starts the next attempt and shows
+    ``making``. A scene already ``making`` repeats its own attempt, which finds its operation.
+    A scene the creator did not pick is refused: nothing is spent before the pick.
+    """
+    thread, sets = await _locked(db, thread_id, owner_id)
+    rec = _rec(sets, set_id)
+    row = _scene(rec, scene_id)
+    item_id = thread.active_plan_item_id
+    if row["state"] in ("idea", "passed"):
+        raise HTTPException(409, "Pick this scene first")
+    if row["state"] in ("ready", "undone"):
+        return _view(str(set_id), rec), _spec(row, rec), row["attempt"], item_id
+    now = datetime.now(UTC)
+    if row["state"] == "failed":
+        if not row["retryable"]:
+            raise HTTPException(409, "This scene cannot be made again")
+        # The new attempt has no operation yet: the lease below must cover its paid design too.
+        row.update(
+            state="making",
+            attempt=row["attempt"] + 1,
+            operation_id=None,
+            error_code=None,
+            retryable=False,
+            pictures_made=0,
+            pictures_note=None,
+        )
+        row["lease_until"] = (now + MAKE_LEASE).isoformat()
+        await _save(db, thread, sets, str(set_id))
+    elif row["operation_id"] is None:
+        # Until the first request records an operation, a repeat (a relaunch while the paid
+        # design runs) waits instead of paying for a second design of the same attempt.
+        if datetime.fromisoformat(row.get("lease_until") or now.isoformat()) > now:
+            view = _view(str(set_id), rec)
+            await db.rollback()
+            return view, _spec(row, rec), row["attempt"], item_id
+        row["lease_until"] = (now + MAKE_LEASE).isoformat()
+        thread.state = {**(thread.state or {}), STATE_KEY: sets}
+        await db.commit()
+    spec, attempt = _spec(row, rec), row["attempt"]
+    await db.rollback()  # the backend call must not run under the thread lock
+    return None, spec, attempt, item_id
+
+
+async def finish_make(
+    db: AsyncSession,
+    thread_id: str,
+    owner_id: uuid.UUID,
+    set_id: uuid.UUID,
+    scene_id: uuid.UUID,
+    attempt: int,
+    *,
+    made: scene_backend.SceneMade,
+) -> SceneSetEvent:
+    """Settle one attempt. ``failed`` is retryable (the reservation was released), ``unknown`` is
+    not (the provider may have been paid), and an operation still in flight stays ``making``."""
+    thread, sets = await _locked(db, thread_id, owner_id)
+    rec = _rec(sets, set_id)
+    row = _scene(rec, scene_id)
+    if row["attempt"] != attempt or row["state"] != "making":
+        return _view(str(set_id), rec)
+    operation = str(made.operation_id) if made.operation_id else None
+    window = (
+        {"start_s": made.start_s, "length_s": made.length_s} if made.start_s is not None else {}
+    )
+    pictures = {"pictures_made": made.pictures_made, "pictures_note": made.pictures_note}
+    if made.state == "making":
+        seen = {**window, **pictures}
+        if operation == row["operation_id"] and all(row.get(k) == v for k, v in seen.items()):
+            return _view(str(set_id), rec)
+        row.update(operation_id=operation, **window, **pictures)
+    elif made.state == "ready":
+        row.update(
+            **window,
+            **pictures,
+            state="ready",
+            operation_id=operation,
+            placement_id=made.placement_id,
+            error_code=None,
+            retryable=False,
+        )
+    else:
+        row.update(
+            **pictures,
+            state="failed",
+            operation_id=operation,
+            error_code=made.failure_code or "generation_failed",
+            retryable=made.state == "failed",
+        )
+    return await _save(db, thread, sets, str(set_id))
+
+
+async def begin_undo(
+    db: AsyncSession,
+    thread_id: str,
+    owner_id: uuid.UUID,
+    set_id: uuid.UUID,
+    scene_id: uuid.UUID,
+) -> tuple[SceneSetEvent | None, str | None, uuid.UUID]:
+    """``(receipt, placement id, item id)``: an already undone scene returns its set."""
+    thread, sets = await _locked(db, thread_id, owner_id)
+    rec = _rec(sets, set_id)
+    row = _scene(rec, scene_id)
+    if row["state"] == "undone":
+        return _view(str(set_id), rec), None, thread.active_plan_item_id
+    if row["state"] != "ready":
+        raise HTTPException(409, "Only a finished scene can be undone")
+    placement_id, item_id = row["placement_id"], thread.active_plan_item_id
+    await db.rollback()  # the backend call must not run under the thread lock
+    return None, placement_id, item_id
+
+
+async def finish_undo(
+    db: AsyncSession,
+    thread_id: str,
+    owner_id: uuid.UUID,
+    set_id: uuid.UUID,
+    scene_id: uuid.UUID,
+) -> SceneSetEvent:
+    thread, sets = await _locked(db, thread_id, owner_id)
+    rec = _rec(sets, set_id)
+    row = _scene(rec, scene_id)
+    if row["state"] != "ready":
+        return _view(str(set_id), rec)
+    row.update(state="undone", error_code=None, retryable=False)
+    return await _save(db, thread, sets, str(set_id))

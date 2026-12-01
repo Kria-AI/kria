@@ -479,6 +479,96 @@ def test_slide_prompt_appends_the_slide_fragment_and_post_block() -> None:
     )
 
 
+@pytest.mark.asyncio
+async def test_editorial_title_and_tailored_copy_stage_as_native_editable_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Synthetic replay: the rejected production request never reached the provider.
+    message = (
+        'Give slide 1 a polished title like Intro Styles, "A Night in London". '
+        "Then add short text about the stage on slide 2 and the crowd on slide 3."
+    )
+    assets = [_asset(), _asset(), _asset()]
+    draft = _draft(assets, cover_index=1)
+    snapshot = build_slide_post_snapshot(draft, _by_id(assets), user_id=USER_ID)
+    prompt = EditCopilotAgent(ModelClient()).render_prompt(
+        EditCopilotInput(utterance=message, variant_snapshot=snapshot)
+    )
+    assert "EDITABLE SLIDE TITLES AND COPY" in prompt
+    assert "never claim to generate, replace, or attach an image" in prompt
+
+    proposed = [
+        {
+            "op": "add_text",
+            "text": "A Night in London",
+            "start_s": 0,
+            "end_s": 1,
+            "slide_id": "s0",
+            "patch": {
+                "font_family": "Fraunces",
+                "size_px": 94,
+                "color": "#FFFFFF",
+                "alignment": "center",
+                "position": "center",
+                "shadow_enabled": True,
+            },
+        },
+        {
+            "op": "add_text",
+            "text": "On the stage",
+            "start_s": 1,
+            "end_s": 2,
+            "slide_id": "s1",
+            "patch": {
+                "font_family": "Inter",
+                "size_px": 56,
+                "color": "#FFFFFF",
+                "position": "bottom",
+                "shadow_enabled": True,
+            },
+        },
+        {
+            "op": "add_text",
+            "text": "In the crowd",
+            "start_s": 2,
+            "end_s": 3,
+            "slide_id": "s2",
+            "patch": {
+                "font_family": "Inter",
+                "size_px": 56,
+                "color": "#FFFFFF",
+                "position": "bottom",
+                "shadow_enabled": True,
+            },
+        },
+    ]
+    parsed = _parse(snapshot, proposed, message)
+    assert len(parsed.ops) == len(proposed), parsed.rejection_reasons
+    _patch_agent(monkeypatch, parsed)
+    result = await run_slide_post_chat_edit(
+        draft=draft,
+        assets_by_id=_by_id(assets),
+        message=message,
+        turns=[],
+        user_id=USER_ID,
+        server_version=draft.version,
+    )
+
+    assert result.outcome == "edited"
+    assert result.draft is not None
+    staged = SlidePostDraft.model_validate_json(result.draft.model_dump_json())
+    layers = [slide.edits.effective_texts()[0] for slide in staged.slides]
+    assert [layer.text for layer in layers] == ["A Night in London", "On the stage", "In the crowd"]
+    assert [layer.size_px for layer in layers] == [94, 56, 56]
+    assert [layer.font_family for layer in layers] == ["Fraunces", "Inter", "Inter"]
+    assert [layer.position for layer in layers] == ["center", "bottom", "bottom"]
+    assert len({layer.id for layer in layers}) == 3
+    assert all(layer.shadow_enabled for layer in layers)
+    assert [(s.id, s.asset_id) for s in staged.slides] == [(s.id, s.asset_id) for s in draft.slides]
+    assert staged.cover_index == draft.cover_index
+    assert all(slide.edits is None for slide in draft.slides)
+
+
 def test_prompt_version_was_bumped_for_the_slide_surface() -> None:
     assert edit_copilot.EDIT_COPILOT_PROMPT_VERSION != "2026-10-02-v66"
 

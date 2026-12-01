@@ -2223,6 +2223,70 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(session.previewSkippedMediaCount, 1)
     }
 
+    /// The draft head a chat-side scene write staged (KRI-1713 / KRI-1723): its card lane only.
+    private static func stagedCards(_ cards: [JSONValue], revision: Int, jobID: String?) -> DraftSnapshot {
+        DraftSnapshot(draftID: "d\(revision)", itemID: "item", variantKey: "variant", draftRevision: revision, snapshotHash: "h\(revision)",
+            etag: "e", baseJobID: jobID, baseGenerationID: "generation-1",
+            snapshot: ["kind": .string("editor"), "schema_version": .number(2), "edit_format": .string("subtitled"),
+                       "editor_payload": .object(["base_generation": .string("generation-1"), "media_overlays": .array(cards),
+                                                  "sections": .object(["media_overlays": .array(cards)])])],
+            canUndo: true, createdAt: .now)
+    }
+
+    private static func overlaySource(_ session: NativeEditorSession, _ cardID: String) -> String? {
+        guard let reference = session.displayedSourcePreviewRecipe?.assetManifest?.assets.first(where: { $0.id == "overlay:" + cardID }),
+              case .original(let mediaID) = reference.source else { return nil }
+        return mediaID
+    }
+
+    /// KRI-1713: a changed scene keeps its card id and window and gets a new file (`replace_overlay_media`). The preview
+    /// plays the new scene from her Visuals, never the file it resolved for that card before, and the editor's Undo of
+    /// the staged change plays the earlier scene again.
+    func testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne() async throws {
+        let newScene = "users/u/plan/item/scenes/new.mp4"
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, cardPath: "users/u/plan/item/scenes/old.png",
+                                                                 visualScenes: [newScene])
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        XCTAssertEqual(Self.overlaySource(session, "card"), "card-media", "the saved card plays its saved file")
+
+        let swapped: JSONValue = .object(["id": .string("card"), "kind": .string("video"), "src_gcs_path": .string(newScene),
+            "clip_trim_start_s": .number(0), "start_s": .number(0.2), "end_s": .number(0.8), "x_frac": .number(0.5),
+            "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
+        fake.draftSnapshot = Self.stagedCards([swapped], revision: 2, jobID: fake.draftSnapshot.baseJobID)
+        await session.synchronizePromptRevision()
+        let changed = await waitUntil(timeout: .seconds(20)) {
+            Self.overlaySource(session, "card") == "scene-0" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), \(session.sourcePreviewState)")
+        XCTAssertEqual(session.previewSkippedMediaCount, 0)
+
+        session.undo()
+        let earlier = await waitUntil(timeout: .seconds(20)) {
+            Self.overlaySource(session, "card") == "card-media" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(earlier, "Undo plays the earlier scene: \(String(describing: Self.overlaySource(session, "card")))")
+    }
+
+    /// KRI-1723: a scene the server placed as a new card is in no saved source pool yet; it plays from her Visuals instead
+    /// of being skipped.
+    func testANewlyPlacedSceneCardPlaysFromHerVisuals() async throws {
+        let scene = "users/u/plan/item/scenes/placed.mp4"
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, visualScenes: [scene])
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        let saved: JSONValue = .object(["id": .string("card"), "kind": .string("image"), "start_s": .number(0.2), "end_s": .number(0.8),
+            "x_frac": .number(0.5), "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
+        let placed: JSONValue = .object(["id": .string("placed"), "kind": .string("video"), "src_gcs_path": .string(scene),
+            "clip_trim_start_s": .number(0), "start_s": .number(0.85), "end_s": .number(0.95), "display_mode": .string("fullscreen"),
+            "z": .number(2)])
+        fake.draftSnapshot = Self.stagedCards([saved, placed], revision: 2, jobID: fake.draftSnapshot.baseJobID)
+        await session.synchronizePromptRevision()
+        let drawn = await waitUntil(timeout: .seconds(20)) {
+            Self.overlaySource(session, "placed") == "scene-0" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(drawn, "the placed scene is drawn: skipped \(session.previewSkippedMediaCount), \(session.sourcePreviewState)")
+        XCTAssertEqual(Self.overlaySource(session, "card"), "card-media", "the saved card keeps its saved file")
+    }
+
     /// A Save the server refuses (`intro_card_unavailable`: her photo's bytes are gone) keeps the look on screen and
     /// unsaved, and Save can be tapped again; the cards went out in the contract's shape.
     func testAnIntroCardSaveRefusalKeepsTheLookAndSaveCanRetry() async throws {
@@ -2664,15 +2728,33 @@ final class NativeEditorSessionTests: XCTestCase {
     /// as clip 1 and the variant carries a `phone_talking_multi_clip` receipt with "source" as the one speaker.
     /// `visualPhotos` (KRI-1615): her Visuals library, one ready photo per storage path; a `true` photo's bytes are on
     /// this iPhone, a `false` one cannot be fetched. `introStyles` opens the intro styles capability.
+    /// `cardPath` is the saved card's storage path. `visualScenes` (KRI-1713): generated scenes in her Visuals, one ready
+    /// video per storage path (ids `scene-<n>`), each one's bytes on this iPhone.
     private static func phoneTalkingSession(lanesEditable: Bool, card: Bool = false, bindOriginal: Bool = true, title: Bool = false,
                                             unloadableCards: Bool = false, withholdPool: Bool = false,
                                             talkingCutaways: [JSONValue]? = nil,
                                             insertedClips: [JSONValue]? = nil,
                                             introStyles: Bool = false,
-                                            visualPhotos: [(path: String, readable: Bool)] = []) async throws -> (NativeEditorSession, EditorCommitSpy) {
+                                            visualPhotos: [(path: String, readable: Bool)] = [],
+                                            cardPath: String? = nil,
+                                            visualScenes: [String] = []) async throws -> (NativeEditorSession, EditorCommitSpy) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
         var visuals: [CreationVisual] = []
+        for (index, path) in visualScenes.enumerated() {
+            let id = "scene-\(index)"
+            let remote = try XCTUnwrap(URL(string: "https://storage.example/\(id).mp4"))
+            let cache = NativePreviewAssetCache(project: project, jobID: jobID)
+            let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+            try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "istanbul", withExtension: "mp4")), to: download)
+            var video = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
+                response: URLResponse(url: remote, mimeType: "video/mp4", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
+            video.naturalSize = MediaSize(width: 1280, height: 720)
+            video.duration = 6
+            try cache.store(video, for: "media:7:\(id)")
+            visuals.append(CreationVisual(id: id, kind: "video", status: "ready", sourceFilename: nil, displayURL: remote, previewURL: nil,
+                                          retryable: nil, sourceGeneration: "7", gcsPath: path, sourceURL: remote))
+        }
         for (index, photo) in visualPhotos.enumerated() {
             let id = "photo-\(index)"
             let remote = try XCTUnwrap(URL(string: (photo.readable ? "https" : "http") + "://storage.example/\(id).jpg"))
@@ -2741,8 +2823,10 @@ final class NativeEditorSessionTests: XCTestCase {
             ])
         }
         if card {
-            variant["media_overlays"] = .array([.object(["id": .string("card"), "kind": .string("image"), "start_s": .number(0.2),
-                "end_s": .number(0.8), "x_frac": .number(0.5), "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])])
+            var saved: [String: JSONValue] = ["id": .string("card"), "kind": .string("image"), "start_s": .number(0.2),
+                "end_s": .number(0.8), "x_frac": .number(0.5), "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)]
+            if let cardPath { saved["src_gcs_path"] = .string(cardPath) }
+            variant["media_overlays"] = .array([.object(saved)])
         }
         if unloadableCards, case .array(var cards)? = variant["media_overlays"] {
             // One card whose file can't be fetched (a non-https link fails at once, with no network) and
@@ -2795,7 +2879,7 @@ final class NativeEditorSessionTests: XCTestCase {
         fake.deviceRenderResponse = DeviceRenderStatusResponse(
             phase: "published", request: deviceRenderRequest(jobID: jobID, revision: 1, digest: "a"), publishedGeneration: "generation-1"
         )
-        if !visualPhotos.isEmpty { fake.visualPool = visuals }
+        if !visuals.isEmpty { fake.visualPool = visuals }
         let session = NativeEditorSession()
         await session.load(api: fake, threadID: threadID)
         return (session, fake)
@@ -6055,18 +6139,36 @@ final class NativeEditorSessionTests: XCTestCase {
         let session = NativeEditorSession()
         session.addText(content: "Motion")
         let id = session.document.textElements[0].id
-        session.setTextAnimation(id: id, animation: "pop-in")
+        session.setTextAnimation(id: id, animation: "slide-in")
         let baseline = session.document
         session.beginTransaction()
         session.setTextPhase(id: id, phase: "exit", effect: "typewriter")
         session.setTextAnimationSpeed(id: id, speed: 2)
         session.endTransaction()
         let phases = NativeEditorSession.textPhases(for: session.document.textElements[0])
-        XCTAssertEqual(phases["entrance"], .string("pop"))
+        XCTAssertEqual(phases["entrance"], .string("slide"))
         XCTAssertEqual(phases["exit"], .string("typewriter"))
         XCTAssertEqual(phases["speed"], .number(2))
         session.undo()
         XCTAssertEqual(session.document, baseline)
+    }
+
+    func testAnOldPopTextReadsAsFadeAndPopCannotBePicked() {
+        let session = NativeEditorSession()
+        session.addText(content: "Motion")
+        let id = session.document.textElements[0].id
+        session.setTextRaw(id: id, key: "effect", value: .string("pop-in"))
+        XCTAssertEqual(NativeEditorSession.textPhases(for: session.document.textElements[0])["entrance"], .string("fade"))
+        session.setTextRaw(id: id, key: "animation_phases", value: .object(["entrance": .string("pop"), "exit": .string("pop"), "loop": .string("none"), "speed": .number(1)]))
+        let shown = NativeEditorSession.textPhases(for: session.document.textElements[0])
+        XCTAssertEqual(shown["entrance"], .string("fade"))
+        XCTAssertEqual(shown["exit"], .string("fade"))
+        let before = session.document
+        session.setTextPhase(id: id, phase: "entrance", effect: "pop")
+        session.setTextPhase(id: id, phase: "exit", effect: "pop")
+        XCTAssertEqual(session.document, before, "Pop is no longer an offered edge")
+        session.setTextPhase(id: id, phase: "entrance", effect: "slide")
+        XCTAssertEqual(NativeEditorSession.textPhases(for: session.document.textElements[0])["entrance"], .string("slide"))
     }
 
     func testTextDragCrossingCarouselUsesOutputDeltaAndKeepsBaseDuration() {
@@ -9966,7 +10068,7 @@ final class NativeEditorSessionTests: XCTestCase {
         session.setTextSize(id: textID.uuidString, sizePX: 88)
         session.setTextWidth(id: textID.uuidString, width: 0)
         session.setTextAlignment(id: textID.uuidString, alignment: "center")
-        session.setTextAnimation(id: textID.uuidString, animation: "pop-in")
+        session.setTextAnimation(id: textID.uuidString, animation: "slide-in")
         session.setTextColor(id: textID.uuidString, color: "#fff")
         session.setTextHighlightColor(id: textID.uuidString, color: "#0f0")
         session.setTextShadow(id: textID.uuidString, enabled: true)
@@ -9977,7 +10079,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let payload = Self.object(session.document.encodeSnapshot()["editor_payload"]); let sections = Self.object(payload?["sections"])
         let text = Self.object(Self.array(sections?["text_elements"]).first)
         XCTAssertEqual(text?["text"], .string("new")); XCTAssertEqual(text?["start_s"], .number(1)); XCTAssertEqual(text?["end_s"], .number(3))
-        XCTAssertEqual(text?["size_px"], .number(88)); XCTAssertEqual(text?["max_width_frac"], .number(0.2)); XCTAssertEqual(text?["effect"], .string("pop-in")); XCTAssertNil(text?["font_size_px"]); XCTAssertNil(text?["width"]); XCTAssertNil(text?["animation"])
+        XCTAssertEqual(text?["size_px"], .number(88)); XCTAssertEqual(text?["max_width_frac"], .number(0.2)); XCTAssertEqual(text?["effect"], .string("slide-in")); XCTAssertNil(text?["font_size_px"]); XCTAssertNil(text?["width"]); XCTAssertNil(text?["animation"])
         XCTAssertEqual(text?["behind_subject"], .bool(true)); XCTAssertTrue(session.canUndo)
         session.undo(); XCTAssertFalse(session.hasUnsavedChanges)
         session.redo(); session.beginTransaction(); session.setTextColor(id: textID.uuidString, color: "#000"); session.endTransaction(); XCTAssertFalse(session.canRedo)

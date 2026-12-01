@@ -1760,3 +1760,11 @@ thread's, so two reads of a set before and after a restart are equal.
 
 Guard: `tests/routes/test_overlay_thread_events.py` (the failure-mode list is its docstring; real Postgres,
 `bash scripts/dev/test-db.sh`). The planner and the image operation are recorders in it.
+
+## Scene sets on the thread (`scene_set` events, KRI-1709)
+
+Generated scenes are proposed, picked and made in the chat with the same shape as `overlay_set`: the whole
+set in every event, `thread.state["scene_sets"]` as bookkeeping, `scene_set.visible_events` keeping an older build
+from decoding it. Differences: the first event already carries the ideas (text only, nothing rendered or spent),
+rows wait in `idea` until the creator's one pick, and the server may open a set itself in a quiet thread. Gate,
+event, routes and the unwired backend seam: [`scene-sets`](scene-sets.md).

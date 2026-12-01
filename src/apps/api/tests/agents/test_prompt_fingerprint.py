@@ -80,6 +80,13 @@ from app.agents.main_creator import (
 )
 from app.agents.persona_generator import PersonaGeneratorAgent
 from app.agents.scene_designer import SCENE_DESIGNER_PROMPT_SOURCES
+from app.agents.scene_frame_check import (
+    PROMPT_VERSION as SCENE_FRAME_CHECK_PROMPT_VERSION,
+)
+from app.agents.scene_frame_check import (
+    SCENE_FRAME_CHECK_PROMPT_SOURCES,
+    SceneFrameCheckAgent,
+)
 from app.services.creation_text_composition import (
     CREATION_TEXT_COMPOSER_PROMPT_EXTRA,
     CREATION_TEXT_COMPOSER_PROMPT_SOURCES,
@@ -109,6 +116,7 @@ LOADS_PROMPT_FILES = {
     "app/agents/agentic_style_selector.py": AGENTIC_STYLE_SELECTOR_PROMPT_SOURCES,
     "app/agents/audio_template.py": AUDIO_TEMPLATE_PROMPT_SOURCES,
     "app/agents/scene_designer.py": SCENE_DESIGNER_PROMPT_SOURCES,
+    "app/agents/scene_frame_check.py": SCENE_FRAME_CHECK_PROMPT_SOURCES,
 }
 ALL_SOURCES = [
     *LOADS_PROMPT_FILES.values(),
@@ -217,6 +225,11 @@ def test_derived_specs_stamp_their_fingerprint() -> None:
             "ct",
             CREATION_TEXT_COMPOSER_PROMPT_VERSION,
             CREATION_TEXT_COMPOSER_PROMPT_SOURCES,
+        ),
+        SceneFrameCheckAgent.spec: (
+            "sfc",
+            SCENE_FRAME_CHECK_PROMPT_VERSION,
+            SCENE_FRAME_CHECK_PROMPT_SOURCES,
         ),
     }
     for spec, (prefix, constant, sources) in expected.items():

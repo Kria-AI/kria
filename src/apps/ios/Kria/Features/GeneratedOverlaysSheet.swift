@@ -364,7 +364,7 @@ private struct EditScreen: View {
         KriaSheetScaffold(heading: String(localized: "Edit overlay \(number)"), onBack: { overlays.resumeScreen() }, onClose: close) {
             VStack(spacing: 16) {
                 VStack(spacing: 8) {
-                    OverlayThumbnail(url: card?.generation?.previewURL, phase: card?.generation?.phase, width: 140, height: 210, radius: 16)
+                    OverlayThumbnail(picture: card?.generation?.preview, phase: card?.generation?.phase, width: 140, height: 210, radius: 16)
                     Text(card?.generation?.phase == .ready ? String(localized: "How overlay \(number) looks now") : String(localized: "Overlay \(number) isn’t ready yet"))
                         .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                 }
@@ -421,7 +421,7 @@ private struct RemadeScreen: View {
                         checkAgain: { overlays.checkAgain() }, saveAgain: { overlays.saveAgain() },
                         startAgain: { overlays.startAgain() }, close: close))
                 }
-                OverlayThumbnail(url: remake?.previewURL, phase: phase, width: 240, height: 360, radius: 16)
+                OverlayThumbnail(picture: remake?.preview, phase: phase, width: 240, height: 360, radius: 16)
                 if let remake {
                     VStack(spacing: 4) {
                         Text("Overlay \(number)").kriaType(.button).foregroundStyle(KriaColor.ink)
@@ -520,7 +520,7 @@ private struct OverlayRow: View {
     }
 
     private var thumbnail: some View {
-        OverlayThumbnail(url: generation?.previewURL, phase: generation?.phase, width: 80, height: 120, radius: 12)
+        OverlayThumbnail(picture: generation?.preview, phase: generation?.phase, width: 80, height: 120, radius: 12)
     }
 
     private var prompt: some View {
@@ -561,7 +561,7 @@ private struct StatusLabel: View {
 /// The 2:3 image frame every overlay lives in. It holds a spinner while the image is made, so nothing jumps
 /// when the picture lands, and a Reload inside the frame when the picture itself will not load.
 struct OverlayThumbnail: View {
-    let url: URL?
+    let picture: CachedPicture?
     let phase: OverlayGeneration.Phase?
     let width: CGFloat
     let height: CGFloat
@@ -580,9 +580,14 @@ struct OverlayThumbnail: View {
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
     }
 
+    private var variant: SlidePostImageCache.Variant {
+        let pixels = Int(max(width, height) * 3)
+        return pixels <= SlidePostImageCache.Variant.thumb.maxPixel ? .thumb : pixels <= SlidePostImageCache.Variant.poster.maxPixel ? .poster : .preview
+    }
+
     @ViewBuilder private var content: some View {
-        if let url, phase == .ready {
-            AsyncImage(url: url) { result in
+        if let picture, phase == .ready {
+            CachedPosterImage(url: picture.url, key: picture.key, variant: variant) { result in
                 switch result {
                 case .success(let image):
                     image.resizable().scaledToFill().frame(width: width, height: height).clipped()

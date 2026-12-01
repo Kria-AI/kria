@@ -41,6 +41,7 @@ bash .agents/skills/verify-kria-ios/scripts/verify.sh drive slides
 bash .agents/skills/verify-kria-ios/scripts/verify.sh drive account
 bash .agents/skills/verify-kria-ios/scripts/verify.sh drive camera
 bash .agents/skills/verify-kria-ios/scripts/verify.sh drive retention
+bash .agents/skills/verify-kria-ios/scripts/verify.sh drive scenes
 ```
 
 Each drive launches through XCUITest and checks visible actions and results. Read

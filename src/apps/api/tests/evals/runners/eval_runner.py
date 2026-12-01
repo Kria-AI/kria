@@ -325,6 +325,10 @@ def _build_agent_class_for(agent_name: str) -> type[Agent]:
         from app.agents.scene_designer import SceneDesignerAgent
 
         return SceneDesignerAgent
+    if agent_name == "nova.compose.scene_frame_check":
+        from app.agents.scene_frame_check import SceneFrameCheckAgent
+
+        return SceneFrameCheckAgent
     if agent_name == "nova.compose.visual_treatment_planner":
         from app.agents.visual_treatment_planner import VisualTreatmentPlannerAgent
 

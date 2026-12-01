@@ -605,9 +605,27 @@ async def test_intro_look_selection_preserves_title_in_runtime(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("needs_title", [False, True], ids=["existing-title", "new-title"])
+@pytest.mark.parametrize(
+    "needs_title,native_state",
+    [
+        (False, None),
+        (True, None),
+        (True, "roundtrip"),
+        (True, "changed_words"),
+        (True, "changed_position"),
+        (True, "changed_size"),
+    ],
+    ids=[
+        "existing-title",
+        "new-title",
+        "native-roundtrip",
+        "native-changed-words",
+        "native-changed-position",
+        "native-changed-size",
+    ],
+)
 async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(
-    monkeypatch, needs_title
+    monkeypatch, needs_title, native_state
 ):
     from sqlalchemy import select
 
@@ -629,6 +647,10 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
     monkeypatch.setattr(settings, "kria_runtime_v2_enabled", True)
     monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
     monkeypatch.setattr("app.tasks.kria_runtime.extract_kria_brief.apply_async", lambda **_: None)
+    if native_state:
+        monkeypatch.setattr(settings, "kria_editor_state_turns_enabled", True)
+        # Stable fitted options, independently of the scratch database's job UUID.
+        monkeypatch.setattr(intro_styles, "offer_seed", lambda *_: "d455ec0061b2731a")
     user_id, thread_id, item_id, _ = _seed(EN)
     monkeypatch.setattr(settings, "intro_scene_user_ids", [str(user_id)])
     monkeypatch.setattr(
@@ -685,7 +707,11 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
     chat = Chat(user_id, thread_id, _wire(monkeypatch))
     token = bind_sending_build(INTRO_STYLES_PROTOCOL)
     choices = []
-    capture_path = os.environ.get("KRI1660_SAVED_INTRO_FIXTURE_OUT") if needs_title else None
+    capture_path = (
+        os.environ.get("KRI1660_SAVED_INTRO_FIXTURE_OUT")
+        if needs_title and native_state is None
+        else None
+    )
     capture = {"variant": variant, "drafts": []}
 
     def capture_head(draft, style):
@@ -737,8 +763,9 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                             CreatorEditDraft.is_head.is_(True),
                         )
                     )
+                    assert row is not None
                     capture_head(row, "plain")
-        for _ in range(2):
+        for index in range(2):
             if offer is None:
                 offer = await chat.send("Try intro styles", {})
             question = (offer.payload or {}).get("choice_question")
@@ -746,8 +773,64 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
             option = next(
                 row for row in question["options"] if row["key"] not in {*choices, "none"}
             )
+            state = None
+            if native_state:
+                if index == 0:
+                    option = next(
+                        row for row in question["options"] if row["key"] == "serif_italic"
+                    )
+                    assert option["label"] == "Serif + italic"
+                state = json.loads(
+                    (
+                        Path(__file__).parents[1] / "fixtures/kri1660_native_title_state.json"
+                    ).read_text()
+                )
+                with sync_session() as db:
+                    prior = db.scalar(
+                        select(CreatorEditDraft).where(
+                            CreatorEditDraft.thread_id == thread_id,
+                            CreatorEditDraft.is_head.is_(True),
+                        )
+                    )
+                    assert prior is not None
+                    state["draft_revision"] = prior.draft_revision
+                    persisted = prior.snapshot_json["editor_payload"]["text_elements"]
+                    # Use the actual saved rows, not the captured device's font
+                    # metrics (the fitted size varies between Mac and Linux).
+                    # Model only the integral numeric spelling observed in Swift.
+                    state["lanes"]["text_elements"] = json.loads(
+                        json.dumps(persisted),
+                        parse_float=lambda raw: (
+                            int(float(raw)) if float(raw).is_integer() else float(raw)
+                        ),
+                    )
+                    if index:
+                        state["client_state_id"] = "synthetic-native-title-state-next"
+                    assert persisted == state["lanes"]["text_elements"]
+                    assert json.dumps(persisted, sort_keys=True) != json.dumps(
+                        state["lanes"]["text_elements"], sort_keys=True
+                    )
+                if native_state == "changed_words":
+                    state["lanes"]["text_elements"][0]["text"] = "Different words"
+                elif native_state == "changed_position":
+                    state["lanes"]["text_elements"][0]["y_frac"] += 0.1
+                elif native_state == "changed_size":
+                    state["lanes"]["text_elements"][0]["size_px"] += 1
             choices.append(option["key"])
-            replied = await chat.send(option["label"], {}, option=option["key"])
+            replied = await chat.send(option["label"], {}, option=option["key"], editor_state=state)
+            if native_state in {"changed_words", "changed_position", "changed_size"}:
+                assert replied.content == "I couldn't apply that edit, so your video is unchanged."
+                assert not chat.planned.plan.intents
+                with sync_session() as db:
+                    head = db.scalar(
+                        select(CreatorEditDraft).where(
+                            CreatorEditDraft.thread_id == thread_id,
+                            CreatorEditDraft.is_head.is_(True),
+                        )
+                    )
+                    assert head is not None and head.draft_revision == state["draft_revision"]
+                    assert db.get(Job, ready.id).assembly_plan == before
+                return
             assert [intent.tool_name for intent in chat.planned.plan.intents] == [
                 "draft.apply_editor_ops"
             ], replied.content

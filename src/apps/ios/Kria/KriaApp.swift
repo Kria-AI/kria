@@ -378,6 +378,8 @@ private struct NativeEditorUITestHost: View {
     @EnvironmentObject private var model: AppModel
     @State private var showsEditor = true
     @State private var showsProjects = false
+    /// KRI-1713: `KRIA_EDITOR_SCENE_CARD` makes one fixture card a made scene, changed through a stub-backed coordinator.
+    @State private var sceneSets = SceneSetUITestFixture.editorCoordinator()
 
     private var fixture: NativeEditorUITestFixtures.Fixture {
         NativeEditorUITestFixtures.current
@@ -425,6 +427,7 @@ private struct NativeEditorUITestHost: View {
                         project: PreviewFixtures.editorProject,
                         initialDraft: fixture.draft,
                         initialPlaybackURL: fixture.shape == .sourceText ? nil : Bundle.main.url(forResource: "montage", withExtension: "mp4"),
+                        sceneSets: sceneSets,
                         onBack: {
                             showsEditor = false
                             showsProjects = true

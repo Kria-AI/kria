@@ -10217,6 +10217,10 @@ def _observe_dispatched_execution(execution_id: uuid.UUID) -> tuple[str, str | N
                 from app.services.suggestion_serve import enqueue_for_thread  # noqa: PLC0415
 
                 enqueue_for_thread(thread.id, trigger="render_ready", creator_id=thread.creator_id)
+                # KRI-1723: offer scenes for the video just made (flag-checked, never raises).
+                from app.tasks.scene_sets import enqueue_server_scene_set  # noqa: PLC0415
+
+                enqueue_server_scene_set(thread.id, creator_id=thread.creator_id)
                 return "completed", _promote_queued_successor_sync(thread.id)
 
         failure_code = variant_failure_code or (

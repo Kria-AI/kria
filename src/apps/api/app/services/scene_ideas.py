@@ -252,6 +252,64 @@ def _sentence_views(
     return views
 
 
+def scene_window(
+    quote: str,
+    words: Sequence[Any],
+    *,
+    take_s: float,
+    length_s: float,
+    occupied: Sequence[tuple[float, float]] = (),
+) -> tuple[float, float] | DropReason:
+    """``(start_s, length_s)`` of a cover over the words that say ``quote`` in the take as it is
+    now, by the rules that proposed it. The take may have changed since the idea (a new render, a
+    card placed since): a quote no longer said inside one sentence is ``not_said``."""
+    keys = _quote_keys(quote)
+    _, stream = _timeline(words, take_s)
+    spans = [
+        (a, b) for a, b in _occurrences(keys, stream) if stream[a].sentence == stream[b].sentence
+    ]
+    if not keys or not spans:
+        return "not_said"
+    first, last = spans[0]
+    return _room_cover(
+        stream[first].start_s, stream[last].end_s, length_s, take_s, sorted(occupied)
+    )
+
+
+def pause_point(quote: str, words: Sequence[Any], *, take_s: float) -> float | None:
+    """Where a ``segment`` idea pauses the take now (KRI-1715): the end of the sentence that says
+    ``quote``, held half the silence after it (at most 0.2 s) so the last word is not clipped.
+    None when the take no longer says it inside one sentence."""
+    keys = _quote_keys(quote)
+    sentences, stream = _timeline(words, take_s)
+    spans = [
+        (a, b) for a, b in _occurrences(keys, stream) if stream[a].sentence == stream[b].sentence
+    ]
+    if not keys or not spans:
+        return None
+    index = stream[spans[0][0]].sentence
+    sentence = next(s for s in sentences if s.index == index)
+    following = next((w.start_s for w in stream if w.start_s >= sentence.end_s - _EPS), take_s)
+    return round(sentence.end_s + max(0.0, min((following - sentence.end_s) / 2, 0.2)), 3)
+
+
+def free_window(
+    words: Sequence[Any],
+    *,
+    take_s: float,
+    length_s: float,
+    occupied: Sequence[tuple[float, float]] = (),
+) -> tuple[float, float] | None:
+    """The first sentence a scene could cover now, for a prompt of the creator's own: it names no
+    passage, so it takes the earliest one that keeps the hook, the tail and every card clear."""
+    sentences, _ = _timeline(words, take_s)
+    for sentence in sentences:
+        room = _room_cover(sentence.start_s, sentence.end_s, length_s, take_s, sorted(occupied))
+        if not isinstance(room, str):
+            return room
+    return None
+
+
 def _clip_views(clips: Sequence[SceneClip], include_facts: bool) -> list[dict[str, Any]]:
     from app.services.clip_understanding import clip_record
 

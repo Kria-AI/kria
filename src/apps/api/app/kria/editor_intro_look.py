@@ -52,9 +52,21 @@ def title_rows(variant: dict) -> list[dict]:
     ]
 
 
+def _canonical_title_values(value: Any) -> Any:
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, dict):
+        return {key: _canonical_title_values(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_canonical_title_values(item) for item in value]
+    return value
+
+
 def rows_digest(rows: list[dict]) -> str:
+    # Swift's JSONEncoder writes integral Doubles as JSON integers. A title
+    # cannot become stale solely because 3.0 came back as 3.
     return hashlib.sha256(
-        json.dumps(rows, sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(_canonical_title_values(rows), sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
 
 

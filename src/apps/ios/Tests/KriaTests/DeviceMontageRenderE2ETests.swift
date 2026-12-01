@@ -45,7 +45,7 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
 /// of which goes through `compile_phone_voiceover_montage_plan`:
 ///   - `subtitled_sentence`/`subtitled_word` -- `app.pipeline
 ///     .phone_subtitled_plan.compile_phone_subtitled_plan` ("Talking to
-///     camera"): one portrait clip, its own audio, sentence (`pop-in`) or
+///     camera"): one portrait clip, its own audio, sentence (`fade-in`) or
 ///     word (`karaoke-line`) captions.
 ///   - `talking_head` -- the same Subtitled compiler with KRI-136
 ///     `cutaways=...`: the speaker remains audible while a muted, full-frame
@@ -92,13 +92,13 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
 
     /// KRI-132: "Talking to camera" (subtitled) phone compiler --
     /// `app.pipeline.phone_subtitled_plan.compile_phone_subtitled_plan` --
-    /// sentence-style (`pop-in`) captions over the source clip's own audio.
+    /// sentence-style (`fade-in`) captions over the source clip's own audio.
     func testSubtitledSentenceCaptionsRenderOnTheIPhone() async throws {
         try await assertCase("subtitled_sentence")
     }
 
     /// Same compiler, `caption_style="word"` -- per-word timings compile to
-    /// the karaoke-line highlight sweep instead of plain pop-in blocks.
+    /// the karaoke-line highlight sweep instead of plain fade-in blocks.
     func testSubtitledWordCaptionsRenderOnTheIPhone() async throws {
         try await assertCase("subtitled_word")
     }

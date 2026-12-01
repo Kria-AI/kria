@@ -623,16 +623,32 @@ def _override_total(conn: Any, scope: str, now: datetime) -> Decimal:
 _GENERATED_CAPABILITIES = {
     "generated_image": "image",
     "generated_image_edit": "image",
+    # KRI-1714: a picture inside a generated scene spends the image budget.
+    "generated_scene_picture": "image",
     "generated_narration": "narration",
 }
-_FEATURE_CAPABILITIES = {"intent_review": "intent_review", _SUGGESTER_FEATURE: "suggestions"}
+_FEATURE_CAPABILITIES = {
+    "intent_review": "intent_review",
+    _SUGGESTER_FEATURE: "suggestions",
+    "scene_frame_check": "scene_frame_check",
+}
 # Ledger feature names (``AgentSpec.name``) of the chat planners. Their OpenAI/Anthropic calls
 # spend the `planning` capability; on Gemini they keep the environment cap only.
 _PLANNING_FEATURES = frozenset({"nova.creator.main", "nova.edit.copilot"})
 _CAPABILITIES = frozenset(
-    {"image", "narration", "evaluation", "intent_review", "suggestions", "planning"}
+    {
+        "image",
+        "narration",
+        "evaluation",
+        "intent_review",
+        "suggestions",
+        "planning",
+        "scene_frame_check",
+    }
 )
-_OPENAI_ONLY_CAPABILITIES = frozenset({"image", "narration", "intent_review", "suggestions"})
+_OPENAI_ONLY_CAPABILITIES = frozenset(
+    {"image", "narration", "intent_review", "suggestions", "scene_frame_check"}
+)
 # Capabilities whose reservations are enforced even while AI_COST_CONTROL_ENABLED is off, so a
 # missing ledger never becomes unmetered spend.
 _ALWAYS_ENFORCED_CAPABILITIES = _OPENAI_ONLY_CAPABILITIES | {"planning"}

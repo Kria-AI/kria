@@ -586,6 +586,33 @@ struct SlidePostChatTurn: Codable, Equatable, Sendable {
     }
 }
 
+struct SlidePostPictureDirection: Codable, Equatable, Sendable {
+    struct Target: Codable, Equatable, Identifiable, Sendable {
+        let slideID: String
+        let sourceAssetID: String
+        let subject: String
+        var id: String { slideID }
+        func matches(_ slide: SlidePostSlide) -> Bool {
+            slide.id == slideID && slide.assetID.caseInsensitiveCompare(sourceAssetID) == .orderedSame
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case slideID = "slide_id", sourceAssetID = "source_asset_id", subject
+        }
+    }
+
+    let style: String
+    let slides: [Target]
+    var isValid: Bool {
+        !style.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && style.count <= 300
+            && (1...4).contains(slides.count) && Set(slides.map(\.slideID)).count == slides.count
+            && slides.allSatisfy {
+                !$0.slideID.isEmpty && $0.slideID.count <= 64 && UUID(uuidString: $0.sourceAssetID) != nil
+                    && !$0.subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.subject.count <= 650
+            }
+    }
+}
+
 struct SlidePostChatEditRequest: Encodable, Sendable {
     let message: String
     let expectedVersion: Int
@@ -593,8 +620,10 @@ struct SlidePostChatEditRequest: Encodable, Sendable {
     let draft: SlidePostDraft?
     let turns: [SlidePostChatTurn]
     let clientRequestID: String
-    init(message: String, expectedVersion: Int, draft: SlidePostDraft?, turns: [SlidePostChatTurn], clientRequestID: String) {
+    let pictureDirectionVersion: Int?
+    init(message: String, expectedVersion: Int, draft: SlidePostDraft?, turns: [SlidePostChatTurn], clientRequestID: String, requestsPictureDirection: Bool = false) {
         self.message = message; self.expectedVersion = expectedVersion; self.turns = turns; self.clientRequestID = clientRequestID
+        pictureDirectionVersion = requestsPictureDirection ? 1 : nil
         // A brand-new post's locally seeded draft carries version 0 (nothing saved yet), but the server's
         // draft model requires version >= 1 (`SlidePostDraft.version: ge=1`) and 422s the whole request.
         // The server ignores the client's version here (it re-stamps from the stored one), so send >= 1.
@@ -604,6 +633,7 @@ struct SlidePostChatEditRequest: Encodable, Sendable {
     }
     enum CodingKeys: String, CodingKey {
         case message, draft, turns
+        case pictureDirectionVersion = "picture_direction_version"
         case expectedVersion = "expected_version", clientRequestID = "client_request_id"
     }
 }
@@ -616,13 +646,19 @@ struct SlidePostChatEditResponse: Decodable, Equatable, Sendable {
     let baseVersion: Int
     var changes: [String] = []
     var suggestions: [String] = []
-    enum CodingKeys: String, CodingKey { case outcome, reply, draft, changes, suggestions; case baseVersion = "base_version" }
+    var pictureDirection: SlidePostPictureDirection?
+    enum CodingKeys: String, CodingKey {
+        case outcome, reply, draft, changes, suggestions
+        case baseVersion = "base_version", pictureDirection = "picture_direction"
+    }
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         outcome = try c.decode(Outcome.self, forKey: .outcome); reply = try c.decode(String.self, forKey: .reply)
         draft = try c.decodeIfPresent(SlidePostDraft.self, forKey: .draft); baseVersion = try c.decode(Int.self, forKey: .baseVersion)
         changes = try c.decodeIfPresent([String].self, forKey: .changes) ?? []
         suggestions = try c.decodeIfPresent([String].self, forKey: .suggestions) ?? []
+        let direction = try? c.decodeIfPresent(SlidePostPictureDirection.self, forKey: .pictureDirection)
+        pictureDirection = direction?.isValid == true ? direction : nil
     }
     init(outcome: Outcome, reply: String, draft: SlidePostDraft? = nil, baseVersion: Int, changes: [String] = [], suggestions: [String] = []) {
         self.outcome = outcome; self.reply = reply; self.draft = draft; self.baseVersion = baseVersion; self.changes = changes; self.suggestions = suggestions
@@ -640,6 +676,7 @@ struct SlidePostChatMessage: Codable, Equatable, Identifiable, Sendable {
     /// Completed provider-marked summaries are part of the local transcript;
     /// streaming and failed attempts are deliberately never persisted.
     var thoughts: [KriaThoughtSummary] = []
+    var pictureDirection: SlidePostPictureDirection? = nil
     var isUser: Bool { role == "user" }
     /// Notes about something Kria could NOT do read as a warning, not a success. Matches ONLY the
     /// server's fixed note phrasings in `compile_slide_post_ops`
@@ -651,9 +688,9 @@ struct SlidePostChatMessage: Codable, Equatable, Identifiable, Sendable {
         if text.range(of: #"^\d+ photos? (has|have) no location\.?$"#, options: .regularExpression) != nil { return true }
         return text.hasPrefix("Animation and spacing aren't available on slides")
     }
-    enum CodingKeys: String, CodingKey { case id, role, text, changes, retryText, thoughts }
-    init(id: UUID = UUID(), role: String, text: String, changes: [String] = [], retryText: String? = nil, thoughts: [KriaThoughtSummary] = []) {
-        self.id = id; self.role = role; self.text = text; self.changes = changes; self.retryText = retryText; self.thoughts = thoughts
+    enum CodingKeys: String, CodingKey { case id, role, text, changes, retryText, thoughts, pictureDirection }
+    init(id: UUID = UUID(), role: String, text: String, changes: [String] = [], retryText: String? = nil, thoughts: [KriaThoughtSummary] = [], pictureDirection: SlidePostPictureDirection? = nil) {
+        self.id = id; self.role = role; self.text = text; self.changes = changes; self.retryText = retryText; self.thoughts = thoughts; self.pictureDirection = pictureDirection
     }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -663,6 +700,8 @@ struct SlidePostChatMessage: Codable, Equatable, Identifiable, Sendable {
         changes = try values.decodeIfPresent([String].self, forKey: .changes) ?? []
         retryText = try values.decodeIfPresent(String.self, forKey: .retryText)
         thoughts = try values.decodeIfPresent([KriaThoughtSummary].self, forKey: .thoughts) ?? []
+        let direction = try? values.decodeIfPresent(SlidePostPictureDirection.self, forKey: .pictureDirection)
+        pictureDirection = direction?.isValid == true ? direction : nil
     }
 }
 
@@ -1391,7 +1430,7 @@ struct SlidePostRenderAcknowledgement {
                     stageAIChat(value, record: record)
                     if case let .object(input) = record.input, let message = input["message"]?.stringValue,
                        let failed = chat.lastIndex(where: { $0.retryText == message }) { chat.remove(at: failed) }
-                    chat.append(.init(role: "assistant", text: value.reply, changes: value.changes))
+                    chat.append(.init(role: "assistant", text: value.reply, changes: value.changes, pictureDirection: value.pictureDirection))
                 }
                 try markAIDelivered(record)
             } catch is CancellationError { return } catch {
@@ -1814,7 +1853,7 @@ struct SlidePostRenderAcknowledgement {
     /// Sends one chat message. An `edited` reply is STAGED (undoable, unsaved) -- never saved. Every
     /// other outcome only adds an assistant bubble. Returns true when a draft was staged.
     @discardableResult
-    func chatEdit(api: any KriaAPIClient, itemID: String, message: String) async -> Bool {
+    func chatEdit(api: any KriaAPIClient, itemID: String, message: String, requestsPictureDirection: Bool = false) async -> Bool {
         guard canChat(message: message), validateMutationTarget(itemID), let current = draft else { return false }
         let context = contextGeneration
         let expectedScope = try? submissionScope(api, itemID)
@@ -1829,7 +1868,7 @@ struct SlidePostRenderAcknowledgement {
         defer { if contextGeneration == context { isChatting = false; startAIRecovery(api: api, itemID: itemID) } }
         let requestID = UUID().uuidString
         let body = SlidePostChatEditRequest(message: text, expectedVersion: baseVersion, draft: hasUnsavedChanges ? current : nil,
-                                            turns: Array(turns), clientRequestID: requestID)
+                                            turns: Array(turns), clientRequestID: requestID, requestsPictureDirection: requestsPictureDirection)
         var thoughtPoll: Task<Void, Never>?
         defer { thoughtPoll?.cancel() }
         let result: SlidePostChatEditResponse
@@ -1867,12 +1906,12 @@ struct SlidePostRenderAcknowledgement {
         restoring = true
         defer { do { try markAIDelivered(completedRecord) } catch { self.error = String(localized: "The AI result is visible but could not be stored. Keep this post open.") } }
         guard result.outcome == .edited, let proposed = result.draft else {
-            chat.append(.init(role: "assistant", text: result.reply, changes: result.changes, thoughts: completedThoughts())); return false
+            chat.append(.init(role: "assistant", text: result.reply, changes: result.changes, thoughts: completedThoughts(), pictureDirection: result.pictureDirection)); return false
         }
         let didStage = stageAIChat(result, record: completedRecord)
         if let selectedID, let staged = draft, !staged.slides.contains(where: { $0.id == selectedID }) { self.selectedID = staged.slides.first?.id }
         selectedTextID = nil
-        chat.append(.init(role: "assistant", text: result.reply, changes: result.changes, thoughts: completedThoughts()))
+        chat.append(.init(role: "assistant", text: result.reply, changes: result.changes, thoughts: completedThoughts(), pictureDirection: result.pictureDirection))
         return didStage
     }
     private func completedThoughts() -> [KriaThoughtSummary] {
@@ -2266,7 +2305,13 @@ struct SlidePostRenderAcknowledgement {
     /// Places an accepted generated picture on the slide as a sticker (centre, 40% wide, on top, selected). Nil when the
     /// slide is gone or already holds the maximum, in which case the picture is simply not added.
     @discardableResult
-    func placeGeneratedPicture(slideID: String, assetID: String) -> String? {
+    func placeGeneratedPicture(
+        slideID: String, assetID: String, reviewedTarget: SlidePostPictureDirection.Target? = nil
+    ) -> String? {
+        if let reviewedTarget {
+            guard reviewedTarget.slideID == slideID,
+                  draft?.slides.contains(where: reviewedTarget.matches) == true else { return nil }
+        }
         seenAssetIDs = (seenAssetIDs ?? []).union([assetID])
         persist()
         return addSticker(slideID: slideID, assetID: assetID)

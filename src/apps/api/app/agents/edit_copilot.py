@@ -46,6 +46,11 @@ from app.kria.reply_language import prompt_language_line, say
 from app.pipeline.prompt_loader import load_prompt
 from app.schemas.edit_proposal import MAX_PROPOSAL_DURATION_S
 from app.schemas.editor_window import below_editor_minimum
+from app.schemas.slide_picture_direction import (
+    ProposedSlidePictureDirection,
+    parse_picture_direction,
+    requests_picture_direction,
+)
 from app.services.editor_limits import (
     EDITOR_MAX_TIMELINE_SLOTS,
     EDITOR_MIN_CLIP_S,
@@ -171,10 +176,14 @@ log = structlog.get_logger()
 # speakerSections verified), so every other prompt is byte-identical.
 # v138 (KRI-1702): Pop is retired for text and captions: {{TEXT_ANIMATION_EDGES}} no longer lists
 # it, "pop in" / "animate in" asks are Fade, and the caption and patch_text examples use fade.
-# v139 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# v139 (KRI-1715): add_scene_segment {asset_id, at_s} plays a made scene as its own part of a phone
+# Talking video (the take pauses for it), and OVERLAY CARDS shows such a scene as display segment
+# (prompts/edit_copilot_ops/scene_segments.txt), printed only where the snapshot offers the
+# `scene_segment` family, so every other prompt is byte-identical.
+# v140 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
 # `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
 # including the colour question. Both only where the sections gate is open.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-01-v139"
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-02-v140"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -989,6 +998,10 @@ class EditCopilotInput(BaseModel):
 class EditCopilotOutput(BaseModel):
     """Parsed edit intent and editor operations."""
 
+    picture_direction: ProposedSlidePictureDirection | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    picture_request_unavailable: bool = Field(default=False, exclude_if=lambda value: not value)
     research_request: ResearchRequest | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
@@ -2730,6 +2743,17 @@ def _format_slide_post_block(snapshot: dict, field: Any) -> list[str]:
     lines.append(f"slide_count: {len(_snapshot_list(snapshot, _SLOT_INDEX_KEYS))}")
     lines.append(f"platform_profile: {field(post.get('platform_profile'), max_chars=40)}")
     lines.append(f"caption: {field(post.get('caption'), max_chars=300)!r}")
+    if snapshot.get("picture_direction_version") == 1:
+        lines.append(
+            "PICTURE REVIEW: When the creator explicitly asks to generate pictures for up to four "
+            'named slides, optionally return a "picture_direction" object with "request_quote" '
+            '(their exact words asking for images and named slides), "style" (one shared visual '
+            'direction), and "slides" (array of {"slide_id": stable slot media_id, "subject": '
+            "short subject for that slide}). Use one row per named slide. This proposes separate "
+            "editable stickers. Ask which slides if unclear. Never say images were generated, "
+            "never replace a photo or promise a full-slide image, and emit no op for generation. "
+            "Independent supported text edits can still be included."
+        )
     if post.get("tilt_enabled") is True:
         # KRI-1138: the gate and each tilted slide's current angle, so "a bit more" resolves.
         lines.append("tilt_enabled: true")
@@ -5065,9 +5089,24 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
                 notes=_kept_notes(state, repairable),
             )
 
+        picture = (
+            parse_picture_direction(
+                data.get("picture_direction"), input.utterance, input.variant_snapshot
+            )
+            if not data.get("needs_clarification") and intent in {"edit", "describe"}
+            else None
+        )
+        picture_request_unavailable = (
+            picture is None
+            and _v2.surface_of(input.variant_snapshot) == SLIDE_POST_SURFACE
+            and requests_picture_direction(input.utterance)
+        )
+
         try:
             return EditCopilotOutput(
                 intent=intent,  # type: ignore[arg-type]
+                picture_direction=picture,
+                picture_request_unavailable=picture_request_unavailable,
                 ops=ops,
                 confidence=state.confidence,
                 reply=reply,

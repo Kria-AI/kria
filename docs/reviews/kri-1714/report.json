@@ -1,0 +1,245 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu_count": 4,
+    "cgroup_cpu_max": "400000 100000",
+    "cgroup_memory_max": "4294967296",
+    "in_prod_image": true,
+    "deno": "deno 2.7.13 (stable, release, aarch64-unknown-linux-gnu)",
+    "ffmpeg": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "render_scale": 1.0,
+  "target": {
+    "six_second_scene_seconds": 60.0
+  },
+  "ok": true,
+  "elapsed_seconds": 70.8,
+  "pictures": [
+    {
+      "name": "picture_scene",
+      "render_scale": 0.6667,
+      "stills": [
+        "frames/picture_scene_012.png",
+        "frames/picture_scene_090.png",
+        "frames/picture_scene_174.png"
+      ],
+      "error": null,
+      "text": [
+        {
+          "id": "head",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 92,
+          "effective_size": 92.0,
+          "contrast": 16.32,
+          "probe_frame": 90
+        },
+        {
+          "id": "sub",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 56,
+          "effective_size": 56.0,
+          "contrast": 16.32,
+          "probe_frame": 111
+        }
+      ],
+      "renderer_ms": {
+        "init_ms": 200.8,
+        "render_ms": 5872.9,
+        "probe_ms": 86.7
+      },
+      "render_seconds": 9.41,
+      "asset_ids": [
+        "ball",
+        "pitch"
+      ],
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "x86_estimate_seconds": 34.4,
+      "at_risk": false,
+      "ok": true
+    },
+    {
+      "name": "picture_scene_full_size",
+      "render_scale": 1.0,
+      "stills": [
+        "frames/picture_scene_full_size_012.png",
+        "frames/picture_scene_full_size_090.png",
+        "frames/picture_scene_full_size_174.png"
+      ],
+      "error": null,
+      "text": [
+        {
+          "id": "head",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 92,
+          "effective_size": 92.0,
+          "contrast": 16.32,
+          "probe_frame": 90
+        },
+        {
+          "id": "sub",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 56,
+          "effective_size": 56.0,
+          "contrast": 16.32,
+          "probe_frame": 111
+        }
+      ],
+      "renderer_ms": {
+        "init_ms": 196.1,
+        "render_ms": 11921.0,
+        "probe_ms": 173.2
+      },
+      "render_seconds": 15.69,
+      "asset_ids": [
+        "ball",
+        "pitch"
+      ],
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "x86_estimate_seconds": 57.3,
+      "at_risk": true,
+      "ok": true
+    },
+    {
+      "name": "picture_scene_images_off",
+      "render_scale": 1.0,
+      "stills": [
+        "frames/picture_scene_images_off_012.png",
+        "frames/picture_scene_images_off_090.png",
+        "frames/picture_scene_images_off_174.png"
+      ],
+      "error": null,
+      "text": [
+        {
+          "id": "head",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 92,
+          "effective_size": 92.0,
+          "contrast": 16.32,
+          "probe_frame": 90
+        },
+        {
+          "id": "sub",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 56,
+          "effective_size": 56.0,
+          "contrast": 16.32,
+          "probe_frame": 111
+        }
+      ],
+      "renderer_ms": {
+        "init_ms": 55.5,
+        "render_ms": 1431.0,
+        "probe_ms": 12.9
+      },
+      "render_seconds": 1.75,
+      "asset_ids": [],
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "x86_estimate_seconds": 6.4,
+      "at_risk": false,
+      "ok": true
+    }
+  ],
+  "references": [
+    {
+      "name": "big_number",
+      "render_seconds": 2.87,
+      "ok": true
+    },
+    {
+      "name": "comparison",
+      "render_seconds": 2.39,
+      "ok": true
+    },
+    {
+      "name": "football_formation",
+      "render_seconds": 2.11,
+      "ok": true
+    },
+    {
+      "name": "numbered_steps",
+      "render_seconds": 2.01,
+      "ok": true
+    },
+    {
+      "name": "route_map",
+      "render_seconds": 3.69,
+      "ok": true
+    }
+  ],
+  "zooming_picture_6s": {
+    "name": "zooming_picture_6s",
+    "expect": "video",
+    "repairs": [],
+    "errors": [],
+    "stills": [
+      "frames/zooming_picture_6s_mid.png"
+    ],
+    "probe": {
+      "codec": "h264",
+      "pix_fmt": "yuv420p",
+      "width": 1080,
+      "height": 1920,
+      "frames": 180,
+      "color": [
+        "bt709",
+        "bt709",
+        "bt709"
+      ]
+    },
+    "text": [
+      {
+        "id": "t",
+        "ok": true,
+        "reasons": [],
+        "fitted_size": 96,
+        "effective_size": 96.0,
+        "contrast": 18.88,
+        "probe_frame": 90
+      }
+    ],
+    "render_seconds": 13.67,
+    "ok": true
+  },
+  "failure_list_ok": true,
+  "controls_ok": true,
+  "command": "make verify-scenes  (docker run --cpus=4 --memory=4g, prod image nova-render-api:local, aarch64)"
+}

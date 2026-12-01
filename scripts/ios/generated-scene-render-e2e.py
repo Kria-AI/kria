@@ -25,6 +25,13 @@ and compares the export's audio with the take's, window by window, under the sce
 one second silenced is the control that must fail). It writes DIR/check/report.json and exits 1 on
 any failure. Keep `--out` outside git.
 
+KRI-1713, `prepare --words KEY=TEXT`: the card first shows the reference scene, then Edit words
+replaces it. The reworded document comes from `reword` (the checker and fit rules a creator's
+words pass), the card's media is swapped by `_op_replace_overlay_media` (the same card, the same
+window), and the export must show the NEW words where the old ones were. The wrong-content
+control is the scene before the change: on the pixels where the two scenes differ, the export
+must match the new words and not the old ones.
+
 Usage (API venv, it imports `app`; needs ffmpeg, ffprobe, deno and macOS `say` on PATH):
     src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --out DIR
     TEST_RUNNER_KRIA_E2E_DIR=DIR xcodebuild ... (printed by prepare)
@@ -57,13 +64,14 @@ for name, value in {
 
 from PIL import Image
 
-from app.agents.editor_ops_v2.overlays import _op_add_overlay
+from app.agents.editor_ops_v2.overlays import _op_add_overlay, _op_replace_overlay_media
 from app.config import settings
 from app.kria.device_render import DeviceRenderStatus, make_device_request
 from app.kria.media_sources import OriginalMediaDescriptor
 from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes
 from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
 from app.pipeline.scene_render import render_scene
+from app.pipeline.scene_words import reword
 from app.services.generated_overlay_pool import PoolAsset
 from app.services.generated_scenes import inspect_scene_video, scene_analysis
 from app.services.phone_rollout import validate_phone_pilot_recipe
@@ -165,10 +173,28 @@ def _frame(video: Path, t: float, png: Path) -> Image.Image:
     return Image.open(png).convert("RGB")
 
 
-def _render(name: str, path: Path) -> dict:
+def _render(name: str, path: Path, frames: int | None = None) -> dict:
     doc = json.loads((REFERENCES / f"{name}.json").read_text())
+    if frames is not None:
+        doc["duration_frames"] = frames
     receipt = render_scene(doc, str(path))
     return {"doc": doc, "render_seconds": receipt.render_seconds, "text_ok": receipt.ok}
+
+
+def _scene_binding(out: Path, name: str, frames: int) -> tuple[PhoneVisualBinding, dict]:
+    path = out / f"scene-{name}.mp4"
+    rendered = _render(name, path, frames)
+    video = inspect_scene_video(path, rendered["doc"])
+    binding = PhoneVisualBinding(
+        media_id=str(uuid.uuid4()),
+        gcs_path=f"users/owner/plan/item/pool/{uuid.uuid4()}/{video.sha256}.mp4",
+        generation="202",
+        sha256=video.sha256,
+        byte_count=video.byte_count,
+        kind="video",
+        **probed_phone_video(path),
+    )
+    return binding, {"file": path.name, "duration_s": video.duration_s, "codec": video.codec}
 
 
 def prepare(args: argparse.Namespace) -> None:
@@ -178,9 +204,18 @@ def prepare(args: argparse.Namespace) -> None:
     speaker = _speaker_binding(take)
 
     scene_path = out / "scene.mp4"
-    rendered = _render(args.scene, scene_path)
+    if args.words:
+        before = json.loads((REFERENCES / f"{args.scene}.json").read_text())
+        reworded = reword(before, dict(args.words))
+        if reworded.doc is None:
+            sys.exit(f"the words were refused: {reworded.issues}")
+        receipt = render_scene(reworded.doc, str(scene_path))
+        rendered = {"doc": reworded.doc, "render_seconds": receipt.render_seconds}
+        render_scene(before, str(out / "scene-wrong.mp4"))
+    else:
+        rendered = _render(args.scene, scene_path)
+        _render(args.wrong_scene, out / "scene-wrong.mp4")
     video = inspect_scene_video(scene_path, rendered["doc"])
-    _render(args.wrong_scene, out / "scene-wrong.mp4")
     media_id = str(uuid.uuid4())
     pool_path = f"users/owner/plan/item/pool/{uuid.uuid4()}/{video.sha256}.mp4"
     binding = PhoneVisualBinding(
@@ -211,9 +246,25 @@ def prepare(args: argparse.Namespace) -> None:
         variant={"duration_s": SPEAKER_SECONDS},
     )
     end = args.start + args.seconds
-    _op_add_overlay(
-        state, {"op": "add_overlay", "asset_id": media_id, "start_s": args.start, "end_s": end}
-    )
+    if args.words:
+        earlier = str(uuid.uuid4())
+        state.pool_assets[earlier] = PoolAsset(f"{pool_path}.before", "scene", video.duration_s)
+        _op_add_overlay(
+            state, {"op": "add_overlay", "asset_id": earlier, "start_s": args.start, "end_s": end}
+        )
+        placed = dict(state.media_overlays[0])
+        _op_replace_overlay_media(
+            state, {"op": "replace_overlay_media", "overlay_index": 0, "asset_id": media_id}
+        )
+        swapped = state.media_overlays[0]
+        assert {k: v for k, v in swapped.items() if k != "src_gcs_path"} == {
+            k: v for k, v in placed.items() if k != "src_gcs_path"
+        }, "the change moved or re-keyed the card"
+        assert swapped["src_gcs_path"] == pool_path
+    else:
+        _op_add_overlay(
+            state, {"op": "add_overlay", "asset_id": media_id, "start_s": args.start, "end_s": end}
+        )
     cards = _overlays_from_sections(state.media_overlays, previous=None, visuals=(binding,))
     recipe = compile_phone_subtitled_plan(
         (speaker,),
@@ -278,7 +329,8 @@ def prepare(args: argparse.Namespace) -> None:
     (out / "e2e.json").write_text(json.dumps(e2e, indent=2))
     plan = {
         "scene": args.scene,
-        "wrong_scene": args.wrong_scene,
+        "wrong_scene": f"{args.scene} before the change" if args.words else args.wrong_scene,
+        "words": dict(args.words),
         "start_s": args.start,
         "end_s": end,
         "card": state.media_overlays[0],
@@ -324,6 +376,31 @@ def _mean_diff(a: Image.Image, b: Image.Image) -> float:
     for pa, pb in zip(box_a.get_flattened_data(), box_b.get_flattened_data(), strict=True):
         total += abs(pa[0] - pb[0]) + abs(pa[1] - pb[1]) + abs(pa[2] - pb[2])
     return total / (3 * box_a.width * box_a.height)
+
+
+def _changed_pixels(
+    export: Image.Image, right: Image.Image, wrong: Image.Image
+) -> tuple[int, float, float]:
+    """Where the scene before and after the change differ: how many pixels, and the export's mean
+    distance there from the new words and from the old ones."""
+    from PIL import ImageChops, ImageStat
+
+    mask = ImageChops.difference(right, wrong).convert("L").point(lambda v: 255 if v > 40 else 0)
+    changed = mask.histogram()[255]
+    if not changed:
+        return 0, 255.0, 0.0
+
+    def distance(other: Image.Image) -> float:
+        return ImageStat.Stat(ImageChops.difference(export, other).convert("L"), mask).mean[0]
+
+    return changed, distance(right), distance(wrong)
+
+
+def _edit(value: str) -> tuple[str, str]:
+    key, sep, text = value.partition("=")
+    if not sep:
+        raise argparse.ArgumentTypeError("use KEY=TEXT, for example nodes.0.text=Our 4-4-2")
+    return key, text
 
 
 def _levels(video: Path, rate: int = 16000, window_s: float = 0.1) -> list[tuple[float, float]]:
@@ -391,13 +468,23 @@ def check(args: argparse.Namespace) -> None:
     checks = {
         "export_duration_matches_recipe": abs(duration - plan["recipe_duration_s"]) < 0.1,
         "covered_frame_is_the_scene": diffs["scene_vs_right_scene"] < 12,
-        "wrong_scene_control_rejected": diffs["scene_vs_wrong_scene"]
-        > 2 * max(diffs["scene_vs_right_scene"], 4),
         "speaker_before_the_scene": diffs["before_vs_grey_speaker"] < 12,
         "speaker_back_after_the_scene": diffs["after_vs_grey_speaker"] < 12,
         "voice_unbroken_under_the_scene": deviation < 0.15,
         "silenced_second_control_rejected": cut_deviation >= 0.15,
     }
+    if plan.get("words"):
+        changed, new_words, old_words = _changed_pixels(frames["scene"], right, wrong)
+        diffs |= {"changed_pixels": changed, "new_words": new_words, "old_words": old_words}
+        checks |= {
+            "the_words_changed_visibly": changed >= 2000,
+            "covered_frame_shows_the_new_words": new_words < 20,
+            "old_words_control_rejected": old_words > 3 * max(new_words, 5),
+        }
+    else:
+        checks["wrong_scene_control_rejected"] = diffs["scene_vs_wrong_scene"] > 2 * max(
+            diffs["scene_vs_right_scene"], 4
+        )
     report = {
         "export": str(export),
         "duration_s": duration,
@@ -418,6 +505,480 @@ def check(args: argparse.Namespace) -> None:
         sys.exit(1)
 
 
+SEGMENT_SCENES = (("big_number", 90), ("comparison", 90))
+
+
+def _segment_recipe(out: Path, speaker: PhoneSourceBinding, cues: list[dict]) -> dict:
+    """Both scenes placed the way a creator gets them: chat's ``add_scene_segment`` (one bundle,
+    an opening scene and one between her first two sentences), then the editor Save that pins
+    the device recipe. Production code at every step but storage and the database."""
+    from app.agents.edit_copilot import _parse_op, _ParseState
+    from app.routes import generative_jobs as gj
+    from app.services.client_protocol import (
+        SCENE_SEGMENTS_FEATURE,
+        set_client_features,
+        set_client_protocol,
+    )
+    from app.services.device_render import device_status, pin_device_request
+    from app.services.kria_editor_ops import (
+        build_editor_snapshot,
+        compile_editor_ops,
+        project_editor_draft,
+    )
+    from app.services.phone_sources import PHONE_SOURCES_FIELD, PHONE_VISUALS_FIELD
+
+    (opening, opening_meta), (between, between_meta) = (
+        _scene_binding(out, name, frames) for name, frames in SEGMENT_SCENES
+    )
+    for flag in (
+        "phone_rendering_enabled",
+        "sound_effects_enabled",
+        "media_overlays_enabled",
+        "phone_subtitled_editor_lanes_enabled",
+        "phone_subtitled_media_lanes_enabled",
+        "generated_scenes_enabled",
+        "phone_subtitled_fullscreen_overlays_enabled",
+        "phone_subtitled_video_overlays_enabled",
+    ):
+        setattr(settings, flag, True)
+    settings.generated_scenes_user_ids = ["*"]
+    set_client_protocol(settings.scene_segments_min_client_protocol)
+    set_client_features(SCENE_SEGMENTS_FEATURE)
+    first = compile_phone_subtitled_plan(
+        (speaker,), caption_cues=cues, caption_style="sentence", visuals=(opening, between)
+    )
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        status="awaiting_device",
+        current_phase=None,
+        assembly_plan={
+            PHONE_SOURCES_FIELD: [speaker.model_dump(mode="json")],
+            PHONE_VISUALS_FIELD: [v.model_dump(mode="json") for v in (opening, between)],
+            "variants": [
+                {
+                    "variant_id": "subtitled",
+                    "resolved_archetype": "subtitled",
+                    "render_destination": "device",
+                    "render_status": "awaiting_device",
+                    "render_generation_id": "first",
+                    "duration_s": first.duration,
+                    "caption_cues": cues,
+                    "voiceover_caption_style": "sentence",
+                    "output_url": "https://storage.example/out.mp4",
+                }
+            ],
+        },
+    )
+    pin_device_request(
+        job,
+        make_device_request(job_id=job.id, variant_id="subtitled", revision=1, recipe=first),
+        base_generation="first",
+    )
+    pause = round((cues[0]["end_s"] + cues[1]["start_s"]) / 2, 3)
+    pool = [
+        {"id": v.media_id, "kind": "scene", "subject": name, "duration_s": v.duration_s}
+        for v, (name, _) in zip((opening, between), SEGMENT_SCENES, strict=True)
+    ]
+    variant = job.assembly_plan["variants"][0]
+    base = project_editor_draft(variant, {}, job)
+    snapshot = build_editor_snapshot(job, base, clip_context={"generated_overlay_pool": pool})
+    asked = [
+        {"op": "add_scene_segment", "asset_id": opening.media_id, "at_s": 0},
+        {"op": "add_scene_segment", "asset_id": between.media_id, "at_s": pause},
+    ]
+    ops = [_parse_op(op, snapshot, _ParseState(0.9)) for op in asked]
+    if None in ops:
+        sys.exit(f"the copilot parser refused {asked}: families {snapshot['allowed_op_families']}")
+    compiled = compile_editor_ops(
+        job,
+        base,
+        ops,
+        pool_assets={
+            v.media_id: PoolAsset(v.gcs_path, "scene", v.duration_s) for v in (opening, between)
+        },
+    )
+    payload = compiled.payload.model_copy(
+        update={"base_generation": gj.variant_render_baseline(variant)}
+    )
+    gj.prepare_editor_commit(job, "subtitled", payload, user_id="owner", plan_item_id="item")
+    return {
+        "recipe": device_status(job, "subtitled").request.recipe,
+        "visuals": (opening, between),
+        "meta": (opening_meta, between_meta),
+        "take_points": [0.0, pause],
+        "draft_rows": [
+            r for r in payload.media_overlays or [] if r.get("display_mode") == "segment"
+        ],
+    }
+
+
+def _scene_windows(recipe) -> list[tuple[str, float, float]]:  # noqa: ANN001
+    (track,) = [t for t in recipe.tracks if t.id == "subtitled"]
+    return [
+        (c.source_asset_id, c.timeline_start, c.timeline_start + c.source_duration)
+        for c in sorted(track.clips, key=lambda c: c.timeline_start)
+        if c.source_asset_id.startswith("visual-")
+    ]
+
+
+def prepare_segment(args: argparse.Namespace) -> None:
+    out: Path = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    take, cues = _speaker(out)
+    speaker = _speaker_binding(take)
+    settings.phone_render_verified_features = sorted(
+        {"stillImages", "visualBlocks", "alphaOverlay", "visualVideos", "audioMix", "soundEffects"}
+        | {"positionedText", "animatedText", "basicComposition", "local1080Export"}
+    )
+    built = _segment_recipe(out, speaker, cues)
+    recipe = built["recipe"]
+    required = sorted(recipe.required_capabilities)
+    settings.phone_render_verified_features = sorted(
+        set(required) | set(settings.phone_render_verified_features)
+    )
+    validate_phone_pilot_recipe(recipe, allow_editor_media=True)
+    windows = _scene_windows(recipe)
+    if len(windows) != 2:
+        sys.exit(f"expected two scene segments on the main track, got {windows}")
+    (_, a0, a1), (_, b0, b1) = windows
+
+    def scene_rgb(meta: dict, t: float, name: str) -> list[int]:
+        return list(
+            _frame(out / meta["file"], t, out / f"expected-{name}.png").getpixel(BACKGROUND_POINT)
+        )
+
+    opening_meta, between_meta = built["meta"]
+    samples = [
+        {
+            "name": "opening",
+            "t": (a0 + a1) / 2,
+            "x": BACKGROUND_POINT[0],
+            "y": BACKGROUND_POINT[1],
+            "rgb": scene_rgb(opening_meta, (a1 - a0) / 2, "opening"),
+        },
+        {"name": "talk", "t": (a1 + b0) / 2, "x": 540, "y": 330, "rgb": GREY},
+        {
+            "name": "between",
+            "t": (b0 + b1) / 2,
+            "x": BACKGROUND_POINT[0],
+            "y": BACKGROUND_POINT[1],
+            "rgb": scene_rgb(between_meta, (b1 - b0) / 2, "between"),
+        },
+        {"name": "after", "t": b1 + 1.0, "x": 540, "y": 330, "rgb": GREY},
+    ]
+    captions = [layer for layer in recipe.text_layers if layer.id.startswith("caption")]
+    region = _caption_region(
+        captions[0], canvas_width=recipe.canvas.width, canvas_height=recipe.canvas.height
+    )
+    first_word = cues[0]["start_s"] + (a1 - a0)
+    caption_samples = [
+        {
+            "name": "before-first-word",
+            "t": round(first_word - 0.2, 3),
+            "region": region,
+            "expect_text": False,
+        },
+        {
+            "name": "first-sentence",
+            "t": round((a1 + b0) / 2, 3),
+            "region": region,
+            "expect_text": True,
+        },
+        {"name": "second-sentence", "t": round(b1 + 1.0, 3), "region": region, "expect_text": True},
+    ]
+    status = DeviceRenderStatus(
+        phase="awaiting_device",
+        request=make_device_request(
+            job_id=uuid.uuid4(), variant_id="talking_head", revision=1, recipe=recipe
+        ),
+    ).model_dump(mode="json")
+    (out / "subtitled-status.json").write_text(json.dumps(status, indent=2))
+    e2e = {
+        "verified_features": required,
+        "cases": {
+            "talking_head": {
+                "status_file": "subtitled-status.json",
+                "duration_s": recipe.duration,
+                "required_capabilities": required,
+                "drop_capability": "visualVideos",
+                "clips": [{"media_id": SPEAKER_ID, "file": "take.mp4"}],
+                "visual_files": {
+                    visual.render_asset().id: meta["file"]
+                    for visual, meta in zip(built["visuals"], built["meta"], strict=True)
+                },
+                "music_asset_id": None,
+                "music_file": None,
+                "expects_source_audio": True,
+                "expects_music_audio": False,
+                "expects_narration_audio": False,
+                "samples": samples,
+                "caption_samples": caption_samples,
+            }
+        },
+    }
+    (out / "e2e.json").write_text(json.dumps(e2e, indent=2))
+    plan = {
+        "mode": "segment",
+        "scenes": [
+            {"name": name, "asset_id": asset_id, "start_s": start, "end_s": end, **meta}
+            for (name, _), (asset_id, start, end), meta in zip(
+                SEGMENT_SCENES, windows, built["meta"], strict=True
+            )
+        ],
+        "take_points": built["take_points"],
+        "draft_rows": built["draft_rows"],
+        "cues": cues,
+        "caption_layers": [
+            {
+                "id": layer.id,
+                "start": layer.start,
+                "end": layer.end,
+                "text": " ".join(run.text for run in layer.runs),
+            }
+            for layer in captions
+        ],
+        "recipe_duration_s": recipe.duration,
+        "required_capabilities": required,
+        "samples": samples,
+        "caption_samples": caption_samples,
+    }
+    (out / "plan.json").write_text(json.dumps(plan, indent=2, default=str))
+    for scene in plan["scenes"]:
+        print(f"scene {scene['name']}: {scene['start_s']:.3f}-{scene['end_s']:.3f}s on the video")
+    print(f"recipe {recipe.duration:.3f}s caps={required}")
+    print("Render it on a simulator from src/apps/ios (see the cover mode's printed command).")
+
+
+def _caption_region(
+    layer, *, canvas_width: int, canvas_height: int, pad: float = 56.0
+) -> list[int]:  # noqa: ANN001
+    runs = layer.runs
+    x0 = max(0.0, min(r.x for r in runs) - pad)
+    x1 = min(float(canvas_width), max(r.x + len(r.text) * r.font_size * 0.66 for r in runs) + pad)
+    y0 = max(0.0, min(r.baseline_y - r.font_size * 1.1 for r in runs) - pad)
+    y1 = min(float(canvas_height), max(r.baseline_y + r.font_size * 0.4 for r in runs) + pad)
+    return [round(x0), round(y0), round(x1), round(y1)]
+
+
+def _pcm(video: Path, rate: int = 16000) -> list[float]:
+    raw = _run(
+        "ffmpeg", "-v", "error", "-i", str(video), "-ac", "1", "-ar", str(rate), "-f", "s16le", "-"
+    )
+    return [v / 32768 for v in struct.unpack(f"<{len(raw) // 2}h", raw[: len(raw) // 2 * 2])]
+
+
+def _level(
+    pcm: list[float], start_s: float, window_s: float, rate: int = 16000
+) -> tuple[float, float]:
+    """(pilot amplitude by Goertzel, broadband RMS) of ``pcm`` from ``start_s`` on."""
+    lo, hi = max(0, int(round(start_s * rate))), int(round((start_s + window_s) * rate))
+    values = pcm[lo:hi]
+    if not values:
+        return 0.0, 0.0
+    coefficient = 2 * math.cos(2 * math.pi * PILOT_HZ / rate)
+    s1 = s2 = energy = 0.0
+    for sample in values:
+        s1, s2 = sample + coefficient * s1 - s2, s1
+        energy += sample * sample
+    power = s1 * s1 + s2 * s2 - coefficient * s1 * s2
+    return 2 * math.sqrt(max(power, 0.0)) / len(values), math.sqrt(energy / len(values))
+
+
+def _take_time(t: float, scenes: list[tuple[float, float]]) -> float | None:
+    """Where output second ``t`` reads the take, or None inside a scene."""
+    shift = 0.0
+    for start, end in scenes:
+        if t >= end:
+            shift += end - start
+        elif t >= start:
+            return None
+    return t - shift
+
+
+def _splice_deviation(
+    export: list[float],
+    take: list[float],
+    scenes: list[tuple[float, float]],
+    duration: float,
+    *,
+    window_s: float = 0.1,
+    margin_s: float = 0.03,
+) -> tuple[float, float, list[str]]:
+    """Worst deviation of the export from the take spliced at the scenes (speech windows), the
+    loudest window inside a scene, and the speech windows that strayed."""
+    worst, loudest, strays = 0.0, 0.0, []
+    t = 0.0
+    while t + window_s <= duration - 0.05:
+        lo, hi = t, t + window_s
+        inside = [s for s in scenes if lo < s[1] and hi > s[0]]
+        if inside:
+            start, end = inside[0]
+            if lo >= start + margin_s and hi <= end - margin_s:
+                loudest = max(loudest, _level(export, lo, window_s)[1])
+        else:
+            source = _take_time(lo, scenes)
+            got, want = _level(export, lo, window_s), _level(take, source, window_s)
+            deviation = max(abs(g - w) / (w + 0.01) for g, w in zip(got, want, strict=True))
+            if deviation > worst:
+                worst = deviation
+            if deviation >= 0.15:
+                strays.append(f"{lo:.2f}s")
+        t = round(t + window_s, 6)
+    return worst, loudest, strays
+
+
+def _edge_sliver(export: list[float], scenes: list[tuple[float, float]]) -> float:
+    """Loudest 20 ms just inside each scene edge: a speech-cut audio handle would show here."""
+    return max(
+        _level(export, at, 0.02)[1] for start, end in scenes for at in (start + 0.005, end - 0.025)
+    )
+
+
+def _marker_x(frame: Image.Image) -> float | None:
+    """Left edge of the black marker the take's picture carries (it moves 90 px a second)."""
+    row = [frame.getpixel((x, 160)) for x in range(frame.width)]
+    dark = [x for x, rgb in enumerate(row) if max(rgb) < 40]
+    return float(dark[0]) if dark else None
+
+
+def check_segment(args: argparse.Namespace, plan: dict) -> None:
+    out: Path = args.out
+    export = out / "frames" / "talking_head.mp4"
+    if not export.exists():
+        sys.exit(f"no export at {export}: run the simulator test first")
+    folder = out / "check"
+    folder.mkdir(exist_ok=True)
+    scenes = [(s["start_s"], s["end_s"]) for s in plan["scenes"]]
+    (a0, a1), (b0, b1) = scenes
+    frame_times = {
+        "opening": (a0 + a1) / 2,
+        "opening-last-frame": a1 - 1.5 / 30,
+        "talk-first-frame": a1 + 0.5 / 30,
+        "talk": (a1 + b0) / 2,
+        "between-first-frame": b0 + 0.5 / 30,
+        "between": (b0 + b1) / 2,
+        "after-first-frame": b1 + 0.5 / 30,
+        "after": b1 + 1.0,
+    }
+    frames = {name: _frame(export, t, folder / f"{name}.png") for name, t in frame_times.items()}
+    # Both scenes at the same offset into their own clip: the one playing must match, the other
+    # (the wrong-content control) must not.
+    offsets = {
+        name: t - next(s for s, e in scenes if s <= t < e)
+        for name, t in frame_times.items()
+        if any(s <= t < e for s, e in scenes)
+    }
+    scene_frames = {
+        name: [
+            _frame(out / s["file"], offset, folder / f"expected-{name}-{s['name']}.png")
+            for s in plan["scenes"]
+        ]
+        for name, offset in offsets.items()
+    }
+    grey = Image.new("RGB", frames["talk"].size, tuple(GREY))
+    diffs: dict[str, float] = {}
+    for name, frame in frames.items():
+        t = frame_times[name]
+        index = next((i for i, (s, e) in enumerate(scenes) if s <= t < e), None)
+        if index is None:
+            diffs[f"{name}_vs_speaker"] = _mean_diff(frame, grey)
+        else:
+            right, wrong = scene_frames[name][index], scene_frames[name][1 - index]
+            diffs[f"{name}_vs_its_scene"] = _mean_diff(frame, right)
+            diffs[f"{name}_vs_other_scene"] = _mean_diff(frame, wrong)
+    # The take resumes at the second it stopped: the marker shows which second is on screen.
+    resumed = {
+        name: {
+            "take_s": _take_time(frame_times[name], scenes),
+            "marker_x": _marker_x(frames[name]),
+        }
+        for name in ("talk-first-frame", "talk", "after-first-frame", "after")
+    }
+    resume_errors = [
+        abs(row["marker_x"] - 90 * row["take_s"])
+        if row["marker_x"] is not None and row["take_s"] is not None
+        else math.inf
+        for row in resumed.values()
+    ]
+    exported, take = _pcm(export), _pcm(out / "take.mp4")
+    duration = _duration(export)
+    deviation, loudest_in_scene, strays = _splice_deviation(exported, take, scenes, duration)
+    unshifted, _, _ = _splice_deviation(exported, take, [(0.0, 0.0)], duration)
+    muted = list(exported)
+    lo = int((a1 + 1.0) * 16000)
+    muted[lo : lo + 16000] = [0.0] * 16000
+    silenced, _, _ = _splice_deviation(muted, take, scenes, duration)
+    sliver = _edge_sliver(exported, scenes)
+    expected_caption_starts = []
+    for cue in plan["cues"]:
+        point = cue["start_s"]
+        out_t = point
+        for (s, e), take_point in zip(scenes, plan["take_points"], strict=True):
+            if take_point <= point + 1e-6:
+                out_t += e - s
+        expected_caption_starts.append(round(out_t, 3))
+    caption_starts = [round(layer["start"], 3) for layer in plan["caption_layers"]]
+    captions_in_scenes = [
+        layer["id"]
+        for layer in plan["caption_layers"]
+        if any(layer["start"] < e - 1e-3 and layer["end"] > s + 1e-3 for s, e in scenes)
+    ]
+    checks = {
+        "export_duration_matches_recipe": abs(duration - plan["recipe_duration_s"]) < 0.1,
+        "video_grew_by_both_scenes": abs(
+            duration - (SPEAKER_SECONDS + sum(e - s for s, e in scenes))
+        )
+        < 0.1,
+        "opening_frame_is_the_opening_scene": diffs["opening_vs_its_scene"] < 12
+        and diffs["opening_vs_other_scene"] > 2 * max(diffs["opening_vs_its_scene"], 4),
+        "between_frame_is_the_between_scene": diffs["between_vs_its_scene"] < 12
+        and diffs["between_vs_other_scene"] > 2 * max(diffs["between_vs_its_scene"], 4),
+        "scene_runs_to_its_last_frame": diffs["opening-last-frame_vs_its_scene"] < 12
+        and diffs["between-first-frame_vs_its_scene"] < 12,
+        "speaker_back_on_the_next_frame": diffs["talk-first-frame_vs_speaker"] < 12
+        and diffs["after-first-frame_vs_speaker"] < 12,
+        "take_resumes_at_the_second_it_stopped": max(resume_errors) <= 6,
+        "speaker_between_and_after": diffs["talk_vs_speaker"] < 12
+        and diffs["after_vs_speaker"] < 12,
+        "talk_is_the_take_spliced_at_the_scenes": deviation < 0.15,
+        "silent_inside_the_scenes": loudest_in_scene < 0.003,
+        "no_speech_sliver_at_scene_edges": sliver < 0.003,
+        "captions_start_on_their_words": caption_starts == expected_caption_starts,
+        "no_caption_over_a_scene": not captions_in_scenes,
+        "unshifted_take_control_rejected": unshifted >= 0.15,
+        "silenced_second_control_rejected": silenced >= 0.15,
+    }
+    report = {
+        "export": str(export),
+        "duration_s": duration,
+        "scenes": plan["scenes"],
+        "diffs": diffs,
+        "audio": {
+            "worst_deviation_from_spliced_take": deviation,
+            "speech_windows_that_strayed": strays,
+            "loudest_rms_inside_a_scene": loudest_in_scene,
+            "loudest_rms_20ms_inside_a_scene_edge": sliver,
+            "control_unshifted_take_deviation": unshifted,
+            "control_one_second_silenced_deviation": silenced,
+        },
+        "captions": {"expected_starts": expected_caption_starts, "recipe_starts": caption_starts},
+        "resumed": resumed,
+        "checks": checks,
+        "frames": {name: str(folder / f"{name}.png") for name in frames},
+    }
+    names = ("opening", "talk-first-frame", "talk", "between", "after-first-frame", "after")
+    montage = Image.new("RGB", (len(names) * 270, 480))
+    for index, name in enumerate(names):
+        montage.paste(frames[name].resize((270, 480)), (index * 270, 0))
+    montage.save(folder / "montage.png")
+    report["montage"] = str(folder / "montage.png")
+    (folder / "report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+    if not all(checks.values()):
+        sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -425,12 +986,31 @@ def main() -> None:
     prep.add_argument("--out", type=Path, required=True)
     prep.add_argument("--scene", default="football_formation")
     prep.add_argument("--wrong-scene", default="big_number")
+    prep.add_argument(
+        "--words",
+        type=_edit,
+        action="append",
+        default=[],
+        metavar="KEY=TEXT",
+        help="KRI-1713: change these words of --scene, swapping the card's media",
+    )
     prep.add_argument("--start", type=float, default=3.0)
     prep.add_argument("--seconds", type=float, default=4.0)
+    prep.add_argument(
+        "--mode",
+        choices=("cover", "segment"),
+        default="cover",
+        help="cover: the scene runs over her words; segment (KRI-1715): the take pauses for an "
+        "opening scene and for one between her first two sentences",
+    )
     verify = sub.add_parser("check")
     verify.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    prepare(args) if args.command == "prepare" else check(args)
+    if args.command == "prepare":
+        prepare_segment(args) if args.mode == "segment" else prepare(args)
+        return
+    plan = json.loads((args.out / "plan.json").read_text())
+    check_segment(args, plan) if plan.get("mode") == "segment" else check(args)
 
 
 if __name__ == "__main__":

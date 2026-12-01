@@ -5,6 +5,8 @@ owned by its existing execution paths so the rollout can be reversed without
 changing worker behavior.
 """
 
+from uuid import UUID
+
 import structlog
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -93,11 +95,17 @@ def is_native_cloud_only_path(path: str) -> bool:
         # source contracts instead.
         return parts[2] not in {"upload-url", "uploads"}
     if len(parts) >= 4 and parts[1] == "plan-items" and parts[3] == "slide-post":
-        # Slide posts render on the iPhone and are saved by the server. Draft writes
-        # (PUT), AI proposals and chat edits never render, so the native fence must not
-        # refuse them (KRI-581). Only a server render (generate, compose, or any future
-        # sub-route) has no device contract; unknown sub-routes stay refused.
-        return parts[4:] not in ([], ["propose"], ["chat-edit"])
+        # Draft writes and AI receipts do not start a server render.
+        operation = parts[4:]
+        if operation in ([], ["propose"], ["chat-edit"], ["ai-requests"]):
+            return False
+        if len(operation) == 3 and operation[0] == "ai-requests" and operation[2] == "cancel":
+            try:
+                UUID(operation[1])
+            except ValueError:
+                return True
+            return False
+        return True
     if len(parts) >= 6 and parts[1] == "plan-items" and parts[3] == "variants":
         # The native editor has two state-changing contracts beneath a variant, plus two
         # POST helpers that persist nothing and render nothing (the editor applies their answer
