@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.89.0] - 2026-12-01
+
+### Changed
+- fix(kria): place requested venue and city after the montage hook (KRI-1712) (#2618) <!-- release-pr: 2618 -->
+
 ## [0.91.88.0] - 2026-12-01
 
 ### Changed
