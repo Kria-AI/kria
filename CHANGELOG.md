@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.85.0] - 2026-12-01
+
+### Changed
+- perf(ios): fingerprint chat events once per merge, not per row (KRI-1698) (#2626) <!-- release-pr: 2626 -->
+
 ## [0.91.84.0] - 2026-12-01
 
 ### Changed
