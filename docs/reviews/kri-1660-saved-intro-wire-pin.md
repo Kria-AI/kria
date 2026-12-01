@@ -16,7 +16,7 @@ Synthetic title and video, with the actual native editor-state JSON emitted by t
 | end_s | 3.0 | 3 |
 | size_px | 117.0 | 117 |
 
-The rows compare equal as values. Before the change, raw JSON hashes differed. The saved-intro choice checks the whole-row digest before fitting or staging the requested style, and a numerically identical row thus failed the stale-card check. The editor operation compiler independently uses that digest too.
+These rows compare equal as values on the captured Mac. Before the change, raw JSON hashes differed. The saved-intro choice checks the whole-row digest before fitting or staging the requested style, and a numerically identical row thus failed the stale-card check. The editor operation compiler independently uses that digest too.
 
 The fix canonicalizes integral numeric values for both digest producers. It does not ignore a field, round nonintegral values, alter the approved words, relax generation/variant/job identity, or bypass verification of the offered fitted preview.
 
@@ -37,8 +37,15 @@ AssertionError: I couldn't apply that edit, so your video is unchanged.
 assert [] == ['draft.apply_editor_ops']
 ```
 
-The test goes through persisted submit-turn, wording approval, the fitted Serif + italic card, and an actual editor-state-bearing choice. It then requests and selects a different look, carrying the latest revision with the same numeric encoding behavior. It asserts both saved look rows match their selected previews, preserve the approved synthetic words, leave the current job and plan unchanged, and never enqueue a render. Separate variants change the native words or position: the stale offer must be refused and no newer draft created. The existing generation-change control also remains.
+The test goes through persisted submit-turn, wording approval, the fitted Serif + italic card, and an editor-state-bearing choice. It uses the captured native request envelope and derives the rows for both taps from the fresh persisted head, transforming only integral JSON numeric spellings. It asserts semantic equality and different serialized numeric spellings before submitting each choice, then asserts both saved looks match their selected previews, preserve the approved synthetic words, leave the current job and plan unchanged, and never enqueue a render. Separate variants change the native words, position or size by one pixel: the stale offer must be refused and no newer draft created. The existing generation-change control also remains.
 
-Focused verification on the fixed branch: **337 passed** in 69.95s, including the intro style planning/postgres routes, editor-state turns, wording journeys, fitting, and EN/TR copy catalog guards. The exact five-case persisted style journey passed. A local Redis checkpoint-discard warning did not prevent the offline replay from entering the saved-editor path.
+### CI portability correction
+
+The [initial hosted API shard](https://github.com/Kria-AI/kria/actions/runs/46602657394/job/142488607556) failed three cases before the choice submission: the runner fitted the same words to 116.0 px, while the Mac fixture captured 117 px. Those values really differ and should never be treated as equivalent. An isolated Linux title-fit probe reproduced the CI value exactly. This correction leaves the runtime digest unchanged and uses the persisted fit on both platforms; the one-pixel negative case explicitly verifies that a real size mismatch still rejects.
+
+The initial hosted shard had 3 fixture-setup failures. The corrected branch was tested with:
+- Local Linux (Python 3.11, local `nova-kri37-ci-tools:local` image, disposable PostgreSQL 16/Redis 7 matching the CI service tags, locked pytest-timeout 2.4.0, no external network): running the original test against the original fixed backend reproduced the hosted failure at its equality assertion (1 failed); the revised six-case test passed (6 passed in 7.79s). The fitting probe independently produced 116.0 px. This is a local Linux approximation, not the identical hosted runner image or architecture.
+- Local Mac: **338 passed** in 61.32s, including intro planning/postgres routes, editor-state turns, wording journeys, fitting, and EN/TR copy catalog guards. A local Redis checkpoint-discard warning in the original replay did not prevent it from entering the saved-editor path.
+- The corrected hosted API suite is a separate pending check.
 
 No production footage or private source data was used. Local runtime was replayed offline without model calls. This establishes the numeric representation failure and a local save-path fix, not a production-device replay or proof of the separate playback symptom. An open card minted by the pre-fix digest may require a fresh style offer after a backend deployment. No deployment or merge is included; the refusal fix is API-only, so it does not require a new iOS build.

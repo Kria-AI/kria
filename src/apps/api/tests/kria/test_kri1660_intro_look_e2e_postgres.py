@@ -612,6 +612,7 @@ async def test_intro_look_selection_preserves_title_in_runtime(
         (True, "roundtrip"),
         (True, "changed_words"),
         (True, "changed_position"),
+        (True, "changed_size"),
     ],
     ids=[
         "existing-title",
@@ -619,6 +620,7 @@ async def test_intro_look_selection_preserves_title_in_runtime(
         "native-roundtrip",
         "native-changed-words",
         "native-changed-position",
+        "native-changed-size",
     ],
 )
 async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(
@@ -763,15 +765,16 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                     assert prior is not None
                     state["draft_revision"] = prior.draft_revision
                     persisted = prior.snapshot_json["editor_payload"]["text_elements"]
+                    # Use the actual saved rows, not the captured device's font
+                    # metrics (the fitted size varies between Mac and Linux).
+                    # Model only the integral numeric spelling observed in Swift.
+                    state["lanes"]["text_elements"] = json.loads(
+                        json.dumps(persisted),
+                        parse_float=lambda raw: (
+                            int(float(raw)) if float(raw).is_integer() else float(raw)
+                        ),
+                    )
                     if index:
-                        # Model the numeric spelling observed in the captured
-                        # Swift JSONEncoder payload for the next saved look.
-                        state["lanes"]["text_elements"] = json.loads(
-                            json.dumps(persisted),
-                            parse_float=lambda raw: (
-                                int(float(raw)) if float(raw).is_integer() else float(raw)
-                            ),
-                        )
                         state["client_state_id"] = "synthetic-native-title-state-next"
                     assert persisted == state["lanes"]["text_elements"]
                     assert json.dumps(persisted, sort_keys=True) != json.dumps(
@@ -780,10 +783,12 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
                 if native_state == "changed_words":
                     state["lanes"]["text_elements"][0]["text"] = "Different words"
                 elif native_state == "changed_position":
-                    state["lanes"]["text_elements"][0]["y_frac"] = 0.25
+                    state["lanes"]["text_elements"][0]["y_frac"] += 0.1
+                elif native_state == "changed_size":
+                    state["lanes"]["text_elements"][0]["size_px"] += 1
             choices.append(option["key"])
             replied = await chat.send(option["label"], {}, option=option["key"], editor_state=state)
-            if native_state in {"changed_words", "changed_position"}:
+            if native_state in {"changed_words", "changed_position", "changed_size"}:
                 assert replied.content == "I couldn't apply that edit, so your video is unchanged."
                 assert not chat.planned.plan.intents
                 with sync_session() as db:
