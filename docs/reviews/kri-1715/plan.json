@@ -2,7 +2,7 @@
   "scenes": [
     {
       "name": "big_number",
-      "asset_id": "visual-7ebbbc32-4334-4235-92eb-c959f0cc713c",
+      "asset_id": "visual-6687e7a8-becc-4013-8a38-01f1bf391c94",
       "start_s": 0.0,
       "end_s": 3.0,
       "duration_s": 3.0,
@@ -10,7 +10,7 @@
     },
     {
       "name": "comparison",
-      "asset_id": "visual-91d5eac1-2ee5-42b4-97bd-ca7b1c91c180",
+      "asset_id": "visual-635c0f4c-944f-40dc-9e7a-31f6202cf8d5",
       "start_s": 5.768,
       "end_s": 8.768,
       "duration_s": 3.0,
@@ -23,9 +23,9 @@
   ],
   "draft_rows": [
     {
-      "id": "scene-segment-7ebbbc32-4334-4235-92eb-c959f0cc713c",
+      "id": "scene-segment-6687e7a8-becc-4013-8a38-01f1bf391c94",
       "kind": "video",
-      "src_gcs_path": "users/owner/plan/item/pool/55fc5a38-281e-442d-abea-8a39798b03cb/bb23f7330e3921b80f2f49518e2e221895d84b9538a84c21f6f1eb04dbeced0f.mp4",
+      "src_gcs_path": "users/owner/plan/item/pool/1044b3dd-1a34-4d60-b665-680e84006373/bb23f7330e3921b80f2f49518e2e221895d84b9538a84c21f6f1eb04dbeced0f.mp4",
       "display_mode": "segment",
       "position": "custom",
       "start_s": 0.0,
@@ -37,9 +37,9 @@
       "z": 0
     },
     {
-      "id": "scene-segment-91d5eac1-2ee5-42b4-97bd-ca7b1c91c180",
+      "id": "scene-segment-635c0f4c-944f-40dc-9e7a-31f6202cf8d5",
       "kind": "video",
-      "src_gcs_path": "users/owner/plan/item/pool/21ef9047-6ccc-4f9b-b798-6207961be8c4/ba08004797bf15bea275bce0dde01f2ac334597abd4ddb2123e80eb06b430526.mp4",
+      "src_gcs_path": "users/owner/plan/item/pool/eea53801-8f56-41d3-bfeb-8be6a823e2f9/ba08004797bf15bea275bce0dde01f2ac334597abd4ddb2123e80eb06b430526.mp4",
       "display_mode": "segment",
       "position": "custom",
       "start_s": 5.768,
