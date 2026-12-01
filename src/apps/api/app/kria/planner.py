@@ -9429,7 +9429,11 @@ async def _plan_live_turn(
             )
     if isinstance(intro_request, tuple):
         return PlannedKriaTurn(
-            plan=editor_intro_look.unavailable(),
+            plan=editor_intro_look.unavailable(
+                "editor_intro_copy_pending"
+                if creative_copy_pending
+                else "editor_intro_not_admitted"
+            ),
             manifest_hash=manifest.manifest_hash,
             context_hash=manifest.context_hash,
         )

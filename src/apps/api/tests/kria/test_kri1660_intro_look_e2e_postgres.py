@@ -993,6 +993,7 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
             replied = await chat.send(option["label"], {}, option=option["key"], editor_state=state)
             if native_state in {"changed_words", "changed_position", "changed_size"}:
                 assert replied.content == "I couldn't apply that edit, so your video is unchanged."
+                assert _outcome_of(chat.turn_ids[-1]) == ("recovery", "editor_intro_stale_pin")
                 assert not chat.planned.plan.intents
                 with sync_session() as db:
                     head = db.scalar(
@@ -1051,6 +1052,12 @@ async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twi
             db.commit()
         reply = await chat.send(stale_option["label"], {}, option=stale_option["key"])
         assert "unchanged" in reply.content
+        # A newer render leaves the saved title off the card's pin; a title chat staged is gone
+        # with its now-stale draft.
+        assert _outcome_of(chat.turn_ids[-1]) == (
+            "recovery",
+            "editor_intro_title_rows_invalid" if needs_title else "editor_intro_stale_pin",
+        )
         assert not chat.planned.plan.intents
         with sync_session() as db:
             assert db.get(Job, ready.id).assembly_plan == updated

@@ -8,6 +8,7 @@ from typing import Any
 
 from app.kria.contracts import KriaTurnPlan
 from app.kria.reply_language import say
+from app.kria.turn_outcome import outcome_diagnostics
 from app.pipeline import intro_styles
 from app.pipeline.phone_title_look import title_family_of
 from app.routes.generative_jobs import variant_render_baseline
@@ -70,10 +71,12 @@ def rows_digest(rows: list[dict]) -> str:
     ).hexdigest()
 
 
-def unavailable() -> KriaTurnPlan:
+def unavailable(code: str) -> KriaTurnPlan:
+    """The one refusal she sees; ``code`` names the gate that refused, for the turn's outcome."""
     return KriaTurnPlan(
         mode="respond",
         turn_value="recovery",
+        diagnostics=outcome_diagnostics("recovery", code),
         response=say(
             en="I couldn't apply that edit, so your video is unchanged.",
             tr="Bu düzenlemeyi uygulayamadım, videon değişmedi.",
@@ -144,18 +147,20 @@ async def prepare(
     item: Any,
     stage: Any,
 ) -> KriaTurnPlan | None:
-    if variant is None or not supported(job, variant, item):
-        return unavailable() if isinstance(request, tuple) else None
+    if variant is None or job is None:
+        return unavailable("editor_intro_no_target") if isinstance(request, tuple) else None
+    if not supported(job, variant, item):
+        return unavailable("editor_intro_unsupported") if isinstance(request, tuple) else None
     rows = title_rows(variant)
     try:
         title = intro_styles.read_title_rows(rows, "talking")
     except intro_styles.TitleRowsInvalid:
-        return unavailable()
+        return unavailable("editor_intro_title_rows_invalid")
     variant_id = str(variant["variant_id"])
     baseline = variant_render_baseline(variant)
     pin = _pin(job, variant, rows)
     if isinstance(request, tuple) and request[0].get("editor_intro") != pin:
-        return unavailable()
+        return unavailable("editor_intro_stale_pin")
     arguments = {
         "user_id": str(job.user_id),
         "plan_item_id": str(item.id),
@@ -171,15 +176,15 @@ async def prepare(
     )
     offered = offer["options"]
     if not offer["available"] or not all(option.get("preview") for option in offered):
-        return unavailable()
+        return unavailable("editor_intro_offer_unavailable")
     if isinstance(request, tuple):
         question, key = request
         selected = next((option for option in offered if option["key"] == key), None)
         previous = next((option for option in question["options"] if option["key"] == key), None)
         if selected is None or previous is None or selected["preview"] != previous.get("preview"):
-            return unavailable()
+            return unavailable("editor_intro_option_changed")
         if selected["current"]:
-            return unavailable()
+            return unavailable("editor_intro_already_current")
         return stage(
             reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."),
             ops=[
@@ -206,7 +211,7 @@ async def prepare(
             }
         )
     if len(options) < 2:
-        return unavailable()
+        return unavailable("editor_intro_too_few_looks")
     return KriaTurnPlan(
         mode="respond",
         turn_value="question",
