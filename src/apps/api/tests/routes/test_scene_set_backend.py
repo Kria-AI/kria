@@ -151,34 +151,11 @@ async def test_w1_opening_a_set_proposes_from_the_take_and_pays_for_nothing_else
 
 
 async def test_w2_two_picked_one_edited_both_placed_and_undo_takes_one_out(world):
-    set_id, view = await _opened(world, picks=[(0, None), (2, chain.EDITED_PROMPT)])
-    first, second = (s for s in view.scenes if s.state == "making")
-    assert [s.state for s in view.scenes].count("passed") == 2
-
-    done_first = _row(await _made(world, set_id, first.id), first.id)
-    done_second = _row(await _made(world, set_id, second.id), second.id)
-    assert (done_first.state, done_second.state) == ("ready", "ready")
-    assert world.replay.designed_prompts() == [first.prompt, chain.EDITED_PROMPT]
-
-    cards = {card["id"]: card for card in chain.scene_cards(world)}
-    assert set(cards) == {done_first.placement_id, done_second.placement_id}
-    placed = cards[done_first.placement_id]
-    assert (placed["start_s"], placed["end_s"]) == (2.6, 5.6), "it covers the passage it quotes"
-    assert cards[done_second.placement_id]["start_s"] == 9.8
-    docs = {str(op.id): op.scene_doc for op in chain.operations(world)}
-    shown = [node.get("text") for node in docs[done_second.operation_id]["nodes"]]
-    assert "40 shots" in shown, "her edited line is a source"
-
-    revisions = chain.drafts(world)
-    again = _row(await chain.make(world, set_id, first.id), first.id)
-    assert again.placement_id == done_first.placement_id and chain.drafts(world) == revisions
-
-    undone = await chain.undo(world, set_id, first.id)
-    assert _row(undone, first.id).state == "undone"
-    assert [c["id"] for c in chain.scene_cards(world)] == [done_second.placement_id]
-    revisions = chain.drafts(world)
-    await chain.undo(world, set_id, first.id)
-    assert chain.drafts(world) == revisions, "undoing twice changes the draft once"
+    """The done-when chain of ``fixture.json`` (the same run as ``make kria-replay``)."""
+    report = await chain.run_done_when(world)
+    failed = [c for c in report["checks"] if not c["ok"]]
+    assert report["verdict"] == "VERIFIED", failed
+    assert len(report["checks"]) == 12
     assert chain.head(world).parent_draft_id is not None, "the draft's own Undo can revert it"
 
 

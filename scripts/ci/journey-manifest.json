@@ -1241,6 +1241,16 @@
       ]
     },
     {
+      "id": "kri-1723-scene-set-chain",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
+      "paths": [
+        "scripts/kria/score_kri1723_scene_set.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1723_scene_set/",
+        "src/apps/api/tests/kria/scene_set_chain.py"
+      ]
+    },
+    {
       "id": "kri-1446-unstated-length-never-blocks",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri_tadic_length_tolerance.py",
@@ -4391,6 +4401,30 @@
         "src/apps/api/tests/fixtures/intro_intake/sixth_reference_reply.json",
         "src/apps/api/tests/pipeline/test_intro_variety.py",
         "src/apps/api/tests/pipeline/test_intro_intake.py"
+      ]
+    },
+    {
+      "id": "kri-1718-scene-variety-frame-check",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_scene_variety.py tests/pipeline/test_scene_intake.py tests/evals/test_scene_frame_check_evals.py",
+      "paths": [
+        "src/apps/api/app/pipeline/scene_variety.py",
+        "src/apps/api/app/pipeline/scene_frames.py",
+        "src/apps/api/app/cli/scene_variety_report.py",
+        "src/apps/api/app/cli/scene_intake.py",
+        "src/apps/api/app/cli/record_scene_frames.py",
+        "src/apps/api/app/agents/scene_frame_check.py",
+        "src/apps/api/app/services/scene_frame_check.py",
+        "src/apps/api/prompts/scene_frame_check.txt",
+        "src/apps/api/prompts/scene_teardowns.json",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/tests/fixtures/scene_frame_check/",
+        "src/apps/api/tests/fixtures/scene_intake/",
+        "src/apps/api/tests/fixtures/agent_evals/scene_frame_check/",
+        "src/apps/api/tests/fixtures/agent_evals/scene_designer/golden/",
+        "src/apps/api/tests/pipeline/test_scene_variety.py",
+        "src/apps/api/tests/pipeline/test_scene_intake.py",
+        "src/apps/api/tests/evals/test_scene_frame_check_evals.py"
       ]
     },
     {

@@ -157,19 +157,30 @@ one-at-a-time ask stack (`AskKind.scene`). A typed reply walks away from them, l
 
 ## The server opens a set
 
-`open_server_set(thread_id)` (task `tasks.open_server_scene_set`, queue `agent-control`; enqueue with
-`enqueue_server_scene_set`, which never raises) writes a set with origin `server`, and only in a
-quiet thread: the flag and list admit the creator, a backend exists, the newest finished video
-(`assistant_review` with `render_generation_id`) is the one offered, the creator has not spoken
-since it, and no turn or approval is in flight. One set per video (the set id derives from the
-thread and the generation). It writes nothing when the proposer finds nothing. Outcomes: `opened`,
-`off`, `no_video`, `exists`, `creator_moved_on`, `busy`, `no_ideas`, `propose_failed`,
-`thread_changed`.
+When a render settles ready, the completion path (`_observe_dispatched_execution` in
+`tasks/kria_runtime.py`, after the commit that writes the video's `assistant_review`, beside the
+suggestion chips' `render_ready` enqueue) calls `enqueue_server_scene_set`, which checks the switch
+and the list and never raises. The task `tasks.open_server_scene_set` (queue `agent-control`) runs
+`open_server_set(thread_id)`, which writes a set with origin `server`, and only in a quiet thread:
+the flag and list admit the creator, a backend exists, the newest finished video (`assistant_review`
+whose payload names a `render_generation_id`; a review that names none does not hide the video
+before it) is the one offered, the creator has not spoken since it, and no turn or approval is in
+flight. One set per video (the set id derives from the thread and the generation). It writes nothing
+when the proposer finds nothing. Outcomes: `opened`, `off`, `no_video`, `exists`,
+`creator_moved_on`, `busy`, `not_offered` (not a phone Talking edit), `no_ideas`, `propose_failed`,
+`thread_changed`. The turn model (`formal/kria_turns`) does not cover this path: it adds an enqueue
+after the commit and changes no turn status, lease or promotion.
+
+Replay: `make kria-replay FIXTURE=kri1723_scene_set` (a `*_test` database in `DATABASE_URL`) runs the
+ticket's chain: video made, set opened by the server, two of four picked with one edited prompt,
+both placed, Undo removes one. It writes `.dev/kri1723-scene-set/report.json`.
+Guards: `tests/kria/test_scene_set_render_ready_postgres.py` (O1 to O4).
 
 ## Not done here (owners)
 
-- Nothing calls `enqueue_server_scene_set` after a render settles ready, and chat has no "add a
-  scene about X" path yet (KRI-1723, second change).
+- Chat has no "add a scene about X" path. The planner has no typed signal for it (unmet asks are
+  free text, the brief has no visual kind), so it needs a planner contract change; until then the
+  phone's `POST /scene-sets {request}` is the way to ask for one.
 - A `segment` idea is placed as a cover: the take does not pause.
 - Whether scene ideas are also a suggestion card kind (AI suggestion blocks, one tap opens a set) is
   undecided; `scene_set` is in the suggestion chips' bookkeeping list so a set never counts as an
