@@ -5596,8 +5596,15 @@ enum EditorOpenIntent { case warm, open }
             // while the user keeps watching the stale cloud render (KRI-110).
             NativePreviewDiagnostics.note("preview-rebuild", fields: [
                 "documentChanged": previewBuiltDocument.map { $0 != baseline ? "1" : "0" } ?? "first"])
+            // KRI-1735: the caption store of an in-place update is laid out off the main actor, so a change to every
+            // caption (turning on "Highlight spoken word") does not freeze the editor while it builds.
+            var preparedText: LivePreviewComposition.PreparedTextUpdate?
+            if retainedPreview == nil, let preview = sourcePreview, player?.currentItem === preview.preview.playerItem {
+                preparedText = try await preview.prepareTextUpdate(recipe: program.recipe, assetURLs: program.assetURLs, branding: branding)
+                guard branding == exportBranding, owner == api?.mediaLibraryOwner, workTicket == currentPreviewWork, sequence == sourcePreviewSequence, !Task.isCancelled, document == baseline, pendingText == pending else { return }
+            }
             if retainedPreview == nil, let preview = sourcePreview, player?.currentItem === preview.preview.playerItem,
-               updatePreviewInPlace(preview, program: program, ticket: workTicket) {
+               updatePreviewInPlace(preview, program: program, ticket: workTicket, prepared: preparedText) {
                 liveSongVolumeActive = liveVolume
                 previewBuiltDocument = baseline
                 applyLiveSongVolume()
@@ -5717,12 +5724,12 @@ enum EditorOpenIntent { case warm, open }
     /// (a feature id, never content), so an edit that should have stayed in place, such as a caption keystroke,
     /// shows up in the diagnostics file.
     private func updatePreviewInPlace(_ preview: LivePreviewComposition, program: NativeEditorRenderProgram,
-                                      ticket: NativeEditorPreviewWork) -> Bool {
+                                      ticket: NativeEditorPreviewWork, prepared: LivePreviewComposition.PreparedTextUpdate? = nil) -> Bool {
         let callback: @Sendable (Double) -> Void = { [weak self] _ in
             Task { @MainActor [weak self] in self?.playbackFrameWasComposed(ticket) }
         }
         let plan = Perf.measure("editor.edit.inPlace") {
-            preview.update(recipe: program.recipe, assetURLs: program.assetURLs, branding: exportBranding, onPlaybackFrame: callback)
+            preview.update(recipe: program.recipe, assetURLs: program.assetURLs, branding: exportBranding, prepared: prepared, onPlaybackFrame: callback)
         }
         if case .rebuild(let reason) = plan {
             NativePreviewDiagnostics.record("live-update-refused", fields: ["feature": reason.feature], attachRoutine: true)
