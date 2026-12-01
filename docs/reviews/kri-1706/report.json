@@ -1,0 +1,270 @@
+{
+  "ticket": "KRI-1706",
+  "simulator": {
+    "device": "iPhone 17 Pro (iOS 27.2 simulator)",
+    "test": "KriaTests/DeviceMontageRenderE2ETests/testTalkingHeadCutawayRendersOnTheIPhone",
+    "result": "passed (61.8 s): route local, dropping visualVideos routes cloud, export 10.0 s, three pixel samples, five 340 Hz speaker-audio samples",
+    "case": {
+      "status_file": "subtitled-status.json",
+      "duration_s": 10.0,
+      "required_capabilities": [
+        "alphaOverlay",
+        "animatedText",
+        "audioMix",
+        "basicComposition",
+        "local1080Export",
+        "positionedText",
+        "visualBlocks",
+        "visualVideos"
+      ],
+      "drop_capability": "visualVideos",
+      "clips": [
+        {
+          "media_id": "scene-speaker",
+          "file": "take.mp4"
+        }
+      ],
+      "visual_files": {
+        "visual-ad05a8a2-1b3f-4364-b4ee-58cca2c341ad": "scene.mp4"
+      },
+      "music_asset_id": null,
+      "music_file": null,
+      "expects_source_audio": true,
+      "expects_music_audio": false,
+      "expects_narration_audio": false,
+      "samples": [
+        {
+          "name": "before",
+          "t": 2.0,
+          "x": 540,
+          "y": 330,
+          "rgb": [
+            128,
+            128,
+            128
+          ]
+        },
+        {
+          "name": "scene",
+          "t": 5.0,
+          "x": 90,
+          "y": 330,
+          "rgb": [
+            12,
+            24,
+            17
+          ]
+        },
+        {
+          "name": "after",
+          "t": 8.0,
+          "x": 540,
+          "y": 330,
+          "rgb": [
+            128,
+            128,
+            128
+          ]
+        }
+      ],
+      "audio_samples": [
+        {
+          "name": "t2.0",
+          "t": 2.0,
+          "speaker_hz": 340,
+          "muted_hz": 659
+        },
+        {
+          "name": "t3.3",
+          "t": 3.3,
+          "speaker_hz": 340,
+          "muted_hz": 659
+        },
+        {
+          "name": "t5.0",
+          "t": 5.0,
+          "speaker_hz": 340,
+          "muted_hz": 659
+        },
+        {
+          "name": "t6.7",
+          "t": 6.7,
+          "speaker_hz": 340,
+          "muted_hz": 659
+        },
+        {
+          "name": "t8.0",
+          "t": 8.0,
+          "speaker_hz": 340,
+          "muted_hz": 659
+        }
+      ]
+    }
+  },
+  "plan": {
+    "scene": "football_formation",
+    "wrong_scene": "big_number",
+    "start_s": 3.0,
+    "end_s": 7.0,
+    "card": {
+      "id": "61630b215e40482e883e8a03405fd87c",
+      "kind": "video",
+      "clip_trim_start_s": 0.0,
+      "src_gcs_path": "users/owner/plan/item/pool/7b81effa-79a8-4ffd-b00c-19c1ce4418f1/a2799f8410e85a718acffabbbf89075d2bee665f0deddf23d41b820c79f333cb.mp4",
+      "position": "custom",
+      "start_s": 3.0,
+      "end_s": 7.0,
+      "z": 0,
+      "x_frac": 0.5,
+      "y_frac": 0.4,
+      "scale": 0.35,
+      "display_mode": "fullscreen"
+    },
+    "scene_video": {
+      "sha256": "a2799f8410e85a718acffabbbf89075d2bee665f0deddf23d41b820c79f333cb",
+      "byte_count": 371023,
+      "duration_s": 6.0,
+      "codec": "h264",
+      "pix_fmt": "yuv420p",
+      "render_seconds": 1.521
+    },
+    "analysis": {
+      "source": "generated_scene",
+      "width": 1080,
+      "height": 1920,
+      "display_width": 1080,
+      "display_height": 1920,
+      "rotation_degrees": 0,
+      "duration_s": 6.0,
+      "has_audio": false,
+      "video_codec": "h264",
+      "pix_fmt": "yuv420p",
+      "subject": "Our 4-3-3",
+      "description": "Our 4-3-3",
+      "generation_prompt": "football_formation"
+    },
+    "fullscreen_clip": {
+      "id": "subtitled-overlay-61630b215e40482e883e8a03405fd87c",
+      "source_asset_id": "visual-ad05a8a2-1b3f-4364-b4ee-58cca2c341ad",
+      "source_start": 0.0,
+      "source_duration": 4.0,
+      "timeline_start": 3.0,
+      "rate": 1.0,
+      "transform": {
+        "scale": 1.0,
+        "rotation_degrees": 0.0,
+        "position_x": 0.0,
+        "position_y": 0.0
+      },
+      "transition": null,
+      "text": null,
+      "visual_placement": {
+        "order": 1,
+        "contain": false,
+        "focal_x": 0.5,
+        "focal_y": 0.5,
+        "zoom": 1.0,
+        "pre_crop": false,
+        "motion": "none",
+        "width_fraction": null,
+        "x_fraction": 0.5,
+        "y_fraction": 0.5,
+        "window_start": 3.0,
+        "window_end": 7.0,
+        "fade_in": false,
+        "fade_out": false
+      },
+      "volume": 0.0
+    },
+    "recipe_duration_s": 10.0,
+    "required_capabilities": [
+      "alphaOverlay",
+      "animatedText",
+      "audioMix",
+      "basicComposition",
+      "local1080Export",
+      "positionedText",
+      "visualBlocks",
+      "visualVideos"
+    ],
+    "cues": [
+      {
+        "text": "We lined up in a four three three today.",
+        "start_s": 0.4,
+        "end_s": 2.643
+      },
+      {
+        "text": "Watch the left winger cut inside behind their full back.",
+        "start_s": 2.893,
+        "end_s": 5.925
+      },
+      {
+        "text": "That run is what broke the game open in the second half.",
+        "start_s": 6.175,
+        "end_s": 9.041
+      }
+    ],
+    "samples": [
+      {
+        "name": "before",
+        "t": 2.0,
+        "x": 540,
+        "y": 330,
+        "rgb": [
+          128,
+          128,
+          128
+        ]
+      },
+      {
+        "name": "scene",
+        "t": 5.0,
+        "x": 90,
+        "y": 330,
+        "rgb": [
+          12,
+          24,
+          17
+        ]
+      },
+      {
+        "name": "after",
+        "t": 8.0,
+        "x": 540,
+        "y": 330,
+        "rgb": [
+          128,
+          128,
+          128
+        ]
+      }
+    ]
+  },
+  "check": {
+    "export": "<out>/frames/talking_head.mp4",
+    "duration_s": 10.0,
+    "diffs": {
+      "scene_vs_right_scene": 0.29968518518518517,
+      "scene_vs_wrong_scene": 40.251157004830915,
+      "before_vs_grey_speaker": 2.648914653784219,
+      "after_vs_grey_speaker": 2.6492753623188405
+    },
+    "audio_worst_deviation_from_take_under_scene": 0.02690976328588609,
+    "audio_control_deviation_with_one_second_silenced": 0.9599044726520297,
+    "checks": {
+      "export_duration_matches_recipe": true,
+      "covered_frame_is_the_scene": true,
+      "wrong_scene_control_rejected": true,
+      "speaker_before_the_scene": true,
+      "speaker_back_after_the_scene": true,
+      "voice_unbroken_under_the_scene": true,
+      "silenced_second_control_rejected": true
+    },
+    "frames": {
+      "before": "<out>/check/before.png",
+      "scene": "<out>/check/scene.png",
+      "after": "<out>/check/after.png"
+    },
+    "montage": "<out>/check/montage.png"
+  }
+}

@@ -7,7 +7,9 @@ Generated scenes project (P-KRI-30): the render task (KRI-1706) and the
 designer agent (KRI-1707) import the names below and nothing else.
 
 Step 1 (KRI-1705) ships the document, the checker, the renderer and five
-hand-written reference scenes. Nothing calls them yet, so there is no flag.
+hand-written reference scenes. Step 2 (KRI-1706) makes a scene into a video in
+the creator's Visuals and places it full screen over a Talking edit, behind
+`GENERATED_SCENES_ENABLED` (see "Making and placing a scene" below).
 
 ## Stable Python surface
 
@@ -263,3 +265,112 @@ needs `AI_COST_CONTROL_ENABLED=true` with a migrated ledger database (tests/eval
 the OpenAI and Anthropic budgets for the Sol and Sonnet arms. The ledger stops a run at its
 approved cap; arms run per passage, so a stop leaves at most one row incomplete, and `score`
 leaves out every row where an arm errored. `--arms` takes registered models only.
+
+## Making and placing a scene (KRI-1706)
+
+A scene is asset generation, not a video render. It makes no Job, calls no
+provider, and the creator's edit is still rendered on the phone. So the cloud
+render policy (`CLOUD_RENDER_EXECUTION_ENABLED`, native-device-only mode) never
+refuses one.
+
+### Switches
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
+| `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. |
+
+`generated_scenes_available(user_id)` also needs the full-screen video card a
+Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
+`phone_subtitled_video_overlays_supported()` (which needs `visualVideos`
+verified). The native capability is `generated_scenes` in
+`GET /creation-threads/capabilities`. Apply: Fly secrets, then restart api and
+worker.
+
+The budget is worker time, not provider credit: rendering spends nothing on a
+provider, and the credit ledger (`ai_cost_control`) only books OpenAI and
+Anthropic calls, so a scene makes no reservation. The daily limit bounds how
+long one creator can hold the one shared render worker. The designer (KRI-1707)
+and pictures (KRI-1714) are paid and reserve their own calls.
+
+### Python surface for the later steps
+
+| Name | Module | What it does |
+| --- | --- | --- |
+| `SceneRequest(client_event_id, prompt, title, scene)` | `app.services.generated_scenes` | One scene to make. `scene` is the raw document. |
+| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_pictures_unsupported`, `scene_limit_reached`. |
+| `operation_response(operation)` | `app.services.generated_media` | The status shape the generated-media routes already return. `GET /plan-items/{item}/generated-media/{operation}` and `/by-event/{event}` read scenes too. |
+| `scene_source(db, *, owner_id, item_id, asset_id)` | `app.services.generated_scenes` | The document, prompt and title a ready scene was made from, for Edit prompt, Try again and Edit words (KRI-1713). |
+| `add_overlay` with the scene's pool id | chat editor ops | Places it full screen; `display_mode: pip` is refused. |
+
+### Lifecycle
+
+```
+pending --claim--> rendering --admit--> ready
+pending | rendering --refused, render, storage, kill switch--> failed
+rendering, lease expired (worker died) --claim again, at most twice--> rendering
+pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_render_lost)
+```
+
+- `tasks.render_generated_scene` runs on `overlay-jobs`, a render-worker queue,
+  so publishing wakes the autostopped worker; never on `light`. Soft and hard
+  limits are 420 s and 480 s; the hard limit is the claim lease, and the
+  renderer's own subprocess timeout (300 s) fires first.
+- A redelivery inside the lease waits (a Celery retry at the lease's end). One
+  after it renders again; the first worker's late finish is fenced off by the
+  attempt number, so there is never a second Visuals row.
+- `reconcile_generated_media` never marks a scene `unknown` (the image rule after
+  5 minutes): a scene may wait behind a long render.
+- Failure codes: `scene_check_failed`, `scene_render_failed` (renderer error, or
+  a file the phone could not compose), `storage_failed`,
+  `scene_admission_failed`, `scene_render_timeout`, `scenes_disabled`,
+  `scene_render_lost`, `enqueue_failed`. Storage retry does not apply: a scene
+  keeps no bytes, its document makes it again.
+
+### The Visuals row
+
+Admission runs the bind-time probe (`probed_phone_video`) on the encoded bytes
+and requires an upright 1080x1920 frame as long as the document, so a scene
+fails when it is made, never when an edit binds it. The MP4 is stored
+immutably at `users/{user}/plan/{item}/pool/{operation}/{sha256}.mp4` and read
+back to prove its digest. It becomes a `PlanItemAsset` with `kind="video"`,
+`status="ready"`, the probed duration, and `analysis.source = "generated_scene"`
+with the codec facts a pool video records, `has_audio: false`, and the title
+(or prompt) as its description. It skips pool analysis. The poster comes from
+the same task that backfills any video's. The operation keeps the checked
+document (`scene_doc`) and the prompt (`request_metadata.prompt`).
+
+A scene is shown only where the creator picked it. The Talking transcript
+matcher, the cloud overlay matcher, the visual-block planner, the stale-analysis
+refresh (paid re-analysis) and on-demand clip questions all skip rows with that
+source. It lives under the owner's pool prefix, so retention and account
+erasure treat it like any other Visual.
+
+### Placement
+
+`generated_overlay_pool` lists ready scenes of the item as `kind: "scene"` (with
+`duration_s`) in the editor snapshot's `overlays.asset_pool`, next to accepted
+generated images, each behind its own switch. With scenes off the pool is
+byte-identical to the image-only pool. `add_overlay` on a scene writes a
+full-screen video card (`clip_trim_start_s: 0`). The card's window is what the
+render shows: a passage shorter than the scene cuts the scene at the passage's
+end, and a longer passage gets the speaker back when the scene ends
+(`_compile_fullscreen_track` never holds a last frame). A Save pins the scene's
+exact bytes as a video visual; the device recipe plays it on the
+`subtitled-fullscreen` track, muted, while the speaker's own track and audio run
+unchanged under it.
+
+### Verification
+
+`tests/services/test_generated_scenes.py` (lifecycle failure list L1-L11) and
+`tests/e2e_suggestions/test_scene_place_fullscreen.py` (placement S1-S7) run on
+real Postgres with the renderer replaced by an FFmpeg encode of the same length
+(the API test job has no Deno). `scripts/ios/generated-scene-render-e2e.py`
+renders the real scene and exports a Talking edit on the iPhone simulator:
+
+```bash
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --out DIR
+# then the printed xcodebuild command, then:
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
+```

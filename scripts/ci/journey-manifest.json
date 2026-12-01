@@ -4267,6 +4267,21 @@
       ]
     },
     {
+      "id": "kri-1706-generated-scene-placement",
+      "needs_native": false,
+      "api_tests": "tests/services/test_generated_scenes.py tests/e2e_suggestions/test_scene_place_fullscreen.py tests/e2e_suggestions/test_r9_place_generated_image.py tests/tasks/test_task_time_limits.py tests/test_worker_prewarm_gate.py",
+      "paths": [
+        "src/apps/api/app/services/generated_scenes.py",
+        "src/apps/api/app/tasks/scene_render.py",
+        "src/apps/api/app/services/generated_overlay_pool.py",
+        "src/apps/api/app/migrations/versions/0141_generated_scenes.py",
+        "src/apps/api/tests/services/test_generated_scenes.py",
+        "src/apps/api/tests/services/scene_harness.py",
+        "src/apps/api/tests/e2e_suggestions/test_scene_place_fullscreen.py",
+        "scripts/ios/generated-scene-render-e2e.py"
+      ]
+    },
+    {
       "id": "kri-1560-opening-titles",
       "needs_native": true,
       "api_tests": "tests/kria/test_kri1560_opening_titles_postgres.py tests/services/test_creative_copy_decisions.py tests/kria/test_creative_copy_planner.py",
