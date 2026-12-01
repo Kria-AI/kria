@@ -79,6 +79,21 @@ def generated_scenes_available(user_id: object) -> bool:
     )
 
 
+def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
+    """Under ``GENERATED_SCENES_DAILY_LIMIT`` scenes started in 24 hours, failed ones included.
+    The scene set asks before it pays for a design; ``request_scene`` decides under its lock."""
+    started_today = db.scalar(
+        select(func.count())
+        .select_from(GeneratedMediaOperation)
+        .where(
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.capability == "scene",
+            GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
+        )
+    )
+    return started_today < settings.generated_scenes_daily_limit
+
+
 def _one_line(value: str, limit: int) -> str:
     return " ".join(value.split())[:limit].strip()
 
@@ -131,16 +146,7 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
     assert check.doc is not None
     if check.doc.asset_ids():
         raise SceneRefused("scene_pictures_unsupported", "Scenes cannot draw pictures yet")
-    started_today = db.scalar(
-        select(func.count())
-        .select_from(GeneratedMediaOperation)
-        .where(
-            GeneratedMediaOperation.user_id == owner_id,
-            GeneratedMediaOperation.capability == "scene",
-            GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
-        )
-    )
-    if started_today >= settings.generated_scenes_daily_limit:
+    if not scenes_left_today(db, owner_id):
         raise SceneRefused("scene_limit_reached", "That's all the scenes for today")
     operation = GeneratedMediaOperation(
         user_id=owner_id,

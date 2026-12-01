@@ -21,7 +21,10 @@ MadeState = Literal["ready", "making", "failed", "unknown"]
 
 @dataclass(frozen=True)
 class SceneSpec:
-    """What to make. ``own`` rows are the creator's own prompt: no passage, so no times."""
+    """What to make. ``own`` rows are the creator's own prompt: no passage, so no times.
+
+    ``prompt_by_creator`` is false while the prompt is still the idea's line as Kria wrote it:
+    the designer then grounds figures in her quoted words only, never in that line."""
 
     title: str
     prompt: str
@@ -30,6 +33,7 @@ class SceneSpec:
     start_s: float | None
     length_s: float | None
     own: bool
+    prompt_by_creator: bool
 
 
 @dataclass(frozen=True)
@@ -37,12 +41,16 @@ class SceneMade:
     """One attempt's outcome. ``making`` is an operation still in flight: the phone repeats the
     make route to poll it. ``failed`` released its reservation (safe to retry); ``unknown`` may
     have been paid and is never made again. ``placement_id`` names the reversible draft change
-    that ``undo_scene`` takes back."""
+    that ``undo_scene`` takes back. ``start_s``/``length_s`` is where the scene plays on the take
+    clock once the maker chose it (an own row has no window until then); the set keeps it, so
+    every later poll places the scene over the passage it was designed for."""
 
     state: MadeState
     operation_id: uuid.UUID | None = None
     placement_id: str | None = None
     failure_code: str | None = None
+    start_s: float | None = None
+    length_s: float | None = None
 
 
 class SceneBackend(Protocol):

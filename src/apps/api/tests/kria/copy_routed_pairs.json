@@ -4055,6 +4055,16 @@
    "app/agents/edit_copilot.py",
    "I prepared the photos as overlays on the existing videos.",
    "Fotoğrafları mevcut videoların üzerine katman olarak hazırladım."
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Added a scene",
+   "Sahne eklendi"
+  ],
+  [
+   "app/services/scene_placement.py",
+   "Took the scene out",
+   "Sahne çıkarıldı"
   ]
  ],
  "retired": [
