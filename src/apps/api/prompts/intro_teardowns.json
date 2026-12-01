@@ -166,7 +166,7 @@
             "font_pair": "young_serif",
             "ink": "butter",
             "zone": "above_head",
-            "entrance": "pop",
+            "entrance": "fade",
             "sound": "accent-pop",
             "sound_cue": "each"
           }
@@ -179,7 +179,7 @@
             "font_pair": "young_serif",
             "ink": "butter",
             "zone": "above_head",
-            "entrance": "pop",
+            "entrance": "fade",
             "sound": "accent-pop",
             "sound_cue": "each"
           }

@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.intro_scene",
   "prompt_version": "is-fb2cda6b3c55",
-  "prompt_sha": "89018e245f71088a",
+  "prompt_sha": "26e8c38823c609bf",
   "input": {
     "language": "tr",
     "splits": [
@@ -239,7 +239,6 @@
     "entrances": [
       "fade",
       "rise",
-      "pop",
       "ink"
     ],
     "staggers": [
@@ -277,7 +276,7 @@
     ],
     "footage_notes": "karanlık bir odada kameraya konuşan bir kadın, başının üstünde boşluk var"
   },
-  "raw_text": "{\"decision\": \"compose\", \"voices\": [\"solid\", \"solid\", \"solid\", \"solid\", \"solid\", \"solid\", \"accent\", \"accent\"], \"font_pair\": \"serif_italic\", \"ink\": \"cream\", \"zone\": \"above_head\", \"entrance\": \"pop\", \"sound\": \"soft-pop\", \"stagger\": \"accent_after\", \"sound_cue\": \"each\"}",
+  "raw_text": "{\"decision\": \"compose\", \"voices\": [\"solid\", \"solid\", \"solid\", \"solid\", \"solid\", \"solid\", \"accent\", \"accent\"], \"font_pair\": \"serif_italic\", \"ink\": \"cream\", \"zone\": \"above_head\", \"entrance\": \"fade\", \"sound\": \"soft-pop\", \"stagger\": \"accent_after\", \"sound_cue\": \"each\"}",
   "output": {
     "decision": "compose",
     "decline_reason": null,
@@ -294,7 +293,7 @@
     "font_pair": "serif_italic",
     "ink": "cream",
     "zone": "above_head",
-    "entrance": "pop",
+    "entrance": "fade",
     "sound": "soft-pop",
     "stagger": "accent_after",
     "sound_cue": "each"

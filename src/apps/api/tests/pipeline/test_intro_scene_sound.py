@@ -42,7 +42,7 @@ def _scene(**over: Any) -> mod.IntroScene:
             "font_pair": "grotesk_hand",
             "ink": "oxblood",
             "zone": "above_head",
-            "entrance": "pop",
+            "entrance": "fade",
             "sound": "accent-pop",
             **over,
         }
