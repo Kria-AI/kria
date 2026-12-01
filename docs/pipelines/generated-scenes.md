@@ -16,15 +16,19 @@ hand-written reference scenes. Nothing calls them yet, so there is no flag.
 | `SceneDoc` | `app.pipeline.scene_doc` | The pydantic document. Parse model output with `SceneDoc.model_validate`. |
 | `check_scene_doc(doc)` | `app.pipeline.scene_doc` | Takes a `SceneDoc` or a raw mapping. Returns `SceneCheck(doc, repairs, errors)`. `ok` is true when there are no errors. `doc` is the repaired document. |
 | `SceneIssue` | `app.pipeline.scene_doc` | One repair or error: a stable `code`, a JSON `path` and a sentence a model can act on. |
-| `render_scene(doc, out_path, *, assets=None)` | `app.pipeline.scene_render` | Checks, renders and encodes. Returns a `SceneReceipt`. Raises `SceneCheckError` when the checker refuses and `SceneRenderError` when the renderer fails or the drawn text is clipped or unreadable. Writes `out_path` only on success. |
+| `SceneDoc.asset_ids()` | `app.pipeline.scene_doc` | Every picture `asset_id` the document draws. |
+| `render_scene(doc, out_path, *, assets=None, render_scale=1.0)` | `app.pipeline.scene_render` | Checks, renders and encodes. Returns a `SceneReceipt` (render seconds, renderer timings, one `TextVerdict` per text, the checker's repairs). Raises `SceneCheckError` (carries the `SceneCheck`) when the checker refuses and `SceneRenderError` (carries the receipt when there is one) when the renderer fails or the drawn text is clipped or unreadable. Writes `out_path` only on success. |
 
 `scene_doc` imports no settings, storage or renderer code, so an agent can use
 it without the worker environment. `scene_render` needs the worker image
-(Deno, the CanvasKit cache, FFmpeg and the font bundle).
+(Deno, the CanvasKit cache, FFmpeg and the font bundle) and the API settings.
 
 `assets` maps each `asset_id` the document uses to a local image file. The
 caller owns downloading and ownership checks. `render_scene` bounds each file
 with the same still-image normalization the motion lane uses.
+
+`render_unchecked` skips the checker. Only the verifier's negative controls use
+it.
 
 ## The document
 
@@ -164,6 +168,7 @@ Each case has one declared verdict. `make verify-scenes` runs every one.
 | A keyframe past the end | refuse (`keyframe_out_of_range`) |
 | Renderer crash mid-stream | `SceneRenderError`; no file at `out_path` |
 | Short frame count in the MP4 | `SceneRenderError` |
+| A 6-second scene on a zooming picture background (the slowest draw path) | renders in under 60 s at the worker's size |
 
 Negative controls skip the checker and must fail the render verdicts: text
 pushed past the canvas edge, text in the caption zone, grey text on a black

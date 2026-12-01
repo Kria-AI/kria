@@ -1,0 +1,1191 @@
+{
+  "environment": {
+    "arch": "aarch64",
+    "cpu_count": 4,
+    "cgroup_cpu_max": "400000 100000",
+    "cgroup_memory_max": "4294967296",
+    "in_prod_image": true,
+    "deno": "deno 2.7.13 (stable, release, aarch64-unknown-linux-gnu)",
+    "ffmpeg": "ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers"
+  },
+  "render_scale": 1.0,
+  "target": {
+    "six_second_scene_seconds": 60.0
+  },
+  "references": [
+    {
+      "name": "big_number",
+      "duration_frames": 180,
+      "error": null,
+      "render_seconds": 2.53,
+      "renderer_ms": {
+        "init_ms": 99.8,
+        "render_ms": 1677.2,
+        "probe_ms": 22.3
+      },
+      "text": [
+        {
+          "id": "kicker",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 44,
+          "effective_size": 44.0,
+          "contrast": 12.4,
+          "probe_frame": 95
+        },
+        {
+          "id": "stat.value",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 300,
+          "effective_size": 300.0,
+          "contrast": 17.75,
+          "probe_frame": 97
+        },
+        {
+          "id": "stat.label",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 60,
+          "effective_size": 60.0,
+          "contrast": 17.75,
+          "probe_frame": 113
+        }
+      ],
+      "video": "big_number.mp4",
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "background_readback": null,
+      "stills": [
+        "frames/big_number_027.png",
+        "frames/big_number_090.png",
+        "frames/big_number_174.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "comparison",
+      "duration_frames": 180,
+      "error": null,
+      "render_seconds": 2.41,
+      "renderer_ms": {
+        "init_ms": 71.2,
+        "render_ms": 1902.4,
+        "probe_ms": 59.2
+      },
+      "text": [
+        {
+          "id": "title",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 68,
+          "effective_size": 68.0,
+          "contrast": 18.88,
+          "probe_frame": 95
+        },
+        {
+          "id": "versus.left.title",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 52,
+          "effective_size": 52.0,
+          "contrast": 4.86,
+          "probe_frame": 99
+        },
+        {
+          "id": "versus.left.value",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 70.5,
+          "effective_size": 70.5,
+          "contrast": 4.86,
+          "probe_frame": 99
+        },
+        {
+          "id": "versus.right.title",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 52,
+          "effective_size": 52.0,
+          "contrast": 5.7,
+          "probe_frame": 102
+        },
+        {
+          "id": "versus.right.value",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 75.0,
+          "effective_size": 75.0,
+          "contrast": 5.7,
+          "probe_frame": 102
+        },
+        {
+          "id": "versus.vs.text",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 44,
+          "effective_size": 44.0,
+          "contrast": 21.0,
+          "probe_frame": 106
+        },
+        {
+          "id": "note",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 9.84,
+          "probe_frame": 116
+        }
+      ],
+      "video": "comparison.mp4",
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "background_readback": {
+        "expected": [
+          17,
+          17,
+          17
+        ],
+        "decoded": [
+          17,
+          17,
+          17
+        ],
+        "max_drift": 0,
+        "ok": true
+      },
+      "stills": [
+        "frames/comparison_027.png",
+        "frames/comparison_090.png",
+        "frames/comparison_174.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "football_formation",
+      "duration_frames": 180,
+      "error": null,
+      "render_seconds": 2.2,
+      "renderer_ms": {
+        "init_ms": 71.5,
+        "render_ms": 1478.4,
+        "probe_ms": 127.6
+      },
+      "text": [
+        {
+          "id": "title",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 64,
+          "effective_size": 64.0,
+          "contrast": 17.87,
+          "probe_frame": 95
+        },
+        {
+          "id": "pitch.p1.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 101
+        },
+        {
+          "id": "pitch.p1.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 101
+        },
+        {
+          "id": "pitch.p2.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 103
+        },
+        {
+          "id": "pitch.p2.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 103
+        },
+        {
+          "id": "pitch.p3.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 104
+        },
+        {
+          "id": "pitch.p3.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 104
+        },
+        {
+          "id": "pitch.p4.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 106
+        },
+        {
+          "id": "pitch.p4.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 106
+        },
+        {
+          "id": "pitch.p5.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 107
+        },
+        {
+          "id": "pitch.p5.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 107
+        },
+        {
+          "id": "pitch.p6.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 109
+        },
+        {
+          "id": "pitch.p6.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 109
+        },
+        {
+          "id": "pitch.p7.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 110
+        },
+        {
+          "id": "pitch.p7.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 110
+        },
+        {
+          "id": "pitch.p8.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 112
+        },
+        {
+          "id": "pitch.p8.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 112
+        },
+        {
+          "id": "pitch.p9.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 113
+        },
+        {
+          "id": "pitch.p9.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 113
+        },
+        {
+          "id": "pitch.p10.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 115
+        },
+        {
+          "id": "pitch.p10.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 115
+        },
+        {
+          "id": "pitch.p11.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 38.4,
+          "effective_size": 38.4,
+          "contrast": 5.62,
+          "probe_frame": 116
+        },
+        {
+          "id": "pitch.p11.name",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.88,
+          "probe_frame": 116
+        }
+      ],
+      "video": "football_formation.mp4",
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "background_readback": null,
+      "stills": [
+        "frames/football_formation_027.png",
+        "frames/football_formation_090.png",
+        "frames/football_formation_174.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "numbered_steps",
+      "duration_frames": 180,
+      "error": null,
+      "render_seconds": 2.19,
+      "renderer_ms": {
+        "init_ms": 69.2,
+        "render_ms": 1652.8,
+        "probe_ms": 59.6
+      },
+      "text": [
+        {
+          "id": "title",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 72,
+          "effective_size": 72.0,
+          "contrast": 16.16,
+          "probe_frame": 95
+        },
+        {
+          "id": "steps.row1.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 43.6,
+          "effective_size": 43.6,
+          "contrast": 14.67,
+          "probe_frame": 102
+        },
+        {
+          "id": "steps.row1.text",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 64,
+          "effective_size": 64.0,
+          "contrast": 15.81,
+          "probe_frame": 102
+        },
+        {
+          "id": "steps.row2.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 43.6,
+          "effective_size": 43.6,
+          "contrast": 14.67,
+          "probe_frame": 106
+        },
+        {
+          "id": "steps.row2.text",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 64,
+          "effective_size": 64.0,
+          "contrast": 15.59,
+          "probe_frame": 106
+        },
+        {
+          "id": "steps.row3.num",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 43.6,
+          "effective_size": 43.6,
+          "contrast": 14.67,
+          "probe_frame": 110
+        },
+        {
+          "id": "steps.row3.text",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 64,
+          "effective_size": 64.0,
+          "contrast": 15.27,
+          "probe_frame": 110
+        }
+      ],
+      "video": "numbered_steps.mp4",
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "background_readback": null,
+      "stills": [
+        "frames/numbered_steps_027.png",
+        "frames/numbered_steps_090.png",
+        "frames/numbered_steps_174.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "route_map",
+      "duration_frames": 240,
+      "error": null,
+      "render_seconds": 3.91,
+      "renderer_ms": {
+        "init_ms": 72.2,
+        "render_ms": 3363.7,
+        "probe_ms": 25.2
+      },
+      "text": [
+        {
+          "id": "trip.start-label",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 44,
+          "effective_size": 44.0,
+          "contrast": 18.88,
+          "probe_frame": 130
+        },
+        {
+          "id": "trip.end-label",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 44,
+          "effective_size": 44.0,
+          "contrast": 18.88,
+          "probe_frame": 162
+        },
+        {
+          "id": "distance",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 56,
+          "effective_size": 56.0,
+          "contrast": 18.88,
+          "probe_frame": 166
+        }
+      ],
+      "video": "route_map.mp4",
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 240,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "background_readback": {
+        "expected": [
+          13,
+          43,
+          69
+        ],
+        "decoded": [
+          13,
+          43,
+          68
+        ],
+        "max_drift": 1,
+        "ok": true
+      },
+      "stills": [
+        "frames/route_map_036.png",
+        "frames/route_map_120.png",
+        "frames/route_map_234.png"
+      ],
+      "ok": true
+    }
+  ],
+  "failure_list": [
+    {
+      "name": "empty_text",
+      "expect": "refuse",
+      "repairs": [],
+      "errors": [
+        "invalid: Value error, text must not be empty"
+      ],
+      "stills": [],
+      "ok": true
+    },
+    {
+      "name": "emoji",
+      "expect": "render",
+      "repairs": [],
+      "errors": [],
+      "stills": [
+        "frames/emoji/still_045.png"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "render_seconds": 0.29,
+      "ok": true
+    },
+    {
+      "name": "turkish_dotted_i",
+      "expect": "render",
+      "repairs": [
+        "glyph_fallback"
+      ],
+      "errors": [],
+      "stills": [
+        "frames/turkish_dotted_i/still_045.png"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "render_seconds": 0.33,
+      "ok": true
+    },
+    {
+      "name": "rtl_arabic",
+      "expect": "render",
+      "repairs": [
+        "glyph_fallback"
+      ],
+      "errors": [],
+      "stills": [
+        "frames/rtl_arabic/still_045.png"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "render_seconds": 0.34,
+      "ok": true
+    },
+    {
+      "name": "rtl_hebrew",
+      "expect": "refuse",
+      "repairs": [],
+      "errors": [
+        "glyphs_missing: no bundled face draws 'שלוםע'"
+      ],
+      "stills": [],
+      "ok": true
+    },
+    {
+      "name": "zero_nodes",
+      "expect": "refuse",
+      "repairs": [],
+      "errors": [
+        "invalid: List should have at least 1 item after validation, not 0"
+      ],
+      "stills": [],
+      "ok": true
+    },
+    {
+      "name": "max_nodes_8s",
+      "expect": "video",
+      "repairs": [],
+      "errors": [],
+      "stills": [
+        "frames/max_nodes_8s_mid.png"
+      ],
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 240,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "text": [
+        {
+          "id": "n0",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n1",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n2",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n3",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n4",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n5",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n6",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n7",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n8",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n9",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n10",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n11",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n12",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n13",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n14",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n15",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n16",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n17",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n18",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n19",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n20",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n21",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n22",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        },
+        {
+          "id": "n23",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 40,
+          "effective_size": 40.0,
+          "contrast": 18.5,
+          "probe_frame": 120
+        }
+      ],
+      "render_seconds": 4.16,
+      "ok": true
+    },
+    {
+      "name": "one_over_max_nodes",
+      "expect": "refuse",
+      "repairs": [],
+      "errors": [
+        "too_many_nodes: 97 drawn nodes after parts and groups expand; the limit is 96"
+      ],
+      "stills": [],
+      "ok": true
+    },
+    {
+      "name": "eight_seconds",
+      "expect": "accept",
+      "repairs": [],
+      "errors": [],
+      "stills": [],
+      "ok": true
+    },
+    {
+      "name": "over_eight_seconds",
+      "expect": "refuse",
+      "repairs": [],
+      "errors": [
+        "invalid: Input should be less than or equal to 240"
+      ],
+      "stills": [],
+      "ok": true
+    },
+    {
+      "name": "overlapping_keyframes",
+      "expect": "render",
+      "repairs": [
+        "keyframe_duplicate"
+      ],
+      "errors": [],
+      "stills": [
+        "frames/overlapping_keyframes/still_045.png"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.5,
+          "probe_frame": 51
+        }
+      ],
+      "render_seconds": 0.33,
+      "ok": true
+    },
+    {
+      "name": "unordered_keyframes",
+      "expect": "render",
+      "repairs": [
+        "keyframe_order"
+      ],
+      "errors": [],
+      "stills": [
+        "frames/unordered_keyframes/still_045.png"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "render_seconds": 0.34,
+      "ok": true
+    },
+    {
+      "name": "keyframe_past_end",
+      "expect": "refuse",
+      "repairs": [],
+      "errors": [
+        "keyframe_out_of_range: a key sits past the last frame (90)"
+      ],
+      "stills": [],
+      "ok": true
+    },
+    {
+      "name": "zooming_picture_6s",
+      "expect": "video",
+      "repairs": [],
+      "errors": [],
+      "stills": [
+        "frames/zooming_picture_6s_mid.png"
+      ],
+      "probe": {
+        "codec": "h264",
+        "pix_fmt": "yuv420p",
+        "width": 1080,
+        "height": 1920,
+        "frames": 180,
+        "color": [
+          "bt709",
+          "bt709",
+          "bt709"
+        ]
+      },
+      "text": [
+        {
+          "id": "t",
+          "ok": true,
+          "reasons": [],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.88,
+          "probe_frame": 90
+        }
+      ],
+      "render_seconds": 18.47,
+      "ok": true
+    }
+  ],
+  "streaming": [
+    {
+      "name": "renderer_crash_mid_stream",
+      "error": "scene renderer failed (rc=3): ",
+      "file_left": false,
+      "ok": true
+    },
+    {
+      "name": "short_frame_count",
+      "error": "encoded {'codec': 'h264', 'pix_fmt': 'yuv420p', 'width': 1080, 'height': 1920, 'frames': 10, 'color': ['bt709', 'bt709', 'bt709']}, expected 1080x1920 x 90 frames",
+      "file_left": false,
+      "ok": true
+    }
+  ],
+  "controls": [
+    {
+      "name": "past_canvas_edge",
+      "checker_errors": [
+        "text_off_canvas"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": false,
+          "reasons": [
+            "text_off_canvas at frame 0",
+            "ink clipped by the canvas edge",
+            "ink text_off_canvas"
+          ],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "stills": [
+        "frames/past_canvas_edge/still_045.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "in_caption_zone",
+      "checker_errors": [
+        "text_in_caption_zone"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": false,
+          "reasons": [
+            "text_in_caption_zone at frame 0",
+            "ink text_in_caption_zone"
+          ],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "stills": [
+        "frames/in_caption_zone/still_045.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "grey_on_black",
+      "checker_errors": [],
+      "text": [
+        {
+          "id": "t",
+          "ok": false,
+          "reasons": [
+            "contrast 1.7:1 under 3.0:1"
+          ],
+          "fitted_size": 96,
+          "effective_size": 96.0,
+          "contrast": 1.66,
+          "probe_frame": 45
+        }
+      ],
+      "stills": [
+        "frames/grey_on_black/still_045.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "word_cannot_fit",
+      "checker_errors": [],
+      "text": [
+        {
+          "id": "t",
+          "ok": false,
+          "reasons": [
+            "does not fit its box at the minimum size"
+          ],
+          "fitted_size": 36,
+          "effective_size": 36.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "stills": [
+        "frames/word_cannot_fit/still_045.png"
+      ],
+      "ok": true
+    },
+    {
+      "name": "below_readable_size",
+      "checker_errors": [
+        "text_too_small"
+      ],
+      "text": [
+        {
+          "id": "t",
+          "ok": false,
+          "reasons": [
+            "drawn at 24 units, under 36"
+          ],
+          "fitted_size": 24,
+          "effective_size": 24.0,
+          "contrast": 18.5,
+          "probe_frame": 45
+        }
+      ],
+      "stills": [
+        "frames/below_readable_size/still_045.png"
+      ],
+      "ok": true
+    }
+  ],
+  "ok": true,
+  "elapsed_seconds": 43.5,
+  "montage": "montage.png"
+}
