@@ -1,0 +1,34 @@
+{
+  "gemini-3.1-pro-preview": {
+    "passages": 20,
+    "longest_prompt_bytes": 19109,
+    "max_call_reservation_usd": 0.209,
+    "worst_case_usd": 8.351,
+    "expected_usd": 1.762
+  },
+  "gemini-3.6-flash": {
+    "passages": 20,
+    "longest_prompt_bytes": 19109,
+    "max_call_reservation_usd": 0.066,
+    "worst_case_usd": 2.64,
+    "expected_usd": 0.566
+  },
+  "claude-sonnet-5-5": {
+    "passages": 20,
+    "longest_prompt_bytes": 19109,
+    "max_call_reservation_usd": 0.095,
+    "worst_case_usd": 3.763,
+    "expected_usd": 1.51
+  },
+  "gpt-6.1-sol": {
+    "passages": 20,
+    "longest_prompt_bytes": 19109,
+    "max_call_reservation_usd": 0.095,
+    "worst_case_usd": 3.763,
+    "expected_usd": 1.51
+  },
+  "total": {
+    "worst_case_usd": 18.517,
+    "expected_usd": 5.348
+  }
+}
