@@ -1251,6 +1251,19 @@
       ]
     },
     {
+      "id": "kri-1713-scene-change",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_change.py",
+      "paths": [
+        "scripts/kria/score_kri1713_scene_change.py",
+        "src/apps/api/app/kria/scene_change.py",
+        "src/apps/api/app/pipeline/scene_words.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1713_scene_change/",
+        "src/apps/api/tests/kria/scene_change_chain.py",
+        "src/apps/api/tests/routes/test_scene_change.py"
+      ]
+    },
+    {
       "id": "kri-1446-unstated-length-never-blocks",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri_tadic_length_tolerance.py",
@@ -4563,6 +4576,45 @@
         "src/apps/ios/Kria/Features/SceneSetCards.swift",
         "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
         "src/apps/ios/Tests/KriaTests/SceneSetTests.swift",
+        "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
+      ]
+    },
+    {
+      "id": "kri-1713-scene-change-iphone",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_editor_capability_parity.py",
+      "xctests": [
+        "KriaTests/SceneChangeTests/testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn",
+        "KriaTests/SceneChangeTests/testOnlyAPlacedReadySceneIsACard",
+        "KriaTests/SceneChangeTests/testTheChangeBodyEncodesTheRoutesShape",
+        "KriaTests/SceneChangeTests/testADoubleTapSendsOneChangeAndItsRepeatsSendTheSameIdAndBody",
+        "KriaTests/SceneChangeTests/testAnOfflineChangeKeepsTryingWithTheSameId",
+        "KriaTests/SceneChangeTests/testNoChangeStartsWhileAnythingOfTheSetWritesTheDraft",
+        "KriaTests/SceneChangeTests/testARelaunchPollsTheChangeInFlightWithAnEmptyBodyOnce",
+        "KriaTests/SceneChangeTests/testEditPromptIsFencedOnTheRowsSceneAndEditWordsOnTheScenesWordsWereReadFrom",
+        "KriaTests/SceneChangeTests/testAPromptSavedWhileAnotherSceneOfTheSetChangesStaysOpenAndSendsNothing",
+        "KriaTests/SceneChangeTests/testA409IsAConflictAndA422KeepsTheWordAndItsReason",
+        "KriaTests/SceneChangeTests/testOutdatedWordsSayWhyAndLeaveEditPromptAndTryAgain",
+        "KriaTests/SceneChangeTests/testUndoBringsTheEarlierSceneBackOnlyWhenTheRowNamesAChange",
+        "KriaTests/SceneChangeTests/testAnUndoOfAChangeTheCardNoLongerHoldsSaysSo",
+        "KriaTests/SceneChangeTests/testAWordsFieldStopsAtItsLimitAndSaveSendsOnlyChangedWords",
+        "KriaTests/NativeEditorSessionTests/testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne",
+        "KriaTests/NativeEditorSessionTests/testANewlyPlacedSceneCardPlaysFromHerVisuals",
+        "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack",
+        "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
+        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo",
+        "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",
+        "KriaUITests/SceneChatUITests/testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart",
+        "KriaUITests/SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother",
+        "KriaUITests/SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/SceneSetThread.swift",
+        "src/apps/ios/Kria/Core/SceneSetCoordinator.swift",
+        "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeVisualPanel.swift",
+        "src/apps/ios/Tests/KriaTests/SceneChangeTests.swift",
         "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
       ]
     }

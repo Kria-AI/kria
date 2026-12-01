@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.106.0] - 2026-12-01
+
+### Changed
+- feat(ios): change a made scene (KRI-1713) (#2642) <!-- release-pr: 2642 -->
+
+## [0.91.105.0] - 2026-12-01
+
+### Changed
+- feat(scenes): change a made scene (KRI-1713) (#2638) <!-- release-pr: 2638 -->
+
 ## [0.91.104.0] - 2026-12-01
 
 ### Changed

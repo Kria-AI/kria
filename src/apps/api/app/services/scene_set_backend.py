@@ -17,6 +17,11 @@ followed, never designed again. The account switch and the daily limit are check
 design, so a scene that could not be made never costs a design. Every paid call carries the job,
 item and creator, so the cost ledger can attribute it.
 
+``change_scene`` (KRI-1713) makes a new scene for a placed card and swaps the card's media in its
+own window (``scene_placement.replace``): Edit prompt and Try again design again for the words
+under the card as the draft holds it now; Edit words renders the stored document with her words
+and calls no model. ``undo_change`` swaps the earlier scene back.
+
 Outcomes (``SceneMade``): ``making`` while the operation renders or while a chat turn holds the
 draft; ``ready`` once the card is in the draft; ``failed`` (the creator may try again, a new
 attempt that designs again) for a refusal, a lost design, a failed render or a card the editor
@@ -39,7 +44,13 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import sync_session
 from app.kria import scene_backend
-from app.kria.scene_backend import SceneMade, ScenesNotOffered, SceneSpec
+from app.kria.scene_backend import (
+    ChangeRefused,
+    SceneChange,
+    SceneMade,
+    ScenesNotOffered,
+    SceneSpec,
+)
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.services import scene_placement
 from app.services.scene_ideas import SceneIdeas
@@ -264,7 +275,7 @@ class SceneSetBackend:
         self,
         owner_id: uuid.UUID,
         item_id: uuid.UUID,
-        spec: SceneSpec,
+        spec: SceneSpec | SceneChange,
         event_id: uuid.UUID,
         take: SceneTake,
         window: tuple[float, float],
@@ -276,11 +287,6 @@ class SceneSetBackend:
             CostControlUnavailableError,
         )
         from app.agents.scene_designer import SceneDesignInput, design_scene  # noqa: PLC0415
-        from app.services.generated_scenes import (  # noqa: PLC0415
-            SceneRefused,
-            SceneRequest,
-            request_scene,
-        )
         from app.services.pipeline_trace import pipeline_trace_for  # noqa: PLC0415
 
         start_s, length_s = window
@@ -301,12 +307,26 @@ class SceneSetBackend:
             return SceneMade("failed", failure_code="design_failed")
         if design.doc is None:
             return SceneMade("failed", failure_code="scene_not_designed")
-        body = SceneRequest(
-            client_event_id=event_id,
-            prompt=spec.prompt,
-            title=spec.title[:200],
-            scene=design.doc.model_dump(mode="json"),
+        return self._request(
+            owner_id, item_id, event_id, spec.prompt, spec.title, design.doc.model_dump(mode="json")
         )
+
+    def _request(
+        self,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        event_id: uuid.UUID,
+        prompt: str,
+        title: str,
+        doc: dict[str, Any],
+    ) -> GeneratedMediaOperation | SceneMade:
+        from app.services.generated_scenes import (  # noqa: PLC0415
+            SceneRefused,
+            SceneRequest,
+            request_scene,
+        )
+
+        body = SceneRequest(client_event_id=event_id, prompt=prompt, title=title[:200], scene=doc)
         with sync_session() as db:
             try:
                 return request_scene(db, owner_id=owner_id, item_id=item_id, body=body)
@@ -347,6 +367,138 @@ class SceneSetBackend:
         if placed == BUSY:
             return SceneMade("making", **made)
         return SceneMade("ready", placement_id=placed, **made)
+
+    # -- change (KRI-1713) ----------------------------------------------------------------------
+
+    def scene_doc(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, operation_id: uuid.UUID
+    ) -> dict[str, Any]:
+        with sync_session() as db:
+            operation = db.get(GeneratedMediaOperation, operation_id)
+            if (
+                operation is None
+                or operation.user_id != owner_id
+                or operation.plan_item_id != item_id
+                or operation.capability != "scene"
+                or operation.state != "ready"
+                or operation.scene_doc is None
+            ):
+                raise LookupError("scene not found")
+            return dict(operation.scene_doc)
+
+    def change_scene(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, change: SceneChange, event_id: uuid.UUID
+    ) -> SceneMade:
+        try:
+            return self._change(owner_id, item_id, change, event_id)
+        except PlacementRefused as exc:
+            return SceneMade("failed", failure_code=exc.code)
+
+    def _change(
+        self, owner_id: uuid.UUID, item_id: uuid.UUID, change: SceneChange, event_id: uuid.UUID
+    ) -> SceneMade:
+        """Poll before pay, as a make does. The words come from the card's window as the draft
+        holds it now, so a card the creator moved gets a scene for its new passage."""
+        from app.pipeline.scene_words import reword  # noqa: PLC0415
+        from app.services.generated_scenes import (  # noqa: PLC0415
+            generated_scenes_available,
+            scenes_left_today,
+        )
+
+        with sync_session() as db:
+            operation = self._operation(db, owner_id, item_id, event_id)
+            previous = db.get(GeneratedMediaOperation, change.from_operation_id)
+            if previous is None or previous.user_id != owner_id or previous.asset_id is None:
+                return SceneMade("failed", failure_code="scene_gone")
+            from_asset_id = previous.asset_id
+            if operation is None:
+                if not generated_scenes_available(owner_id):
+                    return SceneMade("failed", failure_code="scenes_unavailable")
+                if not scenes_left_today(db, owner_id):
+                    return SceneMade("failed", failure_code="scene_limit_reached")
+                start_s, end_s, shown = scene_placement.card_window(
+                    db, owner_id, item_id, card_id=change.card_id
+                )
+                # The creator may have undone or swapped the card in the editor since the row
+                # was written: refuse before the design or render is paid for.
+                if shown != previous.output_path:
+                    return SceneMade("failed", failure_code="scene_gone")
+                stored = dict(previous.scene_doc or {})
+                take = load_take(db, owner_id, item_id) if change.kind != "words" else None
+        if operation is None:
+            if take is None:
+                reworded = reword(stored, dict(change.words))
+                if reworded.doc is None:
+                    return SceneMade("failed", failure_code=reworded.issues[0].code)
+                designed = self._request(
+                    owner_id, item_id, event_id, change.prompt, change.title, reworded.doc
+                )
+            elif not _passage(take.words, start_s, end_s - start_s):
+                return SceneMade("failed", failure_code="passage_gone")
+            else:
+                designed = self._design(
+                    owner_id, item_id, change, event_id, take, (start_s, end_s - start_s)
+                )
+            if isinstance(designed, SceneMade):
+                return designed
+            operation = designed
+        if operation.state == "failed":
+            return SceneMade("failed", operation.id, failure_code=operation.failure_code)
+        if operation.state != "ready" or operation.asset_id is None:
+            return SceneMade("making", operation.id)
+        with sync_session() as db:
+            try:
+                placed = scene_placement.replace(
+                    db,
+                    owner_id,
+                    item_id,
+                    card_id=change.card_id,
+                    from_asset_id=from_asset_id,
+                    to_asset_id=operation.asset_id,
+                )
+            except PlacementRefused as exc:
+                db.rollback()
+                return SceneMade("failed", operation.id, failure_code=exc.code)
+        if placed == BUSY:
+            return SceneMade("making", operation.id)
+        return SceneMade("ready", operation.id, placement_id=placed)
+
+    def undo_change(
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        card_id: str,
+        from_operation_id: uuid.UUID,
+        to_operation_id: uuid.UUID,
+    ) -> None:
+        with sync_session() as db:
+            assets = {
+                op.id: op.asset_id
+                for op in db.scalars(
+                    select(GeneratedMediaOperation).where(
+                        GeneratedMediaOperation.id.in_((from_operation_id, to_operation_id)),
+                        GeneratedMediaOperation.user_id == owner_id,
+                    )
+                )
+            }
+            if assets.get(from_operation_id) is None or assets.get(to_operation_id) is None:
+                raise ChangeRefused("scene_gone")
+            try:
+                placed = scene_placement.replace(
+                    db,
+                    owner_id,
+                    item_id,
+                    card_id=card_id,
+                    from_asset_id=assets[from_operation_id],
+                    to_asset_id=assets[to_operation_id],
+                    undo=True,
+                )
+            except PlacementRefused as exc:
+                db.rollback()
+                raise ChangeRefused(exc.code) from None
+        if placed == BUSY:
+            raise RuntimeError("a chat turn holds the draft; try again")
 
     # -- undo ----------------------------------------------------------------------------------
 

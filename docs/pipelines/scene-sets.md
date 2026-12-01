@@ -134,6 +134,53 @@ All under `/creation-threads/{thread_id}`; native, protocol at or above the floo
 **Resume.** The phone drives the makes: after a relaunch it reads the thread and repeats route 3
 for every scene still `making`.
 
+## Changing a made scene (KRI-1713)
+
+Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure list C1 to C12),
+`app/pipeline/scene_words.py` (a scene's words and the reworded document), the three routes below in
+`app/routes/scene_sets.py`, and `SceneSetBackend.change_scene` / `undo_change`. Guard:
+`tests/routes/test_scene_change.py`. Replay: `make kria-replay FIXTURE=kri1713_scene_change`
+(writes `.dev/kri1713-scene-change/report.json`).
+
+- **The card is the handle.** A made scene is a `ready` row and a full-screen card in the draft (the
+  row's `placement_id`). The chat card and a card selected in the editor both name the card; the
+  server finds the row. A card whose set was trimmed (past 8 sets) cannot be changed.
+- **Edit prompt and Try again** design again (`design_scene`) for the words under the card's window
+  as the draft holds it now, so a card the creator moved gets a scene for its new passage. Try again
+  keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
+- **Edit words** renders the stored document with her words and calls no model. The edited document
+  goes through `check_scene_doc` and the designer's fit and emoji rules before anything is recorded,
+  so a word too long for its place is refused with its key and a reason in the edit's language
+  (`text_overflow`, `word_too_long`, `empty_words`, `emoji_not_offered`, `glyphs_missing`,
+  `unknown_word`, `words_unchanged`), never drawn smaller or cut. A document an older schema made
+  cannot be reworded (`scene_outdated`, 409); Edit prompt and Try again still work. A words change
+  counts against `GENERATED_SCENES_DAILY_LIMIT` like any scene: it holds the render worker.
+- **Replace.** The new scene is a new operation and a new Visuals row. Once it is ready,
+  `scene_placement.replace` writes one draft revision with the editor op `replace_overlay_media`:
+  the same card id, window, layer and display, the new file. A chat turn in flight holds it (the
+  change stays `making`); a card taken out or showing something else (an editor Undo of the change)
+  fails the change as `scene_gone`, checked again before the design is paid for. The old and new
+  scenes are looked up by id, not in chat's six-row asset pool, so Undo reaches the first scene. The op is compile-only: chat is not taught it (that is a copilot prompt change).
+- **The row stays `ready`** while a change is made: the earlier scene is in the draft until the new
+  one replaces it, so the make route and the relaunch resume never place a second card. A failed
+  change keeps the earlier scene. The row's `change` is the newest change
+  (`{id, kind, state, prompt, error_code}`), and `undo_change_id` names the change Undo takes back
+  (null: Undo takes the scene out, the set's own Undo).
+- **Undo** swaps the earlier scene back, newest change first. Undo of an older change while a newer
+  one shows is a 409. Twice undoes once. A scene keeps its newest 8 changes (`MAX_CHANGES`, failed
+  ones included), so Undo steps back through those only; past them, Undo takes the scene out.
+
+Routes, under `/creation-threads/{thread_id}`, gated like the set routes:
+
+1. `GET /scene-cards/{card_id}/words` returns `{card_id, operation_id, words: [{key, text,
+   max_chars}]}` for the card's scene.
+2. `POST /scene-cards/{card_id}/changes/{change_id}` with `{kind: prompt|again|words, operation_id,
+   prompt?, words?: [{key, text}]}` starts a change; `operation_id` is the scene the phone read (a
+   scene changed since is a 409). The same request again polls it, and a relaunch sends `{}`. The
+   same id with other details is a 409, and so is a new change while one is being made. A refusal's
+   `detail` is `{code, message, key}`.
+3. `POST /scene-cards/{card_id}/changes/{change_id}/undo` brings back the scene before that change.
+
 ## The iPhone card (KRI-1711)
 
 `Kria/Core/SceneSetThread.swift` reads the events, `Kria/Core/SceneSetCoordinator.swift` makes the
@@ -154,6 +201,27 @@ one-at-a-time ask stack (`AskKind.scene`). A typed reply walks away from them, l
   editor. It selects nothing yet: the shape of a placement in the draft comes with KRI-1723.
 - UI test fixture: `SceneSetUITestFixture` (`KRIA_CHAT_SCENE_SETS=1`), driven by
   `SceneChatUITests` and `verify-kria-ios drive scenes`.
+
+**Changing a made scene on the iPhone (KRI-1713).** A made scene's row has a pencil menu (Edit prompt,
+Try again, Edit words). The editor shows the same three actions as buttons in the Visuals panel when the
+selected card is a made scene's `placement_id`: the chat passes its `SceneSetCoordinator` to the editor
+it opens. Both run through that coordinator, which runs a set's makes and changes one at a time and
+closes the actions and Undo while any of them, or a change the thread shows in flight, writes the draft.
+
+- Edit prompt edits inside the card with the pick's field rules. Edit words is a sheet with one field per
+  word, each stopping at its `max_chars` in code points; Save sends only the changed words, fenced on the
+  `operation_id` the words came from. A 422 shows its `message` under the word whose `key` matches and keeps
+  the text; `scene_outdated` shows its message and leaves Edit prompt and Try again.
+- One change id per tap; every repeat sends the same body, and a relaunch polls a `making` change with `{}`.
+  A 409 is worded from the row's state: "already making a new version" while a change is in flight, else
+  "changed since you opened it". A failed change shows its `error_code` as a sentence (`SceneChange.reason`).
+- Undo calls the undo-change route when the row names `undo_change_id`, else the set's Undo.
+- After a change or an undo settles, the coordinator refreshes the thread and syncs the open editor's draft.
+  The editor's preview reads a card whose `src_gcs_path` differs from the saved card's by path from her
+  Visuals (`NativeEditorSession.preparePathCardMedia`), so a swapped scene plays its new file and a newly
+  placed one is drawn instead of skipped.
+- Fixture: `KRIA_CHAT_SCENE_CHANGE=hold|elsewhere|outdated|fail`; `KRIA_EDITOR_SCENE_CARD=<card id>` makes
+  an editor fixture card a made scene held by an in-process stub.
 
 ## The server opens a set
 

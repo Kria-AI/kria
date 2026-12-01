@@ -88,6 +88,7 @@
     "OverlayChatUITests/testWithTheCapabilityOffTheEditorGenerateMediaOpensItsPanelAndAddsToTheTimeline": "editor",
     "OverlayChatUITests/testWithTheCapabilityOnTheEditorGenerateMediaStillOpensItsPanelAndAddsToTheTimeline": "editor",
     "SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne": "editor",
+    "SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes": "editor",
     "SlidePostUITests/testAddStyleAndApplyTextToAllSlides": "editor",
     "SlidePostUITests/testBendSliderCurvesTheTextAndApplyToAllCopiesIt": "editor",
     "SlidePostUITests/testDrawOnASlideLeavesInkThatSurvivesSaveAndSlideSwitching": "editor",

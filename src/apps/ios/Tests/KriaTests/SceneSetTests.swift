@@ -446,4 +446,8 @@ private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
         if lock.withLock({ if undoFailures > 0 { undoFailures -= 1; return true } else { return false } }) { throw APIError.requestFailed(status: 502) }
         return set(setID, phase: .done, scene: sceneID, state: .undone)
     }
+
+    func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords { throw APIError.unsupported }
+    func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet { throw APIError.unsupported }
+    func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet { throw APIError.unsupported }
 }

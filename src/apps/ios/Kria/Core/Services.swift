@@ -443,6 +443,9 @@ extension KriaAPIClient {
     func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet { throw APIError.unsupported }
     func makeScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet { throw APIError.unsupported }
     func undoScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet { throw APIError.unsupported }
+    func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords { throw APIError.unsupported }
+    func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet { throw APIError.unsupported }
+    func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet { throw APIError.unsupported }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation { throw APIError.unsupported }
 
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript { throw APIError.unsupported }
@@ -1777,9 +1780,23 @@ struct KriaAPI: KriaAPIClient {
         try await sceneSetRequest(threadID: threadID, path: "/\(setID)/scenes/\(sceneID)/undo", body: nil)
     }
     private func sceneSetRequest(threadID: UUID, path: String, body: Data?, timeout: TimeInterval = 60) async throws -> SceneSet {
-        let payload: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/scene-sets" + path, method: "POST", bodyData: body ?? Data("{}".utf8), decode: [String: JSONValue].self, timeoutInterval: timeout)
+        try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-sets" + path, body: body, timeout: timeout)
+    }
+    private func sceneRequest(path: String, body: Data?, timeout: TimeInterval = 60) async throws -> SceneSet {
+        let payload: [String: JSONValue] = try await request(path: path, method: "POST", bodyData: body ?? Data("{}".utf8), decode: [String: JSONValue].self, timeoutInterval: timeout)
         guard let set = SceneSet.parse(payload) else { throw APIError.invalidResponse }
         return set
+    }
+    func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords {
+        try await request(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/words", method: "GET", bodyData: nil, decode: SceneWords.self)
+    }
+    /// The server designs the new scene inside this request, so it waits as long as a make does.
+    func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet {
+        try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/changes/\(changeID)",
+                               body: try body.map { try JSONEncoder().encode($0) }, timeout: 180)
+    }
+    func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet {
+        try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/changes/\(changeID)/undo", body: nil)
     }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation {
         try await request(path: "plan-items/\(itemID)/generated-media/by-event/\(clientEventID)", method: "GET", bodyData: nil, decode: GeneratedMediaOperation.self)

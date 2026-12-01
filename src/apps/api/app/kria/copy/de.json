@@ -2308,6 +2308,17 @@
     "There are no selected photos to place.": "Es sind keine Fotos zum Platzieren ausgewählt.",
     "There are no separate photo clips left to move onto the videos.": "Es gibt keine separaten Foto-Clips mehr, die ich über die Videos legen kann.",
     "There isn't enough video to show all the photos on top.": "Es gibt nicht genug Videomaterial, um alle Fotos darüber einzublenden.",
+    "A word on the scene can't be empty.": "Ein Text in der Szene darf nicht leer sein.",
+    "Brought back the earlier scene": "Frühere Szene zurückgeholt",
+    "Changed the scene": "Szene geändert",
+    "Scenes can't show emoji yet.": "Szenen können noch keine Emojis zeigen.",
+    "Scenes can't show some of these letters yet.": "Szenen können einige dieser Buchstaben noch nicht zeigen.",
+    "The words are the same as before.": "Der Text ist derselbe wie vorher.",
+    "These words can't go on this scene.": "Dieser Text passt nicht in diese Szene.",
+    "This scene is no longer in your edit, so the earlier one can't come back.": "Diese Szene ist nicht mehr in deinem Schnitt, daher kann die frühere nicht zurückkommen.",
+    "This scene was made by an older version of Kria, so its words can't be edited. Edit its prompt or try again instead.": "Diese Szene wurde mit einer älteren Kria-Version erstellt, daher lässt sich ihr Text nicht bearbeiten. Bearbeite stattdessen den Prompt oder versuche es erneut.",
+    "“{text}” doesn't fit in its place. Use shorter words.": "„{text}“ passt nicht an diese Stelle. Verwende kürzere Wörter.",
+    "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen.",
     "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Deine Hintergründe sind Fotos und Videos, die auf Teilen des Videos liegen, deshalb ist eine einfarbige Fläche noch nirgends zu sehen. Soll die Farbe alle für das ganze Video ersetzen? Für nur einen Teil wähle die Farbe im Editor im Hintergrund-Werkzeug an der Stelle aus."
   }
 }

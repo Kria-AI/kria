@@ -1,0 +1,59 @@
+{
+  "issue": "KRI-1713",
+  "evidence_level": "native_output",
+  "tested_revision": "223d487742a60471471a8cecc4196fb6fc2b933a",
+  "platform": "iOS Simulator, iPhone 17 Pro, iOS 27.2 (24B8117)",
+  "engine_test": "KriaTests/DeviceMontageRenderE2ETests/testTalkingHeadCutawayRendersOnTheIPhone",
+  "commands": [
+    "src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --out DIR --scene comparison --words 'nodes.0.text=Rent or buy in Porto?' --start 3 --seconds 4",
+    "TEST_RUNNER_KRIA_E2E_DIR=DIR xcodebuild -project src/apps/ios/Kria.xcodeproj -scheme Kria -destination 'platform=iOS Simulator,id=<shut-down iPhone 17 Pro>' -only-testing:KriaTests/DeviceMontageRenderE2ETests/testTalkingHeadCutawayRendersOnTheIPhone test",
+    "src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR"
+  ],
+  "change": {
+    "scene": "comparison",
+    "words": {
+      "nodes.0.text": "Rent or buy in Porto?"
+    },
+    "old_words": {
+      "nodes.0.text": "Rent or buy in Lisbon?"
+    },
+    "card_window_s": [
+      3.0,
+      7.0
+    ],
+    "card_id_kept": "bbb0a038088249e4976c774b77ff73cd"
+  },
+  "control": "The same scene before Edit words (old words). On the pixels where the two scenes differ, the export must match the new words and not the old ones.",
+  "export_duration_s": 10.0,
+  "diffs": {
+    "scene_vs_right_scene": 0.21435802469135803,
+    "scene_vs_wrong_scene": 3.2004798711755233,
+    "before_vs_grey_speaker": 2.648914653784219,
+    "after_vs_grey_speaker": 2.6492753623188405,
+    "changed_pixels": 17023,
+    "new_words": 0.3005345708746989,
+    "old_words": 211.18610115725784
+  },
+  "audio_worst_deviation_from_take_under_scene": 0.02690976328588609,
+  "audio_control_deviation_with_one_second_silenced": 0.9599044726520297,
+  "checks": {
+    "export_duration_matches_recipe": true,
+    "covered_frame_is_the_scene": true,
+    "speaker_before_the_scene": true,
+    "speaker_back_after_the_scene": true,
+    "voice_unbroken_under_the_scene": true,
+    "silenced_second_control_rejected": true,
+    "the_words_changed_visibly": true,
+    "covered_frame_shows_the_new_words": true,
+    "old_words_control_rejected": true
+  },
+  "sha256": {
+    "export_mp4": "eb4c43f98fcc6bc71b0d450d86ebc0ed8475b283fc6c27a7ff4ec0f35153ab33",
+    "reworded_scene_mp4": "cc4dd6a58e3888576293b10db32db7b338beecc916dbc574820ec73bd30ec04b",
+    "old_words_scene_mp4": "7d3c2cc08d6c57ffe32023a79c0489ce06751388e4be43b68b47fde9f21f25b6",
+    "frame_before_2s": "f7506062a3403340fe2b6c9d57efd038ce3b3023bae03b2584b7a3ab9d32322d",
+    "frame_scene_5s": "30ef403a20979269b8548fd3b37472ec360da39f6ce87f0c95eeef3f277ab041",
+    "frame_after_8s": "2617b243bb7c0da960476d1ceaf92cbbb6a4f8c53fa196ff31051894f99a4b3e"
+  },
+  "media_kept_out_of_git": "Frames and MP4s are local artifacts; hashes above identify them."
+}
