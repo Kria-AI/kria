@@ -212,7 +212,8 @@ design_scene(
 - **Answer.** `{"scene": SceneDoc, "facts": [{"shown", "source", "quote"}]}`: data only, no
   response schema (the recursive document is checked by `check_scene_doc` instead).
 - **Gates, in order.** Duration set by the server; faces outside `SCENE_FONTS` set to the edit's
-  face; `check_scene_doc`; then `scene_design_rules`: no pictures (`picture_not_offered`), no
+  face; `check_scene_doc`; then `scene_design_rules`: pictures only as many as she agreed to,
+  asked for and cited (`picture_not_offered` and the rest, KRI-1714, `scene-pictures.md`), no
   emoji (`emoji_not_offered`: the colour emoji face exists only in the worker image), text
   that fits its box at the smallest size (`text_overflow`, measured with the face's advance
   widths because the checker measures only the box), and facts from her words
@@ -299,7 +300,7 @@ and pictures (KRI-1714) are paid and reserve their own calls.
 | Name | Module | What it does |
 | --- | --- | --- |
 | `SceneRequest(client_event_id, prompt, title, scene)` | `app.services.generated_scenes` | One scene to make. `scene` is the raw document. |
-| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_pictures_unsupported`, `scene_limit_reached`. |
+| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_picture_missing` and `too_many_pictures` (a picture that is not a ready image of the item, more than two; KRI-1714, `scene-pictures.md`), `scene_limit_reached`. |
 | `operation_response(operation)` | `app.services.generated_media` | The status shape the generated-media routes already return. `GET /plan-items/{item}/generated-media/{operation}` and `/by-event/{event}` read scenes too. |
 | `scene_source(db, *, owner_id, item_id, asset_id)` | `app.services.generated_scenes` | The document, prompt and title a ready scene was made from. |
 | `scene_words(doc)`, `reword(raw, edits)` | `app.pipeline.scene_words` | A scene's words by key, and the stored document with new words, checked as a designed scene is (KRI-1713, see `scene-sets.md`). |
@@ -324,7 +325,8 @@ pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_rende
 - `reconcile_generated_media` never marks a scene `unknown` (the image rule after
   5 minutes): a scene may wait behind a long render.
 - Failure codes: `scene_check_failed`, `scene_render_failed` (renderer error, or
-  a file the phone could not compose), `storage_failed`,
+  a file the phone could not compose), `scene_picture_missing` (a picture it draws left Visuals),
+  `storage_failed`,
   `scene_admission_failed`, `scene_render_timeout`, `scenes_disabled`,
   `scene_render_lost`, `enqueue_failed`. Storage retry does not apply: a scene
   keeps no bytes, its document makes it again.

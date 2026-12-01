@@ -309,7 +309,7 @@ async def test_c10_a_failed_render_or_the_daily_limit_keeps_the_earlier_scene(wo
         world, scene.placement_id, change_id, kind="again", operation_id=scene.operation_id
     )
 
-    def broken(doc, out_path):  # noqa: ANN001, ANN202
+    def broken(doc, out_path, **_):  # noqa: ANN001, ANN003, ANN202
         raise RuntimeError("renderer crashed")
 
     chain.render_pending(world, render=broken)

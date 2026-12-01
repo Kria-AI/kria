@@ -17,6 +17,11 @@ followed, never designed again. The account switch and the daily limit are check
 design, so a scene that could not be made never costs a design. Every paid call carries the job,
 item and creator, so the cost ledger can attribute it.
 
+**Pictures** (KRI-1714, ``scene_pictures``). When she agreed to pictures, the designer may ask for
+up to two; they are made after the design through the generated-image path and drawn by their
+Visuals ids. A picture that cannot be made leaves the scene, which is still made, and the row says
+why. A retry, Try again or Edit prompt that asks for the same picture reuses it.
+
 ``change_scene`` (KRI-1713) makes a new scene for a placed card and swaps the card's media in its
 own window (``scene_placement.replace``): Edit prompt and Try again design again for the words
 under the card as the draft holds it now; Edit words renders the stored document with her words
@@ -197,10 +202,12 @@ def _pause_at(spec: SceneSpec, take: SceneTake, owner_id: uuid.UUID) -> float | 
 
 
 class SceneSetBackend:
-    """``client`` replaces the provider for both paid agents (replay and tests); None is live."""
+    """``client`` replaces the provider for both paid agents and ``images`` the image provider's
+    transport (replay and tests); None is live."""
 
-    def __init__(self, client: Any = None) -> None:
+    def __init__(self, client: Any = None, images: Any = None) -> None:
         self._client = client
+        self._images = images
 
     # -- ideas ---------------------------------------------------------------------------------
 
@@ -302,14 +309,17 @@ class SceneSetBackend:
             CostControlUnavailableError,
         )
         from app.agents.scene_designer import SceneDesignInput, design_scene  # noqa: PLC0415
+        from app.services import scene_pictures  # noqa: PLC0415
         from app.services.pipeline_trace import pipeline_trace_for  # noqa: PLC0415
 
         start_s, length_s = window
+        pictures, note = scene_pictures.allowed(owner_id, spec.pictures)
         design_input = SceneDesignInput(
             language=take.language or "en",
             prompt=spec.prompt[:600],
             prompt_is_hers=spec.prompt_by_creator,
             passage=_passage(take.words, start_s, length_s),
+            pictures=pictures,
         )
         ctx = _ctx(owner_id, item_id, take.job_id, f"scene-design:{event_id}")
         try:
@@ -322,8 +332,19 @@ class SceneSetBackend:
             return SceneMade("failed", failure_code="design_failed")
         if design.doc is None:
             return SceneMade("failed", failure_code="scene_not_designed")
+        placed = scene_pictures.realize(
+            design,
+            design_input,
+            owner_id=owner_id,
+            item_id=item_id,
+            job_id=take.job_id,
+            note=note,
+            transport=self._images,
+        )
+        if placed.doc is None:
+            return SceneMade("failed", failure_code="scene_not_designed")
         return self._request(
-            owner_id, item_id, event_id, spec.prompt, spec.title, design.doc.model_dump(mode="json")
+            owner_id, item_id, event_id, spec.prompt, spec.title, placed.doc, placed.summary
         )
 
     def _request(
@@ -334,6 +355,7 @@ class SceneSetBackend:
         prompt: str,
         title: str,
         doc: dict[str, Any],
+        pictures: dict[str, Any] | None = None,
     ) -> GeneratedMediaOperation | SceneMade:
         from app.services.generated_scenes import (  # noqa: PLC0415
             SceneRefused,
@@ -341,7 +363,9 @@ class SceneSetBackend:
             request_scene,
         )
 
-        body = SceneRequest(client_event_id=event_id, prompt=prompt, title=title[:200], scene=doc)
+        body = SceneRequest(
+            client_event_id=event_id, prompt=prompt, title=title[:200], scene=doc, pictures=pictures
+        )
         with sync_session() as db:
             try:
                 return request_scene(db, owner_id=owner_id, item_id=item_id, body=body)
@@ -361,8 +385,15 @@ class SceneSetBackend:
         window: tuple[float, float],
         pause_at: float | None = None,
     ) -> SceneMade:
+        from app.services.scene_pictures import row_view  # noqa: PLC0415
+
         start_s, length_s = window
-        made = {"operation_id": operation.id, "start_s": start_s, "length_s": length_s}
+        made = {
+            "operation_id": operation.id,
+            "start_s": start_s,
+            "length_s": length_s,
+            **row_view(operation),
+        }
         if operation.state == "failed":
             return SceneMade("failed", failure_code=operation.failure_code, **made)
         if operation.state != "ready" or operation.asset_id is None:

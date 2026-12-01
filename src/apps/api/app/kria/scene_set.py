@@ -40,6 +40,7 @@ from app.services.client_protocol import (
     current_client_protocol,
 )
 from app.services.scene_ideas import SceneIdeas
+from app.services.scene_pictures import PICTURE_PRICE_USD
 
 EVENT_TYPE = "scene_set"
 STATE_KEY = "scene_sets"
@@ -50,8 +51,9 @@ MAX_REQUEST_CHARS = 500
 MAX_PROMPT_CHARS = 500
 ATTEMPT_NAMESPACE = uuid.UUID("5b1e7d3a-92c4-5f60-a8d1-4e0c6b7f3a29")
 SERVER_SET_NAMESPACE = uuid.UUID("c3a8f1d6-47be-5d92-b0e5-19a74c2d6e83")
-# Longer than one make request: the scene designer's two paid turns at their 120 s timeout.
-MAKE_LEASE = timedelta(seconds=300)
+# Longer than one make request: the scene designer's two paid turns at their 120 s timeout, then
+# its pictures (KRI-1714), made side by side at the image transport's 90 s timeout.
+MAKE_LEASE = timedelta(seconds=480)
 
 Phase = Literal["ideas", "making", "done"]
 Origin = Literal["server", "creator", "chat"]
@@ -90,9 +92,15 @@ class SceneRow(BaseModel):
     change: SceneChangeView | None = None
     # The change Undo takes back; None means Undo takes the scene out.
     undo_change_id: str | None = None
+    # KRI-1714: generated pictures the scene draws, and why one it asked for is missing
+    # (picture_refused, picture_budget, picture_failed, pictures_off).
+    pictures_made: int = 0
+    pictures_note: str | None = None
 
 
-_STORED_ROW_KEYS = tuple(k for k in SceneRow.model_fields if k not in ("change", "undo_change_id"))
+# Rows written before a field existed lack it; those are read with their default.
+_DEFAULTED_ROW_KEYS = ("change", "undo_change_id", "pictures_made", "pictures_note")
+_STORED_ROW_KEYS = tuple(k for k in SceneRow.model_fields if k not in _DEFAULTED_ROW_KEYS)
 
 
 class SceneSetEvent(BaseModel):
@@ -105,6 +113,11 @@ class SceneSetEvent(BaseModel):
     request: str = ""
     max_scenes: int = MAX_SCENES
     skipped: str | None = None
+    # KRI-1714: each scene she picks may make up to this many generated pictures, at this price
+    # each, only when her pick agrees (`pictures_agreed`). 0: no pictures are offered.
+    max_pictures: int = 0
+    picture_price_usd: float = PICTURE_PRICE_USD
+    pictures_agreed: bool = False
     scenes: list[SceneRow] = Field(default_factory=list)
     scene_ids: list[str] = Field(default_factory=list)
 
@@ -139,11 +152,13 @@ class ScenePick(BaseModel):
 
 
 class ScenePickBody(BaseModel):
-    """The creator's one answer. ``picks`` and ``own`` both empty means "not now"."""
+    """The creator's one answer. ``picks`` and ``own`` both empty means "not now". ``pictures`` is
+    her yes to the set's ``max_pictures``: only a build that shows that notice sends it."""
 
     model_config = ConfigDict(extra="forbid")
     picks: list[ScenePick] = Field(default_factory=list)
     own: list[str] = Field(default_factory=list)
+    pictures: bool = False
 
     @field_validator("own")
     @classmethod
@@ -163,10 +178,14 @@ class ScenePickBody(BaseModel):
 
     def normal_form(self) -> dict[str, Any]:
         """The answer as stored, so the same pick sent again (in any order) compares equal."""
-        return {
+        form: dict[str, Any] = {
             "picks": sorted([str(p.scene_id), p.prompt] for p in self.picks),
             "own": list(self.own),
         }
+        # Only when true, so a pick stored before pictures existed still compares equal.
+        if self.pictures:
+            form["pictures"] = True
+        return form
 
 
 def _build_ok(protocol: int | None, features: frozenset[str]) -> bool:
@@ -241,6 +260,8 @@ def _row_view(row: dict[str, Any]) -> SceneRow:
         if changes
         else None,
         undo_change_id=undo["id"] if undo else None,
+        pictures_made=row.get("pictures_made", 0),
+        pictures_note=row.get("pictures_note"),
     )
 
 
@@ -251,6 +272,8 @@ def event_payload(set_id: str, rec: dict[str, Any]) -> dict[str, Any]:
         origin=rec["origin"],
         request=rec["request"],
         skipped=rec["skipped"],
+        max_pictures=rec.get("max_pictures", 0),
+        pictures_agreed=rec.get("pictures", 0) > 0,
         scenes=[_row_view(row) for row in rec["scenes"]],
         scene_ids=[row["id"] for row in rec["scenes"] if row["state"] == "ready"],
     ).model_dump(mode="json")
@@ -265,13 +288,16 @@ def server_set_id(thread_id: uuid.UUID, generation_id: str) -> uuid.UUID:
     return uuid.uuid5(SERVER_SET_NAMESPACE, f"{thread_id}:{generation_id}")
 
 
-def new_record(ideas: SceneIdeas, *, origin: Origin, request: str) -> dict[str, Any]:
+def new_record(
+    ideas: SceneIdeas, *, origin: Origin, request: str, max_pictures: int = 0
+) -> dict[str, Any]:
     return {
         "opened_at": datetime.now(UTC).isoformat(),
         "n": 0,
         "origin": origin,
         "request": request,
         "skipped": ideas.skipped,
+        "max_pictures": max_pictures,
         "answer": None,
         "scenes": [
             {
@@ -404,7 +430,11 @@ async def record_ideas(
     key = str(set_id)
     if key in sets:
         return _view(key, sets[key])
-    sets[key] = new_record(ideas, origin=origin, request=request)
+    from app.services import scene_pictures  # noqa: PLC0415
+
+    sets[key] = new_record(
+        ideas, origin=origin, request=request, max_pictures=scene_pictures.offer(owner_id)
+    )
     return await _save(db, thread, sets, key)
 
 
@@ -454,10 +484,12 @@ async def answer_pick(
             }
         )
     rec["answer"] = answer
+    # Her yes covers what the card showed, never more: a set opened with none offered stays none.
+    rec["pictures"] = rec.get("max_pictures", 0) if body.pictures else 0
     return await _save(db, thread, sets, str(set_id), role="user")
 
 
-def _spec(row: dict[str, Any]) -> SceneSpec:
+def _spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
     return SceneSpec(
         title=row["title"],
         prompt=row["prompt"],
@@ -467,6 +499,7 @@ def _spec(row: dict[str, Any]) -> SceneSpec:
         length_s=row["length_s"],
         own=row["own"],
         prompt_by_creator=row["own"] or row["prompt"] != row["shows"],
+        pictures=rec.get("pictures", 0),
     )
 
 
@@ -490,7 +523,7 @@ async def begin_make(
     if row["state"] in ("idea", "passed"):
         raise HTTPException(409, "Pick this scene first")
     if row["state"] in ("ready", "undone"):
-        return _view(str(set_id), rec), _spec(row), row["attempt"], item_id
+        return _view(str(set_id), rec), _spec(row, rec), row["attempt"], item_id
     now = datetime.now(UTC)
     if row["state"] == "failed":
         if not row["retryable"]:
@@ -502,6 +535,8 @@ async def begin_make(
             operation_id=None,
             error_code=None,
             retryable=False,
+            pictures_made=0,
+            pictures_note=None,
         )
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
         await _save(db, thread, sets, str(set_id))
@@ -511,11 +546,11 @@ async def begin_make(
         if datetime.fromisoformat(row.get("lease_until") or now.isoformat()) > now:
             view = _view(str(set_id), rec)
             await db.rollback()
-            return view, _spec(row), row["attempt"], item_id
+            return view, _spec(row, rec), row["attempt"], item_id
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
         thread.state = {**(thread.state or {}), STATE_KEY: sets}
         await db.commit()
-    spec, attempt = _spec(row), row["attempt"]
+    spec, attempt = _spec(row, rec), row["attempt"]
     await db.rollback()  # the backend call must not run under the thread lock
     return None, spec, attempt, item_id
 
@@ -541,13 +576,16 @@ async def finish_make(
     window = (
         {"start_s": made.start_s, "length_s": made.length_s} if made.start_s is not None else {}
     )
+    pictures = {"pictures_made": made.pictures_made, "pictures_note": made.pictures_note}
     if made.state == "making":
-        if operation == row["operation_id"] and all(row[k] == v for k, v in window.items()):
+        seen = {**window, **pictures}
+        if operation == row["operation_id"] and all(row.get(k) == v for k, v in seen.items()):
             return _view(str(set_id), rec)
-        row.update(operation_id=operation, **window)
+        row.update(operation_id=operation, **window, **pictures)
     elif made.state == "ready":
         row.update(
             **window,
+            **pictures,
             state="ready",
             operation_id=operation,
             placement_id=made.placement_id,
@@ -556,6 +594,7 @@ async def finish_make(
         )
     else:
         row.update(
+            **pictures,
             state="failed",
             operation_id=operation,
             error_code=made.failure_code or "generation_failed",
