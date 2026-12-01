@@ -427,7 +427,7 @@ def choose_picture_y_frac(
         box = _translate_centered_box_to_y(probe_box, y_frac)
         coverage = round(max((box.coverage_by(f) for f in blocked), default=0.0), 5)
         evaluated.append({"y_frac": y_frac, "coverage": coverage})
-        if coverage <= _MAX_FACE_COVERAGE:
+        if coverage <= _MAX_FACE_COVERAGE and not any(box.intersection_area(t) > 0 for t in avoid):
             return y_frac, {
                 "status": "preset" if y_frac == ordered[0] else "moved",
                 "chosen_y_frac": y_frac,
@@ -490,7 +490,11 @@ def choose_title_y_frac(
         )
         coverage = round(max((box.coverage_by(face) for face in blocked), default=0.0), 5)
         evaluated.append({"y_frac": y_frac, "coverage": coverage, "in_band": in_band})
-        if in_band and coverage <= _MAX_FACE_COVERAGE:
+        if (
+            in_band
+            and coverage <= _MAX_FACE_COVERAGE
+            and not any(box.intersection_area(t) > 0 for t in avoid)
+        ):
             return y_frac, {
                 "status": "preset" if index == 0 else "moved",
                 "chosen_y_frac": y_frac,
@@ -505,7 +509,7 @@ def choose_title_y_frac(
         evaluated.append(
             {"y_frac": below, "coverage": coverage, "in_band": False, "below_face": True}
         )
-        if coverage <= _MAX_FACE_COVERAGE:
+        if coverage <= _MAX_FACE_COVERAGE and not any(box.intersection_area(t) > 0 for t in avoid):
             return below, {
                 "status": "moved_below_face",
                 "chosen_y_frac": below,
@@ -985,9 +989,7 @@ def place_talking_title(
                 chosen, decision = choose_title_y_frac(probe, default_y, faces)
         if avoid:
             box = _translate_centered_box_to_y(probe, chosen)
-            decision["text_overlap"] = any(
-                box.coverage_by(other) > _MAX_FACE_COVERAGE for other in avoid
-            )
+            decision["text_overlap"] = any(box.intersection_area(other) > 0 for other in avoid)
     except Exception as exc:  # noqa: BLE001 - a placement nicety never blocks a render
         log.warning("phone_subtitled_title.placement_failed", error=str(exc)[:200])
         return dict(row), {"status": "error", "error": str(exc)[:200], "default_y_frac": default_y}
@@ -1062,17 +1064,16 @@ def choose_protected_y_frac(
                 continue
             face = max((box.coverage_by(f) for f in faces), default=0.0)
             obj = max((object_collision(box, o) for o in objects), default=0.0)
-            text = max((box.coverage_by(t) for t in avoid), default=0.0)
             if face > _MAX_FACE_COVERAGE or obj > _MAX_FACE_COVERAGE:
                 continue
-            if keep_text_clear and text > _MAX_FACE_COVERAGE:
+            if keep_text_clear and any(box.intersection_area(t) > 0 for t in avoid):
                 continue
             return y_frac, {
                 "status": "preset" if abs(y_frac - default_y) < 1e-6 else "moved",
                 "chosen_y_frac": y_frac,
                 "coverage": round(face, 5),
                 "object_coverage": round(obj, 5),
-                "text_overlap": text > _MAX_FACE_COVERAGE,
+                "text_overlap": any(box.intersection_area(t) > 0 for t in avoid),
             }
     return None
 
@@ -1234,7 +1235,7 @@ def place_protected_title(
         "object_coverage": round(best[1], 5) if best else None,
         "face_collision": bool(best and best[2] > _MAX_FACE_COVERAGE),
         "object_collision": bool(best is None or best[1] > _MAX_FACE_COVERAGE),
-        "text_overlap": bool(best and best[3]["text"] > _MAX_FACE_COVERAGE),
+        "text_overlap": bool(best and best[3]["text"] > 0),
         "objects": object_receipts,
         "objects_verified": verified,
         "default_y_frac": default_y,

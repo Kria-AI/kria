@@ -334,6 +334,7 @@ def main():
             style="sentence",
             look=caption_look_from_variant(fields),
             timeline_duration_s=recipe.duration,
+            single_line=True,
         )
         assert replay == recipe.text_layers
         from app.routes.generative_jobs import EditorCommitCaptionMeta
@@ -392,6 +393,7 @@ def main():
                 style="sentence",
                 look=caption_look_from_variant(fields),
                 timeline_duration_s=recipe.duration,
+                single_line=True,
             )
             == recipe.text_layers
         )
@@ -430,6 +432,7 @@ def main():
                 canvas_height=1920,
                 look=caption_look_from_variant(generation_style_fields()),
                 timeline_duration_s=recipe.duration,
+                single_line=True,
             )
             == recipe.text_layers
         )

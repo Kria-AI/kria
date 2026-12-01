@@ -741,10 +741,16 @@ def compile_caption_layers(
     originals = prepared
     if translation is not None:
         prepared = [{**cue, _TRANSLATION_ORIGIN: index} for index, cue in enumerate(prepared)]
-    if single_line and not (
-        resolved_look.single_word
-        and style == "word"
-        and resolved_look.highlight_spoken_word is not None
+    from app.services.phone_rollout import caption_row_budget_enabled
+
+    if (
+        single_line
+        and caption_row_budget_enabled()
+        and not (
+            resolved_look.single_word
+            and style == "word"
+            and resolved_look.highlight_spoken_word is not None
+        )
     ):
         prepared = _fit_single_line_cues(prepared, resolved_look, canvas=canvas)
     if len(prepared) > MAX_CAPTION_LAYERS:
@@ -753,8 +759,6 @@ def compile_caption_layers(
             f"{MAX_CAPTION_LAYERS}-text-layer cap"
         )
     canvas = PipelineCanvas(width=canvas_width, height=canvas_height)
-    from app.services.phone_rollout import caption_row_budget_enabled
-
     # Switch off (PHONE_CAPTION_ROW_BUDGET_ENABLED): no split round runs, so the compile is the
     # one that shipped before KRI-632 -- one layer per cue, rows gained to clear the mark.
     max_rounds = _MAX_TIME_SPLIT_ROUNDS if caption_row_budget_enabled() else 0
