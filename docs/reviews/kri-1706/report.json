@@ -1,9 +1,10 @@
 {
   "ticket": "KRI-1706",
+  "revision": "e8be158133ea5b8c461639ae80d29f3a3f2d4791",
   "simulator": {
     "device": "iPhone 17 Pro (iOS 27.2 simulator)",
     "test": "KriaTests/DeviceMontageRenderE2ETests/testTalkingHeadCutawayRendersOnTheIPhone",
-    "result": "passed (61.8 s): route local, dropping visualVideos routes cloud, export 10.0 s, three pixel samples, five 340 Hz speaker-audio samples",
+    "result": "passed (78.4 s): route local, dropping visualVideos routes cloud, export 10.0 s, three pixel samples, five 340 Hz speaker-audio samples",
     "case": {
       "status_file": "subtitled-status.json",
       "duration_s": 10.0,
@@ -25,7 +26,7 @@
         }
       ],
       "visual_files": {
-        "visual-ad05a8a2-1b3f-4364-b4ee-58cca2c341ad": "scene.mp4"
+        "visual-50ecd56a-a5b7-4fe7-8553-58f534408074": "scene.mp4"
       },
       "music_asset_id": null,
       "music_file": null,
@@ -107,10 +108,10 @@
     "start_s": 3.0,
     "end_s": 7.0,
     "card": {
-      "id": "61630b215e40482e883e8a03405fd87c",
+      "id": "7a0c18716bd44739840194b9978cbd50",
       "kind": "video",
       "clip_trim_start_s": 0.0,
-      "src_gcs_path": "users/owner/plan/item/pool/7b81effa-79a8-4ffd-b00c-19c1ce4418f1/a2799f8410e85a718acffabbbf89075d2bee665f0deddf23d41b820c79f333cb.mp4",
+      "src_gcs_path": "users/owner/plan/item/pool/1d0259db-45d6-4011-9233-9a7eea21afa1/a2799f8410e85a718acffabbbf89075d2bee665f0deddf23d41b820c79f333cb.mp4",
       "position": "custom",
       "start_s": 3.0,
       "end_s": 7.0,
@@ -126,7 +127,7 @@
       "duration_s": 6.0,
       "codec": "h264",
       "pix_fmt": "yuv420p",
-      "render_seconds": 1.521
+      "render_seconds": 1.333
     },
     "analysis": {
       "source": "generated_scene",
@@ -144,8 +145,8 @@
       "generation_prompt": "football_formation"
     },
     "fullscreen_clip": {
-      "id": "subtitled-overlay-61630b215e40482e883e8a03405fd87c",
-      "source_asset_id": "visual-ad05a8a2-1b3f-4364-b4ee-58cca2c341ad",
+      "id": "subtitled-overlay-7a0c18716bd44739840194b9978cbd50",
+      "source_asset_id": "visual-50ecd56a-a5b7-4fe7-8553-58f534408074",
       "source_start": 0.0,
       "source_duration": 4.0,
       "timeline_start": 3.0,
