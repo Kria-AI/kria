@@ -233,3 +233,25 @@ def test_generation_review_tasks_stay_under_their_lease_and_the_visibility_timeo
     assert '"tasks.review_generation_intent": {"queue": "agent-control"}' in _read_source(
         "app/worker.py"
     )
+
+
+def test_scene_render_ends_inside_its_claim_lease_and_after_the_renderer() -> None:
+    """`tasks.render_generated_scene` (KRI-1706): the renderer's own subprocess timeout fires
+    before the soft limit, and the hard limit is the claim lease, so a redelivered message only
+    re-renders a scene whose first worker is certainly gone."""
+    visibility_timeout = _extract_visibility_timeout(_read_source("app/worker.py"))
+    decorator = _extract_celery_task_decorator(
+        _read_source("app/tasks/scene_render.py"), "tasks.render_generated_scene"
+    )
+    soft = _extract_limit_kwarg(decorator, "soft_time_limit")
+    hard = _extract_limit_kwarg(decorator, "time_limit")
+    renderer = re.search(
+        r"^RENDER_TIMEOUT_S = (\d+)$", _read_source("app/pipeline/scene_render.py"), re.M
+    )
+    lease = re.search(
+        r"^CLAIM_LEASE = timedelta\(seconds=(\d+)\)$",
+        _read_source("app/services/generated_scenes.py"),
+        re.M,
+    )
+    assert renderer and lease
+    assert int(renderer.group(1)) < soft < hard == int(lease.group(1)) < visibility_timeout

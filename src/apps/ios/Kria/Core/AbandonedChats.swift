@@ -164,8 +164,10 @@ extension CreationThread {
 enum ChatSubmissionStorageError: Error { case alreadyPending }
 
 struct ChatSendReceipt: Codable, Equatable, Sendable {
-    enum Phase: String, Codable { case preparing, unconfirmed, accepted }
+    enum Phase: String, Codable, CaseIterable { case held, blocked, preparing, unconfirmed, accepted }
     var phase: Phase = .preparing
+    /// `held` / `blocked`: the uploads (record ids) this message waits for, fixed when Send was tapped.
+    var awaitedUploadIDs: [UUID]? = nil
     var requestBody: Data?
     var turnID: String?
     var responseContext: ChatSendResponseContext?

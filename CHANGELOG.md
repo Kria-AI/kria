@@ -2,6 +2,196 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.93.0] - 2026-12-01
+
+### Changed
+- feat(kria): retire Pop In for phone text and captions, Fade In is the fallback (KRI-1702) (#2624) <!-- release-pr: 2624 -->
+
+## [0.91.92.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene asset kind and full-screen placement (#2628) <!-- release-pr: 2628 -->
+
+## [0.91.91.0] - 2026-12-01
+
+### Changed
+- fix(captions): default captions stay low and centred, mirrored side guides (#2619) <!-- release-pr: 2619 -->
+
+## [0.91.90.0] - 2026-12-01
+
+### Changed
+- fix(ios): captions align to the frame centre and mirrored guides (#2620) <!-- release-pr: 2620 -->
+
+## [0.91.89.0] - 2026-12-01
+
+### Changed
+- fix(kria): place requested venue and city after the montage hook (KRI-1712) (#2618) <!-- release-pr: 2618 -->
+
+## [0.91.88.0] - 2026-12-01
+
+### Changed
+- fix(ios): recover the local preview when a new chat draft arrives (KRI-1660) (#2614) <!-- release-pr: 2614 -->
+
+## [0.91.87.0] - 2026-12-01
+
+### Changed
+- fix(kria): keep requested venue and location out of unrelated caption prompts (KRI-1712) (#2617) <!-- release-pr: 2617 -->
+
+## [0.91.86.0] - 2026-12-01
+
+### Changed
+- fix(kria): verify styled titles within their own time window (KRI-1710) (#2616) <!-- release-pr: 2616 -->
+
+## [0.91.85.0] - 2026-12-01
+
+### Changed
+- perf(ios): fingerprint chat events once per merge, not per row (KRI-1698) (#2626) <!-- release-pr: 2626 -->
+
+## [0.91.84.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene idea proposer (#2622) <!-- release-pr: 2622 -->
+
+## [0.91.83.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene designer agent (#2627) <!-- release-pr: 2627 -->
+
+## [0.91.82.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene document, checker and server renderer (#2623) <!-- release-pr: 2623 -->
+
+## [0.91.81.0] - 2026-12-01
+
+### Changed
+- fix(kria): show Slider in the iPhone-only picker (KRI-1720) (#2621) <!-- release-pr: 2621 -->
+
+## [0.91.80.0] - 2026-12-01
+
+### Changed
+- perf(api): probe attached uploads before taking the owner media fence (KRI-1701) (#2612) <!-- release-pr: 2612 -->
+
+## [0.91.79.0] - 2026-12-01
+
+### Changed
+- perf(api): chat list loads only the job and thread columns it returns (KRI-1701) (#2613) <!-- release-pr: 2613 -->
+
+## [0.91.78.0] - 2026-12-01
+
+### Changed
+- perf(ios): a chat opened again shows its thumbnails without fetching them (KRI-1699) (#2611) <!-- release-pr: 2611 -->
+
+## [0.91.77.0] - 2026-12-01
+
+### Changed
+- feat(ios): a picked clip shows the picker's thumbnail at the tap (KRI-1700) (#2610) <!-- release-pr: 2610 -->
+
+## [0.91.76.0] - 2026-12-01
+
+### Changed
+- fix(ios): toPixels ends on the frame after the bubble's commit (KRI-1686) (#2609) <!-- release-pr: 2609 -->
+
+## [0.91.75.0] - 2026-12-01
+
+### Changed
+- refactor(ios): one planner decides in-place versus rebuild for the live preview (KRI-1679) (#2608) <!-- release-pr: 2608 -->
+
+## [0.91.74.0] - 2026-12-01
+
+### Changed
+- perf(ios): reopening an edit plays from the phone before any request (KRI-1680) (#2607) <!-- release-pr: 2607 -->
+
+## [0.91.73.0] - 2026-12-01
+
+### Changed
+- perf(kria): a chat update carries the reads that followed it (KRI-1682) (#2606) <!-- release-pr: 2606 -->
+
+## [0.91.72.0] - 2026-12-01
+
+### Changed
+- perf(ios): a Save of the same clips keeps the playing preview (KRI-1678) (#2602) <!-- release-pr: 2602 -->
+
+## [0.91.71.0] - 2026-12-01
+
+### Changed
+- feat(ios): hold a composer message while its footage uploads (KRI-1676) (#2603) <!-- release-pr: 2603 -->
+
+## [0.91.70.0] - 2026-12-01
+
+### Changed
+- perf(ios): Save and reopen reuse unchanged editor clips (KRI-1677) (#2600) <!-- release-pr: 2600 -->
+
+## [0.91.69.0] - 2026-12-01
+
+### Changed
+- fix(kria): distinguish requested web footage from uploaded clips (KRI-1691) (#2605) <!-- release-pr: 2605 -->
+
+## [0.91.68.0] - 2026-11-30
+
+### Changed
+- fix(ios): preserve dictation language at stop (KRI-1328) (#2596) <!-- release-pr: 2596 -->
+
+## [0.91.67.0] - 2026-11-30
+
+### Changed
+- perf(ios): launch and gallery show what is on the phone first (KRI-1681) (#2599) <!-- release-pr: 2599 -->
+
+## [0.91.66.0] - 2026-11-30
+
+### Changed
+- perf(ios): picked clips start at the tap and attach without waiting (KRI-1674) (#2598) <!-- release-pr: 2598 -->
+
+## [0.91.65.0] - 2026-11-30
+
+### Changed
+- fix(kria): preserve original speech on approved take subsets (KRI-1692) (#2604) <!-- release-pr: 2604 -->
+
+## [0.91.64.0] - 2026-11-30
+
+### Changed
+- fix(kria): preserve approved opening wording on intro look taps (KRI-1660) (#2601) <!-- release-pr: 2601 -->
+
+## [0.91.63.0] - 2026-11-30
+
+### Changed
+- test(ios): zero-wait bench scenarios and gates (KRI-1673) (#2594) <!-- release-pr: 2594 -->
+
+## [0.91.62.0] - 2026-11-30
+
+### Changed
+- fix(ios): grow the chat composer for typing and dictation (KRI-1685) (#2597) <!-- release-pr: 2597 -->
+
+## [0.91.61.0] - 2026-11-30
+
+### Changed
+- test(ios): the song-order test compares clocks read at one instant (KRI-1604) (#2497) <!-- release-pr: 2497 -->
+
+## [0.91.60.0] - 2026-11-30
+
+### Changed
+- fix(testflight): record the release attempt whose proof GitHub no longer serves (KRI-1597) (#2595) <!-- release-pr: 2595 -->
+
+## [0.91.59.0] - 2026-11-30
+
+### Changed
+- chore(research): weekly TikTok artifact refresh 2026-11-29 (#2586) <!-- release-pr: 2586 -->
+
+## [0.91.58.0] - 2026-11-30
+
+### Changed
+- Fix existing montage title confirmation and preserve the edit (#2572) <!-- release-pr: 2572 -->
+
+## [0.91.57.0] - 2026-11-30
+
+### Changed
+- docs(linear): every new issue gets an assignee (#2460) <!-- release-pr: 2460 -->
+
+## [0.91.56.0] - 2026-11-30
+
+### Changed
+- fix: support landscape first-generation intro looks (KRI-1660) (#2593) <!-- release-pr: 2593 -->
+
 ## [0.91.55.0] - 2026-11-30
 
 ### Changed

@@ -163,7 +163,9 @@ import CoreImage
                         storedTextMotion: [String: JSONValue]? = nil,
                         storedAppearance: [String: JSONValue]? = nil,
                         storedSize: Double? = nil,
-                        storedCueOverrides: [String: [String: JSONValue]] = [:]) async -> (NativeEditorSession, EditorCommitSpy) {
+                        storedCueOverrides: [String: [String: JSONValue]] = [:],
+                        storedCues: [(id: String, text: String)]? = nil,
+                        orientation: String? = nil) async -> (NativeEditorSession, EditorCommitSpy) {
         var capabilities: [String: JSONValue] = [
             "caption_cues": .object(["editable": .bool(true)]),
             "caption_meta": .object(["editable": .bool(true)]),
@@ -183,6 +185,12 @@ import CoreImage
             ]),
             "editor_capabilities": .object(capabilities),
         ]
+        if let storedCues {
+            variant["caption_cues"] = .array(storedCues.enumerated().map { index, cue in
+                .object(["id": .string(cue.id), "text": .string(cue.text), "start_s": .number(Double(index)), "end_s": .number(Double(index + 1))])
+            })
+        }
+        if let orientation { variant["orientation"] = .string(orientation) }
         if let storedDefault { variant["caption_animation_phases"] = .object(storedDefault) }
         if let storedTextMotion { variant["caption_editor_style"] = .object(["animation_phases": .object(storedTextMotion)]) }
         if let storedAppearance { variant["caption_editor_style"] = .object(storedAppearance) }
@@ -376,6 +384,181 @@ import CoreImage
         }
         try JSONSerialization.data(withJSONObject: report, options: .prettyPrinted).write(to: directory.appendingPathComponent("comparison.json"))
         print("CAPTION_SCOPE_EXPORT_PROOF \(directory.path)")
+    }
+
+    // MARK: KRI-1703 caption alignment guides
+    //
+    // Failure modes, written before the code:
+    //  (a) cues of different widths drift: Center solves one x from the widest cue, so under left alignment the
+    //      others keep their left edge instead of sharing a centre line;
+    //  (b) a per-line `position_x_frac` survives Center, Left, Right or an alignment change;
+    //  (c) Left and Right are not mirrored (0.06 / 0.82 writers, 80/1080 / 1000/1080 fallbacks);
+    //  (d) a wrapped cue is off-centre or wraps wider than a side guide allows;
+    //  (e) landscape is solved against the portrait canvas;
+    //  (f) the preview and the export disagree;
+    //  (g) a dragged line keeps its x after Center, or loses its own y or size;
+    //  (h) Undo does not restore the previous positions in one step;
+    //  (i) regular text or titles move, or a stored position is rewritten on open.
+
+    private static let guideCues: [(id: String, text: String)] = [
+        ("cue-1", "Hi"),
+        ("cue-2", "Simit ve cay fiyatlar uygun"),
+        ("cue-3", "Simit ve cay fiyatlar uygun degil mi bugun hepsi burada hemen gel"),
+    ]
+    private static let guideInk: [String: [String: JSONValue]] = [
+        "cue-1": ["font_family": .string("Inter"), "text_color": .string("#FF0000")],
+        "cue-2": ["font_family": .string("Inter"), "text_color": .string("#00FF00")],
+        "cue-3": ["font_family": .string("Inter"), "text_color": .string("#0000FF")],
+    ]
+    private static let draggedLeftAligned: [String: JSONValue] = [
+        "alignment": .string("left"), "position_x_frac": .number(0.2), "max_width_frac": .number(0.78),
+        "line_overrides": .object(["cue-2": .object(["position_x_frac": .number(0.55), "position_y_frac": .number(0.4), "size_px": .number(96)])]),
+    ]
+
+    private func guideSession(orientation: String?) async -> NativeEditorSession {
+        let (session, _) = await loaded(storedAppearance: Self.draggedLeftAligned, storedCueOverrides: Self.guideInk,
+                                        storedCues: Self.guideCues, orientation: orientation)
+        return session
+    }
+
+    private func appearance(_ session: NativeEditorSession) -> [String: JSONValue] {
+        session.document.captionMeta["appearance"]?.objectValue ?? [:]
+    }
+
+    private func lineOverrides(_ session: NativeEditorSession) -> [String: JSONValue] {
+        appearance(session)["line_overrides"]?.objectValue ?? [:]
+    }
+
+    /// Each cue's ink box (left, right edge in canvas fractions) in the preview and the export, one frame per cue.
+    private func guideInkBoxes(_ session: NativeEditorSession, meta captionMeta: [String: JSONValue]? = nil, width: Int, height: Int, label: String) async throws
+        -> (recipe: [String: (left: Double, right: Double)], preview: [String: (left: Double, right: Double)], export: [String: (left: Double, right: Double)]) {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let directory = root.appendingPathComponent(".dev/caption-guide-proof/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let context = CIContext()
+        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let base = directory.appendingPathComponent("synthetic-base.png")
+        try context.writePNGRepresentation(of: CIImage(color: CIColor(red: 0.2, green: 0.2, blue: 0.2)).cropped(to: CGRect(x: 0, y: 0, width: width, height: height)), to: base, format: .RGBA8, colorSpace: space)
+        let asset = MediaAsset(id: "synthetic", relativePath: "synthetic-base.png", fingerprint: try SHA256Fingerprinter().fingerprint(file: base), duration: 3, naturalSize: MediaSize(width: Double(width), height: Double(height)))
+        let source = ResolvedEditorSource(clipIndex: 0, mediaID: "synthetic", asset: asset, url: base)
+        let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: 3, trimIn: 0, trimOut: 3, sourceDuration: 3, slotID: "slot")
+        var meta = captionMeta ?? session.document.captionMeta
+        meta["style"] = .string("sentence"); meta["stroke_width"] = .number(0); meta["shadow_enabled"] = .bool(false)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 3)],
+                                      captionMeta: meta, captionCues: session.document.captionCues, orientation: session.document.orientation)
+        let items = document.captionCues.map { NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS) }
+        let program = try compiler().compile(document: document, clips: [clip], items: items, sources: [0: source], deviceCaptions: true)
+        let font = try XCTUnwrap(NativeFontCatalog.shared.fontURL(for: "Inter"))
+        var recipe: [String: (left: Double, right: Double)] = [:]
+        for layer in program.recipe.textLayers {
+            let bounds = try XCTUnwrap(AuthoredTextLayout.blockBounds(of: layer, fontURL: font))
+            recipe[layer.id.replacingOccurrences(of: "caption-", with: "")] = (bounds.minX / Double(width), bounds.maxX / Double(width))
+        }
+        let output = directory.appendingPathComponent("\(label).mp4")
+        _ = try await AVFoundationLocalExporter(stateStore: FileExportStateStore(directory: directory.appendingPathComponent("state")), branding: .none).export(recipe: program.recipe, assetURLs: program.assetURLs, outputURL: output)
+        let preview = try await AVPlayerPreviewComposer(branding: .none).makePreview(recipe: program.recipe, assetURLs: program.assetURLs)
+        var boxes: [String: [String: (left: Double, right: Double)]] = ["preview": [:], "export": [:]]
+        for (index, cue) in document.captionCues.enumerated() {
+            for (name, sourceAsset, composition) in [("preview", preview.playerItem.asset, preview.playerItem.videoComposition), ("export", AVURLAsset(url: output) as AVAsset, nil)] {
+                let generator = AVAssetImageGenerator(asset: sourceAsset)
+                generator.videoComposition = composition
+                generator.requestedTimeToleranceBefore = .zero; generator.requestedTimeToleranceAfter = .zero
+                let image = try await generator.image(at: CMTime(seconds: Double(index) + 0.5, preferredTimescale: 600)).image
+                let ci = CIImage(cgImage: image, options: [.colorSpace: NSNull()])
+                var bytes = [UInt8](repeating: 0, count: width * height * 4)
+                context.render(ci, toBitmap: &bytes, rowBytes: width * 4, bounds: CGRect(x: 0, y: 0, width: width, height: height), format: .RGBA8, colorSpace: nil)
+                try context.writePNGRepresentation(of: ci, to: directory.appendingPathComponent("\(label)-\(name)-\(cue.id).png"), format: .RGBA8, colorSpace: space)
+                let channel = index
+                var left = width, right = -1
+                for row in 0..<height {
+                    for column in 0..<width {
+                        let offset = (row * width + column) * 4
+                        let others = (0..<3).filter { $0 != channel }.map { bytes[offset + $0] }
+                        if bytes[offset + channel] > 150, others.allSatisfy({ $0 < 100 }) { left = min(left, column); right = max(right, column) }
+                    }
+                }
+                XCTAssertGreaterThan(right, left, "\(label) \(name) \(cue.id) drew ink")
+                boxes[name]?[cue.id] = (Double(left) / Double(width), Double(right + 1) / Double(width))
+            }
+        }
+        return (recipe, boxes["preview"] ?? [:], boxes["export"] ?? [:])
+    }
+
+    /// What the compiler draws for a caption look written by hand: every cue shares the guide, no line owns an x.
+    private func guideReference(_ session: NativeEditorSession, alignment: String, x: Double) -> [String: JSONValue] {
+        var meta = session.document.captionMeta
+        var appearance = meta["appearance"]?.objectValue ?? [:]
+        appearance["alignment"] = .string(alignment)
+        appearance["position_x_frac"] = .number(x)
+        var overrides = appearance["line_overrides"]?.objectValue ?? [:]
+        for (id, value) in overrides {
+            var own = value.objectValue ?? [:]
+            own["position_x_frac"] = nil
+            overrides[id] = .object(own)
+        }
+        appearance["line_overrides"] = .object(overrides)
+        meta["appearance"] = .object(appearance)
+        return meta
+    }
+
+    func testCenterLeftRightAlignEveryCaptionToTheFrameGuidesInPreviewAndExport() async throws {
+        for (width, height, orientation) in [(1080, 1920, "portrait"), (1920, 1080, "landscape")] {
+            let session = await guideSession(orientation: orientation)
+            XCTAssertEqual(session.document.orientation, orientation)
+            for (placement, alignment, guide) in [(NativeTextBlockPlacement.center, "center", 0.5), (.left, "left", 0.16), (.right, "right", 0.84)] {
+                let undoBefore = session.undoHistoryCount
+                let before = session.document
+                session.placeCaptions(.all, at: placement)
+                XCTAssertNil(session.captionPlacementMessage, "\(orientation) \(alignment)")
+                XCTAssertEqual(session.undoHistoryCount, undoBefore + 1, "\(orientation) \(alignment): one undo step")
+                XCTAssertEqual(appearance(session)["alignment"]?.stringValue, alignment, "\(orientation) \(alignment)")
+                XCTAssertEqual(try XCTUnwrap(appearance(session)["position_x_frac"]?.numberValue), guide, accuracy: 0.0005, "\(orientation) \(alignment)")
+                for (id, value) in lineOverrides(session) {
+                    XCTAssertNil(value.objectValue?["position_x_frac"], "\(orientation) \(alignment): \(id) keeps no x of its own")
+                }
+                let dragged = try XCTUnwrap(lineOverrides(session)["cue-2"]?.objectValue)
+                XCTAssertEqual(dragged["position_y_frac"]?.numberValue, 0.4, "the dragged line keeps its own height")
+                XCTAssertEqual(dragged["size_px"]?.numberValue, 96, "the dragged line keeps its own size")
+
+                let label = "\(orientation)-\(alignment)"
+                let drawn = try await guideInkBoxes(session, width: width, height: height, label: label)
+                let reference = try await guideInkBoxes(session, meta: guideReference(session, alignment: alignment, x: guide),
+                                                        width: width, height: height, label: label + "-reference")
+                for cue in Self.guideCues {
+                    let block = try XCTUnwrap(drawn.recipe[cue.id])
+                    switch alignment {
+                    case "left": XCTAssertEqual(block.left, 0.16, accuracy: 0.0005, "\(label) \(cue.id) left edge")
+                    case "right": XCTAssertEqual(block.right, 0.84, accuracy: 0.0005, "\(label) \(cue.id) right edge")
+                    default: XCTAssertEqual((block.left + block.right) / 2, 0.5, accuracy: 0.0005, "\(label) \(cue.id) centre")
+                    }
+                    if alignment != "center" { XCTAssertLessThanOrEqual(block.right - block.left, 0.68 + 0.0005, "\(label) \(cue.id) wraps within the side width") }
+                    for (name, mine, wanted) in [("preview", drawn.preview, reference.preview), ("export", drawn.export, reference.export)] {
+                        let ink = try XCTUnwrap(mine[cue.id]), expected = try XCTUnwrap(wanted[cue.id])
+                        XCTAssertEqual(ink.left * Double(width), expected.left * Double(width), accuracy: 2, "\(label) \(name) \(cue.id) ink left")
+                        XCTAssertEqual(ink.right * Double(width), expected.right * Double(width), accuracy: 2, "\(label) \(name) \(cue.id) ink right")
+                    }
+                }
+                session.undo()
+                XCTAssertEqual(session.document, before, "\(label): Undo restores the previous positions")
+                session.redo()
+            }
+        }
+    }
+
+    func testAlignmentButtonsWriteTheGuideAndClearEveryLinesOwnX() async throws {
+        let session = await guideSession(orientation: nil)
+        let before = session.document
+        for (alignment, guide) in [("center", 0.5), ("left", 0.16), ("right", 0.84)] {
+            session.setCaptionAppearance(key: "alignment", value: .string(alignment))
+            XCTAssertEqual(appearance(session)["alignment"]?.stringValue, alignment)
+            XCTAssertEqual(try XCTUnwrap(appearance(session)["position_x_frac"]?.numberValue), guide, accuracy: 0.0005, alignment)
+            for (id, value) in lineOverrides(session) { XCTAssertNil(value.objectValue?["position_x_frac"], "\(alignment): \(id)") }
+            XCTAssertEqual(lineOverrides(session)["cue-2"]?.objectValue?["position_y_frac"]?.numberValue, 0.4)
+            XCTAssertEqual(session.captionPosition(id: "cue-2").x, CGFloat(guide), accuracy: 0.0005, alignment)
+        }
+        session.undo(); session.undo(); session.undo()
+        XCTAssertEqual(session.document, before)
     }
 
     func testCaptionGestureAppliesAtOnceAndOptionalAllIsOneUndoStep() async {

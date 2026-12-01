@@ -381,6 +381,30 @@
       "source": "reconciled:edit-wide-looks-2026-11-14",
       "value": true
     },
+    "editor_disk_first_open_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "editor_disk_first_open_user_ids": {
+      "source": "default",
+      "value": []
+    },
+    "editor_keep_preview_on_save_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "editor_keep_preview_on_save_user_ids": {
+      "source": "default",
+      "value": []
+    },
+    "editor_source_identity_cache_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "editor_source_identity_cache_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "editorial_sequence_enabled": {
       "source": "default",
       "value": true
@@ -432,6 +456,14 @@
     "generated_narration_enabled": {
       "source": "default",
       "value": false
+    },
+    "generated_scenes_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "generated_scenes_user_ids": {
+      "source": "default",
+      "value": []
     },
     "generative_direct_voiceover_strict_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
@@ -589,6 +621,14 @@
       "source": "default",
       "value": []
     },
+    "kria_delta_carries_state_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "kria_delta_carries_state_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "kria_duplicate_resend_enabled": {
       "source": "default",
       "value": true
@@ -612,6 +652,14 @@
     "kria_headsup_asked_only_enabled": {
       "source": "default",
       "value": true
+    },
+    "kria_held_send_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "kria_held_send_user_ids": {
+      "source": "default",
+      "value": []
     },
     "kria_honest_reply_lines_enabled": {
       "source": "default",

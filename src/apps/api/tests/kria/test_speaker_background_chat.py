@@ -1038,21 +1038,21 @@ def test_flag_off_the_brief_sections_are_the_bytes_they_were_before_the_opening(
     # sections reproduces all six previous digests, including the rendered extractor prompts.
     assert brief_prompt_section() is _BRIEF_PROMPT_SECTION
     assert digest(brief_prompt_section()) == (
-        "12f9b6f87f919cea4a6a24df538ff27486f7d297a0085b1cd260b2c37c5c3e0c"
+        "db116ab23c37d5b3b242e03ddeaa28ce5d87695f6560042fc79185403f9f323f"
     )
     assert digest(brief_prompt_section(True)) == (
-        "7ea262f6e92ef7e754c4573bf53d38b8e32a23fe5695094dcd99e1cdafe6d123"
+        "323f7ad892a5c615a0264173fb522f8fc4a155e65f3c15208450655f2c1e4cab"
     )
     assert digest(_narrow_brief_section(False)) == (
-        "3b49563b6af55260974ff7e6eb03ac936d52b3ddaa414aa64fab45686d2b3358"
+        "f30c63c4a607298031c369e3047507331ce615d0c5a16de3893b287c39739490"
     )
     assert digest(_narrow_brief_section(True)) == (
-        "c5ee41ed6167ae1b4c09b48c3617bb5c3c34e9f95d7dd017497878476ab14794"
+        "ebeda749f3a1c594ce23cd939b27bc558a495fb85f4234644961776579ca3b10"
     )
     # and the whole extractor prompt, byte for byte (captured from that same tree)
     for insert_open, expected in (
-        (False, "0c9a7874730a5195e51c2c7c3e9fb6310118ba87769d90510603e739a2c1ebeb"),
-        (True, "8fd1bd8a0e4fbc34bf53c04381de53e23a3c75f705be3111014d913f8b7f78a5"),
+        (False, "2bd6bbffdca1b3ed181fba6b4af20d9edcd21bf1b4970e059d446fe5aa815e27"),
+        (True, "40a2a77fbd0377d4c9d23d5557d85e907a4e014325d84588f6b0794d3ccc52fd"),
     ):
         rendered = BriefExtractorAgent(None).render_prompt(
             BriefExtractionInput(

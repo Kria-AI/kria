@@ -22,9 +22,12 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
+import os
 import uuid
 from contextlib import ExitStack
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -45,7 +48,12 @@ from app.models import CreationThread, Job, PlanItem
 from app.pipeline import intro_look_fit as fit
 from app.pipeline import intro_scene as scene_mod
 from app.pipeline import intro_scene_pick as pick
-from app.services.choice_questions import CONFLICT_INTRO_LOOK, CONTENT_KEY, tag_event
+from app.services.choice_questions import (
+    CONFLICT_INTRO_LOOK,
+    CONTENT_KEY,
+    intro_look_answer,
+    tag_event,
+)
 from app.services.client_protocol import INTRO_STYLES_PROTOCOL
 from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD
 from app.tasks import generative_build as gb
@@ -70,6 +78,9 @@ MEDIA_ID = "analysis-proxy-ios-take.mp4"
 
 @pytest.fixture(autouse=True)
 def _flags(monkeypatch):
+    from app.services import phone_text_styling
+
+    monkeypatch.setattr(phone_text_styling, "select_fonts", lambda *_a, **_k: {})
     for key, value in {
         "intro_scene_enabled": True,
         "intro_scene_user_ids": ["*"],
@@ -302,6 +313,8 @@ def _rendered(monkeypatch, plan: dict, candidates: dict, faces: tuple = ()) -> S
     title = candidates["creator_strategy"]["opening_title"]
     job.all_candidates["language"] = LANGUAGE.get(title) or "en"
     job.all_candidates["creator_strategy"] = copy.deepcopy(candidates["creator_strategy"])
+    if "creator_render_shape" in candidates:
+        job.all_candidates["creator_render_shape"] = candidates["creator_render_shape"]
     pins = {
         key: copy.deepcopy(plan[key])
         for key in (PHONE_TEXT_STYLE_FIELD, pick.INTRO_SCENE_ASK_FIELD)
@@ -329,12 +342,23 @@ def _run(coro):
 # -- 4. her pick reaches the render ------------------------------------------------------------
 
 
+@pytest.mark.parametrize("orientation", ["portrait", "landscape"])
 @pytest.mark.parametrize("title", [EN, TR], ids=["en", "tr"])
-def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title):
+@pytest.mark.parametrize(
+    "forced_seed", [None, "3b227ca2f8116983"], ids=["random", "landscape-preflight"]
+)
+def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title, orientation, forced_seed):
+    if forced_seed is not None:
+        monkeypatch.setattr(fit, "look_seed", lambda *_: forced_seed)
     user_id, thread_id, item_id, item = _seed(title)
     chat = _run(_chat(monkeypatch, user_id, thread_id, item, title, pick_key=1))
     picked = [o for o in chat["asked"]["options"] if o["key"] != fit.PLAIN][1]["key"]
-    plan, candidates = _dispatch(item_id, thread_id, chat["strategy"])
+    plan, candidates = _dispatch(
+        item_id,
+        thread_id,
+        chat["strategy"],
+        shape={"output_orientation": orientation, "landscape_fit": "fill"},
+    )
 
     stamp = plan[pick.INTRO_SCENE_ASK_FIELD]
     assert stamp["source"] == "creator" and stamp["look"] == picked
@@ -344,7 +368,13 @@ def test_her_tapped_look_is_the_first_render_s_intro(monkeypatch, title):
     )
     assert stamp == fit.creator_stamp(title, seed, picked, look.detail())
 
-    rows, receipt = _render(monkeypatch, plan, candidates)
+    job = _rendered(monkeypatch, plan, candidates)
+    from tests.tasks.test_intro_scene_worker import _title_rows
+
+    rows = _title_rows(job)
+    variant = job.assembly_plan["variants"][0]
+    assert variant.get("orientation", "portrait") == orientation
+    receipt = variant["opening_title_placement"]
     pair = scene_mod.FONT_PAIRS[picked]
     assert len(rows) >= 2, "the look was drawn, not today's single row"
     assert {row["font_family"] for row in rows} <= {pair.solid.family, pair.accent.family}
@@ -400,7 +430,7 @@ def test_every_other_answer_renders_today_s_title(monkeypatch, arm):
 
 @pytest.mark.parametrize(
     "case",
-    ["logo_above_title", "her_title_look_ask", "older_approving_build", "landscape"],
+    ["logo_above_title", "her_title_look_ask", "older_approving_build"],
 )
 def test_her_answer_stamps_nothing_where_the_worker_would_not_draw_it(monkeypatch, case):
     title = EN
@@ -417,8 +447,6 @@ def test_her_answer_stamps_nothing_where_the_worker_would_not_draw_it(monkeypatc
         kwargs["request"] = "Make a talking video from my take, make the title red"
     elif case == "older_approving_build":
         kwargs["protocol"] = INTRO_STYLES_PROTOCOL - 1
-    else:
-        kwargs["shape"] = {"output_orientation": "landscape", "landscape_fit": "fill"}
     plan, _ = _dispatch(item_id, thread_id, strategy, **kwargs)
     assert pick.INTRO_SCENE_ASK_FIELD not in plan
 
@@ -467,3 +495,316 @@ def test_the_finished_render_says_when_her_look_fit_nowhere(monkeypatch, arm):
         assert UNFIT in reply
     else:
         assert UNFIT not in reply
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title_source", ["selected", "literal"])
+@pytest.mark.parametrize(
+    "seed,choice",
+    [(3, 1), (0, 0), (12, 1), (0, 1), (1, 0), (0, fit.PLAIN)],
+)
+async def test_intro_look_selection_preserves_title_in_runtime(
+    monkeypatch, title_source, seed, choice
+):
+    from app.services.client_protocol import bind_sending_build, unbind_sending_build
+    from tests._prod_profile import PROD_VERIFIED_FEATURES
+    from tests.kria.test_kri945_global_text_journey import Chat, _wire
+
+    for key, value in {
+        "kria_runtime_v2_enabled": True,
+        "main_creator_agent_enabled": True,
+        "kria_creative_brief_enabled": True,
+        "kria_brief_binding_enabled": True,
+        "kria_approval_readiness_enabled": True,
+        "kria_clip_understanding_enabled": False,
+        "kria_opening_title_options_enabled": False,
+        "phone_render_verified_features": [*PROD_VERIFIED_FEATURES, "textDesigns"],
+        "clip_intents_enabled": False,
+    }.items():
+        monkeypatch.setattr(settings, key, value)
+    monkeypatch.setattr(fit, "look_seed", lambda *_: f"seed-{seed}")
+    user_id, thread_id, _, _ = _seed(EN)
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    proposed = {
+        "action": {
+            "kind": "propose_strategy",
+            "strategy": {**_draft(EN), "target_duration_s": 12.0},
+            "summary": "A talking edit with the selected title.",
+        },
+        "brief_updates": [],
+    }
+    first = {
+        "action": {
+            "kind": "ask_user",
+            "question": f"Use {EN}?",
+            "reason_code": "title",
+        },
+        "creative_decision": {
+            "target": "opening_title",
+            "status": "candidate",
+            "proposed_text": EN,
+        },
+        "brief_updates": [
+            {"kind": "text", "scope": "title", "description": "add an opening title"}
+        ],
+    }
+    token = bind_sending_build(INTRO_STYLES_PROTOCOL)
+    try:
+        if title_source == "selected":
+            await chat.send("Make a talking video with an opening title", {"main_creator": first})
+            assert chat.replies[-1].payload["choice_question"]["candidate"] == EN
+            await chat.send("Use this title", {"main_creator": proposed}, option="approve")
+        else:
+            literal = {
+                **proposed,
+                "brief_updates": [
+                    {
+                        "kind": "text",
+                        "scope": "title",
+                        "literal": EN,
+                        "description": "add an opening title",
+                    }
+                ],
+            }
+            await chat.send(
+                f'Make a talking video with the title "{EN}"', {"main_creator": literal}
+            )
+        question = chat.replies[-1].payload.get("choice_question")
+        assert question, chat.replies[-1].content
+        assert question["kind"] == CONFLICT_INTRO_LOOK
+        # The visible options can differ with the renderer's font metrics. Tap what Kria offered.
+        options = question["options"]
+        if choice == fit.PLAIN:
+            selected = options[-1]
+            assert selected["key"] == fit.PLAIN
+        else:
+            visible_looks = [option for option in options if option["key"] != fit.PLAIN]
+            assert len(visible_looks) >= 2
+            selected = visible_looks[choice]
+        echo = {
+            **proposed,
+            "brief_updates": [
+                {
+                    "kind": "text",
+                    "scope": "title",
+                    "description": "Style the approved opening title",
+                }
+            ],
+        }
+        await chat.send(selected["label"], {"main_creator": echo}, option=selected["key"])
+        assert chat.strategy["opening_title"] == EN
+        title_requirements = [r for r in chat.brief().live() if r.scope == "title"]
+        assert [r.literal for r in title_requirements] == [EN]
+        assert chat.readiness()["ready"], chat.readiness()
+        answer = intro_look_answer(
+            chat.strategy, title=EN, seed=fit.look_seed(thread_id, user_id, EN)
+        )
+        assert answer and answer[0] == selected["key"]
+    finally:
+        unbind_sending_build(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("needs_title", [False, True], ids=["existing-title", "new-title"])
+async def test_existing_portrait_talking_chat_picks_stage_exact_preview_rows_twice(
+    monkeypatch, needs_title
+):
+    from sqlalchemy import select
+
+    from app.cli import intro_styles_fixtures as fx
+    from app.kria.brief import BriefUpdate
+    from app.models import (
+        CreationThreadEvent,
+        CreatorAgentApproval,
+        CreatorAgentSession,
+        CreatorEditDraft,
+    )
+    from app.pipeline import intro_styles
+    from app.pipeline.canvas import PORTRAIT
+    from app.services.client_protocol import bind_sending_build, unbind_sending_build
+    from tests.kria.test_kri945_global_text_journey import Chat, _wire
+
+    for key, value in fx.flag_overrides().items():
+        monkeypatch.setattr(settings, key, value)
+    monkeypatch.setattr(settings, "kria_runtime_v2_enabled", True)
+    monkeypatch.setattr(settings, "main_creator_agent_enabled", True)
+    monkeypatch.setattr("app.tasks.kria_runtime.extract_kria_brief.apply_async", lambda **_: None)
+    user_id, thread_id, item_id, _ = _seed(EN)
+    monkeypatch.setattr(settings, "intro_scene_user_ids", [str(user_id)])
+    monkeypatch.setattr(
+        planner, "run_copilot_turn", AsyncMock(side_effect=AssertionError("unexpected model path"))
+    )
+    ready, variant_id, _rows = fx.BUILDERS["talking"](EN)
+    before = copy.deepcopy(ready.assembly_plan)
+    variant = before["variants"][0]
+    variant["render_status"] = "ready"
+    if needs_title:
+        variant["text_elements"] = []
+        monkeypatch.setattr(settings, "kria_creative_brief_enabled", True)
+        monkeypatch.setattr(settings, "kria_brief_binding_enabled", True)
+        monkeypatch.setattr(settings, "kria_opening_title_options_enabled", False)
+        monkeypatch.setattr(settings, "kria_clip_understanding_enabled", False)
+        monkeypatch.setattr(settings, "clip_intents_enabled", False)
+        monkeypatch.setattr(
+            planner,
+            "_call_brief_extractor",
+            AsyncMock(
+                return_value=SimpleNamespace(
+                    brief_updates=[
+                        BriefUpdate(kind="text", scope="title", description="add title")
+                    ],
+                    request_scope="edit",
+                    clarification=None,
+                )
+            ),
+        )
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id)
+        item = db.get(PlanItem, item_id)
+        session = db.get(CreatorAgentSession, thread.active_creator_agent_session_id)
+        db.add(
+            Job(
+                id=ready.id,
+                user_id=user_id,
+                status="variants_ready",
+                mode="generative",
+                raw_storage_path="",
+                content_plan_item_id=item_id,
+                content_plan_ownership_epoch=0,
+                assembly_plan=before,
+                all_candidates={},
+            )
+        )
+        db.flush()
+        item.current_job_id = ready.id
+        thread.active_job_id = ready.id
+        session.target_job_id = ready.id
+        session.target_variant_id = variant_id
+        session.target_generation_id = variant["render_generation_id"]
+        db.commit()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    token = bind_sending_build(INTRO_STYLES_PROTOCOL)
+    choices = []
+    capture_path = os.environ.get("KRI1660_SAVED_INTRO_FIXTURE_OUT") if needs_title else None
+    capture = {"variant": variant, "drafts": []}
+
+    def capture_head(draft, style):
+        if capture_path:
+            capture["drafts"].append(
+                {
+                    "snapshot": {
+                        key: copy.deepcopy(draft.snapshot_json[key])
+                        for key in ("kind", "edit_format", "editor_payload")
+                    },
+                    "style": style,
+                }
+            )
+
+    try:
+        offer = None
+        if needs_title:
+            first = await chat.send("Add a title", {})
+            assert first.payload["choice_question"]["kind"] == "creative_copy_authorship"
+            candidate = await chat.send(
+                "Generate one",
+                {
+                    "main_creator": {
+                        "action": {
+                            "kind": "ask_user",
+                            "question": "Use this title?",
+                            "reason_code": "title",
+                        },
+                        "creative_decision": {
+                            "target": "opening_title",
+                            "status": "candidate",
+                            "proposed_text": EN,
+                            "source_evidence": "Generate one",
+                        },
+                    }
+                },
+            )
+            assert candidate.payload["choice_question"]["candidate"] == EN
+            assert candidate.payload["choice_question"].get("editor_title_request"), (
+                first.payload,
+                candidate.payload,
+            )
+            offer = await chat.send("Use this wording", {}, option="approve")
+            if capture_path:
+                with sync_session() as db:
+                    row = db.scalar(
+                        select(CreatorEditDraft).where(
+                            CreatorEditDraft.thread_id == thread_id,
+                            CreatorEditDraft.is_head.is_(True),
+                        )
+                    )
+                    capture_head(row, "plain")
+        for _ in range(2):
+            if offer is None:
+                offer = await chat.send("Try intro styles", {})
+            question = (offer.payload or {}).get("choice_question")
+            assert question and question["conflict"] == "saved_editor_intro", offer.content
+            option = next(
+                row for row in question["options"] if row["key"] not in {*choices, "none"}
+            )
+            choices.append(option["key"])
+            replied = await chat.send(option["label"], {}, option=option["key"])
+            assert [intent.tool_name for intent in chat.planned.plan.intents] == [
+                "draft.apply_editor_ops"
+            ], replied.content
+            with sync_session() as db:
+                draft = db.scalar(
+                    select(CreatorEditDraft).where(
+                        CreatorEditDraft.thread_id == thread_id, CreatorEditDraft.is_head.is_(True)
+                    )
+                )
+                assert draft is not None
+                assert draft.snapshot_json["kind"] == "editor"
+                payload = draft.snapshot_json["editor_payload"]
+                rows = payload["text_elements"]
+                capture_head(draft, option["key"])
+                assert payload.get("timeline_slots") is None and payload.get("mix") is None
+                assert db.get(Job, ready.id).assembly_plan == before
+                assert db.get(PlanItem, item_id).current_job_id == ready.id
+                assert (
+                    db.scalar(
+                        select(CreatorAgentApproval.id).where(
+                            CreatorAgentApproval.turn_id.in_(chat.turn_ids)
+                        )
+                    )
+                    is None
+                )
+            title = intro_styles.read_title_rows(rows, "talking")
+            assert title.words == EN and title.intro_key == option["key"]
+            time_s, layers, fonts = intro_styles.preview_layers(rows, canvas=PORTRAIT)
+            assert time_s == option["preview"]["time_s"]
+            assert (
+                layers == option["preview"]["text_layers"] and fonts == option["preview"]["fonts"]
+            )
+            offer = None
+        if capture_path:
+            Path(capture_path).write_text(json.dumps(capture, ensure_ascii=False, indent=2) + "\n")
+        stale = await chat.send("Try intro styles", {})
+        card = stale.payload["choice_question"]
+        stale_option = card["options"][0]
+        with sync_session() as db:
+            job = db.get(Job, ready.id)
+            updated = copy.deepcopy(job.assembly_plan)
+            updated_variant = updated["variants"][0]
+            updated_variant["render_generation_id"] = uuid.uuid4().hex
+            job.assembly_plan = updated
+            db.commit()
+        reply = await chat.send(stale_option["label"], {}, option=stale_option["key"])
+        assert "unchanged" in reply.content
+        assert not chat.planned.plan.intents
+        with sync_session() as db:
+            assert db.get(Job, ready.id).assembly_plan == updated
+            assert not list(
+                db.scalars(
+                    select(CreationThreadEvent.event_type).where(
+                        CreationThreadEvent.thread_id == thread_id,
+                        CreationThreadEvent.event_type.in_({"approval_requested", "render_queued"}),
+                    )
+                )
+            )
+    finally:
+        unbind_sending_build(token)

@@ -120,7 +120,10 @@ CASES = {
         ),
         "caption_meta",
         "captions",
-        lambda meta: {**meta, "animation_phases": {**meta["animation_phases"], "entrance": "fade"}},
+        lambda meta: {
+            **meta,
+            "animation_phases": {**meta["animation_phases"], "entrance": "slide"},
+        },
     ),
     "picture layer order": Case(
         _probe("layer_order", {"op": "set_layer_order", "layer": "photo-2", "z": 0}),

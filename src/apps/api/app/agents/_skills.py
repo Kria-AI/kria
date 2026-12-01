@@ -11,6 +11,7 @@ _SKILLS = frozenset(
         "meaningful-moment",
         "edit-improver",
         "intro-design",
+        "scene-design",
     }
 )
 _ROOT = Path(__file__).with_name("skills")

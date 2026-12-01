@@ -83,12 +83,36 @@ MAX_CAPTION_LAYERS = 500
 # `lyric_injector._MIN_OVERLAY_DURATION_S` both already enforce.
 _MIN_CUE_DURATION_S = 0.01
 
-# The subtitled ASS header's hardcoded MarginL/MarginR (`captions.py::
-# _ass_caption_header`'s literal ``"...,2,80,80,{margin_v},1"``) on the SAME
-# 1080-wide ASS PlayResX the phone story canvas mirrors -- not derived from
-# any persisted field, so this is a literal, not a clamp default.
-_CAPTION_LEFT_RIGHT_MARGIN_PX = 80.0
-_CAPTION_CANVAS_WIDTH_PX = 1080.0
+
+class CaptionGuides:
+    """Where a caption sits horizontally, mirrored about the frame centre (KRI-1703).
+
+    A left-aligned caption pins its LEFT edge at ``LEFT_EDGE``, a right-aligned one its RIGHT
+    edge at ``RIGHT_EDGE``, a centred one its middle at ``CENTER``; side captions wrap at most
+    ``SIDE_WIDTH`` wide. The iPhone compiler (`CaptionGuides` in NativeEditorRenderCompiler.swift)
+    uses the same numbers, so every caption writer and fallback here reads them. Titles, labels,
+    pins, lyrics, regular text and the cloud ASS header margins (80 / 1000 of 1080) are not
+    phone captions and do not."""
+
+    LEFT_EDGE = 0.16
+    CENTER = 0.5
+    RIGHT_EDGE = 0.84
+    SIDE_WIDTH = 0.68
+
+    @classmethod
+    def x_for(cls, alignment: str | None) -> float:
+        if alignment == "left":
+            return cls.LEFT_EDGE
+        return cls.RIGHT_EDGE if alignment == "right" else cls.CENTER
+
+    @classmethod
+    def width_fraction(cls, stored: float | None, alignment: str | None) -> float | None:
+        """``stored`` wrap width, never wider than ``SIDE_WIDTH`` for a side alignment. A side
+        caption with none stored gets ``SIDE_WIDTH``; a centred one keeps what it has."""
+        if alignment not in ("left", "right"):
+            return stored
+        return cls.SIDE_WIDTH if stored is None else min(stored, cls.SIDE_WIDTH)
+
 
 _HEX_COLOR_RE = re.compile(r"#[0-9A-Fa-f]{6}")
 _EDITOR_CAPTION_HIGHLIGHT_COLOR = "#C5F82A"
@@ -255,7 +279,7 @@ class PhoneCaptionLook:
     # KRI-1007: the all-captions animation default (`TextAnimationPhases` dump) from
     # ``caption_meta.animation_phases`` for cues without their own ``animation_phases``.
     # It wins over ``animation_phases`` (the appearance default) and keeps the karaoke
-    # sweep. None keeps today's pop-in / karaoke timing.
+    # sweep. None keeps today's fade-in / karaoke timing.
     default_animation_phases: dict | None = None
     line_overrides: dict | None = None
     # Qendresa item 12 (the caption shape). ``box_color`` draws every caption in a rounded box of
@@ -421,12 +445,7 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
 
     alignment = editor_style.get("alignment")
     text_anchor = alignment if alignment in ("left", "right") else None
-    if text_anchor == "left":
-        position_x_frac = _CAPTION_LEFT_RIGHT_MARGIN_PX / _CAPTION_CANVAS_WIDTH_PX
-    elif text_anchor == "right":
-        position_x_frac = 1.0 - _CAPTION_LEFT_RIGHT_MARGIN_PX / _CAPTION_CANVAS_WIDTH_PX
-    else:
-        position_x_frac = 0.5
+    position_x_frac = CaptionGuides.x_for(text_anchor)
 
     # New phone generations persist the resolved geometry in the existing
     # appearance map. Legacy variants have none of these fields.
@@ -476,7 +495,9 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         highlight_spoken_word=highlight_spoken_word,
         text_anchor=text_anchor,
         position_x_frac=position_x_frac,
-        max_width_frac=fraction("max_width_frac", 0.2, 1, None),
+        max_width_frac=CaptionGuides.width_fraction(
+            fraction("max_width_frac", 0.2, 1, None), text_anchor
+        ),
         shape_text=(variant.get("phone_text_style") or {}).get("version") == 1,
         stroke_color=_clean_hex_or_none(editor_style.get("stroke_color")),
         shadow_color=_clean_hex_or_none(editor_style.get("shadow_color")),
@@ -653,11 +674,11 @@ def compile_caption_layers(
 
     ``style``:
       - ``"sentence"`` (default) -- the cloud's "plain" bottom-third look:
-        one `PortableTextLayer` per cue, ``effect="pop-in"``.
+        one `PortableTextLayer` per cue, ``effect="fade-in"``.
       - ``"word"`` -- the cloud's word-pop look: a cue WITH per-word timings
         (``cue["words"]``) compiles to ``effect="karaoke-line"`` with a lime
         highlight sweeping word-by-word (`KaraokeContent`); a cue WITHOUT
-        word timings falls back to the same ``"pop-in"`` sentence layer
+        word timings falls back to the same ``"fade-in"`` sentence layer
         ``style="sentence"`` would have produced, rather than dropping the
         cue or raising.
 
@@ -798,7 +819,7 @@ def compile_caption_layers(
                     "typewriter" if "typewriter" in (phases["entrance"], phases["exit"]) else "none"
                 )
             else:
-                overlay["effect"] = "pop-in"
+                overlay["effect"] = "fade-in"
             try:
                 layer, _font = compile_text_overlay(overlay, layer_id=layer_id, canvas=canvas)
             except Exception as exc:  # noqa: BLE001 - untrusted transcript/edited cue content
@@ -1020,7 +1041,7 @@ def _translation_layer(
             "typewriter" if "typewriter" in (phases["entrance"], phases["exit"]) else "none"
         )
     else:
-        overlay["effect"] = "pop-in"
+        overlay["effect"] = "fade-in"
 
     # One row: shrink to fit the width budget, never below 24 px.
     typeface = cloud._resolve_typeface_for_overlay(overlay).typeface

@@ -171,11 +171,30 @@ def never_executed(job):
     )
 
 
+# Release attempts proven to have uploaded nothing whose proof GitHub no longer
+# serves. Key: (run id, attempt, release job id). Add an entry only after
+# reading the job's raw record and App Store Connect; never to get past a block.
+RECONCILED_NO_UPLOAD = {
+    (45030190568, 1, 137231874902): (
+        "KRI-1597: the repository transfer ended the job 35 s into the archive "
+        "step (about 24 min long); its log was never stored and its step "
+        "records are now gone, so cut_off_before_upload() cannot match it"
+    ),
+}
+
+
+def reconciled_no_upload(run_id, attempt_number, job):
+    """The attempt is on the reviewed no-upload list and its job was cancelled."""
+    key = (run_id, attempt_number, job.get("databaseId"))
+    return key in RECONCILED_NO_UPLOAD and job.get("conclusion") == "cancelled"
+
+
 def cut_off_before_upload(job):
     """Actions ended the job before its upload step started.
 
-    Actions keeps step records apart from the log, so they remain when the log
-    was never stored (a repository transfer ends jobs that way). The upload
+    Actions keeps step records apart from the log, so they usually remain when
+    the log was never stored (a repository transfer ends jobs that way), but not
+    always: see RECONCILED_NO_UPLOAD. The upload
     step must have no start, end or result, and the archive it uploads must
     never have finished. A step missing, repeated or in any other state, or a
     job that is not completed and cancelled, remains unknown.
@@ -267,6 +286,8 @@ def main():
             )
         job = releases[0]
         if job["conclusion"] == "skipped":
+            continue
+        if reconciled_no_upload(run_id, attempt_number, job):
             continue
         if job["conclusion"] == "cancelled" and job["steps"] == []:
             # `release` needs `gate` and has no always(): it cannot start

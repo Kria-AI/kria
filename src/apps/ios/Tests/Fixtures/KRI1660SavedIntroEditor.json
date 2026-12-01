@@ -1,0 +1,358 @@
+{
+  "variant": {
+    "variant_id": "subtitled",
+    "resolved_archetype": "subtitled",
+    "render_destination": "device",
+    "render_status": "ready",
+    "render_generation_id": "first",
+    "duration_s": 10.0,
+    "caption_cues": [
+      {
+        "text": "Hello everyone",
+        "start_s": 0.0,
+        "end_s": 1.5
+      },
+      {
+        "text": "welcome back",
+        "start_s": 1.5,
+        "end_s": 3.0
+      }
+    ],
+    "voiceover_caption_style": "sentence",
+    "text_elements": [],
+    "text_elements_user_edited": true,
+    "opening_title_placement": {
+      "face_sampling": "ok",
+      "anchors": 6,
+      "decoded": 6,
+      "detected": 1,
+      "faces": "detected",
+      "face_band": {
+        "left": 0.3,
+        "top": 0.3,
+        "right": 0.62,
+        "bottom": 0.62
+      },
+      "status": "preset",
+      "chosen_y_frac": 0.15,
+      "coverage": 0.0,
+      "evaluated": [
+        {
+          "y_frac": 0.15,
+          "coverage": 0.0,
+          "in_band": true
+        }
+      ],
+      "default_y_frac": 0.15
+    }
+  },
+  "drafts": [
+    {
+      "snapshot": {
+        "kind": "editor",
+        "edit_format": "subtitled",
+        "editor_payload": {
+          "deletions": [],
+          "remove_music": false,
+          "text_elements": [
+            {
+              "id": "opening-title",
+              "role": "generative_intro",
+              "text": "the biggest design trend right now",
+              "end_s": 3.0,
+              "effect": "fade-in",
+              "x_frac": 0.5,
+              "y_frac": 0.15,
+              "removed": false,
+              "size_px": 117.0,
+              "start_s": 0.0,
+              "position": "custom",
+              "alignment": "center",
+              "size_class": "large",
+              "font_family": "Playfair Display",
+              "source_params": {
+                "source": "opening_title"
+              },
+              "behind_subject": false
+            }
+          ],
+          "base_generation": "first",
+          "learning_temporary": false,
+          "copilot_receipt_ids": [],
+          "retry_guided_revision": false
+        }
+      },
+      "style": "plain"
+    },
+    {
+      "snapshot": {
+        "kind": "editor",
+        "edit_format": "subtitled",
+        "editor_payload": {
+          "deletions": [],
+          "remove_music": false,
+          "text_elements": [
+            {
+              "id": "opening-title",
+              "role": "generative_intro",
+              "text": "the",
+              "color": "#E6FF00",
+              "end_s": 3.0,
+              "effect": "fade-in",
+              "x_frac": 0.5,
+              "y_frac": 0.0847,
+              "removed": false,
+              "size_px": 110.0,
+              "start_s": 0.0,
+              "position": "custom",
+              "alignment": "center",
+              "text_case": "upper",
+              "size_class": "large",
+              "font_family": "Hanken Grotesk",
+              "line_spacing": 1.02,
+              "shadow_style": "high_visibility",
+              "source_params": {
+                "source": "opening_title",
+                "title_look": {
+                  "line": 1,
+                  "lines": 3,
+                  "style": "intro_solid",
+                  "intro_style": {
+                    "ink": "chartreuse",
+                    "key": "grotesk_pen",
+                    "zone": "above_head",
+                    "restore": [
+                      {
+                        "id": "opening-title",
+                        "role": "generative_intro",
+                        "text": "the biggest design trend right now",
+                        "end_s": 3.0,
+                        "effect": "fade-in",
+                        "x_frac": 0.5,
+                        "y_frac": 0.15,
+                        "removed": false,
+                        "size_px": 117.0,
+                        "start_s": 0.0,
+                        "position": "custom",
+                        "alignment": "center",
+                        "size_class": "large",
+                        "font_family": "Playfair Display",
+                        "source_params": {
+                          "source": "opening_title"
+                        },
+                        "behind_subject": false
+                      }
+                    ],
+                    "version": 1,
+                    "entrance": "fade",
+                    "offer_id": "is1-36d88183e5ecfee6",
+                    "font_pair": "grotesk_pen"
+                  }
+                }
+              },
+              "behind_subject": false,
+              "max_width_frac": 0.88
+            },
+            {
+              "id": "opening-title-line-2",
+              "role": "generative_intro",
+              "text": "biggest design",
+              "color": "#E6FF00",
+              "end_s": 3.0,
+              "effect": "fade-in",
+              "x_frac": 0.5,
+              "y_frac": 0.1325,
+              "removed": false,
+              "size_px": 105.0,
+              "start_s": 0.0,
+              "position": "custom",
+              "alignment": "center",
+              "size_class": "large",
+              "font_family": "Patrick Hand",
+              "shadow_style": "high_visibility",
+              "source_params": {
+                "source": "opening_title",
+                "title_look": {
+                  "line": 2,
+                  "lines": 3,
+                  "style": "intro_accent",
+                  "intro_style": {
+                    "ink": "chartreuse",
+                    "key": "grotesk_pen",
+                    "zone": "above_head",
+                    "version": 1,
+                    "entrance": "fade",
+                    "offer_id": "is1-36d88183e5ecfee6",
+                    "font_pair": "grotesk_pen"
+                  }
+                }
+              },
+              "behind_subject": false,
+              "max_width_frac": 0.88
+            },
+            {
+              "id": "opening-title-line-3",
+              "role": "generative_intro",
+              "text": "trend right now",
+              "color": "#E6FF00",
+              "end_s": 3.0,
+              "effect": "fade-in",
+              "x_frac": 0.5,
+              "y_frac": 0.2343,
+              "removed": false,
+              "size_px": 110.0,
+              "start_s": 0.0,
+              "position": "custom",
+              "alignment": "center",
+              "text_case": "upper",
+              "size_class": "large",
+              "font_family": "Hanken Grotesk",
+              "line_spacing": 1.02,
+              "shadow_style": "high_visibility",
+              "source_params": {
+                "source": "opening_title",
+                "title_look": {
+                  "line": 3,
+                  "lines": 3,
+                  "style": "intro_solid",
+                  "intro_style": {
+                    "ink": "chartreuse",
+                    "key": "grotesk_pen",
+                    "zone": "above_head",
+                    "version": 1,
+                    "entrance": "fade",
+                    "offer_id": "is1-36d88183e5ecfee6",
+                    "font_pair": "grotesk_pen"
+                  }
+                }
+              },
+              "behind_subject": false,
+              "max_width_frac": 0.88
+            }
+          ],
+          "base_generation": "first",
+          "learning_temporary": false,
+          "copilot_receipt_ids": [],
+          "retry_guided_revision": false
+        }
+      },
+      "style": "grotesk_pen"
+    },
+    {
+      "snapshot": {
+        "kind": "editor",
+        "edit_format": "subtitled",
+        "editor_payload": {
+          "deletions": [],
+          "remove_music": false,
+          "text_elements": [
+            {
+              "id": "opening-title",
+              "role": "generative_intro",
+              "text": "the",
+              "color": "#FBF1D8",
+              "end_s": 3.0,
+              "effect": "pop-in",
+              "x_frac": 0.5,
+              "y_frac": 0.1306,
+              "removed": false,
+              "size_px": 128,
+              "start_s": 0.0,
+              "position": "custom",
+              "alignment": "center",
+              "size_class": "large",
+              "font_family": "Zeyada",
+              "line_spacing": 1.0,
+              "shadow_style": "high_visibility",
+              "source_params": {
+                "source": "opening_title",
+                "title_look": {
+                  "line": 1,
+                  "lines": 2,
+                  "style": "intro_accent",
+                  "intro_style": {
+                    "ink": "cream",
+                    "key": "grotesk_hand",
+                    "zone": "above_head",
+                    "restore": [
+                      {
+                        "id": "opening-title",
+                        "role": "generative_intro",
+                        "text": "the biggest design trend right now",
+                        "end_s": 3.0,
+                        "effect": "fade-in",
+                        "x_frac": 0.5,
+                        "y_frac": 0.15,
+                        "removed": false,
+                        "size_px": 117.0,
+                        "start_s": 0.0,
+                        "position": "custom",
+                        "alignment": "center",
+                        "size_class": "large",
+                        "font_family": "Playfair Display",
+                        "source_params": {
+                          "source": "opening_title"
+                        },
+                        "behind_subject": false
+                      }
+                    ],
+                    "version": 1,
+                    "entrance": "pop",
+                    "offer_id": "is1-36d88183e5ecfee6",
+                    "font_pair": "grotesk_hand"
+                  }
+                }
+              },
+              "behind_subject": false,
+              "max_width_frac": 0.88
+            },
+            {
+              "id": "opening-title-line-2",
+              "role": "generative_intro",
+              "text": "biggest design trend right now",
+              "color": "#FBF1D8",
+              "end_s": 3.0,
+              "effect": "pop-in",
+              "x_frac": 0.5,
+              "y_frac": 0.202,
+              "removed": false,
+              "size_px": 105,
+              "start_s": 0.0,
+              "position": "custom",
+              "alignment": "center",
+              "text_case": "upper",
+              "size_class": "large",
+              "font_family": "Hanken Grotesk",
+              "line_spacing": 1.02,
+              "shadow_style": "high_visibility",
+              "source_params": {
+                "source": "opening_title",
+                "title_look": {
+                  "line": 2,
+                  "lines": 2,
+                  "style": "intro_solid",
+                  "intro_style": {
+                    "ink": "cream",
+                    "key": "grotesk_hand",
+                    "zone": "above_head",
+                    "version": 1,
+                    "entrance": "pop",
+                    "offer_id": "is1-36d88183e5ecfee6",
+                    "font_pair": "grotesk_hand"
+                  }
+                }
+              },
+              "behind_subject": false,
+              "max_width_frac": 0.88
+            }
+          ],
+          "base_generation": "first",
+          "learning_temporary": false,
+          "copilot_receipt_ids": [],
+          "retry_guided_revision": false
+        }
+      },
+      "style": "grotesk_hand"
+    }
+  ]
+}

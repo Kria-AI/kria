@@ -771,4 +771,136 @@ final class NativeEditorSourcesTests: XCTestCase {
         XCTAssertTrue(NativeEditorSession.isPermanentSourcePreviewFailure(NativeEditorRenderError.missingVideoTrack))
         XCTAssertFalse(NativeEditorSession.isPermanentSourcePreviewFailure(APIError.invalidResponse))
     }
+
+    func testIdentityCacheKeepsUnchangedObjectsAcrossSavesAndFetchesChangedBytesOnce() async throws {
+        let montage = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let istanbul = try XCTUnwrap(Bundle.main.url(forResource: "istanbul", withExtension: "mp4"))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory); StorageObjectProtocol.reset() }
+        let project = ProjectDirectory(root: directory.appendingPathComponent("project"))
+        let cacheDirectory = directory.appendingPathComponent("cache")
+        StorageObjectProtocol.reset()
+        StorageObjectProtocol.objects = ["/b/clip0.mp4": ("1", montage), "/b/clip1.mp4": ("1", montage)]
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StorageObjectProtocol.self]
+        let session = URLSession(configuration: configuration)
+        func pool(_ generation: String) -> NativeEditorSourcePool {
+            let clips = (0..<2).map { index -> NativeEditorSourcePool.Clip in
+                let version = StorageObjectProtocol.objects["/b/clip\(index).mp4"]!.version
+                let url = URL(string: "https://storage.example/b/clip\(index).mp4?generation=\(version)&sig=\(generation)")!
+                return .init(clipIndex: index, nativeSource: .init(mediaID: "media-\(index)", sourceURL: url, original: nil,
+                                                                  localRequired: false, objectGeneration: version))
+            }
+            return NativeEditorSourcePool(clips: clips, baseGeneration: generation)
+        }
+        let jobID = UUID()
+        let resolver = NativeEditorSourceResolver(project: project, cacheDirectory: cacheDirectory, jobID: jobID,
+                                                  identityKeyed: true, downloads: session)
+        _ = try await resolver.resolve(pool("gen-1"), generation: "gen-1")
+        XCTAssertEqual(StorageObjectProtocol.downloads, 2)
+
+        _ = try await resolver.resolve(pool("gen-2"), generation: "gen-2")
+        XCTAssertEqual(StorageObjectProtocol.downloads, 2, "A Save that left the footage alone must not download it again")
+        let reopened = NativeEditorSourceResolver(project: project, cacheDirectory: cacheDirectory, jobID: UUID(),
+                                                  identityKeyed: true, downloads: session)
+        _ = try await reopened.resolve(pool("gen-2"), generation: "gen-2")
+        XCTAssertEqual(StorageObjectProtocol.downloads, 2, "The same objects in another session or job come from disk")
+
+        StorageObjectProtocol.objects["/b/clip1.mp4"] = ("2", istanbul)
+        let changed = try await resolver.resolve(pool("gen-3"), generation: "gen-3")
+        XCTAssertEqual(StorageObjectProtocol.downloads, 3, "Only the clip whose bytes changed is downloaded")
+        // The new picture: clip 1 now plays the replacement footage (a decoder proxy may wrap it, so compare length).
+        let istanbulSeconds = try await AVURLAsset(url: istanbul).load(.duration).seconds
+        let montageSeconds = try await AVURLAsset(url: montage).load(.duration).seconds
+        XCTAssertNotEqual(istanbulSeconds, montageSeconds, accuracy: 0.1)
+        XCTAssertEqual(try XCTUnwrap(changed[1]?.asset.duration), istanbulSeconds, accuracy: 0.05)
+        XCTAssertEqual(try XCTUnwrap(changed[0]?.asset.duration), montageSeconds, accuracy: 0.05)
+    }
+
+    func testIdentityCacheSourceWithoutObjectVersionStillDownloadsPerGeneration() async throws {
+        let montage = try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory); StorageObjectProtocol.reset() }
+        StorageObjectProtocol.reset()
+        StorageObjectProtocol.objects = ["/b/clip0.mp4": ("1", montage)]
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [StorageObjectProtocol.self]
+        func pool(_ generation: String) -> NativeEditorSourcePool {
+            NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: .init(mediaID: "clip-0",
+                sourceURL: URL(string: "https://storage.example/b/clip0.mp4")!, original: nil, localRequired: false))],
+                baseGeneration: generation)
+        }
+        let resolver = NativeEditorSourceResolver(project: ProjectDirectory(root: directory.appendingPathComponent("project")),
+            cacheDirectory: directory.appendingPathComponent("cache"), jobID: UUID(), identityKeyed: true,
+            downloads: URLSession(configuration: configuration))
+        _ = try await resolver.resolve(pool("gen-1"), generation: "gen-1")
+        _ = try await resolver.resolve(pool("gen-2"), generation: "gen-2")
+        XCTAssertEqual(StorageObjectProtocol.downloads, 2, "A positional id names no content, so a new document refetches it")
+    }
+
+    func testIdentityCacheVerifiesLocalOriginalsWithoutRehashingUnchangedFiles() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory); SHA256Fingerprinter.observer = nil }
+        let input = directory.appendingPathComponent("input.mp4")
+        try FileManager.default.copyItem(at: try XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")), to: input)
+        let project = ProjectDirectory(root: directory.appendingPathComponent("project"))
+        let asset = try await AssetImportCoordinator(project: project).importAsset(from: input)
+        try SourceAssetStore(project: project).bind(mediaID: "source", original: asset)
+        let descriptor = OriginalMediaDescriptor(sha256: asset.fingerprint!.hex, byteCount: asset.fingerprint!.byteCount,
+                                                durationS: 1, width: 1080, height: 1920, orientationDegrees: 0, hasAudio: true)
+        func pool(_ generation: String) -> NativeEditorSourcePool {
+            NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: .init(mediaID: "source", sourceURL: nil,
+                original: descriptor, localRequired: true))], baseGeneration: generation)
+        }
+        let cacheDirectory = directory.appendingPathComponent("cache")
+        let hashes = HashCount()
+        SHA256Fingerprinter.observer = { _ in hashes.add() }
+        let resolver = NativeEditorSourceResolver(project: project, cacheDirectory: cacheDirectory, identityKeyed: true)
+        let first = try await resolver.resolve(pool("gen-1"), generation: "gen-1")
+        XCTAssertEqual(first[0]?.asset.fingerprint, asset.fingerprint)
+        let afterOpen = hashes.value
+        _ = try await resolver.resolve(pool("gen-2"), generation: "gen-2")
+        _ = try await NativeEditorSourceResolver(project: project, cacheDirectory: cacheDirectory, identityKeyed: true)
+            .resolve(pool("gen-2"), generation: "gen-2")
+        XCTAssertEqual(hashes.value, afterOpen, "An unchanged original is not hashed again on Save or reopen")
+
+        try Data("changed bytes".utf8).write(to: project.root.appendingPathComponent(asset.relativePath))
+        do {
+            _ = try await resolver.resolve(pool("gen-3"), generation: "gen-3")
+            XCTFail("A changed local original must not be accepted")
+        } catch SourceAssetError.changedOriginal("source") { }
+    }
+}
+
+private final class HashCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func add() { lock.lock(); count += 1; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+}
+
+/// A storage bucket whose objects can be replaced: each path serves the file of its current version.
+private final class StorageObjectProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var objects: [String: (version: String, file: URL)] = [:]
+    nonisolated(unsafe) private static var counter = HashCount()
+    static var downloads: Int { counter.value }
+    static func reset() { objects = [:]; counter = HashCount() }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "storage.example" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.counter.add()
+        guard let url = request.url, let object = Self.objects[url.path], let data = try? Data(contentsOf: object.file),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "video/mp4"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }

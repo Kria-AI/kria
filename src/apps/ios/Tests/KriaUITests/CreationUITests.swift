@@ -1415,7 +1415,8 @@ final class CreationUITests: XCTestCase {
         let composer = app.textFields["Message Kria"]
         mic.tap()
 
-        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "make the intro shorter"), object: composer)
+        let liveTranscript = app.descendants(matching: .any)["chat-live-transcript"]
+        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "make the intro shorter"), object: liveTranscript)
         XCTAssertEqual(XCTWaiter.wait(for: [live], timeout: 5), .completed, "Live words appear while listening")
         XCTAssertEqual(mic.label, "Stop dictation")
 
@@ -1432,6 +1433,90 @@ final class CreationUITests: XCTestCase {
         shot.name = "Dictation sent"
         shot.lifetime = .keepAlways
         add(shot)
+    }
+
+    func testChatComposerGrowsForTypedTextAndResetsAfterSending() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_VOICE_DICTATION"] = "1"
+        app.launch()
+        createFreshChat(in: app)
+
+        let composer = app.textFields["Message Kria"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        composer.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let emptyHeight = composer.frame.height
+        let phrase = "Keep the beach clip and the waves. "
+        let long = String(repeating: phrase, count: 6)
+        composer.typeText(long)
+        let grown = composer.frame
+        XCTAssertGreaterThan(grown.height, 85, "Typed text must get more than four visible lines")
+        composer.typeText(long)
+        XCTAssertEqual(composer.frame.height, grown.height, accuracy: 2, "Overflow stays inside the composer")
+        XCTAssertEqual(composer.value as? String, long + long)
+        let send = app.buttons["chat-send-message"]
+        XCTAssertLessThanOrEqual(send.frame.maxY, keyboard.frame.minY + 1)
+        XCTAssertTrue(send.isHittable)
+        send.tap()
+        waitForComposer(composer) { $0.value as? String != long + long && abs($0.frame.height - emptyHeight) <= 2 }
+    }
+
+    func testChatComposerGrowsForLiveDictationAndRefitsFinalText() {
+        let app = XCUIApplication()
+        let live = (1...14).map { "Live dictation line \($0)" }.joined(separator: "\n")
+        let final = (1...5).map { "Final transcript line \($0)" }.joined(separator: "\n")
+        app.launchArguments = ["-ui-testing-chat"]
+        app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
+        app.launchEnvironment["KRIA_VOICE_DICTATION"] = "1"
+        app.launchEnvironment["KRIA_UI_DICTATION_PARTIAL"] = live
+        app.launchEnvironment["KRIA_UI_DICTATION_FINAL"] = final
+        app.launch()
+        createFreshChat(in: app)
+
+        let mic = app.buttons["chat-dictate"]
+        XCTAssertTrue(mic.waitForExistence(timeout: 8))
+        let composer = app.textFields["Message Kria"]
+        let liveRegion = app.descendants(matching: .any)["chat-live-transcript"]
+        let emptyHeight = composer.frame.height
+        mic.tap()
+        waitForComposer(liveRegion) { $0.exists && $0.value as? String == live }
+        let liveHeight = liveRegion.frame.height
+        XCTAssertGreaterThan(liveHeight, 85, "Live dictation must get more than four visible lines")
+        XCTAssertLessThan(liveHeight, 135, "Long dictation must not cover the conversation")
+        XCTAssertTrue(liveRegion.exists, "The live transcript remains scrollable while editing is locked")
+        if liveRegion.exists {
+            let tail = XCTAttachment(screenshot: app.screenshot())
+            tail.name = "Live dictation at its tail"
+            tail.lifetime = .keepAlways
+            add(tail)
+            liveRegion.swipeDown()
+            let earlier = XCTAttachment(screenshot: app.screenshot())
+            earlier.name = "Live dictation after scrolling to earlier words"
+            earlier.lifetime = .keepAlways
+            add(earlier)
+            XCTAssertEqual(liveRegion.value as? String, live)
+            XCTAssertFalse(app.keyboards.firstMatch.exists, "Scrolling live dictation should not start editing")
+        }
+        XCTAssertTrue(mic.isHittable)
+        mic.tap()
+
+        waitForComposer(composer) { $0.value as? String == final }
+        XCTAssertGreaterThan(composer.frame.height, emptyHeight + 18)
+        XCTAssertLessThan(composer.frame.height, liveHeight - 5, "Shorter replacement should shrink the field")
+        let send = app.buttons["chat-send-message"]
+        XCTAssertTrue(send.isEnabled)
+        send.tap()
+        waitForComposer(composer) { $0.value as? String != final && abs($0.frame.height - emptyHeight) <= 2 }
+    }
+
+    private func waitForComposer(_ element: XCUIElement, until predicate: @escaping (XCUIElement) -> Bool) {
+        let changed = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in predicate(element) }, object: element
+        )
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 8), .completed)
     }
 
     func testClipsOnlySubmissionUsesSuggestAnEdit() {

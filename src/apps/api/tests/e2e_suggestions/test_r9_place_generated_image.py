@@ -266,7 +266,7 @@ def test_p2_p3_chat_places_the_accepted_image_and_the_save_accepts_it(talking): 
         job,
         projected_variant(job),
         [parsed],
-        pool_assets=generated_overlay_pool.paths_by_asset_id(rows),
+        pool_assets=generated_overlay_pool.pool_by_asset_id(rows),
     )
     placed = [c for c in compiled.payload.media_overlays if c["src_gcs_path"] == path_of(accepted)]
     assert len(placed) == 1, "the card points at the accepted image"
@@ -313,7 +313,7 @@ def test_p5_flag_off_offers_nothing_pins_nothing_and_refuses_the_save(talking, m
     accepted = make_image(talking, "red", accepted=True)
     monkeypatch.setattr(settings, "kria_suggestion_generated_overlay_enabled", False)
     job = load_job(talking)
-    assert not generated_overlay_pool.enabled_for(job.assembly_plan["variants"][0])
+    assert not generated_overlay_pool.enabled_for(job.assembly_plan["variants"][0], job.user_id)
     snapshot = snapshot_with(job, [])
     assert snapshot["overlays"]["asset_pool"] == []
     assert parse(add_op(accepted), snapshot) is None
@@ -384,7 +384,7 @@ def placed_card(talking, op):  # noqa: ANN001, ANN201
         job,
         projected_variant(job),
         [parsed],
-        pool_assets=generated_overlay_pool.paths_by_asset_id(rows),
+        pool_assets=generated_overlay_pool.pool_by_asset_id(rows),
     )
     return next(
         c for c in compiled.payload.media_overlays if c["src_gcs_path"] == path_of(accepted)

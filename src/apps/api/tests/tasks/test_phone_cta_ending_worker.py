@@ -850,8 +850,10 @@ def test_in_the_corner_with_the_switch_off_the_job_is_exactly_todays(monkeypatch
     variant = job.assembly_plan["variants"][0]
     placement = variant["closing_title_placement"]
     assert placement["status"] == "cta_ending" and "speaker_frame" not in placement
-    # Today's spot, recorded on the code before the fix: under her full-frame face (y <= 0.611).
-    assert placement["chosen_top_frac"] == pytest.approx(0.68, abs=1e-3)
+    # Under her full-frame face (y <= 0.611). Her captions now keep their low default spot, so the
+    # ending takes the first spot under the face instead of the 0.68 that cleared captions the
+    # obstacle fit used to move to the left middle.
+    assert placement["chosen_top_frac"] == pytest.approx(0.6262, abs=1e-3)
     assert _ending_parts(variant)["REPO"].intersection_area(_in_corner(_Q2_TAKE_FACE)) > 0.0
 
 

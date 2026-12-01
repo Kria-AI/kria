@@ -89,7 +89,8 @@ class Scenario:
     # build and on rollout settings the authoring run cannot read).
     patches: dict[str, Callable[..., Any]] = field(default_factory=dict)
     # Accepted generated images the compiler resolves by pool id (the planner reads them).
-    pool_assets: dict[str, str] = field(default_factory=dict)
+    # Pool id -> (storage path, pool kind), built into `PoolAsset`s where the editor compiles.
+    pool_assets: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     @property
     def fixture_id(self) -> str:
@@ -823,7 +824,7 @@ SCENARIOS: list[Scenario] = [
                 {"id": "gen-1", "kind": "image", "subject": "harbour sketch"}
             ]
         },
-        pool_assets={"gen-1": f"{SOURCE_PREFIX}assets/gen-1.png"},
+        pool_assets={"gen-1": (f"{SOURCE_PREFIX}assets/gen-1.png", "image")},
     ),
     Scenario(
         "video_shape",
@@ -857,7 +858,7 @@ SCENARIOS: list[Scenario] = [
 
 
 _GEN_POOL = {"generated_overlay_pool": [{"id": "gen-1", "kind": "image", "subject": "harbour"}]}
-_GEN_ASSET = {"gen-1": f"{SOURCE_PREFIX}assets/gen-1.png"}
+_GEN_ASSET = {"gen-1": (f"{SOURCE_PREFIX}assets/gen-1.png", "image")}
 _BACKGROUND = {"context": {"background_pool": BACKGROUND_POOL}, "patches": BACKGROUND_OPEN}
 _APPEARANCE = {"scope": "editable_text", "quantifier": "all", "category": "text"}
 
@@ -1216,6 +1217,7 @@ def build(scenario: Scenario) -> dict[str, Any]:
     from app.agents._runtime import ModelClient
     from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
     from app.services import kria_editor_ops as editor
+    from app.services.generated_overlay_pool import PoolAsset
 
     footage = load_footage(FOOTAGE_ID)
     plan = seed_plan(footage).model_copy(update={"texts": list(scenario.plan_texts)})
@@ -1264,7 +1266,13 @@ def build(scenario: Scenario) -> dict[str, Any]:
         if parsed.ops:
             try:
                 compiled = editor.compile_editor_ops(
-                    job, variant, parsed.ops, pool_assets=scenario.pool_assets or None
+                    job,
+                    variant,
+                    parsed.ops,
+                    pool_assets={
+                        key: PoolAsset(path, kind)
+                        for key, (path, kind) in scenario.pool_assets.items()
+                    },
                 )
                 probe["compiles"] = True
             except Exception as exc:  # noqa: BLE001 - the verdict is the message

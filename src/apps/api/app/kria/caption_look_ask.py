@@ -95,10 +95,21 @@ _POSITION_WORDS = {
     "bottom_right": ("at the bottom right", "sağ altta"),
 }
 
-# Where each asked position puts the caption block on the canvas (x0, y0, x1, y1), from the
-# writer's own anchors (`phone_text_style._candidates`): a left / right corner at x 0.06 / 0.82
-# with the 0.68 caption width, a bottom block ending at y 0.84, a top block starting at 0.12.
-_ZONE_X = {"left": (0.06, 0.74), "center": (0.16, 0.84), "right": (0.14, 0.82)}
+
+def _zone_x(alignment: str) -> tuple[float, float]:
+    from app.pipeline.phone_captions import CaptionGuides  # noqa: PLC0415 - keeps this module light
+
+    width = CaptionGuides.SIDE_WIDTH
+    if alignment == "left":
+        return CaptionGuides.LEFT_EDGE, CaptionGuides.LEFT_EDGE + width
+    if alignment == "right":
+        return CaptionGuides.RIGHT_EDGE - width, CaptionGuides.RIGHT_EDGE
+    return CaptionGuides.CENTER - width / 2, CaptionGuides.CENTER + width / 2
+
+
+# Where each asked position puts the caption block on the canvas (x0, y0, x1, y1): x from
+# `phone_captions.CaptionGuides` (`_zone_x`), a bottom block ending at y 0.84, a top block
+# starting at 0.12.
 _ZONE_Y = {"top": (0.12, 0.24), "middle": (0.44, 0.56), "bottom": (0.72, 0.84)}
 # KRI-1327 (S3): block centres that still read as each asked row (the writer draws top 0.12,
 # middle 0.5, bottom 0.78). A face the creator named moves the block inside its row first
@@ -270,7 +281,7 @@ def _row(position: str) -> str:
 
 
 def _zone(position: str) -> tuple[float, float, float, float]:
-    x0, x1 = _ZONE_X[caption_alignment(position)]
+    x0, x1 = _zone_x(caption_alignment(position))
     y0, y1 = _ZONE_Y[_row(position)]
     return x0, y0, x1, y1
 

@@ -224,7 +224,7 @@ struct RootView: View {
                 ChatBubbleUITestHost()
             }
             else if ProcessInfo.processInfo.arguments.contains("-ui-testing-chat") {
-                ChatWorkspaceView().onAppear { PerfCountersWindow.installIfNeeded() }
+                ChatWorkspaceView().onAppear { PerfCountersWindow.installIfNeeded(); PerfUploadHooks.installIfNeeded(model: model) }
             }
             else if !auth.isSignedIn { SignInView() }
             else { signedInContent }
@@ -244,6 +244,7 @@ struct RootView: View {
         }
         #endif
         .onChange(of: auth.localStorageIdentity) { previous, current in
+            model.adoptLibraryOwner()
             if previous != nil, previous != current { Task { await model.deviceRenders.stopAll() } }
         }
     }

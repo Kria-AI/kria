@@ -95,11 +95,12 @@ from app.pipeline.hidden_parts import (
     unsettled_hidden_parts,
     usable_s,
 )
-from app.pipeline.pinned_text import drawable_pins, pins_from_strategy
+from app.pipeline.pinned_text import MIN_PIN_WINDOW_S, drawable_pins, pins_from_strategy
 from app.pipeline.story_direction import story_floor_for
 from app.schemas.clip_intents import PLACEHOLDER_LABEL_TEXT
 from app.schemas.edit_proposal import (
     CREATOR_SELECTED_ORIENTATION_REASON,
+    MAX_CREATOR_PINNED_TEXTS,
     MAX_PROPOSAL_DURATION_S,
     MIN_PROPOSAL_DURATION_S,
     SNAPSHOT_FALLBACK_TITLE,
@@ -284,6 +285,7 @@ class BriefView:
     global_literals: tuple[tuple[str, object, bool], ...] = ()
     # Any live title-scope text ask (worded or not): that title is the creator's own.
     title_asked: bool = False
+    after_opening_texts: tuple[Any, ...] = ()
     facts: Mapping[str, Any] = field(default_factory=dict)
     target_duration_s: float | None = None
     # KRI-522: how the creator asked the title to enter / where labels sit / that the
@@ -331,7 +333,7 @@ def _closing_fact(value: object) -> bool:
     return value is True or (isinstance(value, str) and bool(value.strip()))
 
 
-def brief_view(brief: Any) -> BriefView:
+def brief_view(brief: Any, *, after_opening_texts: tuple[Any, ...] = ()) -> BriefView:
     """Reduce a ``CreativeBrief`` (duck-typed, see ``app.kria.brief``) to a view."""
     if brief is None:
         return BriefView()
@@ -379,7 +381,10 @@ def brief_view(brief: Any) -> BriefView:
         if not req.live and req.kind == "text" and req.literal
     } - {_text_key(req.literal) for req in live if req.kind == "text" and req.literal}
     withdrawn_texts.discard("")
+    anchored_ids = {req.id for req in after_opening_texts}
     for req in live:
+        if req.id in anchored_ids:
+            continue
         for key, value in (req.facts or {}).items():
             if value not in (None, "") and key not in facts:
                 facts[str(key)] = value
@@ -479,6 +484,7 @@ def brief_view(brief: Any) -> BriefView:
         global_literal=global_literal,
         global_literals=tuple(global_literals),
         title_asked=title_asked or bool(title_literal),
+        after_opening_texts=after_opening_texts,
         facts=facts,
         target_duration_s=target,
         title_animation=title_animation,
@@ -3023,8 +3029,6 @@ def plan_unified_montage(
         snapshot_kwargs["text_design"] = picked_design
     if closing:
         snapshot_kwargs["closing_title"] = closing
-    if pins:
-        snapshot_kwargs["pinned_texts"] = pins
     image_layout = strategy.get("image_layout")
     if image_layout in ("fullscreen", "supporting_card") and any(
         clip.kind == "image" for clip in ordered
@@ -3075,6 +3079,15 @@ def plan_unified_montage(
     # The strategy's direction where this route can build it; else fast_montage, and the plan
     # records what was asked (the approval card's disclosure reads it).
     built_direction = route_direction(strategy)
+    if title and view.after_opening_texts:
+        from app.pipeline.guided_story import opening_title_end_s  # noqa: PLC0415
+
+        title_end = opening_title_end_s(
+            total_s, built_direction, snapshot_kwargs.get("opening_title_duration_s")
+        )
+        pins = _after_opening_pins(pins, view.after_opening_texts, title_end, total_s)
+    if pins:
+        snapshot_kwargs["pinned_texts"] = pins
 
     def build(extra: Mapping[str, Any]) -> EditProposalSnapshot:
         return EditProposalSnapshot(
@@ -4284,6 +4297,45 @@ def _whole_video_title_pin(
     if corner == "middle_center" and not settings.clip_text_tiktok_look_enabled:
         corner = "top_center"
     return None, "none", [*pins, PinnedText(text=_nfc(title), corner=corner)]
+
+
+def _after_opening_pins(
+    pins: list[PinnedText], requirements: Sequence[Any], title_end: float, total_s: float
+) -> list[PinnedText]:
+    result = list(pins)
+    for req in requirements:
+        if any(_text_key(pin.text) == _text_key(req.literal) for pin in result):
+            continue
+        if len(result) >= MAX_CREATOR_PINNED_TEXTS:
+            break
+        facts = req.facts
+        start = facts.get("start_s", facts.get("at_s", title_end))
+        hold = facts.get("hold_s", min_display_s(len(req.literal)))
+        if not all(
+            isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+            for value in (start, hold)
+        ):
+            continue
+        end = facts.get("end_s", start + hold)
+        if (
+            start < title_end
+            or not isinstance(end, (int, float))
+            or isinstance(end, bool)
+            or not math.isfinite(end)
+            or end > total_s + 1e-7
+            or end - start < MIN_PIN_WINDOW_S
+        ):
+            continue
+        corner = _POSITION_CORNERS.get(normalize_label_position(facts.get("position")) or "")
+        try:
+            pin = PinnedText(
+                text=req.literal, corner=corner or "top_center", start_s=start, end_s=end
+            )
+        except ValidationError:
+            continue
+        if pin.fits_a_corner:
+            result.append(pin)
+    return result
 
 
 def _pinned_texts(strategy: Mapping[str, Any]) -> list[PinnedText]:

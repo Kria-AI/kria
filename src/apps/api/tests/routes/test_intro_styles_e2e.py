@@ -27,7 +27,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 
@@ -289,6 +289,60 @@ def test_pick_save_edit_and_override_through_the_real_app(make, route, lang):
     assert none["rows"] == seeded.rows
     assert save(client, seeded, none["rows"]).status_code == 200
     assert len(seeded.layers()) == 1
+
+
+def test_two_style_saves_keep_the_same_edit_and_approved_words(make):
+    seeded, client = make("talking")
+    words = TITLES[seeded.lang]
+    label = {
+        **seeded.rows[0],
+        "id": "existing-label",
+        "text": "Keep this label",
+        "role": "generative_sequence",
+        "start_s": 4.0,
+        "end_s": 5.0,
+    }
+    seeded_label = save(client, seeded, [*seeded.rows, label])
+    assert seeded_label.status_code == 200, seeded_label.text
+    original_request = device_status(seeded.job(), seeded.variant_id).request
+    original_recipe = original_request.recipe
+    original_revision = seeded.revision()
+    rows = seeded.rows
+    last_key = None
+    for save_number in (1, 2):
+        response = offer(client, seeded, rows)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["available"]
+        assert seeded.revision() == original_revision + save_number - 1
+        pick = next(option for option in body["options"] if option["key"] not in {"none", last_key})
+        saved = save(client, seeded, [*pick["rows"], label])
+        assert saved.status_code == 200, saved.text
+        job = seeded.job()
+        recipe = device_status(job, seeded.variant_id).request.recipe
+        assert seeded.revision() == original_revision + save_number
+        assert seeded.variant()["render_destination"] == "device"
+        assert seeded.variant()["render_status"] == "awaiting_device"
+        assert (recipe.canvas, recipe.tracks, recipe.audio) == (
+            original_recipe.canvas,
+            original_recipe.tracks,
+            original_recipe.audio,
+        )
+        assert stacked_title_matches(seeded.evidence(), words, tolerance_s=0.05)
+        rows = gj._variants_for_response(job)[0]["text_elements"]
+        assert [row["text"] for row in rows if row["id"] == label["id"]] == [label["text"]]
+        title_rows = [row for row in rows if title_family_of(row["id"])]
+        assert title_rows
+        assert {row["source_params"]["title_look"]["intro_style"]["key"] for row in title_rows} == {
+            pick["key"]
+        }
+        rows, last_key = title_rows, pick["key"]
+
+    with sync_session() as db:
+        assert db.get(PlanItem, seeded.item_id).current_job_id == seeded.job_id
+        assert list(
+            db.scalars(select(Job.id).where(Job.content_plan_item_id == seeded.item_id))
+        ) == [seeded.job_id]
 
 
 def test_a_chat_set_title_of_a_picked_montage_title_collapses_the_stack(make):

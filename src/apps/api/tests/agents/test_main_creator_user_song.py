@@ -124,9 +124,9 @@ pytestmark = pytest.mark.journey("kri-586-hook-copy")
 # KRI-1601: the base prompt gains the VOICE rules for creator-facing text: all four re-pinned
 # (before: 05f0b6f7… / cb60cf55… / 67797ad5… / 40c62fe6…).
 PRE_CHANGE_PROMPT_SHA = {
-    (True, True): "b034358ff7b7bdd564c46deaf384be12fca64ed2c4d6775c7cbd72fc6f2d84df",
+    (True, True): "e93e3a9f328399488c144deba0ca12fdd2cee8631d01be0581d406cdc53fbd00",
     (True, False): "0a365856ae4cbe20621183eb29bce5d527b1c732c2c98d6e5d99f8819c52eacd",
-    (False, True): "106824749346162aceb39aa3ae3b7d98577b2fc3e27e7e914cac5e80d648735e",
+    (False, True): "906ded8376606170771a6632a957e1fdf45e2f18d4ddd758415bb5bd0f0317b9",
     (False, False): "f1cdd52406a6d8d89bcb0ef5b98ecd04829c80eff5b73caec60e1a59c485c747",
 }
 
@@ -277,3 +277,37 @@ def test_parse_of_user_song_without_a_usable_song_retries_with_a_rule() -> None:
     with pytest.raises(Exception, match="invalid output"):
         agent.parse(_raw(song_sync="background"), _input())
     assert "manifest.user_song" in agent.schema_clarification()
+
+
+@pytest.mark.parametrize("edit_format,enabled", [("montage", False), ("subtitled", True)])
+def test_external_visuals_extension_cannot_change_an_out_of_scope_prompt(
+    monkeypatch, edit_format, enabled
+) -> None:
+    monkeypatch.setattr(settings, "clip_intents_enabled", enabled)
+    original = _input()
+    input_ = original.model_copy(
+        update={
+            "capability_manifest": original.capability_manifest.model_copy(
+                update={"edit_format": edit_format},
+            )
+        },
+    )
+    assert _render(input_.model_copy(update={"montage_external_visuals": True})) == _render(input_)
+
+
+def test_runtime_montage_adds_only_the_external_visuals_extension(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "clip_intents_enabled", True)
+    original = _input()
+    input_ = original.model_copy(
+        update={
+            "capability_manifest": original.capability_manifest.model_copy(
+                update={"edit_format": "montage"},
+            )
+        },
+    )
+    plain = _render(input_)
+    scoped = _render(input_.model_copy(update={"montage_external_visuals": True}))
+    untouched, marker, extension = scoped.partition("\n\nEXTERNAL FOOTAGE IN MONTAGE (KRI-1691):")
+    assert marker and "external_visuals_unavailable" in extension
+    assert untouched == plain.rstrip("\n")
+    assert "external_visuals_unavailable" not in plain

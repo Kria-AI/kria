@@ -23,10 +23,16 @@
 #   TEST_RUNNER_KRIA_PERF_LATENCY_MS=400 scripts/ios/bench.sh ...            # cellular-like
 #   TEST_RUNNER_KRIA_PERF_FULL_PROJECTION_MS=600 scripts/ios/bench.sh ...    # a deliberately heavy server
 # The real handler measured ~2 ms for a 200-event draft chat; chats with finished renders were not measured.
+# The upload scenarios (testPickFiveClips*) also pace the storage PUT, at KRIA_PERF_UPLINK_KBPS (default 8000):
+#   TEST_RUNNER_KRIA_PERF_UPLINK_KBPS=2000 scripts/ios/bench.sh --only testPickFiveClipsToAttached ...
+#
+# ZERO-WAIT GATES (KRI-1673). The zero-wait scenarios record what the app does and never fail on it. Judge a result:
+#   python3 scripts/ios/zero_wait_gates.py test-results/ios/bench/<label>-<sha>-sim.json [--require A5,B2]
 #
 # Results: test-results/ios/bench/<label>-<sha>-<dest>.json (+ .log). Compare with `--compare`, or let `--vs` do it.
 # Simulator: KRIA_SIMULATOR_ID, else the one named "Kria Perf" (xcrun simctl create "Kria Perf" "iPhone 17 Pro"),
-# else the newest iPhone. A dedicated simulator keeps other sessions' booted simulators from adding noise.
+# else the last iPhone on the newest runtime, booted or not, so two runs land on the same model. A dedicated simulator
+# keeps other sessions' booted simulators from adding noise. Its boot wait gives up after KRIA_BENCH_BOOT_TIMEOUT_S (180).
 set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
@@ -46,7 +52,7 @@ DEVICE_ID="${KRIA_DEVICE_ID:-}"
 SKIP_BUILD=0
 
 xcbeautify_or_cat() { if command -v xcbeautify >/dev/null 2>&1; then xcbeautify --quiet; else cat; fi; }
-usage() { sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
 if [[ "${1:-}" == "--compare" ]]; then
   shift
@@ -82,7 +88,8 @@ for runtime, devices in payload.get("devices", {}).items():
     if "iOS" not in runtime:
         continue
     for device in devices:
-        if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+        name = device.get("name", "")
+        if device.get("isAvailable") and (name.startswith("iPhone") or name == "Kria Perf"):
             candidates.append((runtime, device))
 if requested:
     for _, device in candidates:
@@ -100,7 +107,19 @@ print(candidates[-1][1]["udid"])
 if [[ "$DEST" == "sim" ]]; then
   TARGET_ID="$(select_simulator)"
   DESTINATION="platform=iOS Simulator,id=$TARGET_ID"
-  xcrun simctl bootstatus "$TARGET_ID" -b >/dev/null 2>&1 || true
+  # Unbounded, this waited nine hours on a simulator another session had left stuck mid-boot.
+  xcrun simctl bootstatus "$TARGET_ID" -b >/dev/null 2>&1 &
+  boot_pid=$!
+  for _ in $(seq "${KRIA_BENCH_BOOT_TIMEOUT_S:-180}"); do kill -0 "$boot_pid" 2>/dev/null || break; sleep 1; done
+  if kill -0 "$boot_pid" 2>/dev/null; then
+    kill "$boot_pid" 2>/dev/null || true
+    if xcrun simctl list devices | grep -F "$TARGET_ID" | grep -q "Kria Perf"; then
+      echo "Simulator \"Kria Perf\" ($TARGET_ID) did not finish booting in ${KRIA_BENCH_BOOT_TIMEOUT_S:-180}s; it may be stuck mid-boot: xcrun simctl shutdown $TARGET_ID, then run again." >&2
+    else
+      echo "Simulator $TARGET_ID did not finish booting. Set KRIA_SIMULATOR_ID or create one named \"Kria Perf\"." >&2
+    fi
+    exit 1
+  fi
   BUILD_SETTINGS=(CODE_SIGNING_ALLOWED=NO)
 else
   [[ -n "$DEVICE_ID" ]] || { echo "--dest device needs --device-id <udid> (or KRIA_DEVICE_ID); see: xcrun devicectl list devices" >&2; exit 2; }

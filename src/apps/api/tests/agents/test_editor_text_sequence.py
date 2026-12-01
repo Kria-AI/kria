@@ -279,7 +279,7 @@ def test_sequence_inherits_geometry_font_color_and_independent_fade_phases() -> 
     )
     rows = compiled.payload.text_elements
     assert all(row["font_family"] == "Inter" and row["x_frac"] == 0.12 for row in rows)
-    assert all(row["animation_phases"]["entrance"] == "pop" for row in rows)
+    assert all(row["animation_phases"]["entrance"] == "fade" for row in rows)
     assert all(row["animation_phases"]["exit"] == "slide" for row in rows)
 
 

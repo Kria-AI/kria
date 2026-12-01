@@ -80,7 +80,6 @@ def _plain_rows(offer: Any, strategy: Mapping[str, Any]) -> list[dict[str, Any]]
     route's own style pass under the draft's text policy, as the render styles it with nothing
     measured on her footage."""
     from app.pipeline import intro_styles as styles  # noqa: PLC0415
-    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
     from app.pipeline.intro_look_fit import ask_evidence  # noqa: PLC0415
     from app.pipeline.phone_title_look import _HOLD_S  # noqa: PLC0415
     from app.services.phone_text_styling import PHONE_TEXT_STYLE_FIELD  # noqa: PLC0415
@@ -102,14 +101,13 @@ def _plain_rows(offer: Any, strategy: Mapping[str, Any]) -> list[dict[str, Any]]
         variant={},
         assembly={PHONE_TEXT_STYLE_FIELD: offer.policy or {}},
         evidence=ask_evidence(offer.family),
-        canvas=PORTRAIT,
+        canvas=offer.canvas,
         timeline_duration_s=float(_HOLD_S),
     )
 
 
 def _route_plain_row(offer: Any, strategy: Mapping[str, Any]) -> dict[str, Any]:
     from app.pipeline import guided_story  # noqa: PLC0415
-    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
     from app.pipeline.intro_look_fit import _TIMELINE_S  # noqa: PLC0415
     from app.pipeline.intro_styles import _guided_plain_title  # noqa: PLC0415
     from app.pipeline.phone_narrated_plan import narrated_title_element  # noqa: PLC0415
@@ -131,7 +129,10 @@ def _route_plain_row(offer: Any, strategy: Mapping[str, Any]) -> dict[str, Any]:
     with phone_text_policy_scope(policy):
         if offer.family == "narrated":
             element = narrated_title_element(
-                offer.title, end_s=float(_HOLD_S), timeline_duration_s=_TIMELINE_S, canvas=PORTRAIT
+                offer.title,
+                end_s=float(_HOLD_S),
+                timeline_duration_s=_TIMELINE_S,
+                canvas=offer.canvas,
             )
             if element is None:
                 raise ValueError("no plain title")
@@ -145,22 +146,46 @@ def _route_plain_row(offer: Any, strategy: Mapping[str, Any]) -> dict[str, Any]:
                 if route_direction(strategy) == "fast_montage"
                 else guided_story.TITLE_PX_STORY
             )
-            plain = {**_guided_plain_title(offer.title, float(_HOLD_S), PORTRAIT), "size_px": px}
-            [row] = generation_style_rows([plain], canvas=PORTRAIT)
+            plain = {
+                **_guided_plain_title(offer.title, float(_HOLD_S), offer.canvas),
+                "size_px": px,
+            }
+            [row] = generation_style_rows([plain], canvas=offer.canvas)
     if offer.language:
         row["text_language"] = offer.language
     return row
 
 
-def _preview(rows: Sequence[Mapping[str, Any]], media_snapshot: Any, family: str) -> dict[str, Any]:
-    from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
+def _preview(
+    rows: Sequence[Mapping[str, Any]], media_snapshot: Any, family: str, canvas: Any
+) -> dict[str, Any]:
     from app.pipeline.intro_styles import preview_layers  # noqa: PLC0415
 
-    time_s, layers, fonts = preview_layers(rows, canvas=PORTRAIT)
+    if canvas.width > canvas.height:
+        from app.pipeline.caption_legibility import readable_ink  # noqa: PLC0415
+        from app.pipeline.phone_title_legibility import title_stroke_px  # noqa: PLC0415
+
+        # The chooser has no sampled crop. Keep both light and dark footage legible;
+        # the first-render legibility pass measures the actual opening frames.
+        rows = [
+            {
+                **row,
+                "stroke_color": readable_ink(str(row["color"])),
+                "stroke_width": title_stroke_px(float(row["size_px"])),
+            }
+            for row in rows
+        ]
+    time_s, layers, fonts = preview_layers(rows, canvas=canvas)
     frame = _speaker_frame(media_snapshot, time_s, family)
     if frame is None:
         raise ValueError("no clip to draw over")
-    return {**frame, "time_s": time_s, "text_layers": layers, "fonts": fonts}
+    return {
+        **frame,
+        "time_s": time_s,
+        "text_layers": layers,
+        "fonts": fonts,
+        **({"output_orientation": "landscape"} if canvas.width > canvas.height else {}),
+    }
 
 
 def with_intro_previews(
@@ -178,7 +203,10 @@ def with_intro_previews(
     from app.kria.text_design_ask import MAX_PREVIEWS_BYTES, PREVIEW_VERSION  # noqa: PLC0415
     from app.pipeline.intro_look_fit import PLAIN  # noqa: PLC0415
     from app.services.choice_questions import intro_look_offer  # noqa: PLC0415
-    from app.services.client_protocol import INTRO_STYLES_PROTOCOL  # noqa: PLC0415
+    from app.services.client_protocol import (  # noqa: PLC0415
+        INTRO_STYLES_PROTOCOL,
+        LANDSCAPE_INTRO_PREVIEW_PROTOCOL,
+    )
 
     plain = dict(question)
     protocol = getattr(capability, "client_protocol", None)
@@ -188,6 +216,8 @@ def with_intro_previews(
         offer = intro_look_offer(strategy, media_snapshot, capability, brief)
         if offer is None:
             return plain
+        if offer.canvas.width > offer.canvas.height and protocol < LANDSCAPE_INTRO_PREVIEW_PROTOCOL:
+            return plain
         rows = {look.key: look.rows for look in offer.looks}
         upgraded = copy.deepcopy(plain)
         for option in upgraded.get("options") or []:
@@ -196,6 +226,7 @@ def with_intro_previews(
                 _plain_rows(offer, strategy) if key == PLAIN else rows[key],
                 media_snapshot,
                 offer.family,
+                offer.canvas,
             )
     except Exception:  # noqa: BLE001
         log.exception("kria_intro_look_preview_failed")

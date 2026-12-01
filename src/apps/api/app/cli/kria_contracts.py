@@ -936,7 +936,27 @@ def mobile_openapi_json() -> str:
                             "in": "query",
                             "required": False,
                             "schema": {"type": "integer", "default": -1},
-                        }
+                        },
+                        {
+                            "name": "carry",
+                            "in": "query",
+                            "required": False,
+                            "description": (
+                                "KRI-1682: comma-separated parts of `carried` to include "
+                                "(projection, approval, draft) when `delta_carries_state`."
+                            ),
+                            "schema": {"type": "string", "maxLength": 64},
+                        },
+                        {
+                            "name": "known_revision",
+                            "in": "query",
+                            "required": False,
+                            "description": (
+                                "The revision of the projection the client holds; with no "
+                                "events, the projection is carried only past it."
+                            ),
+                            "schema": {"type": "integer", "minimum": 0},
+                        },
                     ],
                     "responses": _json_responses(ThreadDeltaOut),
                 },

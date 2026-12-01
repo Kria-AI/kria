@@ -33,7 +33,7 @@ from pydantic import (
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import defer, load_only, selectinload
 
 from app import storage
 from app.agents._schemas.edit_format import GUIDED_EDIT_FORMATS, NARRATED_EDIT_FORMATS
@@ -397,6 +397,8 @@ class CreationCapabilitiesOut(BaseModel):
     generated_images: bool = False
     generated_image_editing: bool = False
     generated_narration: bool = False
+    # KRI-1706: Kria can make a scene for this account and place it full-screen on a Talking edit.
+    generated_scenes: bool = False
     media_library: bool = False
     media_collections: bool = False
     media_collection_cache_only: bool = False
@@ -414,6 +416,12 @@ class CreationCapabilitiesOut(BaseModel):
     # carries `editor_state` (KRIA_EDITOR_STATE_TURNS_ENABLED); max serialized size.
     editor_state_turns: bool = False
     editor_state_max_bytes: int = EDITOR_STATE_MAX_BYTES
+    # KRI-1677: editor sources carry `object_generation` (EDITOR_SOURCE_IDENTITY_CACHE_*).
+    editor_source_identity_cache: bool = False
+    # KRI-1678: a Save of the same clips keeps the playing preview (EDITOR_KEEP_PREVIEW_ON_SAVE_*).
+    editor_keep_preview_on_save: bool = False
+    # KRI-1680: reopening an edit plays from the phone's open snapshot (EDITOR_DISK_FIRST_OPEN_*).
+    editor_disk_first_open: bool = False
     # KRI-282: the server may attach `clip_question` to a clip question and accepts
     # `clip_selection` on a turn (KRIA_CLIP_SELECTION_QUESTIONS_ENABLED).
     clip_selection_questions: bool = False
@@ -501,6 +509,12 @@ class CreationCapabilitiesOut(BaseModel):
     # Steer now: a message sent while Kria works waits as "Up next"; the app may cancel the
     # running turn with `steer: true` (KRIA_STEER_NOW_ENABLED or the cohort list). iOS only.
     steer_now: bool = False
+    # KRI-1676: Send stays live while footage uploads; the app holds the message and posts it once
+    # every clip has attached (KRIA_HELD_SEND_ENABLED + its user-id list). iOS only.
+    held_send: bool = False
+    # KRI-1682: `/delta?carry=...` carries the projection, approval and draft head the app
+    # would read after a delta with events (KRIA_DELTA_CARRIES_STATE_ENABLED + its id list).
+    delta_carries_state: bool = False
     request_outcome_context: bool = False
     # KRI-815: a reply may carry `voiceover_script` (a footage-grounded script with a
     # record/import continuation) when KRIA_VOICEOVER_SCRIPT_ENABLED. False/absent = the app
@@ -948,12 +962,8 @@ def _available_formats(
         from app.services.phone_rollout import phone_render_supported_formats  # noqa: PLC0415
 
         supported = phone_render_supported_formats()
-        # Slide posts render on the iPhone and the server only saves them (KRI-581), so
-        # the native-only fence (IOS_NATIVE_DEVICE_ONLY_ENABLED) keeps Slider like pilot
-        # does (KRI-599). The global IOS_DEVICE_ONLY_MODE cutover is unchanged: it still hides it.
-        keeps_slides = native_mode == "pilot" or (
-            native_mode == "strict" and not settings.ios_device_only_mode
-        )
+        # Slider exports through its own native compositor, not the phone video compiler.
+        keeps_slides = native_mode != "web"
         available = {
             key: value
             for key, value in available.items()
@@ -1303,6 +1313,195 @@ async def _probe_registered_media(
     return float(duration), True
 
 
+# (object path, storage generation, media kind, proxy descriptor JSON or None)
+_ProbeKey = tuple[str, str, str, str | None]
+
+
+def _probe_key(
+    path: str, generation: str, kind: str, proxy: AnalysisProxyDescriptor | None
+) -> _ProbeKey:
+    return (path, generation, kind, proxy.model_dump_json() if proxy else None)
+
+
+class _ProbeRefused(Exception):
+    pass
+
+
+def _refuse_quietly(*_args: Any, **_kwargs: Any) -> NoReturn:
+    raise _ProbeRefused
+
+
+def _reject_unattachable(
+    thread: CreationThread,
+    item: PlanItem | None,
+    body: AttachBody,
+    user: CurrentUser,
+    reject: Callable[..., NoReturn],
+) -> None:
+    """Refuse an attach this draft cannot take, before any uploaded bytes are read."""
+    if item is None:
+        reject(
+            409,
+            "Creation project is missing its draft",
+            reason="draft_missing",
+            thread_id=str(thread.id),
+        )
+    if getattr(item, "edit_format", None) == "slides":
+        # Same fence as `upload_urls` — a slide post's media lives only
+        # in the PlanItemAsset pool, never `clip_gcs_paths`/voiceover, so this
+        # legacy clip/voiceover attach path must never register media for one
+        # (plans/024, KRI-33).
+        reject(
+            422,
+            "This item is a Slider — add photos and videos from its Visuals pool above, not here.",
+            reason="slide_post_fence",
+            thread_id=str(thread.id),
+        )
+    if has_native_device_only_intent(getattr(thread, "state", None)) and any(
+        media.kind == "video" and not is_analysis_proxy_path(media.media_id) for media in body.media
+    ):
+        reject(
+            422,
+            "This iPhone project requires an on-device video source.",
+            reason="device_render_unsupported",
+            thread_id=str(thread.id),
+        )
+    existing_media_ids = {
+        str(entry.get("media_id"))
+        for entry in (getattr(thread, "state", None) or {}).get("media", [])
+        if isinstance(entry, dict)
+    }
+    if any(media.media_id in existing_media_ids for media in body.media):
+        reject(
+            409,
+            "That media is already attached",
+            reason="already_attached",
+            thread_id=str(thread.id),
+        )
+    # Reject capacity conflicts before signing or probing any uploaded bytes.
+    # The storage verification below is intentionally the expensive part of
+    # registration and should only run for a request that can still succeed.
+    existing_paths = item.clip_gcs_paths or []
+    requested_clips = sum(1 for source in body.media if source.kind == "video")
+    clip_limit = _format_clip_limit(getattr(item, "edit_format", None))
+    if len(existing_paths) + requested_clips > clip_limit:
+        reject(
+            409,
+            f"This item is capped at {clip_limit} clips",
+            reason="clip_cap_exceeded",
+            thread_id=str(thread.id),
+            existing_clips=len(existing_paths),
+            requested_clips=requested_clips,
+            clip_limit=clip_limit,
+        )
+    requested_songs = sum(1 for source in body.media if source.role == "song")
+    requested_voiceovers = sum(
+        1 for source in body.media if source.kind == "audio" and source.role != "song"
+    )
+    if requested_songs and not _user_song_enabled(
+        user.id,
+        native_device_only=has_native_device_only_intent(thread.state),
+    ):
+        reject(
+            404,
+            "Your own song is unavailable",
+            reason="song_unavailable",
+            thread_id=str(thread.id),
+        )
+    if requested_songs and getattr(item, "song_gcs_path", None):
+        reject(
+            409,
+            "song_exists",
+            reason="song_exists",
+            thread_id=str(thread.id),
+        )
+    if item.voiceover_gcs_path and requested_voiceovers:
+        reject(
+            409,
+            "This item already has a voiceover",
+            reason="voiceover_exists",
+            thread_id=str(thread.id),
+        )
+
+
+async def _probe_attach_before_lock(
+    db: AsyncSession, user: CurrentUser, thread_id: str, body: AttachBody
+) -> dict[_ProbeKey, tuple[float, bool]]:
+    """Probe the uploads before attach takes the owner's media fence.
+
+    Every reserve and attach for this owner waits on that fence, so a probe held inside
+    it stalls the creator's other uploads. A result counts only for the exact generation
+    and proxy descriptor it was read with; the locked verifier re-reads both and probes
+    again when either moved. A failure here is not a verdict: the locked path decides.
+    The locked reads use ``populate_existing``, so the unlocked copies read here never
+    stand in for the rows they lock.
+    """
+    thread = await _load(thread_id, user, db)
+    if (
+        thread.status != "active"
+        or not matches_conversation_revision(thread, body.expected_revision)
+        or any(media.kind == "image" for media in body.media)
+        or await _duplicate(db, thread.id, _client_id(body.client_event_id))
+    ):
+        return {}
+    uploads = [media for media in body.media if media.library_asset_id is None]
+    paths = {}
+    for media in uploads:
+        try:
+            paths[media.media_id] = _media_path(user.id, thread.id, media.media_id)
+        except ValueError:
+            return {}
+        if media.gcs_path is not None and media.gcs_path != paths[media.media_id]:
+            return {}
+    item_id = getattr(thread, "active_plan_item_id", None)
+    item = await db.get(PlanItem, item_id) if item_id else None
+    try:
+        _reject_unattachable(thread, item, body, user, _refuse_quietly)
+    except _ProbeRefused:
+        return {}
+    proxy_ids = [media.media_id for media in uploads if is_analysis_proxy_path(media.media_id)]
+    proxies: dict[str, AnalysisProxyDescriptor | None] = {}
+    if proxy_ids:
+        for reservation in (
+            (
+                await db.execute(
+                    select(CreationThreadUploadReservation).where(
+                        CreationThreadUploadReservation.thread_id == thread.id,
+                        CreationThreadUploadReservation.creator_id == user.id,
+                        CreationThreadUploadReservation.media_id.in_(proxy_ids),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            contract = MediaUploadContract.model_validate(reservation.upload_contract or {})
+            proxies[reservation.media_id] = contract.proxy
+    probed: dict[_ProbeKey, tuple[float, bool]] = {}
+    for media in uploads:
+        if media.kind not in ("video", "audio"):
+            continue
+        path = paths[media.media_id]
+        try:
+            metadata = await asyncio.to_thread(storage.object_metadata, path)
+            generation = str(getattr(metadata, "generation", "") or "").strip()
+            if not generation:
+                continue
+            proxy = proxies.get(media.media_id)
+            probed[_probe_key(path, generation, media.kind, proxy)] = await _probe_registered_media(
+                thread_id=str(thread.id),
+                media_id=media.media_id,
+                object_path=path,
+                generation=generation,
+                kind=media.kind,
+                reject=_refuse_quietly,
+                **({"proxy": proxy} if proxy else {}),
+            )
+        except Exception:
+            continue
+    return probed
+
+
 def _reserved_media_id(client_upload_id: str, content_type: str) -> str:
     """Keep object keys opaque while retaining the canonical media suffix.
 
@@ -1335,11 +1534,11 @@ async def _reject_input_mutation_while_rendering(db: AsyncSession, thread: Creat
     # The thread projection can lag a confirmation commit.  Lock and inspect
     # PlanItem.current_job_id, which is the authoritative forward link, before
     # allowing source/format mutation.
-    item = await db.get(PlanItem, item_id, with_for_update=True)
+    item = await db.get(PlanItem, item_id, with_for_update=True, populate_existing=True)
     current_job_id = getattr(item, "current_job_id", None) if item is not None else None
     if not current_job_id:
         return
-    job = await db.get(Job, current_job_id, with_for_update=True)
+    job = await db.get(Job, current_job_id, with_for_update=True, populate_existing=True)
     if job is not None and job.status not in PLAN_ITEM_JOB_TERMINAL:
         _reject_media(
             "creation_thread.media_mutation.blocked",
@@ -4252,7 +4451,7 @@ async def capabilities(
     )
     native_mode: Literal["web", "pilot", "strict"] = (
         "strict"
-        if settings.ios_device_only_mode or native_device_only
+        if phone_enabled and native_client and (settings.ios_device_only_mode or native_device_only)
         else "pilot"
         if native_client and phone_enabled
         else "web"
@@ -4302,6 +4501,9 @@ async def capabilities(
         ),
         "editor_state_turns": bool(settings.kria_editor_state_turns_enabled),
         "editor_state_max_bytes": EDITOR_STATE_MAX_BYTES,
+        "editor_source_identity_cache": settings.editor_source_identity_cache_for(user.id),
+        "editor_keep_preview_on_save": settings.editor_keep_preview_on_save_for(user.id),
+        "editor_disk_first_open": settings.editor_disk_first_open_for(user.id),
         "clip_selection_questions": bool(settings.kria_clip_selection_questions_enabled),
         "choice_questions": bool(settings.kria_choice_questions_enabled),
         "slide_post_rich_text": bool(settings.slide_post_rich_text_enabled),
@@ -4433,6 +4635,8 @@ async def capabilities(
         "live_plan_review_version": CONTRACT_VERSION if settings.live_plan_review_enabled else 1,
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
         "steer_now": bool(settings.steer_now_for(user.id)),
+        "held_send": bool(settings.held_send_for(user.id)),
+        "delta_carries_state": bool(settings.delta_carries_state_for(user.id)),
         "request_outcome_context": True,
         "voiceover_script_cards": bool(settings.kria_voiceover_script_enabled),
     }
@@ -4632,7 +4836,11 @@ async def list_threads(
     """Newest first. `cursor` (the `X-Next-Cursor` of the previous page) continues past it, so
     chats beyond the newest ``limit`` stay reachable. The body is unchanged for a client that
     sends no cursor; the header is the only addition and appears only when more chats exist."""
-    stmt = select(CreationThread).where(CreationThread.creator_id == user.id)
+    stmt = (
+        select(CreationThread)
+        .options(defer(CreationThread.creator_direction_snapshot, raiseload=True))
+        .where(CreationThread.creator_id == user.id)
+    )
     if not include_archived:
         stmt = stmt.where(CreationThread.status == "active")
     if cursor is not None:
@@ -4664,7 +4872,26 @@ async def list_threads(
     if job_ids:
         jobs_by_id = {
             job.id: job
-            for job in ((await db.execute(select(Job).where(Job.id.in_(job_ids)))).scalars().all())
+            for job in (
+                (
+                    await db.execute(
+                        # Only what a summary shows: never the trace, phase log or transcript.
+                        select(Job)
+                        .options(
+                            load_only(
+                                Job.status,
+                                Job.current_phase,
+                                Job.failure_reason,
+                                Job.assembly_plan,
+                                raiseload=True,
+                            )
+                        )
+                        .where(Job.id.in_(job_ids))
+                    )
+                )
+                .scalars()
+                .all()
+            )
         }
     session_ids = {
         row.active_creator_agent_session_id
@@ -5108,6 +5335,20 @@ async def get_thread(
             "Choose the full projection or omit the parameter.",
             recovery="manual",
         )
+    return await _full_projection(db, thread, user)
+
+
+async def read_full_projection(
+    db: AsyncSession, thread_id: str, user: CurrentUser
+) -> CreationThreadOut:
+    """`GET /creation-threads/{id}?projection=full`, repairs included, for `/delta` to carry."""
+
+    return await _full_projection(db, await _load(thread_id, user, db, lock=True), user)
+
+
+async def _full_projection(
+    db: AsyncSession, thread: CreationThread, user: CurrentUser
+) -> CreationThreadOut:
     repaired_cleanup, repair_analysis_id = await _repair_stale_cleanup_failure_graph(
         db,
         thread,
@@ -6934,6 +7175,7 @@ async def _verify_registered_uploads(
     native_client: bool,
     reject: Callable[..., NoReturn],
     edit_format: str | None,
+    probed_before_lock: dict[_ProbeKey, tuple[float, bool]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Verify each reserved upload against storage and return its registration rows.
 
@@ -6960,6 +7202,7 @@ async def _verify_registered_uploads(
                         CreationThreadUploadReservation.media_id.in_(proxy_ids),
                     )
                     .with_for_update()
+                    .execution_options(populate_existing=True)
                 )
             )
             .scalars()
@@ -7073,6 +7316,12 @@ async def _verify_registered_uploads(
                 has_audio = bool(library[0].metadata_json.get("has_audio"))
                 if duration_s <= 0:
                     raise HTTPException(409, "Library media has no verified duration")
+            elif probed := (probed_before_lock or {}).get(
+                _probe_key(
+                    expected_path, generation, media.kind, contract.proxy if contract else None
+                )
+            ):
+                duration_s, has_audio = probed
             else:
                 duration_s, has_audio = await _probe_registered_media(
                     thread_id=str(thread.id),
@@ -7276,6 +7525,7 @@ async def attach_media(
         request, native_client=native_client, client_protocol=client_protocol
     ):
         return rejected
+    probed_before_lock = await _probe_attach_before_lock(db, user, thread_id, body)
     thread = await _load(thread_id, user, db, lock=True)
     _stamp_device_intent(thread, user, native_client)
     if thread.status != "active":
@@ -7372,96 +7622,19 @@ async def attach_media(
                 media_id=media.media_id,
             )
     await _reject_input_mutation_while_rendering(db, thread)
-    item = await db.get(PlanItem, thread.active_plan_item_id, with_for_update=True)
-    if item is None:
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            409,
-            "Creation project is missing its draft",
-            reason="draft_missing",
-            thread_id=str(thread.id),
-        )
-    if getattr(item, "edit_format", None) == "slides":
-        # Same fence as `upload_urls` above — a slide post's media lives only
-        # in the PlanItemAsset pool, never `clip_gcs_paths`/voiceover, so this
-        # legacy clip/voiceover attach path must never register media for one
-        # (plans/024, KRI-33).
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            422,
-            "This item is a Slider — add photos and videos from its Visuals pool above, not here.",
-            reason="slide_post_fence",
-            thread_id=str(thread.id),
-        )
-    if has_native_device_only_intent(getattr(thread, "state", None)) and any(
-        media.kind == "video" and not is_analysis_proxy_path(media.media_id) for media in body.media
-    ):
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            422,
-            "This iPhone project requires an on-device video source.",
-            reason="device_render_unsupported",
-            thread_id=str(thread.id),
-        )
+    item = await db.get(
+        PlanItem, thread.active_plan_item_id, with_for_update=True, populate_existing=True
+    )
+    _reject_unattachable(
+        thread,
+        item,
+        body,
+        user,
+        functools.partial(_reject_media, "creation_thread.attach_media.rejected"),
+    )
     existing_state = dict(getattr(thread, "state", None) or {})
     existing_media = [entry for entry in existing_state.get("media", []) if isinstance(entry, dict)]
-    existing_media_ids = {str(entry.get("media_id")) for entry in existing_media}
-    if any(media.media_id in existing_media_ids for media in body.media):
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            409,
-            "That media is already attached",
-            reason="already_attached",
-            thread_id=str(thread.id),
-        )
-    # Reject capacity conflicts before signing or probing any uploaded bytes.
-    # The storage verification below is intentionally the expensive part of
-    # registration and should only run for a request that can still succeed.
     existing_paths = list(item.clip_gcs_paths or [])
-    requested_clips = sum(1 for source in body.media if source.kind == "video")
-    clip_limit = _format_clip_limit(getattr(item, "edit_format", None))
-    if len(existing_paths) + requested_clips > clip_limit:
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            409,
-            f"This item is capped at {clip_limit} clips",
-            reason="clip_cap_exceeded",
-            thread_id=str(thread.id),
-            existing_clips=len(existing_paths),
-            requested_clips=requested_clips,
-            clip_limit=clip_limit,
-        )
-    requested_songs = sum(1 for source in body.media if source.role == "song")
-    requested_voiceovers = sum(
-        1 for source in body.media if source.kind == "audio" and source.role != "song"
-    )
-    if requested_songs and not _user_song_enabled(
-        user.id,
-        native_device_only=has_native_device_only_intent(thread.state),
-    ):
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            404,
-            "Your own song is unavailable",
-            reason="song_unavailable",
-            thread_id=str(thread.id),
-        )
-    if requested_songs and getattr(item, "song_gcs_path", None):
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            409,
-            "song_exists",
-            reason="song_exists",
-            thread_id=str(thread.id),
-        )
-    if item.voiceover_gcs_path and requested_voiceovers:
-        _reject_media(
-            "creation_thread.attach_media.rejected",
-            409,
-            "This item already has a voiceover",
-            reason="voiceover_exists",
-            thread_id=str(thread.id),
-        )
     verified, physical_upload_paths = await _verify_registered_uploads(
         db,
         user=user,
@@ -7471,6 +7644,7 @@ async def attach_media(
         native_client=native_client,
         reject=functools.partial(_reject_media, "creation_thread.attach_media.rejected"),
         edit_format=getattr(item, "edit_format", None),
+        probed_before_lock=probed_before_lock,
     )
     # Reused uploads can resolve to the same canonical path under different
     # client IDs. Reject those selections before references or media mutation.

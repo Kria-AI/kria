@@ -2766,7 +2766,7 @@ async def test_lisbon_followup_atomically_pins_current_request_without_recreatio
         snapshot = build_editor_snapshot(job, variant)
         db.commit()
     detailed = "typewrite" in message
-    phase = "typewriter" if detailed else "pop"
+    phase = "typewriter" if detailed else "slide"
     addition = {
         "op": "add_text",
         "text": "Lisbon",
@@ -4304,5 +4304,178 @@ async def test_mixed_editor_text_preview_survives_chat_delivery_without_draft_or
         assert planned.plan.mode == "act", planned.plan
         assert [intent.tool_name for intent in planned.plan.intents] == ["draft.apply_editor_ops"]
         assert planned.plan.intents[0].arguments["operations"][0]["text"] == selected
+    finally:
+        await async_engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("choice", ["keep_original", "clean"])
+async def test_talking_approval_when_selected_clips_drop_the_checked_take(
+    monkeypatch: pytest.MonkeyPatch, choice: str
+) -> None:
+    from app.models import SpeechCleanupAnalysis
+    from tests._prod_profile import apply_prod_profile
+
+    apply_prod_profile(monkeypatch)
+    for flag in (
+        "main_creator_agent_enabled",
+        "talking_multi_clip_enabled",
+        "talking_multi_take_cleanup_enabled",
+    ):
+        monkeypatch.setattr(settings, flag, True)
+    monkeypatch.setattr(settings, "speech_cleanup_preflight_mode", "enforce")
+    monkeypatch.setattr(settings, "speech_cleanup_preflight_rollout_percent", 100)
+    monkeypatch.setattr(settings, "kria_brief_binding_enabled", False)
+    monkeypatch.setattr(settings, "kria_plan_authority_enabled", False)
+    monkeypatch.setattr(
+        "app.services.plan_item_media.publish_preflight_after_commit", lambda *_: None
+    )
+    enqueued = []
+    monkeypatch.setattr(
+        "app.services.job_dispatch.enqueue_orchestrator_sync",
+        lambda *args, **kwargs: enqueued.append((args, kwargs)),
+    )
+    user_id, thread_id, _ = _seed_runtime_project()
+    paths = [f"users/{user_id}/takes/analysis-proxy-take-{i}.mp4" for i in range(5)]
+    picked = [1, 3, 4]
+    assignments = [
+        {
+            "media_id": f"take-{i}",
+            "manifest_identity": f"take-{i}",
+            "gcs_path": path,
+            "storage_generation": f"generation-{i}",
+            "duration_s": 12.0,
+            "has_audio": True,
+            "upload_contract": {
+                "purpose": "analysis_proxy",
+                "proxy": {
+                    "original": {
+                        "sha256": f"{i:x}" * 64,
+                        "byte_count": 1000,
+                        "duration_s": 12,
+                        "width": 1080,
+                        "height": 1920,
+                        "has_audio": True,
+                    },
+                    "duration_s": 12,
+                    "width": 360,
+                    "height": 640,
+                    "frame_rate": 15,
+                },
+            },
+        }
+        for i, path in enumerate(paths)
+    ]
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id)
+        item_id = thread.active_plan_item_id
+        item = db.get(PlanItem, item_id)
+        item.clip_gcs_paths = paths
+        item.clip_assignments = assignments
+        thread.state = {"media": assignments, "media_count": 5, "edit_format": "subtitled"}
+        db.commit()
+
+    async def planned(*_args, **_kwargs) -> PlannedKriaTurn:
+        return PlannedKriaTurn(
+            plan=adapt_creator_action(
+                ProposeStrategy(
+                    kind="propose_strategy",
+                    strategy=CreativeStrategy(
+                        edit_format="subtitled",
+                        render_program="native",
+                        audio_strategy="original_audio",
+                        selected_media_ids=[f"take-{i}" for i in picked],
+                    ),
+                    summary="Use three selected takes.",
+                )
+            ),
+            manifest_hash="c" * 64,
+            context_hash="d" * 64,
+        )
+
+    monkeypatch.setattr("app.tasks.kria_runtime._plan_with_live_agent", planned)
+    body = SubmitTurnBody(
+        message="Make a Talking edit with the selected three takes",
+        client_event_id=f"cleanup-subset-{uuid.uuid4().hex}",
+        expected_thread_revision=2,
+    )
+    try:
+        async with AsyncSessionLocal() as db:
+            accepted, _ = await submit_turn(db, thread_id=thread_id, creator_id=user_id, body=body)
+        await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+        with sync_session() as db:
+            approval = db.scalar(
+                select(CreatorAgentApproval).where(
+                    CreatorAgentApproval.turn_id == uuid.UUID(accepted.turn_id)
+                )
+            )
+            approval_id = approval.id
+            decision_args = dict(
+                expected_thread_revision=db.get(CreationThread, thread_id).revision,
+                expected_draft_revision=approval.draft_revision,
+                expected_approval_fingerprint=approval_fingerprint(approval),
+                speech_cleanup_aware=True,
+            )
+
+        async with AsyncSessionLocal() as db:
+            with pytest.raises(RuntimeFailure):
+                await decide_approval(
+                    db,
+                    thread_id=thread_id,
+                    approval_id=approval_id,
+                    creator_id=user_id,
+                    decision="approve",
+                    body=ApprovalDecisionBody(**decision_args),
+                )
+        with sync_session() as db:
+            analysis = db.scalar(
+                select(SpeechCleanupAnalysis).where(SpeechCleanupAnalysis.plan_item_id == item_id)
+            )
+            assert analysis and analysis.source_storage_path == paths[0]
+            analysis.status = "ready"
+            analysis.candidate_count = 2
+            analysis.analysis_payload = {"cut_plan": {"version": 2}}
+            analysis_id = analysis.id
+            db.commit()
+
+        async with AsyncSessionLocal() as db:
+            decision, _ = await decide_approval(
+                db,
+                thread_id=thread_id,
+                approval_id=approval_id,
+                creator_id=user_id,
+                decision="approve",
+                body=ApprovalDecisionBody(
+                    **decision_args,
+                    speech_cleanup_analysis_id=analysis_id,
+                    speech_cleanup_choice=choice,
+                ),
+            )
+            assert decision.status == "approved"
+        result = await asyncio.to_thread(execute_kria_approval.run, str(approval_id))
+        with sync_session() as db:
+            jobs = list(db.scalars(select(Job).where(Job.content_plan_item_id == item_id)))
+            if choice == "keep_original":
+                assert result["status"] == "dispatched"
+                assert len(jobs) == len(enqueued) == 1
+                [job] = jobs
+                assert job.all_candidates["clip_paths"] == [paths[i] for i in picked]
+                assert job.assembly_plan["speech_cleanup_contract"] == "off_v1"
+                assert job.assembly_plan["speech_cleanup_outcome"]["status"] == "declined"
+                assert job.assembly_plan["_speech_cleanup_internal"] == {
+                    "outcome_analysis_id": str(analysis_id)
+                }
+            else:
+                assert not jobs and not enqueued
+                failure = db.scalar(
+                    select(CreationThreadEvent).where(
+                        CreationThreadEvent.thread_id == thread_id,
+                        CreationThreadEvent.event_type == "assistant_render_failed",
+                    )
+                )
+                assert failure.payload["dispatch_outcome"] == "speech_cleanup_unavailable_on_phone"
+                assert failure.payload["recovery"] == "ask_user"
+                assert "Refresh project" in failure.content
+                assert "keep the original speech" in failure.content
     finally:
         await async_engine.dispose()

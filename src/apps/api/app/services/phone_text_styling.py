@@ -646,10 +646,54 @@ def caption_spot_is_asked() -> bool:
     return caption_asked_spot() is not None
 
 
+def _speaker_drawn_in_corner(policy: dict) -> bool:
+    """Is she drawn small in a corner frame, so `_face_boxes` are where that frame draws her?"""
+    from app.config import settings
+
+    layout = policy.get("_speaker_layout") or {}
+    return bool(
+        (layout.get("frame") is not None or layout.get("layouts"))
+        and settings.speaker_frame_caption_faces_enabled
+    )
+
+
+def _place_default_caption(row: dict, canvas, *, size_authored: bool) -> None:
+    """Put the tallest cue's row at the default caption spot: centred, low, at its own size.
+
+    Wrapping to more lines is preferred to shrinking; the size only drops, never below the
+    readable floor, when the block would pass the fit cascade's height cap."""
+    from app.pipeline.phone_captions import PhoneCaptionLook
+    from app.pipeline.phone_text_style import (
+        _FIT_CASCADE,
+        _READABLE_FLOOR_PX,
+        CAPTION_BOTTOM_EDGE,
+        measure_box,
+    )
+
+    centre_y = PhoneCaptionLook().position_y_frac
+    height_cap = _FIT_CASCADE[0].height_cap
+    size = int(row["size_px"])
+    row.update(position="custom", x_frac=0.5, alignment="center", max_width_frac=0.68)
+    while True:
+        row.update(size_px=size, y_frac=centre_y)
+        box = measure_box(row, canvas)
+        height = box[3] - box[1]
+        if size_authored or height <= height_cap or size - 2 < _READABLE_FLOOR_PX:
+            break
+        size -= 2
+    # measure_box writes back the size the renderer drew; the look keeps the size chosen here.
+    row["size_px"] = size
+    row["y_frac"] = round(min(centre_y, CAPTION_BOTTOM_EDGE - height / 2), 5)
+
+
 def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
     from dataclasses import replace
 
-    from app.pipeline.phone_captions import ASKED_CAPTION_FRAME_BUDGET_FRAC, PhoneCaptionLook
+    from app.pipeline.phone_captions import (
+        ASKED_CAPTION_FRAME_BUDGET_FRAC,
+        CaptionGuides,
+        PhoneCaptionLook,
+    )
     from app.pipeline.phone_text_style import drawable_family
 
     policy = _POLICY.get()
@@ -763,7 +807,7 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
         x, y, alignment = LABEL_ANCHORS[rule["position"]]
         resolved = replace(
             resolved,
-            position_x_frac=0.06 if alignment == "left" else 0.82 if alignment == "right" else x,
+            position_x_frac=x if alignment == "center" else CaptionGuides.x_for(alignment),
             position_y_frac=y,
             text_anchor=alignment,
         )
@@ -830,17 +874,39 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
                     for title in policy.get("_title_boxes") or []
                 ),
             ]
-            _place(
-                row,
-                role="caption",
-                wanted=rule,
-                canvas=canvas,
-                block_rows=rows,
-                # An asked spot has nothing to dodge: with obstacles the fit would still lift it
-                # up its corner (0.06-0.18) off a face or the watermark; the compiler clears the
-                # watermark itself and `over_face` below says what the spot covers.
-                obstacles=[] if spot_asked else obstacles,
-                position_fixed=spot_asked or position_requested(policy.get("requested"), "caption"),
+            spot_requested = spot_asked or position_requested(policy.get("requested"), "caption")
+            # KRI-1703: nobody placed the captions, so they stay low and centred at their normal
+            # size and may touch a face. The obstacle fit used to walk its cascade to a top-left
+            # anchor, and its swept-frame check shrank every caption for the one widest cue. A
+            # caption box and a speaker cut out small in a corner (Qendresa case 1) are real
+            # obstacles the team keeps captions off, so they keep the obstacle fit.
+            default_spot = (
+                not spot_requested
+                and rule.get("position") in (None, "bottom")
+                and not (ask is not None and ask.box is not None)
+                and not _speaker_drawn_in_corner(policy)
+            )
+            if default_spot:
+                _place_default_caption(row, canvas, size_authored=asked_px is not None)
+            else:
+                _place(
+                    row,
+                    role="caption",
+                    wanted=rule,
+                    canvas=canvas,
+                    block_rows=rows,
+                    # An asked spot has nothing to dodge: with obstacles the fit would still lift
+                    # it up its corner (0.06-0.18) off a face or the watermark; the compiler
+                    # clears the watermark itself and `over_face` below says what the spot covers.
+                    obstacles=[] if spot_asked else obstacles,
+                    position_fixed=spot_requested,
+                )
+            # The shared fit anchors a corner at 0.06 / 0.82 for titles and pins; a caption sits on
+            # the mirrored guides the phone draws it on.
+            if row["alignment"] in ("left", "right"):
+                row["x_frac"] = CaptionGuides.x_for(row["alignment"])
+            row["max_width_frac"] = CaptionGuides.width_fraction(
+                row["max_width_frac"], row["alignment"]
             )
             resolved = replace(
                 resolved,

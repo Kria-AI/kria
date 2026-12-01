@@ -7,17 +7,29 @@ import ImageIO
 import CryptoKit
 import KriaMediaEngine
 
-struct NativeTimelineSource: Decodable, Sendable {
+struct NativeTimelineSource: Codable, Sendable {
     let mediaID: String
     let sourceURL: URL?
     let original: OriginalMediaDescriptor?
     let localRequired: Bool
+    /// The storage version `sourceURL` is signed for. Sent only when the server pins the URL to it.
+    var objectGeneration: String? = nil
     enum CodingKeys: String, CodingKey {
         case mediaID = "media_id", sourceURL = "source_url", original, localRequired = "local_required"
+        case objectGeneration = "object_generation"
+    }
+
+    /// The bytes this source names. A media id is not content (cloud clips get positional ids), so a source with
+    /// neither an approved digest nor a pinned object version has no identity.
+    var identity: ResourceIdentity? {
+        if localRequired {
+            return original.map { .deviceOriginal(sha256: $0.sha256, byteCount: $0.byteCount) }
+        }
+        return sourceURL.flatMap { $0.scheme == "https" ? ResourceIdentity.remote(signedURL: $0, objectVersion: objectGeneration) : nil }
     }
 }
 
-struct NativeEditorAsset: Decodable, Sendable {
+struct NativeEditorAsset: Codable, Sendable {
     let id: String
     let kind: String
     let mediaID: String
@@ -26,8 +38,8 @@ struct NativeEditorAsset: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case id, kind, mediaID = "media_id", sourceURL = "source_url", preserveAlpha = "preserve_alpha" }
 }
 
-struct NativeEditorSourcePool: Decodable, Sendable {
-    struct Clip: Decodable, Sendable {
+struct NativeEditorSourcePool: Codable, Sendable {
+    struct Clip: Codable, Sendable {
         let clipIndex: Int
         let nativeSource: NativeTimelineSource?
         init(clipIndex: Int, nativeSource: NativeTimelineSource?) {
@@ -58,6 +70,11 @@ struct NativeEditorSourcePool: Decodable, Sendable {
                 }
             }
         }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(clipIndex, forKey: .clipIndex)
+            try c.encode(nativeSource, forKey: .nativeSource)
+        }
     }
     let clips: [Clip]
     let baseGeneration: String?
@@ -71,6 +88,21 @@ struct NativeEditorSourcePool: Decodable, Sendable {
         clips = try c.decode([Clip].self, forKey: .clips)
         baseGeneration = try c.decodeIfPresent(String.self, forKey: .baseGeneration)
         nativeAssets = try c.decodeIfPresent([NativeEditorAsset].self, forKey: .nativeAssets) ?? []
+    }
+
+    /// Both pools name the same bytes for every clip. A clip with no identity, or any asset (assets carry no
+    /// identity), cannot be shown to be unchanged, so it counts as changed.
+    func playsSameContent(as other: NativeEditorSourcePool) -> Bool {
+        func identities(_ pool: NativeEditorSourcePool) -> [Int: ResourceIdentity]? {
+            var byIndex: [Int: ResourceIdentity] = [:]
+            for clip in pool.clips {
+                guard let identity = clip.nativeSource?.identity else { return nil }
+                byIndex[clip.clipIndex] = identity
+            }
+            return byIndex
+        }
+        guard nativeAssets.isEmpty, other.nativeAssets.isEmpty, let mine = identities(self) else { return false }
+        return mine == identities(other)
     }
 }
 
@@ -634,7 +666,10 @@ enum NativeDownloadedMedia {
         return nil
     }
 
-    static func importAsset(from file: URL, sourceURL: URL, response: URLResponse, project: ProjectDirectory) async throws -> MediaAsset {
+    /// `fingerprints` (the identity cache) checks a blob already in place by its remembered fingerprint instead of
+    /// hashing it a second time; nil hashes it, as before.
+    static func importAsset(from file: URL, sourceURL: URL, response: URLResponse, project: ProjectDirectory,
+                            fingerprints: FileFingerprintCache? = nil) async throws -> MediaAsset {
         guard let ext = fileExtension(sourceURL: sourceURL, response: response) else { throw APIError.invalidResponse }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -645,25 +680,38 @@ enum NativeDownloadedMedia {
         let id = "native-preview-" + fingerprint.hex
         let destination = project.originals.appendingPathComponent(id + "." + ext)
         try project.createIfNeeded()
+        func placed() throws -> Bool {
+            try (fingerprints?.fingerprint(file: destination) ?? SHA256Fingerprinter().fingerprint(file: destination)) == fingerprint
+        }
         if FileManager.default.fileExists(atPath: destination.path) {
-            if try SHA256Fingerprinter().fingerprint(file: destination) == fingerprint {
+            if try placed() {
                 return MediaAsset(id: id, relativePath: project.root.relativePath(to: destination), fingerprint: fingerprint)
             }
             // Only a corrupt, app-owned cache copy reaches this branch.
             try FileManager.default.removeItem(at: destination)
         }
-        do { try FileManager.default.moveItem(at: named, to: destination) }
-        catch {
+        do {
+            try FileManager.default.moveItem(at: named, to: destination)
+            fingerprints?.remember(fingerprint, for: destination)
+        } catch {
             // Another editor can finish the same immutable download first.
-            guard (try? SHA256Fingerprinter().fingerprint(file: destination)) == fingerprint else { throw error }
+            guard (try? placed()) == true else { throw error }
         }
         return MediaAsset(id: id, relativePath: project.root.relativePath(to: destination), fingerprint: fingerprint)
     }
 }
 
-/// Discardable, content-addressed downloads. The index stores no signed URLs;
-/// generation and project identity scope every lookup. Device originals remain
-/// in their original project and never enter this cache.
+/// Where a preview download is filed. A `.scoped` key carries the document generation and is read only inside the
+/// job (or project) that wrote it; an `.identity` key names the bytes, so it is valid across documents and jobs.
+enum NativePreviewCacheKey: Hashable, Sendable, ExpressibleByStringInterpolation {
+    case scoped(String)
+    case identity(ResourceIdentity)
+    init(stringLiteral value: String) { self = .scoped(value) }
+}
+
+/// Discardable, content-addressed downloads. The index stores no signed URLs. A scoped key is scoped by
+/// job or project identity; an identity key needs no scope. Device originals remain in their original
+/// project and never enter this cache.
 struct NativePreviewAssetCache {
     let project: ProjectDirectory
     private let namespace: String
@@ -675,11 +723,19 @@ struct NativePreviewAssetCache {
             .appendingPathComponent("native-editor-preview", isDirectory: true)
         self.project = ProjectDirectory(root: root)
     }
-    private func indexURL(_ key: String) -> URL {
-        let digest = SHA256.hash(data: Data((namespace + "\n" + key).utf8)).map { String(format: "%02x", $0) }.joined()
+    /// Fingerprints of the files the identity cache trusts (its blobs and the device originals it verifies).
+    var fingerprints: FileFingerprintCache {
+        FileFingerprintCache(directory: project.root.appendingPathComponent("fingerprints", isDirectory: true))
+    }
+    private func indexURL(_ key: NativePreviewCacheKey) -> URL {
+        let scoped = switch key {
+        case .scoped(let value): namespace + "\n" + value
+        case .identity(let identity): "identity\n" + identity.key
+        }
+        let digest = SHA256.hash(data: Data(scoped.utf8)).map { String(format: "%02x", $0) }.joined()
         return project.root.appendingPathComponent("index", isDirectory: true).appendingPathComponent(digest + ".json")
     }
-    func load(_ key: String) -> MediaAsset? {
+    func load(_ key: NativePreviewCacheKey) -> MediaAsset? {
         guard let data = try? Data(contentsOf: indexURL(key)),
               let asset = try? JSONDecoder().decode(MediaAsset.self, from: data),
               let fingerprint = asset.fingerprint,
@@ -687,6 +743,7 @@ struct NativePreviewAssetCache {
         let url = project.root.appendingPathComponent(asset.relativePath).standardizedFileURL
         guard url.deletingLastPathComponent() == project.originals.standardizedFileURL,
               url.deletingPathExtension().lastPathComponent == asset.id else { return nil }
+        if case .identity = key { return (try? fingerprints.fingerprint(file: url)) == fingerprint ? asset : nil }
         // The file was verified when it was cached, so a file whose size and modification time are still what they were
         // then is trusted. Hashing the whole file on every open grows with the size of the footage. Anything that
         // changed (or an entry from before this record existed) is hashed as before, and the record is refreshed.
@@ -695,11 +752,11 @@ struct NativePreviewAssetCache {
         try? writeFileRecord(for: key, file: url)
         return asset
     }
-    func store(_ asset: MediaAsset, for key: String) throws {
+    func store(_ asset: MediaAsset, for key: NativePreviewCacheKey) throws {
         let url = indexURL(key)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try JSONEncoder().encode(asset).write(to: url, options: .atomic)
-        try? writeFileRecord(for: key, file: project.root.appendingPathComponent(asset.relativePath))
+        if case .scoped = key { try? writeFileRecord(for: key, file: project.root.appendingPathComponent(asset.relativePath)) }
     }
 
     /// Size and modification time of the cached file at the moment it was verified.
@@ -713,11 +770,11 @@ struct NativePreviewAssetCache {
             return size == expected && byteCount == expected && date.timeIntervalSince1970 == modified
         }
     }
-    private func recordURL(_ key: String) -> URL { indexURL(key).deletingPathExtension().appendingPathExtension("file.json") }
-    private func fileRecord(for key: String) -> FileRecord? {
+    private func recordURL(_ key: NativePreviewCacheKey) -> URL { indexURL(key).deletingPathExtension().appendingPathExtension("file.json") }
+    private func fileRecord(for key: NativePreviewCacheKey) -> FileRecord? {
         (try? Data(contentsOf: recordURL(key))).flatMap { try? JSONDecoder().decode(FileRecord.self, from: $0) }
     }
-    private func writeFileRecord(for key: String, file: URL) throws {
+    private func writeFileRecord(for key: NativePreviewCacheKey, file: URL) throws {
         let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
         guard let size = (attributes[.size] as? NSNumber)?.int64Value,
               let date = attributes[.modificationDate] as? Date else { return }
@@ -729,7 +786,11 @@ struct NativePreviewAssetCache {
 /// Gesture samples only use the resolved local files.
 actor NativeEditorSourceResolver {
     private let project: ProjectDirectory
-    private let downloads: URLSession = {
+    /// `EDITOR_SOURCE_IDENTITY_CACHE`: clips are filed by what their bytes are (`ResourceIdentity`), so a Save, which
+    /// starts a new document generation, finds them again. Off files them under the generation, as before.
+    nonisolated let identityKeyed: Bool
+    private let downloads: URLSession
+    private static func makeDownloads() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 600
@@ -740,17 +801,25 @@ actor NativeEditorSourceResolver {
         } else if PerfFixture.editorFixture { configuration.protocolClasses = [PerfSourceURLProtocol.self] }
         #endif
         return URLSession(configuration: configuration)
-    }()
+    }
     private let diskCache: NativePreviewAssetCache
-    private var cached: [String: ResolvedEditorSource] = [:]
+    private var cached: [NativePreviewCacheKey: ResolvedEditorSource] = [:]
 
-    init(project: ProjectDirectory, cacheDirectory: URL? = nil, jobID: UUID? = nil) {
+    init(project: ProjectDirectory, cacheDirectory: URL? = nil, jobID: UUID? = nil, identityKeyed: Bool = false,
+         downloads: URLSession? = nil) {
         self.project = project
+        self.identityKeyed = identityKeyed
+        self.downloads = downloads ?? Self.makeDownloads()
         diskCache = NativePreviewAssetCache(project: project, directory: cacheDirectory, jobID: jobID)
     }
 
-    private func cachedDownload(key: String, id: String, clipIndex: Int = -1) -> ResolvedEditorSource? {
-        if let value = cached[key], FileManager.default.fileExists(atPath: value.url.path) { return value }
+    private var importFingerprints: FileFingerprintCache? { identityKeyed ? diskCache.fingerprints : nil }
+
+    private func cachedDownload(key: NativePreviewCacheKey, id: String, clipIndex: Int = -1) -> ResolvedEditorSource? {
+        if let value = cached[key], FileManager.default.fileExists(atPath: value.url.path) {
+            // An identity can be shared by several slots, so the hit is stamped with the slot that asked.
+            return ResolvedEditorSource(clipIndex: clipIndex, mediaID: id, asset: value.asset, url: value.url)
+        }
         guard let asset = diskCache.load(key) else { return nil }
         let value = ResolvedEditorSource(clipIndex: clipIndex, mediaID: id, asset: asset,
             url: diskCache.project.root.appendingPathComponent(asset.relativePath))
@@ -758,7 +827,7 @@ actor NativeEditorSourceResolver {
         return value
     }
 
-    private func rememberDownload(_ value: ResolvedEditorSource, key: String) {
+    private func rememberDownload(_ value: ResolvedEditorSource, key: NativePreviewCacheKey) {
         cached[key] = value
         // A cache write failure must not make an already resolved asset unusable.
         try? diskCache.store(value.asset, for: key)
@@ -766,14 +835,15 @@ actor NativeEditorSourceResolver {
 
     func resolveAudio(id: String, url sourceURL: URL, generation: String) async throws -> ResolvedEditorSource {
         guard sourceURL.scheme == "https", !id.isEmpty, !generation.isEmpty else { throw APIError.invalidResponse }
-        let key = "audio:\(generation):\(id)"
+        let key = NativePreviewCacheKey.scoped("audio:\(generation):\(id)")
         if let value = cachedDownload(key: key, id: id) { return value }
         let (file, response) = try await downloads.download(from: sourceURL)
         defer { try? FileManager.default.removeItem(at: file) }
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         guard response.statusCode == 200 else { throw APIError.requestFailed(status: response.statusCode) }
         try Task.checkCancellation()
-        var asset = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: sourceURL, response: response, project: diskCache.project)
+        var asset = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: sourceURL, response: response, project: diskCache.project,
+                                                                  fingerprints: importFingerprints)
         let url = diskCache.project.root.appendingPathComponent(asset.relativePath)
         let duration = try await AVURLAsset(url: url).load(.duration).seconds
         guard duration.isFinite, duration > 0 else { throw APIError.invalidResponse }
@@ -785,14 +855,15 @@ actor NativeEditorSourceResolver {
 
     func resolveMedia(id: String, url sourceURL: URL, generation: String) async throws -> ResolvedEditorSource {
         guard sourceURL.scheme == "https", !id.isEmpty, !generation.isEmpty else { throw APIError.invalidResponse }
-        let key = "media:\(generation):\(id)"
+        let key = NativePreviewCacheKey.scoped("media:\(generation):\(id)")
         if let value = cachedDownload(key: key, id: id) { return try await decoderCompatible(value) }
         let (file, response) = try await downloads.download(from: sourceURL)
         defer { try? FileManager.default.removeItem(at: file) }
         guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
         guard response.statusCode == 200 else { throw APIError.requestFailed(status: response.statusCode) }
         try Task.checkCancellation()
-        var asset = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: sourceURL, response: response, project: diskCache.project)
+        var asset = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: sourceURL, response: response, project: diskCache.project,
+                                                                  fingerprints: importFingerprints)
         let url = diskCache.project.root.appendingPathComponent(asset.relativePath)
         if let image = CGImageSourceCreateWithURL(url as CFURL, nil),
            let properties = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
@@ -874,7 +945,9 @@ actor NativeEditorSourceResolver {
         #if DEBUG
         NativePreviewDiagnostics.record("source-resolve", fields: ["index": String(clip.clipIndex)])
         #endif
-        let key = "\(generation):\(clip.clipIndex):\(source.mediaID)"
+        // A source with no identity keeps the generation-scoped key, so it is fetched again rather than ever served stale.
+        let scopedKey = NativePreviewCacheKey.scoped("\(generation):\(clip.clipIndex):\(source.mediaID)")
+        let key = identityKeyed ? source.identity.map(NativePreviewCacheKey.identity) ?? scopedKey : scopedKey
         if !source.localRequired, let previous = cachedDownload(key: key, id: source.mediaID, clipIndex: clip.clipIndex) {
             return try await displaySized(decoderCompatible(previous), original: nil)
         }
@@ -883,13 +956,29 @@ actor NativeEditorSourceResolver {
         if source.localRequired {
             guard source.sourceURL == nil, let descriptor = source.original else { throw APIError.invalidResponse }
             let store = SourceAssetStore(project: project)
-            let files = try store.resolve(mediaIDs: [source.mediaID])
-            guard let originalURL = files[source.mediaID],
-                  let binding = try store.bindings().first(where: { $0.mediaID == source.mediaID }) else {
-                throw SourceAssetError.missingOriginal(source.mediaID)
+            let originalURL: URL
+            let binding: SourceAssetBinding
+            if identityKeyed {
+                // One read of the file, remembered by size and modification time, checks it against both the binding
+                // and the approved descriptor (`store.resolve` hashes it again for a render's authorization).
+                guard let found = try store.bindings().first(where: { $0.mediaID == source.mediaID }),
+                      let file = store.localFileIfPresent(mediaID: source.mediaID) else {
+                    throw SourceAssetError.missingOriginal(source.mediaID)
+                }
+                guard try diskCache.fingerprints.fingerprint(file: file) == found.original.fingerprint else {
+                    throw SourceAssetError.changedOriginal(source.mediaID)
+                }
+                (originalURL, binding) = (file, found)
+            } else {
+                let files = try store.resolve(mediaIDs: [source.mediaID])
+                guard let file = files[source.mediaID],
+                      let found = try store.bindings().first(where: { $0.mediaID == source.mediaID }) else {
+                    throw SourceAssetError.missingOriginal(source.mediaID)
+                }
+                (originalURL, binding) = (file, found)
             }
-            let fingerprint = try SHA256Fingerprinter().fingerprint(file: originalURL)
-            guard fingerprint.hex == descriptor.sha256, fingerprint.byteCount == descriptor.byteCount else {
+            let fingerprint = try identityKeyed ? binding.original.fingerprint : SHA256Fingerprinter().fingerprint(file: originalURL)
+            guard fingerprint?.hex == descriptor.sha256, fingerprint?.byteCount == descriptor.byteCount else {
                 throw SourceAssetError.changedOriginal(source.mediaID)
             }
             asset = binding.original
@@ -924,7 +1013,8 @@ actor NativeEditorSourceResolver {
             guard let response = response as? HTTPURLResponse else { throw APIError.invalidResponse }
             guard response.statusCode == 200 else { throw APIError.requestFailed(status: response.statusCode) }
             try Task.checkCancellation()
-            asset = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: sourceURL, response: response, project: diskCache.project)
+            asset = try await NativeDownloadedMedia.importAsset(from: file, sourceURL: sourceURL, response: response, project: diskCache.project,
+                                                                  fingerprints: importFingerprints)
             url = diskCache.project.root.appendingPathComponent(asset.relativePath)
         }
         if asset.duration == nil, !NativeDownloadedMedia.isStillImage(url) {

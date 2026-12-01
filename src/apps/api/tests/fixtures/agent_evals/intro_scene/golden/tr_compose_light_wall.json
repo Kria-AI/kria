@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.intro_scene",
   "prompt_version": "is-5b06f2dd33f5",
-  "prompt_sha": "bb64540fc2196073",
+  "prompt_sha": "a5c4fbe731190d46",
   "input": {
     "language": "tr",
     "splits": [
@@ -239,7 +239,6 @@
     "entrances": [
       "fade",
       "rise",
-      "pop",
       "ink"
     ],
     "brightness": "light",

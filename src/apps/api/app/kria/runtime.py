@@ -81,6 +81,7 @@ from app.services.choice_questions import (
     latest_open_choice_question,
     match_answered_choice,
     match_open_choice,
+    normalize_reply,
     tag_event,
 )
 from app.services.client_protocol import (
@@ -626,11 +627,23 @@ async def _free_text_choice_selection(
         tag_event(role, payload, event_type, content) for role, payload, event_type, content in rows
     ]
     window = events[-_FREE_TEXT_CHOICE_WINDOW:]
-    question = latest_open_choice_question(window)
+    live_question = latest_open_choice_question(window)
+    question = live_question
     if question is None or not settings.kria_choice_questions_enabled:
         question = latest_open_creative_question(events)
     if question is not None:
         option_key = match_open_choice(question, message)
+        # A bare yes to a creator-wording confirmation is meaningful only while that
+        # exact card is live, not when a later question has displaced it.
+        if (
+            question.get("creator_wording_confirmation")
+            and normalize_reply(message) in {"yes", "evet"}
+            and (
+                live_question is None
+                or live_question.get("question_id") != question.get("question_id")
+            )
+        ):
+            option_key = None
         delegated = False
         if option_key is None:
             option_key = delegated_choice(question, message)

@@ -1142,7 +1142,12 @@
         "KriaTests/DictationControllerTests/testServerTextReplacesLiveWordsAndKeepsTheTypedPrefix",
         "KriaTests/DictationControllerTests/testServerFailureKeepsTheLiveWords",
         "KriaTests/DictationControllerTests/testSilenceNeverBecomesText",
-        "KriaTests/DictationControllerTests/testCancelWhilePermissionSheetIsUpStopsTheEngineOnceItStarts"
+        "KriaTests/DictationControllerTests/testCancelWhilePermissionSheetIsUpStopsTheEngineOnceItStarts",
+        "KriaTests/DictationControllerTests/testStopKeepsSubstantiveEnglishInsteadOfAnAllTurkishReplacement",
+        "KriaTests/DictationControllerTests/testStopUsesServerAnswerWhenItPreservesTheEnglishPartOfMixedSpeech",
+        "KriaTests/DictationControllerTests/testStopKeepsASwitchWithinASingleSentence",
+        "KriaTests/DictationControllerTests/testStopDoesNotBlockTurkishWhenTheLivePreviewIsShort",
+        "KriaTests/DictationControllerTests/testCanceledServerPassDoesNotPickTheNextRecognizerLanguage"
       ],
       "paths": [
         "src/apps/api/app/routes/dictation.py",
@@ -1512,6 +1517,7 @@
         "src/apps/api/tests/pipeline/test_phone_text_fit_never_fails.py",
         "src/apps/api/tests/pipeline/test_caption_legibility.py",
         "src/apps/api/tests/fixtures/phone_text_fit/job_07efa44c.json",
+        "src/apps/api/tests/fixtures/phone_giant_title.json",
         "src/apps/api/tests/pipeline/test_tahini_narrated_text.py",
         "src/apps/api/tests/fixtures/tahini_narrated_text.json",
         "src/apps/api/tests/services/test_creator_direction_postgres.py",
@@ -2696,10 +2702,26 @@
       ]
     },
     {
+      "id": "kri-1708-scene-ideas",
+      "needs_native": false,
+      "api_tests": "tests/evals/test_scene_proposer_evals.py",
+      "paths": [
+        "docs/pipelines/scene-ideas.md",
+        "docs/reviews/kri-1708/report.json",
+        "src/apps/api/app/agents/scene_proposer.py",
+        "src/apps/api/app/services/scene_ideas.py",
+        "src/apps/api/prompts/scene_proposer.txt",
+        "src/apps/api/tests/evals/scene_ideas_replay.py",
+        "src/apps/api/tests/evals/test_scene_proposer_evals.py",
+        "src/apps/api/tests/fixtures/scene_idea_talks.json"
+      ]
+    },
+    {
       "id": "kri-945-global-text",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri945_global_text_journey.py tests/kria/test_kri945_claims_journey.py tests/services/test_kri945_whole_video_captions.py",
       "paths": [
+        "src/apps/api/app/kria/venue_copy.py",
         "src/apps/api/tests/fixtures/kri945_cunda_island_turns.json",
         "src/apps/api/tests/kria/test_kri945_global_text_journey.py",
         "src/apps/api/tests/kria/test_kri945_claims_journey.py",
@@ -4239,36 +4261,105 @@
       ]
     },
     {
-      "id": "kri-1560-opening-titles",
+      "id": "kri-1705-generated-scenes",
       "needs_native": false,
+      "api_tests": "tests/pipeline/test_scene_doc.py tests/pipeline/test_motion_scene.py tests/test_encoder_policy.py",
+      "paths": [
+        "src/apps/api/app/pipeline/scene_doc.py",
+        "src/apps/api/app/pipeline/scene_render.py",
+        "src/apps/api/app/pipeline/motion_scene.py",
+        "src/apps/api/app/cli/verify_scenes.py",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/tests/pipeline/test_scene_doc.py"
+      ]
+    },
+    {
+      "id": "kri-1707-scene-designer",
+      "needs_native": false,
+      "api_tests": "tests/evals/test_scene_designer_evals.py tests/agents/test_prompt_fingerprint.py",
+      "paths": [
+        "src/apps/api/app/agents/scene_designer.py",
+        "src/apps/api/app/pipeline/scene_design_rules.py",
+        "src/apps/api/app/agents/skills/scene-design/",
+        "src/apps/api/prompts/scene_designer.txt",
+        "src/apps/api/prompts/scene_teardowns.json",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/app/pipeline/scene_doc.py",
+        "src/apps/api/app/cli/compare_scene_models.py",
+        "src/apps/api/tests/evals/test_scene_designer_evals.py",
+        "src/apps/api/tests/evals/scene_designer/",
+        "src/apps/api/tests/fixtures/agent_evals/scene_designer/"
+      ]
+    },
+    {
+      "id": "kri-1706-generated-scene-placement",
+      "needs_native": false,
+      "api_tests": "tests/services/test_generated_scenes.py tests/e2e_suggestions/test_scene_place_fullscreen.py tests/e2e_suggestions/test_r9_place_generated_image.py tests/tasks/test_task_time_limits.py tests/test_worker_prewarm_gate.py",
+      "paths": [
+        "src/apps/api/app/services/generated_scenes.py",
+        "src/apps/api/app/tasks/scene_render.py",
+        "src/apps/api/app/services/generated_overlay_pool.py",
+        "src/apps/api/app/migrations/versions/0141_generated_scenes.py",
+        "src/apps/api/tests/services/test_generated_scenes.py",
+        "src/apps/api/tests/services/scene_harness.py",
+        "src/apps/api/tests/e2e_suggestions/test_scene_place_fullscreen.py",
+        "scripts/ios/generated-scene-render-e2e.py"
+      ]
+    },
+    {
+      "id": "kri-1560-opening-titles",
+      "needs_native": true,
       "api_tests": "tests/kria/test_kri1560_opening_titles_postgres.py tests/services/test_creative_copy_decisions.py tests/kria/test_creative_copy_planner.py",
+      "xctests": [
+        "KriaTests/ChatDraftStagingTests/testTitleOnlyChatDraftAppearsInNativeTextLane",
+        "KriaTests/RenderedOriginalClockTests/testTitleOnlyMixedMontageReopensAndExportsTheSameFootageAudioAndLabel"
+      ],
       "paths": [
         "src/apps/api/app/agents/opening_title.py",
         "src/apps/api/app/services/opening_titles.py",
         "src/apps/api/tests/kria/test_kri1560_opening_titles_postgres.py",
-        "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/"
+        "src/apps/api/tests/fixtures/kria_replay/kri1560_opening_titles/",
+        "src/apps/ios/Tests/KriaTests/ChatDraftStagingTests.swift",
+        "src/apps/ios/Tests/KriaTests/RenderedOriginalClockTests.swift"
       ]
     },
     {
       "id": "kri-1611-intro-scene-pick",
       "needs_native": false,
-      "api_tests": "tests/pipeline/test_intro_scene_pick.py tests/pipeline/test_intro_scene.py tests/pipeline/test_phone_title_look.py",
+      "api_tests": "tests/pipeline/test_intro_scene_pick.py tests/pipeline/test_intro_scene.py tests/pipeline/test_phone_title_look.py tests/tasks/test_intro_look_montage_worker.py",
       "paths": [
         "src/apps/api/app/pipeline/intro_scene_pick.py",
-        "src/apps/api/tests/pipeline/test_intro_scene_pick.py"
+        "src/apps/api/app/pipeline/phone_title_look.py",
+        "src/apps/api/tests/pipeline/test_intro_scene_pick.py",
+        "src/apps/api/tests/tasks/test_intro_look_montage_worker.py"
       ]
     },
     {
       "id": "kri-1660-intro-look-ask",
-      "needs_native": false,
+      "needs_native": true,
       "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+      "xctests": [
+        "KriaUITests/IntroLookAskUITests/testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey",
+        "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey",
+        "KriaTests/SavedIntroPreviewTests/testSavedChatIntroDraftChangesTheActualPausedAndPlayingPreview"
+      ],
       "paths": [
         "src/apps/api/app/pipeline/intro_look_fit.py",
         "src/apps/api/app/kria/intro_look_ask.py",
+        "src/apps/api/app/kria/editor_intro_look.py",
         "src/apps/api/tests/pipeline/test_intro_look_fit.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py",
-        "src/apps/api/tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py"
+        "src/apps/api/tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+        "src/apps/ios/Kria/Core/ChoiceQuestion.swift",
+        "src/apps/ios/Kria/Features/DesignPreviewStrip.swift",
+        "src/apps/ios/Tests/KriaUITests/IntroLookAskUITests.swift",
+        "src/apps/ios/Kria/Features/NativeEditorSession.swift",
+        "src/apps/ios/Tests/KriaTests/SavedIntroPreviewTests.swift",
+        "src/apps/ios/Tests/Fixtures/KRI1660SavedIntroEditor.json",
+        "src/apps/ios/Tests/Fixtures/KRI1660IntroLookLandscapeMontage.json",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/LandscapeIntroPickerExportTests.swift",
+        "tests/fixtures/landscape-intro-picker/"
       ]
     },
     {

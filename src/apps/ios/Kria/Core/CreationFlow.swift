@@ -16,6 +16,15 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// Server accepts the editor's unsaved state with a chat turn (nil/false = legacy flush-then-send).
     var editorStateTurns: Bool? = nil
     var editorStateMaxBytes: Int? = nil
+    /// The editor files its source clips by content identity, so Save and reopen reuse them (`EDITOR_SOURCE_IDENTITY_CACHE_ENABLED`).
+    /// Missing = off: clips are filed under the document generation, as before.
+    var editorSourceIdentityCache: Bool? = nil
+    /// A Save whose clips are the same content keeps the playing preview instead of rebuilding it
+    /// (`EDITOR_KEEP_PREVIEW_ON_SAVE_ENABLED`). Missing = off: every Save rebuilds the preview, as before.
+    var editorKeepPreviewOnSave: Bool? = nil
+    /// Reopening an edit plays from the open snapshot on the phone, then revalidates (`EDITOR_DISK_FIRST_OPEN_ENABLED`).
+    /// Missing = off: every open reads the server first, as before.
+    var editorDiskFirstOpen: Bool? = nil
     /// Server renders per-slide styled text (KRI-298). Informational: the app always shows the rich editor.
     var slidePostRichText: Bool? = nil
     /// Server edits slide posts from a chat message (KRI-298 Lane C); nil/false (or not yet loaded) keeps the AI sheet on the propose flow.
@@ -45,6 +54,10 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     var suggestionChips: Bool? = nil
     /// Steer now: a message sent while Kria works waits as "Up next" and can take over. Missing = off (today's chat).
     var steerNow: Bool? = nil
+    /// KRI-1676: Send stays live while picked footage uploads; the phone holds the message until it is in. Missing = off.
+    var heldSend: Bool? = nil
+    /// KRI-1682: `/delta?carry=` brings the projection, approval and draft head it is followed by. Missing = off.
+    var deltaCarriesState: Bool? = nil
     var requestOutcomeContext: Bool? = nil
     /// Server sends `clip_question` payloads and accepts `clip_selection` on a turn (KRI-282). Nil/false = text question only.
     var clipSelectionQuestions: Bool? = nil
@@ -97,6 +110,9 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// The Review view is offered only when the server is on AND speaks contract v2.
     var livePlanReviewAvailable: Bool { livePlanReviewEnabled == true && (livePlanReviewVersion ?? 1) >= 2 }
     var editorStateTurnsEnabled: Bool { editorStateTurns == true }
+    var editorSourceIdentityCacheEnabled: Bool { editorSourceIdentityCache == true }
+    var editorKeepPreviewOnSaveEnabled: Bool { editorKeepPreviewOnSave == true }
+    var editorDiskFirstOpenEnabled: Bool { editorDiskFirstOpen == true }
     var slidePostRichTextEnabled: Bool { slidePostRichText == true }
     var slidePostChatEditEnabled: Bool { slidePostChatEdit == true }
     var slidePostExtendedDeviceExportEnabled: Bool { slidePostExtendedDeviceExport == true }
@@ -111,6 +127,8 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     var voiceDictationEnabled: Bool { voiceDictation == true }
     var suggestionChipsEnabled: Bool { suggestionChips == true }
     var steerNowEnabled: Bool { steerNow == true }
+    var heldSendEnabled: Bool { heldSend == true }
+    var deltaCarriesStateEnabled: Bool { deltaCarriesState == true }
     var clipSelectionQuestionsEnabled: Bool { clipSelectionQuestions == true }
     var songOrderQuestionsEnabled: Bool { songOrderQuestions == true }
     /// Only meaningful together with `songOrderQuestionsEnabled`.
@@ -149,6 +167,9 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case mediaCollectionCacheOnly = "media_collection_cache_only"
         case phoneRendering = "phone_rendering"
         case editorStateTurns = "editor_state_turns", editorStateMaxBytes = "editor_state_max_bytes"
+        case editorSourceIdentityCache = "editor_source_identity_cache"
+        case editorKeepPreviewOnSave = "editor_keep_preview_on_save"
+        case editorDiskFirstOpen = "editor_disk_first_open"
         case slidePostRichText = "slide_post_rich_text"
         case slidePostChatEdit = "slide_post_chat_edit"
         case slidePostExtendedDeviceExport = "slide_post_extended_device_export"
@@ -163,6 +184,8 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case voiceDictation = "voice_dictation"
         case suggestionChips = "suggestion_chips"
         case steerNow = "steer_now"
+        case heldSend = "held_send"
+        case deltaCarriesState = "delta_carries_state"
         case requestOutcomeContext = "request_outcome_context"
         case clipSelectionQuestions = "clip_selection_questions"
         case songOrderQuestions = "song_order_questions"
@@ -201,6 +224,9 @@ extension CreationCapabilities {
         phoneRendering = try container.decodeIfPresent(PhoneRenderingCapabilities.self, forKey: .phoneRendering)
         editorStateTurns = try container.decodeIfPresent(Bool.self, forKey: .editorStateTurns)
         editorStateMaxBytes = try container.decodeIfPresent(Int.self, forKey: .editorStateMaxBytes)
+        editorSourceIdentityCache = try container.decodeIfPresent(Bool.self, forKey: .editorSourceIdentityCache)
+        editorKeepPreviewOnSave = try container.decodeIfPresent(Bool.self, forKey: .editorKeepPreviewOnSave)
+        editorDiskFirstOpen = try container.decodeIfPresent(Bool.self, forKey: .editorDiskFirstOpen)
         slidePostRichText = try container.decodeIfPresent(Bool.self, forKey: .slidePostRichText)
         slidePostChatEdit = try container.decodeIfPresent(Bool.self, forKey: .slidePostChatEdit)
         slidePostExtendedDeviceExport = try container.decodeIfPresent(Bool.self, forKey: .slidePostExtendedDeviceExport)
@@ -215,6 +241,8 @@ extension CreationCapabilities {
         voiceDictation = try container.decodeIfPresent(Bool.self, forKey: .voiceDictation)
         suggestionChips = try container.decodeIfPresent(Bool.self, forKey: .suggestionChips)
         steerNow = try container.decodeIfPresent(Bool.self, forKey: .steerNow)
+        heldSend = try container.decodeIfPresent(Bool.self, forKey: .heldSend)
+        deltaCarriesState = try container.decodeIfPresent(Bool.self, forKey: .deltaCarriesState)
         requestOutcomeContext = try container.decodeIfPresent(Bool.self, forKey: .requestOutcomeContext)
         clipSelectionQuestions = try container.decodeIfPresent(Bool.self, forKey: .clipSelectionQuestions)
         songOrderQuestions = try container.decodeIfPresent(Bool.self, forKey: .songOrderQuestions)

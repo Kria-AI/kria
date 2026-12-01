@@ -259,7 +259,7 @@
   },
   "en/phone/sentence": {
    "platform_sensitive": true,
-   "sha256": "59dcb936494f2d5ffdcdf8575331fe552bafb2f98d46da98fae89014b28bb629"
+   "sha256": "7932a05db9b1d9d016403660a2a9736f4abd5751b51e581978f1884e1feb8616"
   },
   "en/phone/static": {
    "platform_sensitive": true,
@@ -531,7 +531,7 @@
   },
   "tr/phone/sentence": {
    "platform_sensitive": true,
-   "sha256": "05709ad186d3ff98ed69fe1cbd0417e607a87741ff0499613e47b852d17febdf"
+   "sha256": "5d3b0588134aed08fb29838bdff033941e42f694027240ab4f31929dcd535502"
   },
   "tr/phone/static": {
    "platform_sensitive": true,

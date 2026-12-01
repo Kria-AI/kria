@@ -2,7 +2,7 @@
         ios-generate ios-build ios-test ios-verify \
         kria-replay kria-replay-job verify-kria verify-kria-turns verify-protected-text verify-phone-render verify-converge \
         local-render local-render-build local-render-up local-render-down \
-        local-render-logs local-render-migrate verify-overlays verify-intro-scenes verify-intro-styles verify-motion-performance \
+        local-render-logs local-render-migrate verify-overlays verify-intro-scenes verify-intro-styles verify-motion-performance verify-scenes \
         carousel-capture carousel-verify verify-editor-timeline \
         workspace-pull workspace-push workspace-status \
         check-test-registries sync-test-registries
@@ -204,6 +204,28 @@ verify-intro-styles:
 		-e NOVA_IN_PROD_IMAGE=1 \
 		-v "$(INTRO_STYLES_VERIFY_HOST_OUT):/app/.intro-styles-verify" \
 		api python -m app.cli.verify_intro_styles --out /app/.intro-styles-verify
+
+# ── Generated-scene render check (KRI-1705) ──────────────────────────────────
+# Renders the five reference scenes (src/apps/api/prompts/scene_references/) in the prod image
+# at the shared-cpu-4x worker's size, then runs the failure list and five negative controls
+# that must fail. Outputs .scene-verify/{report.json,montage.png} plus one MP4 per reference;
+# read the montage. See docs/pipelines/generated-scenes.md.
+#   make verify-scenes
+#   make verify-scenes SCENE_ARGS="--only big_number"
+SCENE_VERIFY_OUT ?= .scene-verify
+SCENE_VERIFY_HOST_OUT := $(abspath $(SCENE_VERIFY_OUT))
+SCENE_ARGS ?=
+
+verify-scenes:
+	@mkdir -p $(SCENE_VERIFY_OUT)
+	@# compose needs the file to parse the service; the run below passes no secrets.
+	@[ -f .env.local-render ] || touch .env.local-render
+	$(LOCAL_RENDER_COMPOSE) build api
+	docker run --rm --cpus=4 --memory=4g --network none \
+		-e STORAGE_BUCKET=scene-verify -e DATABASE_URL=postgresql://unused@localhost/unused \
+		-e NOVA_IN_PROD_IMAGE=1 \
+		-v "$(SCENE_VERIFY_HOST_OUT):/app/.scene-verify" \
+		nova-render-api:local python -m app.cli.verify_scenes --out /app/.scene-verify $(SCENE_ARGS)
 
 # Maximum accepted Creator Block workload in the production image. The CLI
 # renders the 360-frame weighted ceiling plus the 12-block/96-asset ceiling,

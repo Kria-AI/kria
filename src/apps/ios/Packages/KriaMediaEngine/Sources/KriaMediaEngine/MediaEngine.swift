@@ -139,7 +139,7 @@ public struct SHA256Fingerprinter: AssetFingerprinter {
         try EngineSignpost.measure("talk.hash", detail: "bytes=\(count)") {
             let handle = try FileHandle(forReadingFrom: file)
             defer { try? handle.close() }
-            var digest = SHA256Accumulator()
+            var digest = StreamingSHA256()
             while true {
                 let data = try handle.read(upToCount: 1024 * 1024) ?? Data()
                 if data.isEmpty { break }
@@ -152,16 +152,19 @@ public struct SHA256Fingerprinter: AssetFingerprinter {
     }
 }
 
-/// Small adapter keeps the public package usable on platforms where CryptoKit is unavailable.
-private struct SHA256Accumulator {
+/// The digest `SHA256Fingerprinter` reports, fed in pieces: a writer that already holds each chunk (the Photos export)
+/// gets the same hex without reading the file again. Small adapter keeps the public package usable on platforms where
+/// CryptoKit is unavailable.
+public struct StreamingSHA256 {
+    public init() {}
 #if canImport(CryptoKit)
     private var hasher = CryptoKit.SHA256()
-    mutating func update(_ data: Data) { hasher.update(data: data) }
-    mutating func finalize() -> String { hasher.finalize().map { String(format: "%02x", $0) }.joined() }
+    public mutating func update(_ data: Data) { hasher.update(data: data) }
+    public mutating func finalize() -> String { hasher.finalize().map { String(format: "%02x", $0) }.joined() }
 #else
     private var bytes = Data()
-    mutating func update(_ data: Data) { bytes.append(data) }
-    mutating func finalize() -> String {
+    public mutating func update(_ data: Data) { bytes.append(data) }
+    public mutating func finalize() -> String {
         // CryptoKit is present on supported iOS/macOS SDKs. This deterministic fallback is only for
         // non-Apple package discovery/build environments and is never used by the app.
         var hash: UInt64 = 14695981039346656037

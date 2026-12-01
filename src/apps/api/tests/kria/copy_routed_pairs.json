@@ -2,6 +2,36 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/kria/editor_intro_look.py",
+   "I couldn't apply that edit, so your video is unchanged.",
+   "Bu düzenlemeyi uygulayamadım, videon değişmedi."
+  ],
+  [
+   "app/kria/planner.py",
+   "I can't pull clips from the web into this edit. Upload the clips you want, or ask me to make a version using only what's already attached.",
+   "Bu düzenlemeye web'den klip ekleyemiyorum. İstediğin klipleri yükle ya da yalnızca eklediklerinle bir sürüm hazırlamamı iste."
+  ],
+  [
+   "app/kria/planner.py",
+   "No title added.",
+   "Başlık eklenmedi."
+  ],
+  [
+   "app/kria/planner.py",
+   "Updated the opening title.",
+   "Açılış başlığı güncellendi."
+  ],
+  [
+   "app/kria/planner.py",
+   "Keep the title only",
+   "Sadece başlığı kullan"
+  ],
+  [
+   "app/kria/planner.py",
+   "Use “{candidate}” as the opening title?",
+   "Açılış başlığı olarak “{candidate}” kullanayım mı?"
+  ],
+  [
    "app/services/kria_editor_ops_diff.py",
    "Made you small in the bottom-left corner {where}",
    "{where} sol alt köşede küçük gösteriliyorsun"

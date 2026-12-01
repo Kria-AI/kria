@@ -1,0 +1,943 @@
+{
+  "title": "bu y\u0131l\u0131n en b\u00fcy\u00fck tasar\u0131m trendi \u015fu an",
+  "canvas": {
+    "width": 1080,
+    "height": 1920
+  },
+  "preview": {
+    "media_id": "analysis-proxy-ios-day.mp4",
+    "media_kind": "video",
+    "at_s": 1.2,
+    "time_s": 1.2,
+    "text_layers": [
+      {
+        "id": "preview-0",
+        "start": 0.0,
+        "end": 3.0,
+        "anchor_x": 540.0,
+        "anchor_y": 272.448,
+        "rotation_degrees": 0.0,
+        "runs": [
+          {
+            "text": "BU",
+            "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+            "font_size": 124.0,
+            "x": 461.0739974975586,
+            "baseline_y": 315.948,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 27,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 148,
+                "x": 76.26000213623047,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9019607843137255,
+              "green": 1.0,
+              "blue": 0.0,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          }
+        ],
+        "effect": "fade-in"
+      },
+      {
+        "id": "preview-1",
+        "start": 0.0,
+        "end": 3.0,
+        "anchor_x": 540.0,
+        "anchor_y": 494.97599999999994,
+        "rotation_degrees": 0.0,
+        "runs": [
+          {
+            "text": "y\u0131l\u0131n en",
+            "font_asset_id": "font-Zeyada-Regular.ttf",
+            "font_size": 150.0,
+            "x": 341.1474609375,
+            "baseline_y": 513.7924062499999,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 92,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 236,
+                "x": 61.083984375,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 79,
+                "x": 95.80078125,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 236,
+                "x": 137.40234375,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 81,
+                "x": 172.119140625,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 3,
+                "x": 230.56640625,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 72,
+                "x": 286.81640625,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 81,
+                "x": 339.2578125,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9019607843137255,
+              "green": 1.0,
+              "blue": 0.0,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          }
+        ],
+        "effect": "ink-reveal",
+        "reveal_bounds": {
+          "left": 299.1474609375,
+          "top": 334.97599999999994,
+          "right": 780.8525390625,
+          "bottom": 662.9759999999999
+        }
+      },
+      {
+        "id": "preview-2",
+        "start": 0.0,
+        "end": 3.0,
+        "anchor_x": 540.0,
+        "anchor_y": 881.472,
+        "rotation_degrees": 0.0,
+        "runs": [
+          {
+            "text": "B\u00dcY\u00dcK",
+            "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+            "font_size": 124.0,
+            "x": 339.42999267578125,
+            "baseline_y": 760.972,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 27,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 153,
+                "x": 76.26000213623047,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 175,
+                "x": 157.8520050048828,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 153,
+                "x": 236.22000122070312,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 85,
+                "x": 317.81200408935547,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9019607843137255,
+              "green": 1.0,
+              "blue": 0.0,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          },
+          {
+            "text": "TASARIM",
+            "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+            "font_size": 124.0,
+            "x": 274.5780029296875,
+            "baseline_y": 924.972,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 143,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 1,
+                "x": 72.29199981689453,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 136,
+                "x": 157.3560028076172,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 1,
+                "x": 229.1520004272461,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 132,
+                "x": 314.21600341796875,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 68,
+                "x": 390.6000061035156,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 93,
+                "x": 423.95600509643555,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9019607843137255,
+              "green": 1.0,
+              "blue": 0.0,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          },
+          {
+            "text": "TREND\u0130 \u015eU AN",
+            "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+            "font_size": 124.0,
+            "x": 134.21002197265625,
+            "baseline_y": 1088.972,
+            "letter_spacing": 0.0,
+            "shaped": false,
+            "glyphs": [
+              {
+                "glyph_id": 143,
+                "x": 0.0,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 132,
+                "x": 72.29199981689453,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 38,
+                "x": 148.6760025024414,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 94,
+                "x": 219.97600555419922,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 34,
+                "x": 306.0320053100586,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 75,
+                "x": 389.2360076904297,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 515,
+                "x": 422.5920066833496,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 139,
+                "x": 454.8320083618164,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 148,
+                "x": 526.6280059814453,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 515,
+                "x": 608.2200088500977,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 1,
+                "x": 640.4600105285645,
+                "y": 0.0
+              },
+              {
+                "glyph_id": 94,
+                "x": 725.5240135192871,
+                "y": 0.0
+              }
+            ],
+            "fill": {
+              "red": 0.9019607843137255,
+              "green": 1.0,
+              "blue": 0.0,
+              "alpha": 1.0
+            },
+            "stroke": {
+              "red": 0.0,
+              "green": 0.0,
+              "blue": 0.0,
+              "alpha": 0.9019607843137255
+            },
+            "stroke_width": 0.0,
+            "blur_layers": [
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.45098039215686275
+                },
+                "sigma": 14.0,
+                "dx": 0.0,
+                "dy": 8.0
+              },
+              {
+                "alpha_power": 1,
+                "color": {
+                  "red": 0.0,
+                  "green": 0.0,
+                  "blue": 0.0,
+                  "alpha": 0.7843137254901961
+                },
+                "sigma": 3.0,
+                "dx": 0.0,
+                "dy": 2.0
+              }
+            ]
+          }
+        ],
+        "effect": "fade-in"
+      }
+    ],
+    "fonts": {
+      "font-HankenGrotesk-ExtraBold.ttf": "HankenGrotesk-ExtraBold.ttf",
+      "font-Zeyada-Regular.ttf": "Zeyada-Regular.ttf"
+    }
+  },
+  "layers": [
+    {
+      "id": "text-0",
+      "start": 0.0,
+      "end": 2.2,
+      "anchor_x": 540.0,
+      "anchor_y": 272.448,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "text": "BU",
+          "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+          "font_size": 124.0,
+          "x": 461.0739974975586,
+          "baseline_y": 315.948,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 27,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 148,
+              "x": 76.26000213623047,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9019607843137255,
+            "green": 1.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        }
+      ],
+      "effect": "fade-in"
+    },
+    {
+      "id": "text-1",
+      "start": 0.0,
+      "end": 2.2,
+      "anchor_x": 540.0,
+      "anchor_y": 494.97599999999994,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "text": "y\u0131l\u0131n en",
+          "font_asset_id": "font-Zeyada-Regular.ttf",
+          "font_size": 150.0,
+          "x": 341.1474609375,
+          "baseline_y": 513.7924062499999,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 92,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 236,
+              "x": 61.083984375,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 79,
+              "x": 95.80078125,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 236,
+              "x": 137.40234375,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 81,
+              "x": 172.119140625,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 3,
+              "x": 230.56640625,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 72,
+              "x": 286.81640625,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 81,
+              "x": 339.2578125,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9019607843137255,
+            "green": 1.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        }
+      ],
+      "effect": "ink-reveal",
+      "reveal_bounds": {
+        "left": 299.1474609375,
+        "top": 334.97599999999994,
+        "right": 780.8525390625,
+        "bottom": 662.9759999999999
+      }
+    },
+    {
+      "id": "text-2",
+      "start": 0.0,
+      "end": 2.2,
+      "anchor_x": 540.0,
+      "anchor_y": 881.472,
+      "rotation_degrees": 0.0,
+      "runs": [
+        {
+          "text": "B\u00dcY\u00dcK",
+          "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+          "font_size": 124.0,
+          "x": 339.42999267578125,
+          "baseline_y": 760.972,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 27,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 153,
+              "x": 76.26000213623047,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 175,
+              "x": 157.8520050048828,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 153,
+              "x": 236.22000122070312,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 85,
+              "x": 317.81200408935547,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9019607843137255,
+            "green": 1.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        },
+        {
+          "text": "TASARIM",
+          "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+          "font_size": 124.0,
+          "x": 274.5780029296875,
+          "baseline_y": 924.972,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 143,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 1,
+              "x": 72.29199981689453,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 136,
+              "x": 157.3560028076172,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 1,
+              "x": 229.1520004272461,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 132,
+              "x": 314.21600341796875,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 68,
+              "x": 390.6000061035156,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 93,
+              "x": 423.95600509643555,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9019607843137255,
+            "green": 1.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        },
+        {
+          "text": "TREND\u0130 \u015eU AN",
+          "font_asset_id": "font-HankenGrotesk-ExtraBold.ttf",
+          "font_size": 124.0,
+          "x": 134.21002197265625,
+          "baseline_y": 1088.972,
+          "letter_spacing": 0.0,
+          "shaped": false,
+          "glyphs": [
+            {
+              "glyph_id": 143,
+              "x": 0.0,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 132,
+              "x": 72.29199981689453,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 38,
+              "x": 148.6760025024414,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 94,
+              "x": 219.97600555419922,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 34,
+              "x": 306.0320053100586,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 75,
+              "x": 389.2360076904297,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 515,
+              "x": 422.5920066833496,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 139,
+              "x": 454.8320083618164,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 148,
+              "x": 526.6280059814453,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 515,
+              "x": 608.2200088500977,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 1,
+              "x": 640.4600105285645,
+              "y": 0.0
+            },
+            {
+              "glyph_id": 94,
+              "x": 725.5240135192871,
+              "y": 0.0
+            }
+          ],
+          "fill": {
+            "red": 0.9019607843137255,
+            "green": 1.0,
+            "blue": 0.0,
+            "alpha": 1.0
+          },
+          "stroke": {
+            "red": 0.0,
+            "green": 0.0,
+            "blue": 0.0,
+            "alpha": 0.9019607843137255
+          },
+          "stroke_width": 0.0,
+          "blur_layers": [
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.45098039215686275
+              },
+              "sigma": 14.0,
+              "dx": 0.0,
+              "dy": 8.0
+            },
+            {
+              "alpha_power": 1,
+              "color": {
+                "red": 0.0,
+                "green": 0.0,
+                "blue": 0.0,
+                "alpha": 0.7843137254901961
+              },
+              "sigma": 3.0,
+              "dx": 0.0,
+              "dy": 2.0
+            }
+          ]
+        }
+      ],
+      "effect": "fade-in"
+    }
+  ],
+  "fonts": {
+    "font-HankenGrotesk-ExtraBold.ttf": "HankenGrotesk-ExtraBold.ttf",
+    "font-Zeyada-Regular.ttf": "Zeyada-Regular.ttf"
+  }
+}

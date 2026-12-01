@@ -50,6 +50,20 @@
     "src/apps/ios/Kria/Features/NativeEditorSession.swift": [
       "refreshDeviceRender",
       "deviceRenderPresentationChanged",
+      "readPublishedPreviewWhenItLands",
+      "loadForEditorOpen",
+      "performOpen",
+      "revalidateAfterFrame",
+      "revalidateOpenFromDisk",
+      "rememberOpenSnapshot",
+      "prepareSourcePreview",
+      "load",
+      "admitPreviewFrame",
+      "endPreviewPresentation",
+      "keepPreviewThroughSaveRebase",
+      "resolveDeviceRecipeAudio",
+      "loadPhoneNarratedSeeds",
+      "previewDeviceRender",
       "deviceRenderNeedsRetry",
       "saveOnce",
       "startPreviewRefresh",
@@ -59,7 +73,8 @@
       "surfaceDeviceRenderFailure",
       "runPromptRevisionSync",
       "handleRefreshFailure",
-      "deviceRenderRetryMessage"
+      "deviceRenderRetryMessage",
+      "updatePreviewInPlace"
     ],
     "src/apps/ios/Kria/Features/ChatWorkspaceView.swift": [
       "refreshCapabilities",
@@ -123,6 +138,14 @@
     ],
     "src/apps/ios/Kria/Features/NativeEditorView.swift": [
       "reviewRetryInChat"
+    ],
+    "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/LivePreviewComposition.swift": [
+      "update",
+      "updateText",
+      "apply"
+    ],
+    "src/apps/ios/Packages/KriaMediaEngine/Sources/KriaMediaEngine/PreviewUpdatePlan.swift": [
+      "make"
     ]
   },
   "sync_commit": "b12bed356ff155ede19908dec43ef89b4c0062df",

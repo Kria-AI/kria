@@ -226,10 +226,13 @@ ZONES: dict[str, str | None] = {"above_head": None, "top_left": "top_left", "mid
 ENTRANCES: dict[str, tuple[str, str]] = {
     "fade": ("fade-in", "fade-in"),
     "rise": ("slide-up", "fade-in"),
-    "pop": ("pop-in", "pop-in"),
+    "pop": ("fade-in", "fade-in"),
     "ink": ("fade-in", "ink-reveal"),
     "pen": ("fade-in", "handwriting"),
 }
+# KRI-1702: Pop is retired. The seeded pick may still land on it (the pool stays put so no look
+# reshuffles) and it draws Fade; the model is never offered it.
+RETIRED_ENTRANCES: dict[str, str] = {"pop": "fade"}
 # Slugs of the seeded creator sound library (`scripts/sfx_library/catalog.py`); "none" = silent.
 SILENT = "none"
 SOUNDS: tuple[str, ...] = (
@@ -637,13 +640,17 @@ def preflight_rows(rows: list[dict[str, Any]], position: str | None, canvas: Any
     if not placement_is_clean(receipt):
         return "placement_unclean"
     return _ink_problem(
-        placed, faces=[__getattr__("TYPICAL_FACE")], captions=__getattr__("TYPICAL_CAPTIONS")
+        placed,
+        canvas=canvas,
+        faces=[__getattr__("TYPICAL_FACE")],
+        captions=__getattr__("TYPICAL_CAPTIONS"),
     )
 
 
 def _ink_problem(
     placed: list[dict[str, Any]],
     *,
+    canvas: Any,
     faces: Sequence[NormalizedBox],
     captions: NormalizedBox,
     cards: Sequence[NormalizedBox] = (),
@@ -655,7 +662,9 @@ def _ink_problem(
     from app.services.phone_card_layout import boxes_intersect  # noqa: PLC0415
 
     for row in placed:
-        bare = ov.render_overlay_frame({**overlay_for_row(row), "shadow_enabled": False})
+        bare = ov.render_overlay_frame(
+            {**overlay_for_row(row), "shadow_enabled": False}, render_canvas=canvas
+        )
         bbox = ov.text_bbox(bare)
         if bbox is None:
             return "ink_off_zone"
@@ -838,6 +847,7 @@ def _compile_with_props(
         return IntroCompile(None, "props_do_not_fit", card_layout=layout.reason)
     unsat = _ink_problem(
         layout.rows,
+        canvas=canvas,
         faces=stage.faces,
         captions=stage.caption_box,
         cards=[card.box for card in layout.cards],

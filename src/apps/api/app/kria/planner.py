@@ -182,6 +182,7 @@ from app.kria.turn_outcome import (
     refusal_diagnostics,
     stamp_outcome,
 )
+from app.kria.venue_copy import after_opening_venue
 from app.kria.voiceover_clips import keep_every_voiceover_clip
 from app.models import (
     ContentPlan,
@@ -230,6 +231,7 @@ from app.services.choice_questions import (
     SIMPLER_VERSION_REASON,
     ChoiceCapability,
     answered_brief,
+    answers_intro_look_card,
     ask_user_choice,
     build_choice_question,
     change_request_selected,
@@ -265,6 +267,7 @@ from app.services.clip_pick_collisions import plan_without_pick_collisions
 from app.services.clip_selection import answered_rows, fold_clip_selections
 from app.services.clip_understanding import understanding_incomplete
 from app.services.creative_copy_decisions import (
+    OPT_APPROVE_TITLE_ONLY,
     CreativeCopyState,
     authorship_question,
     bind_approved_copy,
@@ -2477,11 +2480,12 @@ async def _copilot_clip_context(
             "kria_copilot_background_pool_unavailable", thread_id=str(thread_id), exc_info=True
         )
     try:
-        # KRI-1253: the generated images the creator accepted, which chat may place as a picture
-        # card. No query unless the card's flag is on and this is a phone Talking edit.
+        # KRI-1253 / KRI-1706: the generated images the creator accepted and the scenes made for
+        # this item, which chat may place as cards. No query unless one of their switches is on
+        # for this account and this is a phone Talking edit.
         from app.services import generated_overlay_pool  # noqa: PLC0415
 
-        if generated_overlay_pool.enabled_for(variant):
+        if generated_overlay_pool.enabled_for(variant, thread.creator_id):
             generated = await generated_overlay_pool.load_pool(db, item.id, thread.creator_id)
             if generated:
                 context["generated_overlay_pool"] = generated
@@ -3064,7 +3068,7 @@ async def _load_editor_target(
         compile_check=editor_compile_check(
             job,
             variant,
-            pool_assets=generated_overlay_pool.paths_by_asset_id(
+            pool_assets=generated_overlay_pool.pool_by_asset_id(
                 (clip_context or {}).get("generated_overlay_pool") or []
             ),
         ),
@@ -3212,6 +3216,42 @@ async def _plan_editor_revision(
         )
     if target is None:
         return None
+    if title_answer is not None and title_answer.title_only:
+        if not title_answer.state.approved:
+            return KriaTurnPlan(
+                mode="respond",
+                turn_value="decision",
+                response=say(en="No title added.", tr="Başlık eklenmedi."),
+            )
+        from app.kria import editor_intro_look  # noqa: PLC0415
+
+        job = await db.get(Job, target.job_id)
+        if (
+            job is not None
+            and settings.kria_choice_questions_enabled
+            and settings.intro_scene_for(job.user_id)
+        ):
+            styled = await editor_intro_look.stage_approved_title(
+                title_answer.state.approved,
+                job=job,
+                variant=target.variant,
+                item=item,
+                duration=float(target.snapshot.get("total_duration_s") or 0.0),
+                stage=adapt_editor_action,
+            )
+            if styled is not None:
+                return styled
+        ops = _with_settled_title([], title_answer.state, target.snapshot)
+        plan = adapt_editor_action(
+            reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."), ops=ops
+        )
+        if target.recovery_basis is not None:
+            return plan.model_copy(
+                update={"diagnostics": {"editor_recovery_basis": target.recovery_basis._asdict()}}
+            )
+        if target.last_ready is not None:
+            return plan.model_copy(update={"diagnostics": {"editor_last_ready": target.last_ready}})
+        return plan
     # KRI-1560: her answer to the titles question settles the title, and the rest of the message
     # that asked for it ("and bigger captions") is done now, in this one editor call.
     if title_answer is not None:
@@ -3245,7 +3285,7 @@ async def _plan_editor_revision(
     )
     ops = [] if preview_only else list(response.ops or [])
     if title_answer is not None:
-        ops = _with_settled_title(ops, title_answer.state)
+        ops = _with_settled_title(ops, title_answer.state, target.snapshot)
     if (
         ops
         and editor_state is not None
@@ -3316,7 +3356,12 @@ async def _plan_editor_revision(
     if ops and title_answer is None and _writes_unasked_title(ops, user_message, target):
         # KRI-1560: the editor model wrote an opening title of its own on a draft that has
         # none (prod thread 1b8974a0, "Renk Kavgası"); she picks from her own words instead.
-        return await _title_question_plan(db, item=item, request=user_message)
+        return await _title_question_plan(
+            db,
+            item=item,
+            request=user_message,
+            more_asks=any(_opening_words(op) is None for op in ops),
+        )
     if ops:
         plan = adapt_editor_action(
             reply=_phone_editor_reply(response.reply),
@@ -3697,6 +3742,10 @@ async def _load_creator_inputs(
         ],
         capability_manifest=manifest_for_model,
         creative_copy_state=compact_copy_state,
+        montage_external_visuals=(
+            settings.clip_intents_enabled
+            and getattr(manifest_for_model, "edit_format", None) == "montage"
+        ),
         # KRI-520: bound per Kria turn by the task; None leaves the prompt unchanged.
         reply_language=current_reply_language(),
         # KRI-815: footage attached and no voiceover (the claim's own predicate).
@@ -4029,8 +4078,9 @@ async def _rerun_after_stale_refusal(
     creator_id: uuid.UUID,
     inputs: _CreatorInputs,
     creator_agent_session_id: uuid.UUID | None,
+    note: str | None = None,
 ) -> MainCreatorOutput | None:
-    """The Main Creator's answer to ONE corrective re-run, else None (the first answer stands).
+    """The Main Creator's answer to ONE corrective re-run, else None.
 
     The model declined an ask the server's own gates say this edit builds (thread 6fa36e51).
     No re-run when the turn has no room for another model call; a failed re-run never costs the
@@ -4054,7 +4104,8 @@ async def _rerun_after_stale_refusal(
                 inputs,
                 agent_input=inputs.agent_input.model_copy(
                     update={
-                        "server_note": ask_refusals.correction_note(
+                        "server_note": note
+                        or ask_refusals.correction_note(
                             capability,
                             inserts_open=bool(
                                 insert_clip_candidates(inputs.agent_input.capability_manifest)
@@ -4084,6 +4135,44 @@ async def _rerun_after_stale_refusal(
         return None
 
 
+def _creator_planning_failed_detail() -> str:
+    return say(
+        en="I couldn't turn that into a plan this time.",
+        tr="Bu sefer bunu bir plana dönüştüremedim.",
+    )
+
+
+def _venue_follow_on_as_closing_candidate(
+    output: MainCreatorOutput,
+    brief: CreativeBrief | None,
+    inputs: _CreatorInputs,
+    user_message: str,
+) -> bool:
+    if brief is None or not isinstance(output.action, AskUser):
+        return False
+    decision = getattr(output, "creative_decision", None)
+    if (
+        decision is None
+        or decision.target != "closing_title"
+        or decision.status not in {"candidate", "delegated"}
+        or not decision.proposed_text
+        or (getattr(inputs, "creative_copy_state", None) or {}).get("closing_title") is not None
+    ):
+        return False
+    live = brief.live()
+    if any(req.kind == "text" and req.facts.get("closing") for req in live):
+        return False
+    if not any(req.kind == "text" and req.scope == "title" and req.literal for req in live):
+        return False
+    return any(
+        loose_text(user_message) == loose_text(venue)
+        and loose_text(decision.proposed_text) == loose_text(location)
+        for req in live
+        if (details := after_opening_venue(req)) is not None
+        for venue, location in (details,)
+    )
+
+
 async def _plan_from_creator_output(
     db: AsyncSession,
     *,
@@ -4107,8 +4196,41 @@ async def _plan_from_creator_output(
     when it is not ``output``.
     """
     replaced: MainCreatorOutput | None = None
-    capability = stale_capability_refusal(output.action, manifest, effective_brief)
-    if capability is not None:
+    user_message = rest.get("user_message", "")
+    misplaced_venue = _venue_follow_on_as_closing_candidate(
+        output, effective_brief, inputs, user_message
+    )
+    if misplaced_venue:
+        replaced = await _rerun_after_stale_refusal(
+            db,
+            capability="venue_follow_on_as_closing_title",
+            thread_id=thread_id,
+            item_id=item_id,
+            creator_id=creator_id,
+            inputs=rerun_inputs or inputs,
+            creator_agent_session_id=creator_agent_session_id,
+            note=(
+                "The creator repeated the venue already named in their request. Keep their "
+                "opening title exactly as written, and show the venue name and location after "
+                "that title, not as a closing title or a caption on a selected clip. Do not ask "
+                "them to approve the city on its own."
+            ),
+        )
+        if replaced is None or _venue_follow_on_as_closing_candidate(
+            replaced, effective_brief, inputs, user_message
+        ):
+            return PlannedKriaTurn(
+                plan=KriaTurnPlan(
+                    mode="respond",
+                    turn_value="recovery",
+                    response=_creator_planning_failed_detail(),
+                    diagnostics=refusal_diagnostics("venue_follow_on_as_closing_title"),
+                ),
+                manifest_hash=manifest.manifest_hash,
+                context_hash=manifest.context_hash,
+            )
+    capability = stale_capability_refusal((replaced or output).action, manifest, effective_brief)
+    if capability is not None and not misplaced_venue:
         replaced = await _rerun_after_stale_refusal(
             db,
             capability=capability,
@@ -4174,6 +4296,31 @@ async def _plan_creator_answer(
     wording question while the clip checks run, so a clip picker they end on is asked in
     the same reply instead of one full re-plan later.
     """
+    if (
+        settings.clip_intents_enabled
+        and isinstance(output.action, AskUser)
+        and output.action.reason_code == "external_visuals_unavailable"
+        and getattr(manifest, "edit_format", None) == "montage"
+    ):
+        return PlannedKriaTurn(
+            plan=KriaTurnPlan(
+                mode="respond",
+                turn_value="recovery",
+                diagnostics=refusal_diagnostics("external_visuals_unavailable"),
+                response=say(
+                    en=(
+                        "I can't pull clips from the web into this edit. Upload the clips you "
+                        "want, or ask me to make a version using only what's already attached."
+                    ),
+                    tr=(
+                        "Bu düzenlemeye web'den klip ekleyemiyorum. İstediğin klipleri yükle "
+                        "ya da yalnızca eklediklerinle bir sürüm hazırlamamı iste."
+                    ),
+                ),
+            ),
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+        )
     if isinstance(output.action, DraftVoiceoverScript):
         return await _plan_voiceover_script(
             db,
@@ -6227,6 +6374,7 @@ async def _chat_title_turn(
     manifest: Any,
     request: str,
     more_asks: bool,
+    other_requirement_ids: Sequence[str] = (),
 ) -> PlannedKriaTurn:
     """KRI-1560: a chat ask for a title on a finished draft, answered with ONE question.
 
@@ -6251,6 +6399,13 @@ async def _chat_title_turn(
             context_hash=manifest.context_hash,
         )
     )
+    question = dict(turn.plan.choice_question or {})
+    question["editor_title_request"] = {
+        "ask": request,
+        "other_requirement_ids": list(other_requirement_ids),
+        "more_asks": more_asks,
+    }
+    turn = replace(turn, plan=turn.plan.model_copy(update={"choice_question": question}))
     if not more_asks:
         return turn
     rest = say(
@@ -6305,6 +6460,42 @@ class _TitleAnswer(NamedTuple):
 
     state: CreativeCopyState
     ask: str
+    editor_request: Mapping[str, Any] | None = None
+    title_only: bool = False
+
+
+def _editor_title_request(
+    events: Sequence[tuple[str, Any]], digest: str
+) -> Mapping[str, Any] | None:
+    """The saved scope of the latest opening-title discussion, never a rebuild's question."""
+    answered: set[str] = set()
+    for role, payload in reversed(events):
+        if role == "user":
+            selection = payload.get("choice_selection")
+            if isinstance(selection, Mapping):
+                option = str(selection.get("option_key") or "")
+                if option in {"approve", OPT_APPROVE_TITLE_ONLY, "cancel"} or option.startswith(
+                    "title_"
+                ):
+                    answered.add(str(selection.get("question_id")))
+            continue
+        if role != "assistant":
+            continue
+        resolution = payload.get("creative_copy_resolution")
+        if isinstance(resolution, Mapping) and resolution.get("target") == "opening_title":
+            return None
+        question = payload.get("choice_question")
+        if not isinstance(question, Mapping) or question.get("creative_target") != "opening_title":
+            continue
+        if (
+            question.get("dependency_digest") != digest
+            or str(question.get("question_id")) in answered
+        ):
+            return None
+        context = question.get("editor_title_request")
+        if isinstance(context, Mapping):
+            return context
+    return None
 
 
 def _title_answer_in(events: Sequence[tuple[str, Any]], *, digest: str) -> _TitleAnswer | None:
@@ -6335,7 +6526,14 @@ def _title_answer_in(events: Sequence[tuple[str, Any]], *, digest: str) -> _Titl
         ),
         "",
     )
-    return _TitleAnswer(after, ask)
+    context = _editor_title_request(events[:last], digest)
+    selection = events[last][1].get("choice_selection") or {}
+    if context is not None:
+        ask = str(context.get("ask") or ask)
+    title_only = context is not None and (
+        not context.get("more_asks") or selection.get("option_key") == OPT_APPROVE_TITLE_ONLY
+    )
+    return _TitleAnswer(after, ask, context, title_only)
 
 
 def _settled_title_note(state: CreativeCopyState) -> str:
@@ -6348,19 +6546,56 @@ def _settled_title_note(state: CreativeCopyState) -> str:
     return "Opening title: she chose no title; do not add one."
 
 
-def _with_settled_title(ops: Sequence[Any], state: CreativeCopyState) -> list[Any]:
-    """The editor's ops with the title she settled: her exact words, or none at all.
+def _with_settled_title(
+    ops: Sequence[Any], state: CreativeCopyState, snapshot: dict[str, Any]
+) -> list[Any]:
+    """Materialize the selected title in the native editor's timed text lane."""
+    from types import SimpleNamespace  # noqa: PLC0415
 
-    Any opening words the model wrote are dropped (they are not hers), so the edit carries the
-    title exactly once, or never after "No title".
-    """
-    kept = [op for op in ops if _opening_words(op) is None]
-    if state.approved:
-        kept.append({"op": "set_title", "title": state.approved})
+    from app.services.kria_editor_ops_text import title_bar_ids  # noqa: PLC0415
+    from app.services.suggestions.context import title_bar  # noqa: PLC0415
+
+    existing = title_bar(SimpleNamespace(snapshot=snapshot), editor_ids=title_bar_ids(snapshot))
+    title_id = existing[1].get("id") if existing is not None else None
+    title_index = next(
+        (
+            index
+            for index, bar in enumerate(snapshot.get("text_bars") or [])
+            if title_id and isinstance(bar, Mapping) and bar.get("id") == title_id
+        ),
+        None,
+    )
+    kept = [
+        op
+        for op in ops
+        if _opening_words(op) is None
+        and not (
+            isinstance(op, Mapping)
+            and op.get("op") == "edit_text"
+            and title_index is not None
+            and op.get("bar_index") == title_index
+        )
+    ]
+    if not state.approved:
+        return kept
+    if title_index is not None:
+        kept.append({"op": "edit_text", "bar_index": title_index, "text": state.approved})
+    else:
+        kept.append(
+            {
+                "op": "add_text",
+                "text": state.approved,
+                "start_s": 0.0,
+                "end_s": min(3.0, float(snapshot.get("total_duration_s") or 0.0)),
+                "as_title": True,
+            }
+        )
     return kept
 
 
-async def _title_question_plan(db: AsyncSession, *, item: Any, request: str) -> KriaTurnPlan:
+async def _title_question_plan(
+    db: AsyncSession, *, item: Any, request: str, more_asks: bool
+) -> KriaTurnPlan:
     """The titles question for ``item`` (or the older authorship question), as a plan."""
     from sqlalchemy import inspect as sa_inspect  # noqa: PLC0415
 
@@ -6372,9 +6607,16 @@ async def _title_question_plan(db: AsyncSession, *, item: Any, request: str) -> 
     talk = item_talk_sentences(item)
     await db.rollback()  # no connection pinned across the model call
     plan = await _title_options_plan(talk=talk, digest=digest, request=request)
-    if plan is not None:
-        return plan
-    return _authorship_plan(digest)
+    plan = plan or _authorship_plan(digest)
+    question = {
+        **(plan.choice_question or {}),
+        "editor_title_request": {
+            "ask": request,
+            "more_asks": more_asks,
+            "other_requirement_ids": [],
+        },
+    }
+    return plan.model_copy(update={"choice_question": question})
 
 
 def _asks_title_without_words(requirements: Iterable[Any]) -> bool:
@@ -6727,10 +6969,7 @@ def _request_recovery(
             tr="İsteğinin tamamı 12.000 karakter sınırını aşıyor.",
         ),
         # KRI-523: the planner itself failed (not the reading of the request), so say so.
-        "creator_planning_failed": say(
-            en="I couldn't turn that into a plan this time.",
-            tr="Bu sefer bunu bir plana dönüştüremedim.",
-        ),
+        "creator_planning_failed": _creator_planning_failed_detail(),
         "editor_planning_failed": say(
             en="I couldn't prepare those edits this time.",
             tr="Bu sefer bu düzenlemeleri hazırlayamadım.",
@@ -7608,6 +7847,53 @@ async def plan_live_turn(db: AsyncSession, **kwargs) -> PlannedKriaTurn:
         planned = _with_clip_order_entries(planned, turn_order)
         planned = replace(planned, clip_order_groups=dict(turn_order.groups))
     if planned.plan.mode != "act":
+        question = planned.plan.choice_question
+        if isinstance(question, dict) and question.get("creative_target") == "opening_title":
+            digest = media_digest(before)
+            events = await _load_thread_events(db, kwargs["thread_id"])
+            states = fold_creative_copy(events, dependency_digest=digest)
+            state = states.get("opening_title")
+            context = question.get("editor_title_request") or (
+                _editor_title_request(events, digest)
+                if state and state.status in OPEN_COPY_STATES
+                else None
+            )
+            if context is not None:
+                question = {**question, "editor_title_request": context}
+                if question.get("kind") == "creative_copy_wording":
+                    options = [dict(option) for option in question["options"]]
+                    # Bare yes confirms the creator’s exact words, not model copy.
+                    own = question.get("creator_wording_confirmation") or normalize_copy(
+                        kwargs.get("user_message") or ""
+                    ) == question.get("candidate")
+                    if own:
+                        question["creator_wording_confirmation"] = True
+                        approve = next(option for option in options if option["key"] == "approve")
+                        approve["aliases"] = [*approve.get("aliases", []), "yes", "evet"]
+                    if context.get("more_asks"):
+                        options.append(
+                            {
+                                "key": OPT_APPROVE_TITLE_ONLY,
+                                "label": say(en="Keep the title only", tr="Sadece başlığı kullan"),
+                                "aliases": [
+                                    "Keep the title only",
+                                    "Just add the title",
+                                    "Forget about it just add the title",
+                                    "Sadece başlığı kullan",
+                                ],
+                                "recommended": False,
+                            }
+                        )
+                    question["options"] = options
+                planned = replace(
+                    planned,
+                    plan=planned.plan.model_copy(
+                        update={
+                            "choice_question": question,
+                            "response": question_message(question, planned.plan.response),
+                        }
+                    ),
+                )
         return planned
     current = await db.get(PlanItem, kwargs["item_id"], populate_existing=True)
     if current is None:
@@ -9116,6 +9402,37 @@ async def _plan_live_turn(
     creative_copy_pending = any(
         state.status in OPEN_COPY_STATES for state in creative_copy_states.values()
     )
+    from app.kria import editor_intro_look  # noqa: PLC0415
+
+    intro_request = editor_intro_look.request_or_pick(user_message, thread_events)
+    if (
+        intro_request
+        and settings.kria_choice_questions_enabled
+        and settings.intro_scene_for(creator_id)
+        and not creative_copy_pending
+    ):
+        editor_target = await _load_editor_target(
+            db, thread_id=thread_id, item=item, **_state_kw(editor_state)
+        )
+        intro_plan = await editor_intro_look.prepare(
+            intro_request,
+            job=await db.get(Job, editor_target.job_id) if editor_target is not None else None,
+            variant=editor_target.variant if editor_target is not None else None,
+            item=item,
+            stage=adapt_editor_action,
+        )
+        if intro_plan is not None:
+            return PlannedKriaTurn(
+                plan=intro_plan,
+                manifest_hash=manifest.manifest_hash,
+                context_hash=manifest.context_hash,
+            )
+    if isinstance(intro_request, tuple):
+        return PlannedKriaTurn(
+            plan=editor_intro_look.unavailable(),
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+        )
     brief_on = settings.creative_brief_for(creator_id)
     binding_on = settings.brief_binding_for(creator_id)
     latest_job_failed = False
@@ -9229,6 +9546,76 @@ async def _plan_live_turn(
             context_hash=manifest.context_hash,
         )
     prior_brief = await load_latest_brief(db, thread_id) if brief_on else None
+    latest_user_payload = next(
+        (payload for role, payload in reversed(thread_events) if role == "user"), {}
+    )
+    title_only_tap = (
+        title_answer is not None
+        and title_answer.title_only
+        and title_answer.state.approved is not None
+        and isinstance(latest_user_payload.get("choice_selection"), Mapping)
+        and not any(
+            latest_user_payload.get(key)
+            for key in (
+                "clip_selection",
+                "protected_region",
+                "moment_order",
+                "song_order",
+                "song_range",
+            )
+        )
+        and settings.intro_scene_for(creator_id)
+        and len(latest_variants) == 1
+        and editor_intro_look.supported(latest_job, latest_variants[0], item)
+    )
+    if (
+        title_answer is not None
+        and title_answer.editor_request is not None
+        and (not answers_clip_question or title_only_tap)
+    ):
+        updates = await _with_approved_copy(
+            db, thread_id=thread_id, prior=prior_brief, updates=(), states=creative_copy_states
+        )
+        if title_answer.title_only and prior_brief is not None:
+            withdrawn = set(title_answer.editor_request.get("other_requirement_ids") or [])
+            updates = (
+                *updates,
+                *(
+                    BriefUpdate(
+                        operation="remove",
+                        target_requirement_id=req.id,
+                        expected_version=prior_brief.version,
+                    )
+                    for req in prior_brief.live()
+                    if req.id in withdrawn
+                ),
+            )
+        effective = (
+            apply_updates(prior_brief, updates, source_turn_id=None, creator_text=user_message)
+            if brief_on
+            else None
+        )
+        editor_plan = await _plan_editor_revision_with_brief(
+            effective,
+            db,
+            thread_id=thread_id,
+            item=await _refetch_item(db, item_id),
+            user_message=user_message,
+            original_request=title_answer.ask,
+            **_state_kw(editor_state),
+            title_answer=title_answer,
+        )
+        if editor_plan is None:
+            return _editor_target_recovery(manifest)
+        return PlannedKriaTurn(
+            plan=editor_plan,
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+            brief_updates=updates,
+            brief_expected_version=prior_brief.version if prior_brief else 0,
+            brief_route="editor_ops" if brief_on else None,
+            brief_manifest=manifest if brief_on else None,
+        )
     creator_agent_session_id = None
     planning_brief = prior_brief
     extraction_complete = False
@@ -9408,6 +9795,9 @@ async def _plan_live_turn(
                     manifest=manifest,
                     request=user_message,
                     more_asks=len(fresh) > 1,
+                    other_requirement_ids=[
+                        req.id for req in fresh if not (req.kind == "text" and req.scope == "title")
+                    ],
                 )
                 return replace(
                     titles_turn,
@@ -9623,6 +10013,39 @@ async def _plan_live_turn(
             manifest_hash=manifest.manifest_hash,
             context_hash=manifest.context_hash,
         )
+    context = _editor_title_request(thread_events, copy_digest) if creative_copy_pending else None
+    decision = getattr(output, "creative_decision", None)
+    if (
+        context is not None
+        and decision is not None
+        and decision.target == "opening_title"
+        and decision.status == "creator_supplied"
+        and decision.proposed_text
+        and decision.source_evidence
+        and decision.source_evidence in user_message
+        and decision.proposed_text in decision.source_evidence
+    ):
+        question = wording_question(
+            target="opening_title", candidate=decision.proposed_text, dependency_digest=copy_digest
+        )
+        question["creator_wording_confirmation"] = True
+        return PlannedKriaTurn(
+            plan=KriaTurnPlan(
+                mode="respond",
+                turn_value="question",
+                response=question_message(
+                    question,
+                    say(
+                        en="Use “{candidate}” as the opening title?",
+                        tr="Açılış başlığı olarak “{candidate}” kullanayım mı?",
+                        candidate=decision.proposed_text,
+                    ),
+                ),
+                choice_question=question,
+            ),
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+        )
     if not brief_on:
         return await _plan_from_creator_output(
             db,
@@ -9660,6 +10083,9 @@ async def _plan_live_turn(
     # KRI-776: the creator's own moment numbers ride on the brief, whatever the Main
     # Creator's paraphrase kept ("six moments, about 2 seconds each" became a bare order list).
     updates = carry_moment_ask(prior_brief, tuple(unique_updates.values()), user_message)
+    intro_look_answered = answers_clip_question and answers_intro_look_card(thread_events)
+    if intro_look_answered:
+        updates = ()
     updates = await _with_approved_copy(
         db,
         thread_id=thread_id,
@@ -9857,9 +10283,10 @@ async def _plan_live_turn(
         # about the script, so it must not become a timing requirement on the video, and
         # nothing the brief already holds changes.
         return planned
-    updates = _updates_with_rerun(
-        prior_brief, updates, planned.main_creator_output, creator_text=user_message
-    )
+    if not intro_look_answered:
+        updates = _updates_with_rerun(
+            prior_brief, updates, planned.main_creator_output, creator_text=user_message
+        )
     planned, updates, pin_notices = _without_excluded_anchors(
         planned, prior_brief, updates, pin_notices
     )

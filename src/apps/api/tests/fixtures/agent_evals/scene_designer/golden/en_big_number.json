@@ -1,0 +1,92 @@
+{
+  "agent": "nova.compose.scene_designer",
+  "prompt_version": "",
+  "prompt_sha": "2d04a35842ecf575",
+  "input": {
+    "language": "en",
+    "prompt": "Show the 52% as one big number",
+    "passage": [
+      {
+        "text": "fifty-two",
+        "start_s": 0.4,
+        "end_s": 0.68
+      },
+      {
+        "text": "percent",
+        "start_s": 0.72,
+        "end_s": 1.0
+      },
+      {
+        "text": "of",
+        "start_s": 1.04,
+        "end_s": 1.32
+      },
+      {
+        "text": "my",
+        "start_s": 1.36,
+        "end_s": 1.64
+      },
+      {
+        "text": "new",
+        "start_s": 1.68,
+        "end_s": 1.96
+      },
+      {
+        "text": "followers",
+        "start_s": 2.0,
+        "end_s": 2.28
+      },
+      {
+        "text": "this",
+        "start_s": 2.32,
+        "end_s": 2.6
+      },
+      {
+        "text": "month",
+        "start_s": 2.64,
+        "end_s": 2.92
+      },
+      {
+        "text": "came",
+        "start_s": 2.96,
+        "end_s": 3.24
+      },
+      {
+        "text": "from",
+        "start_s": 3.28,
+        "end_s": 3.56
+      },
+      {
+        "text": "one",
+        "start_s": 3.6,
+        "end_s": 3.88
+      },
+      {
+        "text": "single",
+        "start_s": 3.92,
+        "end_s": 4.2
+      },
+      {
+        "text": "video",
+        "start_s": 4.24,
+        "end_s": 4.52
+      }
+    ],
+    "facts": [],
+    "look": {
+      "font": "Inter",
+      "ink": "#F4EFE6",
+      "accent": "#E8B04B",
+      "background": "#16181D"
+    }
+  },
+  "raw_text": "{\"scene\": {\"version\": 1, \"duration_frames\": 124, \"background\": {\"type\": \"gradient\", \"colors\": [\"#16181D\", \"#262830\"], \"angle\": 90}, \"nodes\": [{\"id\": \"kicker\", \"type\": \"text\", \"text\": \"One video did this\", \"size\": 56, \"color\": \"#F4EFE6\", \"width\": 860, \"max_lines\": 1, \"x\": 540, \"y\": 330, \"keyframes\": {\"opacity\": [{\"frame\": 106, \"value\": 0}, {\"frame\": 116, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}, {\"id\": \"share\", \"type\": \"big_number\", \"x\": 540, \"y\": 690, \"value\": 52, \"suffix\": \"%\", \"label\": \"of this month's new followers\", \"size\": 280, \"label_size\": 56, \"width\": 960, \"color\": \"#E8B04B\", \"label_color\": \"#F4EFE6\", \"start_frame\": 0, \"count_frames\": 30}]}, \"facts\": [{\"shown\": \"52%\", \"source\": \"passage\", \"quote\": \"fifty-two percent\"}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-authored answer, NOT recorded model output (no paid run, KRI-1707).",
+    "kind": "big_number",
+    "language": "en",
+    "expect": "designed"
+  }
+}

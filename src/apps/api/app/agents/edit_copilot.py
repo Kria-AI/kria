@@ -169,10 +169,12 @@ log = structlog.get_logger()
 # retime_background_window and the SECTIONS + LAYOUT WINDOWS lines (prompts/edit_copilot_ops/
 # speaker_sections.txt), printed only where the sections gate is open (a protocol 59 build with
 # speakerSections verified), so every other prompt is byte-identical.
-# v138 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# v138 (KRI-1702): Pop is retired for text and captions: {{TEXT_ANIMATION_EDGES}} no longer lists
+# it, "pop in" / "animate in" asks are Fade, and the caption and patch_text examples use fade.
+# v139 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
 # `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
-# including the colour question. Both only where the sections gate is open. (v137 is main's.)
-EDIT_COPILOT_PROMPT_VERSION = "2026-11-30-v138"
+# including the colour question. Both only where the sections gate is open.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-01-v139"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

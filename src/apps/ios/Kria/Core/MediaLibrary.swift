@@ -159,7 +159,7 @@ struct MediaLibraryOriginals: Sendable {
         raw += String(repeating: "=", count: (4 - raw.count % 4) % 4)
         guard let data = Data(base64Encoded: raw), let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let subject = ["sub", "user_id", "email"].compactMap({ payload[$0] as? String }).first else { return nil }
-        return SHA256.hash(data: Data(subject.utf8)).map { String(format: "%02x", $0) }.joined()
+        return AccountSnapshots.owner(subject: subject)
     }
 }
 
