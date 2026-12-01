@@ -56,7 +56,9 @@ import Foundation
 
     func draft(for setID: String) -> OverlayComposeDraft? { drafts[setID] }
     func failure(for setID: String) -> Failure? { failures[setID] }
-    func thumbnail(for operationID: String?) -> URL? { operationID.flatMap { thumbnails[$0] } }
+    func thumbnail(for operationID: String?) -> CachedPicture? {
+        operationID.flatMap { id in thumbnails[id].map { GeneratedMediaOperation.preview(operationID: id, url: $0) } }
+    }
     func isSending(_ setID: String) -> Bool { sending.contains(setID) }
     func isRetrying(set: String, overlay: String) -> Bool { retrying.contains(OverlayDriverMemory.key(set: set, overlay: overlay)) }
 

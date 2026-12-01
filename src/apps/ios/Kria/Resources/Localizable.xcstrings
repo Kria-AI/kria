@@ -2538,6 +2538,22 @@
         }
       }
     },
+    "%lld of %lld characters" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld von %lld Zeichen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld / %lld karakter"
+          }
+        }
+      }
+    },
     "%lld of %lld decided" : {
       "localizations" : {
         "de" : {
@@ -5519,6 +5535,22 @@
         }
       }
     },
+    "Add scenes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szenen hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahne ekle"
+          }
+        }
+      }
+    },
     "Add script" : {
       "localizations" : {
         "de" : {
@@ -5835,6 +5867,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önce şarkını, sonra kliplerini ekle."
+          }
+        }
+      }
+    },
+    "Added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hinzugefügt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eklendi"
           }
         }
       }
@@ -13212,6 +13260,22 @@
         }
       }
     },
+    "Couldn’t take this scene out." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Szene konnte nicht entfernt werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahne çıkarılamadı."
+          }
+        }
+      }
+    },
     "Couldn’t tell Kria which picture is your background. Your take is saved." : {
       "localizations" : {
         "de" : {
@@ -14248,6 +14312,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Katmanlarını anlat"
+          }
+        }
+      }
+    },
+    "Describe your own scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Eigene Szene beschreiben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kendi sahneni anlat"
           }
         }
       }
@@ -20769,6 +20849,22 @@
         }
       }
     },
+    "Kria found no spoken words to build scenes on." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria hat keine gesprochenen Worte gefunden, auf die sich Szenen stützen können."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria, sahnelerin dayanacağı konuşulan bir söz bulamadı."
+          }
+        }
+      }
+    },
     "Kria found only a weak match for this clip." : {
       "localizations" : {
         "de" : {
@@ -22957,6 +23053,22 @@
         }
       }
     },
+    "Make %lld scenes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld Szenen erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld sahne yap"
+          }
+        }
+      }
+    },
     "Make 1 overlay · %@" : {
       "localizations" : {
         "de" : {
@@ -22969,6 +23081,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "1 katman oluştur · %@"
+          }
+        }
+      }
+    },
+    "Make 1 scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "1 Szene erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "1 sahne yap"
           }
         }
       }
@@ -23081,6 +23209,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Katmanları oluştur"
+          }
+        }
+      }
+    },
+    "Make scenes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szenen erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahne yap"
           }
         }
       }
@@ -23241,6 +23385,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Katmanın oluşturuluyor…"
+          }
+        }
+      }
+    },
+    "Making your scenes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Szenen werden erstellt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahnelerin oluşturuluyor"
           }
         }
       }
@@ -33479,6 +33639,23 @@
         }
       }
     },
+    "Review picture for slide %lld" : {
+      "comment" : "Review an AI picture idea for a numbered carousel slide, before generating",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildidee für Folie %lld ansehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld. slaytın görsel fikrini incele"
+          }
+        }
+      }
+    },
     "Review clips" : {
       "localizations" : {
         "de" : {
@@ -34597,6 +34774,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sahne"
+          }
+        }
+      }
+    },
+    "Scenes added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szenen hinzugefügt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahneler eklendi"
           }
         }
       }
@@ -38959,6 +39152,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Çekim değiştirildi"
+          }
+        }
+      }
+    },
+    "Taken out" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Entfernt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Çıkarıldı"
           }
         }
       }
@@ -44189,6 +44398,22 @@
         }
       }
     },
+    "This video is too long for scene ideas." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieses Video ist zu lang für Szenenideen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu video sahne fikirleri için çok uzun."
+          }
+        }
+      }
+    },
     "This video is too long to analyze." : {
       "localizations" : {
         "de" : {
@@ -44233,6 +44458,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Bu video çok uzun. Bu tür bir video en fazla %@ kullanabilir. Kısaltıp tekrar ekle."
+          }
+        }
+      }
+    },
+    "This video is too short for scene ideas." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieses Video ist zu kurz für Szenenideen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu video sahne fikirleri için çok kısa."
           }
         }
       }
@@ -46119,6 +46360,22 @@
         }
       }
     },
+    "Up to %lld scenes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bis zu %lld Szenen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "En fazla %lld sahne"
+          }
+        }
+      }
+    },
     "Update Kria" : {
       "localizations" : {
         "de" : {
@@ -46147,6 +46404,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Çeviri satırı eklemek için Kria'yı güncelle."
+          }
+        }
+      }
+    },
+    "Update Kria to add scenes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aktualisiere Kria, um Szenen hinzuzufügen."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahne eklemek için Kria'yı güncelle."
           }
         }
       }
@@ -48596,6 +48869,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Senin için iyi bir gönderiyi ne yapar?"
+          }
+        }
+      }
+    },
+    "What should the scene show?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Was soll die Szene zeigen?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahnede ne görünsün?"
           }
         }
       }
@@ -51117,6 +51406,38 @@
         }
       }
     },
+    "Your scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Szene"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Senin sahnen"
+          }
+        }
+      }
+    },
+    "Your scenes" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Szenen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahnelerin"
+          }
+        }
+      }
+    },
     "Your script" : {
       "localizations" : {
         "de" : {
@@ -51337,6 +51658,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fikrin senin versiyonun"
+          }
+        }
+      }
+    },
+    "Your video has no free moment for another scene." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Video hat keinen freien Moment für eine weitere Szene."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videonda başka bir sahne için boş an yok."
           }
         }
       }

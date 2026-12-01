@@ -165,7 +165,7 @@ extension ReviewPlanTransport {
     func decideReviewApproval(threadID: UUID, approvalID: UUID, expectedThreadRevision: Int, expectedDraftRevision: Int, fingerprint: String, expectedOwner: String) async throws { throw APIError.unsupported }
 }
 
-protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, Sendable {
+protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeClient, SpeakerBackgroundClient, CameraRollItemsClient, OverlaySetClient, SceneSetClient, Sendable {
     func editorialTaste() async throws -> EditorialTasteProfile
     func saveEditorialTaste(_ body: EditorialTasteWrite) async throws -> EditorialTasteProfile
     func forgetEditorialTaste(revision: Int, eventID: String) async throws -> EditorialTasteProfile
@@ -440,6 +440,9 @@ extension KriaAPIClient {
     func composeOverlaySet(threadID: UUID, setID: String, mode: OverlaySet.Mode, prompts: [String]) async throws -> OverlaySet { throw APIError.unsupported }
     func planOverlaySet(threadID: UUID, setID: String, body: OverlayPlanRequest) async throws { throw APIError.unsupported }
     func generateOverlay(threadID: UUID, setID: String, overlayID: String) async throws -> OverlaySet { throw APIError.unsupported }
+    func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet { throw APIError.unsupported }
+    func makeScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet { throw APIError.unsupported }
+    func undoScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet { throw APIError.unsupported }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation { throw APIError.unsupported }
 
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript { throw APIError.unsupported }
@@ -1518,12 +1521,15 @@ enum KriaClientProtocolContract {
     /// bleed looks, keeps a bled centre on Save and serves a bled recipe (else 426) only to this protocol.
     /// 65: native montage presentations keep their section and editable source members through Save and export.
     /// 66: intro-look previews draw the landscape output canvas.
-    static let version = 66
+    /// 67: scene_set chat events and the scene routes (a build that also names `sceneSets` in client features).
+    /// 68: decodes and reviews Slider chat picture directions without starting generation.
+    static let version = 68
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
     /// that names them, on top of the protocol number.
-    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue]
+    /// `sceneSets` (KRI-1711) is the chat card, not a renderer: the server sends `scene_set` events only to a build naming it.
+    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1758,6 +1764,21 @@ struct KriaAPI: KriaAPIClient {
     private func overlaySetRequest(threadID: UUID, path: String, body: [String: JSONValue]?, timeout: TimeInterval = 60) async throws -> OverlaySet {
         let payload: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/overlay-sets" + path, method: "POST", bodyData: JSONEncoder().encode(body ?? [:]), decode: [String: JSONValue].self, timeoutInterval: timeout)
         guard let set = OverlaySet.parse(payload) else { throw APIError.invalidResponse }
+        return set
+    }
+    func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet {
+        try await sceneSetRequest(threadID: threadID, path: "/\(setID)/pick", body: JSONEncoder().encode(body))
+    }
+    /// The server makes the scene inside this request, so it waits as long as a generated overlay does.
+    func makeScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet {
+        try await sceneSetRequest(threadID: threadID, path: "/\(setID)/scenes/\(sceneID)/make", body: nil, timeout: 180)
+    }
+    func undoScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet {
+        try await sceneSetRequest(threadID: threadID, path: "/\(setID)/scenes/\(sceneID)/undo", body: nil)
+    }
+    private func sceneSetRequest(threadID: UUID, path: String, body: Data?, timeout: TimeInterval = 60) async throws -> SceneSet {
+        let payload: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/scene-sets" + path, method: "POST", bodyData: body ?? Data("{}".utf8), decode: [String: JSONValue].self, timeoutInterval: timeout)
+        guard let set = SceneSet.parse(payload) else { throw APIError.invalidResponse }
         return set
     }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation {

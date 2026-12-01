@@ -75,6 +75,7 @@ struct ChatTimelineEntry: Identifiable {
         case pendingUpload(UUID)
         case thoughts([KriaThoughtSummary])
         case overlaySet(OverlaySetEntry)
+        case sceneSet(SceneSetEntry)
         case stage
     }
     let id: String
@@ -91,7 +92,8 @@ enum ChatTimeline {
         suppressedMessageIDs: Set<String> = [],
         uploads: [ChatPendingUpload] = [],
         thoughtSummaries: [String: [KriaThoughtSummary]] = [:],
-        showsOverlaySets: Bool = false
+        showsOverlaySets: Bool = false,
+        showsSceneSets: Bool = false
     ) -> [ChatTimelineEntry] {
         let removals = removalSequences(events)
         let hiddenNeutralDrafts = neutralDraftsReplacedByReview(events)
@@ -112,6 +114,11 @@ enum ChatTimeline {
         if showsOverlaySets {
             for set in OverlaySetThread.fold(events) {
                 entries.append(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .overlaySet(set)))
+            }
+        }
+        if showsSceneSets {
+            for set in SceneSetThread.fold(events) {
+                entries.append(ChatTimelineEntry(id: set.id, sequence: set.sequence, position: 0, content: .sceneSet(set)))
             }
         }
         if let stage {

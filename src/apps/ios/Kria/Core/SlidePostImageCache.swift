@@ -210,18 +210,26 @@ final class SlidePostImageCache: @unchecked Sendable {
         guard let image = Self.decode(data, maxPixel: variant.maxPixel) else { throw LoadError.failed }
         lock.withLock { counts.network += 1 }
         store(image, key: key)
-        if let jpeg = image.jpegData(compressionQuality: 0.88) { try? jpeg.write(to: file, options: .atomic) }
+        if let encoded = Self.encode(image, quality: 0.88) { try? encoded.write(to: file, options: .atomic) }
         // Every rendition of one asset is the same picture: a full-size download also yields the
         // thumbnail, so the strip tile (and the blur-up placeholder) never costs a second request.
         if variant == .preview {
             let thumbKey = Self.key(String(key.dropLast(Variant.preview.rawValue.count + 1)), .thumb)
             if memory.object(forKey: thumbKey as NSString) == nil, let thumb = Self.decode(data, maxPixel: Variant.thumb.maxPixel) {
                 memory.setObject(thumb, forKey: thumbKey as NSString, cost: Self.cost(thumb))
-                if let jpeg = thumb.jpegData(compressionQuality: 0.85) { try? jpeg.write(to: directory.appending(path: Self.fileName(thumbKey)), options: .atomic) }
+                if let encoded = Self.encode(thumb, quality: 0.85) { try? encoded.write(to: directory.appending(path: Self.fileName(thumbKey)), options: .atomic) }
             }
         }
         log.debug("loaded \(key, privacy: .public) in \(started.duration(to: .now).description, privacy: .public)")
         return image
+    }
+
+    /// JPEG drops alpha, so a transparent overlay or sticker read back from disk would turn black behind its subject.
+    private static func encode(_ image: UIImage, quality: CGFloat) -> Data? {
+        switch image.cgImage?.alphaInfo {
+        case .none?, .noneSkipFirst?, .noneSkipLast?, nil: image.jpegData(compressionQuality: quality)
+        default: image.pngData()
+        }
     }
 
     private static func fileName(_ key: String) -> String {

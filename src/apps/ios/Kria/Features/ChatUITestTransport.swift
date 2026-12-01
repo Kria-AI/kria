@@ -741,6 +741,8 @@ final class CreationChatFixture: @unchecked Sendable {
             if ["1", "refuse-first", "creative-copy"].contains(ProcessInfo.processInfo.environment["KRIA_CHAT_CHOICE_QUESTION"]) { capabilities["choice_questions"] = true }
             if HeldDraftReplayFixture.isEnabled || DesignPickerUITestFixture.isEnabled { capabilities["choice_questions"] = true }
             if OverlaySetUITestFixture.isEnabled { capabilities["overlay_sets"] = true }
+            // `KRIA_CHAT_SCENE_SETS_CAPABILITY=0`: the events arrive but the server does not offer the card.
+            if SceneSetUITestFixture.isEnabled, ProcessInfo.processInfo.environment["KRIA_CHAT_SCENE_SETS_CAPABILITY"] != "0" { capabilities["scene_sets"] = true }
             // A server that still advertises the removed place-hint capability: the app must ignore it.
             if ProcessInfo.processInfo.environment["KRIA_CHAT_FIXTURE_SCREEN_RECORDING"] == "1" { capabilities["upload_place_hint"] = true }
             // KRIA_CHAT_VOICEOVER_SCRIPT (KRI-815): "1" = server advertises voiceover_script_cards; "legacy" = it still
@@ -1103,6 +1105,11 @@ final class CreationChatFixture: @unchecked Sendable {
             return response(thread)
         }
         if let reply = OverlaySetUITestFixture.respond(method: request.httpMethod, parts: parts, body: body, thread: &thread, operations: &generatedMediaOperations) {
+            threads[id] = thread
+            return response(reply.1, status: reply.0)
+        }
+        if let reply = SceneSetUITestFixture.respond(method: request.httpMethod, parts: parts, body: body,
+                                                     features: request.value(forHTTPHeaderField: KriaClientProtocolContract.featuresHeader), thread: &thread) {
             threads[id] = thread
             return response(reply.1, status: reply.0)
         }
@@ -2053,6 +2060,7 @@ final class CreationChatFixture: @unchecked Sendable {
                 steerPromotion[id] = nil
             } else { steerPromotion[id] = tick + 1 }
         }
+        if let ideas = SceneSetUITestFixture.openIfVideoReady(thread: &thread) { append("scene_set", payload: ideas) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {
             // First render still deciding = planning; once the staged feed has finished, the plan is ready to review.

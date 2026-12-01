@@ -109,7 +109,7 @@ final class DesignedTextAnimationTests: XCTestCase {
                 XCTAssertTrue(try settled == frame(plain, start + 0.31), "\(edges) word at \(start) settles to the plain word alone")
                 XCTAssertTrue(entering != settled, "\(edges) word at \(start) enters")
                 if edges.1 != "none" { XCTAssertTrue(try frame(text, start + 0.58) != settled, "\(edges) word at \(start) exits") }
-                if edges.0 == "pop" { XCTAssertLessThan(ink(entering), ink(settled), "a popping word starts faint") }
+                if edges.0 == "pop" { XCTAssertLessThan(ink(entering), ink(settled), "a retired pop draws as a fade, so the word starts faint") }
             }
             if let output = ProcessInfo.processInfo.environment["KRIA_TEXT_MOTION_EVIDENCE"] {
                 let directory = URL(fileURLWithPath: output)

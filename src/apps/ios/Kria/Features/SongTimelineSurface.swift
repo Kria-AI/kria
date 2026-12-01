@@ -595,8 +595,10 @@ private struct SongTimelineThumbnail: View {
                     }
                 }
                 .frame(width: width, height: height, alignment: .leading)
-            } else if let url = media.previewURL {
-                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { placeholder }
+            } else if let url = media.previewURL, let key = media.thumbnailCacheKey {
+                CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { placeholder }
+                }
             } else {
                 placeholder
             }

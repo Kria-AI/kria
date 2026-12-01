@@ -225,6 +225,38 @@ import XCTest
         return session
     }
 
+    func testChatPictureDirectionKeepsSlideAndSourceIdentityAfterReordering() throws {
+        let sourceID = UUID().uuidString
+        let wire = """
+        {"outcome":"no_effect","reply":"No images were generated.","base_version":1,
+         "picture_direction":{"style":"Cobalt watercolor","slides":[
+         {"slide_id":"s2","source_asset_id":"\(sourceID.lowercased())","subject":"An open-air stage"}]}}
+        """
+        let result = try JSONDecoder().decode(SlidePostChatEditResponse.self, from: Data(wire.utf8))
+        let direction = try XCTUnwrap(result.pictureDirection)
+        let target = try XCTUnwrap(direction.slides.first)
+        let original = SlidePostSlide(id: "s2", assetID: sourceID, kind: "image")
+        let other = SlidePostSlide(id: "s1", assetID: sourceID, kind: "image")
+        let replacement = SlidePostSlide(id: "s2", assetID: UUID().uuidString, kind: "image")
+        XCTAssertNil(result.draft)
+        XCTAssertEqual([other, original].firstIndex(where: target.matches), 1)
+        XCTAssertEqual([original, other].firstIndex(where: target.matches), 0)
+        XCTAssertFalse(target.matches(replacement))
+        let message = SlidePostChatMessage(role: "assistant", text: result.reply, pictureDirection: direction)
+        let restored = try JSONDecoder().decode(SlidePostChatMessage.self, from: JSONEncoder().encode(message))
+        XCTAssertEqual(restored.pictureDirection, direction)
+    }
+
+    func testBadPictureDirectionDoesNotBreakAnOlderChatResponse() throws {
+        let wire = """
+        {"outcome":"no_effect","reply":"Draft unchanged.","base_version":1,
+         "picture_direction":{"style":"Cobalt","slides":[{"slide_id":"s2","source_asset_id":"not-a-uuid","subject":"Stage"}]}}
+        """
+        let result = try JSONDecoder().decode(SlidePostChatEditResponse.self, from: Data(wire.utf8))
+        XCTAssertEqual(result.reply, "Draft unchanged.")
+        XCTAssertNil(result.pictureDirection)
+    }
+
     func testAGeneratedPictureAppearingWhileTheSheetIsOpenIsNeverAppendedAsASlide() async throws {
         let session = await slidePost(assets: [asset("a1")])
         session.beginPictureGeneration()
@@ -244,6 +276,32 @@ import XCTest
         XCTAssertEqual(session.draft?.slides.map(\.assetID), ["a1"])
         XCTAssertEqual(session.draft?.slides[0].edits?.effectiveStickers.map(\.assetID), ["gen"])
         XCTAssertEqual(session.selectedStickerID, stickerID)
+    }
+
+    func testReviewedFakeGeneratedPictureUsesNamedSlideAndKeepsOriginalMedia() async throws {
+        let first = UUID().uuidString
+        let second = UUID().uuidString
+        let session = SlidePostTestSubmissionStorage.session(defaults: defaults)
+        let originalDraft = SlidePostDraft(version: 1, platformProfile: "tiktok_photo", slides: [
+            .init(id: "s1", assetID: first, kind: "image"),
+            .init(id: "s2", assetID: second, kind: "image")
+        ])
+        await refresh(session, assets: [asset(first), asset(second)], draft: originalDraft)
+        XCTAssertEqual(session.appendNewlyReadyAssets(), 0)
+        let before = try XCTUnwrap(session.draft)
+        let target = SlidePostPictureDirection.Target(slideID: "s2", sourceAssetID: second, subject: "Stage")
+        let stale = SlidePostPictureDirection.Target(slideID: "s2", sourceAssetID: first, subject: "Wrong source")
+        session.beginPictureGeneration()
+        await refresh(session, assets: [asset(first), asset(second), asset("gen", name: "generated.png")], draft: session.draft)
+        XCTAssertNil(session.placeGeneratedPicture(slideID: "s2", assetID: "gen", reviewedTarget: stale))
+        XCTAssertEqual(session.draft?.slides, before.slides)
+        let accepted = try XCTUnwrap(session.placeGeneratedPicture(slideID: "s2", assetID: "gen", reviewedTarget: target))
+        session.endPictureGeneration()
+        XCTAssertEqual(session.draft?.slides.map(\.assetID), before.slides.map(\.assetID))
+        XCTAssertEqual(session.draft?.coverIndex, before.coverIndex)
+        XCTAssertEqual(session.draft?.slides[0].edits, before.slides[0].edits)
+        XCTAssertEqual(session.draft?.slides[1].edits?.effectiveStickers.map(\.assetID), ["gen"])
+        XCTAssertEqual(session.selectedStickerID, accepted)
     }
 
     func testAnAbandonedGeneratedPictureStaysOutOfThePostAfterTheSheetCloses() async throws {

@@ -1,5 +1,6 @@
 import UIKit
 import XCTest
+import KriaMediaEngine
 @testable import Kria
 
 /// KRI-240 (plan 026): caption line editing — word-timing rewrite, line editor
@@ -342,10 +343,10 @@ final class CaptionLineEditingTests: XCTestCase {
     }
 
     @MainActor
-    func testThePreviewParksAfterThePopInSoTheCaptionIsVisible() async throws {
+    func testThePreviewParksAfterTheFadeInSoTheCaptionIsVisible() async throws {
         let session = await loadedSession()
         let park = try XCTUnwrap(session.captionParkTime(id: "cue-1"))
-        XCTAssertEqual(park, 0.15, accuracy: 0.001, "0.15s in: past the 0.12s caption pop fade")
+        XCTAssertEqual(park, TextAnimationPhases.edgeSeconds, accuracy: 0.001, "0.4s in: past the caption fade")
         let range = try XCTUnwrap(session.captionTimelineRange(id: "cue-2"))
         XCTAssertEqual(range.lowerBound, 1, accuracy: 0.001)
         XCTAssertEqual(range.upperBound, 2, accuracy: 0.001)

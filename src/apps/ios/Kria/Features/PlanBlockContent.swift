@@ -168,8 +168,8 @@ private struct PlanMusicRow: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
                     .fill(LinearGradient(colors: [KriaColor.butterPale, KriaColor.butterDeep], startPoint: .topLeading, endPoint: .bottomTrailing))
-                if let url = payload.artURL {
-                    AsyncImage(url: url) { phase in
+                if let art = payload.art {
+                    CachedPosterImage(url: art.url, key: art.key, variant: .thumb) { phase in
                         if let loaded = phase.image { loaded.resizable().scaledToFill() } else { Color.clear }
                     }
                 } else {

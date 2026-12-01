@@ -6990,7 +6990,7 @@ enum EditorOpenIntent { case warm, open }
     }
     func setTextPhase(id: String, phase: String, effect: String) {
         guard canEditSection(.text), ["entrance", "exit", "loop"].contains(phase),
-              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.allCases.map(\.rawValue)).contains(effect) else { return }
+              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.offered.map(\.rawValue)).contains(effect) else { return }
         mutateText(id: id) {
             var phases = Self.textPhases(for: $0)
             phases[phase] = .string(effect)
@@ -7009,17 +7009,27 @@ enum EditorOpenIntent { case warm, open }
             $0.raw["animation_phases"] = .object(phases)
         }
     }
+    /// The phases a text element shows and draws, with the retired Pop edge read as Fade (KRI-1702). The stored
+    /// JSON is not rewritten: an old edit keeps `"pop"` until the creator changes that edge.
     static func textPhases(for item: EditorTextElement) -> [String: JSONValue] {
-        if let phases = object(item.raw["animation_phases"]) { return phases }
+        if let phases = object(item.raw["animation_phases"]) { return canonicalPhases(phases) }
         let entrance: String
         switch item.raw["effect"]?.stringValue {
-        case "fade-in": entrance = "fade"
-        case "pop-in": entrance = "pop"
+        case "fade-in", "pop-in": entrance = "fade"
         case "slide-in": entrance = "slide"
         case "typewriter": entrance = "typewriter"
         default: entrance = "none"
         }
         return ["entrance": .string(entrance), "exit": .string("none"), "loop": .string("none"), "speed": .number(1)]
+    }
+    static func canonicalPhases(_ phases: [String: JSONValue]) -> [String: JSONValue] {
+        var phases = phases
+        for key in ["entrance", "exit"] {
+            if let edge = phases[key]?.stringValue.flatMap(TextAnimationPhases.Edge.init(rawValue:)) {
+                phases[key] = .string(edge.canonical.rawValue)
+            }
+        }
+        return phases
     }
     static func textSize(for element: EditorTextElement) -> Double {
         if let size = element.raw["size_px"]?.numberValue { return size }
@@ -9403,29 +9413,29 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// The phases the picker shows as selected, in the renderer's order: the line's own, else the
-    /// all-captions default, else today's look (cue captions pop in; a word highlight and text-lane
-    /// captions hold still).
+    /// all-captions default, else today's look (cue captions fade in; a word highlight and text-lane
+    /// captions hold still). A saved Pop shows as Fade, as it draws.
     func captionAnimationPhases(_ scope: CaptionAnimationScope) -> [String: JSONValue] {
         let meta = document.captionMeta
         let sweep = meta["style"] == .string("word") || meta["appearance"]?.objectValue?["highlight_spoken_word"] == .bool(true)
-        let today: [String: JSONValue] = ["entrance": .string(document.isCueNative && !sweep ? "pop" : "none"),
+        let today: [String: JSONValue] = ["entrance": .string(document.isCueNative && !sweep ? "fade" : "none"),
                                           "exit": .string("none"), "loop": .string("none"), "speed": .number(1)]
         // Style > Text motion (before KRI-1007) stored the all-captions entrance in `appearance`; it stays the
         // effective default until All captions writes `caption_meta.animation_phases`.
         let fallback = meta["animation_phases"]?.objectValue
             ?? meta["appearance"]?.objectValue?["animation_phases"]?.objectValue ?? today
-        guard case .line(let id) = scope else { return fallback }
+        guard case .line(let id) = scope else { return Self.canonicalPhases(fallback) }
         if document.isCueNative {
-            return document.captionCues.first { $0.id == id }?.raw["animation_phases"]?.objectValue ?? fallback
+            return Self.canonicalPhases(document.captionCues.first { $0.id == id }?.raw["animation_phases"]?.objectValue ?? fallback)
         }
         let line = captionLineRowIDs(containing: id)
-        return document.textElements.lazy.filter { line.contains($0.id) }
-            .compactMap { $0.raw["animation_phases"]?.objectValue }.first ?? fallback
+        return Self.canonicalPhases(document.textElements.lazy.filter { line.contains($0.id) }
+            .compactMap { $0.raw["animation_phases"]?.objectValue }.first ?? fallback)
     }
 
     func setCaptionPhase(_ scope: CaptionAnimationScope, phase: String, effect: String) {
         guard ["entrance", "exit", "loop"].contains(phase),
-              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.allCases.map(\.rawValue)).contains(effect) else { return }
+              (phase == "loop" ? ["none", "pulse", "bounce", "float"] : TextAnimationPhases.Edge.offered.map(\.rawValue)).contains(effect) else { return }
         var phases = captionAnimationPhases(scope)
         phases[phase] = .string(effect)
         writeCaptionPhases(scope, phases)
@@ -9548,9 +9558,9 @@ enum EditorOpenIntent { case warm, open }
         endTransaction()
     }
 
-    /// Where the preview parks for a caption line: 0.15s after it starts (word
+    /// Where the preview parks for a caption line: one fade (`edgeSeconds`) after it starts (word
     /// styles: after its last word starts), clamped inside the line. Captions
-    /// pop in over 0.12s, so the exact start is a blank frame (plan 026 R5).
+    /// fade in, so the exact start is a blank frame (plan 026 R5).
     func captionParkTime(id: String) -> TimeInterval? {
         guard let unit = document.captionUnits.first(where: { $0.id == id }) else { return nil }
         var anchor = unit.startS
@@ -9560,7 +9570,7 @@ enum EditorOpenIntent { case warm, open }
             anchor = max(unit.startS, start)
         }
         let latest = max(unit.startS, unit.endS - 1.0 / 30)
-        return timelineProjection.projectBaseTime(min(max(unit.startS, anchor + 0.15), latest))
+        return timelineProjection.projectBaseTime(min(max(unit.startS, anchor + TextAnimationPhases.edgeSeconds), latest))
     }
 
     /// The line's window on the timeline, for loop-play.

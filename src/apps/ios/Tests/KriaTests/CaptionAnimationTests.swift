@@ -9,7 +9,7 @@ import CoreImage
 /// Failure modes, written before the code:
 ///  (a) a line's own phases lose to the all-captions default, or the default misses lines without their own;
 ///  (b) "All captions" leaves a line override behind, so lines that look alike in the picker draw differently;
-///  (c) unset phases change today's preview (cue pop-in, karaoke sweep, static text-lane lines) or the Save payload;
+///  (c) unset phases change today's preview (cue fade-in, karaoke sweep, static text-lane lines) or the Save payload;
 ///  (d) a word-highlight line drops its sweep when phases are set;
 ///  (e) a text-lane (guided / song) line animates per word row instead of as one line, or a row's own phases
 ///      do not govern its displayed line, or "none" phases draw differently from unset;
@@ -23,7 +23,9 @@ import CoreImage
 @MainActor final class CaptionAnimationTests: XCTestCase {
     private let fade: [String: JSONValue] = ["entrance": .string("fade"), "exit": .string("fade"), "loop": .string("pulse"), "speed": .number(1.5)]
     private let still: [String: JSONValue] = ["entrance": .string("none"), "exit": .string("none"), "loop": .string("none"), "speed": .number(1)]
-    private let popBounce: [String: JSONValue] = ["entrance": .string("pop"), "exit": .string("none"), "loop": .string("bounce"), "speed": .number(1)]
+    private let fadeBounce: [String: JSONValue] = ["entrance": .string("fade"), "exit": .string("none"), "loop": .string("bounce"), "speed": .number(1)]
+    /// An edit saved before KRI-1702 retired Pop: it must read, preview and export as Fade.
+    private let oldPopBounce: [String: JSONValue] = ["entrance": .string("pop"), "exit": .string("pop"), "loop": .string("bounce"), "speed": .number(1)]
 
     private func compiler() throws -> NativeEditorRenderCompiler {
         try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
@@ -61,14 +63,25 @@ import CoreImage
         XCTAssertEqual(layers[0].effect, .none, "None on a line is a choice: no pop and no default fade")
     }
 
-    func testUnsetPhasesKeepTodaysPopInAndAnInvalidRowFallsBackToTheDefault() throws {
+    func testUnsetPhasesKeepTodaysFadeInAndAnInvalidRowFallsBackToTheDefault() throws {
         let unset = try cueLayers(meta: ["style": .string("sentence")], cuePhases: [nil, nil])
-        XCTAssertEqual(unset.map(\.effect), [.captionPop, .captionPop])
+        XCTAssertEqual(unset.map(\.effect), [.fadeIn, .fadeIn])
         XCTAssertTrue(unset.allSatisfy { $0.animationPhases == nil })
         var bad = fade
         bad["speed"] = .number(9)
-        let fallback = try cueLayers(meta: ["style": .string("sentence"), "animation_phases": .object(popBounce)], cuePhases: [.object(bad)])
-        XCTAssertEqual(fallback.first?.animationPhases, phases(popBounce))
+        let fallback = try cueLayers(meta: ["style": .string("sentence"), "animation_phases": .object(fadeBounce)], cuePhases: [.object(bad)])
+        XCTAssertEqual(fallback.first?.animationPhases, phases(fadeBounce))
+    }
+
+    func testAnOldPopLineAndDefaultPreviewAsFade() throws {
+        let layers = try cueLayers(meta: ["style": .string("sentence"), "animation_phases": .object(oldPopBounce)],
+                                   cuePhases: [nil, .object(oldPopBounce)])
+        for layer in layers {
+            XCTAssertEqual(layer.animationPhases?.entrance, .fade)
+            XCTAssertEqual(layer.animationPhases?.exit, .fade)
+            XCTAssertEqual(layer.animationPhases?.loop, .bounce, "only the retired edge changes")
+        }
+        XCTAssertEqual(phases(oldPopBounce)?.entrance, .fade)
     }
 
     func testWordHighlightKeepsItsSweepAndThePhasesMoveTheWholeLine() throws {
@@ -117,9 +130,9 @@ import CoreImage
 
     func testARowsOwnPhasesGovernItsWholeLineAndNoneMatchesUnset() throws {
         var rows = sentenceRows
-        rows[4] = row("e", "good.", 2, phases: popBounce)
+        rows[4] = row("e", "good.", 2, phases: fadeBounce)
         let layers = try laneLayers(rows, meta: ["style": .string("sentence"), "animation_phases": .object(fade)])
-        XCTAssertEqual(layers["d"]?.animationPhases?.entrance, .pop, "the line's governing row is on its last word")
+        XCTAssertEqual(layers["d"]?.animationPhases?.entrance, .fade, "the line's governing row is on its last word")
         XCTAssertEqual(layers["d"]?.animationPhases?.loop, .bounce)
         XCTAssertEqual(layers["a"]?.animationPhases?.loop, .pulse, "the other line keeps the default")
 
@@ -641,10 +654,35 @@ import CoreImage
         XCTAssertTrue(try XCTUnwrap(fake.lastRequest?.captionCues).allSatisfy { $0.objectValue?["size_px"] == nil })
     }
 
+    func testAnOldPopCaptionShowsFadeSelectedAndPopIsNotOffered() async throws {
+        let (session, fake) = await loaded(storedDefault: oldPopBounce, storedOverride: oldPopBounce)
+        for scope in [NativeEditorSession.CaptionAnimationScope.all, .line("cue-1"), .line("cue-2")] {
+            let shown = session.captionAnimationPhases(scope)
+            XCTAssertEqual(shown["entrance"], .string("fade"), "\(scope)")
+            XCTAssertEqual(shown["exit"], .string("fade"), "\(scope)")
+            XCTAssertEqual(shown["loop"], .string("bounce"), "\(scope)")
+        }
+        XCTAssertFalse(session.hasUnsavedChanges, "reading an old pop is not an edit")
+        let before = session.document.captionMeta["animation_phases"]
+        session.setCaptionPhase(.all, phase: "entrance", effect: "pop")
+        session.setCaptionPhase(.line("cue-1"), phase: "exit", effect: "pop")
+        XCTAssertEqual(session.document.captionMeta["animation_phases"], before, "Pop can no longer be picked")
+        XCTAssertFalse(session.hasUnsavedChanges)
+        XCTAssertNil(fake.lastRequest)
+    }
+
+    func testAnOldPopTextLaneRowPreviewsAsFade() throws {
+        var rows = sentenceRows
+        rows[0] = row("a", "We", 0, phases: oldPopBounce)
+        let layers = try laneLayers(rows, meta: ["style": .string("sentence")])
+        XCTAssertEqual(layers["a"]?.animationPhases?.entrance, .fade, "a line enters on its first row")
+        XCTAssertEqual(layers["c"]?.animationPhases?.exit, .fade, "and exits on its last")
+    }
+
     func testAllCaptionsClearsLineOverridesInOneUndoStepAndSavesBoth() async throws {
-        let (session, fake) = await loaded(storedOverride: popBounce)
-        XCTAssertEqual(session.captionAnimationPhases(.all)["entrance"], .string("pop"), "unset cue captions pop in today")
-        XCTAssertEqual(session.captionAnimationPhases(.line("cue-2")), popBounce)
+        let (session, fake) = await loaded(storedOverride: fadeBounce)
+        XCTAssertEqual(session.captionAnimationPhases(.all)["entrance"], .string("fade"), "unset cue captions fade in today")
+        XCTAssertEqual(session.captionAnimationPhases(.line("cue-2")), fadeBounce)
         session.setCaptionPhase(.line("cue-1"), phase: "loop", effect: "float")
         XCTAssertEqual(session.captionAnimationPhases(.line("cue-1"))["loop"], .string("float"))
         let undoBefore = session.undoHistoryCount
@@ -657,7 +695,7 @@ import CoreImage
         }
 
         session.undo()
-        XCTAssertEqual(session.captionAnimationPhases(.line("cue-2")), popBounce)
+        XCTAssertEqual(session.captionAnimationPhases(.line("cue-2")), fadeBounce)
         XCTAssertNil(session.document.captionMeta["animation_phases"])
         session.redo()
 
@@ -676,14 +714,14 @@ import CoreImage
         let wire = String(decoding: try JSONEncoder().encode(try XCTUnwrap(fake.lastRequest)), as: UTF8.self)
         XCTAssertFalse(wire.contains("animation_phases"))
 
-        let (reloaded, _) = await loaded(storedDefault: popBounce)
-        XCTAssertEqual(reloaded.captionAnimationPhases(.all), popBounce)
-        XCTAssertEqual(reloaded.captionAnimationPhases(.line("cue-1")), popBounce)
+        let (reloaded, _) = await loaded(storedDefault: fadeBounce)
+        XCTAssertEqual(reloaded.captionAnimationPhases(.all), fadeBounce)
+        XCTAssertEqual(reloaded.captionAnimationPhases(.line("cue-1")), fadeBounce)
         XCTAssertFalse(reloaded.hasUnsavedChanges)
     }
 
     func testAllCaptionsShowsATextMotionEntranceAndReplacesItInOneUndoStep() async throws {
-        let (session, fake) = await loaded(storedOverride: popBounce, storedTextMotion: silk)
+        let (session, fake) = await loaded(storedOverride: fadeBounce, storedTextMotion: silk)
         XCTAssertEqual(session.captionAnimationPhases(.all), silk, "the Text motion entrance is the shown default")
         XCTAssertEqual(session.captionAnimationPhases(.line("cue-1")), silk)
         XCTAssertFalse(session.hasUnsavedChanges)
@@ -695,7 +733,7 @@ import CoreImage
         XCTAssertTrue(session.document.captionCues.allSatisfy { $0.raw["animation_phases"] == nil })
         session.undo()
         XCTAssertEqual(session.captionAnimationPhases(.all), silk)
-        XCTAssertEqual(session.captionAnimationPhases(.line("cue-2")), popBounce)
+        XCTAssertEqual(session.captionAnimationPhases(.line("cue-2")), fadeBounce)
         session.redo()
         await session.save()
         let request = try XCTUnwrap(fake.lastRequest)
@@ -715,10 +753,10 @@ import CoreImage
         await session.save()
         XCTAssertEqual(try XCTUnwrap(fake.lastRequest).captionMeta?["animation_phases"]?.objectValue, silk)
 
-        let (chosen, _) = await loaded(storedDefault: popBounce)
+        let (chosen, _) = await loaded(storedDefault: fadeBounce)
         for display in ["word", "sentence", "word"] {
             chosen.setCaptionDisplay(display)
-            XCTAssertEqual(chosen.captionAnimationPhases(.all), popBounce, display)
+            XCTAssertEqual(chosen.captionAnimationPhases(.all), fadeBounce, display)
         }
 
         let (older, _) = await loaded(capability: false, storedTextMotion: silk)
@@ -733,7 +771,7 @@ import CoreImage
                                           "start_s": .number(element.startS), "end_s": .number(element.endS)]) { _, new in new })
         }
         var rows = sentenceRows
-        rows[0] = row("a", "We", 0, phases: popBounce)
+        rows[0] = row("a", "We", 0, phases: fadeBounce)
         let fake = EditorCommitSpy(
             draftSnapshot: DraftSnapshot(draftID: "d", itemID: "item", variantKey: "variant", draftRevision: 1, snapshotHash: "h",
                                          etag: "e", baseJobID: threadID.uuidString, baseGenerationID: "g1", snapshot: [:],
@@ -749,14 +787,14 @@ import CoreImage
         let session = NativeEditorSession(draft: EditorDraft(projectID: threadID, clips: [], text: [],
                                                               captions: CaptionStyle(enabled: true, style: "sentence"), music: nil, revision: 0))
         await session.load(api: fake, threadID: threadID)
-        XCTAssertEqual(session.captionAnimationPhases(.line("c")), popBounce, "row a governs the line c sits on")
+        XCTAssertEqual(session.captionAnimationPhases(.line("c")), fadeBounce, "row a governs the line c sits on")
         XCTAssertEqual(session.captionAnimationPhases(.all)["entrance"], .string("none"), "text-lane captions hold still today")
 
         session.setCaptionPhase(.line("c"), phase: "loop", effect: "float")
         let stored = Dictionary(uniqueKeysWithValues: session.document.textElements.map { ($0.id, $0.raw["animation_phases"]) })
         XCTAssertNil(stored["a"] ?? nil)
         XCTAssertEqual(stored["c"]??.objectValue?["loop"], .string("float"))
-        XCTAssertEqual(stored["c"]??.objectValue?["entrance"], .string("pop"), "the line's look carries over to its new owner")
+        XCTAssertEqual(stored["c"]??.objectValue?["entrance"], .string("fade"), "the line's look carries over to its new owner")
         XCTAssertNil(stored["d"] ?? nil, "the next line is untouched")
         XCTAssertEqual(session.captionAnimationPhases(.line("a"))["loop"], .string("float"))
     }

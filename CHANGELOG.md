@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.102.0] - 2026-12-01
+
+### Changed
+- feat(scenes): register scene_set backends (KRI-1723) (#2635) <!-- release-pr: 2635 -->
+
+## [0.91.101.0] - 2026-12-01
+
+### Changed
+- Review coordinated Picture ideas from Slider chat (KRI-1720) (#2633) <!-- release-pr: 2633 -->
+
+## [0.91.100.0] - 2026-12-01
+
+### Changed
+- feat(ios): scene cards in chat (KRI-1711) (#2634) <!-- release-pr: 2634 -->
+
+## [0.91.99.0] - 2026-12-01
+
+### Changed
+- fix(kria): preserve saved intro style picks through native editor state (KRI-1660) (#2615) <!-- release-pr: 2615 -->
+
+## [0.91.98.0] - 2026-12-01
+
+### Changed
+- feat(ios): retire Pop In for text and captions, Fade In is the fallback (KRI-1702) (#2625) <!-- release-pr: 2625 -->
+
+## [0.91.97.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene_set thread event (#2629) <!-- release-pr: 2629 -->
+
+## [0.91.96.0] - 2026-12-01
+
+### Changed
+- Improve editable Slider opening titles and per-slide copy (KRI-1720) (#2632) <!-- release-pr: 2632 -->
+
+## [0.91.95.0] - 2026-12-01
+
+### Changed
+- perf(ios): song art, timeline, editor and overlay pictures come from the phone first (KRI-1725) (#2630) <!-- release-pr: 2630 -->
+
+## [0.91.94.0] - 2026-12-01
+
+### Changed
+- Fix iPhone Slider AI request admission (KRI-1720) (#2631) <!-- release-pr: 2631 -->
+
 ## [0.91.93.0] - 2026-12-01
 
 ### Changed

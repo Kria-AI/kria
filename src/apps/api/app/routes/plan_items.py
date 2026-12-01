@@ -4351,6 +4351,9 @@ class SlidePostChatEditBody(BaseModel):
     # it into a different creator request.
     message: str = Field(min_length=1, max_length=_SLIDE_POST_BINDING_REQUEST_MAX_CHARS)
     expected_version: int = Field(default=0, ge=0)
+    picture_direction_version: Literal[1] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     draft: SlidePostDraft | None = None
     turns: list[SlidePostChatTurn] = Field(default_factory=list, max_length=12)
     client_request_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -5388,6 +5391,16 @@ async def _chat_edit_slide_post_impl(
     if paid_execution is not None:
         run_context.request_id = f"slide-post-ai:{paid_execution.request_id}"
         run_context.request_id_authoritative = True
+    from app.services.client_protocol import SLIDE_PICTURE_DIRECTION_PROTOCOL  # noqa: PLC0415
+    from app.services.generated_media import generated_images_available  # noqa: PLC0415
+
+    picture_direction_enabled = bool(
+        paid_execution is not None
+        and body.picture_direction_version == 1
+        and (client_protocol or 0) >= SLIDE_PICTURE_DIRECTION_PROTOCOL
+        and settings.slide_post_stickers_enabled
+        and generated_images_available(user.id, client_protocol)
+    )
     try:
         result = await run_slide_post_chat_edit(
             draft=draft,
@@ -5399,6 +5412,7 @@ async def _chat_edit_slide_post_impl(
             brief_binding=brief_binding,
             run_context=run_context,
             **({"paid_execution": paid_execution} if paid_execution is not None else {}),
+            **({"picture_direction_enabled": True} if picture_direction_enabled else {}),
             # Size/Fit ops need an app that round-trips them (KRI-606).
             sizes_enabled=bool(
                 settings.slide_post_sizes_enabled

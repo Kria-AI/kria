@@ -66,8 +66,8 @@ final class KaraokePainterTests: XCTestCase {
             XCTAssertGreaterThan(red.count, 100)
         }
         let middle = try TextTransformTiming.sample(effect: .captionPop, text: "hello", localTime: 0.06, duration: 2, motion: nil)
-        XCTAssertEqual(middle.alpha, 0.5, accuracy: 0.00001)
-        XCTAssertEqual(middle.scale, 0.94 + 0.06 * (0.06 / 0.14), accuracy: 0.00001)
+        XCTAssertEqual(middle.alpha, 1 - pow(1 - 0.06 / 0.4, 3), accuracy: 0.00001, "a retired caption pop draws as Fade In")
+        XCTAssertEqual(middle.scale, 1, accuracy: 0.00001)
     }
 
     @MainActor func testKaraokeUsesCompositionTimeInPreviewAndExport() async throws {

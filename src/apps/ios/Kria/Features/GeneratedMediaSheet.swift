@@ -183,7 +183,7 @@ struct GeneratedMediaSheet: View {
         } else {
             if let source = draft.source, editing {
                 HStack(spacing: 12) {
-                    OverlayThumbnail(url: source.previewURL ?? source.displayURL, phase: .ready, width: 64, height: 96, radius: 12)
+                    OverlayThumbnail(picture: (source.previewURL ?? source.displayURL).map(source.picture(at:)), phase: .ready, width: 64, height: 96, radius: 12)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Editing this image").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                         Text(source.sourceFilename ?? String(localized: "Image")).kriaType(.button).foregroundStyle(KriaColor.ink)
@@ -258,7 +258,7 @@ struct GeneratedMediaSheet: View {
             .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         } else {
             VStack(spacing: 16) {
-                imageFrame(url: nil, ready: false)
+                imageFrame(picture: nil, ready: false)
                 VStack(spacing: 4) {
                     Text(embedded ? " " : (stalled ? String(localized: "This is taking longer than usual.") : String(localized: "Making your image…")))
                         .kriaType(.button).foregroundStyle(KriaColor.ink)
@@ -278,10 +278,10 @@ struct GeneratedMediaSheet: View {
             .accessibilityIdentifier("generated-media-check-again")
     }
 
-    private func imageFrame(url: URL?, ready: Bool) -> some View {
+    private func imageFrame(picture: CachedPicture?, ready: Bool) -> some View {
         let width: CGFloat = embedded ? 75 : 240
         // Use stays off until the picture itself has loaded; a Reload frame never counts as seen.
-        return OverlayThumbnail(url: url, phase: ready ? .ready : .making, width: width, height: width * 1.5, radius: 16,
+        return OverlayThumbnail(picture: picture, phase: ready ? .ready : .making, width: width, height: width * 1.5, radius: 16,
                                 onLoad: { previewLoaded = $0 })
             .accessibilityIdentifier("generated-media-preview")
     }
@@ -295,7 +295,7 @@ struct GeneratedMediaSheet: View {
             scriptCard(full: false)
         } else {
             VStack(spacing: 12) {
-                imageFrame(url: value.previewURL ?? value.sourceURL, ready: true)
+                imageFrame(picture: value.preview, ready: true)
                 if !embedded { promptSummary }
             }
             .frame(maxWidth: .infinity)
