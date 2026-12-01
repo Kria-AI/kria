@@ -240,6 +240,7 @@ from app.services.choice_questions import (
     fold_choice_answers,
     follows_change_request,
     length_inputs_waiting,
+    opening_title_offer_open,
     resolve_choices,
     simpler_version_accepted,
     simpler_version_carried,
@@ -268,6 +269,7 @@ from app.services.clip_selection import answered_rows, fold_clip_selections
 from app.services.clip_understanding import understanding_incomplete
 from app.services.creative_copy_decisions import (
     OPT_APPROVE_TITLE_ONLY,
+    TITLE_OFFER_KEY,
     CreativeCopyState,
     authorship_question,
     bind_approved_copy,
@@ -280,6 +282,7 @@ from app.services.creative_copy_decisions import (
     normalize_copy,
     positional_labels_grounded,
     question_message,
+    title_offered,
     wording_question,
 )
 from app.services.creative_copy_gate import OPEN_COPY_STATES
@@ -6324,6 +6327,17 @@ def _authorship_plan(digest: str) -> KriaTurnPlan:
     )
 
 
+def _as_title_offer(plan: KriaTurnPlan) -> KriaTurnPlan:
+    """The gate's opening-title question as Kria's own offer (`TITLE_OFFER_KEY`), said as one."""
+    lead = say(en="Your video can open with a title.", tr="Videon bir başlıkla açılabilir.")
+    return plan.model_copy(
+        update={
+            "choice_question": {**(plan.choice_question or {}), TITLE_OFFER_KEY: True},
+            "response": f"{lead} {plan.response}",
+        }
+    )
+
+
 def _reasked_titles(question: Mapping[str, Any]) -> KriaTurnPlan:
     """An open KRI-1560 titles question asked again as it was (no second model call)."""
     from app.services.opening_titles import reasked  # noqa: PLC0415
@@ -8441,6 +8455,22 @@ async def _gate_unresolved_choices(
             choice_question=question,
         )
         return replace(planned, plan=asked)
+    # KRI-1736: a draft she handed every choice to (her brief, once read, asks for nothing) is
+    # offered an opening title before its first render, where its look would then be asked.
+    if (
+        settings.kria_first_render_title_ask_enabled
+        and (planned.brief_delegated or typed_brief is not None)
+        and (typed_brief is None or not typed_brief.live())
+        and not resolution.strategy.get("opening_title")
+        and "opening_title" not in creative
+        and not title_offered(events)
+        and opening_title_offer_open(resolution.strategy, enriched_snapshot, capability)
+    ):
+        digest = media_digest(planned.media_snapshot)
+        offer = await _open_title_question(
+            db, events=events, digest=digest, item_id=item_id, request=creator_text or ""
+        )
+        return replace(planned, plan=_as_title_offer(offer or _authorship_plan(digest)))
     waiting = length_inputs_waiting(resolution)
     if waiting is not None:
         return replace(

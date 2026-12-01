@@ -28,6 +28,11 @@ OPT_CANCEL = "cancel"
 # (`app.services.opening_titles`). Each title is an option keyed ``title_<n>``.
 KIND_CANDIDATES = "creative_copy_candidates"
 CANDIDATE_KEY_PREFIX = "title_"
+# KRI-1736: set on an opening-title question Kria asks on its own, before the first render of a
+# draft she handed every choice to. It opens no decision: unanswered, typed past or skipped, the
+# draft is today's, and the thread is never offered one again (`title_offered`). Generate, her own
+# words or a picked title start the ordinary negotiation.
+TITLE_OFFER_KEY = "title_offer"
 
 Events = Iterable[tuple[str, Mapping[str, Any] | None]]
 Target = Literal["opening_title", "closing_title"]
@@ -441,6 +446,9 @@ def fold_creative_copy(
                 questions[str(question.get("question_id"))] = question
                 target = question["creative_target"]
                 latest_question_id[target] = str(question.get("question_id"))
+                if question.get(TITLE_OFFER_KEY) is True:
+                    states.pop(target, None)
+                    continue
                 # A new server question supersedes any older candidate or approval for
                 # this target. This also makes a replacement suggestion re-approval-only.
                 kind = str(question.get("kind"))
@@ -531,6 +539,8 @@ def fold_creative_copy(
                     else "generated",
                     question_id=str(selection.get("question_id")),
                 )
+        elif option == OPT_CANCEL and question.get(TITLE_OFFER_KEY) is True:
+            states.pop(target, None)
         elif option == OPT_CANCEL:
             states[target] = CreativeCopyState(
                 target=target,
@@ -657,7 +667,11 @@ def latest_open_creative_question(events: Events) -> dict[str, Any] | None:
             ) in {"opening_title", "closing_title"}:
                 current[str(question["creative_target"])] = question
             continue
-        if role != "user" or not isinstance(payload.get("choice_selection"), Mapping):
+        if role != "user":
+            continue
+        # An offered title is open only until her next message, answered or not.
+        current = {t: q for t, q in current.items() if q.get(TITLE_OFFER_KEY) is not True}
+        if not isinstance(payload.get("choice_selection"), Mapping):
             continue
         selection = payload["choice_selection"]
         for target, question in list(current.items()):
@@ -671,6 +685,17 @@ def latest_open_creative_question(events: Events) -> dict[str, Any] | None:
     return list(current.values())[-1] if current else None
 
 
+def title_offered(events: Events) -> bool:
+    """Kria already offered this thread an opening title (`TITLE_OFFER_KEY`): never again."""
+    return any(
+        role == "assistant"
+        and isinstance(payload, Mapping)
+        and isinstance(payload.get("choice_question"), Mapping)
+        and payload["choice_question"].get(TITLE_OFFER_KEY) is True
+        for role, payload in events
+    )
+
+
 __all__ = [
     "APPROVED_COPY_FACT",
     "CANDIDATE_KEY_PREFIX",
@@ -680,6 +705,7 @@ __all__ = [
     "SOURCE_SUGGESTION",
     "SUGGESTION_APPROVED",
     "SUGGESTION_PIN_KEY",
+    "TITLE_OFFER_KEY",
     "CreativeCopyState",
     "authorship_question",
     "bind_approved_copy",
@@ -689,5 +715,6 @@ __all__ = [
     "media_digest",
     "normalize_copy",
     "suggestion_resolution",
+    "title_offered",
     "wording_question",
 ]
