@@ -4327,6 +4327,7 @@
         "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+        "src/apps/api/tests/fixtures/kri1660_native_title_state.json",
         "src/apps/ios/Kria/Core/ChoiceQuestion.swift",
         "src/apps/ios/Kria/Features/DesignPreviewStrip.swift",
         "src/apps/ios/Tests/KriaUITests/IntroLookAskUITests.swift",
