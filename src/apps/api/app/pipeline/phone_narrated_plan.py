@@ -330,6 +330,7 @@ def _compile_caption_layers(
                 id_prefix="caption",
                 timeline_duration_s=timeline_duration_s,
                 look=look,
+                single_line=True,
             )
         )
     except UnsupportedPhonePlan as exc:

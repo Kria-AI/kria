@@ -305,6 +305,7 @@ def compile_phone_authored_timeline(
             style=variant.get("voiceover_caption_style") or "sentence",
             timeline_duration_s=cursor,
             look=caption_look_from_variant(variant),
+            single_line=True,
         )
     )
     # KRI-736: `render_presentation` clamps every text to the cut's total, but the burn

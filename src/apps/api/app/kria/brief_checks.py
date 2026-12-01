@@ -5661,6 +5661,15 @@ def _wants_beats(req: BriefRequirement) -> bool:
     ):
         return False
     text = _req_text(req)
+    # Matching visuals to speech is the same card-grounding job as showing
+    # pictures when the creator talks about them.
+    if (
+        re.search(r"\b(?:match|align|sync|synchronise|synchronize)\b", text)
+        and not re.search(r"\b(?:no|never|without|do not|don.t)\b", text)
+        and re.search(r"\b(?:overlays?|visuals?|images?|pictures?|photos?)\b", text)
+        and re.search(r"\b(?:speech|speaking|spoken|voice|narration|talking)\b", text)
+    ):
+        return True
     if _fact_triggers(req):
         return True
     spoken = _SPOKEN_CUE_RE.search(text)

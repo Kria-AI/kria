@@ -367,7 +367,8 @@ enum EditorOpenIntent { case warm, open }
     /// The drawn layer of a caption cue at `time`. A line with hidden parts (KRI-1344) draws each visible part as its own
     /// layer (`caption-<id>`, `caption-<id>-1`, ...).
     private func captionLayerID(_ id: String, at time: Double) -> String {
-        visiblePartLayerID("caption-" + id, at: time)
+        let words = document.captionCues.first { $0.id == id }?.text.split(whereSeparator: \.isWhitespace).count ?? 1
+        return visiblePartLayerID("caption-" + id, at: time, limit: min(500, max(16, words * 17)))
     }
 
     /// KRI-1501: the drawn layer of a cue's translated line (`caption-tr-<id>`, `caption-tr-<id>-1`, ...).
@@ -375,9 +376,9 @@ enum EditorOpenIntent { case warm, open }
         visiblePartLayerID(NativeEditorRenderCompiler.translationLayerBase(cueID: id, in: document) ?? "caption-tr-" + id, at: time)
     }
 
-    private func visiblePartLayerID(_ base: String, at time: Double) -> String {
+    private func visiblePartLayerID(_ base: String, at time: Double, limit: Int = 16) -> String {
         guard let preview = sourcePreview, preview.textSelectionBounds(id: base, time: time) == nil else { return base }
-        return (1...16).lazy.map { base + "-\($0)" }.first { preview.textSelectionBounds(id: $0, time: time) != nil } ?? base
+        return (1...limit).lazy.map { base + "-\($0)" }.first { preview.textSelectionBounds(id: $0, time: time) != nil } ?? base
     }
 
     /// The caption the creator moves or resizes on the preview, in place and size right now.

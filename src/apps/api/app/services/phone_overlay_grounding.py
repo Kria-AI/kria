@@ -1061,6 +1061,7 @@ def ground_phone_subtitled_overlays(
     protected_regions: Sequence[ProtectedRegion] = (),
     shareable: Iterable[tuple[float, float]] = (),
     creator_request: str = "",
+    fullscreen_fallback: bool = False,
 ) -> GroundedOverlayCards:
     """Match the speaker's transcript against the item's ready Visuals pool
     and resolve face-aware, caption-safe PiP card geometry (KRI-176).
@@ -1078,8 +1079,11 @@ def ground_phone_subtitled_overlays(
     caps its on-screen window to the footage length plus a freeze allowance.
     When ``False``, every video is still reported ``video_not_supported``.
 
-    ``fullscreen_occupied`` (KRI-840): the windows of full-screen reaction beats; only the
-    full-frame sequence layouts read it (see ``_ground_fullscreen_sequence``).
+    ``fullscreen_occupied`` (KRI-840): windows of full-screen reaction beats. Full-frame
+    sequences and a ``fullscreen_fallback`` must stay clear of these windows.
+
+    ``fullscreen_fallback``: when a matched image has no safe corner, use a short editable
+    full-screen card instead, if it does not cover a protected object or another full-screen beat.
 
     ``protected_regions`` (KRI-903, default none = unchanged): objects the creator marked and
     asked to keep text and cards off, as canvas boxes in the speaker clip's own seconds. A
@@ -1337,6 +1341,7 @@ def ground_phone_subtitled_overlays(
         geometry_order = list(suggestion_by_id)
 
     cards: list[SubtitledOverlayCard] = []
+    fullscreen_windows = [(float(start), float(end)) for start, end in fullscreen_occupied]
     for oid in geometry_order:
         suggestion = suggestion_by_id[oid]
         asset_id = str(suggestion["asset_id"])
@@ -1345,13 +1350,53 @@ def ground_phone_subtitled_overlays(
         asset_kind = _kind_for_asset(asset) if asset else "image"
         resolved_overlay = resolved_by_id.get(oid)
         if resolved_overlay is None:
+            reason = arbitration_reason_by_id.get(oid, "no_safe_spot")
+            overlay = suggestion["overlay"]
+            start = float(overlay.get("start_s") or 0.0)
+            end = min(float(overlay.get("end_s") or start), start + _FS_PHOTO_WINDOW_S)
+            blocked = any(
+                start < other_end and other_start < end
+                for other_start, other_end in fullscreen_windows
+            )
+            marked = any(
+                start < region.end_s and region.start_s < end for region in protected_regions
+            )
+            if (
+                fullscreen_fallback
+                and reason == "no_safe_spot"
+                and asset is not None
+                and asset_kind == "image"
+                and end - start >= _FS_MIN_VIDEO_WINDOW_S
+                and not blocked
+                and not marked
+            ):
+                card = SubtitledOverlayCard(
+                    id=f"fs-{len(cards)}",
+                    media_id=asset_id,
+                    gcs_path=asset["gcs_path"],
+                    generation=str(asset.get("gcs_generation")),
+                    start_s=start,
+                    end_s=end,
+                    fade=False,
+                    kind="image",
+                    display_mode="fullscreen",
+                )
+                cards.append(card)
+                fullscreen_windows.append((start, end))
+                placed.append(
+                    {
+                        "media_id": asset_id,
+                        "label": label,
+                        "start_s": start,
+                        "end_s": end,
+                        "reason": str(suggestion.get("reason") or "")[:_MAX_REASON_LEN],
+                        "kind": asset_kind,
+                        "display": "fullscreen",
+                    }
+                )
+                continue
             unplaced.append(
-                {
-                    "media_id": asset_id,
-                    "label": label,
-                    "reason": arbitration_reason_by_id.get(oid, "no_safe_spot"),
-                    "kind": asset_kind,
-                }
+                {"media_id": asset_id, "label": label, "reason": reason, "kind": asset_kind}
             )
             continue
         # Defensive clamp -- arbitration's own candidate ladder already keeps

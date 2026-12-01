@@ -281,7 +281,9 @@ import CoreImage
                     ])])
                 ])
             ], cuePhases: [nil, nil])
-            XCTAssertEqual(layers[0].runs.first?.fontSize, size)
+            let renderedSize = try XCTUnwrap(layers[0].runs.first?.fontSize)
+            XCTAssertLessThanOrEqual(renderedSize, size, "A long line may shrink to stay on one row")
+            if size < 160 { XCTAssertEqual(renderedSize, size) }
             XCTAssertEqual(layers[1].runs.first?.fontSize, 78)
             XCTAssertEqual(layers[0].anchorY, 576, accuracy: 0.01)
             XCTAssertEqual(layers[1].anchorY, 1152, accuracy: 0.01)

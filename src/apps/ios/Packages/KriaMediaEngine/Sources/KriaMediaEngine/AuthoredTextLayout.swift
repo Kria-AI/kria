@@ -35,6 +35,19 @@ enum NativeFontIdentity {
 }
 
 public enum AuthoredTextLayout {
+    /// Measures with the same font instance and spacing used by the compositor.
+    public static func lineWidth(_ text: String, style: Style, fontURL: URL, size: Double) throws -> Double {
+        guard let provider = CGDataProvider(url: fontURL as CFURL), let graphics = CGFont(provider) else {
+            throw RecipeError.invalidTimeline
+        }
+        let font = NativeFontIdentity.font(graphics, size: size, variations: style.fontVariations)
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTKernAttributeName as String): style.letterSpacing * size,
+        ]
+        return AuthoredTextFit.width(ordinarySpaces(text, graphics: graphics), attributes: attrs)
+    }
+
     public enum Alignment: String, Sendable { case left, center, right }
     public struct Style: Sendable {
         public var wrapsLines: Bool

@@ -1271,3 +1271,33 @@ def test_the_card_layout_path_keeps_off_the_marked_object_too(monkeypatch):
 
     assert box(plain).intersection_area(PLATE) > 0, "fixture: the layout covers it unguarded"
     assert guarded.cards and box(guarded).intersection_area(PLATE) == 0.0
+
+
+# A matched image can lack a safe corner, conflict with a full-screen beat,
+# or cover an object the creator protected. An unrelated image must stay unused.
+def test_matched_image_without_a_safe_corner_uses_editable_fullscreen(monkeypatch):
+    monkeypatch.setattr(
+        pg,
+        "resolve_phone_card_geometry",
+        lambda overlays, **kwargs: ({}, {str(row["id"]): "no_safe_spot" for row in overlays}, "ok"),
+    )
+    result = _ground_one_card(monkeypatch, fullscreen_fallback=True)
+    assert len(result.cards) == 1
+    card = result.cards[0]
+    assert card.media_id == "a1"
+    assert card.display_mode == "fullscreen"
+    assert card.start_s == 3.0 and card.end_s <= 5.0
+    assert result.receipt["unplaced"] == []
+    assert result.receipt["placed"][0]["display"] == "fullscreen"
+
+
+def test_fullscreen_fallback_respects_existing_fullscreen_and_marked_object(monkeypatch):
+    monkeypatch.setattr(
+        pg,
+        "resolve_phone_card_geometry",
+        lambda overlays, **kwargs: ({}, {str(row["id"]): "no_safe_spot" for row in overlays}, "ok"),
+    )
+    for extra in ({"fullscreen_occupied": [(3.5, 4.0)]}, {"protected_regions": _plate()}):
+        result = _ground_one_card(monkeypatch, fullscreen_fallback=True, **extra)
+        assert not result.cards
+        assert result.receipt["unplaced"][0]["reason"] == "no_safe_spot"
