@@ -155,6 +155,27 @@ one-at-a-time ask stack (`AskKind.scene`). A typed reply walks away from them, l
 - UI test fixture: `SceneSetUITestFixture` (`KRIA_CHAT_SCENE_SETS=1`), driven by
   `SceneChatUITests` and `verify-kria-ios drive scenes`.
 
+**Changing a made scene on the iPhone (KRI-1713).** A made scene's row has a pencil menu (Edit prompt,
+Try again, Edit words). The editor shows the same three actions as buttons in the Visuals panel when the
+selected card is a made scene's `placement_id`: the chat passes its `SceneSetCoordinator` to the editor
+it opens. Both run through that coordinator, which runs a set's makes and changes one at a time and
+closes the actions and Undo while any of them, or a change the thread shows in flight, writes the draft.
+
+- Edit prompt edits inside the card with the pick's field rules. Edit words is a sheet with one field per
+  word, each stopping at its `max_chars` in code points; Save sends only the changed words, fenced on the
+  `operation_id` the words came from. A 422 shows its `message` under the word whose `key` matches and keeps
+  the text; `scene_outdated` shows its message and leaves Edit prompt and Try again.
+- One change id per tap; every repeat sends the same body, and a relaunch polls a `making` change with `{}`.
+  A 409 is worded from the row's state: "already making a new version" while a change is in flight, else
+  "changed since you opened it". A failed change shows its `error_code` as a sentence (`SceneChange.reason`).
+- Undo calls the undo-change route when the row names `undo_change_id`, else the set's Undo.
+- After a change or an undo settles, the coordinator refreshes the thread and syncs the open editor's draft.
+  The editor's preview reads a card whose `src_gcs_path` differs from the saved card's by path from her
+  Visuals (`NativeEditorSession.preparePathCardMedia`), so a swapped scene plays its new file and a newly
+  placed one is drawn instead of skipped.
+- Fixture: `KRIA_CHAT_SCENE_CHANGE=hold|elsewhere|outdated|fail`; `KRIA_EDITOR_SCENE_CARD=<card id>` makes
+  an editor fixture card a made scene held by an in-process stub.
+
 ## The server opens a set
 
 When a render settles ready, the completion path (`_observe_dispatched_execution` in

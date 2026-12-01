@@ -4549,6 +4549,43 @@
         "src/apps/ios/Tests/KriaTests/SceneSetTests.swift",
         "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
       ]
+    },
+    {
+      "id": "kri-1713-scene-change",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_editor_capability_parity.py",
+      "xctests": [
+        "KriaTests/SceneChangeTests/testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn",
+        "KriaTests/SceneChangeTests/testOnlyAPlacedReadySceneIsACard",
+        "KriaTests/SceneChangeTests/testTheChangeBodyEncodesTheRoutesShape",
+        "KriaTests/SceneChangeTests/testADoubleTapSendsOneChangeAndItsRepeatsSendTheSameIdAndBody",
+        "KriaTests/SceneChangeTests/testAnOfflineChangeKeepsTryingWithTheSameId",
+        "KriaTests/SceneChangeTests/testNoChangeStartsWhileAnythingOfTheSetWritesTheDraft",
+        "KriaTests/SceneChangeTests/testARelaunchPollsTheChangeInFlightWithAnEmptyBodyOnce",
+        "KriaTests/SceneChangeTests/testEditPromptIsFencedOnTheRowsSceneAndEditWordsOnTheScenesWordsWereReadFrom",
+        "KriaTests/SceneChangeTests/testA409IsAConflictAndA422KeepsTheWordAndItsReason",
+        "KriaTests/SceneChangeTests/testOutdatedWordsSayWhyAndLeaveEditPromptAndTryAgain",
+        "KriaTests/SceneChangeTests/testUndoBringsTheEarlierSceneBackOnlyWhenTheRowNamesAChange",
+        "KriaTests/SceneChangeTests/testAnUndoOfAChangeTheCardNoLongerHoldsSaysSo",
+        "KriaTests/SceneChangeTests/testAWordsFieldStopsAtItsLimitAndSaveSendsOnlyChangedWords",
+        "KriaTests/NativeEditorSessionTests/testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne",
+        "KriaTests/NativeEditorSessionTests/testANewlyPlacedSceneCardPlaysFromHerVisuals",
+        "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack",
+        "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
+        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo",
+        "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",
+        "KriaUITests/SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother",
+        "KriaUITests/SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/SceneSetThread.swift",
+        "src/apps/ios/Kria/Core/SceneSetCoordinator.swift",
+        "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeVisualPanel.swift",
+        "src/apps/ios/Tests/KriaTests/SceneChangeTests.swift",
+        "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
+      ]
     }
   ]
 }
