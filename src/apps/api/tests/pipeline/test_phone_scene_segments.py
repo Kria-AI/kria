@@ -141,3 +141,16 @@ def test_a_scene_row_that_starts_inside_her_inserted_clip_is_refused():
 def test_a_scene_never_keeps_audio():
     with pytest.raises(ValueError, match="silent"):
         PhoneInsert(binding=_scene(), at_take_s=1.0)
+
+
+def test_the_scene_sets_clock_puts_her_words_where_the_video_plays_them():
+    from app.services.scene_placement import Clock
+
+    # A cleanup cut took 4.0-5.0 out; a 3 s scene pauses the take at cut second 6.
+    clock = Clock(keep=((0.0, 4.0), (5.0, 12.0)), pauses=(Pause("scene-1", 6.0, SCENE_S, True),))
+    assert clock.to_video(2.0) == pytest.approx(2.0)
+    assert clock.to_video(4.5) == pytest.approx(4.0), "a removed second is the seam"
+    assert clock.to_video(8.0) == pytest.approx(10.0), "after the cut and the scene"
+    assert clock.to_original(10.0) == pytest.approx(8.0)
+    # A card on the video 10-11 is her 8-9; the scene is a sliver no cover may run across.
+    assert clock.taken_on_take([(10.0, 11.0)]) == pytest.approx([(6.95, 7.05), (8.0, 9.0)])

@@ -522,23 +522,28 @@ proposer changes.
 
 ### Failure list (written before the tests)
 
-| Case | Expected |
-| --- | --- |
-| Scene at 0 (opening) | Plays first; the take starts at its first second after it; every caption later by `L` |
-| Scene after the last word | Plays after the talk, before an ending clip or closing card |
-| Two scenes at one point | Play one after the other; a Save round trip keeps their order |
-| A point inside another pause | Refused (`inside_pause` at Save; a sentence in chat) |
-| A cleaned-up take | The pause is on the cut take; an original second inside a removed span is the seam |
-| A point inside a word | Moved to the end of that word: no word is split |
-| A sound that started before `p` | Plays on over the scene; a later one moves by `L` |
-| Music bed across the scene | Not moved; plays under the silent scene |
-| A card or text row across `p` | Split around the scene; nothing is drawn on the scene |
-| Undo before and after Save | The gap closes; the recipe is back to the take's length |
-| A scene replaced by a different one (KRI-1713) | Remove, then add: the gap closes and opens at the new length |
-| A segment row whose length was edited | Refused at Save (`length_changed`) |
-| A build without `sceneSegments`, or scenes off | Cover, as before; a Save keeps a pinned segment |
-| A lane that cannot move (see 2) | Refused; the scene set places a cover |
-| A scene file with no audio track | The engine plays silence (no gap in the take's audio, no sliver of it in the scene) |
+| Case | Expected | Checked by |
+| --- | --- | --- |
+| Scene at 0 (opening) | Plays first; the take starts at its first second after it; every caption later by `L` | E2E; `test_an_opening_scene_plays_first...` |
+| Scene after the last word | Plays after the talk, before an ending clip or closing card | `test_a_scene_after_her_last_word...`, `test_a_scene_after_the_last_word...` |
+| Two scenes at one point | Play one after the other; a Save round trip keeps their order | `test_two_scenes_at_one_point...` |
+| A point inside another pause | Refused (`inside_pause` at Save; a sentence in chat) | `test_a_point_inside_another_pause...`, `test_a_scene_row_that_starts_inside...` |
+| A cleaned-up take | The pause is on the cut take; an original second inside a removed span is the seam | `test_a_second_inside_a_cleanup_cut...`, `test_the_scene_sets_clock...` |
+| A point inside a word | Moved to the end of that word: no word is split; a cue the pause cuts keeps its id before it and is `<id>-b` after | `test_a_point_inside_a_word...` |
+| A sound that started before `p` | Plays on over the scene; a later one moves by `L` | `test_a_scene_between_two_sentences...`, `test_an_opening_scene...` |
+| Music bed across the scene | Not moved; plays under the silent scene, not ducked there | `test_the_bed_plays_on_under_a_silent_scene...` |
+| A card or text row across `p` | Split around the scene; nothing is drawn on the scene; rows keep their order | `test_a_scene_between_two_sentences...`, `test_text_rows_move_with_the_scenes...` |
+| Two scenes in one chat bundle | The second reads its `at_s` on the snapshot's clock | `test_one_bundle_with_an_opening_and_a_between_scene...`; E2E |
+| Undo before and after Save | The gap closes; the recipe is back to the take's length | `test_taking_the_scene_out...`, W16 |
+| A scene replaced by a different one (KRI-1713) | Remove, then add: the gap closes and opens at the new length. Swapping the asset on a segment row in place would desync | not tested (verdict for KRI-1713) |
+| A segment row whose length was edited | Refused at Save (`length_changed`) | `test_a_scene_row_whose_length_was_edited...` |
+| A build without `sceneSegments`, or scenes off | Cover, as before; a Save keeps a pinned segment | `test_an_older_build...`, `test_a_save_keeps_a_pinned_scene...`, W16 |
+| A lane that cannot move (see 2) | Refused; the scene set places a cover | `test_a_lane_the_pause_cannot_move...` |
+| A scene file with no audio track | The engine plays silence (no gap in the take's audio, no sliver of it in the scene) | E2E |
+
+Not handled: a chat turn that keeps the text unchanged (`preserve_text`) refuses a scene pause,
+because the pause moves the text rows; and ops after `add_scene_segment` in one bundle read the
+drafted clock, not the snapshot's.
 
 ### Verification
 

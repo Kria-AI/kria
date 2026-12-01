@@ -296,12 +296,24 @@ def _whole_video(row: Mapping) -> bool:
 
 
 def _ripple_text(rows: Sequence[dict], point: float, length: float) -> list[dict]:
-    whole = [r for r in rows if _whole_video(r)]
-    timed = [r for r in rows if not _whole_video(r)]
-    moved = _warp_rows(timed, point, length)
-    return sorted(
-        [*moved, *whole], key=lambda r: (float(r.get("start_s") or 0.0), str(r.get("id")))
-    )
+    """In row order (it is the draw order); a split row's two parts sit where it was."""
+    return [
+        moved
+        for row in rows
+        for moved in ([row] if _whole_video(row) else _warp_rows([row], point, length))
+    ]
+
+
+def _ripple_captions(cues: Sequence[dict], point: float, length: float) -> list[dict]:
+    """A cue split by the pause keeps its id before it; the part after is ``<id>-b``."""
+    out: list[dict] = []
+    seen: set[object] = set()
+    for cue in _warp_cues(cues, point, length):
+        if cue.get("id") is not None and cue.get("id") in seen:
+            cue = {**cue, "id": f"{cue['id']}-b"}
+        seen.add(cue.get("id"))
+        out.append(cue)
+    return out
 
 
 def _ripple_cards(cards: Sequence[dict], point: float, length: float) -> list[dict]:
@@ -347,7 +359,7 @@ class Lanes:
 def ripple(lanes: Lanes, point: float, length: float) -> Lanes:
     """``lanes`` with a scene of ``length`` seconds inserted at video second ``point``."""
     return Lanes(
-        captions=_warp_cues(lanes.captions, point, length),
+        captions=_ripple_captions(lanes.captions, point, length),
         text=_ripple_text(lanes.text, point, length),
         cards=_ripple_cards(lanes.cards, point, length),
         sounds=_ripple_sounds(lanes.sounds, point, length),

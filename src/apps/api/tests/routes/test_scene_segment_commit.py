@@ -17,8 +17,10 @@ from fastapi import HTTPException
 from app.agents.edit_copilot import _parse_op, _ParseState
 from app.config import settings
 from app.kria.device_render import make_device_request
-from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes
+from app.kria.recipes import Canvas
+from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes, SubtitledSoundEffect
 from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
+from app.pipeline.phone_subtitled_title import talking_title_element
 from app.routes import generative_jobs as gj
 from app.services.client_protocol import (
     SCENE_SEGMENTS_FEATURE,
@@ -108,7 +110,19 @@ def _scene(media_id: str) -> PhoneVisualBinding:
     )
 
 
-def segment_job(monkeypatch, *, card=None):
+def _text_rows() -> list[dict]:
+    """Her hook title at the start, and a line said across the gap between two sentences."""
+    title = talking_title_element(
+        "Our 4-3-3",
+        duration_s=2.0,
+        first_word_end_s=None,
+        timeline_duration_s=TAKE_S,
+        canvas=Canvas(width=1080, height=1920),
+    )
+    return [title, {**title, "id": "note", "text": "the winger", "start_s": 3.0, "end_s": 5.0}]
+
+
+def segment_job(monkeypatch, *, card=None, text: bool = False, closing: bool = False):
     _enable_subtitled_editor(monkeypatch)
     for flag in ("phone_sfx_speech_duck_enabled",):
         monkeypatch.setattr(settings, flag, False)
@@ -116,6 +130,8 @@ def segment_job(monkeypatch, *, card=None):
         "generated_scenes_enabled",
         "phone_subtitled_fullscreen_overlays_enabled",
         "phone_subtitled_video_overlays_enabled",
+        "phone_subtitled_title_enabled",
+        "phone_talking_closing_card_enabled",
     ):
         monkeypatch.setattr(settings, flag, True)
     monkeypatch.setattr(settings, "generated_scenes_user_ids", ["*"])
@@ -124,10 +140,21 @@ def segment_job(monkeypatch, *, card=None):
     scenes = (_scene(OPENING), _scene(BETWEEN))
     lanes = PhoneSubtitledLanes(
         overlays=[card or _overlay_card(start_s=3.0, end_s=5.0)],
-        sound_effects=[_resolved_sfx()],
+        # One sound before the pause, one that starts just before it and plays across it.
+        sound_effects=[
+            _resolved_sfx(),
+            _resolved_sfx(request=SubtitledSoundEffect(id="sfx-2", catalog_id="pop", at_s=3.5)),
+        ],
     )
+    rows = _text_rows() if text else []
     recipe = compile_phone_subtitled_plan(
-        (speaker,), caption_cues=CUES, visuals=(photo, *scenes), lanes=lanes
+        (speaker,),
+        caption_cues=CUES,
+        visuals=(photo, *scenes),
+        lanes=lanes,
+        text_elements=rows,
+        text_elements_user_edited=bool(rows),
+        **({"closing_card": {"duration_s": 1.5, "background_color": "#101010"}} if closing else {}),
     )
     job = SimpleNamespace(
         id=uuid.uuid4(),
@@ -148,6 +175,7 @@ def segment_job(monkeypatch, *, card=None):
                     "caption_cues": CUES,
                     "voiceover_caption_style": "sentence",
                     "output_url": "https://storage.example/out.mp4",
+                    **({"text_elements": rows, "text_elements_user_edited": True} if rows else {}),
                 }
             ],
         },
@@ -255,6 +283,9 @@ def test_a_scene_between_two_sentences_loses_no_word_and_splits_the_card_across_
         ("insert-0", f"visual-{BETWEEN}", GAP_S, 0.0, SCENE_S, 0),
         ("clip-1", "clip-0", GAP_S + SCENE_S, GAP_S, TAKE_S - GAP_S, 1),
     ]
+    # Both sounds start before the pause: the one already playing plays on over the scene.
+    sfx = next(t for t in _recipe(job).tracks if t.id == "sfx")
+    assert sorted(round(c.timeline_start, 3) for c in sfx.clips) == [1.0, 3.5]
     # Every word: before the pause where it was, after it later by the scene.
     starts = _caption_starts(job)
     assert starts == [0.5, 4.0 + SCENE_S, 7.0 + SCENE_S]
@@ -275,6 +306,12 @@ def test_a_point_inside_a_word_moves_to_the_end_of_that_word(monkeypatch):
     compiled = _draft_and_save(job, [{"op": "add_scene_segment", "asset_id": BETWEEN, "at_s": 5.3}])
     (row,) = [r for r in compiled.payload.media_overlays if r["display_mode"] == "segment"]
     assert row["start_s"] == pytest.approx(5.5)
+    # The caption the pause cut in two: one id before it, `-b` after, each word once.
+    split = [c for c in compiled.payload.caption_cues if c["id"].startswith("cue-4.0")]
+    assert [c["id"] for c in split] == ["cue-4.0", "cue-4.0-b"]
+    assert [w["text"] for c in split for w in c["words"]] == CUES[1]["text"].split()
+    # The row the Save writes back is the draft's: Undo finds it by that id.
+    assert [r["id"] for r in _segments(job)] == [row["id"]]
 
 
 def test_two_scenes_at_one_point_play_in_order_and_a_second_save_keeps_them(monkeypatch):
@@ -415,3 +452,40 @@ def test_one_bundle_with_an_opening_and_a_between_scene_reads_both_seconds_on_he
         ("clip-1", "clip-0", GAP_S + 2 * SCENE_S, GAP_S, TAKE_S - GAP_S, 1),
     ]
     assert _caption_starts(job) == [0.5 + SCENE_S, 4.0 + 2 * SCENE_S, 7.0 + 2 * SCENE_S]
+
+
+def test_text_rows_move_with_the_scenes_and_keep_their_order(monkeypatch):
+    job = segment_job(monkeypatch, text=True)
+    _draft_and_save(
+        job,
+        [
+            {"op": "add_scene_segment", "asset_id": OPENING, "at_s": 0},
+            {"op": "add_scene_segment", "asset_id": BETWEEN, "at_s": GAP_S},
+        ],
+    )
+    rows = job.assembly_plan["variants"][0]["text_elements"]
+    assert [(r["id"], r["start_s"], r["end_s"]) for r in rows] == [
+        (rows[0]["id"], SCENE_S, 2.0 + SCENE_S),
+        ("note", 3.0 + SCENE_S, GAP_S + SCENE_S),
+        ("note-b", GAP_S + 2 * SCENE_S, 5.0 + 2 * SCENE_S),
+    ]
+    starts = sorted(
+        round(layer.start, 3) for layer in _recipe(job).text_layers if layer.id.startswith("text-")
+    )
+    assert starts == [SCENE_S, 3.0 + SCENE_S, GAP_S + 2 * SCENE_S]
+
+
+def test_a_scene_after_her_last_word_plays_before_the_closing_card(monkeypatch):
+    from app.services.phone_rollout import CLOSING_CARD_ENGINE_FEATURES
+
+    job = segment_job(monkeypatch, closing=True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        sorted({*settings.phone_render_verified_features, *CLOSING_CARD_ENGINE_FEATURES}),
+    )
+    _draft_and_save(job, [{"op": "add_scene_segment", "asset_id": BETWEEN, "at_s": TAKE_S}])
+    recipe = _recipe(job)
+    assert _main(job)[-1][:3] == ("insert-0", f"visual-{BETWEEN}", TAKE_S)
+    (fill,) = recipe.visual_fills
+    assert (fill.start, fill.end) == pytest.approx((TAKE_S + SCENE_S, TAKE_S + SCENE_S + 1.5))
