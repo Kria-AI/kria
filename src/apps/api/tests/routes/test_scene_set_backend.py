@@ -7,9 +7,9 @@ its render task and the draft are real (only the renderer is an FFmpeg stand-in)
 Failure list (written before the code; each row is a test below):
 
   W1  nothing is spent before the pick: opening a set calls the proposer once and nothing else;
-      the proposer sees the take's words on one clock, the take's length, and only the
-      full-screen cards as taken (a card on top of the video is not); every paid call carries
-      the job, the item and the creator, so the ledger can attribute it.
+      the proposer sees the take's words on one clock, the take's length and every card's
+      window as taken; every paid call carries the job, the item and the creator, so the ledger
+      can attribute it.
   W2  the chain: the server opens a set after the video is made, the creator picks two of four
       with one prompt edited, each is designed once, rendered, and placed full screen over its
       passage as a new draft revision; a repeated poll places nothing new; Undo takes out
@@ -33,6 +33,8 @@ Failure list (written before the code; each row is a test below):
       scene is placed there.
   W13 an edit that is not a phone Talking edit is offered no ideas.
   W14 the backend is registered only while the scene switch is on.
+  W15 a card on top of the video is taken too: a Save refuses a full-screen card over any card,
+      so no idea is offered over it and no scene is placed over it.
 """
 
 from __future__ import annotations
@@ -134,7 +136,7 @@ async def test_w1_opening_a_set_proposes_from_the_take_and_pays_for_nothing_else
     assert len(world.replay.proposer_prompts) == 1 and world.replay.designer_payloads == []
     assert chain.operations(world) == [], "nothing is made before a pick"
     (prompt,) = world.replay.proposer_prompts
-    assert "2 | 2.6-6 | yes" in prompt, "a card on top of the video leaves the speaker on screen"
+    assert "2 | 2.6-6 | yes" in prompt
     assert "6 | 17-19 | no" in prompt, "the full-screen card's window is taken"
     ((name, ctx),) = contexts
     assert name == "nova.plan.scene_proposer"
@@ -480,3 +482,24 @@ def test_w14_the_backend_is_registered_only_while_the_switch_is_on(monkeypatch):
     scene_set_backend.install()
     assert isinstance(scene_backend.backend(), scene_set_backend.SceneSetBackend)
     scene_backend.register_backend(None)
+
+
+# ── W15 ────────────────────────────────────────────────────────────────────────────
+
+
+async def test_w15_a_card_on_top_of_the_video_is_taken_too(world):
+    from app.services.kria_editor_ops import derived_phone_overlays
+
+    with sync_session() as db:
+        job = db.get(Job, world.job_id)
+        cards = derived_phone_overlays(job, job.assembly_plan["variants"][0])
+    pip = next(c for c in cards if c.get("display_mode") != "fullscreen")
+    over_idea = {**pip, "id": "card-over-idea", "start_s": 3.0, "end_s": 5.0}
+    _replace_variant(world, media_overlays=[*cards, over_idea])
+    chain.video_made(world)
+    assert open_server_set(world.thread_id) == "opened"
+    (prompt,) = world.replay.proposer_prompts
+    assert "2 | 2.6-6 | no" in prompt, "no idea is offered over a card on top of the video"
+    set_id = scene_set.server_set_id(world.thread_id, chain.GENERATION)
+    ideas = (await chain.open_set(world, set_id)).scenes
+    assert "Three in a row" not in [i.title for i in ideas]

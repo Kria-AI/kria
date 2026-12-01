@@ -5,7 +5,7 @@ scene (KRI-1707), makes it into a video in Visuals (KRI-1706) and places it in t
 full-screen card (``scene_placement``). ``undo_scene`` takes the card out again.
 
 **One clock.** The words are the take's own transcript (``overlay_transcript``, written in the
-original take's time), and the full-screen card windows and the placement come from the edit a
+original take's time), and the card windows and the placement come from the edit a
 chat turn would see now (the saved Talking variant with the fresh draft head over it). A phone
 Talking edit keeps its cards on the original take's time and moves them into the cut timeline
 only when the recipe compiles, so the take clock and the card clock are one clock here. The
@@ -55,7 +55,8 @@ _PASSAGE_WORD_CHARS = 48
 @dataclass(frozen=True)
 class SceneTake:
     """The take as the scene set sees it. ``words`` are ``{text, start_s, end_s}`` on the take
-    clock, ``occupied`` the full-screen card windows on that clock."""
+    clock, ``occupied`` the windows of every card on that clock (a full-screen scene may overlap
+    none, on top of the video or full screen)."""
 
     thread_id: uuid.UUID
     job_id: uuid.UUID
@@ -96,7 +97,7 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
         language=thread_reply_language(ed.thread) or "",
         words=words,
         take_s=_take_s(ed.job, words),
-        occupied=tuple(scene_placement.fullscreen_windows(edit)),
+        occupied=tuple(scene_placement.card_windows(edit)),
     )
 
 

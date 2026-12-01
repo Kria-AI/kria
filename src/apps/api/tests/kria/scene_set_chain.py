@@ -49,9 +49,10 @@ SENTENCES: list[tuple[float, float, str]] = [
     (13.4, 16.8, "We train on Monday, Wednesday and Friday."),
     (17.0, 19.0, "See you next week."),
 ]
-# A full-screen picture card the edit already has (sentence 6), and one on top of the video.
+# A full-screen picture card the edit already has (sentence 6), and one on top of the video in
+# the hook, where no scene may go anyway.
 FULLSCREEN_CARD = (17.0, 18.5)
-PIP_CARD = (3.0, 5.0)
+PIP_CARD = (0.5, 2.0)
 
 
 def words(sentences: list[tuple[float, float, str]] = SENTENCES) -> list[dict[str, Any]]:

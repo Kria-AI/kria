@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any, Literal
 
 from sqlalchemy import func, select
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.db_locks import acquire_locked_rows_sync
 from app.models import CreationThread, CreatorAgentSession, CreatorEditDraft, Job, PlanItem
+from app.services.overlay_apply import validate_fullscreen_constraints
 
 BUSY: Literal["busy"] = "busy"
 
@@ -121,19 +123,15 @@ def projected(db: Session, ed: Editable, head: CreatorEditDraft | None = None) -
     )
 
 
-def fullscreen_windows(edit: dict[str, Any]) -> list[tuple[float, float]]:
-    """Every full-screen card's window: a scene may not cover a moment another card covers."""
+def card_windows(edit: dict[str, Any]) -> list[tuple[float, float]]:
+    """Every card's window, on top of the video or full screen: a Save refuses a full-screen card
+    that overlaps any other card (``overlay_apply.validate_fullscreen_constraints``)."""
     from app.services.overlay_generation import occupied_intervals  # noqa: PLC0415
 
-    full = {
-        str(row.get("id") or "")
-        for row in edit.get("media_overlays") or []
-        if isinstance(row, dict) and row.get("display_mode") == "fullscreen"
-    }
     return [
         (float(row["start_s"]), float(row["end_s"]))
         for row in occupied_intervals(edit)
-        if row["kind"] == "media_overlays" and row["id"] in full
+        if row["kind"] == "media_overlays"
     ]
 
 
@@ -244,6 +242,14 @@ def place(
     card = _card_showing(payload, asset.gcs_path)
     if card is None:
         raise PlacementRefused("placement_refused", "the editor did not place the scene")
+    try:
+        # The chat compiler checks full-screen cards only against each other; the Save checks
+        # them against every card. A draft the Save would refuse is never written.
+        validate_fullscreen_constraints(
+            [SimpleNamespace(**row) for row in payload.get("media_overlays") or []], ed.variant
+        )
+    except ValueError as exc:
+        raise PlacementRefused("placement_refused", str(exc)) from None
     _write(db, ed, head, payload, _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi"))
     db.commit()
     return str(card["id"])

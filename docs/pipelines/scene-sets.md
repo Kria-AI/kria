@@ -46,8 +46,9 @@ full-screen card windows and the placement come from the edit a chat turn would 
 Talking variant with the fresh draft head over it, `resolve_editor_base`). A phone Talking edit
 keeps its cards on the original take's time and moves them into the cut timeline only when the
 recipe compiles (`phone_subtitled_lanes.remap_lanes_for_cut`), so placing at the idea's take
-seconds needs no mapping. A card on top of the video is not taken; a full-screen card is. The
-replay fixture puts its cues a second early, as after a cut, and a loader that read them would
+seconds needs no mapping. Every card's window is taken, on top of the video or full screen: a Save
+refuses a full-screen card that overlaps any card (`overlay_apply.validate_fullscreen_constraints`),
+while the chat compiler checks full-screen cards only against each other. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
 place every scene a second early.
 
 **Spend.** Opening a set pays for one proposer call and nothing else. A make looks up the attempt's
@@ -71,7 +72,8 @@ the row, and every later poll places the scene there.
 
 **Placement.** `scene_placement.place` writes one new draft head revision with the full-screen card
 (`add_overlay` compiled on the chat base), keyed on the scene's asset, so a repeated poll never
-stacks a second card. While a turn or an approval is in flight it leaves the draft alone and the
+stacks a second card. It checks the Save's own overlap rule first, so it never writes a draft the
+Save would refuse (`placement_refused`). While a turn or an approval is in flight it leaves the draft alone and the
 make stays `making`; the phone's next poll places it. Undo writes one revision without that card.
 The creator's Save renders the draft on the phone, as for any draft write.
 
