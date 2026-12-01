@@ -103,7 +103,7 @@ extension EditorDocument {
 enum NativeEditorWireContract {
     static let lookPresets = ["none", "stadium_diffusion", "olive_film", "smoky_split_tone", "golden_hour", "faded_analog"]
     static let transitions = ["cut", "crossfade", "dip_to_black", "flash"]
-    static let textAnimations = ["none", "fade-in", "pop-in", "slide-in"]
+    static let textAnimations = ["none", "fade-in", "slide-in"]
     static let musicAlignments = ["preserve_cuts", "resync_beats"]
     static let captionFonts = NativeFontCatalog.shared.pickerFonts
 }

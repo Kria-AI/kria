@@ -14,11 +14,11 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
             }
         }
         var key: String { self == .entrance ? "entrance" : self == .exit ? "exit" : "loop" }
-        /// (stored value, card title): In and Out offer every edge, the six designed ones included.
+        /// (stored value, card title): In and Out offer every edge but the retired Pop, the six designed ones included.
         var effects: [(value: String, title: String)] {
             self == .loop
                 ? [("none", String(localized: "None", comment: "Text animation: no motion")), ("pulse", String(localized: "Pulse")), ("bounce", String(localized: "Bounce")), ("float", String(localized: "Float", comment: "Text animation: gentle drifting motion"))]
-                : TextAnimationPhases.Edge.allCases.map { ($0.rawValue, $0.title) }
+                : TextAnimationPhases.Edge.offered.map { ($0.rawValue, $0.title) }
         }
     }
 

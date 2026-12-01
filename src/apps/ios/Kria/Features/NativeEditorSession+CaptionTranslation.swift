@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import KriaMediaEngine
 
 /// The translate call's state, shown in the Translation panel.
 enum CaptionTranslationStatus: Equatable {
@@ -115,11 +116,11 @@ extension NativeEditorSession {
         }
     }
 
-    /// Where the preview parks for a translated line: once its pop-in (0.25 s) has finished, inside the cue.
+    /// Where the preview parks for a translated line: once its fade-in has finished, inside the cue.
     func captionTranslationParkTime(id: String) -> TimeInterval? {
         guard let cue = document.captionCues.first(where: { $0.id == id }) else { return nil }
         let latest = max(cue.startS, cue.endS - 1.0 / 30)
-        return timelineProjection.projectBaseTime(min(cue.startS + 0.35, latest))
+        return timelineProjection.projectBaseTime(min(cue.startS + TextAnimationPhases.edgeSeconds, latest))
     }
 
     /// The spoken line was edited after it was translated: its translated line may no longer match.

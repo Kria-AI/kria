@@ -6055,18 +6055,36 @@ final class NativeEditorSessionTests: XCTestCase {
         let session = NativeEditorSession()
         session.addText(content: "Motion")
         let id = session.document.textElements[0].id
-        session.setTextAnimation(id: id, animation: "pop-in")
+        session.setTextAnimation(id: id, animation: "slide-in")
         let baseline = session.document
         session.beginTransaction()
         session.setTextPhase(id: id, phase: "exit", effect: "typewriter")
         session.setTextAnimationSpeed(id: id, speed: 2)
         session.endTransaction()
         let phases = NativeEditorSession.textPhases(for: session.document.textElements[0])
-        XCTAssertEqual(phases["entrance"], .string("pop"))
+        XCTAssertEqual(phases["entrance"], .string("slide"))
         XCTAssertEqual(phases["exit"], .string("typewriter"))
         XCTAssertEqual(phases["speed"], .number(2))
         session.undo()
         XCTAssertEqual(session.document, baseline)
+    }
+
+    func testAnOldPopTextReadsAsFadeAndPopCannotBePicked() {
+        let session = NativeEditorSession()
+        session.addText(content: "Motion")
+        let id = session.document.textElements[0].id
+        session.setTextRaw(id: id, key: "effect", value: .string("pop-in"))
+        XCTAssertEqual(NativeEditorSession.textPhases(for: session.document.textElements[0])["entrance"], .string("fade"))
+        session.setTextRaw(id: id, key: "animation_phases", value: .object(["entrance": .string("pop"), "exit": .string("pop"), "loop": .string("none"), "speed": .number(1)]))
+        let shown = NativeEditorSession.textPhases(for: session.document.textElements[0])
+        XCTAssertEqual(shown["entrance"], .string("fade"))
+        XCTAssertEqual(shown["exit"], .string("fade"))
+        let before = session.document
+        session.setTextPhase(id: id, phase: "entrance", effect: "pop")
+        session.setTextPhase(id: id, phase: "exit", effect: "pop")
+        XCTAssertEqual(session.document, before, "Pop is no longer an offered edge")
+        session.setTextPhase(id: id, phase: "entrance", effect: "slide")
+        XCTAssertEqual(NativeEditorSession.textPhases(for: session.document.textElements[0])["entrance"], .string("slide"))
     }
 
     func testTextDragCrossingCarouselUsesOutputDeltaAndKeepsBaseDuration() {
@@ -9966,7 +9984,7 @@ final class NativeEditorSessionTests: XCTestCase {
         session.setTextSize(id: textID.uuidString, sizePX: 88)
         session.setTextWidth(id: textID.uuidString, width: 0)
         session.setTextAlignment(id: textID.uuidString, alignment: "center")
-        session.setTextAnimation(id: textID.uuidString, animation: "pop-in")
+        session.setTextAnimation(id: textID.uuidString, animation: "slide-in")
         session.setTextColor(id: textID.uuidString, color: "#fff")
         session.setTextHighlightColor(id: textID.uuidString, color: "#0f0")
         session.setTextShadow(id: textID.uuidString, enabled: true)
@@ -9977,7 +9995,7 @@ final class NativeEditorSessionTests: XCTestCase {
         let payload = Self.object(session.document.encodeSnapshot()["editor_payload"]); let sections = Self.object(payload?["sections"])
         let text = Self.object(Self.array(sections?["text_elements"]).first)
         XCTAssertEqual(text?["text"], .string("new")); XCTAssertEqual(text?["start_s"], .number(1)); XCTAssertEqual(text?["end_s"], .number(3))
-        XCTAssertEqual(text?["size_px"], .number(88)); XCTAssertEqual(text?["max_width_frac"], .number(0.2)); XCTAssertEqual(text?["effect"], .string("pop-in")); XCTAssertNil(text?["font_size_px"]); XCTAssertNil(text?["width"]); XCTAssertNil(text?["animation"])
+        XCTAssertEqual(text?["size_px"], .number(88)); XCTAssertEqual(text?["max_width_frac"], .number(0.2)); XCTAssertEqual(text?["effect"], .string("slide-in")); XCTAssertNil(text?["font_size_px"]); XCTAssertNil(text?["width"]); XCTAssertNil(text?["animation"])
         XCTAssertEqual(text?["behind_subject"], .bool(true)); XCTAssertTrue(session.canUndo)
         session.undo(); XCTAssertFalse(session.hasUnsavedChanges)
         session.redo(); session.beginTransaction(); session.setTextColor(id: textID.uuidString, color: "#000"); session.endTransaction(); XCTAssertFalse(session.canRedo)

@@ -28,8 +28,7 @@ import KriaMediaEngine
 /// channel is caption ink whether or not the mark is drawn on top of it.
 ///
 /// Frames are read once each cue has settled, which is the layout the server's
-/// keep-out is computed for. The pop-in entrance overshoots to 1.15x for a
-/// few frames and is not covered here.
+/// keep-out is computed for. The fade-in entrance is not covered here.
 @MainActor final class CaptionWatermarkClearanceTests: XCTestCase {
     /// Same near-white rule and codec allowance as `DeviceMontageRenderE2ETests`.
     private let captionInkCeiling = 5
@@ -40,7 +39,7 @@ import KriaMediaEngine
     private let negativeControlFloor = 200
     /// Grey mark pixels inside its opaque rect on a branded frame.
     private let markPresenceFloor = 300
-    /// After the 0.25 s pop-in has settled.
+    /// After the 0.4 s fade-in has settled.
     private let restOffset = 0.5
 
     func testServerRebrokenKadikoyCaptionsExportClearOfTheWatermark() async throws {

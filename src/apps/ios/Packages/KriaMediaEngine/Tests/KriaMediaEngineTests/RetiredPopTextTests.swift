@@ -1,3 +1,6 @@
+#if canImport(AVFoundation)
+import CoreImage
+#endif
 import XCTest
 @testable import KriaMediaEngine
 
@@ -74,4 +77,46 @@ final class RetiredPopTextTests: XCTestCase {
         let style = VisualEditorStyle(animation: .init(entrance: .pop))
         XCTAssertEqual(try style.sample(time: 0, duration: 2).scale, 0.7, accuracy: 1e-9)
     }
+
+#if canImport(AVFoundation)
+    /// Preview and export both paint through `RecipeVideoCompositor.paintText`, so one old recipe layer (the way the
+    /// server wrote it before KRI-1702) and the Fade In layer the editor now compiles must produce the same pixels.
+    func testOldPopLayersPaintTheSameFramesAsFadeInAtCueStartPlusTenthsAndHalf() throws {
+        let canvas = Canvas(width: 360, height: 640)
+        let size = CGSize(width: 360, height: 640)
+        let root = String(#filePath.prefix(upTo: #filePath.range(of: "/src/apps/ios/")!.lowerBound))
+        let font = URL(fileURLWithPath: root).appendingPathComponent("src/apps/api/assets/fonts/Inter-Bold.ttf")
+        let style = AuthoredTextLayout.Style(fontAssetID: "font", size: 36, color: TextInk(red: 1, green: 1, blue: 1, alpha: 1))
+        let start = 1.0
+        let background = CIImage(color: .black).cropped(to: CGRect(origin: .zero, size: size))
+        func frame(_ layer: PortableTextLayer, at time: Double) throws -> [UInt8] {
+            let text = try RecipeTextLayer.make(layer, assetURLs: ["font": font], canvas: size)
+            var bytes = [UInt8](repeating: 0, count: 360 * 640 * 4)
+            CIContext().render(try RecipeVideoCompositor.paintText([text], over: background, canvas: background.extent, time: time),
+                toBitmap: &bytes, rowBytes: 360 * 4, bounds: CGRect(origin: .zero, size: size),
+                format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+            return bytes
+        }
+        func legacy(_ effect: PortableTextLayer.Effect) throws -> PortableTextLayer {
+            let layout = try AuthoredTextLayout.compile(id: "caption", text: "One more game", start: start, end: start + 3,
+                style: style, fontURL: font, canvas: canvas)
+            return PortableTextLayer(id: layout.id, start: layout.start, end: layout.end, anchorX: layout.anchorX,
+                anchorY: layout.anchorY, rotationDegrees: 0, runs: layout.runs, effect: effect, background: layout.background)
+        }
+        func phased(_ edge: String) throws -> PortableTextLayer {
+            try AuthoredTextLayout.compile(id: "caption", text: "One more game", start: start, end: start + 3, style: style, fontURL: font,
+                canvas: canvas, phases: try JSONDecoder().decode(TextAnimationPhases.self, from: Data(#"{"entrance":"\#(edge)","exit":"\#(edge)"}"#.utf8)))
+        }
+        for offset in [0.1, 0.5] {
+            let time = start + offset
+            let fade = try frame(legacy(.fadeIn), at: time)
+            XCTAssertGreaterThan(fade.enumerated().filter { $0.offset % 4 == 0 }.reduce(0) { $0 + Int($1.element) }, 0, "the caption is on screen at +\(offset)")
+            for retired in [PortableTextLayer.Effect.popIn, .captionPop] {
+                XCTAssertTrue(try frame(legacy(retired), at: time) == fade, "\(retired) at cue start +\(offset)s")
+            }
+            XCTAssertTrue(try frame(phased("pop"), at: time) == frame(phased("fade"), at: time), "pop edges at cue start +\(offset)s")
+        }
+        XCTAssertTrue(try frame(legacy(.fadeIn), at: start + 0.1) != frame(legacy(.fadeIn), at: start + 0.5), "the fade is still in progress at +0.1 s")
+    }
+#endif
 }
