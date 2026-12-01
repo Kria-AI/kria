@@ -153,4 +153,5 @@ def test_the_scene_sets_clock_puts_her_words_where_the_video_plays_them():
     assert clock.to_video(8.0) == pytest.approx(10.0), "after the cut and the scene"
     assert clock.to_original(10.0) == pytest.approx(8.0)
     # A card on the video 10-11 is her 8-9; the scene is a sliver no cover may run across.
-    assert clock.taken_on_take([(10.0, 11.0)]) == pytest.approx([(6.95, 7.05), (8.0, 9.0)])
+    taken = clock.taken_on_take([(10.0, 11.0)])
+    assert [t for window in taken for t in window] == pytest.approx([6.95, 7.05, 8.0, 9.0])
