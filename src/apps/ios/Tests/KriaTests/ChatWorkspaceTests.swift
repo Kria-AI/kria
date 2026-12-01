@@ -55,6 +55,28 @@ final class ChatWorkspaceTests: XCTestCase {
         XCTAssertEqual(ChatTranscriptHistory.nextAfterSequence(current: -1, response: 2, events: merged), 4)
     }
 
+    func testEventLogFingerprintFollowsEveryMergeThatChangesTheEvents() {
+        var log = ChatEventLog()
+        log.merge([event(id: "first", sequence: 1)])
+        let afterFirst = log.fingerprint
+        XCTAssertEqual(afterFirst, ChatFingerprint.events([event(id: "first", sequence: 1)]))
+
+        log.merge([event(id: "first", sequence: 1)])
+        XCTAssertEqual(log.fingerprint, afterFirst, "a merge that adds nothing keeps the fingerprint")
+
+        log.merge([event(id: "reply", sequence: 2)])
+        XCTAssertEqual(log.events.map(\.id), ["first", "reply"])
+        XCTAssertNotEqual(log.fingerprint, afterFirst, "a new event must change the fingerprint")
+        XCTAssertEqual(log.fingerprint, ChatFingerprint.events(log.events))
+
+        let afterReply = log.fingerprint
+        let revised = ThreadEvent(id: "reply", sequence: 2, revision: 3, role: "assistant", eventType: "assistant_response",
+                                  content: "reply", payload: nil, createdAt: .now)
+        log.merge([revised])
+        XCTAssertNotEqual(log.fingerprint, afterReply, "a revised event must change the fingerprint")
+        XCTAssertEqual(log.fingerprint, ChatFingerprint.events(log.events))
+    }
+
     func testLatePollCannotRegressRevisionAfterSubmitOrAction() {
         let revisionAfterSubmit = ThreadRevisionOrder.advance(current: 8, incoming: 9)
         XCTAssertEqual(revisionAfterSubmit, 9)
