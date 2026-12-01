@@ -425,6 +425,42 @@ def _normalize_motion_asset(path: str, *, index: int, tmpdir: str) -> str:
     return normalized
 
 
+def deno_sandbox_command(
+    script: str,
+    request_path: str,
+    *,
+    tmpdir: str,
+    read_roots: list[str],
+) -> list[str]:
+    """Run a motion-runtime server script offline: cached deps, no network, bounded reads,
+    writes only to ``tmpdir``. Shared by the motion lane and generated scenes."""
+    runtime_root = _runtime_root()
+    deno = shutil.which("deno")
+    if not deno:
+        raise MotionSceneError("Deno is unavailable")
+    deno_dir = os.environ.get("DENO_DIR")
+    if not deno_dir:
+        info = _run([deno, "info", "--json"], label="Deno cache discovery")
+        try:
+            deno_dir = str(json.loads(info.stdout.decode("utf-8"))["denoDir"])
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
+            raise MotionSceneError("Deno cache directory could not be resolved") from exc
+    if not os.path.isabs(deno_dir):
+        raise MotionSceneError("Deno cache directory must be absolute")
+    allow_read = ",".join(dict.fromkeys([str(runtime_root), tmpdir, deno_dir, *read_roots]))
+    return [
+        deno,
+        "run",
+        "--cached-only",
+        "--no-config",
+        "--node-modules-dir=none",
+        f"--allow-read={allow_read}",
+        f"--allow-write={tmpdir}",
+        str(runtime_root / "server" / script),
+        request_path,
+    ]
+
+
 def _render_sequence(
     instances: list[dict],
     *,
@@ -434,7 +470,6 @@ def _render_sequence(
     asset_generations: dict[str, str] | None = None,
     prepared_asset_paths: dict[str, str] | None = None,
 ) -> tuple[str, list[dict], int]:
-    runtime_root = _runtime_root()
     frames_dir = os.path.join(tmpdir, "motion_frames")
     request_path = os.path.join(tmpdir, "motion_request.json")
     font_path = _creator_font_path()
@@ -478,37 +513,15 @@ def _render_sequence(
         )
     )
 
-    deno = shutil.which("deno")
-    if not deno:
-        raise MotionSceneError("Deno is unavailable")
-    deno_dir = os.environ.get("DENO_DIR")
-    if not deno_dir:
-        info = _run([deno, "info", "--json"], label="Deno cache discovery")
-        try:
-            deno_dir = str(json.loads(info.stdout.decode("utf-8"))["denoDir"])
-        except (KeyError, TypeError, ValueError, json.JSONDecodeError) as exc:
-            raise MotionSceneError("Deno cache directory could not be resolved") from exc
-    if not os.path.isabs(deno_dir):
-        raise MotionSceneError("Deno cache directory must be absolute")
-    read_roots = [
-        str(runtime_root),
-        tmpdir,
-        deno_dir,
-        str(font_path.parent),
-        *(str(Path(path).parent) for path in asset_paths.values()),
-    ]
-    allow_read = f"--allow-read={','.join(read_roots)}"
-    cmd = [
-        deno,
-        "run",
-        "--cached-only",
-        "--no-config",
-        "--node-modules-dir=none",
-        allow_read,
-        f"--allow-write={tmpdir}",
-        str(runtime_root / "server" / "render-sequence.ts"),
+    cmd = deno_sandbox_command(
+        "render-sequence.ts",
         request_path,
-    ]
+        tmpdir=tmpdir,
+        read_roots=[
+            str(font_path.parent),
+            *(str(Path(path).parent) for path in asset_paths.values()),
+        ],
+    )
     result = _run(cmd, label="motion CanvasKit renderer")
     receipt = json.loads(result.stdout.decode("utf-8").splitlines()[-1])
     if receipt.get("runtime_hash") != MOTION_RUNTIME_HASH:

@@ -104,6 +104,9 @@ FINAL_OUTPUT_REQUIRED: set[tuple[str, str]] = {
     # bytes that ship for `apply_custom_effect`, so final-output budget.
     ("app/tasks/custom_effects_render.py", "_build_custom_effect_command"),
     ("app/pipeline/authored_timeline.py", "_finalize_camera_base"),
+    # Generated scenes (KRI-1705): raw RGBA from the Deno renderer to the scene MP4 the
+    # phone plays as-is. Scenes are flat colours and gradients, the banding worst case.
+    ("app/pipeline/scene_render.py", "_encode_command"),
 }
 
 # libx264 presets ordered from fastest to slowest. Anything at or stricter
@@ -133,6 +136,7 @@ FILES_TO_AUDIT: list[str] = [
     "app/pipeline/carousel/encode.py",
     "app/tasks/custom_effects_render.py",
     "app/pipeline/authored_timeline.py",
+    "app/pipeline/scene_render.py",
 ]
 
 
