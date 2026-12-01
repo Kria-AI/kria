@@ -4458,6 +4458,57 @@
         "src/apps/api/app/tasks/scene_sets.py",
         "src/apps/api/tests/routes/test_scene_thread_events.py"
       ]
+    },
+    {
+      "id": "kri-1711-scene-cards",
+      "needs_native": true,
+      "api_tests": "tests/routes/test_scene_thread_events.py",
+      "xctests": [
+        "KriaTests/SceneSetTests/testDecodesTheServerShape",
+        "KriaTests/SceneSetTests/testAnUnknownVersionPhaseOrRowStateDrawsNothing",
+        "KriaTests/SceneSetTests/testAFailedRowThatMayHaveBeenPaidForCannotBeRetried",
+        "KriaTests/SceneSetTests/testTheNewestEventOfASetWinsAndTheSetSitsWhereItWasOffered",
+        "KriaTests/SceneSetTests/testTwoSetsStayTwoEntriesAndOtherEventsAreIgnored",
+        "KriaTests/SceneSetTests/testASetWhoseNewestEventCannotBeReadIsHiddenNotShownStale",
+        "KriaTests/SceneSetTests/testOnlyTheIdeasPhaseIsAnAskAndATypedReplyClosesIt",
+        "KriaTests/SceneSetTests/testTheCardPhaseFollowsTheAskStanding",
+        "KriaTests/SceneSetTests/testTheCapCountsIdeasAndOwnPromptsTogether",
+        "KriaTests/SceneSetTests/testABlankOwnPromptCannotBeSavedOrSent",
+        "KriaTests/SceneSetTests/testThePromptFieldStopsAtTheServersLimit",
+        "KriaTests/SceneSetTests/testOnlyARealEditSendsAPromptAndEditingAnIdeaPicksIt",
+        "KriaTests/SceneSetTests/testThePromptLimitCountsCodePointsLikeTheServerAndNeverSplitsACharacter",
+        "KriaTests/SceneSetTests/testOwnPromptsKeepTheirOrderAndAnUntickedOneIsNotSent",
+        "KriaTests/SceneSetTests/testCancelLeavesTheDraftAsItWas",
+        "KriaTests/SceneSetTests/testPicksAreSentInTheSetsOrder",
+        "KriaTests/SceneSetTests/testTheBodyEncodesTheRoutesShape",
+        "KriaTests/SceneSetTests/testADoubleTapSendsThePickOnceAndTheCardDoesNotFlashBack",
+        "KriaTests/SceneSetTests/testNotNowSendsTheEmptyAnswer",
+        "KriaTests/SceneSetTests/testAFailedPickKeepsTheDraftSaysSoAndCanBeSentAgain",
+        "KriaTests/SceneSetTests/testAPickAnsweredElsewhereRefreshesInsteadOfFailing",
+        "KriaTests/SceneSetTests/testOnlyMakingScenesAreMadeOncePerRunAndOneAtATime",
+        "KriaTests/SceneSetTests/testAMakeStillInFlightIsAskedAgainUntilItSettles",
+        "KriaTests/SceneSetTests/testARelaunchMidMakingRepeatsTheMakeForMakingScenesOnly",
+        "KriaTests/SceneSetTests/testAnOfflineMakeKeepsTryingWithoutAFailure",
+        "KriaTests/SceneSetTests/testRetryMakesOnlyTheFailedRetryableSceneOnce",
+        "KriaTests/SceneSetTests/testUndoTakesOutOnlyAReadySceneOnceAndAFailureSaysSo",
+        "KriaTests/SceneSetTests/testUndoWaitsUntilNoSceneOfTheSetIsBeingMade",
+        "KriaTests/SceneSetTests/testRetryWaitsForAnUndoInFlight",
+        "KriaTests/SceneSetTests/testAMakeTheServerRefusesStopsAndSaysSo",
+        "KriaUITests/SceneChatUITests/testIdeasAnEditedIdeaAndAnOwnPromptAreMadeAndUndoTakesOutOne",
+        "KriaUITests/SceneChatUITests/testAFourthSceneIsTheCapAndRetryPaysOnlyForTheFailedOne",
+        "KriaUITests/SceneChatUITests/testRelaunchingMidMakingFinishesWithoutPayingTwice",
+        "KriaUITests/SceneChatUITests/testNotNowMakesNothingAndTheOwnPromptStopsAtTheLimit",
+        "KriaUITests/SceneChatUITests/testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard",
+        "KriaUITests/SceneChatUITests/testWithoutTheCapabilityNoSceneCardIsDrawn"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/SceneSetThread.swift",
+        "src/apps/ios/Kria/Core/SceneSetCoordinator.swift",
+        "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
+        "src/apps/ios/Tests/KriaTests/SceneSetTests.swift",
+        "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
+      ]
     }
   ]
 }
