@@ -184,7 +184,7 @@ def test_the_switch_off_still_samples_the_whole_frame_but_captions_stay_low(monk
     size, x, y, align, _colour = _look(variant)
     assert (x, align) == (0.5, "center")
     assert y > 0.7, y
-    assert size >= 40, size
+    assert size == 78, size
 
 
 # ----------------------------------------------------- unchanged edits (items 2, 3, 4, 5)

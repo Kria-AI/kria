@@ -268,17 +268,18 @@ def test_an_asked_spot_over_a_face_is_kept_and_said(monkeypatch):
 # ------------------------------------------------------------ no ask: nothing else changes
 
 # The caption fields of the same job with no caption ask. Pinned from origin/main a2acb8481, then
-# re-pinned for KRI-1703: an unasked caption is low and centred instead of walking to a side anchor.
+# re-pinned for KRI-1703: an unasked caption is low and centred at its normal size instead of
+# walking to a side anchor.
 _NO_ASK_GOLDEN: dict = {
     "caption_editor_style": {
         "alignment": "center",
         "max_width_frac": 0.68,
         "position_x_frac": 0.5,
-        "position_y_frac": 0.80536,
+        "position_y_frac": 0.78358,
     },
-    "caption_margin_v": 374,
+    "caption_margin_v": 416,
     "caption_shadow_enabled": False,
-    "caption_size_px": 48,
+    "caption_size_px": 78,
     "caption_stroke_width": 0,
     "caption_text_color": "#FFFFFF",
     "phone_text_style": {

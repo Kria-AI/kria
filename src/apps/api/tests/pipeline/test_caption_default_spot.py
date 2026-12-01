@@ -7,6 +7,7 @@ at the 30 px floor, and that one look then drew every caption of the video.
 
 import pytest
 
+from app.kria.caption_look_ask import CAPTION_ASK_SIZE_PX
 from app.pipeline.canvas import PORTRAIT
 from app.pipeline.phone_text_style import _READABLE_FLOOR_PX
 from app.services import phone_text_styling as styling
@@ -55,33 +56,53 @@ UNASKED = [
 ]
 
 
-@pytest.mark.parametrize("policy", UNASKED)
-def test_unasked_captions_over_faces_stay_low_and_centred(policy):
-    look = _look(**policy)
+NORMAL_SIZE_PX = 78
+SHORT = [{"text": "Short caption", "start_s": 0.0, "end_s": 3.0}]
+LONG = [
+    {"text": "Bu 75.000 kişilik stat Euro 2032 için yapılıyor", "start_s": 0.0, "end_s": 4.0},
+    *SHORT,
+]
+VERY_LONG = [
+    {
+        "text": " ".join(["Bu 75.000 kişilik stat Euro 2032 için yapılıyor"] * 3),
+        "start_s": 0.0,
+        "end_s": 6.0,
+    }
+]
+
+
+def _assert_low_centred_and_normal(look, *, size=NORMAL_SIZE_PX):
     assert look.text_anchor == "center"
     assert look.position_x_frac == pytest.approx(0.5)
+    assert look.max_width_frac == pytest.approx(0.68)
     assert 0.72 <= look.position_y_frac <= 0.84
-    assert look.text_size_px >= _READABLE_FLOOR_PX
+    assert look.text_size_px == size
 
 
 @pytest.mark.parametrize("policy", UNASKED)
-def test_unasked_captions_without_obstacles_are_centred_and_low_too(policy):
-    look = _look(faces=False, **policy)
-    assert look.text_anchor == "center"
-    assert look.position_x_frac == pytest.approx(0.5)
+@pytest.mark.parametrize("faces", [True, False], ids=["faces", "no-faces"])
+@pytest.mark.parametrize(
+    "cues", [CUES, SHORT, LONG], ids=["production-cues", "short-cue", "long-cue"]
+)
+def test_unasked_captions_stay_low_centred_and_at_normal_size(policy, faces, cues):
+    _assert_low_centred_and_normal(_look(faces=faces, cues=cues, **policy))
+
+
+def test_one_long_cue_does_not_shrink_the_captions_of_the_video():
+    assert _look(cues=LONG).text_size_px == _look(cues=SHORT).text_size_px == NORMAL_SIZE_PX
+
+
+def test_a_block_past_the_height_cap_shrinks_but_stays_readable():
+    look = _look(cues=VERY_LONG)
+    assert (look.text_anchor, look.position_x_frac) == ("center", pytest.approx(0.5))
+    assert _READABLE_FLOOR_PX <= look.text_size_px < NORMAL_SIZE_PX
     assert 0.72 <= look.position_y_frac <= 0.84
-    assert look.text_size_px >= _READABLE_FLOOR_PX
 
 
-def test_a_short_caption_without_obstacles_keeps_its_normal_size():
-    look = _look(
-        faces=False,
-        cues=[{"text": "Short caption", "start_s": 0.0, "end_s": 3.0}],
-        preferences={"caption": {"position": "bottom"}},
-    )
+def test_an_asked_size_is_drawn_as_asked_at_the_default_spot():
+    look = _look(cues=LONG, caption_ask={"size": "large"})
     assert look.text_anchor == "center"
-    assert look.position_x_frac == pytest.approx(0.5)
-    assert look.text_size_px == 78
+    assert look.text_size_px == CAPTION_ASK_SIZE_PX["large"]
 
 
 @pytest.mark.parametrize(
