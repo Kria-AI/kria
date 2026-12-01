@@ -12,6 +12,8 @@ family was never offered for a phone edit and no handler compiled the legacy
   ``add_overlay`` places one accepted generated image (KRI-1253) or one generated scene, always
   full screen (KRI-1706): the snapshot's ``overlays.asset_pool`` lists only those, and the
   card's path comes from the server's rows (``state.pool_assets``), never from the model.
+* ``replace_overlay_media`` (KRI-1713), compile-only: one card shows another pool asset in the
+  same window. A changed scene and its Undo use it (``scene_placement.replace``).
 
 Cards are addressed by ``overlay_index`` into ``snapshot.overlays.cards``. The Save
 (`phone_subtitled_editor._overlays_from_sections`) is the authority on what a card
@@ -381,6 +383,33 @@ def _op_patch_overlay(state: Any, op: dict[str, Any]) -> None:
     state.changed.add("media_overlays")
 
 
+def _op_replace_overlay_media(state: Any, op: dict[str, Any]) -> None:
+    """One card shows another pool asset (KRI-1713: a changed scene, or Undo back to the
+    earlier one). The card keeps its id, window, layer and display, so a placement found by
+    card id stays found; a scene shorter than the window gives the speaker back at its end."""
+    from app.services.kria_editor_ops import KriaEditorOpError, _require_index  # noqa: PLC0415
+
+    card = state.media_overlays[
+        _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
+    ]
+    asset = state.pool_assets.get(str(op.get("asset_id")))
+    if asset is None:
+        raise KriaEditorOpError(
+            "That picture isn't ready to place -- accept it in the editor first"
+        )
+    if card.get("src_gcs_path") == asset.gcs_path:
+        raise KriaEditorOpError("That card already shows it")
+    if asset.kind == "scene":
+        if (card.get("display_mode") or "pip") != "fullscreen":
+            raise KriaEditorOpError("A scene always plays full screen -- it can't sit on top")
+        card.update(kind="video", src_gcs_path=asset.gcs_path, clip_trim_start_s=0.0)
+    else:
+        card.update(kind="image", src_gcs_path=asset.gcs_path)
+        card.pop("clip_trim_start_s", None)
+    _check_fullscreen(state, [card])
+    state.changed.add("media_overlays")
+
+
 def _op_remove_overlay(state: Any, op: dict[str, Any]) -> None:
     from app.services.kria_editor_ops import _require_index  # noqa: PLC0415
 
@@ -397,3 +426,5 @@ def register_handlers() -> None:
     kria_editor_ops.register_handler("add_overlay", _op_add_overlay)
     kria_editor_ops.register_handler("patch_overlay", _op_patch_overlay)
     kria_editor_ops.register_handler("remove_overlay", _op_remove_overlay)
+    # Compile-only: chat is not taught this op yet (a copilot prompt change), so it has no spec.
+    kria_editor_ops.register_handler("replace_overlay_media", _op_replace_overlay_media)

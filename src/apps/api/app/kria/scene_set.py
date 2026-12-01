@@ -56,6 +56,18 @@ MAKE_LEASE = timedelta(seconds=300)
 Phase = Literal["ideas", "making", "done"]
 Origin = Literal["server", "creator", "chat"]
 SceneState = Literal["idea", "passed", "making", "ready", "failed", "undone"]
+ChangeState = Literal["making", "ready", "failed", "undone"]
+
+
+class SceneChangeView(BaseModel):
+    """The newest change of a made scene (KRI-1713). The row stays ``ready`` while it is made:
+    the earlier scene is still in the draft until the new one replaces it."""
+
+    id: str
+    kind: Literal["prompt", "again", "words"]
+    state: ChangeState
+    prompt: str
+    error_code: str | None = None
 
 
 class SceneRow(BaseModel):
@@ -75,6 +87,12 @@ class SceneRow(BaseModel):
     placement_id: str | None = None
     error_code: str | None = None
     retryable: bool = False
+    change: SceneChangeView | None = None
+    # The change Undo takes back; None means Undo takes the scene out.
+    undo_change_id: str | None = None
+
+
+_STORED_ROW_KEYS = tuple(k for k in SceneRow.model_fields if k not in ("change", "undo_change_id"))
 
 
 class SceneSetEvent(BaseModel):
@@ -199,6 +217,33 @@ def _phase(rec: dict[str, Any]) -> Phase:
     return "making" if any(row["state"] == "making" for row in rec["scenes"]) else "done"
 
 
+def undoable_change(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The newest change whose scene the card shows now, while no other change is being made."""
+    changes = row.get("changes") or []
+    if any(change["state"] == "making" for change in changes):
+        return None
+    return next(
+        (
+            change
+            for change in reversed(changes)
+            if change["state"] == "ready" and change["operation_id"] == row["operation_id"]
+        ),
+        None,
+    )
+
+
+def _row_view(row: dict[str, Any]) -> SceneRow:
+    changes = row.get("changes") or []
+    undo = undoable_change(row)
+    return SceneRow(
+        **{k: row[k] for k in _STORED_ROW_KEYS},
+        change=SceneChangeView(**{k: changes[-1][k] for k in SceneChangeView.model_fields})
+        if changes
+        else None,
+        undo_change_id=undo["id"] if undo else None,
+    )
+
+
 def event_payload(set_id: str, rec: dict[str, Any]) -> dict[str, Any]:
     return SceneSetEvent(
         set_id=set_id,
@@ -206,7 +251,7 @@ def event_payload(set_id: str, rec: dict[str, Any]) -> dict[str, Any]:
         origin=rec["origin"],
         request=rec["request"],
         skipped=rec["skipped"],
-        scenes=[SceneRow(**{k: row[k] for k in SceneRow.model_fields}) for row in rec["scenes"]],
+        scenes=[_row_view(row) for row in rec["scenes"]],
         scene_ids=[row["id"] for row in rec["scenes"] if row["state"] == "ready"],
     ).model_dump(mode="json")
 

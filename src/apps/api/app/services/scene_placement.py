@@ -30,7 +30,8 @@ BUSY: Literal["busy"] = "busy"
 
 class PlacementRefused(Exception):
     """``code``: ``not_editable`` (no phone Talking edit to place on) or ``placement_refused``
-    (the editor refused the card, for example a full-screen card already holds that window)."""
+    (the editor refused the card, for example a full-screen card already holds that window) or
+    ``scene_gone`` (the card a change replaces was taken out or shows something else)."""
 
     def __init__(self, code: str, message: str = "") -> None:
         self.code = code
@@ -255,6 +256,83 @@ def place(
     return str(card["id"])
 
 
+def _card_index(edit: dict[str, Any], card_id: str) -> int | None:
+    rows = edit.get("media_overlays") or []
+    return next(
+        (i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("id") == card_id),
+        None,
+    )
+
+
+def card_window(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
+) -> tuple[float, float]:
+    """Where the card plays now, as the creator last left it in the draft (KRI-1713)."""
+    ed = editable(db, owner_id, item_id, lock=False)
+    edit = projected(db, ed).projected
+    index = _card_index(edit, card_id)
+    if index is None:
+        raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
+    card = edit["media_overlays"][index]
+    return float(card["start_s"]), float(card["end_s"])
+
+
+def replace(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    card_id: str,
+    from_asset_id: uuid.UUID,
+    to_asset_id: uuid.UUID,
+    undo: bool = False,
+) -> str | Literal["busy"]:
+    """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
+    (KRI-1713). A card that already shows it is the replacement, so a repeated poll writes
+    nothing; a card gone or showing anything else is refused (``scene_gone``)."""
+    from app.kria.runtime import _thread_say  # noqa: PLC0415
+    from app.services import generated_overlay_pool  # noqa: PLC0415
+    from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
+
+    ed = editable(db, owner_id, item_id, lock=True)
+    head = _head(db, ed, lock=True)
+    base = projected(db, ed, head)
+    pool = generated_overlay_pool.pool_by_asset_id(
+        generated_overlay_pool.load_pool_sync(db, ed.item.id, owner_id)
+    )
+    before, after = pool.get(str(from_asset_id)), pool.get(str(to_asset_id))
+    if after is None:
+        raise PlacementRefused("placement_refused", "the scene is not in the creator's Visuals")
+    index = _card_index(base.projected, card_id)
+    shown = (
+        base.projected["media_overlays"][index].get("src_gcs_path") if index is not None else None
+    )
+    if shown == after.gcs_path:
+        db.rollback()
+        return card_id
+    if index is None or before is None or shown != before.gcs_path:
+        raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
+    if thread_busy(db, ed.thread.id):
+        db.rollback()
+        return BUSY
+    op = {"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}
+    payload = _compile(ed, base, [op], pool)
+    try:
+        validate_fullscreen_constraints(
+            [SimpleNamespace(**row) for row in payload.get("media_overlays") or []], ed.variant
+        )
+    except ValueError as exc:
+        raise PlacementRefused("placement_refused", str(exc)) from None
+    label = (
+        _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
+        if undo
+        else _thread_say(ed.thread, en="Changed the scene", tr="Sahne değiştirildi")
+    )
+    _write(db, ed, head, payload, label)
+    db.commit()
+    return card_id
+
+
 def remove(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
 ) -> None | Literal["busy"]:
@@ -265,11 +343,7 @@ def remove(
     ed = editable(db, owner_id, item_id, lock=True)
     head = _head(db, ed, lock=True)
     base = projected(db, ed, head)
-    rows = base.projected.get("media_overlays") or []
-    index = next(
-        (i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("id") == card_id),
-        None,
-    )
+    index = _card_index(base.projected, card_id)
     if index is None:
         db.rollback()
         return None

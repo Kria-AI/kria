@@ -301,7 +301,8 @@ and pictures (KRI-1714) are paid and reserve their own calls.
 | `SceneRequest(client_event_id, prompt, title, scene)` | `app.services.generated_scenes` | One scene to make. `scene` is the raw document. |
 | `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_pictures_unsupported`, `scene_limit_reached`. |
 | `operation_response(operation)` | `app.services.generated_media` | The status shape the generated-media routes already return. `GET /plan-items/{item}/generated-media/{operation}` and `/by-event/{event}` read scenes too. |
-| `scene_source(db, *, owner_id, item_id, asset_id)` | `app.services.generated_scenes` | The document, prompt and title a ready scene was made from, for Edit prompt, Try again and Edit words (KRI-1713). |
+| `scene_source(db, *, owner_id, item_id, asset_id)` | `app.services.generated_scenes` | The document, prompt and title a ready scene was made from. |
+| `scene_words(doc)`, `reword(raw, edits)` | `app.pipeline.scene_words` | A scene's words by key, and the stored document with new words, checked as a designed scene is (KRI-1713, see `scene-sets.md`). |
 | `add_overlay` with the scene's pool id | chat editor ops | Places it full screen; `display_mode: pip` is refused. |
 
 ### Lifecycle

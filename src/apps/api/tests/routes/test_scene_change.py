@@ -1,0 +1,344 @@
+"""KRI-1713: change a made scene (Edit prompt, Try again, Edit words), through the real routes on
+real Postgres. The failure list is the docstring of ``app/kria/scene_change.py`` (C1 to C12); each
+test names the rows it runs. Driver: ``tests/kria/scene_change_chain.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import threading
+import uuid
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import select
+
+from app.config import settings
+from app.database import sync_session
+from app.kria import scene_backend, scene_set
+from app.models import (
+    CreationThread,
+    CreationThreadEvent,
+    CreatorAgentTurn,
+    CreatorEditDraft,
+    GeneratedMediaOperation,
+)
+from app.services.client_protocol import clear_request_context
+from app.services.scene_set_open import open_server_set
+from tests.kria import scene_change_chain as cc
+from tests.kria import scene_set_chain as chain
+from tests.services.scene_harness import require_test_database
+
+require_test_database()
+
+
+@pytest.fixture
+def world(monkeypatch):  # noqa: ANN001, ANN201
+    built = chain.seed(monkeypatch)
+    yield built
+    scene_backend.register_backend(None)
+    clear_request_context()
+
+
+async def test_c1_c3_c4_c11_the_chain(world):
+    report = await cc.run_done_when(world)
+    failed = [c for c in report["checks"] if not c["ok"]]
+    assert not failed, failed
+
+
+def _words(text: str, key: str = "nodes.0.text") -> dict:
+    return {"kind": "words", "words": [{"key": key, "text": text}]}
+
+
+def _changes(world, card_id):  # noqa: ANN001, ANN202
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.thread_id)
+        for rec in thread.state[scene_set.STATE_KEY].values():
+            for row in rec["scenes"]:
+                if row.get("placement_id") == card_id:
+                    return row.get("changes") or []
+    return []
+
+
+def _edit_card(world, card_id, **values):  # noqa: ANN001, ANN003, ANN202
+    """The creator's own editor change to the card, as the draft head holds it."""
+    with sync_session() as db:
+        draft = db.scalar(
+            select(CreatorEditDraft)
+            .where(CreatorEditDraft.item_id == world.item_id, CreatorEditDraft.is_head.is_(True))
+            .with_for_update()
+        )
+        snapshot = copy.deepcopy(draft.snapshot_json)
+        cards = snapshot["editor_payload"]["media_overlays"]
+        if values.get("removed"):
+            cards[:] = [c for c in cards if c["id"] != card_id]
+        else:
+            next(c for c in cards if c["id"] == card_id).update(values)
+        draft.snapshot_json = snapshot
+        db.commit()
+
+
+# ── C2 ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_c2_try_again_keeps_a_line_kria_wrote_from_grounding_its_own_figure(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(2, None)])
+    assert "40 shots" not in cc.shown(scene.operation_id)
+    before = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    again = cc.by_card(view, scene.placement_id)
+    assert again.change.state == "ready" and again.operation_id != scene.operation_id
+    # Refused for the invented figure, repaired once, then her own words: never "40 shots".
+    assert len(world.replay.designer_payloads) == before + 2
+    assert "40 shots" not in cc.shown(again.operation_id)
+    assert _changes(world, scene.placement_id)[-1]["prompt_by_creator"] is False
+
+
+# ── C4 ─────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("body", "code"),
+    [
+        (_words("   "), "empty_words"),
+        (_words("x" * 121), "word_too_long"),
+        (_words("3 wins 🔥"), "emoji_not_offered"),
+        (_words("שלום"), "glyphs_missing"),
+        (_words("3 wins in a row"), "words_unchanged"),
+        (_words("hello", key="nodes.7.text"), "unknown_word"),
+        (_words("Pneumonoultramicroscopicsilicovolcanoconiosisrecords"), "text_overflow"),
+    ],
+)
+async def test_c4_words_that_cannot_be_drawn_are_refused_before_anything_is_made(world, body, code):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    assert cc.shown(scene.operation_id) == ["3 wins in a row"]
+    operations, revisions = len(chain.operations(world)), chain.drafts(world)
+    refusal = await cc.refused(world, scene.placement_id, operation_id=scene.operation_id, **body)
+    assert refusal.status_code == 422 and refusal.detail["code"] == code, refusal.detail
+    assert refusal.detail["message"]
+    assert len(chain.operations(world)) == operations and chain.drafts(world) == revisions
+    assert _changes(world, scene.placement_id) == []
+
+
+# ── C5 ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_c5_an_older_document_cannot_be_reworded_but_can_be_made_again(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    with sync_session() as db:
+        op = db.get(GeneratedMediaOperation, uuid.UUID(scene.operation_id))
+        op.scene_doc = {**op.scene_doc, "version": 0}
+        db.commit()
+    for attempt in (
+        cc.words(world, scene.placement_id),
+        cc.change(
+            world,
+            scene.placement_id,
+            uuid.uuid4(),
+            operation_id=scene.operation_id,
+            **_words("3 wins"),
+        ),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await attempt
+        assert refused.value.status_code == 409
+        assert refused.value.detail["code"] == "scene_outdated"
+    view = await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    assert cc.by_card(view, scene.placement_id).change.state == "ready"
+
+
+# ── C6 / C7 ────────────────────────────────────────────────────────────────────────
+
+
+async def test_c6_a_repeat_while_the_design_runs_waits_and_designs_once(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    before = len(world.replay.designer_payloads)
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(_payload):  # noqa: ANN001, ANN202
+        entered.set()
+        assert release.wait(10), "the test never released the design"
+
+    world.replay.on_design = hold
+    change_id = uuid.uuid4()
+    body = {"kind": "again", "operation_id": scene.operation_id}
+    first = asyncio.create_task(cc.change(world, scene.placement_id, change_id, **body))
+    while not entered.is_set():
+        await asyncio.sleep(0.01)
+    tapped = cc.by_card(
+        await cc.change(world, scene.placement_id, change_id, **body), scene.placement_id
+    )
+    assert tapped.change.state == "making" and tapped.state == "ready"
+    with pytest.raises(HTTPException) as other:
+        await cc.change(world, scene.placement_id, uuid.uuid4(), **body)
+    assert other.value.status_code == 409
+    release.set()
+    await first
+    world.replay.on_design = None
+    with pytest.raises(HTTPException) as different:
+        await cc.change(
+            world,
+            scene.placement_id,
+            change_id,
+            kind="prompt",
+            operation_id=scene.operation_id,
+            prompt="Something else",
+        )
+    assert different.value.status_code == 409
+    chain.render_pending(world)
+    relaunch = await cc.change(world, scene.placement_id, change_id)
+    assert cc.by_card(relaunch, scene.placement_id).change.state == "ready"
+    assert len(world.replay.designer_payloads) == before + 1
+
+
+async def test_c6_c7_a_scene_still_being_made_or_changed_since_is_not_changed(world):
+    set_id, view = await _picked(world)
+    (making,) = (s for s in view.scenes if s.state == "making")
+    await chain.make(world, set_id, making.id)
+    with pytest.raises(HTTPException) as unplaced:
+        await cc.change(world, "no-card-yet", uuid.uuid4(), kind="again", operation_id=uuid.uuid4())
+    assert unplaced.value.status_code == 404
+    chain.render_pending(world)
+    scene = cc.row(await chain.make(world, set_id, making.id), making.id)
+    await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    with pytest.raises(HTTPException) as stale:
+        await cc.change(
+            world,
+            scene.placement_id,
+            uuid.uuid4(),
+            operation_id=scene.operation_id,
+            **_words("3 wins"),
+        )
+    assert stale.value.status_code == 409
+
+
+async def _picked(world):  # noqa: ANN001, ANN202
+    chain.video_made(world)
+    assert open_server_set(world.thread_id) == "opened"
+    set_id = scene_set.server_set_id(world.thread_id, chain.GENERATION)
+    ideas = (await chain.open_set(world, set_id)).scenes
+    return set_id, await chain.pick(world, set_id, picks=[(uuid.UUID(ideas[0].id), None)])
+
+
+# ── C8 ─────────────────────────────────────────────────────────────────────────────
+
+
+async def test_c8_a_moved_card_gets_a_scene_for_its_new_words_and_keeps_its_window(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    _edit_card(world, scene.placement_id, start_s=13.4, end_s=16.0)
+    view = await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    passage = world.replay.designer_payloads[-1]["untrusted"]["passage"]["text"]
+    assert passage.startswith("We train on Monday"), passage
+    card = cc.card(world, scene.placement_id)
+    assert (card["start_s"], card["end_s"]) == (13.4, 16.0)
+    assert (
+        card["src_gcs_path"]
+        == cc.operation(cc.by_card(view, scene.placement_id).operation_id).output_path
+    )
+
+
+async def test_c8_a_card_taken_out_fails_the_change_and_places_nothing(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    _edit_card(world, scene.placement_id, removed=True)
+    before = len(world.replay.designer_payloads)
+    view = await cc.change(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    failed = cc.by_card(view, scene.placement_id).change
+    assert (failed.state, failed.error_code) == ("failed", "scene_gone")
+    assert (
+        len(world.replay.designer_payloads) == before and cc.card(world, scene.placement_id) is None
+    )
+
+
+# ── C9 / C10 ───────────────────────────────────────────────────────────────────────
+
+
+async def test_c9_a_turn_in_flight_holds_the_swap_until_it_ends(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    change_id = uuid.uuid4()
+    await cc.change(
+        world, scene.placement_id, change_id, kind="again", operation_id=scene.operation_id
+    )
+    chain.render_pending(world)
+    with sync_session() as db:
+        source = db.scalar(
+            select(CreationThreadEvent.id).where(
+                CreationThreadEvent.thread_id == world.thread_id,
+                CreationThreadEvent.event_type == "user_message",
+            )
+        )
+        turn = CreatorAgentTurn(
+            thread_id=world.thread_id,
+            source_event_id=source,
+            client_event_id="turn",
+            request_digest="d",
+            status="planning",
+        )
+        db.add(turn)
+        db.commit()
+        turn_id = turn.id
+    revisions = chain.drafts(world)
+    held = cc.by_card(await cc.change(world, scene.placement_id, change_id), scene.placement_id)
+    assert held.change.state == "making" and chain.drafts(world) == revisions
+    with sync_session() as db:
+        db.get(CreatorAgentTurn, turn_id).status = "completed"
+        db.commit()
+    done = cc.by_card(await cc.change(world, scene.placement_id, change_id), scene.placement_id)
+    assert done.change.state == "ready" and chain.drafts(world) == revisions + 1
+
+
+async def test_c10_a_failed_render_or_the_daily_limit_keeps_the_earlier_scene(world, monkeypatch):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    path = cc.card(world, scene.placement_id)["src_gcs_path"]
+    change_id = uuid.uuid4()
+    await cc.change(
+        world, scene.placement_id, change_id, kind="again", operation_id=scene.operation_id
+    )
+
+    def broken(doc, out_path):  # noqa: ANN001, ANN202
+        raise RuntimeError("renderer crashed")
+
+    chain.render_pending(world, render=broken)
+    view = await cc.change(world, scene.placement_id, change_id)
+    failed = cc.by_card(view, scene.placement_id)
+    assert (failed.change.state, failed.change.error_code) == ("failed", "scene_render_failed")
+    assert failed.operation_id == scene.operation_id and failed.undo_change_id is None
+    assert cc.card(world, scene.placement_id)["src_gcs_path"] == path
+    monkeypatch.setattr(settings, "generated_scenes_daily_limit", 0)
+    view = await cc.change(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    assert cc.by_card(view, scene.placement_id).change.error_code == "scene_limit_reached"
+
+
+# ── C11 / C12 ──────────────────────────────────────────────────────────────────────
+
+
+async def test_c11_c12_undo_comes_off_newest_first_then_the_set_undo_takes_it_out(world):
+    set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    first, second = uuid.uuid4(), uuid.uuid4()
+    view = await cc.changed(
+        world, scene.placement_id, first, kind="again", operation_id=scene.operation_id
+    )
+    middle = cc.by_card(view, scene.placement_id)
+    view = await cc.changed(
+        world, scene.placement_id, second, operation_id=middle.operation_id, **_words("3 wins")
+    )
+    assert cc.by_card(view, scene.placement_id).undo_change_id == str(second)
+    with pytest.raises(HTTPException) as older:
+        await cc.undo_change(world, scene.placement_id, first)
+    assert older.value.status_code == 409
+    back = cc.by_card(await cc.undo_change(world, scene.placement_id, second), scene.placement_id)
+    assert back.operation_id == middle.operation_id and back.undo_change_id == str(first)
+    view = await chain.undo(world, set_id, scene.id)
+    assert cc.row(view, scene.id).state == "undone" and cc.card(world, scene.placement_id) is None
