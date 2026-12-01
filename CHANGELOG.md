@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.86.0] - 2026-12-01
+
+### Changed
+- fix(kria): verify styled titles within their own time window (KRI-1710) (#2616) <!-- release-pr: 2616 -->
+
+## [0.91.85.0] - 2026-12-01
+
+### Changed
+- perf(ios): fingerprint chat events once per merge, not per row (KRI-1698) (#2626) <!-- release-pr: 2626 -->
+
+## [0.91.84.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene idea proposer (#2622) <!-- release-pr: 2622 -->
+
+## [0.91.83.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene designer agent (#2627) <!-- release-pr: 2627 -->
+
+## [0.91.82.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene document, checker and server renderer (#2623) <!-- release-pr: 2623 -->
+
+## [0.91.81.0] - 2026-12-01
+
+### Changed
+- fix(kria): show Slider in the iPhone-only picker (KRI-1720) (#2621) <!-- release-pr: 2621 -->
+
+## [0.91.80.0] - 2026-12-01
+
+### Changed
+- perf(api): probe attached uploads before taking the owner media fence (KRI-1701) (#2612) <!-- release-pr: 2612 -->
+
 ## [0.91.79.0] - 2026-12-01
 
 ### Changed

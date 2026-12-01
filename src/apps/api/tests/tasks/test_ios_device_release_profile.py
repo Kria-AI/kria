@@ -60,6 +60,7 @@ def _release_profile(monkeypatch, *, editor: bool, talking: bool) -> None:
     # Qualification deliberately tests the target admission/execution boundary.
     for name in (
         "ios_device_only_mode",
+        "slide_posts_enabled",
         "phone_subtitled_rendering_enabled",
         "phone_narrated_rendering_enabled",
         "phone_narration_rendering_enabled",
@@ -108,7 +109,7 @@ async def test_release_profile_agrees_through_device_recipe(
     )
     picker = await picker_capabilities(SimpleNamespace(id=uuid.uuid4()), native_client=True)
     offered = {entry["edit_format"] for entry in picker["formats"]}
-    assert offered == {"montage", "subtitled", "narrated_planned"}
+    assert offered == {"montage", "subtitled", "narrated_planned", "slides"}
     public_format = (
         "montage"
         if fmt in {"day_vlog", "single_hero"}
@@ -116,7 +117,8 @@ async def test_release_profile_agrees_through_device_recipe(
         if fmt.startswith("narrated")
         else fmt
     )
-    assert (public_format in offered) is (shape != "unsupported")
+    # Slider is offered through its own native lane, not this video recipe dispatcher.
+    assert (public_format in offered) is (shape != "unsupported" or fmt == "slides")
     # Discovery is intentionally independent of a future clip count/voiceover.
     media = [{"media_id": f"c{i}", "kind": "video"} for i in range(count)]
     manifest = creator_capabilities.resolve_creator_manifest(

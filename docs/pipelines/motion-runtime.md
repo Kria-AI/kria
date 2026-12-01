@@ -181,6 +181,19 @@ FFmpeg composites those segments with `preset=fast` and caches the result below
 authored text. The cache key includes the clean-base generation, runtime hash,
 normalized scenes, and exact referenced asset generations.
 
+## Generated scenes (server-only)
+
+`server/render-scene.ts` and `scene/` draw generated scenes: server-made
+1080x1920 videos from a checked scene document
+([generated-scenes.md](generated-scenes.md)). They share this package's Deno
+sandbox, CanvasKit build and font bundle, and nothing else. The scene renderer
+is not exported from `src/index.ts`, is not a Creator Block, is not part of
+`MOTION_RUNTIME_HASH` and is not in the iOS bundle. The rule above still holds
+for every client-facing payload: editors and the phone never send a scene
+graph. A scene document is written by the server's own designer, checked by
+`app.pipeline.scene_doc.check_scene_doc` and rendered to an MP4 before any
+client sees it.
+
 ## Rollout
 
 Both flags default off:

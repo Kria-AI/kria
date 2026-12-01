@@ -540,7 +540,8 @@ private struct CreationWorkspaceView: View {
     @State private var briefRequirements: [String: CreativeBriefRequirement] = [:]
     /// The brief loaded (or, after one retry, definitively failed): chips can show their final titles.
     @State private var briefSettled = false
-    @State private var events: [ThreadEvent] = []
+    @State private var eventLog = ChatEventLog()
+    private var events: [ThreadEvent] { eventLog.events }
     @State private var initialConversationLoaded = false
     @State private var pendingMessages: [ChatPendingMessage] = []
     @State private var submissionAnchor: ChatPendingMessage?
@@ -880,7 +881,7 @@ private struct CreationWorkspaceView: View {
         // A pending message that carries a song answer also changes how its card reads: always rebuild for those.
         let cacheable = !pendingMessages.contains { $0.songOrder != nil || $0.songRange != nil || $0.protectedRegion != nil || $0.momentOrder != nil }
         var hasher = Hasher()
-        hasher.combine(ChatFingerprint.events(events))
+        hasher.combine(eventLog.fingerprint)
         for message in pendingMessages {
             hasher.combine(message.id); hasher.combine(message.content)
             hasher.combine(message.afterSequence); hasher.combine(message.localOrder)
@@ -944,7 +945,7 @@ private struct CreationWorkspaceView: View {
 
     /// The newest assistant event that carries a clip picker, if any.
     private var latestClipQuestionID: String? {
-        let key = ChatFingerprint.events(events)
+        let key = eventLog.fingerprint
         if derived.clipQuestionKey == key { return derived.clipQuestionID }
         let found = events.last { ChatTranscriptMessage.from(event: $0)?.clipQuestion != nil }?.id
         derived.clipQuestionKey = key
@@ -954,7 +955,7 @@ private struct CreationWorkspaceView: View {
 
     /// KRI-1591: the newest clip-order card and the message rows it sits under, folded over the events.
     private var clipOrderThread: ClipOrderThread {
-        let key = ChatFingerprint.events(events)
+        let key = eventLog.fingerprint
         if derived.clipOrderKey == key { return derived.clipOrder }
         let folded = ClipOrderThread.fold(events)
         derived.clipOrderKey = key
@@ -1114,7 +1115,7 @@ private struct CreationWorkspaceView: View {
 
     /// KRI-443: the live plan feed, reduced from the thread's `plan_block` events.
     private var planFeed: PlanBlockFeedState {
-        let key = ChatFingerprint.events(events)
+        let key = eventLog.fingerprint
         if derived.feedKey == key, let feed = derived.feed { return feed }
         Perf.event("planFeed.reduce")
         let reduced = PlanBlockFeedState.reduce(events: events)
@@ -3717,7 +3718,7 @@ private struct CreationWorkspaceView: View {
         guard let owner = auth.localStorageIdentity,
               let cached = await TranscriptCache.shared.load(owner: owner, threadID: project.id),
               !cached.events.isEmpty, !Task.isCancelled, events.isEmpty else { return }
-        events = ChatTranscriptHistory.merge(events, with: cached.events)
+        eventLog.merge(cached.events)
         observeResponses()
         // The server's first projection is still the baseline: a reply that landed while the app was closed must
         // not fire a reveal or haptic as if it had just arrived.
@@ -3788,7 +3789,7 @@ private struct CreationWorkspaceView: View {
             current: threadRevision,
             incoming: thread.revision
         )
-        events = ChatTranscriptHistory.merge(events, with: thread.events)
+        eventLog.merge(thread.events)
         observeResponses()
 
         afterSequence = ChatTranscriptHistory.nextAfterSequence(
@@ -3870,7 +3871,7 @@ private struct CreationWorkspaceView: View {
                 arrivingApproval = try? await model.api.approval(threadID: project.id, approvalID: request.id)
             }
         }
-        events = ChatTranscriptHistory.merge(events, with: fresh)
+        eventLog.merge(fresh)
         if let arrivingApproval,
            Self.pendingApprovalRequest(in: events)?.id == UUID(uuidString: arrivingApproval.approvalID) {
             applyApproval(arrivingApproval)
@@ -4294,6 +4295,18 @@ final class ChatDerivedMemo {
     var clipOrder: ClipOrderThread = .empty
     var askKey: Int?
     var ask = AskFold()
+}
+
+/// The transcript's events with their fingerprint. Only `merge` changes the events, so the fingerprint is worked out
+/// once per change: every row of every redraw reads it, and recomputing it there was O(rows x events) on the main thread.
+struct ChatEventLog {
+    private(set) var events: [ThreadEvent] = []
+    private(set) var fingerprint = ChatFingerprint.events([])
+
+    mutating func merge(_ incoming: [ThreadEvent]) {
+        events = ChatTranscriptHistory.merge(events, with: incoming)
+        fingerprint = ChatFingerprint.events(events)
+    }
 }
 
 /// Cheap identity of a transcript: events are append-only, so id and revision say whether any of them changed.

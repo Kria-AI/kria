@@ -167,6 +167,17 @@ jobs:
               sha256sum -c -
           '
 
+      # Generated scenes (KRI-1705): the only CI run of render-scene.ts under
+      # --cached-only, at the shared-cpu-4x worker's size. Renders the 6 s
+      # big-number reference through check, Deno, FFmpeg and the drawn-text
+      # verdicts; fails on any verdict or at 60 s. The log line is an x86 timing.
+      - name: Smoke-check generated-scene renderer
+        run: |
+          docker run --rm --cpus=4 --memory=4g --network none \
+            -e STORAGE_BUCKET=test \
+            -e DATABASE_URL=postgresql://test:test@localhost/test \
+            nova-build-test:ci python -m app.cli.verify_scenes --only big_number --out /tmp/scene-verify
+
       # Import success is NOT enough for mediapipe: ImageSegmenter CREATION
       # needs libGLESv2 at runtime. When libgles2 was missing from the image
       # (July 2026), imports passed, local pytest passed (macOS ships its own

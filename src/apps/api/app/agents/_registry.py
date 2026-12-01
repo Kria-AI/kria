@@ -167,6 +167,9 @@ _REGISTRATIONS: tuple[tuple[str, str, str], ...] = (
     ),
     # KRI-1555: which passages of one spoken take a video keeps (not wired to a render yet).
     ("nova.plan.passage_selector", "app.agents.passage_selector", "PassageSelectorAgent"),
+    # KRI-1708: up to four scenes a creator could add to a Talking take, quoted from their words
+    # (not wired to anything yet; `services/scene_ideas.py` checks every quote).
+    ("nova.plan.scene_proposer", "app.agents.scene_proposer", "SceneProposerAgent"),
     # KRI-189: best-guess landmark for a clip from frames + place (provenance: inferred).
     ("nova.video.landmark_guess", "app.agents.landmark_guess", "LandmarkGuessAgent"),
     # KRI-756 + AI suggestion blocks: pick which improvement cards to offer; the server builds

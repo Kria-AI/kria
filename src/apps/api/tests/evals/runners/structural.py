@@ -2728,6 +2728,20 @@ def check_scene_matcher(
     return failures
 
 
+def check_scene_designer(output: Any) -> list[str]:
+    """KRI-1707: a golden answer passes every gate the designer runs (the checker, facts, fit,
+    faces, no pictures) on its first turn, and cites a figure or name it shows."""
+    failures = [f"{issue.code} at {issue.path}: {issue.message}" for issue in output.issues]
+    if output.doc is None and not failures:
+        failures.append("no scene")
+    soft = [r.code for r in output.repairs if r.code == "low_contrast"]
+    if soft:
+        failures.append("the checker flipped an ink to black or white")
+    if output.doc is not None and not output.facts:
+        failures.append("no cited facts")
+    return failures
+
+
 def check_intro_scene(output: Any, input: Any) -> list[str]:  # noqa: A002
     """KRI-1612: structural checks on the intro-scene agent. Skia-free: it reads only the issued
     ids in the input, never the compiler. A decline carries no choice; a compose uses only what
@@ -3251,6 +3265,8 @@ def run_structural(
         return check_story_sequencer(output, input)
     if agent_name == "nova.compose.intro_scene":
         return check_intro_scene(output, input)
+    if agent_name == "nova.compose.scene_designer":
+        return check_scene_designer(output)
     if agent_name == "nova.compose.phone_typography":
         return check_phone_typography(output, input)
     if agent_name == "nova.compose.narrated_storyboard":

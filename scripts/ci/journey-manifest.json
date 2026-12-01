@@ -2701,6 +2701,21 @@
       ]
     },
     {
+      "id": "kri-1708-scene-ideas",
+      "needs_native": false,
+      "api_tests": "tests/evals/test_scene_proposer_evals.py",
+      "paths": [
+        "docs/pipelines/scene-ideas.md",
+        "docs/reviews/kri-1708/report.json",
+        "src/apps/api/app/agents/scene_proposer.py",
+        "src/apps/api/app/services/scene_ideas.py",
+        "src/apps/api/prompts/scene_proposer.txt",
+        "src/apps/api/tests/evals/scene_ideas_replay.py",
+        "src/apps/api/tests/evals/test_scene_proposer_evals.py",
+        "src/apps/api/tests/fixtures/scene_idea_talks.json"
+      ]
+    },
+    {
       "id": "kri-945-global-text",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri945_global_text_journey.py tests/kria/test_kri945_claims_journey.py tests/services/test_kri945_whole_video_captions.py",
@@ -4221,6 +4236,37 @@
       ]
     },
     {
+      "id": "kri-1705-generated-scenes",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_scene_doc.py tests/pipeline/test_motion_scene.py tests/test_encoder_policy.py",
+      "paths": [
+        "src/apps/api/app/pipeline/scene_doc.py",
+        "src/apps/api/app/pipeline/scene_render.py",
+        "src/apps/api/app/pipeline/motion_scene.py",
+        "src/apps/api/app/cli/verify_scenes.py",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/tests/pipeline/test_scene_doc.py"
+      ]
+    },
+    {
+      "id": "kri-1707-scene-designer",
+      "needs_native": false,
+      "api_tests": "tests/evals/test_scene_designer_evals.py tests/agents/test_prompt_fingerprint.py",
+      "paths": [
+        "src/apps/api/app/agents/scene_designer.py",
+        "src/apps/api/app/pipeline/scene_design_rules.py",
+        "src/apps/api/app/agents/skills/scene-design/",
+        "src/apps/api/prompts/scene_designer.txt",
+        "src/apps/api/prompts/scene_teardowns.json",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/app/pipeline/scene_doc.py",
+        "src/apps/api/app/cli/compare_scene_models.py",
+        "src/apps/api/tests/evals/test_scene_designer_evals.py",
+        "src/apps/api/tests/evals/scene_designer/",
+        "src/apps/api/tests/fixtures/agent_evals/scene_designer/"
+      ]
+    },
+    {
       "id": "kri-1560-opening-titles",
       "needs_native": true,
       "api_tests": "tests/kria/test_kri1560_opening_titles_postgres.py tests/services/test_creative_copy_decisions.py tests/kria/test_creative_copy_planner.py",
@@ -4240,10 +4286,12 @@
     {
       "id": "kri-1611-intro-scene-pick",
       "needs_native": false,
-      "api_tests": "tests/pipeline/test_intro_scene_pick.py tests/pipeline/test_intro_scene.py tests/pipeline/test_phone_title_look.py",
+      "api_tests": "tests/pipeline/test_intro_scene_pick.py tests/pipeline/test_intro_scene.py tests/pipeline/test_phone_title_look.py tests/tasks/test_intro_look_montage_worker.py",
       "paths": [
         "src/apps/api/app/pipeline/intro_scene_pick.py",
-        "src/apps/api/tests/pipeline/test_intro_scene_pick.py"
+        "src/apps/api/app/pipeline/phone_title_look.py",
+        "src/apps/api/tests/pipeline/test_intro_scene_pick.py",
+        "src/apps/api/tests/tasks/test_intro_look_montage_worker.py"
       ]
     },
     {

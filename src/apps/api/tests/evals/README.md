@@ -55,6 +55,7 @@ pytest tests/evals/test_narrated_storyboard_evals.py -v --with-judge
 | `nova.compose.narrated_clip_alignment` | ✓ | `rubrics/narrated_clip_alignment.md` | live-captured goldens (cacio e pepe, locked + free order; Cappadocia pinned-last, re-sorted from prod 38caaebd) | — |
 | `nova.kria.story_sequencer` | ✓ | — | hand-authored replay goldens (a placed ending the answer must not rank; "cannot decide"); held-out set `story_sequencer/heldout.json` (14 cases) re-scored from the recorded live run of 2026-11-24 (model 1.00 vs upload order 0.47, $0.025) (KRI-1593) | — |
 | `nova.compose.spoken_cue_resolver` | ✓ | — | hand-authored replay golden (de1 "Null zu null" → "0 zu 0", "1. FC Nürnberg" → "FC Nürnberg", a cue never said → null); no live capture yet (KRI-1356) | — |
+| `nova.compose.scene_designer` | ✓ (every designer gate: checker, facts, fit, faces) | — | ten hand-authored replay cassettes, five scene kinds in English and Turkish, plus every failure-list case through the real `design_scene` loop; no live capture yet. Blind model compare: `app/cli/compare_scene_models.py` over `scene_designer/compare_passages.json` (KRI-1707) | — |
 
 ## Layer-2 text-overlay pipeline eval
 
