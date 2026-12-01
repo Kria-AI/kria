@@ -508,6 +508,9 @@ class CreationCapabilitiesOut(BaseModel):
     # KRI-1676: Send stays live while footage uploads; the app holds the message and posts it once
     # every clip has attached (KRIA_HELD_SEND_ENABLED + its user-id list). iOS only.
     held_send: bool = False
+    # KRI-1682: `/delta?carry=...` carries the projection, approval and draft head the app
+    # would read after a delta with events (KRIA_DELTA_CARRIES_STATE_ENABLED + its id list).
+    delta_carries_state: bool = False
     request_outcome_context: bool = False
     # KRI-815: a reply may carry `voiceover_script` (a footage-grounded script with a
     # record/import continuation) when KRIA_VOICEOVER_SCRIPT_ENABLED. False/absent = the app
@@ -4443,6 +4446,7 @@ async def capabilities(
         "suggestion_chips": bool(settings.suggestion_chips_for(user.id)),
         "steer_now": bool(settings.steer_now_for(user.id)),
         "held_send": bool(settings.held_send_for(user.id)),
+        "delta_carries_state": bool(settings.delta_carries_state_for(user.id)),
         "request_outcome_context": True,
         "voiceover_script_cards": bool(settings.kria_voiceover_script_enabled),
     }
@@ -5118,6 +5122,20 @@ async def get_thread(
             "Choose the full projection or omit the parameter.",
             recovery="manual",
         )
+    return await _full_projection(db, thread, user)
+
+
+async def read_full_projection(
+    db: AsyncSession, thread_id: str, user: CurrentUser
+) -> CreationThreadOut:
+    """`GET /creation-threads/{id}?projection=full`, repairs included, for `/delta` to carry."""
+
+    return await _full_projection(db, await _load(thread_id, user, db, lock=True), user)
+
+
+async def _full_projection(
+    db: AsyncSession, thread: CreationThread, user: CurrentUser
+) -> CreationThreadOut:
     repaired_cleanup, repair_analysis_id = await _repair_stale_cleanup_failure_graph(
         db,
         thread,

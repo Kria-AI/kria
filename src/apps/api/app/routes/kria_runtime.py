@@ -6,8 +6,9 @@ import uuid
 from typing import Annotated, Literal
 
 import structlog
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import CurrentUser, KriaClientProtocol, NativeClient
@@ -17,6 +18,7 @@ from app.kria.api_schemas import (
     ApprovalDecisionBody,
     ApprovalDecisionOut,
     ApprovalSnapshotOut,
+    DeltaCarriedStateOut,
     DraftSnapshotOut,
     DraftUndoBody,
     DraftWriteBody,
@@ -206,13 +208,16 @@ async def get_thread_delta(
     thread_id: str,
     user: CurrentUser,
     db: Annotated[AsyncSession, Depends(get_db)],
+    response: Response,
     after_sequence: int = Query(default=-1, ge=-1),
     before_sequence: int | None = Query(default=None, ge=0),
     limit: int = Query(default=100, ge=1, le=200),
+    carry: str | None = Query(default=None, max_length=64),
+    known_revision: int | None = Query(default=None, ge=0),
 ) -> ThreadDeltaOut | JSONResponse:
     try:
         _runtime_enabled(user)
-        return await read_delta(
+        delta = await read_delta(
             db,
             thread_id=_uuid(
                 thread_id, code="thread_not_found", message="Creation thread not found"
@@ -225,6 +230,84 @@ async def get_thread_delta(
     except RuntimeFailure as failure:
         await db.rollback()
         return _problem(request, failure)
+    asked = frozenset(filter(None, (carry or "").split(",")))
+    forward = before_sequence is None and after_sequence >= 0
+    if asked and forward and settings.delta_carries_state_for(user.id):
+        # The carried projection holds re-signed variant URLs, as the full read does (KRI-91).
+        response.headers["Cache-Control"] = "no-store"
+        return await _carry_state(db, delta, user=user, asked=asked, known_revision=known_revision)
+    return delta
+
+
+_CARRY_LOCK_TIMEOUT_MS = 200
+
+
+async def _carry_state(
+    db: AsyncSession,
+    delta: ThreadDeltaOut,
+    *,
+    user: CurrentUser,
+    asked: frozenset[str],
+    known_revision: int | None,
+) -> ThreadDeltaOut:
+    """KRI-1682: the reads the phone makes after a delta, done here by the same code.
+
+    Each part reads in its own transaction (never the thread lock and the item lock at once)
+    and is left out when it fails for any reason, so the phone falls back to the separate read
+    and the events still land. Nothing is
+    read for an idle poll: the approval and draft need events, the projection events or a
+    revision the phone has not projected (`known_revision`; omitted = always, as while a
+    render runs). The projection goes first: it needs `user`, which a rollback expires.
+    """
+
+    creator_id = user.id
+    thread_id = uuid.UUID(delta.thread_id)
+    carried: dict[str, object] = {}
+
+    async def bound_lock_wait() -> None:
+        # The events must never wait behind a lock a running turn holds: past this the part
+        # fails, is left out, and the phone makes that read as before.
+        await db.execute(text(f"SET LOCAL lock_timeout = '{_CARRY_LOCK_TIMEOUT_MS}ms'"))
+
+    if "projection" in asked and (
+        delta.events or known_revision is None or delta.thread_revision > known_revision
+    ):
+        from app.routes.creation_threads import read_full_projection  # noqa: PLC0415
+
+        try:
+            await bound_lock_wait()
+            projection = await read_full_projection(db, delta.thread_id, user)
+            carried["projection"] = projection.model_dump(mode="json", by_alias=True)
+            await db.commit()
+        except Exception:  # noqa: BLE001 - the delta never fails for a carried part
+            log.warning("kria_delta_carry_failed", part="projection", exc_info=True)
+            await db.rollback()
+    requested = [event for event in delta.events if event.event_type == "approval_requested"]
+    approval_id = (requested[-1].payload or {}).get("approval_id") if requested else None
+    if "approval" in asked and isinstance(approval_id, str):
+        try:
+            await bound_lock_wait()
+            carried["approval"] = await read_approval(
+                db,
+                thread_id=thread_id,
+                approval_id=uuid.UUID(approval_id),
+                creator_id=creator_id,
+            )
+        except Exception:  # noqa: BLE001 - the delta never fails for a carried part
+            log.warning("kria_delta_carry_failed", part="approval", exc_info=True)
+            await db.rollback()
+    if "draft" in asked and delta.events:
+        try:
+            await bound_lock_wait()
+            carried["draft"] = await read_or_bootstrap_draft(
+                db, thread_id=thread_id, creator_id=creator_id
+            )
+        except Exception:  # noqa: BLE001 - the delta never fails for a carried part
+            log.warning("kria_delta_carry_failed", part="draft", exc_info=True)
+            await db.rollback()
+    if not carried:
+        return delta
+    return delta.model_copy(update={"carried": DeltaCarriedStateOut(**carried)})
 
 
 @router.post(

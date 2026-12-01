@@ -871,6 +871,20 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.kria_held_send_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    # KRI-1682 (Zero-wait C3): a `/delta` the phone asks with `carry=` also carries the full
+    # projection, the pending approval and the draft head it would otherwise read next, so a
+    # delta with events is one request. Per-account JSON list of ids, ["*"] admits every account
+    # (ENABLED stays the kill switch). Off = capability `delta_carries_state: false` and the
+    # delta's bytes are unchanged. Apply: fly secret + restart api.
+    kria_delta_carries_state_enabled: bool = False
+    kria_delta_carries_state_user_ids: list[str] = []
+
+    def delta_carries_state_for(self, user_id: object) -> bool:
+        if not self.kria_delta_carries_state_enabled:
+            return False
+        allowed = {value.strip() for value in self.kria_delta_carries_state_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # KRI-1611: a fitted intro scene (`pipeline/intro_scene_pick.py`) on Talking edits. Read once at
     # dispatch (`stamp_intro_scene`); workers branch on the stamp. Per-account JSON list of ids,
     # ["*"] admits every account (ENABLED stays the kill switch). Off = today's title rows.

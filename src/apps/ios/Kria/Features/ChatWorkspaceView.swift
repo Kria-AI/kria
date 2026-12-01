@@ -3825,7 +3825,15 @@ private struct CreationWorkspaceView: View {
             clearChatRefreshRecoveryMessage(&failure)
             return changed
         }
-        let delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence)
+        let delta: ThreadDelta
+        if capabilities?.deltaCarriesStateEnabled == true {
+            let rendering = currentProject.status == .rendering || fullThread?.deliveryNeedsAttention == true
+            let carry = DeltaCarry(draft: editorSession.loadState == .loaded && !isThinking,
+                                   knownRevision: rendering ? nil : fullThread?.revision ?? project.serverRevision)
+            delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence, carry: carry)
+        } else {
+            delta = try await model.api.threadDelta(threadID: project.id, afterSequence: afterSequence)
+        }
         let revisionBeforeDelta = threadRevision
         // `threadRevision` advances as soon as the delta is acknowledged, even
         // if the subsequent full-projection request fails. Keep the revision
@@ -3835,6 +3843,19 @@ private struct CreationWorkspaceView: View {
         threadRevision = ThreadRevisionOrder.advance(current: threadRevision, incoming: delta.threadRevision)
         let known = Set(events.map(\.id))
         let fresh = delta.events.filter { !known.contains($0.id) }
+        #if DEBUG
+        let followReadsBefore = fresh.isEmpty ? nil : Self.deltaFollowReadCount()
+        defer {
+            if let followReadsBefore {
+                PerfCounters.shared.increment("delta.eventful")
+                PerfCounters.shared.increment("delta.followReads", by: Self.deltaFollowReadCount() - followReadsBefore)
+                if fresh.contains(where: { $0.eventType == "approval_requested" }) {
+                    PerfCounters.shared.set("delta.approvalReady", approval == nil ? 0 : 1)
+                }
+                PerfCounters.shared.set("delta.projectionCurrent", (fullThread?.revision ?? -1) >= delta.threadRevision ? 1 : 0)
+            }
+        }
+        #endif
         // KRI-1403: a draft that arrives with its approval request is shown together with its card. Merged
         // first, the draft drew as a plain message for one round trip and was then swapped for the card, so
         // the chat jumped twice (and a tall card swapped in at the end blanked it). A failed read falls back
@@ -3843,7 +3864,11 @@ private struct CreationWorkspaceView: View {
         if fresh.contains(where: { $0.eventType == "approval_requested" }),
            let request = Self.pendingApprovalRequest(in: ChatTranscriptHistory.merge(events, with: fresh)),
            approval.flatMap({ UUID(uuidString: $0.approvalID) }) != request.id {
-            arrivingApproval = try? await model.api.approval(threadID: project.id, approvalID: request.id)
+            if let carried = delta.carried?.approval, UUID(uuidString: carried.approvalID) == request.id {
+                arrivingApproval = carried
+            } else {
+                arrivingApproval = try? await model.api.approval(threadID: project.id, approvalID: request.id)
+            }
         }
         events = ChatTranscriptHistory.merge(events, with: fresh)
         if let arrivingApproval,
@@ -3880,19 +3905,25 @@ private struct CreationWorkspaceView: View {
             // A device delivery changes without a thread revision (KRI-823).
             isRendering: currentProject.status == .rendering || fullThread?.deliveryNeedsAttention == true
         ) {
-            if let thread = try? await model.api.project(threadID: project.id) { apply(thread) }
+            if let thread = try? await carriedOrRead(delta.carried?.projection) { apply(thread) }
         }
         // A re-plan can finish as a NEW render job while the editor (or its chat
         // sheet) is open; the thread summary is the authority on the active job.
         if currentProject.runtimeVersion == 2, editorSession.loadState == .loaded,
            fresh.contains(where: { ["generation_ready", "assistant_review"].contains($0.eventType) && $0.payload?["job_id"]?.stringValue != nil }),
-           let thread = try? await model.api.project(threadID: project.id) {
+           let thread = try? await carriedOrRead(delta.carried?.projection) {
             apply(thread)
             await editorSession.adoptLatestJob(thread.summary, api: model.api)
         }
-        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision() }
+        if !fresh.isEmpty, !isThinking { await editorSession.synchronizePromptRevision(carriedDraft: delta.carried?.draft) }
         if !fresh.isEmpty { scheduleTranscriptSave() }
         return !fresh.isEmpty || threadRevision > revisionBeforeDelta
+    }
+
+    /// The full projection a delta carried, else the separate read the delta used to be followed by.
+    private func carriedOrRead(_ carried: CreationThread?) async throws -> CreationThread {
+        if let carried { return carried }
+        return try await model.api.project(threadID: project.id)
     }
 
     /// Clears `isThinking` once the reply or a render-state event has landed in `events`, no matter
@@ -4017,6 +4048,16 @@ private struct CreationWorkspaceView: View {
     private static let approvalTerminalTypes: Set<String> = ["approval_approved", "approval_denied", "approval_cancelled", "approval_expired"]
 
     /// The newest `approval_requested` in `events` that no later event closed, with its approval id.
+    #if DEBUG
+    /// Requests for the reads a delta with events used to be followed by (projection, approval, draft head), so the
+    /// C3 bench can count what one event-bearing delta costs beyond itself.
+    private static func deltaFollowReadCount() -> Int {
+        let counts = PerfCounters.shared.snapshot()
+        return ["GET /creation-threads/:id", "GET /creation-threads/:id/approvals/:id", "GET /creation-threads/:id/draft"]
+            .reduce(0) { $0 + (counts["net \($1)"] ?? 0) }
+    }
+    #endif
+
     private static func pendingApprovalRequest(in events: [ThreadEvent]) -> (event: ThreadEvent, id: UUID)? {
         guard let request = events.last(where: { $0.eventType == "approval_requested" }),
               !events.contains(where: { $0.sequence > request.sequence && approvalTerminalTypes.contains($0.eventType) }),

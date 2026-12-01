@@ -323,6 +323,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func transcribeDictation(audio: Data, contextTerms: [String]) async throws -> DictationTranscriptResponse
     func applyCreationAction(threadID: UUID, action: String, payload: [String: JSONValue], expectedRevision: Int) async throws -> CreationThread
     func threadDelta(threadID: UUID, afterSequence: Int) async throws -> ThreadDelta
+    /// KRI-1682: the same delta, asking the server to carry the reads that follow it (`ThreadDelta.carried`).
+    func threadDelta(threadID: UUID, afterSequence: Int, carry: DeltaCarry) async throws -> ThreadDelta
     func draft(threadID: UUID) async throws -> DraftSnapshot
     func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot
     func openJobInEditor(jobID: UUID) async throws -> OpenInEditorResponse
@@ -430,6 +432,9 @@ struct DictationTranscriptResponse: Decodable, Equatable, Sendable {
 }
 
 extension KriaAPIClient {
+    func threadDelta(threadID: UUID, afterSequence: Int, carry: DeltaCarry) async throws -> ThreadDelta {
+        try await threadDelta(threadID: threadID, afterSequence: afterSequence)
+    }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan { throw APIError.unsupported }
     func openOverlaySet(threadID: UUID, setID: String) async throws -> OverlaySet { throw APIError.unsupported }
     func composeOverlaySet(threadID: UUID, setID: String, mode: OverlaySet.Mode, prompts: [String]) async throws -> OverlaySet { throw APIError.unsupported }
@@ -990,7 +995,35 @@ struct CreationJob: Codable, Sendable {
         variants = try values.decodeIfPresent([CreationVariant].self, forKey: .variants) ?? []
     }
 }
-struct ThreadDelta: Codable, Sendable { let threadID: String; let runtimeVersion: Int; let status: String; let threadRevision: Int; let events: [ThreadEvent]; let afterSequence: Int; let nextAfterSequence: Int; let hasMore: Bool; enum CodingKeys: String, CodingKey { case threadID = "thread_id"; case runtimeVersion = "runtime_version"; case status; case threadRevision = "thread_revision"; case events; case afterSequence = "after_sequence"; case nextAfterSequence = "next_after_sequence"; case hasMore = "has_more" } }
+struct ThreadDelta: Codable, Sendable { let threadID: String; let runtimeVersion: Int; let status: String; let threadRevision: Int; let events: [ThreadEvent]; let afterSequence: Int; let nextAfterSequence: Int; let hasMore: Bool; var carried: DeltaCarriedState? = nil; enum CodingKeys: String, CodingKey { case threadID = "thread_id"; case runtimeVersion = "runtime_version"; case status; case threadRevision = "thread_revision"; case events; case afterSequence = "after_sequence"; case nextAfterSequence = "next_after_sequence"; case hasMore = "has_more"; case carried } }
+
+/// KRI-1682: what a delta asks the server to carry. The projection and the approval always; the draft head only for
+/// a loaded editor (the one reader of it). `knownRevision` is the projection the phone holds: with no events the
+/// projection comes only past it, and nil (a render running) always brings it, as the phone reads it then.
+struct DeltaCarry: Sendable, Equatable {
+    var draft: Bool
+    var knownRevision: Int?
+
+    var queryItems: [URLQueryItem] {
+        [URLQueryItem(name: "carry", value: draft ? "projection,approval,draft" : "projection,approval")]
+            + (knownRevision.map { [URLQueryItem(name: "known_revision", value: String($0))] } ?? [])
+    }
+}
+
+/// KRI-1682: the reads a delta carried, each the separate route's own answer. A part that is missing or does not
+/// decode is nil, so the phone makes that read as before instead of losing the delta.
+struct DeltaCarriedState: Codable, Sendable {
+    var projection: CreationThread?
+    var approval: ApprovalSnapshot?
+    var draft: DraftSnapshot?
+
+    init(from decoder: Decoder) throws {
+        let container = try? decoder.container(keyedBy: CodingKeys.self)
+        projection = try? container?.decodeIfPresent(CreationThread.self, forKey: .projection)
+        approval = try? container?.decodeIfPresent(ApprovalSnapshot.self, forKey: .approval)
+        draft = try? container?.decodeIfPresent(DraftSnapshot.self, forKey: .draft)
+    }
+}
 struct ThreadEvent: Codable, Identifiable, Sendable { let id: String; let sequence: Int; let revision: Int; let role: String; let eventType: String; let content: String?; let payload: [String: JSONValue]?; let createdAt: Date; var clientEventID: String? = nil; enum CodingKeys: String, CodingKey { case id, sequence, revision, role, content, payload; case eventType = "event_type"; case createdAt = "created_at"; case clientEventID = "client_event_id" } }
 struct DraftSnapshot: Codable, Sendable {
     let draftID: String
@@ -1906,6 +1939,11 @@ struct KriaAPI: KriaAPIClient {
         )
     }
     func threadDelta(threadID: UUID, afterSequence: Int) async throws -> ThreadDelta { try await request(path: "creation-threads/\(threadID.uuidString)/delta", method: "GET", query: [URLQueryItem(name: "after_sequence", value: String(afterSequence))], bodyData: nil, decode: ThreadDelta.self) }
+    func threadDelta(threadID: UUID, afterSequence: Int, carry: DeltaCarry) async throws -> ThreadDelta {
+        try await request(path: "creation-threads/\(threadID.uuidString)/delta", method: "GET",
+                          query: [URLQueryItem(name: "after_sequence", value: String(afterSequence))] + carry.queryItems,
+                          bodyData: nil, decode: ThreadDelta.self)
+    }
     func draft(threadID: UUID) async throws -> DraftSnapshot { try await request(path: "creation-threads/\(threadID.uuidString)/draft", method: "GET", bodyData: nil, decode: DraftSnapshot.self) }
     func writeDraft(threadID: UUID, snapshot: [String: JSONValue], expectedRevision: Int, etag: String) async throws -> DraftSnapshot { try await request(path: "creation-threads/\(threadID.uuidString)/draft", method: "PUT", headers: ["If-Match": etag], bodyData: try JSONEncoder().encode(DraftWriteRequest(expectedRevision: expectedRevision, snapshot: snapshot)), decode: DraftSnapshot.self) }
     func openJobInEditor(jobID: UUID) async throws -> OpenInEditorResponse {
