@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.96.0] - 2026-12-01
+
+### Changed
+- Improve editable Slider opening titles and per-slide copy (KRI-1720) (#2632) <!-- release-pr: 2632 -->
+
 ## [0.91.95.0] - 2026-12-01
 
 ### Changed
