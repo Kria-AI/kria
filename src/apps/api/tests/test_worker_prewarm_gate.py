@@ -157,3 +157,14 @@ def test_render_worker_spawns_prewarm_thread(mock_thread: MagicMock):
     _prewarm_clip_font_matcher(sender=_sender_consuming("celery", "plan-jobs", "overlay-jobs"))
 
     mock_thread.assert_called_once()
+
+
+def test_scene_renders_wake_the_render_worker_and_never_reach_light():
+    """KRI-1706: publishing to a render-worker queue is what wakes the autostopped worker."""
+    from app.services.queue_state import RENDER_WORKER_QUEUES
+    from app.tasks.scene_render import SCENE_RENDER_QUEUE, render_generated_scene
+
+    assert render_generated_scene.queue == SCENE_RENDER_QUEUE
+    assert SCENE_RENDER_QUEUE in RENDER_WORKER_QUEUES
+    assert SCENE_RENDER_QUEUE in _fly_toml_queues("worker")
+    assert SCENE_RENDER_QUEUE not in _fly_toml_queues("light")

@@ -1,0 +1,436 @@
+"""Generated scenes: a checked scene document becomes a ready video in the creator's Visuals.
+
+A scene is asset generation, not a video render: no Job, no provider call, and the creator's
+edit is still rendered on the phone. One ``GeneratedMediaOperation`` (capability ``scene``)
+carries it. Contract and lifecycle: docs/pipelines/generated-scenes.md.
+
+    pending --claim--> rendering --admit--> ready
+    pending | rendering --refused, render, storage, kill switch--> failed
+    rendering, lease expired (worker died) --claim again, at most twice--> rendering
+    pending | rendering, older than STALE_AFTER --reconcile--> failed (scene_render_lost)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import tempfile
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import structlog
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import func, select, text, update
+from sqlalchemy.orm import Session
+
+from app import storage
+from app.config import settings
+from app.models import GeneratedMediaOperation, PlanItemAsset
+from app.pipeline.scene_doc import CANVAS_H, CANVAS_W, SCENE_FPS, SceneDoc, check_scene_doc
+
+log = structlog.get_logger()
+
+GENERATED_SCENE_SOURCE = "generated_scene"
+MAX_SCENE_BYTES = 64 * 1024 * 1024
+# A `rendering` claim older than the task's hard time limit belongs to a worker that died.
+CLAIM_LEASE = timedelta(seconds=480)
+MAX_RENDER_ATTEMPTS = 2
+# Past the broker's 1900 s redelivery and one more full attempt, nothing will finish it.
+STALE_AFTER = timedelta(minutes=45)
+_DURATION_SLACK_S = 0.1
+
+
+def is_generated_scene(analysis: object) -> bool:
+    """A Visuals row Kria rendered from a scene document. It is placed where the creator picked
+    it and nowhere else: matchers skip it, and it never goes to (paid) pool re-analysis."""
+    return isinstance(analysis, dict) and analysis.get("source") == GENERATED_SCENE_SOURCE
+
+
+class SceneRefused(ValueError):
+    """Why a scene was not started. ``code`` is stable for callers and clients."""
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
+
+
+class SceneRequest(BaseModel):
+    """One scene to make. ``client_event_id`` makes a repeat find the first operation."""
+
+    model_config = ConfigDict(extra="forbid")
+    client_event_id: uuid.UUID
+    prompt: str = Field(min_length=1, max_length=1500)
+    title: str = Field(default="", max_length=200)
+    scene: dict[str, Any]
+
+
+def generated_scenes_available(user_id: object) -> bool:
+    """May this account make and place scenes now: its switch, and the full-screen video card
+    a Talking edit needs for it (a Save refuses a new video card without that gate)."""
+    from app.services.phone_rollout import phone_subtitled_video_overlays_supported  # noqa: PLC0415
+
+    return bool(
+        settings.generated_scenes_for(user_id)
+        and settings.phone_subtitled_fullscreen_overlays_enabled
+        and phone_subtitled_video_overlays_supported()
+    )
+
+
+def _one_line(value: str, limit: int) -> str:
+    return " ".join(value.split())[:limit].strip()
+
+
+def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
+    """Start one scene, or return the operation this ``client_event_id`` already started.
+
+    Checks the document before anything is stored, so a refused document costs no render.
+    Raises ``SceneRefused``; the plan item's ownership errors stay ``ValueError``.
+    """
+    from app.services.generated_media import owned_item  # noqa: PLC0415
+
+    if not generated_scenes_available(owner_id):
+        raise SceneRefused("scenes_unavailable", "Generated scenes are unavailable")
+    owned_item(db, owner_id, item_id)
+    digest = hashlib.sha256(
+        json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()
+    ).hexdigest()
+    # One lock per creator: the daily count and the new row are one decision.
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
+        {"key": f"generated-scene:{owner_id}"},
+    )
+    existing = db.scalar(
+        select(GeneratedMediaOperation).where(
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.plan_item_id == item_id,
+            GeneratedMediaOperation.client_event_id == str(body.client_event_id),
+        )
+    )
+    if existing is not None:
+        if existing.request_digest != digest:
+            raise SceneRefused(
+                "idempotency_conflict", "Idempotency key reused with different input"
+            )
+        db.commit()
+        if existing.state == "pending":
+            # The first publish may be lost after the row committed; a claim makes a repeat safe.
+            try:
+                _enqueue(existing.id)
+            except Exception:
+                log.warning("generated_scene_republish_failed", operation_id=str(existing.id))
+        return existing
+    check = check_scene_doc(body.scene)
+    if not check.ok:
+        raise SceneRefused(
+            "scene_check_failed",
+            "; ".join(f"{e.code} at {e.path}: {e.message}" for e in check.errors),
+        )
+    assert check.doc is not None
+    if check.doc.asset_ids():
+        raise SceneRefused("scene_pictures_unsupported", "Scenes cannot draw pictures yet")
+    started_today = db.scalar(
+        select(func.count())
+        .select_from(GeneratedMediaOperation)
+        .where(
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.capability == "scene",
+            GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
+        )
+    )
+    if started_today >= settings.generated_scenes_daily_limit:
+        raise SceneRefused("scene_limit_reached", "That's all the scenes for today")
+    operation = GeneratedMediaOperation(
+        user_id=owner_id,
+        plan_item_id=item_id,
+        client_event_id=str(body.client_event_id),
+        request_digest=digest,
+        capability="scene",
+        state="pending",
+        editable_title=body.title or None,
+        request_metadata={
+            "prompt": body.prompt,
+            "repairs": [issue.code for issue in check.repairs],
+            "render_attempts": 0,
+        },
+        scene_doc=check.doc.model_dump(mode="json"),
+    )
+    db.add(operation)
+    db.commit()
+    try:
+        _enqueue(operation.id)
+    except Exception:
+        log.error("generated_scene_enqueue_failed", operation_id=str(operation.id), exc_info=True)
+        operation.state = "failed"
+        operation.failure_code = "enqueue_failed"
+        db.commit()
+    return operation
+
+
+def _enqueue(operation_id: uuid.UUID) -> None:
+    from app.tasks.scene_render import SCENE_RENDER_QUEUE, render_generated_scene  # noqa: PLC0415
+
+    render_generated_scene.apply_async(args=[str(operation_id)], queue=SCENE_RENDER_QUEUE)
+
+
+def enqueue_poster(asset_id: uuid.UUID) -> None:
+    """The Visuals grid's poster, made by the same task that backfills any video's. Best effort:
+    the maintenance sweep makes a missing one later."""
+    from app.tasks.autoplace import generate_pool_asset_preview  # noqa: PLC0415
+
+    try:
+        generate_pool_asset_preview.apply_async(
+            args=[str(asset_id)], queue=settings.pool_asset_analysis_queue
+        )
+    except Exception:  # noqa: BLE001
+        log.warning("generated_scene_poster_enqueue_failed", asset_id=str(asset_id))
+
+
+@dataclass(frozen=True)
+class Claim:
+    operation_id: uuid.UUID
+    owner_id: uuid.UUID
+    item_id: uuid.UUID
+    attempt: int
+    doc: dict[str, Any]
+    prompt: str
+    title: str
+
+
+@dataclass(frozen=True)
+class Busy:
+    """Another delivery holds a live claim; ask again once its lease runs out."""
+
+    retry_in_s: float
+
+
+def _fail(operation: GeneratedMediaOperation, code: str) -> None:
+    operation.state = "failed"
+    operation.failure_code = code
+
+
+def claim_scene(db: Session, operation_id: uuid.UUID) -> Claim | Busy | None:
+    """Take the render for this delivery, or say why not (None: nothing left to do)."""
+    operation = db.get(
+        GeneratedMediaOperation, operation_id, with_for_update=True, populate_existing=True
+    )
+    if operation is None or operation.capability != "scene":
+        return None
+    if operation.state not in {"pending", "rendering"}:
+        return None
+    if not generated_scenes_available(operation.user_id):
+        _fail(operation, "scenes_disabled")
+        db.commit()
+        return None
+    attempts = int(operation.request_metadata.get("render_attempts") or 0)
+    if operation.state == "rendering":
+        held_for = db.scalar(select(func.now())) - operation.updated_at
+        if held_for < CLAIM_LEASE:
+            db.rollback()
+            return Busy((CLAIM_LEASE - held_for).total_seconds() + 5)
+        if attempts >= MAX_RENDER_ATTEMPTS:
+            _fail(operation, "scene_render_lost")
+            db.commit()
+            return None
+    attempt = attempts + 1
+    operation.state = "rendering"
+    operation.failure_code = None
+    operation.request_metadata = {**operation.request_metadata, "render_attempts": attempt}
+    db.commit()
+    return Claim(
+        operation_id=operation.id,
+        owner_id=operation.user_id,
+        item_id=operation.plan_item_id,
+        attempt=attempt,
+        doc=dict(operation.scene_doc or {}),
+        prompt=str(operation.request_metadata.get("prompt") or ""),
+        title=operation.editable_title or "",
+    )
+
+
+def _held(db: Session, claim: Claim) -> GeneratedMediaOperation | None:
+    """The operation, locked, if this delivery still holds its claim."""
+    operation = db.get(
+        GeneratedMediaOperation, claim.operation_id, with_for_update=True, populate_existing=True
+    )
+    if (
+        operation is None
+        or operation.state != "rendering"
+        or operation.request_metadata.get("render_attempts") != claim.attempt
+    ):
+        return None
+    return operation
+
+
+def fail_claim(db: Session, claim: Claim, code: str) -> None:
+    operation = _held(db, claim)
+    if operation is not None:
+        _fail(operation, code)
+    db.commit()
+
+
+@dataclass(frozen=True)
+class SceneVideo:
+    """What admission measured on the encoded MP4, the same facts a pool video records."""
+
+    sha256: str
+    byte_count: int
+    duration_s: float
+    codec: str
+    pix_fmt: str
+
+
+def inspect_scene_video(path: Path, doc: dict[str, Any]) -> SceneVideo:
+    """Refuse a file the phone could not compose, so a bad scene fails here and never at bind.
+
+    The bind-time checks (`probed_phone_video`) run on these exact bytes, plus what a
+    full-screen scene must be: upright 1080x1920, as long as its document.
+    """
+    from app.pipeline.probe import probe_video  # noqa: PLC0415
+    from app.services.phone_visuals import probed_phone_video  # noqa: PLC0415
+
+    size = path.stat().st_size
+    if not 0 < size <= MAX_SCENE_BYTES:
+        raise ValueError("scene video size is out of bounds")
+    facts = probed_phone_video(path)
+    if (facts["width"], facts["height"], facts["orientation_degrees"]) != (
+        CANVAS_W,
+        CANVAS_H,
+        0,
+    ):
+        raise ValueError("scene video is not an upright 1080x1920 frame")
+    expected = SceneDoc.model_validate(doc).duration_frames / SCENE_FPS
+    if abs(facts["duration_s"] - expected) > _DURATION_SLACK_S:
+        raise ValueError("scene video duration does not match its document")
+    probe = probe_video(str(path))
+    with path.open("rb") as source:
+        digest = hashlib.file_digest(source, "sha256").hexdigest()
+    return SceneVideo(
+        sha256=digest,
+        byte_count=size,
+        duration_s=facts["duration_s"],
+        codec=probe.codec,
+        pix_fmt=probe.pix_fmt,
+    )
+
+
+def scene_analysis(video: SceneVideo, *, prompt: str, title: str) -> dict[str, Any]:
+    """The pool row's analysis. A scene never goes through pool analysis: what it shows is
+    what its document says, so it is ready the moment it is stored."""
+    description = _one_line(title, 120) or _one_line(prompt, 120)
+    return {
+        "source": GENERATED_SCENE_SOURCE,
+        "width": CANVAS_W,
+        "height": CANVAS_H,
+        "display_width": CANVAS_W,
+        "display_height": CANVAS_H,
+        "rotation_degrees": 0,
+        "duration_s": video.duration_s,
+        "has_audio": False,
+        "video_codec": video.codec,
+        "pix_fmt": video.pix_fmt,
+        "subject": description,
+        "description": description,
+        "generation_prompt": _one_line(prompt, 500),
+    }
+
+
+def store_scene_video(claim: Claim, local: Path, video: SceneVideo) -> storage.ObjectMetadata:
+    path = (
+        f"users/{claim.owner_id}/plan/{claim.item_id}/pool/{claim.operation_id}/{video.sha256}.mp4"
+    )
+    metadata = storage.upload_local_file_immutable(str(local), path, "video/mp4")
+    if not metadata.generation or metadata.size != video.byte_count:
+        raise ValueError("scene storage identity mismatch")
+    with tempfile.TemporaryDirectory(prefix="scene-verify-") as directory:
+        stored = Path(directory) / "stored.mp4"
+        storage.download_generation_to_file(path, str(stored), generation=str(metadata.generation))
+        with stored.open("rb") as source:
+            if hashlib.file_digest(source, "sha256").hexdigest() != video.sha256:
+                raise ValueError("scene stored digest mismatch")
+    return metadata
+
+
+def admit_scene(
+    db: Session, claim: Claim, video: SceneVideo, metadata: storage.ObjectMetadata
+) -> GeneratedMediaOperation | None:
+    """Write the Visuals row and mark the operation ready, once, for the claim that holds it."""
+    operation = _held(db, claim)
+    if operation is None:
+        db.commit()
+        return None
+    asset = PlanItemAsset(
+        id=uuid.uuid4(),
+        user_id=claim.owner_id,
+        plan_item_id=claim.item_id,
+        kind="video",
+        status="ready",
+        media_status="ready",
+        gcs_path=metadata.path,
+        gcs_generation=str(metadata.generation),
+        upload_content_type="video/mp4",
+        upload_size_bytes=video.byte_count,
+        aspect=CANVAS_W / CANVAS_H,
+        duration_s=video.duration_s,
+        source_filename="scene.mp4",
+        content_hash=video.sha256,
+        analysis=scene_analysis(video, prompt=claim.prompt, title=claim.title),
+        user_context=claim.title or None,
+    )
+    db.add(asset)
+    db.flush([asset])
+    operation.asset_id = asset.id
+    operation.output_path = metadata.path
+    operation.output_generation = str(metadata.generation)
+    operation.mime_type = "video/mp4"
+    operation.content_sha256 = video.sha256
+    operation.duration_s = video.duration_s
+    operation.state = "ready"
+    operation.failure_code = None
+    db.commit()
+    return operation
+
+
+def reconcile_scenes(db: Session, *, now: datetime | None = None) -> int:
+    """Fail scenes nothing will finish. The caller commits."""
+    cutoff = (now or datetime.now(UTC)) - STALE_AFTER
+    return db.execute(
+        update(GeneratedMediaOperation)
+        .where(
+            GeneratedMediaOperation.capability == "scene",
+            GeneratedMediaOperation.state.in_(("pending", "rendering")),
+            GeneratedMediaOperation.updated_at < cutoff,
+        )
+        .values(state="failed", failure_code="scene_render_lost")
+    ).rowcount
+
+
+@dataclass(frozen=True)
+class SceneSource:
+    """What a made scene was made from, so it can be remade or reworded (KRI-1713)."""
+
+    operation_id: uuid.UUID
+    doc: dict[str, Any]
+    prompt: str
+    title: str
+
+
+def scene_source(db: Session, *, owner_id, item_id, asset_id: uuid.UUID) -> SceneSource:
+    operation = db.scalar(
+        select(GeneratedMediaOperation).where(
+            GeneratedMediaOperation.asset_id == asset_id,
+            GeneratedMediaOperation.user_id == owner_id,
+            GeneratedMediaOperation.plan_item_id == item_id,
+            GeneratedMediaOperation.capability == "scene",
+        )
+    )
+    if operation is None or operation.scene_doc is None:
+        raise ValueError("Scene not found")
+    return SceneSource(
+        operation_id=operation.id,
+        doc=operation.scene_doc,
+        prompt=str(operation.request_metadata.get("prompt") or ""),
+        title=operation.editable_title or "",
+    )

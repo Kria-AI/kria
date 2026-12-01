@@ -308,6 +308,10 @@ def retry_generated_storage(db, operation_id, *, owner_id, item_id):
     operation = get_generated_operation(
         db, operation_id, owner_id=owner_id, item_id=item_id, lock=True
     )
+    if operation.capability == "scene":
+        # A scene keeps no bytes to store again; its document makes it again (KRI-1706).
+        db.commit()
+        return operation
     try:
         admit_generated_asset(db, operation, owner_id=owner_id, plan_item_id=item_id)
     except (OSError, ValueError, SQLAlchemyError, GoogleAPIError):
@@ -646,15 +650,20 @@ def operation_response(operation):
 def reconcile_generated_media(db):
     from sqlalchemy import update
 
+    from app.services.generated_scenes import reconcile_scenes
+
     now = datetime.now(UTC)
     stale = db.execute(
         update(GeneratedMediaOperation)
         .where(
+            # A scene has no provider outcome to lose and may wait behind a long render.
+            GeneratedMediaOperation.capability != "scene",
             GeneratedMediaOperation.state.in_(("pending", "submitting")),
             GeneratedMediaOperation.updated_at < now - timedelta(minutes=5),
         )
         .values(state="unknown", failure_code="provider_outcome_unknown")
     ).rowcount
+    scenes_lost = reconcile_scenes(db, now=now)
     expired = cleanup_expired_generated_media(db, now=now)
     db.commit()
-    return {"stale": stale, "expired": expired}
+    return {"stale": stale, "scenes_lost": scenes_lost, "expired": expired}

@@ -37,10 +37,13 @@ def generated_capabilities(user_id, native_client, client_protocol):
         and settings.phone_narration_rendering_enabled
         and "narrationAudio" in settings.phone_render_verified_features
     )
+    from app.services.generated_scenes import generated_scenes_available
+
     return {
         "generated_images": images,
         "generated_image_editing": images,
         "generated_narration": narration,
+        "generated_scenes": bool(native and generated_scenes_available(user_id)),
     }
 
 

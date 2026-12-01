@@ -92,6 +92,7 @@ celery_app = Celery(
         # OOM'd the 1GB `light`/Beat machine on 2026-08-02. It is dispatched with
         # an explicit `queue=settings.poster_repair_queue` instead.
         "app.tasks.poster_repair",
+        "app.tasks.scene_render",
     ],
 )
 
