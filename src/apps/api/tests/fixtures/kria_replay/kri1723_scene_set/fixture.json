@@ -1,0 +1,45 @@
+{
+  "fixture_id": "kri1723_scene_set",
+  "issue": "KRI-1723",
+  "source": "Authored for KRI-1723: no creator has made a scene yet (the feature is dark). The take, the proposer's answer and the designer's answers are written by hand; every other step runs the real code (routes, proposer and designer agents with the provider replayed, scene operation, render task, draft). The renderer is the KRI-1706 FFmpeg stand-in.",
+  "take": {
+    "take_s": 20.0,
+    "sentences": [
+      [0.0, 2.4, "Hey everyone, today it is football."],
+      [2.6, 6.0, "We won 3 games in a row this month."],
+      [6.2, 9.6, "Our coach moved us to a 4-3-3 formation."],
+      [9.8, 13.2, "I scored 12 goals across the season."],
+      [13.4, 16.8, "We train on Monday, Wednesday and Friday."],
+      [17.0, 19.0, "See you next week."]
+    ],
+    "fullscreen_card": [17.0, 18.5],
+    "pip_card": [0.5, 2.0]
+  },
+  "proposer_answer": {
+    "ideas": [
+      {"sentence": 2, "quote": "We won 3 games in a row", "title": "Three in a row", "shows": "A counter that climbs to 3 wins", "mode": "cover", "length_s": 3.0},
+      {"sentence": 3, "quote": "Our coach moved us to a 4-3-3 formation", "title": "Our 4-3-3", "shows": "The 4-3-3 drawn on a pitch", "mode": "cover", "length_s": 3.0},
+      {"sentence": 4, "quote": "I scored 12 goals", "title": "12 goals", "shows": "A big 12 with 40 shots behind it", "mode": "cover", "length_s": 3.0},
+      {"sentence": 5, "quote": "Monday, Wednesday and Friday", "title": "Training days", "shows": "The three training days as a list", "mode": "cover", "length_s": 3.0}
+    ]
+  },
+  "designer_answers": {
+    "A counter that climbs to 3 wins": {"lines": ["3 wins in a row"], "facts": [["3", "passage", "We won 3 games in a row"]]},
+    "The 4-3-3 drawn on a pitch": {"lines": ["4-3-3"], "facts": [["4-3-3", "passage", "4-3-3 formation"]]},
+    "A big 12 with 40 shots behind it": {"lines": ["12 goals", "40 shots"], "facts": [["12", "passage", "I scored 12 goals"], ["40", "prompt", "40 shots"]]},
+    "A big 12 and the 40 shots I took": {"lines": ["12 goals", "40 shots"], "facts": [["12", "passage", "I scored 12 goals"], ["40", "prompt", "40 shots"]]},
+    "The three training days as a list": {"lines": ["Monday, Wednesday, Friday"], "facts": []},
+    "Our team crest": {"lines": ["Our team"], "facts": []}
+  },
+  "picks": [
+    {"idea": 0},
+    {"idea": 2, "prompt": "A big 12 and the 40 shots I took"}
+  ],
+  "own_prompt": "Our team crest",
+  "expect": {
+    "ideas": 4,
+    "designed_prompts": ["A counter that climbs to 3 wins", "A big 12 and the 40 shots I took"],
+    "windows": [[2.6, 5.6], [9.8, 12.8]],
+    "edited_scene_shows": "40 shots"
+  }
+}
