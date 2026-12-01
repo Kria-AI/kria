@@ -172,7 +172,10 @@ class Clock:
 
 def clock(ed: Editable, edit: dict[str, Any]) -> Clock:
     from app.agents.editor_ops_v2.scene_segments import edit_pauses  # noqa: PLC0415
-    from app.pipeline.phone_subtitled_plan import speaker_binding_from_recipe  # noqa: PLC0415
+    from app.pipeline.phone_subtitled_plan import (  # noqa: PLC0415
+        additional_speakers_from_recipe,
+        speaker_binding_from_recipe,
+    )
     from app.services.phone_editor import _previous_keep_segments  # noqa: PLC0415
     from app.services.phone_sources import (  # noqa: PLC0415
         PHONE_SOURCES_FIELD,
@@ -191,7 +194,10 @@ def clock(ed: Editable, edit: dict[str, Any]) -> Clock:
             speaker = speaker_binding_from_recipe(recipe, bindings)
         except ValueError:
             speaker = None
-        if speaker is not None:
+        # With more than one take the words run on past the first take's kept seconds, which a
+        # cut map would clamp: such an edit keeps the take's seconds as they are (no scene pauses
+        # it, `blocked_lanes`).
+        if speaker is not None and not additional_speakers_from_recipe(recipe, bindings):
             keep = tuple(_previous_keep_segments(recipe, speaker.render_asset().id) or ())
     rows = [r for r in edit.get("media_overlays") or [] if isinstance(r, dict)]
     return Clock(keep=keep, pauses=tuple(edit_pauses(edit, rows)))

@@ -155,3 +155,41 @@ def test_the_scene_sets_clock_puts_her_words_where_the_video_plays_them():
     # A card on the video 10-11 is her 8-9; the scene is a sliver no cover may run across.
     taken = clock.taken_on_take([(10.0, 11.0)])
     assert [t for window in taken for t in window] == pytest.approx([6.95, 7.05, 8.0, 9.0])
+
+
+def test_an_insert_receipt_without_times_is_not_a_pause_and_raises_nothing():
+    from app.agents.editor_ops_v2.scene_segments import edit_pauses
+
+    variant = {"phone_insert_clips": {"placed": [{"media_id": "talk"}], "dropped": []}}
+    rows = [{"display_mode": "segment", "id": "s", "start_s": 2.0, "end_s": 2.0 + SCENE_S}]
+    assert edit_pauses(variant, rows) == [Pause("s", 2.0, SCENE_S, True)]
+
+
+def test_on_an_edit_with_two_takes_the_scene_sets_clock_keeps_her_seconds():
+    import uuid
+    from types import SimpleNamespace
+
+    from app.kria.device_render import make_device_request
+    from app.services.device_render import pin_device_request
+    from app.services.phone_sources import PHONE_SOURCES_FIELD
+    from app.services.scene_placement import clock
+
+    speaker, extra = _binding(duration_s=TAKE_S), _binding("extra", duration_s=6.0)
+    recipe = compile_phone_subtitled_plan(
+        (speaker,),
+        caption_cues=[],
+        additional_speakers=(extra,),
+        keep_segments=[(0.0, 4.0), (5.0, TAKE_S)],
+    )
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        assembly_plan={PHONE_SOURCES_FIELD: [b.model_dump(mode="json") for b in (speaker, extra)]},
+    )
+    pin_device_request(
+        job,
+        make_device_request(job_id=job.id, variant_id="subtitled", revision=1, recipe=recipe),
+        base_generation="first",
+    )
+    ed = SimpleNamespace(job=job, variant_key="subtitled")
+    # The second take's words (past the first take's 11 kept seconds) are not clamped.
+    assert clock(ed, {}).to_video(14.0) == pytest.approx(14.0)

@@ -118,7 +118,12 @@ def edit_pauses(variant: dict[str, Any], rows: list[dict]) -> list[Pause]:
     footage = [
         Pause(str(r.get("media_id")), float(r["at_take_s"]), float(r["duration_s"]), False)
         for r in placed or []
-        if isinstance(r, dict) and not r.get("scene")
+        if isinstance(r, dict)
+        and not r.get("scene")
+        and all(
+            isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool)
+            for k in ("at_take_s", "duration_s")
+        )
     ]
     scenes = [
         (str(r.get("id")), float(r["start_s"]), float(r["end_s"]) - float(r["start_s"]))
