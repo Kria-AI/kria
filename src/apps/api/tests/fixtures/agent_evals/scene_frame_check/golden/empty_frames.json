@@ -58,7 +58,8 @@
     "expect": {
       "status": "fail",
       "codes": [
-        "empty_frame"
+        "empty_frame",
+        "text_missing"
       ],
       "calls": 0
     }

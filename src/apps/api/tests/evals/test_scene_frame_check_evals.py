@@ -144,6 +144,7 @@ def test_every_failure_on_the_list_has_a_fixture() -> None:
         "busy_picture_model_says_readable",
         "low_contrast_model_says_readable",
         "empty_frames",
+        "late_panel_model_says_readable",
     }
     assert len(HOSTILE) >= 6
 
@@ -215,16 +216,37 @@ def test_a_reply_that_cannot_be_judged_is_unchecked_never_a_pass_or_a_fail(
     assert verdict.next_step(1) == "keep" and ledger.settled == 1
 
 
-def test_the_pixels_overrule_a_reply_that_calls_unreadable_text_readable(ledger: Ledger) -> None:
-    """F1 + F2, the ticket's "a deliberately broken scene is caught": letters lost in a busy
-    picture. The reply would say readable; it is never asked."""
-    fixture = load_fixture(next(p for p in GOLDEN if p.stem == "busy_picture_model_says_readable"))
+def test_a_broken_scene_the_checker_and_renderer_pass_is_caught_by_its_frames(
+    ledger: Ledger,
+) -> None:
+    """The ticket's "a deliberately broken scene is caught by the frame check". A light panel
+    fades in behind white text after the frame the renderer reads the text at: the checker and
+    the renderer's text verdict both pass it (`record_scene_frames` prints both). The reply would
+    say readable; the pixels fail the settled frame and it is never asked (F2)."""
+    from app.pipeline.scene_doc import check_scene_doc  # noqa: PLC0415
+
+    fixture = load_fixture(next(p for p in GOLDEN if p.stem == "late_panel_model_says_readable"))
+    doc, _frames = _case("late_panel")
+    assert check_scene_doc(doc).ok
     assert json.loads(fixture.raw_text)["readable"] is True
     client = ReplayVision(fixture.raw_text)
     verdict = _check(fixture, client)
-    assert verdict.status == "fail" and "text_on_busy_background" in verdict.codes
+    assert verdict.status == "fail" and verdict.codes == ("text_low_contrast",)
     assert client.calls == [] and ledger.reserved == []
-    busy = {f.text_id for f in verdict.pixels.findings if f.code == "text_on_busy_background"}
+    settled = scene_frames.check_frames(doc)[-1]
+    assert {(f.frame, f.text_id) for f in verdict.pixels.findings} == {
+        (settled, "title"),
+        (settled, "body"),
+    }
+
+
+def test_letters_lost_in_a_busy_picture_fail_without_a_paid_call(ledger: Ledger) -> None:
+    """F1: the typical background reads, the background most like the text does not."""
+    fixture = load_fixture(next(p for p in GOLDEN if p.stem == "busy_picture_model_says_readable"))
+    client = ReplayVision(fixture.raw_text)
+    verdict = _check(fixture, client)
+    assert verdict.codes == ("text_on_busy_background",) and client.calls == []
+    busy = {f.text_id for f in verdict.pixels.findings}
     assert busy == {"title", "body"}
 
 

@@ -11,8 +11,12 @@ rerun this after a renderer or `scene_frames` change and review the diff.
 Cases:
 
 * ``healthy``: the big-number reference scene, unchanged.
+* ``late_panel``: white text over a dark background, and a light panel that fades in behind it
+  after the text's own probe frame. The checker passes it (the text declares no fill under it)
+  and so does the renderer's text verdict (it reads the text at its probe frame, before the
+  panel): only the frames see the white-on-light end of the scene.
 * ``busy_picture``: white text with no backing over a busy picture (random light and dark
-  blocks). The checker cannot judge a picture's pixels, so only the frames can catch it.
+  blocks). The renderer's text verdict also refuses this one.
 * ``low_contrast``: dark grey text on a near-black background.
 * ``empty``: the big-number reference as written, drawn with every node invisible (a renderer
   that drew the background alone).
@@ -38,7 +42,7 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from app.pipeline import scene_frames  # noqa: E402
-from app.pipeline.scene_doc import SceneDoc  # noqa: E402
+from app.pipeline.scene_doc import SceneDoc, check_scene_doc  # noqa: E402
 
 API_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = API_ROOT / "tests" / "fixtures" / "scene_frame_check"
@@ -86,6 +90,29 @@ def healthy() -> Case:
     return _reference(), {}, None
 
 
+def late_panel() -> Case:
+    doc = {
+        "version": 1,
+        "duration_frames": 180,
+        "background": {"type": "solid", "color": "#101828"},
+        "nodes": [
+            {
+                "id": "panel",
+                "type": "rect",
+                "x": 540,
+                "y": 530,
+                "width": 980,
+                "height": 420,
+                "radius": 36,
+                "fill": "#F2F2F2",
+                "keyframes": {"opacity": [{"frame": 100, "value": 0}, {"frame": 112, "value": 1}]},
+            },
+            *_texts("#FFFFFF"),
+        ],
+    }
+    return doc, {}, None
+
+
 def busy_picture() -> Case:
     doc = {
         "version": 1,
@@ -117,6 +144,7 @@ def empty() -> Case:
 
 CASES: dict[str, Callable[[], Case]] = {
     "healthy": healthy,
+    "late_panel": late_panel,
     "busy_picture": busy_picture,
     "low_contrast": low_contrast,
     "empty": empty,
@@ -155,7 +183,12 @@ def record(name: str) -> dict[str, Any]:
     (folder / "scene.json").write_text(
         json.dumps(doc.model_dump(mode="json"), indent=1, ensure_ascii=False) + "\n"
     )
-    return {"case": name, "frames": list(frames), "renderer_text_ok": receipt.ok}
+    return {
+        "case": name,
+        "frames": list(frames),
+        "checker_ok": check_scene_doc(raw).ok,
+        "renderer_text_ok": receipt.ok,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:

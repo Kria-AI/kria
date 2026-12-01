@@ -1,0 +1,110 @@
+{
+ "version": 1,
+ "duration_frames": 180,
+ "background": {
+  "type": "solid",
+  "color": "#101828"
+ },
+ "nodes": [
+  {
+   "id": "panel",
+   "x": 540.0,
+   "y": 530.0,
+   "scale": 1.0,
+   "rotation": 0.0,
+   "opacity": 1.0,
+   "draw": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 100,
+      "value": 0.0,
+      "easing": "ease-in-out-cubic"
+     },
+     {
+      "frame": 112,
+      "value": 1.0,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "type": "rect",
+   "width": 980.0,
+   "height": 420.0,
+   "radius": 36.0,
+   "fill": "#F2F2F2",
+   "stroke": null,
+   "stroke_width": 0.0
+  },
+  {
+   "id": "title",
+   "x": 540.0,
+   "y": 420.0,
+   "scale": 1.0,
+   "rotation": 0.0,
+   "opacity": 1.0,
+   "draw": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0.0,
+      "easing": "ease-in-out-cubic"
+     },
+     {
+      "frame": 12,
+      "value": 1.0,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "type": "text",
+   "text": "Three ways to save on rent",
+   "font": "Inter",
+   "size": 64.0,
+   "color": "#FFFFFF",
+   "width": 900.0,
+   "max_lines": 2,
+   "align": "center",
+   "line_height": 1.15,
+   "backing": null,
+   "on": null,
+   "counter": null
+  },
+  {
+   "id": "body",
+   "x": 540.0,
+   "y": 640.0,
+   "scale": 1.0,
+   "rotation": 0.0,
+   "opacity": 1.0,
+   "draw": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0.0,
+      "easing": "ease-in-out-cubic"
+     },
+     {
+      "frame": 12,
+      "value": 1.0,
+      "easing": "ease-in-out-cubic"
+     }
+    ]
+   },
+   "type": "text",
+   "text": "Share, negotiate, move out of the centre",
+   "font": "Inter",
+   "size": 44.0,
+   "color": "#FFFFFF",
+   "width": 900.0,
+   "max_lines": 2,
+   "align": "center",
+   "line_height": 1.15,
+   "backing": null,
+   "on": null,
+   "counter": null
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 """KRI-1718: the scene variety report fails when designed scenes drift to one look.
 
 The report is the proof (`python -m app.cli.scene_variety_report`, `.scene-variety/report.json`);
-these tests are the ways it could be wrong, written before it (V-numbers in its docstring). They
+these tests are the ways it could be wrong (V-numbers in its docstring). They
 judge documents only: the API test job has no scene renderer, so nothing here draws a frame.
 """
 

@@ -483,7 +483,7 @@
     }
   ],
   "rendered": true,
-  "montage": "../../../docs/reviews/kri-1718/montage.png",
+  "montage": "montage.png",
   "pixel_check": [
     {
       "scene_id": "reference/big_number",

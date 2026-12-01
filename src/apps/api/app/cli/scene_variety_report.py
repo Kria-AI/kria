@@ -35,8 +35,9 @@ Ways the report could be wrong, and the guard for each (tests/pipeline/test_scen
 
 The montage needs the scene renderer (Deno and the CanvasKit cache: the prod image or a dev
 machine). The API test job has neither, so there the report records ``rendered: false`` with the
-reason and judges the documents alone. Where it renders, it also reads three frames of every
-scene with the frame check's free pixel half (`app/pipeline/scene_frames.py`) and lists any
+reason and judges the documents alone. Where it renders, it makes each scene's MP4 as the make path
+does (`render_scene`, then `frames_from_video`), reads its three frames with the frame check's
+free pixel half (`app/pipeline/scene_frames.py`) and lists any
 finding under ``pixel_check``: a healthy corpus should have none.
 
 Run:
@@ -255,14 +256,16 @@ def controls(corpus: list[CorpusScene]) -> list[dict[str, Any]]:
 
 
 def render_frames(doc: SceneDoc) -> list[tuple[int, bytes]]:
-    """The frame check's three frames, drawn by the real renderer and encoded as the model sees
-    them. Raises `SceneRenderError` where the renderer is missing."""
-    from app.pipeline.scene_render import render_unchecked  # noqa: PLC0415
+    """The frame check's three frames as the make path will take them: `render_scene` to an
+    MP4 at the worker's size, then `frames_from_video`. Raises `SceneRenderError` where the
+    renderer is missing."""
+    from app.pipeline.scene_render import render_scene  # noqa: PLC0415
+    from app.services.scene_frame_check import frames_from_video  # noqa: PLC0415
 
-    frames = scene_frames.check_frames(doc)
     with tempfile.TemporaryDirectory(prefix="scene_variety_") as tmp:
-        receipt = render_unchecked(doc, None, stills=frames, stills_dir=tmp, render_scale=0.5)
-        return [(f, scene_frames.encode_jpeg(Image.open(receipt.stills[f]))) for f in frames]
+        video = os.path.join(tmp, "scene.mp4")
+        render_scene(doc, video)
+        return frames_from_video(video, doc)
 
 
 def _label_font(size: int) -> ImageFont.ImageFont:
@@ -373,7 +376,7 @@ def _render_section(
     failures = [row for row in pixel_rows if row["findings"]]
     return {
         "rendered": True,
-        "montage": str(out / "montage.png"),
+        "montage": "montage.png",  # next to report.json
         "pixel_check": pixel_rows,
         "pixel_failures": [row["scene_id"] for row in failures],
     }
@@ -401,7 +404,8 @@ def main(argv: list[str] | None = None) -> int:
         expected, got = control["expected"], control["got"]
         print(f"  {mark} control {control['name']}: expected {expected}, got {got}")
     if report["rendered"]:
-        print(f"montage: {report['montage']}; pixel findings: {report['pixel_failures'] or 'none'}")
+        findings = report["pixel_failures"] or "none"
+        print(f"montage: {args.out}/montage.png; pixel findings: {findings}")
     else:
         print(f"not rendered: {report['render_skipped']}")
     print("PASS" if report["ok"] else "FAIL", f"{args.out}/report.json")

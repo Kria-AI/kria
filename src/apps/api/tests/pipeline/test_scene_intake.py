@@ -1,7 +1,7 @@
 """KRI-1718: the scene reference intake takes a reference to an approved teardown with a person in
 the loop, and costs nothing in tests.
 
-Written before the script. Each test is a way the intake could go wrong:
+Each test is a way the intake could go wrong:
 
 * I1 a paid call runs by accident: neither ``--live`` nor ``--replay`` means no model call.
 * I2 a reply carries a field or a kind the schema does not have, and it lands in a teardown.

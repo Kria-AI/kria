@@ -20,7 +20,7 @@ a ledger outage, an unknown provider outcome or a reply that cannot be judged is
 never a fail (a fail would buy a paid remake) and never a pass (nothing was checked), and the
 scene is kept as rendered, as it is today. The policy is the table `NEXT_STEP`.
 
-Failure list (written before the code; `tests/evals/test_scene_frame_check_evals.py`):
+Failure list (`tests/evals/test_scene_frame_check_evals.py`):
 
 * F1 text on a busy picture: the typical background reads, the background most like the text
   does not (``text_on_busy_background``), no paid call.

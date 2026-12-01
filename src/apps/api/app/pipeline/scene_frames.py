@@ -13,13 +13,15 @@ reveal is finished, so a frame that lands mid-entrance does not fail a healthy s
 Pixel findings, each a stable code:
 
 * ``black_frame``: almost every pixel near black.
-* ``empty_frame``: a flat frame, nothing drawn on it at all (a solid or a smooth gradient).
+* ``empty_frame``: the settled frame is flat, nothing drawn on it at all (a solid or a smooth
+  gradient). Earlier frames are not judged for it: they may be flat mid-entrance.
 * ``text_missing``: a text the document shows at this frame has almost no pixels of its colour
   inside its box.
 * ``text_low_contrast``: the text's colour against the typical background under it misses
   ``MIN_PIXEL_CONTRAST`` (``MIN_PIXEL_CONTRAST_LARGE`` for large text).
 * ``text_on_busy_background``: the typical background passes, but the background pixels most
   like the text (the nearest ``BUSY_QUANTILE``) fail: letters lost in a busy picture or pattern.
+  Not judged for text on a backing or a declared fill, which the checker measured.
 
 The bars sit below the checker's 4.5:1 because they read decoded JPEG pixels, not declared
 colours: anti-aliasing and compression pull every measurement down a little.
@@ -221,7 +223,11 @@ def _text_findings(
     nearest_ratio = contrast_ratio(text_l, nearest)
     if typical_ratio < bar:
         return [FrameFinding("text_low_contrast", frame, node.id, round(typical_ratio, 2))]
-    if nearest_ratio < bar:
+    # Text on a backing or a declared filled shape (a pitch player's number on its disc) sits
+    # on a fill the checker already measured; its box also takes in whatever is around the fill,
+    # which is not what the letters sit on.
+    on_a_fill = node.backing is not None or primitive.on_fill is not None
+    if nearest_ratio < bar and not on_a_fill:
         return [FrameFinding("text_on_busy_background", frame, node.id, round(nearest_ratio, 2))]
     return []
 
@@ -232,8 +238,6 @@ def read_frame(doc: SceneDoc, frame: int, image: Image.Image) -> FrameReading:
     edges = _edge_fraction(luma)
     if luma.mean() < BLACK_MEAN and np.percentile(luma, 99) < BLACK_P99:
         return FrameReading(frame, (FrameFinding("black_frame", frame),), (), edges)
-    if edges < EMPTY_EDGE_FRACTION:
-        return FrameReading(frame, (FrameFinding("empty_frame", frame),), (), edges)
     scale = rgb.shape[1] / CANVAS_W
     texts = judged_texts(doc, frame)
     findings = [f for p in texts for f in _text_findings(p, frame, rgb, scale)]
@@ -241,8 +245,12 @@ def read_frame(doc: SceneDoc, frame: int, image: Image.Image) -> FrameReading:
 
 
 def read_frames(doc: SceneDoc, frames: Sequence[tuple[int, bytes]]) -> PixelVerdict:
-    """Measure each ``(frame index, JPEG bytes)``; findings from every frame, in frame order."""
+    """Measure each ``(frame index, JPEG bytes)``, in frame order. Emptiness is judged on the
+    last (settled) frame only: an early frame may be flat mid-entrance in a healthy scene."""
     readings = tuple(read_frame(doc, index, Image.open(io.BytesIO(jpeg))) for index, jpeg in frames)
-    return PixelVerdict(
-        frames=readings, findings=tuple(f for reading in readings for f in reading.findings)
-    )
+    findings = [f for reading in readings for f in reading.findings]
+    settled = readings[-1]
+    black = any(f.code == "black_frame" for f in settled.findings)
+    if settled.edge_fraction < EMPTY_EDGE_FRACTION and not black:
+        findings.append(FrameFinding("empty_frame", settled.frame))
+    return PixelVerdict(frames=readings, findings=tuple(findings))
