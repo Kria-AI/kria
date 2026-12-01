@@ -960,12 +960,8 @@ def _available_formats(
         from app.services.phone_rollout import phone_render_supported_formats  # noqa: PLC0415
 
         supported = phone_render_supported_formats()
-        # Slide posts render on the iPhone and the server only saves them (KRI-581), so
-        # the native-only fence (IOS_NATIVE_DEVICE_ONLY_ENABLED) keeps Slider like pilot
-        # does (KRI-599). The global IOS_DEVICE_ONLY_MODE cutover is unchanged: it still hides it.
-        keeps_slides = native_mode == "pilot" or (
-            native_mode == "strict" and not settings.ios_device_only_mode
-        )
+        # Slider exports through its own native compositor, not the phone video compiler.
+        keeps_slides = native_mode != "web"
         available = {
             key: value
             for key, value in available.items()
@@ -4453,7 +4449,7 @@ async def capabilities(
     )
     native_mode: Literal["web", "pilot", "strict"] = (
         "strict"
-        if settings.ios_device_only_mode or native_device_only
+        if phone_enabled and native_client and (settings.ios_device_only_mode or native_device_only)
         else "pilot"
         if native_client and phone_enabled
         else "web"
