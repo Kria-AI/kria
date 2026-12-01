@@ -766,6 +766,8 @@ final class CreationChatFixture: @unchecked Sendable {
                 capabilities["editor_source_identity_cache"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_SOURCE_IDENTITY_CACHE"] != "0"
                 // A Save of the same clips keeps the playing preview (KRI-1678); "0" rebuilds it, as before.
                 capabilities["editor_keep_preview_on_save"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_KEEP_PREVIEW_ON_SAVE"] != "0"
+                // Reopening an edit plays from the phone's open snapshot (KRI-1680); "0" reads the server first, as before.
+                capabilities["editor_disk_first_open"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_DISK_FIRST_OPEN"] != "0"
             }
             if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" || PerfFixture.uploadBench {
                 capabilities["phone_rendering"] = ["enabled": true, "recipe_versions": [1, 2], "verified_features": MediaCapability.allCases.map(\.rawValue)]

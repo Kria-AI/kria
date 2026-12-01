@@ -7,7 +7,7 @@ import ImageIO
 import CryptoKit
 import KriaMediaEngine
 
-struct NativeTimelineSource: Decodable, Sendable {
+struct NativeTimelineSource: Codable, Sendable {
     let mediaID: String
     let sourceURL: URL?
     let original: OriginalMediaDescriptor?
@@ -29,7 +29,7 @@ struct NativeTimelineSource: Decodable, Sendable {
     }
 }
 
-struct NativeEditorAsset: Decodable, Sendable {
+struct NativeEditorAsset: Codable, Sendable {
     let id: String
     let kind: String
     let mediaID: String
@@ -38,8 +38,8 @@ struct NativeEditorAsset: Decodable, Sendable {
     enum CodingKeys: String, CodingKey { case id, kind, mediaID = "media_id", sourceURL = "source_url", preserveAlpha = "preserve_alpha" }
 }
 
-struct NativeEditorSourcePool: Decodable, Sendable {
-    struct Clip: Decodable, Sendable {
+struct NativeEditorSourcePool: Codable, Sendable {
+    struct Clip: Codable, Sendable {
         let clipIndex: Int
         let nativeSource: NativeTimelineSource?
         init(clipIndex: Int, nativeSource: NativeTimelineSource?) {
@@ -69,6 +69,11 @@ struct NativeEditorSourcePool: Decodable, Sendable {
                     nativeSource = nil
                 }
             }
+        }
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(clipIndex, forKey: .clipIndex)
+            try c.encode(nativeSource, forKey: .nativeSource)
         }
     }
     let clips: [Clip]

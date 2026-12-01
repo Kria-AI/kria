@@ -2816,7 +2816,7 @@ final class NativeEditorSessionTests: XCTestCase {
         case voiceover
     }
 
-    private static let textRow: JSONValue = .object(["id": .string("note"), "text": .string("from the server"), "start_s": .number(0),
+    static let textRow: JSONValue = .object(["id": .string("note"), "text": .string("from the server"), "start_s": .number(0),
         "end_s": .number(0.8), "role": .string("generative_intro"), "position": .string("custom"),
         "x_frac": .number(0.5), "y_frac": .number(0.15), "size_px": .number(120), "size_class": .string("large"),
         "font_family": .string("Playfair Display"), "alignment": .string("center"), "effect": .string("fade-in")])
@@ -3278,6 +3278,222 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(c.session.loadState, .loaded)
         XCTAssertEqual(c.session.deviceRenderKey?.jobID, newer, "the stale job's late answer must not win")
         XCTAssertEqual(c.fake.editorVariantJobIDs.last, newer)
+    }
+
+    // MARK: - Disk-first open (KRI-1680): a reopen plays from the phone, then revalidates
+
+    /// A montage edit (server slots, originals on the phone, rendered on the phone) for one account, with its own snapshot folder.
+    @MainActor private struct DiskCandidate {
+        let fake: EditorCommitSpy
+        let sessions = DeviceRenderSessions(fetch: { _, _ in throw APIError.unsupported }, factory: { _, _ in throw APIError.unsupported })
+        let uploads: BackgroundUploadCoordinator
+        let threadID: UUID
+        let jobID: UUID
+        let root: URL
+
+        var project: ProjectSummary {
+            ProjectSummary(id: threadID, title: "Disk", status: .ready, updatedAt: .now, posterURL: nil,
+                outputVariantID: "variant", runtimeVersion: 2, serverRevision: 5, activeJobID: jobID, activePlanItemID: "item")
+        }
+        /// A session as a new launch makes it: nothing in memory, the account's folder on disk.
+        func newSession(bound: Duration = .seconds(30)) -> NativeEditorSession {
+            let session = NativeEditorSession(project: project)
+            session.openSnapshots = EditorOpenSnapshots(root: root)
+            session.diskOpenRevalidationBound = bound
+            return session
+        }
+        func open(_ session: NativeEditorSession) async {
+            await session.openOrWarm(project: project, libraryJobID: nil, api: fake, deviceRenders: sessions, uploads: uploads, intent: .open)
+        }
+        /// Each server read an editor open can make, by route, for failure messages.
+        var requestsByRoute: String {
+            "draft=\(fake.draftCallCount) variant=\(fake.editorVariantCalls) variants=\(fake.editorVariantsCallCount) open=\(fake.openCallCount) "
+                + "pool=\(fake.sourcePoolCallCount) capabilities=\(fake.capabilitiesCallCount) project=\(fake.projectCallCount) "
+                + "deviceRender=\(fake.deviceRenderCallCount) source=\(fake.editorSourceCalls)"
+        }
+        /// Every server read an editor open can make.
+        var requests: Int {
+            fake.draftCallCount + fake.editorVariantCalls + fake.editorVariantsCallCount + fake.openCallCount + fake.sourcePoolCallCount
+                + fake.capabilitiesCallCount + fake.projectCallCount + fake.deviceRenderCallCount + fake.editorSourceCalls
+        }
+        /// The server renders a newer cut of the same job, from the same clips; `wording` also changes its text.
+        func serverRendersNewerCut(wording: Bool = true) throws {
+            fake.authoritativeVariant?["render_generation_id"] = .string("generation-2")
+            if wording { fake.authoritativeVariant?["text_elements"] = .array([NativeEditorSessionTests.textRow]) }
+            let pool = try XCTUnwrap(fake.sourcePoolResult)
+            fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "generation-2", nativeAssets: pool.nativeAssets)
+            fake.deviceRenderResponse = DeviceRenderStatusResponse(
+                phase: "published", request: deviceRenderRequest(jobID: jobID, revision: 2, digest: "b"), publishedGeneration: "generation-2")
+        }
+    }
+
+    private static func diskCandidate(enabled: Bool = true, owner: String = "owner-a", wording: Bool = false,
+                                      narrated: Bool = false) async throws -> DiskCandidate {
+        let (fake, threadID, jobID) = try await hydratedFixture(.narrated)
+        // A montage of the same clips and slots. On the Narrated variant a creator's edit is lost when a newer cut
+        // converges, network open or not (likely its slowed-to-fit timing hydration reading as an overlap); that
+        // pre-dates disk-first open and would hide what these tests check.
+        if !narrated { fake.authoritativeVariant?["resolved_archetype"] = .string("montage") }
+        if wording { fake.authoritativeVariant?["text_elements"] = .array([textRow]) }
+        fake.mediaLibraryOwner = owner
+        // A finished video that plays, so the rebuild after revalidation has a fallback that loads.
+        let finished = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")), to: finished)
+        fake.authoritativeVariant?["output_url"] = .string(finished.absoluteString)
+        var capabilities = CreationCapabilities(formats: [])
+        capabilities.editorDiskFirstOpen = enabled
+        fake.cachedCreationCapabilities = capabilities
+        let uploads = BackgroundUploadCoordinator(api: fake, defaultsKey: "disk-\(UUID().uuidString)", sessionConfiguration: .ephemeral)
+        let root = FileManager.default.temporaryDirectory.appending(path: "open-snapshots-\(UUID().uuidString)", directoryHint: .isDirectory)
+        return DiskCandidate(fake: fake, uploads: uploads, threadID: threadID, jobID: jobID, root: root)
+    }
+
+    private func showFirstFrame(_ session: NativeEditorSession) async throws {
+        for _ in 0..<250 where session.player?.currentItem?.status != .readyToPlay { try await Task.sleep(for: .milliseconds(20)) }
+        let ticket = try XCTUnwrap(session.admissiblePreviewDisplayTicket, "the preview is ready to show a frame")
+        XCTAssertTrue(session.previewFrameWasShown(player: try XCTUnwrap(session.player), ticket: ticket))
+    }
+
+    func testDiskFirstReopenSendsNoRequestBeforeItsFirstFrame() async throws {
+        let c = try await Self.diskCandidate()
+        let first = c.newSession()
+        await c.open(first)
+        XCTAssertEqual(first.sourcePreviewState, .ready)
+        // A new launch: capabilities have not answered yet, so the account's saved copy decides.
+        c.fake.savedCreationCapabilities = c.fake.cachedCreationCapabilities
+        c.fake.cachedCreationCapabilities = nil
+        let reopened = c.newSession()
+        reopened.beginPreviewPresentation()
+        defer { reopened.endPreviewPresentation() }
+        let before = c.requests, draftsBefore = c.fake.draftCallCount, routesBefore = c.requestsByRoute
+        await c.open(reopened)
+        XCTAssertEqual(reopened.loadState, .loaded)
+        XCTAssertEqual(reopened.sourcePreviewState, .ready, "the preview is built from what is on the phone")
+        XCTAssertEqual(c.requests, before, "no request between the open and its first frame: \(routesBefore) -> \(c.requestsByRoute)")
+        try await showFirstFrame(reopened)
+        let revalidated = await waitUntil(timeout: .seconds(5)) { c.fake.draftCallCount > draftsBefore }
+        XCTAssertTrue(revalidated, "once its frame is on screen the open asks the server for anything newer")
+    }
+
+    func testReopeningALoadedEditorRevalidatesOnlyAfterItsFrame() async throws {
+        let c = try await Self.diskCandidate()
+        let session = c.newSession()
+        await c.open(session)
+        session.beginPreviewPresentation()
+        try await showFirstFrame(session)
+        session.endPreviewPresentation()
+        // Back to the chat and in again: the session is still loaded.
+        session.beginPreviewPresentation()
+        defer { session.endPreviewPresentation() }
+        let before = c.requests, draftsBefore = c.fake.draftCallCount
+        await c.open(session)
+        XCTAssertEqual(c.requests, before, "the reopen sends nothing before its frame")
+        try await showFirstFrame(session)
+        let revalidated = await waitUntil(timeout: .seconds(5)) { c.fake.draftCallCount > draftsBefore }
+        XCTAssertTrue(revalidated, "then it reads the chat's draft head, as every reopen did before")
+    }
+
+    func testDiskFirstOpenOfAStaleSnapshotConvergesToTheServersNewerCut() async throws {
+        let c = try await Self.diskCandidate()
+        await c.open(c.newSession())
+        try c.serverRendersNewerCut()
+        let reopened = c.newSession(bound: .milliseconds(300))
+        await c.open(reopened)
+        XCTAssertEqual(reopened.document.revision.baseGeneration, "generation-1", "the open shows the cut the phone had")
+        let converged = await waitUntil(timeout: .seconds(10)) {
+            reopened.document.revision.baseGeneration == "generation-2" && reopened.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(converged, "revalidation moves the editor to the server's newer cut: generation \(reopened.document.revision.baseGeneration) preview \(reopened.sourcePreviewState) \(c.requestsByRoute)")
+        XCTAssertEqual(reopened.document.textElements.map(\.text), ["from the server"])
+        XCTAssertFalse(reopened.hasUnsavedChanges, "the newer cut is the clean version, not an edit")
+        let store = EditorOpenSnapshots(root: c.root)
+        var kept: String?
+        for _ in 0..<100 {
+            kept = await store.load(owner: "owner-a", jobID: c.jobID)?.sourcePool.baseGeneration
+            if kept == "generation-2" { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(kept, "generation-2", "the next open starts from the newer cut")
+    }
+
+    func testDiskFirstOpenOfflineRevalidatesWhenTheServerAnswers() async throws {
+        let c = try await Self.diskCandidate()
+        await c.open(c.newSession())
+        try c.serverRendersNewerCut()
+        let reopened = c.newSession(bound: .milliseconds(100))
+        reopened.refreshRetryDelays = [.milliseconds(100)]
+        c.fake.editorVariantScript = [.failure(.requestFailed(status: 503))]
+        await c.open(reopened)
+        XCTAssertEqual(reopened.document.revision.baseGeneration, "generation-1")
+        let converged = await waitUntil(timeout: .seconds(10)) {
+            reopened.document.revision.baseGeneration == "generation-2" && reopened.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(converged, "a revalidation the server could not answer tries again: \(c.requestsByRoute)")
+    }
+
+    func testAnEditMadeOnAStaleSnapshotSurvivesRevalidation() async throws {
+        let c = try await Self.diskCandidate(wording: true)
+        await c.open(c.newSession())
+        try c.serverRendersNewerCut(wording: false)
+        let reopened = c.newSession(bound: .milliseconds(500))
+        await c.open(reopened)
+        XCTAssertEqual(reopened.document.revision.baseGeneration, "generation-1", "the edit is made on the phone's older cut")
+        reopened.updateTextContent(id: "note", content: "mine")
+        XCTAssertEqual(reopened.document.textElements.map(\.text), ["mine"], "the edit took on the older cut")
+        let converged = await waitUntil(timeout: .seconds(10)) { reopened.document.revision.baseGeneration == "generation-2" }
+        XCTAssertTrue(converged, "revalidation lands the server's newer cut under the edit")
+        XCTAssertEqual(reopened.document.textElements.map(\.text), ["mine"], "the creator's edit is not lost: \(c.requestsByRoute)")
+        XCTAssertTrue(reopened.hasUnsavedChanges, "and it is still theirs to save")
+        XCTAssertEqual(c.fake.commitCount, 0)
+    }
+
+    /// KRI-1695: a newer cut drops a Narrated edit's unsaved changes, so a Narrated edit never opens from the phone.
+    func testANarratedEditOpensServerFirstAsWithTheFlagOff() async throws {
+        func reopenCost(enabled: Bool) async throws -> (requests: Int, kept: EditorOpenSnapshot?) {
+            let c = try await Self.diskCandidate(enabled: enabled, narrated: true)
+            await c.open(c.newSession())
+            let kept = await EditorOpenSnapshots(root: c.root).load(owner: "owner-a", jobID: c.jobID)
+            let reopened = c.newSession()
+            reopened.beginPreviewPresentation()
+            defer { reopened.endPreviewPresentation() }
+            let before = c.requests
+            await c.open(reopened)
+            XCTAssertEqual(reopened.sourcePreviewState, .ready)
+            return (c.requests - before, kept)
+        }
+        let off = try await reopenCost(enabled: false)
+        let on = try await reopenCost(enabled: true)
+        XCTAssertNil(on.kept, "no open snapshot is kept for a Narrated edit")
+        XCTAssertGreaterThan(on.requests, 0)
+        XCTAssertEqual(on.requests, off.requests, "a Narrated reopen reads the server first, exactly as with the flag off")
+    }
+
+    func testOpenSnapshotsBelongToOneAccount() async throws {
+        let a = try await Self.diskCandidate(owner: "owner-a")
+        await a.open(a.newSession())
+        let store = EditorOpenSnapshots(root: a.root)
+        let saved = await store.load(owner: "owner-a", jobID: a.jobID)
+        XCTAssertNotNil(saved, "the open saved its snapshot for the account that opened it")
+        let other = await store.load(owner: "owner-b", jobID: a.jobID)
+        XCTAssertNil(other)
+        // Another account on the same phone opens the same job id: it reads the server, never account A's snapshot.
+        a.fake.mediaLibraryOwner = "owner-b"
+        let variantsBefore = a.fake.editorVariantCalls
+        await a.open(a.newSession())
+        XCTAssertGreaterThan(a.fake.editorVariantCalls, variantsBefore, "account B's open reads the server")
+        await store.removeAccount(owner: "owner-a")
+        let afterSignOut = await store.load(owner: "owner-a", jobID: a.jobID)
+        XCTAssertNil(afterSignOut, "sign-out removes the account's snapshots")
+    }
+
+    func testDiskFirstOpenOffReadsTheServerFirst() async throws {
+        let c = try await Self.diskCandidate(enabled: false)
+        await c.open(c.newSession())
+        let before = c.fake.editorVariantCalls
+        await c.open(c.newSession())
+        XCTAssertGreaterThan(c.fake.editorVariantCalls, before, "with the flag off every open reads the server first")
+        let saved = await EditorOpenSnapshots(root: c.root).load(owner: "owner-a", jobID: c.jobID)
+        XCTAssertNil(saved, "and nothing is kept on the phone")
     }
 
     func testAccountSwitchDuringWarmDoesNotJoinTheOldAccountsLoad() async throws {
@@ -10169,6 +10385,9 @@ final class EditorCommitSpy: KriaAPIClient {
     private(set) var cachedCapabilitiesIsSuspended = false
     private var cachedCapabilitiesContinuation: CheckedContinuation<Void, Never>?
     func resumeCachedCapabilities() { cachedCapabilitiesContinuation?.resume(); cachedCapabilitiesContinuation = nil }
+    /// The account's saved capabilities (`AccountSnapshots`), answered when this launch has not read any yet.
+    var savedCreationCapabilities: CreationCapabilities?
+    func lastKnownCreationCapabilities() async -> CreationCapabilities? { cachedCreationCapabilities ?? savedCreationCapabilities }
     func recentCreationCapabilities(maxAge: TimeInterval) async -> CreationCapabilities? {
         if suspendNextCachedCapabilities {
             suspendNextCachedCapabilities = false

@@ -2,7 +2,7 @@ import Foundation
 import KriaMediaEngine
 import UIKit
 
-struct DeviceRenderStatusResponse: Decodable, Sendable {
+struct DeviceRenderStatusResponse: Codable, Sendable {
     let phase: String
     let request: DeviceRenderRequest
     let reason: String?

@@ -22,6 +22,9 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// A Save whose clips are the same content keeps the playing preview instead of rebuilding it
     /// (`EDITOR_KEEP_PREVIEW_ON_SAVE_ENABLED`). Missing = off: every Save rebuilds the preview, as before.
     var editorKeepPreviewOnSave: Bool? = nil
+    /// Reopening an edit plays from the open snapshot on the phone, then revalidates (`EDITOR_DISK_FIRST_OPEN_ENABLED`).
+    /// Missing = off: every open reads the server first, as before.
+    var editorDiskFirstOpen: Bool? = nil
     /// Server renders per-slide styled text (KRI-298). Informational: the app always shows the rich editor.
     var slidePostRichText: Bool? = nil
     /// Server edits slide posts from a chat message (KRI-298 Lane C); nil/false (or not yet loaded) keeps the AI sheet on the propose flow.
@@ -109,6 +112,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     var editorStateTurnsEnabled: Bool { editorStateTurns == true }
     var editorSourceIdentityCacheEnabled: Bool { editorSourceIdentityCache == true }
     var editorKeepPreviewOnSaveEnabled: Bool { editorKeepPreviewOnSave == true }
+    var editorDiskFirstOpenEnabled: Bool { editorDiskFirstOpen == true }
     var slidePostRichTextEnabled: Bool { slidePostRichText == true }
     var slidePostChatEditEnabled: Bool { slidePostChatEdit == true }
     var slidePostExtendedDeviceExportEnabled: Bool { slidePostExtendedDeviceExport == true }
@@ -165,6 +169,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case editorStateTurns = "editor_state_turns", editorStateMaxBytes = "editor_state_max_bytes"
         case editorSourceIdentityCache = "editor_source_identity_cache"
         case editorKeepPreviewOnSave = "editor_keep_preview_on_save"
+        case editorDiskFirstOpen = "editor_disk_first_open"
         case slidePostRichText = "slide_post_rich_text"
         case slidePostChatEdit = "slide_post_chat_edit"
         case slidePostExtendedDeviceExport = "slide_post_extended_device_export"
@@ -221,6 +226,7 @@ extension CreationCapabilities {
         editorStateMaxBytes = try container.decodeIfPresent(Int.self, forKey: .editorStateMaxBytes)
         editorSourceIdentityCache = try container.decodeIfPresent(Bool.self, forKey: .editorSourceIdentityCache)
         editorKeepPreviewOnSave = try container.decodeIfPresent(Bool.self, forKey: .editorKeepPreviewOnSave)
+        editorDiskFirstOpen = try container.decodeIfPresent(Bool.self, forKey: .editorDiskFirstOpen)
         slidePostRichText = try container.decodeIfPresent(Bool.self, forKey: .slidePostRichText)
         slidePostChatEdit = try container.decodeIfPresent(Bool.self, forKey: .slidePostChatEdit)
         slidePostExtendedDeviceExport = try container.decodeIfPresent(Bool.self, forKey: .slidePostExtendedDeviceExport)

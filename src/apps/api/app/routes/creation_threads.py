@@ -418,6 +418,8 @@ class CreationCapabilitiesOut(BaseModel):
     editor_source_identity_cache: bool = False
     # KRI-1678: a Save of the same clips keeps the playing preview (EDITOR_KEEP_PREVIEW_ON_SAVE_*).
     editor_keep_preview_on_save: bool = False
+    # KRI-1680: reopening an edit plays from the phone's open snapshot (EDITOR_DISK_FIRST_OPEN_*).
+    editor_disk_first_open: bool = False
     # KRI-282: the server may attach `clip_question` to a clip question and accepts
     # `clip_selection` on a turn (KRIA_CLIP_SELECTION_QUESTIONS_ENABLED).
     clip_selection_questions: bool = False
@@ -4314,6 +4316,7 @@ async def capabilities(
         "editor_state_max_bytes": EDITOR_STATE_MAX_BYTES,
         "editor_source_identity_cache": settings.editor_source_identity_cache_for(user.id),
         "editor_keep_preview_on_save": settings.editor_keep_preview_on_save_for(user.id),
+        "editor_disk_first_open": settings.editor_disk_first_open_for(user.id),
         "clip_selection_questions": bool(settings.kria_clip_selection_questions_enabled),
         "choice_questions": bool(settings.kria_choice_questions_enabled),
         "slide_post_rich_text": bool(settings.slide_post_rich_text_enabled),

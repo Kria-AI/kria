@@ -391,6 +391,32 @@ async def test_keep_preview_on_save_is_announced_only_to_admitted_accounts(
     assert await announced() is True
 
 
+@pytest.mark.asyncio
+async def test_disk_first_open_is_announced_only_to_admitted_accounts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.routes.creation_threads import CreationCapabilitiesOut, capabilities  # noqa: PLC0415
+
+    user = SimpleNamespace(id=uuid.uuid4())
+
+    async def announced() -> bool:
+        manifest = CreationCapabilitiesOut.model_validate(await capabilities(user, True, 2))
+        return manifest.editor_disk_first_open
+
+    monkeypatch.setattr(settings, "editor_disk_first_open_enabled", False)
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", ["*"])
+    assert await announced() is False, "the kill switch wins over the allowlist"
+    monkeypatch.setattr(settings, "editor_disk_first_open_enabled", True)
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", [])
+    assert await announced() is False, "an empty allowlist admits nobody"
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", ["someone-else"])
+    assert await announced() is False
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", [f" {user.id} "])
+    assert await announced() is True
+    monkeypatch.setattr(settings, "editor_disk_first_open_user_ids", ["*"])
+    assert await announced() is True
+
+
 def test_chat_format_clip_limits_match_plan_item_setup() -> None:
     assert _format_clip_limit("montage") == 50
     assert _format_clip_limit("narrated_planned") == 50
