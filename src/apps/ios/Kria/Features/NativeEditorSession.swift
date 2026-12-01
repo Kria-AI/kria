@@ -4447,7 +4447,13 @@ enum EditorOpenIntent { case warm, open }
                 clips.append(.object(["clip_index": .number(Double(index)), "native_source": .object([
                     "media_id": .string(mediaID), "original": index == 4 ? fifthOriginal : originalValue, "local_required": .bool(true)])]))
             }
-            let pool: [String: JSONValue] = ["base_generation": .string(document.revision.baseGeneration), "clips": .array(clips)]
+            let cardAssets: [JSONValue] = overlays ? document.previewMediaOverlays.map { card in
+                .object(["id": .string(card.id), "kind": .string("media_overlay"),
+                         "media_id": .string("fixture-card-\(card.id)"),
+                         "source_url": .string("https://generated-media-image.invalid/cover.jpg")])
+            } : []
+            let pool: [String: JSONValue] = ["base_generation": .string(document.revision.baseGeneration),
+                                            "clips": .array(clips), "native_assets": .array(cardAssets)]
             UserDefaults.standard.set(try JSONEncoder().encode(pool), forKey: NativeEditorUITestFixtures.gamedayPoolKey)
             let request = DeviceRenderRequest(identity: DeviceRenderIdentity(jobID: projectID, variantID: variantKey ?? "guided_story",
                 recipeRevision: 3, recipeDigest: String(repeating: "a", count: 64)),
