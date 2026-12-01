@@ -50,6 +50,7 @@
     "src/apps/ios/Kria/Features/NativeEditorSession.swift": [
       "refreshDeviceRender",
       "deviceRenderPresentationChanged",
+      "readPublishedPreviewWhenItLands",
       "deviceRenderNeedsRetry",
       "saveOnce",
       "startPreviewRefresh",

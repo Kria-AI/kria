@@ -1038,6 +1038,19 @@ class Settings(BaseSettings):
         allowed = {value.strip() for value in self.editor_source_identity_cache_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
+    # KRI-1678: a Save whose clips are the same content keeps the editor's playing
+    # preview instead of rebuilding it. Client behaviour only, announced as the
+    # `editor_keep_preview_on_save` capability. Off (default) = every Save rebuilds the
+    # preview, as before. Per-account JSON list; ["*"] admits every account.
+    editor_keep_preview_on_save_enabled: bool = False
+    editor_keep_preview_on_save_user_ids: list[str] = []
+
+    def editor_keep_preview_on_save_for(self, user_id: object) -> bool:
+        if not self.editor_keep_preview_on_save_enabled:
+            return False
+        allowed = {value.strip() for value in self.editor_keep_preview_on_save_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     # KRI-282: thumbnail clip-picker questions. The server attaches `clip_question` to a
     # "couldn't verify clips for X" question and honours the app's `clip_selection`
     # answer as authoritative. Default TRUE; kill switch = false + restart (the field

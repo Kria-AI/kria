@@ -381,6 +381,14 @@
       "source": "reconciled:edit-wide-looks-2026-11-14",
       "value": true
     },
+    "editor_keep_preview_on_save_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "editor_keep_preview_on_save_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "editor_source_identity_cache_enabled": {
       "source": "default",
       "value": false
