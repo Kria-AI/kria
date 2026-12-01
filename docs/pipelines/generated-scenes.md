@@ -380,3 +380,55 @@ src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare 
 # then the printed xcodebuild command, then:
 src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
 ```
+
+## Variety, reference intake and the frame check (KRI-1718)
+
+Three dev and CI tools keep designed scenes varied and catch a bad render before the creator
+sees it. Rules and their reasons live in each module's docstring.
+
+**Variety report**: `cd src/apps/api && python -m app.cli.scene_variety_report` reads the corpus
+(the five references, the inline Turkish teardown scenes and the ten replay cassettes: 20 today)
+and describes each scene on four axes (`app/pipeline/scene_variety.py`): layout (geometry only:
+header or not, then `stack`, `rows`, `split` or `diagram`, then where the mass sits), palette
+(background kind and tone, accent hue), part kinds and entrance moves. It fails when more than
+half of the scenes share a layout (a plain count: 11 of 20 fails, 10 of 20 passes), per language
+too, when another axis passes `min(0.85, max(0.5, 2.5/k))`, when the three most common looks
+cover more than 75 percent, or when a corpus scene is refused by the checker. Five controls run
+with it: the same scene 20 times, one scene, one scene re-worded and re-coloured into 11 of 20,
+a collapse in Turkish only (all must fail) and the 10 of 20 boundary (must pass). Outputs
+`.scene-variety/report.json`; where the scene renderer runs, also `montage.png` (three frames per
+scene, labelled with its layout) and `pixel_check` (the frame check's free half over every
+scene). In CI it is `tests/pipeline/test_scene_variety.py` in the `test-api` shards
+(documents only: the job has no Deno), journey `kri-1718-scene-variety-frame-check`.
+
+**Reference intake**: `python -m app.cli.scene_intake` (`draft`, `review`, `approve`) turns a
+creator reference (an MP4 or still frames) into a teardown for `prompts/scene_teardowns.json`.
+`draft` measures the frames for free (background, tone, ink, accent, ink blocks, motion) and
+starts from the nearest teardown's examples, recoloured; without `--live` or `--replay` no model
+is called. `--live` is one vision call reserved on the ledger under `live_eval` (it needs
+`--test-run-id`, `--max-cost-usd` up to $2, `--approve-reservation` and
+`AI_COST_CONTROL_ENABLED=true`); CI never runs it. `review` refuses copied words, a reused id,
+a scene the designer's gates refuse and an entry that would tip the variety report; `approve`
+asks y/N and writes the file in its exact format. Approving moves the designer's
+`prompt_version`. Tests: `tests/pipeline/test_scene_intake.py`.
+
+**Frame check**: `check_scene_frames(doc, idea=, language=, frames=, run_context=,
+idempotency_key=)` in `app/services/scene_frame_check.py` looks at three frames of a made scene
+(`scene_frames.check_frames`: first legible, settled, and between) and returns `pass`, `fail` or
+`unchecked`, with `next_step(attempt)`: `keep`, `remake` (first fail) or `fallback` (second
+fail, the designer's `simplified` scene). The free pixel reading runs first
+(`app/pipeline/scene_frames.py`: black or empty frame, text missing, low contrast, text on a busy
+background); a pixel fail never makes a paid call. Frames the pixels pass go once to
+`nova.compose.scene_frame_check` (OpenAI vision through the bounded image transport) on its own
+ledger capability `scene_frame_check`, budget `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` (default
+`0`: every reserve is refused and the scene is `unchecked`). A budget stop, a ledger outage, an
+unknown provider outcome or an unjudgeable reply is `unchecked`: kept as rendered, never remade.
+
+Nothing calls it yet. Where it belongs: the scene set backend
+(`app/services/scene_set_backend.py`, KRI-1723), after `render_scene` writes the MP4 and before
+the scene becomes a Visual: `frames_from_video(mp4, doc)`, then `check_scene_frames`, then
+`next_step`. Wiring it there is a behaviour change for its own PR (and its own rollout of the
+budget). Tests: `tests/evals/test_scene_frame_check_evals.py` (replay only: real frames recorded
+with `python -m app.cli.record_scene_frames`, hand-written replies, no paid call). The replies
+are not recorded model output, so replay proves the contract and the policy; that a model sees
+an unreadable or off-idea scene needs an approved live run.

@@ -4388,6 +4388,30 @@
       ]
     },
     {
+      "id": "kri-1718-scene-variety-frame-check",
+      "needs_native": false,
+      "api_tests": "tests/pipeline/test_scene_variety.py tests/pipeline/test_scene_intake.py tests/evals/test_scene_frame_check_evals.py",
+      "paths": [
+        "src/apps/api/app/pipeline/scene_variety.py",
+        "src/apps/api/app/pipeline/scene_frames.py",
+        "src/apps/api/app/cli/scene_variety_report.py",
+        "src/apps/api/app/cli/scene_intake.py",
+        "src/apps/api/app/cli/record_scene_frames.py",
+        "src/apps/api/app/agents/scene_frame_check.py",
+        "src/apps/api/app/services/scene_frame_check.py",
+        "src/apps/api/prompts/scene_frame_check.txt",
+        "src/apps/api/prompts/scene_teardowns.json",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/tests/fixtures/scene_frame_check/",
+        "src/apps/api/tests/fixtures/scene_intake/",
+        "src/apps/api/tests/fixtures/agent_evals/scene_frame_check/",
+        "src/apps/api/tests/fixtures/agent_evals/scene_designer/golden/",
+        "src/apps/api/tests/pipeline/test_scene_variety.py",
+        "src/apps/api/tests/pipeline/test_scene_intake.py",
+        "src/apps/api/tests/evals/test_scene_frame_check_evals.py"
+      ]
+    },
+    {
       "id": "kri-1612-intro-scene-model",
       "needs_native": false,
       "api_tests": "tests/pipeline/test_intro_scene_model.py tests/pipeline/test_compare_intro_scenes.py tests/evals/test_intro_scene_agent_evals.py tests/tasks/test_intro_scene_model_worker.py tests/pipeline/test_intro_scene_pick.py",
