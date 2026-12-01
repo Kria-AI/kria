@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.93.0] - 2026-12-01
+
+### Changed
+- feat(kria): retire Pop In for phone text and captions, Fade In is the fallback (KRI-1702) (#2624) <!-- release-pr: 2624 -->
+
 ## [0.91.92.0] - 2026-12-01
 
 ### Changed
