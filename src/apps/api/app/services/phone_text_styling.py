@@ -830,17 +830,27 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
                     for title in policy.get("_title_boxes") or []
                 ),
             ]
+            spot_requested = spot_asked or position_requested(policy.get("requested"), "caption")
+            # KRI-1703: nobody placed the captions, so they stay low and centred and may touch a
+            # face. The obstacle fit used to walk down its cascade to a top-left anchor at the
+            # title floor, and that one look then drew every caption of the video. A caption box
+            # still keeps off a face (team rule), so it keeps the obstacle fit.
+            default_spot = (
+                not spot_requested
+                and rule.get("position") in (None, "bottom")
+                and not (ask is not None and ask.box is not None)
+            )
             _place(
                 row,
                 role="caption",
-                wanted=rule,
+                wanted={**rule, "position": "bottom"} if default_spot else rule,
                 canvas=canvas,
                 block_rows=rows,
                 # An asked spot has nothing to dodge: with obstacles the fit would still lift it
                 # up its corner (0.06-0.18) off a face or the watermark; the compiler clears the
                 # watermark itself and `over_face` below says what the spot covers.
-                obstacles=[] if spot_asked else obstacles,
-                position_fixed=spot_asked or position_requested(policy.get("requested"), "caption"),
+                obstacles=[] if spot_asked or default_spot else obstacles,
+                position_fixed=spot_requested or default_spot,
             )
             resolved = replace(
                 resolved,

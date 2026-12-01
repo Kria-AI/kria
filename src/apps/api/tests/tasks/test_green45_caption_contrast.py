@@ -226,7 +226,7 @@ def test_without_a_background_the_caption_look_is_what_main_picks(monkeypatch, t
     gb._run_generative_job(str(job.id))
     assert _recipe(job).speaker_background is None
     assert _look(job) == {
-        "caption_text_color": "#767676",
+        "caption_text_color": "#FFFFFF",
         "caption_stroke_width": 0,
         "caption_shadow_enabled": False,
         "stroke_color": None,
@@ -238,7 +238,7 @@ def test_switch_off_is_the_look_main_picks_over_a_background(monkeypatch, tmp_pa
     monkeypatch.setattr(settings, "caption_background_contrast_enabled", False)
     job = _job(monkeypatch, tmp_path)
     gb._run_generative_job(str(job.id))
-    assert _look(job)["caption_text_color"] == "#767676"
+    assert _look(job)["caption_text_color"] == "#FFFFFF"
     assert _look(job)["caption_stroke_width"] == 0
 
 

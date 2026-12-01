@@ -173,16 +173,18 @@ def test_a_letterboxed_take_is_measured_where_the_phone_draws_it(monkeypatch):
     assert styling._contrast(colour, "#000000") >= styling.READABLE_CONTRAST, colour
 
 
-def test_the_switch_off_keeps_todays_top_strip(monkeypatch):
-    """Item 10, and the control for the test above: with the switch off the same take reproduces
-    the prod runs' position (faces over the whole frame, captions in the top strip). Prod also
-    shrank them to 34-38 px, from more face samples than this one-face fake gives."""
+def test_the_switch_off_still_samples_the_whole_frame_but_captions_stay_low(monkeypatch):
+    """Item 10, and the control for the test above: with the switch off the same take still fits
+    the faces over the whole frame, but since KRI-1703 an unasked caption no longer dodges them
+    into the top strip (prod also shrank them to 34-38 px there)."""
     variant, captured, calls = _talking(monkeypatch, landscape_fit="fit", switch=False)
 
     assert any(f["box"][1] < BAND[0] - 0.05 for f in captured["faces"])
     assert all(focus is None for focus in calls)
-    _size, _x, y, _align, _colour = _look(variant)
-    assert y < 0.25, y
+    size, x, y, align, _colour = _look(variant)
+    assert (x, align) == (0.5, "center")
+    assert y > 0.7, y
+    assert size >= 40, size
 
 
 # ----------------------------------------------------- unchanged edits (items 2, 3, 4, 5)
@@ -578,18 +580,17 @@ def test_an_off_picture_face_on_a_tilted_take_changes_neither_captions_nor_title
     assert not _overlap(block, title_box), (block, title_box)
 
 
-def test_a_visible_face_on_a_tilted_take_is_dodged_not_the_whole_frame(monkeypatch):
-    """Items 15 and 19: a face the tilt keeps on screen is avoided where it is drawn. Today (switch
-    off) the same face is the whole canvas, so the captions are fitted around a frame "full of
-    face"; on, they stay readable, off the turned face and clear of the title. (A face that really
-    fills the frame, like the cover-filled T2 close-up, leaves no clear spot tilted or not: a named
-    gap.)"""
+def test_a_visible_face_on_a_tilted_take_no_longer_moves_the_captions(monkeypatch):
+    """Items 15 and 19: the face the tilt keeps on screen is measured where it is drawn, and the
+    title still keeps clear of the captions. The captions themselves no longer dodge it."""
     look, block, _title, title_box = _caption_and_title(monkeypatch, CENTRE_FACE)
     off_look, *_ = _caption_and_title(monkeypatch, CENTRE_FACE, switch=False)
     faces = _tilted_faces(monkeypatch, _wide(), _tilted_clip("wide"), CENTRE_FACE)
 
     assert faces and faces[0] != (0.0, 0.0, 1.0, 1.0)
-    assert look != off_look
+    # KRI-1703: an unasked caption stays low and centred and may touch a face, so the switch no
+    # longer moves it; the title is still placed clear of the caption block.
+    assert look == off_look
+    assert (look.text_anchor, look.position_x_frac) == ("center", 0.5)
     assert look.text_size_px >= 48, f"captions shrank to {look.text_size_px} px"
     assert not _overlap(block, title_box), (block, title_box)
-    assert not _overlap(block, faces[0]), (block, faces[0])
