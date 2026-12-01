@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.94.0] - 2026-12-01
+
+### Changed
+- Fix iPhone Slider AI request admission (KRI-1720) (#2631) <!-- release-pr: 2631 -->
+
 ## [0.91.93.0] - 2026-12-01
 
 ### Changed
