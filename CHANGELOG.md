@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.92.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene asset kind and full-screen placement (#2628) <!-- release-pr: 2628 -->
+
 ## [0.91.91.0] - 2026-12-01
 
 ### Changed
