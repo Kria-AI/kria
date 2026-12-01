@@ -210,7 +210,8 @@ design_scene(
 - **Answer.** `{"scene": SceneDoc, "facts": [{"shown", "source", "quote"}]}`: data only, no
   response schema (the recursive document is checked by `check_scene_doc` instead).
 - **Gates, in order.** Duration set by the server; faces outside `SCENE_FONTS` set to the edit's
-  face; `check_scene_doc`; then `scene_design_rules`: no pictures (`picture_not_offered`), text
+  face; `check_scene_doc`; then `scene_design_rules`: no pictures (`picture_not_offered`), no
+  emoji (`emoji_not_offered`: the colour emoji face exists only in the worker image), text
   that fits its box at the smallest size (`text_overflow`, measured with the face's advance
   widths because the checker measures only the box), and facts from her words
   (`ungrounded_number`, `quote_not_found`).
@@ -219,8 +220,11 @@ design_scene(
   the named source (case, Turkish i and accents folded). The model maps spoken numbers to digits
   in its citation; no number words or language tables live in code (DECISIONS.md 2026-10-21).
   Not caught: an uncited invented name (no digits), a real quote cited for the wrong number, a
-  wrong claim built from her words. `test_an_uncited_invented_name_is_not_caught_by_the_server`
-  keeps the first gap visible.
+  wrong claim built from her words, and pitch shirt numbers (skipped as slot numbers, though
+  they sit beside real names). `test_an_uncited_invented_name_is_not_caught_by_the_server`
+  keeps the first gap visible. Open for KRI-1709: the prompt counts as her words because she
+  picks or writes it, but if Kria proposes the prompt, a figure the proposing model invented
+  would ground itself; the idea step must ground its own figures or pass them as kept facts.
 - **One repair, then the fallback.** A refused answer goes back once with its codes, paths and
   the previous answer; the checker's black-or-white ink flip (`low_contrast`) also earns that
   turn and is accepted on the last one. A second refusal gives `simplified`: her own words, page
@@ -257,4 +261,5 @@ with the real renderer (measure-only). The board (`index.html`, `montage.png`) s
 letters in a random order per passage; `key.json` is sealed by its sha256 on the page. Live mode
 needs `AI_COST_CONTROL_ENABLED=true` with a migrated ledger database (tests/evals/README.md), and
 the OpenAI and Anthropic budgets for the Sol and Sonnet arms. The ledger stops a run at its
-approved cap; arms run per passage, so a stop cuts every arm at the same passage.
+approved cap; arms run per passage, so a stop leaves at most one row incomplete, and `score`
+leaves out every row where an arm errored. `--arms` takes registered models only.

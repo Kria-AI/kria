@@ -202,6 +202,7 @@ REFUSED_ONCE = [
         "too_many_text",
     ),
     ("figure_changed", _set(GOOD, "share", value=58), "ungrounded_number"),
+    ("emoji", _set(GOOD, "kicker", text="One video did this 🔥"), "emoji_not_offered"),
     (
         "picture",
         _with(
@@ -333,6 +334,21 @@ def test_two_refusals_fall_back_to_her_words_and_never_call_a_third_time() -> No
     shown = " ".join(node.text for node in result.doc.nodes if isinstance(node, sd.TextNode))
     assert shown == _input(GOOD).passage_text()
     assert rules.fit_issues(result.doc) == []
+
+
+def test_json_in_a_markdown_fence_is_read_as_the_json() -> None:
+    fenced = "```json\n" + _fixture(GOOD).raw_text + "\n```"
+    result, _ = _design(_input(GOOD), fenced)
+    assert (result.outcome, result.calls) == ("designed", 1)
+
+
+def test_the_fallback_drops_emoji_from_her_words() -> None:
+    words = [
+        {"text": w, "start_s": i * 0.4, "end_s": i * 0.4 + 0.3}
+        for i, w in enumerate("we won 3-1 🔥 at home".split())
+    ]
+    doc, _ = designer.fallback_scene(_input(GOOD, passage=words))
+    assert doc is not None and doc.nodes[0].text == "we won 3-1 at home"
 
 
 def test_a_truncated_answer_is_a_refused_turn() -> None:
@@ -482,3 +498,32 @@ def test_the_compare_passages_are_twenty_valid_inputs_in_both_languages() -> Non
     by_id = {p["id"]: p["input"] for p in passages}
     for path in FIXTURES:  # the replay arm's answers belong to these exact inputs
         assert by_id[path.stem] == load_fixture(path).input, path.stem
+
+
+def test_the_compare_refuses_a_model_the_registry_does_not_know() -> None:
+    from app.cli.compare_scene_models import main
+
+    with pytest.raises(SystemExit, match="not in model_registry"):
+        main(["estimate", "--arms", "gemini-3.1-pro-preview,claude-sonnet-9", "--passages", GOOD])
+
+
+def test_the_tally_leaves_out_a_row_an_arm_could_not_answer(tmp_path: Path) -> None:
+    from app.cli.compare_scene_models import score
+
+    def row(n: int, language: str, outcome: str) -> dict[str, Any]:
+        return {
+            "n": n,
+            "language": language,
+            "candidates": [
+                {"letter": "A", "arm": "x", "outcome": "designed"},
+                {"letter": "B", "arm": "y", "outcome": outcome},
+            ],
+        }
+
+    rows = [row(1, "en", "designed"), row(2, "tr", "error")]
+    key = {"mode": "live", "arms": ["x", "y"], "rows": rows}
+    (tmp_path / "key.json").write_text(json.dumps(key))
+    (tmp_path / "picks.json").write_text(json.dumps({"1": "B", "2": "A"}))
+    result = score(tmp_path / "key.json", tmp_path / "picks.json")
+    assert result["wins"]["y"]["en"] == 1 and result["wins"]["x"]["all"] == 0
+    assert result["excluded_incomplete"] == 1

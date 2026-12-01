@@ -38,6 +38,9 @@ Failure list, written before the code. Each case is a replay case in
 - A citation whose quote is not in her words (an invented place) -> refused turn,
   quote_not_found [2].
 - A picture (no assets are issued in this step) -> refused turn, picture_not_offered [2].
+- An emoji (its face exists only in the worker image) -> refused turn, emoji_not_offered [2];
+  the fallback drops emoji from her words.
+- JSON in a markdown fence (Anthropic has no JSON mode) -> read as the JSON inside [1].
 - Ink the checker would flip to black or white -> refused once; on the last turn accepted with
   the flip [2].
 - A face outside the menu -> repaired to the edit's face, font_not_offered [1].
@@ -416,7 +419,7 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
     def parse(self, raw_text: str, input: SceneDesignInput) -> SceneAnswer:  # noqa: A002
         """Judge one answer. Never raises on content: a refused answer is data for the repair."""
         try:
-            data = json.loads(raw_text)
+            data = _json_object(raw_text)
         except (ValueError, TypeError):
             return SceneAnswer.refused("not_json", "the answer is not JSON")
         if not isinstance(data, dict):
@@ -455,9 +458,22 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         issues.extend(check.errors)
         if check.doc is not None and not check.errors:
             issues.extend(rules.picture_issues(check.doc))
+            issues.extend(rules.emoji_issues(check.doc))
             issues.extend(rules.fit_issues(check.doc))
             issues.extend(rules.grounding_issues(check.doc, facts, input.sources()))
         return _answer(data, check.doc, facts, issues, repairs)
+
+
+def _json_object(raw_text: str) -> Any:
+    """The answer's JSON, also when wrapped in a markdown fence: a provider without a JSON mode
+    (Anthropic) may fence it, and a fence is formatting, not a wrong scene."""
+    try:
+        return json.loads(raw_text)
+    except (ValueError, TypeError):
+        start, end = raw_text.find("{"), raw_text.rfind("}")
+        if start < 0 or end <= start:
+            raise
+        return json.loads(raw_text[start : end + 1])
 
 
 def _answer(
@@ -607,7 +623,11 @@ def fallback_scene(input: SceneDesignInput) -> tuple[sd.SceneDoc | None, list[Is
     """Her own words, page by page as she says them, in the edit's face and ink. No model, so
     nothing on it can be invented; it still passes every gate a model answer does."""
     duration = input.duration_frames()
-    words = [(word, frame) for word, frame in input.word_frames() if frame < duration]
+    words = [
+        (shown, frame)
+        for word, frame in input.word_frames()
+        if frame < duration and (shown := font_coverage.drop_color_emoji(word).strip())
+    ]
     nodes: list[dict[str, Any]] = []
     pages = _pages(words)
     for index, (text, first) in enumerate(pages):

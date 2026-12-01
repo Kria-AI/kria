@@ -49,7 +49,11 @@ from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from app.agents import scene_designer as designer  # noqa: E402
 from app.agents._runtime import AgentError, ModelClient, ModelInvocation, RunContext  # noqa: E402
-from app.agents.model_registry import SCENE_DESIGNER_CANDIDATES  # noqa: E402
+from app.agents.model_registry import (  # noqa: E402
+    SCENE_DESIGNER_CANDIDATES,
+    exact_spec,
+    provider_of,
+)
 
 API = Path(__file__).resolve().parents[2]
 PASSAGES = API / "tests" / "evals" / "scene_designer" / "compare_passages.json"
@@ -301,10 +305,14 @@ def score(key_path: Path, picks_path: Path) -> dict[str, Any]:
     key = json.loads(key_text)
     picks = json.loads(picks_path.read_text(encoding="utf-8"))
     wins = {arm: {"all": 0, "en": 0, "tr": 0} for arm in key["arms"]}
-    tally = {"cannot_tell": 0, "unanswered": 0}
+    tally = {"cannot_tell": 0, "unanswered": 0, "excluded_incomplete": 0}
     for row in key["rows"]:
         choice = picks.get(str(row["n"]))
-        if choice is None:
+        # A provider failure or the ledger's cap left an arm out of this row: the row cannot
+        # compare the arms, so it counts for none of them.
+        if any(c.get("outcome") == "error" for c in row["candidates"]):
+            tally["excluded_incomplete"] += 1
+        elif choice is None:
             tally["unanswered"] += 1
         elif choice == "tie":
             tally["cannot_tell"] += 1
@@ -502,6 +510,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if all(result["agree"] for result in results) else 1
     passages = load_passages(args.passages.split(",") if args.passages else None)
     live_arms = args.arms.split(",") if args.arms else list(SCENE_DESIGNER_CANDIDATES)
+    # An unregistered name has no provider, so the runtime would reserve nothing for it.
+    if unknown := [
+        arm for arm in live_arms if exact_spec(arm) is None and provider_of(arm) != "google"
+    ]:
+        raise SystemExit(f"unknown model(s), not in model_registry: {unknown}")
     if args.cmd == "estimate":
         print(json.dumps(estimate(passages, live_arms), indent=2))
         return 0
@@ -522,8 +535,8 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(
                 f"Refusing paid compare: one call reserves ${top:.2f} > approved ${args.max_cost_usd:.2f}."
             )
-        # The ledger stops the run at the cap. Arms run per passage, so a stop cuts every arm at
-        # the same passage and the board stays fair.
+        # The ledger stops the run at the cap. Arms run per passage, so a stop leaves at most one
+        # row incomplete, and `score` leaves that row out.
         print(
             f"expected ${costs['total']['expected_usd']:.2f}; the ledger stops the run at ${args.max_cost_usd:.2f}"
         )

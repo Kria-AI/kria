@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "6747a50f0646c01f",
+  "prompt_sha": "30ba0d2487de8e37",
   "input": {
     "language": "tr",
     "prompt": "Sabah rutinimi listele",

@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "82a1b2f7daba8ac1",
+  "prompt_sha": "8c7c9f0ac01a5edb",
   "input": {
     "language": "en",
     "prompt": "Compare the flight and the train",

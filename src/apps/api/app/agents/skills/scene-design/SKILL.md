@@ -40,6 +40,7 @@ Copy the quote exactly from that source; the server looks it up and refuses one 
 - Readability comes from the background, never from flipping the ink to black or white: under a
   warm off-white ink, a deep background; under a dark ink, a light one. Give small labels a
   backing instead of a new colour.
+- No emoji: the scene's faces do not draw them.
 - Sizes: headline 64 to 92, body 46 to 64, labels 36 to 46. Bigger is not better. Thin
   strokes (4 to 10).
 - Backgrounds: a deep solid, or a two-stop gradient near the look's colours; a `field` of dots

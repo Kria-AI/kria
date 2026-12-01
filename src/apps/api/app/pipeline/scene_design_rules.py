@@ -12,12 +12,14 @@ must also:
 2. Fit its words in their boxes. The checker measures the declared box, not the glyphs, so a
    long Turkish word in a narrow box passes it and fails only at render. This measures each
    word with the face's advance widths at the smallest size the renderer may shrink to.
-3. Use only the faces this step offers (`SCENE_FONTS`) and no pictures (no assets are issued
-   yet).
+3. Use only the faces this step offers (`SCENE_FONTS`), no pictures (no assets are issued
+   yet) and no emoji: the colour emoji face exists only in the worker image, so an emoji that
+   passes here can fail a render elsewhere, and a scene has no use for one.
 
 What rule 1 does not catch: an invented name or claim without a digit and without a citation,
-a citation whose quote is real but does not mean the number shown, and a wrong claim built from
-her real words. The skill asks the model to cite every name and figure; the server checks
+a citation whose quote is real but does not mean the number shown, a wrong claim built from her
+real words, and a pitch's shirt numbers, which sit beside real names but are skipped as slot
+numbers. The skill asks the model to cite every name and figure; the server checks
 digits and quotes only.
 """
 
@@ -135,6 +137,14 @@ def picture_issues(doc: SceneDoc) -> list[SceneIssue]:
         if isinstance(node, PictureNode):
             issues.append(SceneIssue("picture_not_offered", path, "no pictures are offered"))
     return issues
+
+
+def emoji_issues(doc: SceneDoc) -> list[SceneIssue]:
+    return [
+        SceneIssue("emoji_not_offered", path, "the scene's faces draw no emoji; drop them")
+        for path, text in _shown_texts(doc)
+        if font_coverage.drop_color_emoji(text) != text
+    ]
 
 
 # --- rule 1: facts ------------------------------------------------------------------------
@@ -363,6 +373,7 @@ def _walk(nodes: list[Any], prefix: str) -> Iterator[tuple[Any, str]]:
 __all__ = [
     "SCENE_FONTS",
     "Citation",
+    "emoji_issues",
     "Sources",
     "fit_issues",
     "grounding_issues",
