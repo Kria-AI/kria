@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.95.0] - 2026-12-01
+
+### Changed
+- perf(ios): song art, timeline, editor and overlay pictures come from the phone first (KRI-1725) (#2630) <!-- release-pr: 2630 -->
+
 ## [0.91.94.0] - 2026-12-01
 
 ### Changed
