@@ -54,7 +54,7 @@ from app.kria.scene_backend import (
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.services import scene_placement
 from app.services.scene_ideas import SceneIdeas
-from app.services.scene_placement import BUSY, PlacementRefused
+from app.services.scene_placement import BUSY, PlacementRefused, SegmentNotPossible
 
 log = structlog.get_logger()
 
@@ -108,7 +108,9 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
         language=thread_reply_language(ed.thread) or "",
         words=words,
         take_s=_take_s(ed.job, words),
-        occupied=tuple(scene_placement.card_windows(edit)),
+        occupied=tuple(
+            scene_placement.clock(ed, edit).taken_on_take(scene_placement.card_windows(edit))
+        ),
     )
 
 
@@ -179,6 +181,19 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
     if room == "not_said":
         return "passage_gone"
     return room if not isinstance(room, str) else "no_room"
+
+
+def _pause_at(spec: SceneSpec, take: SceneTake, owner_id: uuid.UUID) -> float | None:
+    """Where a ``segment`` idea pauses the take (KRI-1715), on the original take: the end of the
+    sentence that says its quote. None (it plays as a cover over its quote, as before) for a
+    cover idea, an own prompt, a build that cannot show a paused take, or a take that no longer
+    says the quote."""
+    from app.services.generated_scenes import scene_segments_available  # noqa: PLC0415
+    from app.services.scene_ideas import pause_point  # noqa: PLC0415
+
+    if spec.mode != "segment" or spec.own or not scene_segments_available(owner_id):
+        return None
+    return pause_point(spec.quote, take.words, take_s=take.take_s)
 
 
 class SceneSetBackend:
@@ -269,7 +284,7 @@ class SceneSetBackend:
             if isinstance(designed, SceneMade):
                 return designed
             operation = designed
-        return self._settle(owner_id, item_id, operation, window)
+        return self._settle(owner_id, item_id, operation, window, _pause_at(spec, take, owner_id))
 
     def _design(
         self,
@@ -344,6 +359,7 @@ class SceneSetBackend:
         item_id: uuid.UUID,
         operation: GeneratedMediaOperation,
         window: tuple[float, float],
+        pause_at: float | None = None,
     ) -> SceneMade:
         start_s, length_s = window
         made = {"operation_id": operation.id, "start_s": start_s, "length_s": length_s}
@@ -353,14 +369,29 @@ class SceneSetBackend:
             return SceneMade("making", **made)
         with sync_session() as db:
             try:
-                placed = scene_placement.place(
-                    db,
-                    owner_id,
-                    item_id,
-                    asset_id=operation.asset_id,
-                    start_s=start_s,
-                    end_s=start_s + length_s,
-                )
+                placed = None
+                if pause_at is not None:
+                    try:
+                        placed = scene_placement.place(
+                            db,
+                            owner_id,
+                            item_id,
+                            asset_id=operation.asset_id,
+                            start_s=pause_at,
+                            end_s=pause_at,
+                            segment=True,
+                        )
+                    except SegmentNotPossible:
+                        log.info("scene_segment_placed_as_cover", item_id=str(item_id))
+                if placed is None:
+                    placed = scene_placement.place(
+                        db,
+                        owner_id,
+                        item_id,
+                        asset_id=operation.asset_id,
+                        start_s=start_s,
+                        end_s=start_s + length_s,
+                    )
             except PlacementRefused as exc:
                 db.rollback()
                 return SceneMade("failed", failure_code=exc.code, **made)

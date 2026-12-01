@@ -1930,6 +1930,12 @@ class Settings(BaseSettings):
     # asset above, plus a registered scene backend): only builds declaring `X-Kria-Client-Protocol`
     # >= this are told the capability, may write or read them. Docs: docs/pipelines/scene-sets.md.
     scene_set_min_client_protocol: int = 67
+    # KRI-1715: a made scene pauses a phone Talking take (its own part of the video) only for a
+    # build at or above this that also names `sceneSegments` in `X-Kria-Client-Features`; an older
+    # build gets the scene as a cover. 999 = no build yet: the iPhone change that previews and locks
+    # a paused take sets it with `scripts/bump-protocol.py scene-segments --config-field
+    # scene_segments_min_client_protocol`. Docs: docs/pipelines/generated-scenes.md.
+    scene_segments_min_client_protocol: int = 999
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
     kria_suggester_model: str = "gpt-6.1-sol"

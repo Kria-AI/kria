@@ -37,6 +37,7 @@ from app.agents._schemas.visual_editor import VisualEditorStyle
 from app.agents.editor_ops_v2 import OpSpec
 from app.kria.clip_tilt import wrap_degrees
 from app.kria.reply_language import say
+from app.pipeline.phone_scene_segments import is_segment_row
 
 DISPLAY_MODES = ("pip", "fullscreen")
 KINDS = ("image", "video", "all")
@@ -236,13 +237,14 @@ def _op_set_overlay_display(state: Any, op: dict[str, Any]) -> None:
         raise KriaEditorOpError("Overlay display must be on top or full screen")
     if op.get("overlay_index") is not None:
         index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
-        targets = [state.media_overlays[index]]
+        targets = [_card_not_segment(state.media_overlays[index])]
     else:
         kind = op.get("kind", "all")
         targets = [
             card
             for card in state.media_overlays
-            if kind == "all" or (card.get("kind") == "video") == (kind == "video")
+            if (kind == "all" or (card.get("kind") == "video") == (kind == "video"))
+            and not is_segment_row(card)
         ]
     if not targets:
         raise KriaEditorOpError("There are no pictures to change")
@@ -343,7 +345,7 @@ def _op_patch_overlay(state: Any, op: dict[str, Any]) -> None:
     from app.services.kria_editor_ops import KriaEditorOpError, _require_index  # noqa: PLC0415
 
     index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
-    card = state.media_overlays[index]
+    card = _card_not_segment(state.media_overlays[index])
     raw = op.get("patch") if isinstance(op.get("patch"), dict) else {}
     patch = {k: v for k, v in raw.items() if k in PATCHABLE}
     tilt = {k: raw[k] for k in TILT_KEYS if k in raw}
@@ -410,12 +412,25 @@ def _op_replace_overlay_media(state: Any, op: dict[str, Any]) -> None:
     state.changed.add("media_overlays")
 
 
+def _card_not_segment(card: dict[str, Any]) -> dict[str, Any]:
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    if is_segment_row(card):
+        raise KriaEditorOpError(
+            "That scene plays as its own part of the video -- it can be taken out, not moved"
+        )
+    return card
+
+
 def _op_remove_overlay(state: Any, op: dict[str, Any]) -> None:
+    from app.agents.editor_ops_v2.scene_segments import remove_segment  # noqa: PLC0415
     from app.services.kria_editor_ops import _require_index  # noqa: PLC0415
 
-    state.media_overlays.pop(
-        _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
-    )
+    index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
+    if is_segment_row(state.media_overlays[index]):
+        remove_segment(state, state.media_overlays[index])
+        return
+    state.media_overlays.pop(index)
     state.changed.add("media_overlays")
 
 

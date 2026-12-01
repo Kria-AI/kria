@@ -30,6 +30,9 @@ SPEAKER_SECTIONS_FEATURE = "speakerSections"
 # KRI-1709: a build at `scene_set_min_client_protocol` that has no scene card would show nothing
 # for a `scene_set` event, so scene routes and events are for a build that names the card here.
 SCENE_SETS_FEATURE = "sceneSets"
+# KRI-1715: a build that locks a scene playing as its own part of the video (a `segment` row) and
+# previews the take paused for it.
+SCENE_SEGMENTS_FEATURE = "sceneSegments"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

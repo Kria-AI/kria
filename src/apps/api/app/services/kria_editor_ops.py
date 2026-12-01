@@ -85,6 +85,8 @@ _PORTABLE_FAMILIES = {
     # KRI-1562: the library song under a phone Talking edit (`talking_song_open`).
     "music_library",
     "overlay",
+    # KRI-1715: a made scene as its own part of a phone Talking video (`scene_segments_open`).
+    "scene_segment",
     "sfx",
     "speaker_sections",
     "text",
@@ -1147,6 +1149,10 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
         and isinstance(variant.get("media_overlays"), list)
     ):
         families.append("overlay")
+        from app.agents.editor_ops_v2.scene_segments import scene_segments_open  # noqa: PLC0415
+
+        if scene_segments_open(job, variant):
+            families.append("scene_segment")
     if timed_overlay_repair_available(job, variant):
         families.append("timed_overlay")
     if caps.get("camera_effects") is True and not on_device:
@@ -1356,7 +1362,11 @@ def _overlay_snapshot(
             "id": row.get("id"),
             "kind": "video" if row.get("kind") == "video" else "image",
             "position": "custom",
-            "display_mode": "fullscreen" if row.get("display_mode") == "fullscreen" else "pip",
+            "display_mode": (
+                row["display_mode"]
+                if row.get("display_mode") in ("fullscreen", "segment")
+                else "pip"
+            ),
         }
         card.update({key: row.get(key) for key in _OVERLAY_SNAPSHOT_FIELDS})
         if tilt:
