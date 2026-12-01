@@ -1441,7 +1441,7 @@
     },
     "scene_set_min_client_protocol": {
       "source": "default",
-      "value": 61
+      "value": 67
     },
     "script_fonts_min_client_protocol": {
       "source": "default",

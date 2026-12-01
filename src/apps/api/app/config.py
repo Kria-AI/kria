@@ -1929,7 +1929,7 @@ class Settings(BaseSettings):
     # Apply: fly secret on api + worker, then restart. Docs: docs/pipelines/scene-sets.md.
     generated_scenes_enabled: bool = False
     generated_scenes_user_ids: Annotated[list[str], NoDecode] = []
-    scene_set_min_client_protocol: int = 61
+    scene_set_min_client_protocol: int = 67
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
     kria_suggester_model: str = "gpt-6.1-sol"
