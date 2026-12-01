@@ -1027,6 +1027,7 @@ def test_match_overlays_with_speech_is_approvable_when_talking_cards_are_availab
             "kind": "style",
             "scope": "global",
             "description": "Match the overlays with the speech.",
+            "facts": {"visuals_match_speech": True},
         }
     )
     receipt = _receipt(req, _draft_facts())
@@ -1040,6 +1041,7 @@ def test_matching_overlays_does_not_promise_unsupported_talking_cards():
             "kind": "style",
             "scope": "global",
             "description": "Match the overlays with the speech.",
+            "facts": {"visuals_match_speech": True},
         }
     )
     receipt = _receipt(req, dataclasses.replace(_draft_facts(), talking_cards_at_render=False))

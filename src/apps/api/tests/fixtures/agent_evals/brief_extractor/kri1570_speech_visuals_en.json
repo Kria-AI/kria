@@ -1,0 +1,44 @@
+{
+  "agent": "nova.creator.brief_extractor",
+  "prompt_version": "fingerprint",
+  "input": {
+    "creator_request": "A talking video is ready.",
+    "user_message": "Pair the pictures with the narration they illustrate.",
+    "conversation": [
+      {
+        "role": "user",
+        "content": "Make a talking video."
+      },
+      {
+        "role": "assistant",
+        "content": "The video is ready."
+      },
+      {
+        "role": "user",
+        "content": "Pair the pictures with the narration they illustrate."
+      }
+    ],
+    "require_request_scope": true
+  },
+  "raw_text": "{\"brief_updates\": [{\"kind\": \"style\", \"scope\": \"global\", \"literal\": null, \"description\": \"Pair the pictures with the narration they illustrate.\", \"facts\": {\"visuals_match_speech\": true}}], \"request_scope\": \"edit\"}",
+  "output": {
+    "brief_updates": [
+      {
+        "kind": "style",
+        "scope": "global",
+        "literal": null,
+        "description": "Pair the pictures with the narration they illustrate.",
+        "facts": {
+          "visuals_match_speech": true
+        }
+      }
+    ],
+    "request_scope": "edit"
+  },
+  "meta": {
+    "source": "hand_authored_golden",
+    "speech_visuals_brief": true,
+    "note": "Synthetic request. Replay tests the typed intent contract; a live run is needed to test the model."
+  },
+  "prompt_sha": "744950a73348d23e"
+}
