@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import copy
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -50,6 +50,8 @@ MAX_REQUEST_CHARS = 500
 MAX_PROMPT_CHARS = 500
 ATTEMPT_NAMESPACE = uuid.UUID("5b1e7d3a-92c4-5f60-a8d1-4e0c6b7f3a29")
 SERVER_SET_NAMESPACE = uuid.UUID("c3a8f1d6-47be-5d92-b0e5-19a74c2d6e83")
+# Longer than one make request: the scene designer's two paid turns at their 120 s timeout.
+MAKE_LEASE = timedelta(seconds=300)
 
 Phase = Literal["ideas", "making", "done"]
 Origin = Literal["server", "creator", "chat"]
@@ -415,6 +417,7 @@ def _spec(row: dict[str, Any]) -> SceneSpec:
         start_s=row["start_s"],
         length_s=row["length_s"],
         own=row["own"],
+        prompt_by_creator=row["own"] or row["prompt"] != row["shows"],
     )
 
 
@@ -439,11 +442,23 @@ async def begin_make(
         raise HTTPException(409, "Pick this scene first")
     if row["state"] in ("ready", "undone"):
         return _view(str(set_id), rec), _spec(row), row["attempt"], item_id
+    now = datetime.now(UTC)
     if row["state"] == "failed":
         if not row["retryable"]:
             raise HTTPException(409, "This scene cannot be made again")
         row.update(state="making", attempt=row["attempt"] + 1, error_code=None, retryable=False)
+        row["lease_until"] = (now + MAKE_LEASE).isoformat()
         await _save(db, thread, sets, str(set_id))
+    elif row["operation_id"] is None:
+        # Until the first request records an operation, a repeat (a relaunch while the paid
+        # design runs) waits instead of paying for a second design of the same attempt.
+        if datetime.fromisoformat(row.get("lease_until") or now.isoformat()) > now:
+            view = _view(str(set_id), rec)
+            await db.rollback()
+            return view, _spec(row), row["attempt"], item_id
+        row["lease_until"] = (now + MAKE_LEASE).isoformat()
+        thread.state = {**(thread.state or {}), STATE_KEY: sets}
+        await db.commit()
     spec, attempt = _spec(row), row["attempt"]
     await db.rollback()  # the backend call must not run under the thread lock
     return None, spec, attempt, item_id
@@ -467,12 +482,16 @@ async def finish_make(
     if row["attempt"] != attempt or row["state"] != "making":
         return _view(str(set_id), rec)
     operation = str(made.operation_id) if made.operation_id else None
+    window = (
+        {"start_s": made.start_s, "length_s": made.length_s} if made.start_s is not None else {}
+    )
     if made.state == "making":
-        if operation == row["operation_id"]:
+        if operation == row["operation_id"] and all(row[k] == v for k, v in window.items()):
             return _view(str(set_id), rec)
-        row["operation_id"] = operation
+        row.update(operation_id=operation, **window)
     elif made.state == "ready":
         row.update(
+            **window,
             state="ready",
             operation_id=operation,
             placement_id=made.placement_id,

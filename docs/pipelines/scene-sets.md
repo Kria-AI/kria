@@ -29,13 +29,55 @@ number without a scene card (the `speakerSections` precedent). An older build ne
 
 ## The seam
 
-`SceneBackend` has three methods, all sync and called off the event loop:
+`SceneBackend` has three methods, all sync and called off the event loop. The real one is
+`app/services/scene_set_backend.py` (KRI-1723), registered by `scene_set_backend.install()` in the
+API (`main.py`) and the worker (`tasks/scene_sets.py`) only while `GENERATED_SCENES_ENABLED` is on.
 
-| Method | Does | Plugged in by |
-| --- | --- | --- |
-| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only; loads the take's words, clips, brief and cards, calls `propose_scene_ideas` (KRI-1708) | not wired: needs the loader of the take clock |
-| `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | makes the scene asset (KRI-1706) and places it as a reversible draft; keyed on `event_id` | not wired |
-| `undo_scene(owner_id, item_id, placement_id)` | takes the placed scene out of the draft; idempotent | not wired |
+| Method | Does |
+| --- | --- |
+| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only: loads the take (`load_take`), clips and brief, calls `propose_scene_ideas` (KRI-1708). Refuses (the open route's 502, the server open's `propose_failed`) when the item is not a phone Talking edit or the account has no full-screen video card. |
+| `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | follows the operation recorded for `event_id` if there is one; else checks the switch and the daily limit, designs (`design_scene`, KRI-1707), records the scene (`request_scene`, KRI-1706) and, once it is ready, places it in the draft (`scene_placement.place`). |
+| `undo_scene(owner_id, item_id, placement_id)` | takes that card out of the draft (`scene_placement.remove`); a card already gone changes nothing |
+
+**One clock.** Words (`{text, start_s, end_s}`), the take's length, the full-screen card windows
+and the placement come from one place: the saved Talking variant with the fresh draft head over it
+(`resolve_editor_base`, what a chat turn edits). A phone Talking edit keeps its cards on the
+original take's time and moves them into the cut timeline only when the recipe compiles
+(`phone_subtitled_lanes`), so placing at the idea's take seconds needs no mapping. A card on top of
+the video is not taken; a full-screen card is.
+
+**Spend.** Opening a set pays for one proposer call and nothing else. A make looks up the attempt's
+operation first and never designs twice for one attempt: until the first request records the
+operation, a repeat waits on a lease (`MAKE_LEASE`, 300 s, on the row in the thread state) instead
+of designing again. A request killed before it recorded an operation is redesigned once the lease
+runs out. The switch, the full-screen card gate and the daily limit are checked before the design.
+Each paid call carries a `RunContext` with the job, item and creator.
+
+**Prompt ownership.** `SceneSpec.prompt_by_creator` is true for an own prompt or an edited idea.
+Only then is the prompt a fact source for the designer (`SceneDesignInput.prompt_is_hers`): a line
+the proposer wrote cannot ground a figure it invented, so the figure is refused, repaired once, and
+the scene falls back to her own words.
+
+**Where a scene plays.** A picked idea covers its quote in the take as it is now (`scene_window`);
+a video re-rendered since the ideas that no longer says the quote fails the row as `passage_gone`
+before any design. A `segment` idea also plays as a cover over its quote: no card pauses the take
+yet. An own prompt covers the first sentence that keeps the hook, the tail and every card clear
+(`free_window`). The make reports the window (`SceneMade.start_s`/`length_s`), the set keeps it on
+the row, and every later poll places the scene there.
+
+**Placement.** `scene_placement.place` writes one new draft head revision with the full-screen card
+(`add_overlay` compiled on the chat base), keyed on the scene's asset, so a repeated poll never
+stacks a second card. While a turn or an approval is in flight it leaves the draft alone and the
+make stays `making`; the phone's next poll places it. Undo writes one revision without that card.
+The creator's Save renders the draft on the phone, as for any draft write.
+
+**Failure codes** on a `failed` row (all retryable: a retry is a new attempt that designs again):
+`scenes_unavailable`, `scene_limit_reached`, `not_editable`, `passage_gone`, `no_room`,
+`budget_reached`, `design_failed`, `scene_not_designed`, `request_scene`'s `SceneRefused` codes, the
+render's failure codes (`docs/pipelines/generated-scenes.md`) and `placement_refused`.
+
+Guard: `tests/routes/test_scene_set_backend.py` (failure list W1 to W14), real routes, real agents
+with the provider replayed, real operation, render task and draft.
 
 ## Event
 
@@ -99,15 +141,11 @@ thread and the generation). It writes nothing when the proposer finds nothing. O
 
 ## Not done here (owners)
 
-- The three backend methods are not registered, so the feature cannot run yet.
-- Nothing calls `enqueue_server_scene_set` after a render settles ready. The one-line hook belongs
-  beside `enqueue_for_thread(..., trigger="render_ready")` in `tasks/kria_runtime.py`, a
-  completion path, so it needs the `verify-kria-turns` check when added.
-- "Add a scene about X" in chat opens a set through the planner (origin `chat`): `record_ideas`
-  already takes `origin` and `request`; the planner hook is not written.
-- The `make kria-replay` fixture (video made, set opened by the server, two of four picked with one
-  edited prompt, both placed, Undo removes them) needs the real backend; the route test covers the
-  same chain with a recorder.
+- Nothing calls `enqueue_server_scene_set` after a render settles ready, and chat has no "add a
+  scene about X" path yet (KRI-1723, second change).
+- A `segment` idea is placed as a cover: the take does not pause.
 - Whether scene ideas are also a suggestion card kind (AI suggestion blocks, one tap opens a set) is
   undecided; `scene_set` is in the suggestion chips' bookkeeping list so a set never counts as an
   open question.
+- `scene_sets` on `GET /creation-threads/capabilities` does not check the full-screen video card
+  gate (`generated_scenes_available`); with that gate closed the open route answers 502.
