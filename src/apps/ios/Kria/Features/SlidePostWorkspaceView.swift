@@ -61,6 +61,17 @@ struct SlidePostWorkspaceView: View {
     @State private var showsSize = false
     @State private var pictureDraft: GeneratedMediaDraft?
     @State private var pictureSlideID: String?
+    @State private var pictureChatTarget: SlidePostPictureDirection.Target?
+    @State private var pictureScopeOwner: String?
+    @State private var pictureScopeProject: UUID?
+    @State private var pictureScopeItem: String?
+    @State private var pendingPictureReview: PendingPictureReview?
+
+    private struct PendingPictureReview {
+        let messageID: UUID
+        let direction: SlidePostPictureDirection
+        let target: SlidePostPictureDirection.Target
+    }
     /// Bumped to put the keyboard back on the Edit field when the same text is tapped again.
     @State private var focusToken = 0
     @State private var uploadProgress: [UUID: Double] = [:]
@@ -157,12 +168,17 @@ struct SlidePostWorkspaceView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onDisappear { exportTask?.cancel(); session.stopObserving() }
         .sheet(isPresented: $showsCaption) { captionSheet }
-        .sheet(item: $pictureDraft, onDismiss: { session.endPictureGeneration(); Task { await refresh() } }) { draft in
+        .sheet(item: $pictureDraft, onDismiss: {
+            pictureChatTarget = nil
+            session.endPictureGeneration()
+            Task { await refresh() }
+        }) { draft in
             if let itemID {
                 GeneratedMediaSheet(itemID: itemID, draft: draft, accepted: {}, useImage: { operation in
                     guard let slideID = pictureSlideID, let assetID = operation.assetID else { throw APIError.invalidResponse }
-                    guard session.placeGeneratedPicture(slideID: slideID, assetID: assetID) != nil else { throw APIError.invalidResponse }
-                })
+                    guard pictureContextValid else { throw APIError.conflict }
+                    guard session.placeGeneratedPicture(slideID: slideID, assetID: assetID, reviewedTarget: pictureChatTarget) != nil else { throw APIError.invalidResponse }
+                }, allowsNewGeneration: pictureContextValid, allowsUse: pictureContextValid)
             }
         }
         .sheet(isPresented: $showsSize) {
@@ -170,13 +186,20 @@ struct SlidePostWorkspaceView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .sheet(item: $aiSheet) { sheet in
+        .sheet(item: $aiSheet, onDismiss: {
+            guard let review = pendingPictureReview else { return }
+            pendingPictureReview = nil
+            openGeneratePicture(for: review.target.slideID, chatReview: review)
+        }) { sheet in
             SlidePostAISheet(
                 session: session, api: model.api, itemID: itemID,
                 chatEnabled: sheet.chatEnabled,
                 canRequestProposal: canRequestProposal,
                 uploadGuidance: proposalGuidance,
-                dictationEnabled: effectiveCapabilities?.voiceDictationEnabled == true
+                dictationEnabled: effectiveCapabilities?.voiceDictationEnabled == true,
+                reviewPicture: generateOn ? { messageID, direction, target in
+                    pendingPictureReview = PendingPictureReview(messageID: messageID, direction: direction, target: target)
+                } : nil
             )
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
@@ -319,11 +342,32 @@ struct SlidePostWorkspaceView: View {
     private var stickersOn: Bool { effectiveCapabilities?.slidePostStickersEnabled == true }
     /// KRI-1142: Generate picture needs stickers (where it lands) and the account's generated-images gate.
     private var generateOn: Bool { stickersOn && effectiveCapabilities?.generatedImages == true && itemID != nil }
-    private func openGeneratePicture(for slideID: String) {
-        guard let accountID = auth.localStorageIdentity, let itemID else { return }
+    private var pictureContextValid: Bool {
+        guard let target = pictureChatTarget else { return true }
+        guard generateOn, pictureScopeOwner == auth.localStorageIdentity,
+              pictureScopeProject == session.state?.aiProjectID, pictureScopeItem == itemID else { return false }
+        return canPlaceReviewedPicture(target)
+    }
+
+    private func canPlaceReviewedPicture(_ target: SlidePostPictureDirection.Target) -> Bool {
+        guard let slide = session.draft?.slides.first(where: { target.matches($0) }) else { return false }
+        return (slide.edits?.effectiveStickers.count ?? 0) < SlidePostEdits.maxStickers
+    }
+
+    private func openGeneratePicture(for slideID: String, chatReview: PendingPictureReview? = nil) {
+        guard generateOn, let accountID = auth.localStorageIdentity, let itemID else { return }
+        if let chatReview {
+            guard chatReview.direction.isValid, canPlaceReviewedPicture(chatReview.target) else { return }
+        }
+        pictureScopeOwner = accountID
+        pictureScopeProject = session.state?.aiProjectID
+        pictureScopeItem = itemID
+        pictureChatTarget = chatReview?.target
         let draft = GeneratedMediaDraft(capability: .image)
+        if let chatReview { draft.prompt = "\(chatReview.direction.style). \(chatReview.target.subject)" }
         draft.transparentBackground = true
-        draft.configureRecovery(accountID: accountID, itemID: itemID, placementID: "slide-picture-" + slideID)
+        let placementID = chatReview.map { "slide-chat-picture-\($0.messageID.uuidString)-\(slideID)" } ?? "slide-picture-" + slideID
+        draft.configureRecovery(accountID: accountID, itemID: itemID, placementID: placementID)
         pictureSlideID = slideID
         session.beginPictureGeneration()
         pictureDraft = draft

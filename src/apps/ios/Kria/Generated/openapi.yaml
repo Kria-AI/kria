@@ -11924,6 +11924,56 @@
         "title": "SlideFraming",
         "type": "object"
       },
+      "SlidePicture": {
+        "additionalProperties": false,
+        "properties": {
+          "slide_id": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Slide Id",
+            "type": "string"
+          },
+          "source_asset_id": {
+            "format": "uuid",
+            "title": "Source Asset Id",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 650,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide_id",
+          "subject",
+          "source_asset_id"
+        ],
+        "title": "SlidePicture",
+        "type": "object"
+      },
+      "SlidePictureDirection": {
+        "properties": {
+          "slides": {
+            "items": {
+              "$ref": "#/components/schemas/SlidePicture"
+            },
+            "title": "Slides",
+            "type": "array"
+          },
+          "style": {
+            "title": "Style",
+            "type": "string"
+          }
+        },
+        "required": [
+          "style",
+          "slides"
+        ],
+        "title": "SlidePictureDirection",
+        "type": "object"
+      },
       "SlidePostChatEditBody": {
         "description": "POST /{item_id}/slide-post/chat-edit request (KRI-301).\n\nThe editor's local draft is the newest truth: when `draft` is sent the edit is\nbuilt from IT (never the stored one) and `expected_version` is informational\nonly, so there is no version-conflict step. Asset ownership is still checked.",
         "properties": {
@@ -11951,6 +12001,15 @@
             "minLength": 1,
             "title": "Message",
             "type": "string"
+          },
+          "picture_direction_version": {
+            "default": null,
+            "enum": [
+              1
+            ],
+            "nullable": true,
+            "title": "Picture Direction Version",
+            "type": "integer"
           },
           "turns": {
             "items": {
@@ -11996,6 +12055,11 @@
             ],
             "title": "Outcome",
             "type": "string"
+          },
+          "picture_direction": {
+            "$ref": "#/components/schemas/SlidePictureDirection",
+            "default": null,
+            "nullable": true
           },
           "reply": {
             "title": "Reply",

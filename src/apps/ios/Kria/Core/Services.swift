@@ -1522,7 +1522,8 @@ enum KriaClientProtocolContract {
     /// 65: native montage presentations keep their section and editable source members through Save and export.
     /// 66: intro-look previews draw the landscape output canvas.
     /// 67: scene_set chat events and the scene routes (a build that also names `sceneSets` in client features).
-    static let version = 67
+    /// 68: decodes and reviews Slider chat picture directions without starting generation.
+    static let version = 68
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build

@@ -40,6 +40,7 @@ struct SlidePostAISheet: View {
     let uploadGuidance: String?
     /// KRI-742: the server advertises `voice_dictation`.
     var dictationEnabled = false
+    var reviewPicture: ((UUID, SlidePostPictureDirection, SlidePostPictureDirection.Target) -> Void)?
     @State private var dictation: DictationController?
     @State private var prompt = ""
     @FocusState private var composerFocused: Bool
@@ -121,6 +122,26 @@ struct SlidePostAISheet: View {
                         }
                     }
                 }
+                if let direction = message.pictureDirection, let reviewPicture, direction.isValid {
+                    Text(direction.style).font(KriaFont.body(13)).foregroundStyle(KriaColor.ink)
+                    ForEach(direction.slides) { target in
+                        if let index = session.draft?.slides.firstIndex(where: {
+                            target.matches($0)
+                        }) {
+                            Button {
+                                reviewPicture(message.id, direction, target)
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Review picture for slide \(index + 1)")
+                                    Text(target.subject).font(KriaFont.body(12))
+                                }
+                            }
+                            .buttonStyle(KriaPrimaryButtonStyle(minHeight: 44))
+                            .accessibilityIdentifier("slidepost-ai-review-picture")
+                        }
+                    }
+                }
                 if message.retryText != nil {
                     Button("Try again") { if let itemID { Task { await session.retryChat(api: api, itemID: itemID, bubble: message) } } }
                         .buttonStyle(KriaPrimaryButtonStyle(fill: KriaColor.softZinc, minHeight: 44)).fixedSize()
@@ -154,7 +175,7 @@ struct SlidePostAISheet: View {
             guard session.draft != nil, session.canChat(message: text) else { return }
             prompt = ""; session.instruction = ""
             composerFocused = false
-            await session.chatEdit(api: api, itemID: itemID, message: text)
+            await session.chatEdit(api: api, itemID: itemID, message: text, requestsPictureDirection: reviewPicture != nil)
         } else {
             guard canRequestProposal else { return }
             session.instruction = text
