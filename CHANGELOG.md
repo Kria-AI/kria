@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.104.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene variety report and frame check (KRI-1718) (#2637) <!-- release-pr: 2637 -->
+
 ## [0.91.103.0] - 2026-12-01
 
 ### Changed
