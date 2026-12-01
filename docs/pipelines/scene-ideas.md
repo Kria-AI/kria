@@ -6,6 +6,57 @@ nothing is rendered or spent beyond one small model call. Each idea carries a ti
 own quoted words with the time they were said, one line on what the scene shows, `cover` (the
 voice keeps running) or `segment` (the take pauses), and a length.
 
+## Contract
+
+```python
+from app.services.scene_ideas import SceneClip, propose_scene_ideas
+
+ideas = propose_scene_ideas(
+    words,                  # the take's words: dicts or objects with text, start_s, end_s
+    take_s=94.6,            # the take's length, seconds on the SAME clock as words
+    language="tr",          # the creator's language (en, tr, or ""); title and shows are written in it
+    brief=brief,            # CreativeBrief | None, rendered with render_brief_request
+    request="",             # the creator's latest message
+    clips=[SceneClip(media_id, analysis_dict, kind="video")],  # read through clip_record
+    include_facts=False,    # clip facts in the clip view (settings.clip_facts_for(...))
+    occupied=[(12.0, 15.5)],  # existing full-screen card windows, (start_s, end_s) on the take clock
+    run_agent=None,         # SceneRunner for replay; None runs nova.plan.scene_proposer
+    ctx=None,               # RunContext for the real run
+)
+```
+
+Returns `SceneIdeas(ideas, dropped, skipped)`. `ideas` is best first, at most `MAX_IDEAS` (4), each
+a `SceneIdea(title, shows, mode, quote, quote_start_s, quote_end_s, start_s, length_s, sentence)`.
+
+- **Clock.** Every time is seconds on the take clock, the clock of `words`: the take as recorded,
+  before any cut. `occupied` must be on that clock too. A caller that holds output-clock windows
+  (after silence cuts) maps them back first.
+- **`cover`**: the scene plays over `start_s`..`start_s + length_s` and the voice keeps running.
+  `start_s` is the later of the first quoted word and `HOOK_FREE_S` (2.5 s), so a quote that starts
+  inside the hook starts its scene at 2.5 s.
+- **`segment`**: the take pauses at `start_s` (the end of the quoted sentence) for `length_s`.
+- **`length_s`** is clamped to 1.5 to 4.0 s (`MIN_SLOT_S`, `MAX_WINDOW_S` of `phone_talking_cutaways`),
+  then shortened to stop before the next card or `take_s - TAIL_FREE_S`; under 1.5 s the idea is dropped.
+- **`quote`** is the transcript's own text for the matched words (punctuation and case as
+  transcribed), never the model's string.
+- **`skipped`** (`no_speech`, `too_short`, `too_long`, `no_room`) means no model call was made.
+  `SceneIdeas()` with `skipped=None` means the model looked and found nothing worth showing.
+- The model's own failures (`TerminalError` and subclasses) propagate unchanged, so a caller can tell
+  a refusal from a timeout. Nothing is persisted or sent to a client.
+
+## Model call
+
+`agents/scene_proposer.py` (`nova.plan.scene_proposer`, prompt `prompts/scene_proposer.txt`) is shown
+every sentence of the take (the existing `split_sentences`: terminal punctuation, a 0.8 s pause, a
+40-word cap), each with an integer id, its seconds, and whether a cover or a pause could start
+there (computed from the timing rules, so no idea is spent on a protected second). It also gets the
+clip records (`clip_record(...).prompt_view`, speech transcript left out) and the rendered brief.
+It answers up to six ideas, so a dropped idea does not shrink the set. It writes `sentence`,
+`quote`, `title`, `shows`, `mode` and `length_s`, never seconds. What is worth showing is the
+model's judgement (numbers, lists, places, comparisons, formations, steps); there is no word list or
+regex, per the language policy in `agents/DECISIONS.md`. `sensitive_io=True`: the transcript and
+request never reach traces.
+
 ## Failure list (written before the code)
 
 Each row is a way this can go wrong for a creator, and the guard that must hold. The replay eval
@@ -27,5 +78,37 @@ transcript and expects the idea to be dropped (or, for the Turkish rows, kept).
 | F11 | More than four ideas | A wall of options | The model may overshoot (six) so a dropped idea does not shrink the set; the service keeps the first four that pass. `over_limit` otherwise. |
 | F12 | A sentence is in the model's text but not the transcript's (model reworded a word) | The idea quotes words the creator did not say | The idea's `quote` returned to the caller is the transcript's own words for the matched span, never the model's string. |
 
-Evidence level: offline replay. The model answers in the eval are hand-authored over real
-transcripts, so they prove the checks around the model, not what the live model would answer.
+## Evidence
+
+`pytest tests/evals/test_scene_proposer_evals.py` (replay, no network, no spend) runs:
+
+- **Ten real Talking transcripts, 5 English and 5 Turkish** (`tests/fixtures/scene_idea_talks.json`).
+  Each entry names an existing fixture and the path to its word list, so the words are the repo's
+  real prod/whisper output and are not copied. Two are "nothing to show" talks (an English waiter
+  exchange, a Turkish chat about asking for likes); the expected answer is no ideas and no drops.
+- **Hand-authored model answers** for each. They go through the real agent (prompt render, JSON
+  parse) and the real service. Nothing here is a recorded model reply.
+- **One bad answer per failure row (22 controls)** replayed on the same real words, each with the
+  exact drop reason it must get. Mutating the service (use `overlay_generation._tokens`, ignore the
+  sentence id, drop the hook rule) turns the matching controls red.
+- An independent re-check of every kept idea from the raw words: the quote is what was said between
+  its two times, inside its own sentence; the scene keeps the speaker on screen and clear of cards
+  and of the other ideas.
+
+`docs/reviews/kri-1708/report.json` is the artifact: per talk the ideas (quote, time, mode, start,
+length) and drops, and per control the result.
+
+Sources of the ten transcripts and their take lengths are in the fixture. Three real-data findings
+shaped the code: a sentence can begin the instant the previous one ends (so words are handed to
+sentences in order, not by time); whisper writes a zero-length last word, so a take length equal to
+the last word's start loses that word; and `overlay_generation._tokens` treats `Işık` and `ışık` as
+different words, which is why this module folds with `app.text_fold.word_key`.
+
+### Not proven
+
+- What the live model answers. The answers are hand-authored, so "a transcript with nothing to show
+  returns no ideas" is proven for the checks around the model (an empty answer yields no ideas and
+  nothing invented), not for the model's own restraint. A paid live eval needs approval.
+- That the ideas are good. Taste is the model's and the prompt's; only the quote, the time and the
+  placement are checked.
+- Anything on a device. Nothing is rendered or routed.

@@ -1,0 +1,430 @@
+{
+ "about": "Ten real Talking-take transcripts (5 English, 5 Turkish) used by tests/evals/scene_ideas_replay.py. Words are NOT copied here: each entry names the existing fixture and the path to its word list, so the transcripts are provably the repo's real ones. `answer` is the model's reply and is HAND-AUTHORED by reading the transcript, not recorded from a live model. `expect.kept` lists the sentence ids that must survive, `expect.dropped` maps a sentence id to the reason the service must give.",
+ "talks": [
+  {
+   "id": "en_cigdem_food_marketing",
+   "language": "en",
+   "source": {
+    "file": "kri720_cigdem_take_a_words.json",
+    "pointer": []
+   },
+   "take_s": 20.0,
+   "take_s_source": "no recorded duration; the last word starts at 19.98 s and split_sentences drops a word that starts at take_s, so 20.0 is the smallest round value that keeps every word",
+   "archetype_evidence": "KRI-720 Cigdem take A: a creator talking to camera (S3 Talking take in docs/reviews/kri-720-multi-take-cleanup.md).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 3,
+      "quote": "NARS lip tint in a cinnamon roll",
+      "title": "Lip tint in a cinnamon roll",
+      "shows": "A lip tint stick pressed into a frosted cinnamon roll.",
+      "mode": "cover",
+      "length_s": 3.0
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     3
+    ],
+    "dropped": {}
+   }
+  },
+  {
+   "id": "en_carolina_cafe_dessert",
+   "language": "en",
+   "source": {
+    "file": "kri839_cafe_t2/t2_01_words.json",
+    "pointer": [
+     "spoken",
+     "words"
+    ]
+   },
+   "take_s": 24.6,
+   "take_s_source": "KRI-839 source note: 24.6 s clip",
+   "archetype_evidence": "KRI-839 cafe kit T2: Carolina's intro and ingredient list to camera; real local whisper.cpp words (word times are coarse).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 3,
+      "quote": "blackberry jam, cheese, dulce de leche, leche condensada, and whipped cream",
+      "title": "What is inside",
+      "shows": "A stacked list of the fillings: blackberry jam, cheese, dulce de leche, leche condensada, whipped cream.",
+      "mode": "cover",
+      "length_s": 4.0
+     },
+     {
+      "sentence": 2,
+      "quote": "traditional Colombian dessert",
+      "title": "A Colombian dessert",
+      "shows": "The dessert's name over a Colombian flag ribbon.",
+      "mode": "cover",
+      "length_s": 2.5
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     3,
+     2
+    ],
+    "dropped": {}
+   }
+  },
+  {
+   "id": "en_curvan_fashion_show",
+   "language": "en",
+   "source": {
+    "file": "kri1176_green3_restart.json",
+    "pointer": [
+     "words_source_time"
+    ]
+   },
+   "take_s": 31.223,
+   "take_s_source": "KRI-1176 take.duration_s (IMG_7231.MOV)",
+   "archetype_evidence": "KRI-1176 Green 3: a phone recording of a Talking take with a restarted sentence (prod job words).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 5,
+      "quote": "the whole show was filmed on Lumo phones, mounted on drones",
+      "title": "Phones on drones",
+      "shows": "Three drones each carrying a phone above a runway.",
+      "mode": "cover",
+      "length_s": 3.5
+     },
+     {
+      "sentence": 9,
+      "quote": "1 plus 1 equals 3",
+      "title": "1 + 1 = 3",
+      "shows": "The equation 1 + 1 = 3 written large.",
+      "mode": "cover",
+      "length_s": 2.5
+     },
+     {
+      "sentence": 2,
+      "quote": "Sunrise Fashion Show at Pamukkale",
+      "title": "Show at Pamukkale",
+      "shows": "Pamukkale's white terraces with the words Sunrise Fashion Show.",
+      "mode": "cover",
+      "length_s": 3.0
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     5,
+     9,
+     2
+    ],
+    "dropped": {}
+   }
+  },
+  {
+   "id": "en_vila_instagram_post",
+   "language": "en",
+   "source": {
+    "file": "../pipeline/fixtures/kri1345_yorum3_hearing.json",
+    "pointer": [
+     "whisper_words"
+    ]
+   },
+   "take_s": 39.96,
+   "take_s_source": "last word end (no recorded duration)",
+   "archetype_evidence": "KRI-1345 yorum3: a Kria iPhone test Talking take filmed by Yasin (prod job 7eba9903, whisper-1 words).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 4,
+      "quote": "We've been waiting for you for five years",
+      "title": "The first post",
+      "shows": "An Instagram caption card: Welcome, Lumo. We've been waiting for you for five years.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 14,
+      "quote": "Humor that speaks Gen Z beats corporate language",
+      "title": "Gen Z vs corporate",
+      "shows": "Two labels, humor and corporate language, with humor ahead.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 6,
+      "quote": "We call that an old friend",
+      "title": "The second post",
+      "shows": "An Instagram caption card: A hinge? We call that an old friend.",
+      "mode": "cover",
+      "length_s": 2.5
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     4,
+     14,
+     6
+    ],
+    "dropped": {}
+   }
+  },
+  {
+   "id": "en_provolone_napkins",
+   "language": "en",
+   "source": {
+    "file": "kri970_provolone_takes.json",
+    "pointer": [
+     "takes",
+     "T3",
+     "words"
+    ]
+   },
+   "take_s": 48.0,
+   "take_s_source": "KRI-970 about: the raw 48 s take",
+   "archetype_evidence": "KRI-970 Don Julio lunch kit T3: a raw take of a waiter exchange (speech-cleanup job 0d8d644f overlay_transcript); chatter between people.",
+   "answer": {
+    "ideas": []
+   },
+   "expect": {
+    "kept": [],
+    "dropped": {}
+   }
+  },
+  {
+   "id": "tr_fener_stat_teklifi",
+   "language": "tr",
+   "source": {
+    "file": "kri1151_insert_at_topic_b61b7673.json",
+    "pointer": [
+     "creator",
+     "words"
+    ]
+   },
+   "take_s": 94.633333,
+   "take_s_source": "KRI-1151 duration_s",
+   "archetype_evidence": "KRI-1151 prod job ae77b21e: the creator's 94.6 s Talking take (161 whisper words).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 2,
+      "quote": "70.000 kişilik Maltepe'de",
+      "title": "70.000 kişilik stat",
+      "shows": "70.000 sayısı ve Maltepe'de bir stadyum çizimi.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 8,
+      "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için projeyi tamamlamıştık",
+      "title": "Kadıköy 64.000'e çıkıyor",
+      "shows": "Kadıköy stadının 64.000 kişilik planı.",
+      "mode": "cover",
+      "length_s": 3.5
+     },
+     {
+      "sentence": 12,
+      "quote": "maç öncesi ve sonrası alkol satışı yasağı getirildi",
+      "title": "Alkol satış yasağı",
+      "shows": "Maç öncesi ve sonrası alkol satışı yasağı yazısı.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 5,
+      "quote": "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı",
+      "title": "24 Ekim açıklaması",
+      "shows": "24 Ekim tarihli bir takvim sayfası.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 17,
+      "quote": "Fenerbahçe'nin evi, tarihi, kimliği ve mirası",
+      "title": "Ev, tarih, kimlik, miras",
+      "shows": "Dört kelime sırayla belirir.",
+      "mode": "cover",
+      "length_s": 3.0
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     2,
+     8,
+     12,
+     5
+    ],
+    "dropped": {
+     "17": "over_limit"
+    }
+   }
+  },
+  {
+   "id": "tr_cusco_t2_depremde_inkalar",
+   "language": "tr",
+   "source": {
+    "file": "kri1502_cusco_t2/incident.json",
+    "pointer": [
+     "words"
+    ]
+   },
+   "take_s": 51.9,
+   "take_s_source": "KRI-1502 duration_s",
+   "archetype_evidence": "KRI-1502 Cusco DJI T2: one Turkish talking clip (prod job 887f89d6, whisper-1 words).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 10,
+      "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+      "title": "Simetri ve rezonans",
+      "shows": "Simetrik bir yapı sallanıp yıkılırken trapez bir yapı ayakta kalıyor.",
+      "mode": "segment",
+      "length_s": 4.0
+     },
+     {
+      "sentence": 6,
+      "quote": "Kilitli sistemler yıkılmayı zorlaştırıyor",
+      "title": "Kilitli taşlar",
+      "shows": "Birbirine kilitlenen taş blokların çizimi.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 16,
+      "quote": "Doğaya esnek, hareket edebilen esnek yapılar yaptı",
+      "title": "Esnek yapılar",
+      "shows": "Depremde sallanan ama yıkılmayan bir yapı.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 17,
+      "quote": "Bugün Japonların en çok İNKA'lardan etkilendiği söyleniyor",
+      "title": "Japonlar ve İnkalar",
+      "shows": "İnka taş duvarı ve Japonya bayrağı yan yana.",
+      "mode": "cover",
+      "length_s": 3.0
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     10,
+     6,
+     16
+    ],
+    "dropped": {
+     "17": "overlaps_idea"
+    }
+   }
+  },
+  {
+   "id": "tr_cusco_t3_uc_hayvan",
+   "language": "tr",
+   "source": {
+    "file": "kri1511_cusco_t3/sticker1.json",
+    "pointer": [
+     "words"
+    ]
+   },
+   "take_s": 45.1,
+   "take_s_source": "KRI-1627 duration_s",
+   "archetype_evidence": "KRI-1511/1627 Cusco DJI T3: one Turkish talking clip (prod job a4f7b702, whisper-1 words).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 6,
+      "quote": "bu üçünü temsili 3 hayvan kullanıyorlar",
+      "title": "Üç dünya, üç hayvan",
+      "shows": "Yılan, puma ve kondor üç sütunda yan yana.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 7,
+      "quote": "Yeraltını yılanla temsil ediyorlar",
+      "title": "Yeraltı: yılan",
+      "shows": "Yeraltı katmanında bir yılan.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 9,
+      "quote": "gökyüzünü kondor, kondorkuşu",
+      "title": "Gökyüzü: kondor",
+      "shows": "Gökyüzü katmanında uçan bir kondor.",
+      "mode": "cover",
+      "length_s": 3.0
+     },
+     {
+      "sentence": 3,
+      "quote": "İnkalar dünyayı 3 şekilde görüyor",
+      "title": "Üç katmanlı dünya",
+      "shows": "Üç katmanlı bir dünya çizimi.",
+      "mode": "cover",
+      "length_s": 3.0
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     6,
+     7,
+     9,
+     3
+    ],
+    "dropped": {}
+   }
+  },
+  {
+   "id": "tr_vlog_abonelik_sohbeti",
+   "language": "tr",
+   "source": {
+    "file": "kri632_t1_talking_words.json",
+    "pointer": []
+   },
+   "take_s": 37.476,
+   "take_s_source": "last word end (no recorded duration)",
+   "archetype_evidence": "KRI-632 Tigre T1: a Talking take of two people chatting about asking for likes (Tigre kit, #1587).",
+   "answer": {
+    "ideas": []
+   },
+   "expect": {
+    "kept": [],
+    "dropped": {}
+   }
+  },
+  {
+   "id": "tr_cusco_t1_koricancha",
+   "language": "tr",
+   "source": {
+    "file": "kri1626_cusco_t1/stutter.json",
+    "pointer": [
+     "words"
+    ]
+   },
+   "take_s": 19.9,
+   "take_s_source": "KRI-1626 about: 19.9 s",
+   "archetype_evidence": "KRI-1626 Cusco DJI T1: one Turkish talking clip (prod job d988bb99, whisper-1 words).",
+   "answer": {
+    "ideas": [
+     {
+      "sentence": 2,
+      "quote": "Coricancha sadece bir mimari harika değil",
+      "title": "Coricancha",
+      "shows": "Coricancha tapınağının adı ve kavisli taş duvarının çizimi.",
+      "mode": "cover",
+      "length_s": 3.0
+     }
+    ]
+   },
+   "expect": {
+    "kept": [
+     2
+    ],
+    "dropped": {}
+   }
+  }
+ ]
+}

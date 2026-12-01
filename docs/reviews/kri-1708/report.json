@@ -1,0 +1,875 @@
+{
+ "evidence_level": "offline replay: hand-authored model answers over real transcripts",
+ "agent": "nova.plan.scene_proposer",
+ "prompt_version": "2026-12-01-scenes-v1",
+ "talks": [
+  {
+   "id": "en_cigdem_food_marketing",
+   "language": "en",
+   "source": {
+    "file": "kri720_cigdem_take_a_words.json",
+    "pointer": []
+   },
+   "take_s": 20.0,
+   "words": 54,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "Lip tint in a cinnamon roll",
+     "shows": "A lip tint stick pressed into a frosted cinnamon roll.",
+     "mode": "cover",
+     "quote": "NARS lip tint in a cinnamon roll",
+     "quote_start_s": 12.24,
+     "quote_end_s": 13.94,
+     "start_s": 12.24,
+     "length_s": 3.0,
+     "sentence": 3
+    }
+   ],
+   "dropped": []
+  },
+  {
+   "id": "en_carolina_cafe_dessert",
+   "language": "en",
+   "source": {
+    "file": "kri839_cafe_t2/t2_01_words.json",
+    "pointer": [
+     "spoken",
+     "words"
+    ]
+   },
+   "take_s": 24.6,
+   "words": 40,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "What is inside",
+     "shows": "A stacked list of the fillings: blackberry jam, cheese, dulce de leche, leche condensada, whipped cream.",
+     "mode": "cover",
+     "quote": "blackberry jam, cheese, dulce de leche, leche condensada, and whipped cream.",
+     "quote_start_s": 13.96,
+     "quote_end_s": 22.88,
+     "start_s": 13.96,
+     "length_s": 4.0,
+     "sentence": 3
+    },
+    {
+     "title": "A Colombian dessert",
+     "shows": "The dessert's name over a Colombian flag ribbon.",
+     "mode": "cover",
+     "quote": "traditional Colombian dessert.",
+     "quote_start_s": 5.85,
+     "quote_end_s": 9.04,
+     "start_s": 5.85,
+     "length_s": 2.5,
+     "sentence": 2
+    }
+   ],
+   "dropped": []
+  },
+  {
+   "id": "en_curvan_fashion_show",
+   "language": "en",
+   "source": {
+    "file": "kri1176_green3_restart.json",
+    "pointer": [
+     "words_source_time"
+    ]
+   },
+   "take_s": 31.223,
+   "words": 88,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "Phones on drones",
+     "shows": "Three drones each carrying a phone above a runway.",
+     "mode": "cover",
+     "quote": "the whole show was filmed on Lumo phones, mounted on drones.",
+     "quote_start_s": 12.64,
+     "quote_end_s": 16.28,
+     "start_s": 12.64,
+     "length_s": 3.5,
+     "sentence": 5
+    },
+    {
+     "title": "1 + 1 = 3",
+     "shows": "The equation 1 + 1 = 3 written large.",
+     "mode": "cover",
+     "quote": "1 plus 1 equals 3",
+     "quote_start_s": 26.5,
+     "quote_end_s": 28.08,
+     "start_s": 26.5,
+     "length_s": 2.5,
+     "sentence": 9
+    },
+    {
+     "title": "Show at Pamukkale",
+     "shows": "Pamukkale's white terraces with the words Sunrise Fashion Show.",
+     "mode": "cover",
+     "quote": "Sunrise Fashion Show at Pamukkale.",
+     "quote_start_s": 3.56,
+     "quote_end_s": 5.46,
+     "start_s": 3.56,
+     "length_s": 3.0,
+     "sentence": 2
+    }
+   ],
+   "dropped": []
+  },
+  {
+   "id": "en_vila_instagram_post",
+   "language": "en",
+   "source": {
+    "file": "../pipeline/fixtures/kri1345_yorum3_hearing.json",
+    "pointer": [
+     "whisper_words"
+    ]
+   },
+   "take_s": 39.96,
+   "words": 107,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "The first post",
+     "shows": "An Instagram caption card: Welcome, Lumo. We've been waiting for you for five years.",
+     "mode": "cover",
+     "quote": "We've been waiting for you for five years.",
+     "quote_start_s": 10.48,
+     "quote_end_s": 12.54,
+     "start_s": 10.48,
+     "length_s": 3.0,
+     "sentence": 4
+    },
+    {
+     "title": "Gen Z vs corporate",
+     "shows": "Two labels, humor and corporate language, with humor ahead.",
+     "mode": "cover",
+     "quote": "Humor that speaks Gen Z beats corporate language.",
+     "quote_start_s": 34.26,
+     "quote_end_s": 37.14,
+     "start_s": 34.26,
+     "length_s": 3.0,
+     "sentence": 14
+    },
+    {
+     "title": "The second post",
+     "shows": "An Instagram caption card: A hinge? We call that an old friend.",
+     "mode": "cover",
+     "quote": "We call that an old friend.",
+     "quote_start_s": 14.58,
+     "quote_end_s": 15.96,
+     "start_s": 14.58,
+     "length_s": 2.5,
+     "sentence": 6
+    }
+   ],
+   "dropped": []
+  },
+  {
+   "id": "en_provolone_napkins",
+   "language": "en",
+   "source": {
+    "file": "kri970_provolone_takes.json",
+    "pointer": [
+     "takes",
+     "T3",
+     "words"
+    ]
+   },
+   "take_s": 48.0,
+   "words": 71,
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": []
+  },
+  {
+   "id": "tr_fener_stat_teklifi",
+   "language": "tr",
+   "source": {
+    "file": "kri1151_insert_at_topic_b61b7673.json",
+    "pointer": [
+     "creator",
+     "words"
+    ]
+   },
+   "take_s": 94.633333,
+   "words": 161,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "70.000 kişilik stat",
+     "shows": "70.000 sayısı ve Maltepe'de bir stadyum çizimi.",
+     "mode": "cover",
+     "quote": "70.000 kişilik Maltepe'de.",
+     "quote_start_s": 3.52,
+     "quote_end_s": 5.0,
+     "start_s": 3.52,
+     "length_s": 3.0,
+     "sentence": 2
+    },
+    {
+     "title": "Kadıköy 64.000'e çıkıyor",
+     "shows": "Kadıköy stadının 64.000 kişilik planı.",
+     "mode": "cover",
+     "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için projeyi tamamlamıştık.",
+     "quote_start_s": 25.66,
+     "quote_end_s": 30.42,
+     "start_s": 25.66,
+     "length_s": 3.5,
+     "sentence": 8
+    },
+    {
+     "title": "Alkol satış yasağı",
+     "shows": "Maç öncesi ve sonrası alkol satışı yasağı yazısı.",
+     "mode": "cover",
+     "quote": "maç öncesi ve sonrası alkol satışı yasağı getirildi?",
+     "quote_start_s": 46.92,
+     "quote_end_s": 49.96,
+     "start_s": 46.92,
+     "length_s": 3.0,
+     "sentence": 12
+    },
+    {
+     "title": "24 Ekim açıklaması",
+     "shows": "24 Ekim tarihli bir takvim sayfası.",
+     "mode": "cover",
+     "quote": "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı.",
+     "quote_start_s": 10.82,
+     "quote_end_s": 15.2,
+     "start_s": 10.82,
+     "length_s": 3.0,
+     "sentence": 5
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "over_limit",
+     "sentence": 17,
+     "quote": "Fenerbahçe'nin evi, tarihi, kimliği ve mirası",
+     "title": "Ev, tarih, kimlik, miras"
+    }
+   ]
+  },
+  {
+   "id": "tr_cusco_t2_depremde_inkalar",
+   "language": "tr",
+   "source": {
+    "file": "kri1502_cusco_t2/incident.json",
+    "pointer": [
+     "words"
+    ]
+   },
+   "take_s": 51.9,
+   "words": 97,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "Simetri ve rezonans",
+     "shows": "Simetrik bir yapı sallanıp yıkılırken trapez bir yapı ayakta kalıyor.",
+     "mode": "segment",
+     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor.",
+     "quote_start_s": 20.88,
+     "quote_end_s": 24.9,
+     "start_s": 24.9,
+     "length_s": 4.0,
+     "sentence": 10
+    },
+    {
+     "title": "Kilitli taşlar",
+     "shows": "Birbirine kilitlenen taş blokların çizimi.",
+     "mode": "cover",
+     "quote": "Kilitli sistemler yıkılmayı zorlaştırıyor.",
+     "quote_start_s": 13.96,
+     "quote_end_s": 16.22,
+     "start_s": 13.96,
+     "length_s": 3.0,
+     "sentence": 6
+    },
+    {
+     "title": "Esnek yapılar",
+     "shows": "Depremde sallanan ama yıkılmayan bir yapı.",
+     "mode": "cover",
+     "quote": "Doğaya esnek, hareket edebilen esnek yapılar yaptı.",
+     "quote_start_s": 41.96,
+     "quote_end_s": 44.14,
+     "start_s": 41.96,
+     "length_s": 3.0,
+     "sentence": 16
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "overlaps_idea",
+     "sentence": 17,
+     "quote": "Bugün Japonların en çok İNKA'lardan etkilendiği söyleniyor",
+     "title": "Japonlar ve İnkalar"
+    }
+   ]
+  },
+  {
+   "id": "tr_cusco_t3_uc_hayvan",
+   "language": "tr",
+   "source": {
+    "file": "kri1511_cusco_t3/sticker1.json",
+    "pointer": [
+     "words"
+    ]
+   },
+   "take_s": 45.1,
+   "words": 63,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "Üç dünya, üç hayvan",
+     "shows": "Yılan, puma ve kondor üç sütunda yan yana.",
+     "mode": "cover",
+     "quote": "bu üçünü temsili 3 hayvan kullanıyorlar.",
+     "quote_start_s": 12.26,
+     "quote_end_s": 14.12,
+     "start_s": 12.26,
+     "length_s": 3.0,
+     "sentence": 6
+    },
+    {
+     "title": "Yeraltı: yılan",
+     "shows": "Yeraltı katmanında bir yılan.",
+     "mode": "cover",
+     "quote": "Yeraltını yılanla temsil ediyorlar.",
+     "quote_start_s": 15.6,
+     "quote_end_s": 17.42,
+     "start_s": 15.6,
+     "length_s": 3.0,
+     "sentence": 7
+    },
+    {
+     "title": "Gökyüzü: kondor",
+     "shows": "Gökyüzü katmanında uçan bir kondor.",
+     "mode": "cover",
+     "quote": "gökyüzünü kondor, kondorkuşu.",
+     "quote_start_s": 21.04,
+     "quote_end_s": 22.98,
+     "start_s": 21.04,
+     "length_s": 3.0,
+     "sentence": 9
+    },
+    {
+     "title": "Üç katmanlı dünya",
+     "shows": "Üç katmanlı bir dünya çizimi.",
+     "mode": "cover",
+     "quote": "İnkalar dünyayı 3 şekilde görüyor.",
+     "quote_start_s": 4.86,
+     "quote_end_s": 7.0,
+     "start_s": 4.86,
+     "length_s": 3.0,
+     "sentence": 3
+    }
+   ],
+   "dropped": []
+  },
+  {
+   "id": "tr_vlog_abonelik_sohbeti",
+   "language": "tr",
+   "source": {
+    "file": "kri632_t1_talking_words.json",
+    "pointer": []
+   },
+   "take_s": 37.476,
+   "words": 102,
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": []
+  },
+  {
+   "id": "tr_cusco_t1_koricancha",
+   "language": "tr",
+   "source": {
+    "file": "kri1626_cusco_t1/stutter.json",
+    "pointer": [
+     "words"
+    ]
+   },
+   "take_s": 19.9,
+   "words": 29,
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "Coricancha",
+     "shows": "Coricancha tapınağının adı ve kavisli taş duvarının çizimi.",
+     "mode": "cover",
+     "quote": "Coricancha sadece bir mimari harika değil,",
+     "quote_start_s": 9.92,
+     "quote_end_s": 12.74,
+     "start_s": 9.92,
+     "length_s": 3.0,
+     "sentence": 2
+    }
+   ],
+   "dropped": []
+  }
+ ],
+ "controls": [
+  {
+   "id": "invented_quote",
+   "failure": "F1",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "not_said",
+     "sentence": 5,
+     "quote": "the drones carried a camera crew and a catering van",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "one_word_paraphrase",
+   "failure": "F1",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "not_said",
+     "sentence": 9,
+     "quote": "1 plus 1 makes 3",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": "a fuzzy matcher (ground_excerpt) would accept this as a quote"
+  },
+  {
+   "id": "real_words_wrong_sentence",
+   "failure": "F2",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "wrong_sentence",
+     "sentence": 2,
+     "quote": "1 plus 1 equals 3",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "turkish_uppercase_dotted_i",
+   "failure": "F3",
+   "talk": "tr_cusco_t2_depremde_inkalar",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "Modern Mühendislik İNKA'lardan",
+     "quote_start_s": 2.16,
+     "quote_end_s": 3.88,
+     "start_s": 2.5,
+     "length_s": 3.0,
+     "sentence": 2
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "İ in the quote, İNKA'lardan in the words"
+  },
+  {
+   "id": "turkish_uppercase_dotless_i",
+   "failure": "F3",
+   "talk": "tr_cusco_t3_uc_hayvan",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "bu üçünü temsili 3 hayvan kullanıyorlar.",
+     "quote_start_s": 12.26,
+     "quote_end_s": 14.12,
+     "start_s": 12.26,
+     "length_s": 3.0,
+     "sentence": 6
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "I in KULLANIYORLAR for the transcript's dotless ı"
+  },
+  {
+   "id": "turkish_lowercase_for_dotted_capital",
+   "failure": "F3",
+   "talk": "tr_cusco_t3_uc_hayvan",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "İnkalar dünyayı 3 şekilde görüyor.",
+     "quote_start_s": 4.86,
+     "quote_end_s": 7.0,
+     "start_s": 4.86,
+     "length_s": 3.0,
+     "sentence": 3
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "inkalar for the transcript's İnkalar"
+  },
+  {
+   "id": "turkish_diacritic_stripped_is_not_verbatim",
+   "failure": "F3",
+   "talk": "tr_cusco_t3_uc_hayvan",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "not_said",
+     "sentence": 3,
+     "quote": "Inkalar dunyayi 3 sekilde goruyor",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": "the fold keeps ş/ü/ö/ğ: a quote the model respelled is not what was said"
+  },
+  {
+   "id": "card_over_the_quote",
+   "failure": "F4",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "overlaps_card",
+     "sentence": 2,
+     "quote": "70.000 kişilik Maltepe'de",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "card_after_the_quote_shortens_the_cover",
+   "failure": "F4",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için",
+     "quote_start_s": 25.66,
+     "quote_end_s": 29.16,
+     "start_s": 25.66,
+     "length_s": 2.34,
+     "sentence": 8
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "the cover stops where the next card starts"
+  },
+  {
+   "id": "pause_inside_a_card",
+   "failure": "F4",
+   "talk": "tr_cusco_t2_depremde_inkalar",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "overlaps_card",
+     "sentence": 10,
+     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "empty_transcript",
+   "failure": "F5",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [],
+   "skipped": "no_speech",
+   "note": ""
+  },
+  {
+   "id": "very_short_transcript",
+   "failure": "F6",
+   "talk": "en_cigdem_food_marketing",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [],
+   "skipped": "too_short",
+   "note": "'Wait, the light, okay.'"
+  },
+  {
+   "id": "quote_across_two_sentences",
+   "failure": "F7",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "quote_spans_sentences",
+     "sentence": 4,
+     "quote": "Lumo was the show's technology partner. The patterns were drawn",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "said_inside_the_first_2_5_seconds",
+   "failure": "F8",
+   "talk": "en_vila_instagram_post",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "in_hook",
+     "sentence": 1,
+     "quote": "Okay, starting",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "quote_running_into_the_hook_starts_at_2_5",
+   "failure": "F8",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "Fenerbahçe'ye yeni bir stat teklif edildi.",
+     "quote_start_s": 1.0,
+     "quote_end_s": 3.2,
+     "start_s": 2.5,
+     "length_s": 3.0,
+     "sentence": 1
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "said 1.0-3.2 s: the scene starts at 2.5 s, the speaker keeps the first 2.5 s"
+  },
+  {
+   "id": "cover_in_the_last_second",
+   "failure": "F8",
+   "talk": "en_cigdem_food_marketing",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "in_tail",
+     "sentence": 4,
+     "quote": "Mira's perfume on a stack of pancakes",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "pause_after_the_last_sentence",
+   "failure": "F8",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "in_tail",
+     "sentence": 10,
+     "quote": "So what did you think of this collaboration",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "two_ideas_one_sentence",
+   "failure": "F9",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "1 plus 1",
+     "quote_start_s": 26.5,
+     "quote_end_s": 27.38,
+     "start_s": 26.5,
+     "length_s": 3.0,
+     "sentence": 9
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "sentence_taken",
+     "sentence": 9,
+     "quote": "equals 3 story",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "two_covers_overlap_in_time",
+   "failure": "F9",
+   "talk": "tr_cusco_t3_uc_hayvan",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "bu üçünü temsili 3 hayvan kullanıyorlar.",
+     "quote_start_s": 12.26,
+     "quote_end_s": 14.12,
+     "start_s": 12.26,
+     "length_s": 4.0,
+     "sentence": 6
+    }
+   ],
+   "dropped": [
+    {
+     "reason": "overlaps_idea",
+     "sentence": 7,
+     "quote": "Yeraltını yılanla temsil ediyorlar",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "cover_over_a_kept_pause",
+   "failure": "F9",
+   "talk": "tr_cusco_t2_depremde_inkalar",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "segment",
+     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor.",
+     "quote_start_s": 20.88,
+     "quote_end_s": 24.9,
+     "start_s": 24.9,
+     "length_s": 3.0,
+     "sentence": 10
+    },
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "Simetri olması bir sıkıntı.",
+     "quote_start_s": 26.0,
+     "quote_end_s": 26.96,
+     "start_s": 26.0,
+     "length_s": 4.0,
+     "sentence": 11
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "the pause is at 24.9 s; the next cover starts at 26.0 s, clear of it"
+  },
+  {
+   "id": "unknown_sentence_id",
+   "failure": "F1",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "unknown_sentence",
+     "sentence": 99,
+     "quote": "1 plus 1 equals 3",
+     "title": "t"
+    }
+   ],
+   "skipped": null,
+   "note": ""
+  },
+  {
+   "id": "model_quote_is_reworded_the_returned_quote_is_not",
+   "failure": "F12",
+   "talk": "en_curvan_fashion_show",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "In short, it's a real 1 plus 1 equals 3 story.",
+     "quote_start_s": 25.06,
+     "quote_end_s": 28.58,
+     "start_s": 25.06,
+     "length_s": 3.0,
+     "sentence": 9
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "returned quote is the transcript's text, with its punctuation"
+  }
+ ],
+ "passed": true
+}
