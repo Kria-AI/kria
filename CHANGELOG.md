@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.76.0] - 2026-12-01
+
+### Changed
+- fix(ios): toPixels ends on the frame after the bubble's commit (KRI-1686) (#2609) <!-- release-pr: 2609 -->
+
 ## [0.91.75.0] - 2026-12-01
 
 ### Changed
