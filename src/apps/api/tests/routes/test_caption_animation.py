@@ -111,7 +111,7 @@ def test_phases_on_one_line_persist_draw_and_read_back_on_that_line_only(monkeyp
     assert _phases(layers["caption-1"]) == SLIDE_PULSE
     assert layers["caption-1"].effect == "none"
     assert _phases(layers["caption-0"]) is None
-    assert layers["caption-0"].effect == "pop-in"
+    assert layers["caption-0"].effect == "fade-in"
 
     (variant,) = gj._variants_for_response(job)
     assert variant["caption_cues"][1]["animation_phases"] == SLIDE_PULSE
@@ -149,12 +149,12 @@ def test_the_default_animates_lines_without_their_own_and_a_line_override_wins(m
     layers = _captions(job)
     assert [_phases(layers[key]) for key in ("caption-0", "caption-1")] == [SLIDE_PULSE] * 2
 
-    # Clearing the default (explicit null) returns every line to today's pop-in.
+    # Clearing the default (explicit null) returns every line to today's fade-in.
     save(job, caption_meta=gj.EditorCommitCaptionMeta(animation_phases=None))
     assert "caption_animation_phases" not in job.assembly_plan["variants"][0]
     layers = _captions(job)
     assert [(layers[k].effect, _phases(layers[k])) for k in ("caption-0", "caption-1")] == [
-        ("pop-in", None)
+        ("fade-in", None)
     ] * 2
 
 
@@ -219,7 +219,7 @@ def test_the_kill_switch_compiles_stored_phases_as_before(monkeypatch):
     save(job, caption_cues=[_CUES[0], {**_CUES[1], "animation_phases": FADE}])
     assert job.assembly_plan["variants"][0]["caption_cues"][1]["animation_phases"] == FADE
     assert all(
-        layer.effect == "pop-in" and layer.animation_phases is None
+        layer.effect == "fade-in" and layer.animation_phases is None
         for layer in _captions(job).values()
     )
     (variant,) = gj._variants_for_response(job)
@@ -348,7 +348,7 @@ def test_song_captions_animate_hidden_then_shown_with_a_row_override_that_surviv
     for text, layers in _lyric_lines(job).items():
         if text == own_line:
             assert [p and p["loop"] for p in _line_phases(layers)] == ["bounce"] * len(layers)
-            assert _line_phases(layers)[0]["entrance"] == "pop"
+            assert _line_phases(layers)[0]["entrance"] == "fade"
         else:
             assert _line_phases(layers) == _fade_line(len(layers))
 

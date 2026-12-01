@@ -401,7 +401,7 @@ def test_topic_labels_must_be_label_shaped(
 
     if keep:
         assert [item["text"] for item in result.elements] == [topic]
-        assert result.elements[0]["effect"] == "pop-in"
+        assert result.elements[0]["effect"] == "fade-in"
         assert not result.rejected
     else:
         assert result.elements == ()

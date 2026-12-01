@@ -6210,7 +6210,7 @@ def _apply_guided_caption_meta(
         if own.get("size_px") is not None:
             patch["size_px"] = own["size_px"]
         if meta.get("style") == "word":
-            patch["effect"] = "pop-in"
+            patch["effect"] = "fade-in"
         elif meta.get("style") == "sentence":
             patch["effect"] = "static"
         revised.append(element.model_copy(update=patch) if patch else element)

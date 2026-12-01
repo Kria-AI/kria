@@ -255,7 +255,7 @@ class PhoneCaptionLook:
     # KRI-1007: the all-captions animation default (`TextAnimationPhases` dump) from
     # ``caption_meta.animation_phases`` for cues without their own ``animation_phases``.
     # It wins over ``animation_phases`` (the appearance default) and keeps the karaoke
-    # sweep. None keeps today's pop-in / karaoke timing.
+    # sweep. None keeps today's fade-in / karaoke timing.
     default_animation_phases: dict | None = None
     line_overrides: dict | None = None
     # Qendresa item 12 (the caption shape). ``box_color`` draws every caption in a rounded box of
@@ -653,11 +653,11 @@ def compile_caption_layers(
 
     ``style``:
       - ``"sentence"`` (default) -- the cloud's "plain" bottom-third look:
-        one `PortableTextLayer` per cue, ``effect="pop-in"``.
+        one `PortableTextLayer` per cue, ``effect="fade-in"``.
       - ``"word"`` -- the cloud's word-pop look: a cue WITH per-word timings
         (``cue["words"]``) compiles to ``effect="karaoke-line"`` with a lime
         highlight sweeping word-by-word (`KaraokeContent`); a cue WITHOUT
-        word timings falls back to the same ``"pop-in"`` sentence layer
+        word timings falls back to the same ``"fade-in"`` sentence layer
         ``style="sentence"`` would have produced, rather than dropping the
         cue or raising.
 
@@ -798,7 +798,7 @@ def compile_caption_layers(
                     "typewriter" if "typewriter" in (phases["entrance"], phases["exit"]) else "none"
                 )
             else:
-                overlay["effect"] = "pop-in"
+                overlay["effect"] = "fade-in"
             try:
                 layer, _font = compile_text_overlay(overlay, layer_id=layer_id, canvas=canvas)
             except Exception as exc:  # noqa: BLE001 - untrusted transcript/edited cue content
@@ -1020,7 +1020,7 @@ def _translation_layer(
             "typewriter" if "typewriter" in (phases["entrance"], phases["exit"]) else "none"
         )
     else:
-        overlay["effect"] = "pop-in"
+        overlay["effect"] = "fade-in"
 
     # One row: shrink to fit the width budget, never below 24 px.
     typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
