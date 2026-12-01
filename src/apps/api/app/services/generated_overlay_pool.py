@@ -6,8 +6,8 @@ Two kinds, each behind its own switch:
   review (``accept_generated_media`` marks the operation accepted;
   ``KRIA_SUGGESTION_GENERATED_OVERLAY_ENABLED``);
 * a ready generated scene (``services/generated_scenes``), which the creator asked for, so there
-  is no separate review (``GENERATED_SCENES_ENABLED`` and its account list). A scene is placed
-  only full screen.
+  is no separate review (``GENERATED_SCENES_ENABLED`` and its account list). ``add_overlay``
+  places a scene only full screen.
 
 Both are ready rows in the item's Visuals pool, and both are placed in two steps that share
 this module's rule:

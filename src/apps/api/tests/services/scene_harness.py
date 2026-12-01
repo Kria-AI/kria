@@ -80,6 +80,9 @@ class Bucket:
         self.objects[path] = Path(local).read_bytes()
         return storage.ObjectMetadata(path, STORED_GENERATION, None, len(self.objects[path]), mime)
 
+    def put(self, local, path, content_type=None):  # noqa: ANN001, ANN201
+        self.objects[path] = Path(local).read_bytes()
+
     def download(self, path, local, *, generation):  # noqa: ANN001, ANN201
         assert generation == STORED_GENERATION, (path, generation)
         Path(local).write_bytes(self.objects[path])
@@ -93,6 +96,7 @@ class Bucket:
 def install_bucket(monkeypatch) -> Bucket:  # noqa: ANN001
     store = Bucket()
     monkeypatch.setattr(storage, "upload_local_file_immutable", store.upload)
+    monkeypatch.setattr(storage, "upload_local_file", store.put)
     monkeypatch.setattr(storage, "download_generation_to_file", store.download)
     monkeypatch.setattr(storage, "object_metadata", store.metadata)
     return store

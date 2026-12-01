@@ -21,9 +21,10 @@ Failure list (written before the code; each row is a test below):
       limit refuses the next new scene, and a repeat of an earlier one is not counted.
   L9  cloud rendering off and native-device-only on: the scene is still made (no Job).
   L10 the ready row is a Visuals video with the facts a pool video records, its Turkish title
-      kept, its document and prompt kept for a remake.
-  L11 a scene is shown only where the creator picked it: the pool's stale-analysis sweep never
-      sends it to (paid) re-analysis, and the Talking transcript matcher never places it.
+      kept, its document and prompt kept for a remake, and the backfill task makes its poster.
+  L11 (added after the audit of pool readers, not before the code) the pool's stale-analysis
+      sweep never sends a scene to (paid) re-analysis, and the Talking transcript matcher never
+      places it on its own.
 """
 
 from __future__ import annotations
@@ -354,6 +355,13 @@ def test_l10_the_ready_scene_is_a_visuals_video_and_keeps_its_source(owner):  # 
         )
     assert source.prompt == "Our 4-3-3 with the winger's run"
     assert source.doc["nodes"][0]["text"] == "Our 4-3-3"
+
+    from app.tasks.autoplace import generate_pool_asset_preview
+
+    generate_pool_asset_preview(str(asset.id))
+    (asset,) = scene_assets(owner)
+    assert asset.preview_gcs_path in owner.bucket.objects, "the Visuals grid gets a poster"
+    assert asset.media_status == "ready"
 
 
 # ── L11: placed only where picked ────────────────────────────────────────────────────

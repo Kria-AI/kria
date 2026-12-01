@@ -44,8 +44,8 @@ _DURATION_SLACK_S = 0.1
 
 
 def is_generated_scene(analysis: object) -> bool:
-    """A Visuals row Kria rendered from a scene document. It is placed where the creator picked
-    it and nowhere else: matchers skip it, and it never goes to (paid) pool re-analysis."""
+    """A Visuals row Kria rendered from a scene document. The overlay and block matchers skip
+    it (it was made for the passage the creator picked) and it never goes to paid re-analysis."""
     return isinstance(analysis, dict) and analysis.get("source") == GENERATED_SCENE_SOURCE
 
 

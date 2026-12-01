@@ -341,11 +341,17 @@ with the codec facts a pool video records, `has_audio: false`, and the title
 the same task that backfills any video's. The operation keeps the checked
 document (`scene_doc`) and the prompt (`request_metadata.prompt`).
 
-A scene is shown only where the creator picked it. The Talking transcript
-matcher, the cloud overlay matcher, the visual-block planner, the stale-analysis
-refresh (paid re-analysis) and on-demand clip questions all skip rows with that
-source. It lives under the owner's pool prefix, so retention and account
-erasure treat it like any other Visual.
+Five readers skip rows with that source: the Talking transcript matcher, the
+cloud overlay matcher, the visual-block planner, the stale-analysis refresh
+(paid re-analysis that would also overwrite the row) and on-demand clip
+questions. Every other reader of ready pool rows still treats a scene as an
+ordinary Visuals video: the unified montage and guided story pools, the
+speaker-background pool, strategy-named cards and the ending clip, slides and
+Smart Captions. Chat's `set_overlay_display` and `patch_overlay` can still move a
+placed scene card on top of the video; only `add_overlay` refuses `pip`.
+Whether those should skip scenes too is open for KRI-1709. It lives under the
+owner's pool prefix, so retention and account erasure treat it like any other
+Visual.
 
 ### Placement
 
