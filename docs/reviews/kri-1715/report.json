@@ -4,7 +4,7 @@
   "scenes": [
     {
       "name": "big_number",
-      "asset_id": "visual-6687e7a8-becc-4013-8a38-01f1bf391c94",
+      "asset_id": "visual-ad1059b9-4141-4c88-9db6-e2e4b39272ae",
       "start_s": 0.0,
       "end_s": 3.0,
       "file": "scene-big_number.mp4",
@@ -13,7 +13,7 @@
     },
     {
       "name": "comparison",
-      "asset_id": "visual-635c0f4c-944f-40dc-9e7a-31f6202cf8d5",
+      "asset_id": "visual-aa9d444c-8581-4714-b312-6f8f1df1f4a6",
       "start_s": 5.768,
       "end_s": 8.768,
       "file": "scene-comparison.mp4",
@@ -101,7 +101,7 @@
     "after": "after.png"
   },
   "montage": "montage.png",
-  "code_revision": "598d48718dc7eb571bcfdfeab1cf26a832d85852",
+  "code_revision": "325bb695524ef4a9747fc9af807f008e92ea60fb",
   "platform": "iPhone 17 Pro simulator, iOS 27.2 runtime (24B8117), real KriaMediaEngine export",
   "command": "scripts/ios/generated-scene-render-e2e.py prepare --mode segment; DeviceMontageRenderE2ETests/testTalkingHeadCutawayRendersOnTheIPhone; scripts/ios/generated-scene-render-e2e.py check"
 }
