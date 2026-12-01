@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.97.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene_set thread event (#2629) <!-- release-pr: 2629 -->
+
 ## [0.91.96.0] - 2026-12-01
 
 ### Changed
