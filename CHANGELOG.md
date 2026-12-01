@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.70.0] - 2026-12-01
+
+### Changed
+- perf(ios): Save and reopen reuse unchanged editor clips (KRI-1677) (#2600) <!-- release-pr: 2600 -->
+
 ## [0.91.69.0] - 2026-12-01
 
 ### Changed
