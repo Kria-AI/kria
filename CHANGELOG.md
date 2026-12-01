@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.80.0] - 2026-12-01
+
+### Changed
+- perf(api): probe attached uploads before taking the owner media fence (KRI-1701) (#2612) <!-- release-pr: 2612 -->
+
 ## [0.91.79.0] - 2026-12-01
 
 ### Changed
