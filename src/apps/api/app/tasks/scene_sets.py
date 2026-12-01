@@ -9,10 +9,14 @@ from __future__ import annotations
 import structlog
 
 from app.config import settings
+from app.services import scene_set_backend
 from app.services.scene_set_open import open_server_set
 from app.worker import celery_app
 
 log = structlog.get_logger()
+
+# The worker opens server sets with the backend of its own process.
+scene_set_backend.install()
 
 
 @celery_app.task(

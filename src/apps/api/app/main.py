@@ -76,6 +76,7 @@ from app.routes import (
     uploads,
     waitlist,
 )
+from app.services import scene_set_backend
 from app.services.client_protocol import set_client_features, set_client_protocol
 from app.services.ios_device_admission import http_creation_mutation_admission
 
@@ -449,6 +450,7 @@ app.include_router(
     overlay_generation.thread_router, prefix="/creation-threads", tags=["generated-media"]
 )
 app.include_router(scene_sets.thread_router, prefix="/creation-threads", tags=["generated-scenes"])
+scene_set_backend.install()
 app.include_router(creator_agent.router, prefix="/plan-items", tags=["creator-agent"])
 app.include_router(creator_workspace.router, prefix="/content-plans", tags=["creator-workspace"])
 app.include_router(manual_drafts.router, prefix="/plan-items", tags=["plan-items"])
