@@ -9412,6 +9412,22 @@
         }
       }
     },
+    "Change “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "„%@“ ändern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "“%@” sahnesini değiştir"
+          }
+        }
+      }
+    },
     "Changed" : {
       "localizations" : {
         "de" : {
@@ -12732,6 +12748,22 @@
         }
       }
     },
+    "Couldn’t load this scene’s words." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Text dieser Szene konnte nicht geladen werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahnenin yazıları yüklenemedi."
+          }
+        }
+      }
+    },
     "Couldn’t make a new version." : {
       "localizations" : {
         "de" : {
@@ -15974,6 +16006,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ifadeyi düzenle"
+          }
+        }
+      }
+    },
+    "Edit words" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Text bearbeiten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yazıları düzenle"
           }
         }
       }
@@ -20977,6 +21025,22 @@
         }
       }
     },
+    "Kria is already making a new version of this scene." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria erstellt bereits eine neue Version dieser Szene."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria bu sahnenin yeni bir sürümünü zaten yapıyor."
+          }
+        }
+      }
+    },
     "Kria is arranging your post…" : {
       "localizations" : {
         "de" : {
@@ -23357,6 +23421,22 @@
         }
       }
     },
+    "Making a new version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Neue Version wird erstellt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeni sürüm yapılıyor"
+          }
+        }
+      }
+    },
     "Making your AI voice…" : {
       "localizations" : {
         "de" : {
@@ -24837,6 +24917,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria'da yapabileceğin yeni şeyler, en yeniler başta."
+          }
+        }
+      }
+    },
+    "New version added" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Neue Version hinzugefügt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yeni sürüm eklendi"
           }
         }
       }
@@ -44090,6 +44186,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu kayıtlı kompozisyon özgün animasyonunu korur."
+          }
+        }
+      }
+    },
+    "This scene changed since you opened it. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Szene hat sich geändert, seit du sie geöffnet hast. Versuch es noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu sahne sen açtıktan sonra değişti. Tekrar dene."
           }
         }
       }
