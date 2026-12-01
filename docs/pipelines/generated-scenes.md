@@ -398,7 +398,7 @@ with it: the same scene 20 times, one scene, one scene re-worded and re-coloured
 a collapse in Turkish only (all must fail) and the 10 of 20 boundary (must pass). Outputs
 `.scene-variety/report.json`; where the scene renderer runs, also `montage.png` (three frames per
 scene, labelled with its layout) and `pixel_check` (the frame check's free half over every
-scene). In CI it is `tests/pipeline/test_scene_variety.py` in the `test-api` shards
+scene's MP4, made and decoded as the make path will: `render_scene`, then `frames_from_video`). In CI it is `tests/pipeline/test_scene_variety.py` in the `test-api` shards
 (documents only: the job has no Deno), journey `kri-1718-scene-variety-frame-check`.
 
 **Reference intake**: `python -m app.cli.scene_intake` (`draft`, `review`, `approve`) turns a
@@ -417,8 +417,11 @@ idempotency_key=)` in `app/services/scene_frame_check.py` looks at three frames 
 (`scene_frames.check_frames`: first legible, settled, and between) and returns `pass`, `fail` or
 `unchecked`, with `next_step(attempt)`: `keep`, `remake` (first fail) or `fallback` (second
 fail, the designer's `simplified` scene). The free pixel reading runs first
-(`app/pipeline/scene_frames.py`: black or empty frame, text missing, low contrast, text on a busy
-background); a pixel fail never makes a paid call. Frames the pixels pass go once to
+(`app/pipeline/scene_frames.py`: black frame, empty settled frame, text missing, low contrast,
+text on a busy background; text is judged only where it is at full strength); a pixel fail never
+makes a paid call. It also catches what the checker and the renderer's own text verdict cannot:
+the `late_panel` case, a light panel fading in behind white text after the frame the renderer
+reads that text at. Frames the pixels pass go once to
 `nova.compose.scene_frame_check` (OpenAI vision through the bounded image transport) on its own
 ledger capability `scene_frame_check`, budget `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` (default
 `0`: every reserve is refused and the scene is `unchecked`). A budget stop, a ledger outage, an
