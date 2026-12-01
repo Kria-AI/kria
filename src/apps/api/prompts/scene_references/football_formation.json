@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "duration_frames": 180,
+  "background": {"type": "field", "pattern": "grid", "color": "#0E1A12", "ink": "#FFFFFF", "ink_opacity": 0.06, "speed": 0.5},
+  "nodes": [
+    {
+      "id": "title", "type": "text", "text": "Our 4-3-3", "size": 64, "width": 900, "max_lines": 1,
+      "x": 540, "y": 150,
+      "keyframes": {
+        "opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}],
+        "y": [{"frame": 0, "value": 172}, {"frame": 14, "value": 150, "easing": "ease-out-cubic"}]
+      }
+    },
+    {
+      "id": "pitch", "type": "pitch", "x": 540, "y": 670, "width": 620, "height": 940,
+      "formation": "4-3-3", "team_color": "#C62828", "start_frame": 4,
+      "players": [
+        {"number": 1, "name": "GK"},
+        {"number": 3, "name": "LB"}, {"number": 4, "name": "CB"}, {"number": 5, "name": "CB"}, {"number": 2, "name": "RB"},
+        {"number": 8, "name": "CM"}, {"number": 6, "name": "DM"}, {"number": 10, "name": "CM"},
+        {"number": 11, "name": "LW"}, {"number": 9, "name": "ST"}, {"number": 7, "name": "RW"}
+      ]
+    },
+    {
+      "id": "run", "type": "arrow", "x": 540, "y": 670, "color": "#FFD400", "width": 9, "head": 34, "smooth": true,
+      "points": [[-140, -236], [-110, -320], [-40, -380]],
+      "keyframes": {
+        "draw": [{"frame": 70, "value": 0}, {"frame": 104, "value": 1, "easing": "ease-in-out-cubic"}]
+      }
+    }
+  ]
+}

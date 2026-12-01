@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "duration_frames": 180,
+  "background": {"type": "gradient", "colors": ["#1B1B3A", "#3D1C5C"], "angle": 90},
+  "nodes": [
+    {
+      "id": "title", "type": "text", "text": "Film a hook in 3 steps", "size": 72, "width": 900,
+      "max_lines": 2, "x": 540, "y": 260,
+      "keyframes": {
+        "opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}],
+        "scale": [{"frame": 0, "value": 0.94}, {"frame": 14, "value": 1, "easing": "ease-out-cubic"}]
+      }
+    },
+    {
+      "id": "steps", "type": "list", "x": 540, "y": 720, "width": 920,
+      "items": ["Start mid-action", "Say the payoff first", "Cut every pause"],
+      "size": 56, "accent": "#FFD400", "start_frame": 14, "stagger_frames": 8
+    }
+  ]
+}
