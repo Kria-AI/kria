@@ -471,7 +471,12 @@ class Chat:
     turn_ids: list[uuid.UUID] = field(default_factory=list)
 
     async def send(
-        self, message: str, answers: dict[str, Any], *, option: str | None = None
+        self,
+        message: str,
+        answers: dict[str, Any],
+        *,
+        option: str | None = None,
+        editor_state: dict[str, Any] | None = None,
     ) -> CreationThreadEvent:
         self.models.turn = answers
         with sync_session() as db:
@@ -493,6 +498,7 @@ class Chat:
                     message=message,
                     client_event_id=f"kri945-{uuid.uuid4().hex}",
                     expected_thread_revision=revision,
+                    editor_state=editor_state,
                     **selection,
                 ),
             )
