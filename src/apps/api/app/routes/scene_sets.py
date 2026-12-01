@@ -220,7 +220,7 @@ async def undo_scene_change(
     """The card shows the scene it showed before this change. Twice undoes once."""
     backend = scene_set.admit(user.id, native_client, client_protocol)
     owner_id = user.id
-    done, change, item_id = await scene_change.begin_undo_change(
+    done, change, item_id, language = await scene_change.begin_undo_change(
         db, thread_id, owner_id, card_id, change_id
     )
     if done is not None:
@@ -236,7 +236,7 @@ async def undo_scene_change(
             )
         )
     except ChangeRefused as exc:
-        raise HTTPException(409, {"code": exc.code, "message": "", "key": ""}) from None
+        raise scene_change.undo_refusal(exc.code, language) from None
     except Exception:
         log.warning("scene_change_undo_failed", thread_id=thread_id, exc_info=True)
         raise HTTPException(502, "Could not bring the earlier scene back right now") from None

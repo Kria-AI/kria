@@ -266,15 +266,16 @@ def _card_index(edit: dict[str, Any], card_id: str) -> int | None:
 
 def card_window(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
-) -> tuple[float, float]:
-    """Where the card plays now, as the creator last left it in the draft (KRI-1713)."""
+) -> tuple[float, float, str]:
+    """Where the card plays now and the file it shows, as the creator last left it in the draft
+    (KRI-1713)."""
     ed = editable(db, owner_id, item_id, lock=False)
     edit = projected(db, ed).projected
     index = _card_index(edit, card_id)
     if index is None:
         raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
     card = edit["media_overlays"][index]
-    return float(card["start_s"]), float(card["end_s"])
+    return float(card["start_s"]), float(card["end_s"]), str(card.get("src_gcs_path") or "")
 
 
 def replace(
@@ -298,7 +299,9 @@ def replace(
     head = _head(db, ed, lock=True)
     base = projected(db, ed, head)
     pool = generated_overlay_pool.pool_by_asset_id(
-        generated_overlay_pool.load_pool_sync(db, ed.item.id, owner_id)
+        generated_overlay_pool.load_pool_sync(
+            db, ed.item.id, owner_id, ids=(from_asset_id, to_asset_id)
+        )
     )
     before, after = pool.get(str(from_asset_id)), pool.get(str(to_asset_id))
     if after is None:

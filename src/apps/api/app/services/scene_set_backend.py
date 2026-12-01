@@ -416,9 +416,13 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scenes_unavailable")
                 if not scenes_left_today(db, owner_id):
                     return SceneMade("failed", failure_code="scene_limit_reached")
-                start_s, end_s = scene_placement.card_window(
+                start_s, end_s, shown = scene_placement.card_window(
                     db, owner_id, item_id, card_id=change.card_id
                 )
+                # The creator may have undone or swapped the card in the editor since the row
+                # was written: refuse before the design or render is paid for.
+                if shown != previous.output_path:
+                    return SceneMade("failed", failure_code="scene_gone")
                 stored = dict(previous.scene_doc or {})
                 take = load_take(db, owner_id, item_id) if change.kind != "words" else None
         if operation is None:

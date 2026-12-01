@@ -116,10 +116,32 @@ def _set(document: dict[str, Any], key: str, text: str) -> None:
         target[last] = text
 
 
-def _owner(issue: SceneIssue, keys: list[str]) -> str:
-    """The edited word an issue is about: the checker reports a part's generated text at the
-    part, and a text node at the node."""
-    return next((key for key in keys if key == issue.path or key.startswith(f"{issue.path}.")), "")
+def _drawn(doc: SceneDoc, edits: Mapping[str, str]) -> Reworded:
+    """``doc`` with ``edits`` set, refused by the checker or by the fit and emoji rules."""
+    document = copy.deepcopy(doc.model_dump(mode="json"))
+    for key, value in edits.items():
+        _set(document, key, value)
+    check = check_scene_doc(document)
+    if not check.ok:
+        return Reworded(None, check.errors)
+    assert check.doc is not None
+    found = rules.fit_issues(check.doc) + rules.emoji_issues(check.doc)
+    return Reworded(None if found else check.doc.model_dump(mode="json"), tuple(found))
+
+
+def _owner(doc: SceneDoc, issue: SceneIssue, edits: Mapping[str, str]) -> str:
+    """The edited word an issue is about. The checker reports a text node at the node and a
+    part's generated text at the part, so two edited rows of one list share that path: then the
+    word is the one that fails on its own."""
+    owned = [key for key in edits if key == issue.path or key.startswith(f"{issue.path}.")]
+    if len(owned) > 1:
+        alone = [
+            key
+            for key in owned
+            if any(i.code == issue.code for i in _drawn(doc, {key: edits[key]}).issues)
+        ]
+        owned = alone or owned
+    return owned[0] if owned else ""
 
 
 def reword(raw: Mapping[str, Any], edits: Mapping[str, str]) -> Reworded:
@@ -145,26 +167,15 @@ def reword(raw: Mapping[str, Any], edits: Mapping[str, str]) -> Reworded:
         return Reworded(None, tuple(issues))
     if not cleaned:
         return Reworded(None, (SceneIssue("words_unchanged", "", "nothing changed"),))
-    document = copy.deepcopy(doc.model_dump(mode="json"))
-    for key, value in cleaned.items():
-        _set(document, key, value)
-    check = check_scene_doc(document)
-    found = list(check.errors)
-    if check.ok:
-        assert check.doc is not None
-        found = rules.fit_issues(check.doc) + rules.emoji_issues(check.doc)
-    if found:
-        keys = sorted(cleaned)
-        return Reworded(
-            None,
-            tuple(
-                SceneIssue(
-                    issue.code if issue.code in WORD_CODES else "not_drawable",
-                    _owner(issue, keys),
-                    issue.message,
-                )
-                for issue in found
-            ),
-        )
-    assert check.doc is not None
-    return Reworded(check.doc.model_dump(mode="json"))
+    drawn = _drawn(doc, cleaned)
+    return Reworded(
+        drawn.doc,
+        tuple(
+            SceneIssue(
+                issue.code if issue.code in WORD_CODES else "not_drawable",
+                _owner(doc, issue, cleaned),
+                issue.message,
+            )
+            for issue in drawn.issues
+        ),
+    )

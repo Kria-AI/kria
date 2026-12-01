@@ -315,6 +315,10 @@ async def _locked(
             select(CreationThread)
             .where(CreationThread.id == identifier, CreationThread.creator_id == owner_id)
             .with_for_update()
+            # A request locks twice around its slow backend call and the session keeps objects
+            # after a commit (expire_on_commit=False): a thread still referenced from the first
+            # lock would otherwise be read back as it was then.
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
     if thread is None:

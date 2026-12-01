@@ -210,6 +210,7 @@ async def run_done_when(world: chain.World) -> dict[str, Any]:
         "a Turkish word too long for its place is refused, in Turkish, before anything is made",
         refusal.status_code == 422
         and refusal.detail["code"] == expect["too_long_code"]
+        and refusal.detail["key"] in spec["words"]
         and "sığmıyor" in refusal.detail["message"]
         and len(chain.operations(world)) == operations,
         refusal.detail,

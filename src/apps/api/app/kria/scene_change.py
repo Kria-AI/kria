@@ -26,18 +26,24 @@ Failure list (written before the code; ``tests/routes/test_scene_change.py`` run
       changed.
   C5  a scene made by an older document version: its words cannot be read (409 scene_outdated,
       with a reason), and Edit prompt and Try again still work.
-  C6  a change while another change of the scene is being made, or while the scene itself is
-      still being made, is a 409; the same change sent again (a double tap, or a relaunch with an
-      empty body) is a poll that designs once; the same id with other details is a 409.
+  C6  a change while another change of the scene is being made, or of a scene taken out, is a
+      409 (a scene still being made has no card yet: 404); the same change sent again (a double
+      tap, or a relaunch with an empty body) is a poll that designs once; the same id with other
+      details is a 409.
   C7  a change of a scene that changed since the phone read it (the operation fence) is a 409.
   C8  the card was moved in the editor: the new scene is designed for the words under its new
-      window and keeps that window. The card was taken out: the change fails as scene_gone and
-      nothing is placed.
+      window and keeps that window. The card was taken out, or shows another file (an editor Undo
+      of the change): the change fails as scene_gone before anything is designed or placed.
   C9  a chat turn in flight holds the swap (the change stays making); the next poll swaps it.
   C10 a failed render or the daily limit fails the change; the earlier scene stays in the card.
   C11 Undo of a change swaps the earlier scene back (one revision; twice is once); Undo of an
       older change while a newer one shows is a 409; after it, Undo takes the scene out.
   C12 the scene set's own Undo after a change takes the card out.
+  C13 the thread changes while a change is designed (another scene's Undo, a chat event): the
+      change settles on the thread as it is then, and nothing written meanwhile is lost.
+  C14 more changes than the chat's asset pool lists (six): Undo still reaches the first scene
+      and a Save pins it.
+  C2b Edit prompt sent back with Kria's line unchanged is still Kria's line.
 """
 
 from __future__ import annotations
@@ -177,6 +183,8 @@ def word_refusal(issue: SceneIssue, edits: dict[str, str], language: str | None)
     """Why these words cannot go on the scene, in the edit's language. The checker's own
     messages are written for the designer model, so they are never shown."""
     text = edits.get(issue.path, "")
+    if not text and issue.code in ("text_overflow", "word_too_long"):
+        issue = SceneIssue("not_drawable", issue.path, issue.message)
     with reply_language_for(language):
         message = {
             "text_overflow": lambda: say(
@@ -185,8 +193,8 @@ def word_refusal(issue: SceneIssue, edits: dict[str, str], language: str | None)
                 text=text,
             ),
             "word_too_long": lambda: say(
-                en="“{text}” is too long here. Keep it under {limit} characters.",
-                tr="“{text}” burada çok uzun. {limit} karakterin altında tut.",
+                en="“{text}” is too long here. Use at most {limit} characters.",
+                tr="“{text}” burada çok uzun. En fazla {limit} karakter kullan.",
                 text=text,
                 limit=issue.message,
             ),
@@ -277,14 +285,15 @@ async def begin_change(
         raise HTTPException(409, "This scene is still changing")
     if str(body.operation_id) != row["operation_id"]:
         raise HTTPException(409, "This scene changed since you opened it")
+    prompt = body.prompt if body.kind == "prompt" else row["prompt"]
     change = {
         "id": str(change_id),
         "kind": body.kind,
         "state": "making",
-        "prompt": body.prompt if body.kind == "prompt" else row["prompt"],
-        # Try again and Edit words keep the scene's prompt and who wrote it: a line Kria wrote
-        # never grounds a figure, however often it is designed again.
-        "prompt_by_creator": body.kind == "prompt" or row["own"] or row["prompt"] != row["shows"],
+        "prompt": prompt,
+        # The same rule as the pick: a line Kria wrote, sent back unchanged or designed again,
+        # never grounds the figure it invented.
+        "prompt_by_creator": row["own"] or prompt != row["shows"],
         "words": sorted([key, text] for key, text in body.edits().items()) or None,
         "from_operation_id": row["operation_id"],
         "from_prompt": row["prompt"],
@@ -345,23 +354,33 @@ async def begin_undo_change(
     owner_id: uuid.UUID,
     card_id: str,
     change_id: uuid.UUID,
-) -> tuple[SceneSetEvent | None, dict[str, str], uuid.UUID]:
-    """``(receipt, change, item id)``: a change already undone returns its set."""
+) -> tuple[SceneSetEvent | None, dict[str, str], uuid.UUID, str | None]:
+    """``(receipt, change, item id, the edit's language)``: a change already undone returns its
+    set."""
     thread, sets = await _locked(db, thread_id, owner_id)
     set_id, rec, row = _card_row(sets, card_id)
-    item_id = thread.active_plan_item_id
+    item_id, language = thread.active_plan_item_id, thread_reply_language(thread)
     change = next((c for c in row.get("changes") or [] if c["id"] == str(change_id)), None)
     if change is None:
         raise HTTPException(404, "Change not found")
     if change["state"] == "undone":
         view = _view(set_id, rec)
         await db.rollback()
-        return view, change, item_id
+        return view, change, item_id, language
     undoable = undoable_change(row)
     if row["state"] != "ready" or undoable is None or undoable["id"] != change["id"]:
         raise HTTPException(409, "Only the newest change can be undone")
     await db.rollback()  # the backend call must not run under the thread lock
-    return None, change, item_id
+    return None, change, item_id, language
+
+
+def undo_refusal(code: str, language: str | None) -> HTTPException:
+    with reply_language_for(language):
+        message = say(
+            en="This scene is no longer in your edit, so the earlier one can't come back.",
+            tr="Bu sahne artık videonda değil, bu yüzden önceki sahne geri gelemiyor.",
+        )
+    return _refusal(409, code, message)
 
 
 async def finish_undo_change(

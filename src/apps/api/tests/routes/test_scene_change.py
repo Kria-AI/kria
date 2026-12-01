@@ -24,6 +24,7 @@ from app.models import (
     CreatorEditDraft,
     GeneratedMediaOperation,
 )
+from app.services import generated_overlay_pool
 from app.services.client_protocol import clear_request_context
 from app.services.scene_set_open import open_server_set
 from tests.kria import scene_change_chain as cc
@@ -119,6 +120,8 @@ async def test_c4_words_that_cannot_be_drawn_are_refused_before_anything_is_made
     refusal = await cc.refused(world, scene.placement_id, operation_id=scene.operation_id, **body)
     assert refusal.status_code == 422 and refusal.detail["code"] == code, refusal.detail
     assert refusal.detail["message"]
+    if code != "words_unchanged":
+        assert refusal.detail["key"] == body["words"][0]["key"]
     assert len(chain.operations(world)) == operations and chain.drafts(world) == revisions
     assert _changes(world, scene.placement_id) == []
 
@@ -342,3 +345,80 @@ async def test_c11_c12_undo_comes_off_newest_first_then_the_set_undo_takes_it_ou
     assert back.operation_id == middle.operation_id and back.undo_change_id == str(first)
     view = await chain.undo(world, set_id, scene.id)
     assert cc.row(view, scene.id).state == "undone" and cc.card(world, scene.placement_id) is None
+
+
+async def test_c2b_edit_prompt_with_kria_s_line_unchanged_is_still_kria_s_line(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(2, None)])
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        uuid.uuid4(),
+        kind="prompt",
+        operation_id=scene.operation_id,
+        prompt=scene.shows,
+    )
+    assert cc.by_card(view, scene.placement_id).change.state == "ready"
+    assert _changes(world, scene.placement_id)[-1]["prompt_by_creator"] is False
+    assert "40 shots" not in cc.shown(cc.by_card(view, scene.placement_id).operation_id)
+
+
+async def test_c6_a_scene_taken_out_is_not_changed(world):
+    set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    await chain.undo(world, set_id, scene.id)
+    with pytest.raises(HTTPException) as gone:
+        await cc.change(
+            world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+        )
+    assert gone.value.status_code == 409
+
+
+async def test_c8_a_card_showing_another_file_fails_before_anything_is_paid(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    _edit_card(world, scene.placement_id, src_gcs_path="users/x/plan/y/pool/other.mp4")
+    before, operations = len(world.replay.designer_payloads), len(chain.operations(world))
+    view = await cc.change(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    assert cc.by_card(view, scene.placement_id).change.error_code == "scene_gone"
+    assert len(world.replay.designer_payloads) == before
+    assert len(chain.operations(world)) == operations
+
+
+async def test_c13_a_thread_write_during_the_design_is_kept(world):
+    set_id, (first, second) = await cc.placed(world)
+
+    def meanwhile(_payload):  # noqa: ANN001, ANN202
+        chain.creator_says(world, "make it punchier")
+        with sync_session() as db:
+            thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+            thread.state = {**thread.state, "probe": "kept"}
+            db.commit()
+
+    world.replay.on_design = meanwhile
+    view = await cc.changed(
+        world, first.placement_id, uuid.uuid4(), kind="again", operation_id=first.operation_id
+    )
+    assert cc.by_card(view, first.placement_id).change.state == "ready"
+    with sync_session() as db:
+        state = db.get(CreationThread, world.thread_id).state
+    assert state["probe"] == "kept"
+    assert cc.row(view, second.id).state == "ready"
+
+
+async def test_c14_undo_reaches_the_first_scene_past_the_pool_and_a_save_pins_it(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    current, change_ids = scene.operation_id, []
+    for _ in range(generated_overlay_pool.MAX_POOL_ROWS):
+        change_id = uuid.uuid4()
+        view = await cc.changed(
+            world, scene.placement_id, change_id, kind="again", operation_id=current
+        )
+        current = cc.by_card(view, scene.placement_id).operation_id
+        change_ids.append(change_id)
+    for change_id in reversed(change_ids):
+        view = await cc.undo_change(world, scene.placement_id, change_id)
+    back = cc.by_card(view, scene.placement_id)
+    first_path = cc.operation(scene.operation_id).output_path
+    assert back.operation_id == scene.operation_id and back.undo_change_id is None
+    assert cc.card(world, scene.placement_id)["src_gcs_path"] == first_path
+    assert first_path in cc.save_paths(world).values()
