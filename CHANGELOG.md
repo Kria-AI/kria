@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.69.0] - 2026-12-01
+
+### Changed
+- fix(kria): distinguish requested web footage from uploaded clips (KRI-1691) (#2605) <!-- release-pr: 2605 -->
+
 ## [0.91.68.0] - 2026-11-30
 
 ### Changed
