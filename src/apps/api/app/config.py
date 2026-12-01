@@ -924,6 +924,10 @@ class Settings(BaseSettings):
     # this protocol, the first that draws intro looks; INTRO_LOOK_ASK_MIN_CLIENT_PROTOCOL=999 stops
     # the ask and its stamp and leaves "Try intro styles" as it is.
     intro_look_ask_min_client_protocol: int = 57
+    # KRI-1736: a Talking draft she handed every choice to ("Suggest an edit.") is offered an
+    # opening title before its first render, then the intro look above. Asked once; unanswered or
+    # skipped, the draft is today's. Kill switch: off = never offered.
+    kria_first_render_title_ask_enabled: bool = False
     # KRI-1613: the kill switch for an intro scene's own sound (one library sound on its line
     # entrances, written as `introsfx-*` rows of the Talking sound-effect lane). Also needs that
     # lane's gate (`sfx_capability.subtitled_sfx_limit`). Read on every render: off, a scene is

@@ -645,6 +645,10 @@
       "source": "default",
       "value": true
     },
+    "kria_first_render_title_ask_enabled": {
+      "source": "default",
+      "value": false
+    },
     "kria_german_replies_enabled": {
       "source": "default",
       "value": false
