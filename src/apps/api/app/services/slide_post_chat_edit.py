@@ -39,6 +39,7 @@ from app.agents.edit_copilot import (
 )
 from app.config import settings
 from app.kria.brief_binding import BriefBinding
+from app.schemas.slide_picture_direction import SlidePicture, SlidePictureDirection
 from app.schemas.slide_post import (
     MAX_SLIDE_TEXT_LENGTH,
     MAX_SLIDE_TEXTS,
@@ -100,6 +101,9 @@ class SlidePostChatEditResponse(BaseModel):
     base_version: int
     changes: list[str] = Field(default_factory=list)
     suggestions: list[str] = Field(default_factory=list)
+    picture_direction: SlidePictureDirection | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 @dataclass
@@ -289,6 +293,7 @@ def build_slide_post_snapshot(
     sizes_enabled: bool = False,
     tilt_enabled: bool = False,
     tilt_zoom_enabled: bool = False,
+    picture_direction_enabled: bool = False,
 ) -> dict[str, Any]:
     """The copilot's view of a slide post (``surface: "slide_post"``, editor ops v2).
 
@@ -384,6 +389,8 @@ def build_slide_post_snapshot(
     if _text_appearance_enabled():
         snapshot["text_appearance_version"] = 1
         snapshot["text_appearance"] = _text_appearance_inventory(text_bars, cues_present=False)
+    if picture_direction_enabled:
+        snapshot["picture_direction_version"] = 1
     snapshot["editor_ops_version"] = 2
     return snapshot
 
@@ -918,6 +925,7 @@ async def run_slide_post_chat_edit(
     sizes_enabled: bool = False,
     tilt_enabled: bool = False,
     tilt_zoom_enabled: bool = False,
+    picture_direction_enabled: bool = False,
     paid_execution=None,
 ) -> SlidePostChatEditResponse:
     """One chat-edit turn. Never writes; every outcome is honest about what changed."""
@@ -952,6 +960,7 @@ async def run_slide_post_chat_edit(
         sizes_enabled=sizes_enabled,
         tilt_enabled=tilt_enabled,
         tilt_zoom_enabled=tilt_zoom_enabled,
+        picture_direction_enabled=picture_direction_enabled,
     )
     agent_input = EditCopilotInput(
         utterance=message,
@@ -1002,14 +1011,56 @@ def finish_prepared_chat(draft, active_binding, server_version, output):
     """Compile against the immutable draft/binding captured before admission."""
     from app.routes._copilot import _honest_outcome
 
+    direction = output.picture_direction
+    by_slide = {slide.id: slide for slide in draft.slides}
+    picture_direction = (
+        SlidePictureDirection(
+            style=direction.style,
+            slides=[
+                SlidePicture(**row.model_dump(), source_asset_id=by_slide[row.slide_id].asset_id)
+                for row in direction.slides
+            ],
+        )
+        if direction is not None and all(row.slide_id in by_slide for row in direction.slides)
+        else None
+    )
+    review = "Review the picture ideas before generating. No images were generated."
+    unavailable = (
+        "No images were generated. Name the slides you want pictures for, "
+        "or use Picture if it is available."
+    )
+
     def response(outcome, reply, **extra):
+        if picture_direction is not None:
+            reply = f"{reply} {review}"
+        elif output.picture_request_unavailable:
+            reply = f"{reply} {unavailable}"
         return SlidePostChatEditResponse(
-            outcome=outcome, reply=reply, base_version=server_version, **extra
+            outcome=outcome,
+            reply=reply,
+            base_version=server_version,
+            picture_direction=picture_direction,
+            **extra,
         )
 
     ops = [] if (output.needs_clarification or output.intent != "edit") else output.ops
     outcome, reply = _honest_outcome(output, ops, supports_proposed=True)
     suggestions = [slide_wording(s) for s in output.suggestions]
+    if picture_direction is not None and outcome != "proposed":
+        return SlidePostChatEditResponse(
+            outcome="no_effect",
+            reply=review,
+            base_version=server_version,
+            picture_direction=picture_direction,
+            suggestions=suggestions,
+        )
+    if output.picture_request_unavailable and outcome != "proposed":
+        return SlidePostChatEditResponse(
+            outcome="unsupported",
+            reply=unavailable,
+            base_version=server_version,
+            suggestions=suggestions,
+        )
     if outcome != "proposed":
         mapped: SlideOutcome = (
             outcome if outcome in {"clarification", "unsupported", "no_effect"} else "failed"  # type: ignore[assignment]

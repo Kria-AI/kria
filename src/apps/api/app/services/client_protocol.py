@@ -167,6 +167,8 @@ MONTAGE_LAYOUTS_FEATURE = "montageLayouts"
 
 LANDSCAPE_INTRO_PREVIEW_PROTOCOL = 66
 
+SLIDE_PICTURE_DIRECTION_PROTOCOL = 67
+
 
 def caption_style_scope_supported() -> bool:
     protocol = current_client_protocol()

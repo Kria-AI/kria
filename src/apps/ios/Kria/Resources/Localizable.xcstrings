@@ -33479,6 +33479,23 @@
         }
       }
     },
+    "Review picture for slide %lld" : {
+      "comment" : "Review an AI picture idea for a numbered carousel slide, before generating",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bildidee für Folie %lld ansehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld. slaytın görsel fikrini incele"
+          }
+        }
+      }
+    },
     "Review clips" : {
       "localizations" : {
         "de" : {

@@ -458,7 +458,7 @@
     {
       "id": "slide-post-binding-recovery",
       "needs_native": true,
-      "api_tests": "tests/routes/test_slide_post_binding_save_postgres.py tests/routes/test_slide_post_stable_target_postgres.py tests/pipeline/test_slide_post_framing.py tests/pipeline/test_slide_post_sizes.py tests/services/test_slide_post_chat_edit.py tests/routes/test_slide_post_chat_edit_route.py tests/evals/test_edit_copilot_evals.py tests/pipeline/test_slide_post_tilt.py tests/routes/test_slide_post_tilt_routes.py tests/services/test_slide_post_tilt_chat.py",
+      "api_tests": "tests/routes/test_slide_post_binding_save_postgres.py tests/routes/test_slide_post_stable_target_postgres.py tests/services/test_slide_picture_direction.py tests/pipeline/test_slide_post_framing.py tests/pipeline/test_slide_post_sizes.py tests/services/test_slide_post_chat_edit.py tests/routes/test_slide_post_chat_edit_route.py tests/evals/test_edit_copilot_evals.py tests/pipeline/test_slide_post_tilt.py tests/routes/test_slide_post_tilt_routes.py tests/services/test_slide_post_tilt_chat.py",
       "xctests": [
         "KriaTests/SlidePostTests/testSlidePostBindingNumericRoundTripPreservesDraftInChatAndSave",
         "KriaTests/SlidePostFramingTests/testEncodingAlwaysWritesTheFramingKeySoAClearIsNeverMistakenForAnOlderApp",
@@ -467,7 +467,10 @@
         "KriaTests/SlidePostSizeTests/testSaveRequestAndDraftAlwaysSayWhichSizeTheyHold",
         "KriaTests/SlidePostTiltTests/testGeometryMatchesTheSharedFixture",
         "KriaTests/SlidePostTiltTests/testEncodingAlwaysWritesTheTiltKeySoAClearIsNeverMistakenForAnOlderApp",
-        "KriaTests/SlidePostTiltTests/testZoomedGeometryMatchesTheSharedFixtureV2"
+        "KriaTests/SlidePostTiltTests/testZoomedGeometryMatchesTheSharedFixtureV2",
+        "KriaTests/SlidePostStickerTests/testChatPictureDirectionKeepsSlideAndSourceIdentityAfterReordering",
+        "KriaTests/SlidePostStickerTests/testBadPictureDirectionDoesNotBreakAnOlderChatResponse",
+        "KriaTests/SlidePostStickerTests/testReviewedFakeGeneratedPictureUsesNamedSlideAndKeepsOriginalMedia"
       ],
       "paths": [
         "src/apps/api/app/pipeline/slide_post/build.py",
@@ -494,6 +497,8 @@
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/slide_zoom_tilt_and_fill_corners.json",
         "src/apps/api/tests/fixtures/agent_evals/edit_copilot/golden/slide_zoom_turkish_a_bit_closer.json",
         "src/apps/api/app/pipeline/slide_post/stickers.py",
+        "src/apps/api/app/schemas/slide_picture_direction.py",
+        "src/apps/api/tests/services/test_slide_picture_direction.py",
         "src/apps/api/tests/pipeline/test_slide_post_stickers.py",
         "src/apps/api/tests/routes/test_slide_post_sticker_routes.py",
         "tests/fixtures/slide-sticker-parity/",
