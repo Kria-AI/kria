@@ -473,6 +473,23 @@ async def test_c15_a_cover_after_a_paused_take_is_designed_for_its_own_words(wor
     assert cc.by_card(view, cover.placement_id).change.state == "ready"
 
 
+async def test_c15_a_cover_on_a_cleaned_up_take_is_designed_for_its_own_words(world):
+    # A cleanup cut took 6.1-7.1 out of "Our coach moved us to a 4-3-3 formation." (6.2-9.6), so
+    # "I scored 12 goals across the season." (9.8-13.2 on the take) plays a second earlier.
+    chain.pin_cut(world, [(0.0, 6.1), (7.1, chain.TAKE_S)])
+    _set_id, (cover,) = await cc.placed(world, picks=[(2, None)])
+    assert cc.card(world, cover.placement_id)["start_s"] == pytest.approx(8.8)
+    before = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world, cover.placement_id, uuid.uuid4(), kind="again", operation_id=cover.operation_id
+    )
+    passage = world.replay.designer_payloads[before]["untrusted"]["passage"]["text"]
+    assert passage.startswith("I scored 12 goals"), passage
+    again = cc.by_card(view, cover.placement_id)
+    assert again.change.state == "ready"
+    assert cc.save_paths(world)[8.8] == cc.operation(again.operation_id).output_path
+
+
 async def test_c16_a_scene_playing_as_its_own_part_is_refused_before_anything_is_made(world):
     _paused_take(world)
     _set_id, (segment,) = await cc.placed(world, picks=[(1, None)])
