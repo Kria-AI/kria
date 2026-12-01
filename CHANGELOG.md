@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.82.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene document, checker and server renderer (#2623) <!-- release-pr: 2623 -->
+
 ## [0.91.81.0] - 2026-12-01
 
 ### Changed
