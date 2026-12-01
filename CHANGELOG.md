@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.83.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene designer agent (#2627) <!-- release-pr: 2627 -->
+
 ## [0.91.82.0] - 2026-12-01
 
 ### Changed
