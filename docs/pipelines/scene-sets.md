@@ -39,16 +39,20 @@ API (`main.py`) and the worker (`tasks/scene_sets.py`) only while `GENERATED_SCE
 | `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | follows the operation recorded for `event_id` if there is one; else checks the switch and the daily limit, designs (`design_scene`, KRI-1707), records the scene (`request_scene`, KRI-1706) and, once it is ready, places it in the draft (`scene_placement.place`). |
 | `undo_scene(owner_id, item_id, placement_id)` | takes that card out of the draft (`scene_placement.remove`); a card already gone changes nothing |
 
-**One clock.** Words (`{text, start_s, end_s}`), the take's length, the full-screen card windows
-and the placement come from one place: the saved Talking variant with the fresh draft head over it
-(`resolve_editor_base`, what a chat turn edits). A phone Talking edit keeps its cards on the
-original take's time and moves them into the cut timeline only when the recipe compiles
-(`phone_subtitled_lanes`), so placing at the idea's take seconds needs no mapping. A card on top of
-the video is not taken; a full-screen card is.
+**One clock.** The words are the take's own transcript (`overlay_transcript`, which the Talking
+worker writes in the original take's time when the media lanes are on), never the caption cues:
+after a cleanup cut those are on the cut clock. The take's length is the one speaker clip's. The
+full-screen card windows and the placement come from the edit a chat turn would see now (the saved
+Talking variant with the fresh draft head over it, `resolve_editor_base`). A phone Talking edit
+keeps its cards on the original take's time and moves them into the cut timeline only when the
+recipe compiles (`phone_subtitled_lanes.remap_lanes_for_cut`), so placing at the idea's take
+seconds needs no mapping. A card on top of the video is not taken; a full-screen card is. The
+replay fixture puts its cues a second early, as after a cut, and a loader that read them would
+place every scene a second early.
 
 **Spend.** Opening a set pays for one proposer call and nothing else. A make looks up the attempt's
-operation first and never designs twice for one attempt: until the first request records the
-operation, a repeat waits on a lease (`MAKE_LEASE`, 300 s, on the row in the thread state) instead
+operation first and never designs twice for one attempt: until the attempt's request records the
+operation (a retry starts with none), a repeat waits on a lease (`MAKE_LEASE`, 300 s, on the row in the thread state) instead
 of designing again. A request killed before it recorded an operation is redesigned once the lease
 runs out. The switch, the full-screen card gate and the daily limit are checked before the design.
 Each paid call carries a `RunContext` with the job, item and creator.

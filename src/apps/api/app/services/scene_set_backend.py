@@ -4,10 +4,12 @@
 scene (KRI-1707), makes it into a video in Visuals (KRI-1706) and places it in the draft as a
 full-screen card (``scene_placement``). ``undo_scene`` takes the card out again.
 
-**One clock.** Words, the take's length, the full-screen card windows and the placement all come
-from the edit a chat turn would see now (the saved Talking variant with the fresh draft head over
-it). A phone Talking edit keeps its cards on the original take's time and moves them into the cut
-timeline only when the recipe compiles, so the take clock and the card clock are one clock here.
+**One clock.** The words are the take's own transcript (``overlay_transcript``, written in the
+original take's time), and the full-screen card windows and the placement come from the edit a
+chat turn would see now (the saved Talking variant with the fresh draft head over it). A phone
+Talking edit keeps its cards on the original take's time and moves them into the cut timeline
+only when the recipe compiles, so the take clock and the card clock are one clock here. The
+caption cues are never read: after a cleanup cut they are on the cut clock.
 
 **Spend.** Nothing is paid before the creator picks: proposing is the only call an open makes. A
 make polls before it pays: an operation already recorded for the attempt's ``event_id`` is
@@ -63,27 +65,37 @@ class SceneTake:
     occupied: tuple[tuple[float, float], ...]
 
 
+def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
+    """The take's own length: the one speaker clip's, else up to its last word."""
+    from app.services.phone_sources import PHONE_SOURCES_FIELD  # noqa: PLC0415
+
+    last = max((w["end_s"] for w in words), default=0.0)
+    bindings = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD) or []
+    if len(bindings) == 1:
+        duration = ((bindings[0] or {}).get("original") or {}).get("duration_s")
+        if isinstance(duration, (int, float)) and duration >= last:
+            return float(duration)
+    return last
+
+
 def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa: ANN001
+    """The words are the take's own transcript (``overlay_transcript``, the original take's time
+    the cards are on), never the caption cues: after a cleanup cut those are on the cut clock."""
     from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
-    from app.services.transcript_source import (  # noqa: PLC0415
-        speech_words_for_variant,
-        variant_duration_s,
-    )
+    from app.services.transcript_source import words_from_variant  # noqa: PLC0415
 
     ed = scene_placement.editable(db, owner_id, item_id, lock=False)
     edit = scene_placement.projected(db, ed).projected
-    found = speech_words_for_variant(edit)
     words = tuple(
         {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
-        for w in (found[0] if found else [])
+        for w in words_from_variant(edit) or []
     )
-    take_s = variant_duration_s(edit) or max((w["end_s"] for w in words), default=0.0)
     return SceneTake(
         thread_id=ed.thread.id,
         job_id=ed.job.id,
         language=thread_reply_language(ed.thread) or "",
         words=words,
-        take_s=float(take_s),
+        take_s=_take_s(ed.job, words),
         occupied=tuple(scene_placement.fullscreen_windows(edit)),
     )
 

@@ -20,7 +20,8 @@ Failure list (written before the code; each row is a test below):
       card fails the row before the designer is called, and the row can be tried again.
   W5  the designer fails (provider error, budget stop, nothing designed): the row fails, can be
       tried again, and no operation is recorded.
-  W6  a double make (a relaunch while the paid design runs) waits for the first: one design.
+  W6  a double make (a relaunch while the paid design runs) waits for the first: one design,
+      on the first attempt and on a retry after a failed render.
   W7  a request killed mid-make: after the lease, a repeat designs again only when no operation
       was recorded, and follows the operation when one was.
   W8  a racing request that recorded the attempt's operation first is followed, never failed.
@@ -278,6 +279,33 @@ async def test_w6_a_repeat_while_the_design_runs_waits_for_it(world):
     assert len(world.replay.designer_payloads) == 1 and len(chain.operations(world)) == 1
 
 
+async def test_w6_a_repeat_while_a_retry_designs_waits_too(world):
+    set_id, view = await _opened(world, picks=[(0, None)])
+    (row,) = (s for s in view.scenes if s.state == "making")
+    await chain.make(world, set_id, row.id)
+
+    def broken(doc, out_path):  # noqa: ANN001, ANN202
+        raise RuntimeError("renderer crashed")
+
+    chain.render_pending(world, render=broken)
+    assert _row(await chain.make(world, set_id, row.id), row.id).state == "failed"
+    entered, release = threading.Event(), threading.Event()
+
+    def hold(_payload):  # noqa: ANN001, ANN202
+        entered.set()
+        assert release.wait(10), "the test never released the design"
+
+    world.replay.on_design = hold
+    retry = asyncio.create_task(chain.make(world, set_id, row.id))
+    while not entered.is_set():
+        await asyncio.sleep(0.01)
+    repeat = _row(await chain.make(world, set_id, row.id), row.id)
+    assert (repeat.state, repeat.operation_id) == ("making", None), "no second design"
+    release.set()
+    await retry
+    assert len(world.replay.designer_payloads) == 2 and len(chain.operations(world)) == 2
+
+
 # ── W7 ─────────────────────────────────────────────────────────────────────────────
 
 
@@ -346,7 +374,7 @@ async def test_w9_a_video_re_rendered_since_the_ideas_fails_before_any_design(wo
     (row,) = (s for s in view.scenes if s.state == "making")
     changed = list(chain.SENTENCES)
     changed[1] = (2.6, 6.0, "We lost a close game this month.")
-    _replace_variant(world, caption_cues=chain.cues(changed))
+    _replace_variant(world, overlay_transcript=chain.transcript(changed))
     failed = _row(await chain.make(world, set_id, row.id), row.id)
     assert (failed.state, failed.error_code) == ("failed", "passage_gone")
     assert world.replay.designer_payloads == [] and chain.operations(world) == []

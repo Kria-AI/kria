@@ -446,7 +446,14 @@ async def begin_make(
     if row["state"] == "failed":
         if not row["retryable"]:
             raise HTTPException(409, "This scene cannot be made again")
-        row.update(state="making", attempt=row["attempt"] + 1, error_code=None, retryable=False)
+        # The new attempt has no operation yet: the lease below must cover its paid design too.
+        row.update(
+            state="making",
+            attempt=row["attempt"] + 1,
+            operation_id=None,
+            error_code=None,
+            retryable=False,
+        )
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
         await _save(db, thread, sets, str(set_id))
     elif row["operation_id"] is None:

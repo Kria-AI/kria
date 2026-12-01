@@ -215,6 +215,24 @@ class World:
     rendered: list[uuid.UUID] = field(default_factory=list)
 
 
+def transcript(sentences: list[tuple[float, float, str]] = SENTENCES) -> list[dict[str, Any]]:
+    """The take's own words as the Talking worker stores them (``overlay_transcript``)."""
+    return [
+        {"word": w["text"], "start_s": w["start_s"], "end_s": w["end_s"]} for w in words(sentences)
+    ]
+
+
+def cut_clock(
+    sentences: list[tuple[float, float, str]] = SENTENCES,
+) -> list[tuple[float, float, str]]:
+    """The sentences after a cleanup cut took one second out after the first: the clock the
+    caption cues are on. A scene placed from these would land a second early."""
+    return [
+        (start - (1.0 if i else 0.0), end - (1.0 if i else 0.0), text)
+        for i, (start, end, text) in enumerate(sentences)
+    ]
+
+
 def talking_variant(sentences: list[tuple[float, float, str]] = SENTENCES) -> dict[str, Any]:
     return {
         "variant_id": "subtitled",
@@ -223,7 +241,8 @@ def talking_variant(sentences: list[tuple[float, float, str]] = SENTENCES) -> di
         "render_status": "awaiting_device",
         "render_generation_id": GENERATION,
         "duration_s": TAKE_S,
-        "caption_cues": cues(sentences),
+        "caption_cues": cues(cut_clock(sentences)),
+        "overlay_transcript": transcript(sentences),
         "voiceover_caption_style": "sentence",
         "video_path": "generative-jobs/talking/output.mp4",
     }
@@ -252,7 +271,7 @@ def _pinned_plan(job_id: uuid.UUID, user_id: uuid.UUID, item_id: uuid.UUID) -> d
     bindings = (_binding(duration_s=TAKE_S),)
     recipe = compile_phone_subtitled_plan(
         bindings,
-        caption_cues=[{k: c[k] for k in ("text", "start_s", "end_s")} for c in cues()],
+        caption_cues=[{k: c[k] for k in ("text", "start_s", "end_s")} for c in cues(cut_clock())],
         visuals=(photo,),
         lanes=PhoneSubtitledLanes(overlays=cards),
     )
