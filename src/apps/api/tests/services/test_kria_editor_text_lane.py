@@ -384,7 +384,7 @@ def test_patch_text_sets_style_animation_background_and_scale() -> None:
         out = saved[row["id"]]
         assert out["color"] == "#FFD60A" and out["background_color"] == "#000000"
         assert out["size_px"] == round(before[row["id"]]["size_px"] * 1.5, 1)
-        assert out["animation_phases"]["entrance"] == "pop"
+        assert out["animation_phases"]["entrance"] == "fade"
         assert out["animation_phases"]["exit"] == "none"
     assert saved["guided-title"]["color"] == before["guided-title"].get("color")
     assert compiled.text_diff == []  # style-only: no wording changed

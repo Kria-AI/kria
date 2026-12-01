@@ -226,10 +226,13 @@ ZONES: dict[str, str | None] = {"above_head": None, "top_left": "top_left", "mid
 ENTRANCES: dict[str, tuple[str, str]] = {
     "fade": ("fade-in", "fade-in"),
     "rise": ("slide-up", "fade-in"),
-    "pop": ("pop-in", "pop-in"),
+    "pop": ("fade-in", "fade-in"),
     "ink": ("fade-in", "ink-reveal"),
     "pen": ("fade-in", "handwriting"),
 }
+# KRI-1702: Pop is retired. The seeded pick may still land on it (the pool stays put so no look
+# reshuffles) and it draws Fade; the model is never offered it.
+RETIRED_ENTRANCES: dict[str, str] = {"pop": "fade"}
 # Slugs of the seeded creator sound library (`scripts/sfx_library/catalog.py`); "none" = silent.
 SILENT = "none"
 SOUNDS: tuple[str, ...] = (

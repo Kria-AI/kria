@@ -200,7 +200,7 @@
       "total_duration_s": 24.0
     }
   },
-  "raw_text": "{\"intent\": \"edit\", \"ops\": [{\"op\": \"patch_text\", \"selector\": {\"group\": \"labels\"}, \"patch\": {\"color\": \"#FFD60A\", \"background_color\": \"#000000\", \"animation_phases\": {\"entrance\": \"pop\"}}}], \"confidence\": 0.9, \"reply\": \"All labels are now yellow on a dark box and pop in.\", \"suggestions\": [], \"needs_clarification\": false}",
+  "raw_text": "{\"intent\": \"edit\", \"ops\": [{\"op\": \"patch_text\", \"selector\": {\"group\": \"labels\"}, \"patch\": {\"color\": \"#FFD60A\", \"background_color\": \"#000000\", \"animation_phases\": {\"entrance\": \"fade\"}}}], \"confidence\": 0.9, \"reply\": \"All labels are now yellow on a dark box and fade in.\", \"suggestions\": [], \"needs_clarification\": false}",
   "output": {
     "intent": "edit",
     "ops": [
@@ -213,7 +213,7 @@
           "color": "#FFD60A",
           "background_color": "#000000",
           "animation_phases": {
-            "entrance": "pop"
+            "entrance": "fade"
           }
         },
         "target_ids": [
@@ -228,7 +228,7 @@
       }
     ],
     "confidence": 0.9,
-    "reply": "All labels are now yellow on a dark box and pop in.",
+    "reply": "All labels are now yellow on a dark box and fade in.",
     "suggestions": [],
     "needs_clarification": false,
     "outcome": "proposed",
@@ -236,7 +236,7 @@
   },
   "meta": {
     "source": "hand_authored_golden",
-    "case": "labels_yellow_background_popin",
+    "case": "labels_yellow_background_popin; v138 (KRI-1702): a pop-in ask is answered with Fade, hand-adjusted, not live rerecorded",
     "lane": "kria_v2_text"
   },
   "prompt_sha": "unpinned"

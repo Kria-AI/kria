@@ -33,7 +33,6 @@ def reference():
         "slide-up",
         "slide-down",
         "slide-in",
-        "pop-in",
         "bounce",
         "ink-reveal",
         "lyric-line",

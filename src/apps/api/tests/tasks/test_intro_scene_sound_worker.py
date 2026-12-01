@@ -76,7 +76,7 @@ def _open_gates(monkeypatch) -> list[dict]:
 
 
 def _render(monkeypatch, install, title: str, language: str, **answer: Any):
-    install(json.dumps({**COMPOSE, "voices": VOICES[title], "entrance": "pop", **answer}))
+    install(json.dumps({**COMPOSE, "voices": VOICES[title], "entrance": "fade", **answer}))
     job = _model_job(monkeypatch, title, language)
     return job
 
@@ -290,7 +290,7 @@ def test_a_speech_cut_before_the_accent_keeps_the_cue_on_its_entrance(monkeypatc
                 {
                     "voices": VOICES[EN],
                     "font_pair": "serif_italic",
-                    "entrance": "pop",
+                    "entrance": "fade",
                     "zones": ["above_head", "top_left", "mid_frame"],
                 }
             ],
@@ -302,7 +302,7 @@ def test_a_speech_cut_before_the_accent_keeps_the_cue_on_its_entrance(monkeypatc
             {
                 **COMPOSE,
                 "voices": VOICES[EN],
-                "entrance": "pop",
+                "entrance": "fade",
                 "stagger": "accent_after",
                 "sound": "accent-pop",
                 "sound_cue": "accent",

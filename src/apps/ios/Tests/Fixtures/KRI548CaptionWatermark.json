@@ -184,7 +184,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -438,7 +438,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -558,7 +558,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -802,7 +802,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -1066,7 +1066,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -1325,7 +1325,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -1676,7 +1676,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -1985,7 +1985,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,
@@ -2453,7 +2453,7 @@
           "gradient": null
         }
       ],
-      "effect": "pop-in",
+      "effect": "fade-in",
       "motion": null,
       "reveal_bounds": null,
       "handwriting": null,

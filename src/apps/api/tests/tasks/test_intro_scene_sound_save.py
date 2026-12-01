@@ -169,7 +169,7 @@ def _range_job_with_intro_sound(monkeypatch):
             "font_pair": "serif_italic",
             "ink": "cream",
             "zone": "above_head",
-            "entrance": "pop",
+            "entrance": "fade",
             "sound": "accent-pop",
             "sound_cue": "accent",
             "stagger": "accent_after",

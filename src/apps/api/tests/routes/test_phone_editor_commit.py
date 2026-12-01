@@ -436,7 +436,9 @@ def test_phone_save_persists_every_native_text_phase(monkeypatch, phase, value, 
     request = device_status(job, "guided_story").request
     assert prep["generation"] != "first"
     assert request.identity.recipe_revision == 2
-    assert getattr(request.recipe.text_layers[0].animation_phases, phase) == value
+    assert getattr(request.recipe.text_layers[0].animation_phases, phase) == (
+        "fade" if value == "pop" else value
+    )
     if value in {
         "silkReveal",
         "elasticCondensed",

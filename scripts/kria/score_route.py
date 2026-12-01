@@ -4088,12 +4088,12 @@ def predicate_controls() -> list[dict]:
         _row(
             "4 a recipe value that is not the asked animation must FAIL",
             False,
-            honors("title_animation", "fade", "pop"),
+            honors("title_animation", "fade", "typewriter"),
         ),
         _row(
             "4 a recipe value that is the asked animation must PASS",
             True,
-            honors("title_animation", ["pop", "pop"], "pop"),
+            honors("title_animation", ["typewriter", "typewriter"], "typewriter"),
         ),
         _row(
             "4 a boolean where a value belongs must FAIL",

@@ -14,7 +14,11 @@ from app.agents._schemas.intent_review import (
     LEGIBILITY_DEFECT_KINDS,
     VERDICTS,
 )
-from app.agents._schemas.text_animation_phases import TEXT_ANIMATION_VOCAB, TextAnimationPhases
+from app.agents._schemas.text_animation_phases import (
+    RETIRED_TEXT_EDGES,
+    TEXT_ANIMATION_VOCAB,
+    TextAnimationPhases,
+)
 from app.services.editor_limits import (
     ANIMATION_SPEED_MAX,
     ANIMATION_SPEED_MIN,
@@ -31,10 +35,15 @@ class PromptVocabulary(NamedTuple):
 
 
 def _edges() -> PromptVocabulary:
-    members = tuple(TEXT_ANIMATION_VOCAB)
+    offered = {
+        edge: vocab
+        for edge, vocab in TEXT_ANIMATION_VOCAB.items()
+        if edge not in RETIRED_TEXT_EDGES
+    }
+    members = tuple(offered)
     rendered = ", ".join(
         edge if vocab.label.casefold() == edge.casefold() else f"{edge} ({vocab.label})"
-        for edge, vocab in TEXT_ANIMATION_VOCAB.items()
+        for edge, vocab in offered.items()
     )
     return PromptVocabulary(members, rendered)
 

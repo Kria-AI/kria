@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from app.config import settings
 from app.kria.recipes_v2 import EditRecipeV2
 from app.pipeline import phone_captions
 from app.pipeline.captions import SUBTITLED_CAPTION_MARGIN_V, y_frac_to_margin_v
@@ -27,7 +28,7 @@ def _word(text: str, start_s: float, end_s: float) -> dict:
     return {"text": text, "start_s": start_s, "end_s": end_s}
 
 
-def test_sentence_style_compiles_one_pop_in_layer_per_cue():
+def test_sentence_style_compiles_one_fade_in_layer_per_cue():
     cues = [
         {"text": "Hello there", "start_s": 0.0, "end_s": 1.5},
         {"text": "How are you", "start_s": 1.5, "end_s": 3.0},
@@ -35,7 +36,7 @@ def test_sentence_style_compiles_one_pop_in_layer_per_cue():
     layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920)
 
     assert [layer.id for layer in layers] == ["caption-0", "caption-1"]
-    assert [layer.effect for layer in layers] == ["pop-in", "pop-in"]
+    assert [layer.effect for layer in layers] == ["fade-in", "fade-in"]
     assert layers[0].start == pytest.approx(0.0)
     assert layers[0].end == pytest.approx(1.5)
     assert layers[1].start == pytest.approx(1.5)
@@ -115,7 +116,7 @@ def test_word_style_without_word_timings_falls_back_to_sentence():
     layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920, style="word")
 
     assert len(layers) == 1
-    assert layers[0].effect == "pop-in"
+    assert layers[0].effect == "fade-in"
     assert layers[0].karaoke is None
 
 
@@ -123,7 +124,50 @@ def test_word_style_with_empty_words_list_falls_back_to_sentence():
     cues = [{"text": "No timings here", "start_s": 0.0, "end_s": 2.0, "words": []}]
     layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920, style="word")
 
-    assert layers[0].effect == "pop-in"
+    assert layers[0].effect == "fade-in"
+
+
+def _phases(**edges):
+    return {"entrance": "none", "exit": "none", "loop": "none", "speed": 1, **edges}
+
+
+@pytest.fixture
+def phases_render(monkeypatch):
+    monkeypatch.setattr(settings, "caption_animation_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "authoredText"],
+    )
+
+
+def test_a_saved_pop_phase_compiles_as_fade_on_the_phone_wire(phases_render):
+    cues = [
+        {
+            "text": "Old edit",
+            "start_s": 0.0,
+            "end_s": 2.0,
+            "animation_phases": _phases(entrance="pop", exit="pop"),
+        },
+        {
+            "text": "Kept slide",
+            "start_s": 2.0,
+            "end_s": 4.0,
+            "animation_phases": _phases(entrance="slide", exit="fade"),
+        },
+    ]
+    layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920)
+
+    assert layers[0].animation_phases.model_dump() == _phases(entrance="fade", exit="fade")
+    assert layers[1].animation_phases.model_dump() == _phases(entrance="slide", exit="fade")
+
+
+def test_a_saved_pop_default_phase_compiles_as_fade_on_every_cue(phases_render):
+    look = PhoneCaptionLook(default_animation_phases=_phases(entrance="pop"))
+    cues = [{"text": "No own phases", "start_s": 0.0, "end_s": 2.0}]
+    layers = compile_caption_layers(cues, canvas_width=1080, canvas_height=1920, look=look)
+
+    assert layers[0].animation_phases.entrance == "fade"
 
 
 def test_cues_are_sorted_and_overlapping_cue_end_is_clamped():

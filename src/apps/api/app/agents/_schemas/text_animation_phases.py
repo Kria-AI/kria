@@ -53,8 +53,12 @@ class EdgeVocab:
 # iPhone picker titles.
 TEXT_ANIMATION_VOCAB: dict[TextAnimationEdge, EdgeVocab] = {
     "none": EdgeVocab("None", "yok", ()),
-    "fade": EdgeVocab("Fade", "solma", ("fade", "fades", "fading", "fade in", "solma")),
-    "pop": EdgeVocab("Pop", "pop", ("pop in", "pop animation", "pop effect")),
+    "fade": EdgeVocab(
+        "Fade",
+        "solma",
+        ("fade", "fades", "fading", "fade in", "solma", "pop in", "pop animation", "pop effect"),
+    ),
+    "pop": EdgeVocab("Pop", "pop", ()),
     "slide": EdgeVocab(
         "Slide", "kayma", ("slide in", "slide up", "slide down", "slide animation", "kayma")
     ),
@@ -66,6 +70,8 @@ TEXT_ANIMATION_VOCAB: dict[TextAnimationEdge, EdgeVocab] = {
     "ribbonWipe": EdgeVocab("Ribbon Wipe", "Ribbon Wipe", ("ribbon wipe",)),
     "echoStack": EdgeVocab("Echo Stack", "Echo Stack", ("echo stack",)),
 }
+# KRI-1702: Pop is not offered or drawn on the phone; saved values stay valid and read as Fade.
+RETIRED_TEXT_EDGES: dict[str, str] = {"pop": "fade"}
 _vocab_mismatch = set(get_args(TextAnimationEdge)) ^ set(TEXT_ANIMATION_VOCAB)
 if _vocab_mismatch:
     raise AssertionError(

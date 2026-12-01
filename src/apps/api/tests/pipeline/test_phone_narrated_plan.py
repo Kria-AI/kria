@@ -285,7 +285,7 @@ def test_caption_cues_compile_into_text_layers_with_registered_fonts():
         caption_style="sentence",
     )
     assert len(recipe.text_layers) == 2
-    assert all(layer.effect == "pop-in" for layer in recipe.text_layers)
+    assert all(layer.effect == "fade-in" for layer in recipe.text_layers)
     assert {"positionedText", "animatedText"} <= recipe.required_capabilities
     font_assets = [a for a in recipe.asset_manifest.assets if a.kind == "library"]
     assert font_assets, "caption font must be registered in the asset manifest"

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from app.agents import editor_ops_v2
-from app.agents._schemas.text_animation_phases import TEXT_ANIMATION_VOCAB
+from app.agents._schemas.text_animation_phases import RETIRED_TEXT_EDGES, TEXT_ANIMATION_VOCAB
 from app.agents.prompt_vocab import PROMPT_VOCABULARIES, render_vocab_tokens
 
 API_ROOT = Path(__file__).resolve().parents[2]
@@ -147,11 +147,17 @@ def test_no_partial_hand_lists_of_a_registered_vocabulary() -> None:
     )
 
 
-@pytest.mark.parametrize("edge", list(TEXT_ANIMATION_VOCAB))
+@pytest.mark.parametrize("edge", [e for e in TEXT_ANIMATION_VOCAB if e not in RETIRED_TEXT_EDGES])
 def test_rendered_edit_copilot_text_lane_offers_every_edge(edge: str) -> None:
     prompt = editor_ops_v2.prompt_fragments()
     assert "{{" not in prompt
     assert re.search(rf"(?<![\w-]){edge}(?![\w-])", prompt), f"text lane never offers {edge}"
+
+
+@pytest.mark.parametrize("edge", list(RETIRED_TEXT_EDGES))
+def test_rendered_edit_copilot_text_lane_never_offers_a_retired_edge(edge: str) -> None:
+    prompt = editor_ops_v2.prompt_fragments()
+    assert not re.search(rf"(?<![\w-]){edge}(?![\w-])", prompt), f"text lane offers {edge}"
 
 
 def test_unknown_vocab_token_raises() -> None:

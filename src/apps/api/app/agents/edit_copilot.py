@@ -169,7 +169,9 @@ log = structlog.get_logger()
 # retime_background_window and the SECTIONS + LAYOUT WINDOWS lines (prompts/edit_copilot_ops/
 # speaker_sections.txt), printed only where the sections gate is open (a protocol 59 build with
 # speakerSections verified), so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-11-29-v137"
+# v138 (KRI-1702): Pop is retired for text and captions: {{TEXT_ANIMATION_EDGES}} no longer lists
+# it, "pop in" / "animate in" asks are Fade, and the caption and patch_text examples use fade.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-01-v138"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

@@ -300,6 +300,7 @@ def creator_stamp(
     zone, ink, entrance = detail.get("zone"), detail.get("ink"), detail.get("entrance")
     if entrance == "pen":  # KRI-1624: approval cannot read a pen entrance
         return None
+    entrance = scene_mod.RETIRED_ENTRANCES.get(entrance, entrance)
     try:
         scene = scene_mod.IntroScene(
             decision="compose",

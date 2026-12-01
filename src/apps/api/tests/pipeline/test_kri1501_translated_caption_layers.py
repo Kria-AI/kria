@@ -173,8 +173,25 @@ def test_attached_line_sits_under_the_spoken_ink_and_spans_its_cue(monkeypatch):
         assert (line_ink[0] + line_ink[2]) / 2 == pytest.approx(
             (spoken_ink[0] + spoken_ink[2]) / 2, abs=2.0
         )
-        assert layer.effect == "pop-in" and layer.karaoke is None
+        assert layer.effect == "fade-in" and layer.karaoke is None
         assert layer.runs[0].fill.red == pytest.approx(0xF5 / 255, abs=0.01)
+
+
+def test_a_saved_pop_phase_draws_the_translated_line_as_fade(monkeypatch):
+    _gate(monkeypatch)
+    monkeypatch.setattr(settings, "caption_animation_enabled", True)
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "authoredText"],
+    )
+    pop = {"entrance": "pop", "exit": "pop", "loop": "none", "speed": 1}
+    cues = [{**cue, "animation_phases": pop} for cue in _en_cues()]
+    layers = _compile(_with(cues, GERMAN), {"caption_translation": _track()})
+    translated = [layer for layer in layers if "-tr-" in layer.id]
+    assert translated
+    for layer in layers:
+        assert (layer.animation_phases.entrance, layer.animation_phases.exit) == ("fade", "fade")
 
 
 def test_karaoke_spoken_line_keeps_its_sweep_and_the_translation_has_none(monkeypatch):

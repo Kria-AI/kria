@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.intro_scene",
   "prompt_version": "is-5b06f2dd33f5",
-  "prompt_sha": "02f4073f9a267bdf",
+  "prompt_sha": "543a629369a65e4c",
   "input": {
     "language": "tr",
     "splits": [
@@ -54,7 +54,6 @@
     "entrances": [
       "fade",
       "rise",
-      "pop",
       "ink"
     ],
     "brightness": "mid",
@@ -65,7 +64,7 @@
     ],
     "footage_notes": "salonda kameraya konuşan bir adam"
   },
-  "raw_text": "{\"decision\": \"compose\", \"voices\": [\"solid\", \"solid\", \"accent\"], \"font_pair\": \"grotesk_loop\", \"ink\": \"cream\", \"zone\": \"top_left\", \"entrance\": \"pop\", \"sound\": \"none\"}",
+  "raw_text": "{\"decision\": \"compose\", \"voices\": [\"solid\", \"solid\", \"accent\"], \"font_pair\": \"grotesk_loop\", \"ink\": \"cream\", \"zone\": \"top_left\", \"entrance\": \"fade\", \"sound\": \"none\"}",
   "output": {
     "decision": "compose",
     "voices": [
@@ -76,7 +75,7 @@
     "font_pair": "grotesk_loop",
     "ink": "cream",
     "zone": "top_left",
-    "entrance": "pop",
+    "entrance": "fade",
     "sound": "none"
   },
   "meta": {
