@@ -28,18 +28,21 @@ log = structlog.get_logger()
 
 
 def _newest_video(db, thread: CreationThread) -> tuple[str, int] | None:
-    """``(generation id, event sequence)`` of the newest finished video the creator was shown."""
+    """``(generation id, event sequence)`` of the newest finished video the creator was shown.
+
+    A review that names no rendered video (a reply after it) does not hide the video before it."""
+    generation = CreationThreadEvent.payload["render_generation_id"].astext
     event = db.execute(
-        select(CreationThreadEvent.payload, CreationThreadEvent.sequence)
+        select(generation, CreationThreadEvent.sequence)
         .where(
             CreationThreadEvent.thread_id == thread.id,
             CreationThreadEvent.event_type == "assistant_review",
+            func.coalesce(generation, "") != "",
         )
         .order_by(CreationThreadEvent.sequence.desc())
         .limit(1)
     ).first()
-    generation = (event.payload or {}).get("render_generation_id") if event else None
-    return (str(generation), int(event.sequence)) if generation else None
+    return (str(event[0]), int(event[1])) if event else None
 
 
 def _quiet(db, thread: CreationThread | None) -> tuple[str, uuid.UUID, uuid.UUID] | str:
@@ -76,7 +79,8 @@ def _quiet(db, thread: CreationThread | None) -> tuple[str, uuid.UUID, uuid.UUID
 
 def open_server_set(thread_id: uuid.UUID | str) -> str:
     """``opened`` or the reason it was not: ``off``, ``exists``, ``creator_moved_on``, ``busy``,
-    ``no_ideas``, ``propose_failed``, ``thread_changed``. A ``busy`` thread is retried by the
+    ``not_offered`` (not a phone Talking edit), ``no_ideas``, ``propose_failed``,
+    ``thread_changed``. A ``busy`` thread is retried by the
     trigger (the next settled video, or the caller's own retry); nothing is queued here."""
     from app.tasks.kria_runtime import _append_sync_event  # noqa: PLC0415
 
@@ -91,6 +95,8 @@ def open_server_set(thread_id: uuid.UUID | str) -> str:
     backend = scene_backend.backend()
     try:
         ideas = backend.propose_ideas(owner_id=owner_id, item_id=item_id, request="")
+    except scene_backend.ScenesNotOffered:
+        return "not_offered"
     except Exception:
         log.warning("scene_set_server_propose_failed", thread_id=str(thread_id), exc_info=True)
         return "propose_failed"

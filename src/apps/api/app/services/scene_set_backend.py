@@ -39,7 +39,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import sync_session
 from app.kria import scene_backend
-from app.kria.scene_backend import SceneMade, SceneSpec
+from app.kria.scene_backend import SceneMade, ScenesNotOffered, SceneSpec
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.services import scene_placement
 from app.services.scene_ideas import SceneIdeas
@@ -186,9 +186,12 @@ class SceneSetBackend:
         from app.services.scene_ideas import propose_scene_ideas  # noqa: PLC0415
 
         if not generated_scenes_available(owner_id):
-            raise PlacementRefused("scenes_unavailable")
+            raise ScenesNotOffered("scenes_unavailable")
         with sync_session() as db:
-            take = load_take(db, owner_id, item_id)
+            try:
+                take = load_take(db, owner_id, item_id)
+            except PlacementRefused as refused:
+                raise ScenesNotOffered(refused.code) from None
             clips = _clips(db, owner_id, item_id)
             brief = load_latest_brief_sync(db, take.thread_id)
         ctx = _ctx(owner_id, item_id, take.job_id, f"scene-ideas:{uuid.uuid4()}")
