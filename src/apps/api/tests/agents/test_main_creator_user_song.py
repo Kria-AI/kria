@@ -277,3 +277,37 @@ def test_parse_of_user_song_without_a_usable_song_retries_with_a_rule() -> None:
     with pytest.raises(Exception, match="invalid output"):
         agent.parse(_raw(song_sync="background"), _input())
     assert "manifest.user_song" in agent.schema_clarification()
+
+
+@pytest.mark.parametrize("edit_format,enabled", [("montage", False), ("subtitled", True)])
+def test_external_visuals_extension_cannot_change_an_out_of_scope_prompt(
+    monkeypatch, edit_format, enabled
+) -> None:
+    monkeypatch.setattr(settings, "clip_intents_enabled", enabled)
+    original = _input()
+    input_ = original.model_copy(
+        update={
+            "capability_manifest": original.capability_manifest.model_copy(
+                update={"edit_format": edit_format},
+            )
+        },
+    )
+    assert _render(input_.model_copy(update={"montage_external_visuals": True})) == _render(input_)
+
+
+def test_runtime_montage_adds_only_the_external_visuals_extension(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "clip_intents_enabled", True)
+    original = _input()
+    input_ = original.model_copy(
+        update={
+            "capability_manifest": original.capability_manifest.model_copy(
+                update={"edit_format": "montage"},
+            )
+        },
+    )
+    plain = _render(input_)
+    scoped = _render(input_.model_copy(update={"montage_external_visuals": True}))
+    untouched, marker, extension = scoped.partition("\n\nEXTERNAL FOOTAGE IN MONTAGE (KRI-1691):")
+    assert marker and "external_visuals_unavailable" in extension
+    assert untouched == plain.rstrip("\n")
+    assert "external_visuals_unavailable" not in plain

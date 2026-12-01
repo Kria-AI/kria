@@ -3740,6 +3740,10 @@ async def _load_creator_inputs(
         ],
         capability_manifest=manifest_for_model,
         creative_copy_state=compact_copy_state,
+        montage_external_visuals=(
+            settings.clip_intents_enabled
+            and getattr(manifest_for_model, "edit_format", None) == "montage"
+        ),
         # KRI-520: bound per Kria turn by the task; None leaves the prompt unchanged.
         reply_language=current_reply_language(),
         # KRI-815: footage attached and no voiceover (the claim's own predicate).
@@ -4217,6 +4221,31 @@ async def _plan_creator_answer(
     wording question while the clip checks run, so a clip picker they end on is asked in
     the same reply instead of one full re-plan later.
     """
+    if (
+        settings.clip_intents_enabled
+        and isinstance(output.action, AskUser)
+        and output.action.reason_code == "external_visuals_unavailable"
+        and getattr(manifest, "edit_format", None) == "montage"
+    ):
+        return PlannedKriaTurn(
+            plan=KriaTurnPlan(
+                mode="respond",
+                turn_value="recovery",
+                diagnostics=refusal_diagnostics("external_visuals_unavailable"),
+                response=say(
+                    en=(
+                        "I can't pull clips from the web into this edit. Upload the clips you "
+                        "want, or ask me to make a version using only what's already attached."
+                    ),
+                    tr=(
+                        "Bu düzenlemeye web'den klip ekleyemiyorum. İstediğin klipleri yükle "
+                        "ya da yalnızca eklediklerinle bir sürüm hazırlamamı iste."
+                    ),
+                ),
+            ),
+            manifest_hash=manifest.manifest_hash,
+            context_hash=manifest.context_hash,
+        )
     if isinstance(output.action, DraftVoiceoverScript):
         return await _plan_voiceover_script(
             db,

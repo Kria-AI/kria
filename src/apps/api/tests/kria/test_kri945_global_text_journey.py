@@ -192,6 +192,7 @@ class _Models(ModelClient):
     turn: dict[str, Any] = field(default_factory=dict)
     calls: Counter = field(default_factory=Counter)
     planned: list[PlannedKriaTurn] = field(default_factory=list)
+    main_prompts: list[str] = field(default_factory=list)
 
     def invoke(self, *, model: str, prompt: str, **_: Any) -> ModelInvocation:  # noqa: ARG002
         if prompt.startswith("Research this public topic"):
@@ -213,6 +214,7 @@ class _Models(ModelClient):
             return ModelInvocation(raw_text=json.dumps({"intents": rows, "question": None}))
         if "You are Nova's Main Creator Agent" in prompt:
             self.calls["main_creator"] += 1
+            self.main_prompts.append(prompt)
             return ModelInvocation(raw_text=json.dumps(self.turn["main_creator"]))
         raise AssertionError("unrecorded model call: " + prompt[:120])
 
@@ -689,3 +691,162 @@ async def test_a_per_clip_caption_ask_stays_on_its_clip(monkeypatch: pytest.Monk
     ]
     assert chat.planned.plan.mode == "act"
     assert captions == [("caption", "The butcher's counter", [BUTCHER_ID])]
+
+
+@pytest.mark.parametrize(
+    "language,opening,followups,unavailable,attached",
+    [
+        (
+            "tr",
+            "Benim yüklediğim kliple başla. Sonra sen İzlanda ve Norveç'in videolarını bulup ekle. "
+            "5. saniyeden sonra gelsinler, her biri 3 saniye.",
+            ("5. saniye", "Her biri 3 saniye", "İnternetten bulup koyabilir misin?", "Sen bulcan"),
+            "web'den klip",
+            "klipleri yükle",
+        ),
+        (
+            "en",
+            "Open with my uploaded clip. Find videos of Iceland and Norway online and add them "
+            "after five seconds, three seconds each.",
+            ("At 5 seconds", "Each one three seconds", "You find them"),
+            "pull clips from the web",
+            "upload the clips",
+        ),
+        (
+            "de",
+            "Beginne mit meinem hochgeladenen Clip. Such im Internet Videos von Norwegen "
+            "und Island und füge sie nach fünf Sekunden für jeweils drei Sekunden ein.",
+            ("Ab Sekunde 5", "Jeweils drei Sekunden", "Du sollst sie suchen"),
+            "keine clips aus dem internet",
+            "lade die gewünschten clips hoch",
+        ),
+    ],
+)
+async def test_external_visuals_request_does_not_become_uploaded_clip_search(
+    monkeypatch: pytest.MonkeyPatch,
+    language: str,
+    opening: str,
+    followups: tuple[str, ...],
+    unavailable: str,
+    attached: str,
+) -> None:
+    monkeypatch.setattr(settings, "kria_german_replies_enabled", True)
+    user_id, thread_id, _session = _seed_runtime_project()
+    opening_clip = _row(
+        {
+            "uuid": str(uuid.uuid4()),
+            "duration_s": 8.0,
+            "subject": "Presenter indoors",
+            "summary": "Presenter waves from their desk, with no location footage.",
+            "setting": "Studio",
+            "activity": "Waving",
+        },
+        0,
+        speaking=False,
+    )
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id)
+        item = db.get(PlanItem, thread.active_plan_item_id)
+        item.edit_format = "montage"
+        item.clip_gcs_paths = [opening_clip["gcs_path"]]
+        item.clip_assignments = [opening_clip]
+        thread.state = {
+            "media": [{"media_id": opening_clip["media_id"]}],
+            "media_count": 1,
+            "edit_format": "montage",
+        }
+        db.commit()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    reply = {
+        "main_creator": {
+            "conversation_language": language,
+            "action": {
+                "kind": "ask_user",
+                "reason_code": "external_visuals_unavailable",
+                "question": "When does Norway appear in the video?",
+            },
+        },
+    }
+    for message in (opening, *followups):
+        event = await chat.send(
+            message,
+            {
+                **reply,
+                "clip_intent_planner": [
+                    {
+                        "intent_id": "norway",
+                        "op": "order",
+                        "attribute": "Norway",
+                        "position": "last",
+                        "source_quote": message,
+                    },
+                ],
+                "vision_answer": "not_found",
+            },
+        )
+        assert unavailable in event.content.casefold()
+        assert attached in event.content.casefold()
+        assert not chat.planned.plan.intents
+        assert not (event.payload or {}).get("clip_question")
+        assert not (event.payload or {}).get("choice_question")
+    assert chat.models.calls["clip_intent_planner"] == chat.models.calls["resolver"] == 0
+    with sync_session() as db:
+        thread = db.get(CreationThread, thread_id)
+        item = db.get(PlanItem, thread.active_plan_item_id)
+        assert item.clip_gcs_paths == [opening_clip["gcs_path"]]
+        assert item.current_job_id is None
+        assert not db.scalars(
+            select(CreatorAgentApproval).where(CreatorAgentApproval.turn_id.in_(chat.turn_ids))
+        ).all()
+
+    assert len(chat.models.main_prompts) == len(followups) + 1
+    assert all("external_visuals_unavailable" in prompt for prompt in chat.models.main_prompts)
+    assert opening in chat.models.main_prompts[-1]
+
+    replacement = "Use only the uploaded video now, and look for the wave in it."
+    event = await chat.send(
+        replacement,
+        {
+            "main_creator": {
+                "action": {
+                    "kind": "ask_user",
+                    "reason_code": "missing_media",
+                    "question": "Where in the uploaded clip do you wave?",
+                },
+            },
+            "clip_intent_planner": [
+                {
+                    "intent_id": "wave",
+                    "op": "order",
+                    "attribute": "wave",
+                    "position": "first",
+                    "source_quote": replacement,
+                }
+            ],
+            "vision_answer": "not_found",
+        },
+    )
+    assert "pull clips from the web" not in event.content.casefold()
+    assert chat.models.calls["clip_intent_planner"] > 0
+
+
+async def test_external_visuals_code_is_not_accepted_when_clip_resolution_is_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "clip_intents_enabled", False)
+    user_id, thread_id = _seed()
+    chat = Chat(user_id, thread_id, _wire(monkeypatch))
+    event = await chat.send(
+        "Could you look inside my clip?",
+        {
+            "main_creator": {
+                "action": {
+                    "kind": "ask_user",
+                    "reason_code": "external_visuals_unavailable",
+                    "question": "Which moment should I look for?",
+                },
+            },
+        },
+    )
+    assert event.content == "Which moment should I look for?"
+    assert all("EXTERNAL FOOTAGE IN MONTAGE" not in prompt for prompt in chat.models.main_prompts)
