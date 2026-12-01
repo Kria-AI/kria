@@ -176,10 +176,14 @@ log = structlog.get_logger()
 # speakerSections verified), so every other prompt is byte-identical.
 # v138 (KRI-1702): Pop is retired for text and captions: {{TEXT_ANIMATION_EDGES}} no longer lists
 # it, "pop in" / "animate in" asks are Fade, and the caption and patch_text examples use fade.
-# v139 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# v139 (KRI-1715): add_scene_segment {asset_id, at_s} plays a made scene as its own part of a phone
+# Talking video (the take pauses for it), and OVERLAY CARDS shows such a scene as display segment
+# (prompts/edit_copilot_ops/scene_segments.txt), printed only where the snapshot offers the
+# `scene_segment` family, so every other prompt is byte-identical.
+# v140 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
 # `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
 # including the colour question. Both only where the sections gate is open.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-01-v139"
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-02-v140"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

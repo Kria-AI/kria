@@ -22,6 +22,7 @@ from app.config import settings
 from app.database import sync_session
 from app.kria import scene_backend, scene_set
 from app.models import CreationThread, CreationThreadEvent
+from app.services import scene_pictures
 from app.services.intent_review_fence import thread_busy
 
 log = structlog.get_logger()
@@ -114,7 +115,9 @@ def open_server_set(thread_id: uuid.UUID | str) -> str:
             return again if isinstance(again, str) else "thread_changed"
         sets: dict[str, Any] = dict((thread.state or {}).get(scene_set.STATE_KEY) or {})
         key = str(set_id)
-        sets[key] = scene_set.new_record(ideas, origin="server", request="")
+        sets[key] = scene_set.new_record(
+            ideas, origin="server", request="", max_pictures=scene_pictures.offer(owner_id)
+        )
         sets[key]["n"] = 1
         _append_sync_event(
             db,

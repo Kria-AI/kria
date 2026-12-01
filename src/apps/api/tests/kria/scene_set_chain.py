@@ -193,7 +193,12 @@ def talking_variant(sentences: list[tuple[float, float, str]] = SENTENCES) -> di
     }
 
 
-def _pinned_plan(job_id: uuid.UUID, user_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, Any]:
+def _pinned_plan(
+    job_id: uuid.UUID,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    keep_segments: list[tuple[float, float]] | None = None,
+) -> dict[str, Any]:
     from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes
     from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
     from app.services.device_render import make_device_request, pin_device_request
@@ -219,6 +224,7 @@ def _pinned_plan(job_id: uuid.UUID, user_id: uuid.UUID, item_id: uuid.UUID) -> d
         caption_cues=[{k: c[k] for k in ("text", "start_s", "end_s")} for c in cues(cut_clock())],
         visuals=(photo,),
         lanes=PhoneSubtitledLanes(overlays=cards),
+        keep_segments=keep_segments,
     )
     job = SimpleNamespace(
         id=job_id,
@@ -286,6 +292,15 @@ def _append(world: World, *, role: str, event_type: str, content: str, payload: 
                 payload=payload,
             )
         )
+        db.commit()
+
+
+def pin_cut(world: World, keep_segments: list[tuple[float, float]]) -> None:
+    """The finished video after a cleanup cut kept only ``keep_segments`` of the take: the pinned
+    recipe plays them back to back, so every card on it is on the cut video's clock."""
+    with sync_session() as db:
+        job = db.get(Job, world.job_id, with_for_update=True)
+        job.assembly_plan = _pinned_plan(world.job_id, world.user_id, world.item_id, keep_segments)
         db.commit()
 
 

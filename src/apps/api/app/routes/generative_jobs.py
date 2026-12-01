@@ -4848,6 +4848,14 @@ def validate_media_overlays_for_user(
     _asset_prefix = (
         f"{_user_prefix}plan/{plan_item_id}/" if plan_item_id is not None else _user_prefix
     )
+    from app.pipeline.phone_scene_segments import is_segment_row  # noqa: PLC0415
+
+    segments = [row for row in overlays_raw or [] if is_segment_row(row)]
+    if segments:
+        # KRI-1715: a scene that pauses a phone Talking take is not a card; the Save turns it
+        # into an insert (`phone_editor._scene_segment_inserts`).
+        overlays_raw = [row for row in overlays_raw if not is_segment_row(row)]
+        segments = _validated_segment_rows(segments, _asset_prefix, variant_context)
     validated: list[dict] = []
     if overlays_raw:
         # Fail loudly on schema-invalid cards (prod 2026-07-12): coerce is
@@ -4923,7 +4931,57 @@ def validate_media_overlays_for_user(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
                 ) from exc
             validated = _keep_edge_bleed(overlays_raw, validated, variant_context)
-    return validated
+    ids = [card.get("id") for card in validated] + [row["id"] for row in segments]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Overlay card IDs must be unique. No changes were saved.",
+        )
+    return validated + segments
+
+
+def _validated_segment_rows(
+    rows: list[dict], asset_prefix: str, variant: dict | None
+) -> list[dict]:
+    """The scene rows of a phone Talking Save (KRI-1715), as posted: an item Visuals video with
+    a window. Its length against the scene and its place against the take are the Save's."""
+    from app.agents._schemas.media_overlay import validate_overlay_gcs_path  # noqa: PLC0415
+    from app.services.phone_subtitled_editor import (  # noqa: PLC0415
+        is_phone_subtitled_editor_variant,
+    )
+
+    if variant is None or not is_phone_subtitled_editor_variant(variant):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only a phone Talking edit can pause its video for a scene.",
+        )
+    out: list[dict] = []
+    for row in rows:
+        path, card_id = row.get("src_gcs_path"), row.get("id")
+        start, end = row.get("start_s"), row.get("end_s")
+        try:
+            validate_overlay_gcs_path(path)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid scene path: {exc}",
+            ) from exc
+        if (
+            not str(path).startswith(asset_prefix)
+            or not isinstance(card_id, str)
+            or not card_id
+            or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+                for v in (start, end)
+            )
+            or not 0 <= start < end
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A scene that pauses the video needs its id, its Visuals path and a window.",
+            )
+        out.append(dict(row))
+    return out
 
 
 _BLEED_ROUNDING = 1e-6

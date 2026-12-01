@@ -49,7 +49,7 @@ from app.pipeline.phone_subtitled_plan import (
     PhoneInsert,
 )
 from app.pipeline.phone_talking_cutaways import HOOK_FREE_S, TAIL_FREE_S
-from app.services.phone_sources import PhoneSourceBinding
+from app.services.phone_sources import PhoneSourceBinding, PhoneVisualBinding
 from app.services.source_length_policy import exceeds
 
 __all__ = [
@@ -330,7 +330,7 @@ def fit_inserts(
     kept = sorted(inserts, key=lambda i: i.at_take_s)
     dropped: list[dict[str, Any]] = []
     while kept:
-        added = sum(float(i.binding.original.duration_s) for i in kept)
+        added = sum(i.duration_s for i in kept)
         if base_s + added > limit_s:
             reason = DROP_OVER_DEVICE_BUDGET
         elif over_limit is not None and over_limit(base_s, added):
@@ -340,7 +340,7 @@ def fit_inserts(
         last = kept.pop()
         dropped.append(
             {
-                "media_id": last.binding.media_id,
+                "media_id": last.media_id,
                 "reason": reason,
                 "would_be_s": round(base_s + added, 1),
             }
@@ -358,17 +358,19 @@ def insert_rows(inserts: Sequence[PhoneInsert]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     shift = 0.0
     for insert in sorted(inserts, key=lambda i: i.at_take_s):
-        length = float(insert.binding.original.duration_s)
+        length = insert.duration_s
         start = insert.at_take_s + shift
         rows.append(
             {
-                "media_id": insert.binding.media_id,
+                "media_id": insert.media_id,
                 "start_s": round(start, 3),
                 "end_s": round(start + length, 3),
                 "at_take_s": round(insert.at_take_s, 6),
                 "duration_s": round(length, 6),
                 "keep_audio": insert.keep_audio,
                 "volume": 1 if insert.keep_audio else 0,
+                # KRI-1715: a generated scene from Visuals, not one of his clips.
+                **({"scene": True} if insert.is_visual else {}),
             }
         )
         shift += length
@@ -385,7 +387,7 @@ def _steps(inserts: Sequence[PhoneInsert]) -> list[tuple[float, float]]:
     steps: list[tuple[float, float]] = []
     shift = 0.0
     for insert in sorted(inserts, key=lambda i: i.at_take_s):
-        length = float(insert.binding.original.duration_s)
+        length = insert.duration_s
         steps.append((insert.at_take_s + shift, length))
         shift += length
     return steps
@@ -393,7 +395,7 @@ def _steps(inserts: Sequence[PhoneInsert]) -> list[tuple[float, float]]:
 
 def shift_time(t: float, inserts: Sequence[PhoneInsert]) -> float:
     """Take-timeline instant ``t`` on the final timeline: later by every insert at or before it."""
-    return t + sum(i.binding.original.duration_s for i in inserts if i.at_take_s <= t + _EPS)
+    return t + sum(i.duration_s for i in inserts if i.at_take_s <= t + _EPS)
 
 
 def _split_cue(cue: dict, point: float, length: float) -> list[dict]:
@@ -599,15 +601,21 @@ def warp_for_inserts(
 
 
 def inserts_from_recipe(
-    recipe: EditRecipeV2, bindings: tuple[PhoneSourceBinding, ...]
+    recipe: EditRecipeV2,
+    bindings: tuple[PhoneSourceBinding, ...],
+    visuals: Sequence[PhoneVisualBinding] = (),
 ) -> tuple[PhoneInsert, ...]:
     """The inverse of ``compile_phone_subtitled_plan(inserts=...)``: the inserts a pinned recipe
     plays on its main track, so an editor Save recompiles them unchanged. ``()`` for a recipe
-    with none. Raises ``ValueError`` when an inserted clip no longer has a phone source."""
+    with none. A scene (KRI-1715) plays from one of ``visuals``. Raises ``ValueError`` when an
+    inserted clip no longer has a phone source or pinned visual."""
     track = next((t for t in recipe.tracks if t.id == "subtitled"), None)
     if track is None:
         return ()
-    by_asset = {b.render_asset().id: b for b in bindings}
+    by_asset: dict[str, PhoneSourceBinding | PhoneVisualBinding] = {
+        b.render_asset().id: b for b in bindings
+    }
+    by_asset.update({v.render_asset().id: v for v in visuals if v.kind == "video"})
     found: list[PhoneInsert] = []
     earlier = 0.0
     for clip in sorted(track.clips, key=lambda c: c.timeline_start):

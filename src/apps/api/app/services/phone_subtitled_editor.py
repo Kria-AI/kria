@@ -301,6 +301,12 @@ def project_phone_subtitled_editor_sections(
     if not isinstance(assembly_plan, dict) or not isinstance(variant, dict):
         return None
 
+    variant_id = variant.get("variant_id")
+    recipe = (
+        _pinned_recipe(assembly_plan, variant_id)
+        if isinstance(variant_id, str) and variant_id
+        else None
+    )
     persisted = variant.get(PHONE_SUBTITLED_EDITOR_LANES_FIELD)
     if isinstance(persisted, dict) and isinstance(persisted.get("lanes"), dict):
         try:
@@ -310,16 +316,16 @@ def project_phone_subtitled_editor_sections(
         if lanes is not None:
             labels = persisted.get("labels")
             paths = persisted.get("paths")
-            return sections_from_lanes(
-                lanes,
-                labels=labels if isinstance(labels, dict) else {},
-                paths=paths if isinstance(paths, dict) else None,
+            return _with_scene_segments(
+                sections_from_lanes(
+                    lanes,
+                    labels=labels if isinstance(labels, dict) else {},
+                    paths=paths if isinstance(paths, dict) else None,
+                ),
+                recipe,
+                assembly_plan,
             )
 
-    variant_id = variant.get("variant_id")
-    if not isinstance(variant_id, str) or not variant_id:
-        return None
-    recipe = _pinned_recipe(assembly_plan, variant_id)
     if recipe is None:
         return None
     lanes = lanes_from_recipe(
@@ -327,7 +333,20 @@ def project_phone_subtitled_editor_sections(
         visuals=_visual_bindings(assembly_plan),
         duck_receipt=variant.get(SFX_DUCK_RECEIPT_FIELD),
     )
-    return sections_from_lanes(lanes, labels={})
+    return _with_scene_segments(sections_from_lanes(lanes, labels={}), recipe, assembly_plan)
+
+
+def _with_scene_segments(sections: dict, recipe: EditRecipeV2 | None, assembly_plan: dict) -> dict:
+    """KRI-1715: the scenes the pinned recipe pauses the take for, as ``segment`` rows after the
+    cards. A recipe with none leaves the sections as they were."""
+    if recipe is None:
+        return sections
+    from app.pipeline.phone_scene_segments import rows_from_recipe  # noqa: PLC0415
+
+    rows = rows_from_recipe(recipe, _visual_bindings(assembly_plan))
+    if not rows:
+        return sections
+    return {**sections, "media_overlays": [*(sections.get("media_overlays") or []), *rows]}
 
 
 def lanes_from_editor_sections(

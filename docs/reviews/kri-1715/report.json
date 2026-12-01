@@ -1,0 +1,107 @@
+{
+  "export": "frames/talking_head.mp4 (simulator export, not kept in git)",
+  "duration_s": 16.0,
+  "scenes": [
+    {
+      "name": "big_number",
+      "asset_id": "visual-ad1059b9-4141-4c88-9db6-e2e4b39272ae",
+      "start_s": 0.0,
+      "end_s": 3.0,
+      "file": "scene-big_number.mp4",
+      "duration_s": 3.0,
+      "codec": "h264"
+    },
+    {
+      "name": "comparison",
+      "asset_id": "visual-aa9d444c-8581-4714-b312-6f8f1df1f4a6",
+      "start_s": 5.768,
+      "end_s": 8.768,
+      "file": "scene-comparison.mp4",
+      "duration_s": 3.0,
+      "codec": "h264"
+    }
+  ],
+  "diffs": {
+    "opening_vs_its_scene": 0.16821578099838969,
+    "opening_vs_other_scene": 50.981307568438005,
+    "opening-last-frame_vs_its_scene": 0.17133789586688136,
+    "opening-last-frame_vs_other_scene": 51.30914814814815,
+    "talk-first-frame_vs_speaker": 2.649268921095008,
+    "talk_vs_speaker": 2.6492753623188405,
+    "between-first-frame_vs_its_scene": 0.7636376811594203,
+    "between-first-frame_vs_other_scene": 11.2438217928073,
+    "between_vs_its_scene": 0.22751341921631776,
+    "between_vs_other_scene": 50.97693531937735,
+    "after-first-frame_vs_speaker": 2.6492753623188405,
+    "after_vs_speaker": 2.6492753623188405
+  },
+  "audio": {
+    "worst_deviation_from_spliced_take": 0.10738103904179314,
+    "speech_windows_that_strayed": [],
+    "loudest_rms_inside_a_scene": 0.0,
+    "loudest_rms_20ms_inside_a_scene_edge": 8.357582969744355e-06,
+    "control_unshifted_take_deviation": 25.33842078751041,
+    "control_one_second_silenced_deviation": 0.9598266460566931
+  },
+  "captions": {
+    "expected_starts": [
+      3.4,
+      8.893,
+      12.175
+    ],
+    "recipe_starts": [
+      3.4,
+      8.893,
+      12.175
+    ]
+  },
+  "resumed": {
+    "talk-first-frame": {
+      "take_s": 0.016666666666666607,
+      "marker_x": 2.0
+    },
+    "talk": {
+      "take_s": 1.3840000000000003,
+      "marker_x": 124.0
+    },
+    "after-first-frame": {
+      "take_s": 2.7846666666666673,
+      "marker_x": 250.0
+    },
+    "after": {
+      "take_s": 3.768,
+      "marker_x": 342.0
+    }
+  },
+  "checks": {
+    "export_duration_matches_recipe": true,
+    "video_grew_by_both_scenes": true,
+    "opening_frame_is_the_opening_scene": true,
+    "between_frame_is_the_between_scene": true,
+    "scene_runs_to_its_last_frame": true,
+    "speaker_back_on_the_next_frame": true,
+    "take_resumes_at_the_second_it_stopped": true,
+    "speaker_between_and_after": true,
+    "talk_is_the_take_spliced_at_the_scenes": true,
+    "silent_inside_the_scenes": true,
+    "no_speech_sliver_at_scene_edges": true,
+    "captions_start_on_their_words": true,
+    "no_caption_over_a_scene": true,
+    "unshifted_take_control_rejected": true,
+    "silenced_second_control_rejected": true
+  },
+  "frames": {
+    "opening": "opening.png",
+    "opening-last-frame": "opening-last-frame.png",
+    "talk-first-frame": "talk-first-frame.png",
+    "talk": "talk.png",
+    "between-first-frame": "between-first-frame.png",
+    "between": "between.png",
+    "after-first-frame": "after-first-frame.png",
+    "after": "after.png"
+  },
+  "montage": "montage.png",
+  "code_revision": "325bb695524ef4a9747fc9af807f008e92ea60fb",
+  "platform": "iPhone 17 Pro simulator, iOS 27.2 runtime (24B8117), real KriaMediaEngine export",
+  "command": "scripts/ios/generated-scene-render-e2e.py prepare --mode segment; DeviceMontageRenderE2ETests/testTalkingHeadCutawayRendersOnTheIPhone; scripts/ios/generated-scene-render-e2e.py check"
+}

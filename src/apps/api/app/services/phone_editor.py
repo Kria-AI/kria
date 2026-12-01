@@ -1735,12 +1735,23 @@ def _compile_subtitled_editor_commit(
                 variant["color_moments"] = moved_moments
             else:
                 variant.pop("color_moments", None)
+    from app.pipeline.phone_scene_segments import is_segment_row  # noqa: PLC0415
     from app.services.intro_card_pool import CAPTION_CLEAR_ATTR  # noqa: PLC0415
 
+    # KRI-1715: a scene that pauses the take rides `media_overlays` as a `segment` row; it is an
+    # insert, never a card.
+    posted_rows = prep.get("media_overlays_override")
+    segment_rows = (
+        [row for row in posted_rows if is_segment_row(row)] if posted_rows is not None else None
+    )
     lanes = lanes_from_editor_sections(
         previous=previous_lanes,
         sound_effects=prep.get("sfx_override"),
-        media_overlays=prep.get("media_overlays_override"),
+        media_overlays=(
+            [row for row in posted_rows if not is_segment_row(row)]
+            if posted_rows is not None
+            else None
+        ),
         visuals=visuals,
         background_touched=bool(prep.get("speaker_background_touched")),
         background=_background_lane(prep.get("speaker_background_override"), visuals),
@@ -1797,9 +1808,20 @@ def _compile_subtitled_editor_commit(
             )
         # Parent KRI-1151: a clip the take was paused for comes back where it was, whatever the
         # insert flag says now; the rows below are already on the final timeline.
-        inserts = inserts_from_recipe(previous.recipe, bindings)
+        inserts = inserts_from_recipe(previous.recipe, bindings, visuals)
     elif len(bindings) != 1:
         raise ValueError("multi-clip phone Talking edits need a pinned recipe")
+    pinned_inserts = inserts
+    if segment_rows is not None:
+        inserts = _scene_segment_inserts(
+            segment_rows,
+            visuals=visuals,
+            pinned=pinned_inserts,
+            lanes=lanes,
+            variant=variant,
+            cutaways=cutaways,
+            previous_recipe=previous.recipe,
+        )
     keep_segments = (
         range_keep
         if range_keep is not None
@@ -2036,6 +2058,83 @@ def _compile_subtitled_editor_commit(
         _persist_lane_state(
             row, lanes, labels, paths, caption_style=caption_style, duck_receipt=duck_receipt
         )
+        _persist_scene_segments(row, recipe, visuals, pinned=pinned_inserts, inserts=inserts)
+
+
+def _scene_segment_inserts(
+    rows: list[dict],
+    *,
+    visuals: tuple[PhoneVisualBinding, ...],
+    pinned: tuple,
+    lanes: PhoneSubtitledLanes,
+    variant: dict,
+    cutaways: tuple,
+    previous_recipe: Any,
+) -> tuple:
+    """KRI-1715: the inserts this Save compiles when it posts its cards: the footage the pinned
+    recipe pauses for, and one silent scene per ``segment`` row.
+
+    The rows and every other lane were moved together when the draft was written
+    (`phone_scene_segments.ripple`). A lane that edit could not move refuses a CHANGED set of
+    scenes here too, so a draft from anywhere else cannot desync it; an unchanged set saves
+    whatever the switch says now."""
+    from app.pipeline.phone_scene_segments import (  # noqa: PLC0415
+        SegmentRefused,
+        same_scene_set,
+        segment_inserts,
+        unrippled_lanes,
+    )
+
+    try:
+        inserts = segment_inserts(rows, visuals=visuals, footage=pinned)
+    except SegmentRefused as exc:
+        raise ValueError(str(exc)) from None
+    if same_scene_set(pinned, inserts):
+        return inserts
+    if not settings.generated_scenes_enabled:
+        raise ValueError("Scenes are turned off right now")
+    blocked = unrippled_lanes(
+        speaker_background=lanes.background,
+        color_moments=variant.get("color_moments"),
+        cutaways=cutaways,
+        clip_tilts=_previous_clip_tilts(previous_recipe),
+    )
+    if blocked:
+        raise ValueError(f"A scene can't pause this video yet ({', '.join(blocked)})")
+    return inserts
+
+
+def _persist_scene_segments(
+    row: dict, recipe: EditRecipeV2, visuals: tuple, *, pinned: tuple, inserts: tuple
+) -> None:
+    """The scene rows the editor shows next (from the recipe just pinned), and the insert
+    receipt the iPhone preview rebuilds from, rewritten when the scenes changed."""
+    from app.pipeline.phone_scene_segments import (  # noqa: PLC0415
+        rows_from_recipe,
+        same_scene_set,
+    )
+    from app.pipeline.phone_talking_inserts import (  # noqa: PLC0415
+        PHONE_INSERT_CLIPS_FIELD,
+        insert_rows,
+    )
+
+    segments = rows_from_recipe(recipe, visuals)
+    if segments:
+        row["media_overlays"] = [*(row.get("media_overlays") or []), *segments]
+    if same_scene_set(pinned, inserts):
+        return
+    receipt = row.get(PHONE_INSERT_CLIPS_FIELD)
+    receipt = dict(receipt) if isinstance(receipt, dict) else {}
+    before = {str(r.get("media_id")): r for r in receipt.get("placed") or [] if isinstance(r, dict)}
+    placed = [{**before.get(r["media_id"], {}), **r} for r in insert_rows(inserts)]
+    if not placed and not receipt.get("dropped"):
+        row.pop(PHONE_INSERT_CLIPS_FIELD, None)
+        return
+    row[PHONE_INSERT_CLIPS_FIELD] = {
+        **receipt,
+        "placed": placed,
+        "dropped": list(receipt.get("dropped") or []),
+    }
 
 
 def _bound_brief_asks_no_music(

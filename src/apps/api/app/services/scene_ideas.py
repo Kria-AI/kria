@@ -276,6 +276,23 @@ def scene_window(
     )
 
 
+def pause_point(quote: str, words: Sequence[Any], *, take_s: float) -> float | None:
+    """Where a ``segment`` idea pauses the take now (KRI-1715): the end of the sentence that says
+    ``quote``, held half the silence after it (at most 0.2 s) so the last word is not clipped.
+    None when the take no longer says it inside one sentence."""
+    keys = _quote_keys(quote)
+    sentences, stream = _timeline(words, take_s)
+    spans = [
+        (a, b) for a, b in _occurrences(keys, stream) if stream[a].sentence == stream[b].sentence
+    ]
+    if not keys or not spans:
+        return None
+    index = stream[spans[0][0]].sentence
+    sentence = next(s for s in sentences if s.index == index)
+    following = next((w.start_s for w in stream if w.start_s >= sentence.end_s - _EPS), take_s)
+    return round(sentence.end_s + max(0.0, min((following - sentence.end_s) / 2, 0.2)), 3)
+
+
 def free_window(
     words: Sequence[Any],
     *,

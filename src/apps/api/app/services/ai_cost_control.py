@@ -623,6 +623,8 @@ def _override_total(conn: Any, scope: str, now: datetime) -> Decimal:
 _GENERATED_CAPABILITIES = {
     "generated_image": "image",
     "generated_image_edit": "image",
+    # KRI-1714: a picture inside a generated scene spends the image budget.
+    "generated_scene_picture": "image",
     "generated_narration": "narration",
 }
 _FEATURE_CAPABILITIES = {

@@ -44,6 +44,12 @@ Failure list (written before the code; ``tests/routes/test_scene_change.py`` run
   C14 more changes than the chat's asset pool lists (six): Undo still reaches the first scene
       and a Save pins it.
   C2b Edit prompt sent back with Kria's line unchanged is still Kria's line.
+  C15 (KRI-1715) a card after a scene that pauses the take, or on a take a cleanup cut shortened,
+      sits elsewhere on the video than its words on the take: Edit prompt and Try again design
+      for the words under it on the take's clock, and a Save plays the new scene in its window.
+  C16 (KRI-1715) a scene that plays as its own part (a ``segment`` row) is not changed: every kind
+      fails as placement_refused before anything is designed, rendered or counted, and the scene
+      stays. Changing it would need remove, then add (the pause takes the new scene's length).
 """
 
 from __future__ import annotations
@@ -163,7 +169,7 @@ def _card_row(sets: dict[str, Any], card_id: str) -> tuple[str, dict[str, Any], 
     return found[0]
 
 
-def _spec(row: dict[str, Any], change: dict[str, Any]) -> SceneChange:
+def _spec(row: dict[str, Any], change: dict[str, Any], rec: dict[str, Any]) -> SceneChange:
     return SceneChange(
         kind=change["kind"],
         card_id=row["placement_id"],
@@ -172,6 +178,8 @@ def _spec(row: dict[str, Any], change: dict[str, Any]) -> SceneChange:
         prompt_by_creator=change["prompt_by_creator"],
         title=row["title"],
         words=tuple((key, text) for key, text in change["words"] or []),
+        # A changed scene may make the pictures she agreed to when she picked it (KRI-1714).
+        pictures=rec.get("pictures", 0),
     )
 
 
@@ -276,7 +284,7 @@ async def begin_change(
             await db.commit()
         else:
             await db.rollback()
-        return None, _spec(row, change), item_id
+        return None, _spec(row, change, rec), item_id
     if body.empty:
         raise HTTPException(404, "Change not found")
     if row["state"] != "ready":
@@ -305,7 +313,7 @@ async def begin_change(
     changes.append(change)
     del changes[:-MAX_CHANGES]
     await _save(db, thread, sets, set_id)
-    return None, _spec(row, change), item_id
+    return None, _spec(row, change, rec), item_id
 
 
 async def finish_change(

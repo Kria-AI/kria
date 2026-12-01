@@ -16,6 +16,7 @@ from billiard.exceptions import SoftTimeLimitExceeded
 from app.database import sync_session
 from app.pipeline.scene_render import SceneCheckError, render_scene
 from app.services import generated_scenes as scenes
+from app.services import scene_pictures
 from app.worker import celery_app
 
 log = structlog.get_logger()
@@ -48,12 +49,23 @@ def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene
         if retry is None:
             return "busy"
         raise retry(countdown=claim.retry_in_s)
-    failure = "scene_render_failed"
+    failure = "storage_failed"
     try:
         with tempfile.TemporaryDirectory(prefix="kria_scene_") as directory:
             local = Path(directory) / "scene.mp4"
             try:
-                render(claim.doc, str(local))
+                assets = scene_pictures.files(claim.owner_id, claim.item_id, claim.doc, directory)
+            except LookupError:
+                failure = "scene_picture_missing"
+                raise
+            failure = "scene_render_failed"
+            try:
+                render(
+                    claim.doc,
+                    str(local),
+                    assets=assets,
+                    render_scale=scene_pictures.render_scale(claim.doc),
+                )
             except SceneCheckError:
                 failure = "scene_check_failed"
                 raise

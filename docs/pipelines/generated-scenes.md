@@ -212,7 +212,8 @@ design_scene(
 - **Answer.** `{"scene": SceneDoc, "facts": [{"shown", "source", "quote"}]}`: data only, no
   response schema (the recursive document is checked by `check_scene_doc` instead).
 - **Gates, in order.** Duration set by the server; faces outside `SCENE_FONTS` set to the edit's
-  face; `check_scene_doc`; then `scene_design_rules`: no pictures (`picture_not_offered`), no
+  face; `check_scene_doc`; then `scene_design_rules`: pictures only as many as she agreed to,
+  asked for and cited (`picture_not_offered` and the rest, KRI-1714, `scene-pictures.md`), no
   emoji (`emoji_not_offered`: the colour emoji face exists only in the worker image), text
   that fits its box at the smallest size (`text_overflow`, measured with the face's advance
   widths because the checker measures only the box), and facts from her words
@@ -299,7 +300,7 @@ and pictures (KRI-1714) are paid and reserve their own calls.
 | Name | Module | What it does |
 | --- | --- | --- |
 | `SceneRequest(client_event_id, prompt, title, scene)` | `app.services.generated_scenes` | One scene to make. `scene` is the raw document. |
-| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_pictures_unsupported`, `scene_limit_reached`. |
+| `request_scene(db, *, owner_id, item_id, body)` | same | Checks the document, records a `scene` operation and publishes the render. A repeat of the same event returns the first operation (and publishes again while it is still `pending`). Raises `SceneRefused(code, message)`: `scenes_unavailable`, `idempotency_conflict`, `scene_check_failed`, `scene_picture_missing` and `too_many_pictures` (a picture that is not a ready image of the item, more than two; KRI-1714, `scene-pictures.md`), `scene_limit_reached`. |
 | `operation_response(operation)` | `app.services.generated_media` | The status shape the generated-media routes already return. `GET /plan-items/{item}/generated-media/{operation}` and `/by-event/{event}` read scenes too. |
 | `scene_source(db, *, owner_id, item_id, asset_id)` | `app.services.generated_scenes` | The document, prompt and title a ready scene was made from. |
 | `scene_words(doc)`, `reword(raw, edits)` | `app.pipeline.scene_words` | A scene's words by key, and the stored document with new words, checked as a designed scene is (KRI-1713, see `scene-sets.md`). |
@@ -324,7 +325,8 @@ pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_rende
 - `reconcile_generated_media` never marks a scene `unknown` (the image rule after
   5 minutes): a scene may wait behind a long render.
 - Failure codes: `scene_check_failed`, `scene_render_failed` (renderer error, or
-  a file the phone could not compose), `storage_failed`,
+  a file the phone could not compose), `scene_picture_missing` (a picture it draws left Visuals),
+  `storage_failed`,
   `scene_admission_failed`, `scene_render_timeout`, `scenes_disabled`,
   `scene_render_lost`, `enqueue_failed`. Storage retry does not apply: a scene
   keeps no bytes, its document makes it again.
@@ -436,3 +438,129 @@ budget). Tests: `tests/evals/test_scene_frame_check_evals.py` (replay only: real
 with `python -m app.cli.record_scene_frames`, hand-written replies, no paid call). The replies
 are not recorded model output, so replay proves the contract and the policy; that a model sees
 an unreadable or off-idea scene needs an approved live run.
+
+## A scene as its own segment (KRI-1715)
+
+A scene can also play as its own part of the video: the take pauses, the scene plays silent for
+its whole length, and the take resumes at the second it stopped. The video grows by the scene's
+length and no word is lost. It reuses the Talking insert lane (`PhoneInsert`, parent KRI-1151)
+with a Visuals video in place of one of her clips. Code: `app/pipeline/phone_scene_segments.py`
+(rows, clocks, ripple), `app/agents/editor_ops_v2/scene_segments.py` (the op), the Save in
+`app/services/phone_editor.py` (`_scene_segment_inserts`).
+
+### The six timeline decisions
+
+1. **Duration source.** The pinned recipe's main track. A segment is an `insert-<n>` clip over
+   the scene's `visual-<id>` asset at volume 0; `compile_phone_subtitled_plan` owns the order and
+   the total (talk + every insert + ending clip + closing card).
+2. **Ripple policy.** When a draft adds a scene at video second `p` (length `L`): captions, text
+   rows, cards (other segments included) and sound effects at or after `p` move by `L`; a caption
+   across `p` splits by word, a text row or card across `p` splits in two (`-b`, a part under
+   0.3 s dropped, a video card's second part resumes its footage); a sound that already started
+   plays on. Not moved: the music bed (it plays under the silent scene) and rows marked "whole
+   video" (the compiler stretches them to the end). A lane with no rule refuses the scene:
+   speaker background, colour moments, footage cutaways, tilted speaker clips, pictures
+   (`visual_blocks`), camera effects, timed cards, drawings, more than one take. The scene set
+   then places the scene as a cover; chat says why.
+3. **Scrub bounds.** The recipe duration (the iPhone editor reads it from the pinned recipe).
+4. **Resize behaviour.** None: a segment row is never moved or resized. It plays its whole scene
+   (`LENGTH_TOLERANCE_S`, one frame, for wire rounding); to move it, take it out and add it again.
+5. **Undo.** One draft revision per add or remove. Removing a scene closes the gap: what was
+   drawn on the scene goes with it, everything after moves back by `L`. Parts a ripple split stay
+   two parts that meet at `p` (a split text row's entrance plays twice, as after any insert).
+6. **Preview/render parity.** `scripts/ios/generated-scene-render-e2e.py --mode segment`
+   exports the compiled recipe with the real engine on the simulator and checks the frames, the
+   take's position, the audio splice and the caption times (below).
+
+### Clocks
+
+| Clock | Holds |
+| --- | --- |
+| Original take | `overlay_transcript`, scene ideas, `speech_source_windows`, the speaker's kept segments |
+| Cut take (kept seconds, no pause) | `PhoneInsert.at_take_s`, `phone_insert_clips.placed[].at_take_s` |
+| Video (every cut and every pause) | captions, text, cards, segment rows, sounds, the recipe |
+
+`scene_placement.Clock` maps the original take onto the video (a second inside a removed span
+is the seam it falls in) and back. The scene set places both covers and segments through it, so
+a scene placed after another one, or on a cleaned-up take, lands on its words.
+
+### Where it lives
+
+- **Editor row.** A `media_overlays` row with `display_mode: "segment"` and id
+  `scene-segment-<asset id>`, on the video clock, as long as its scene (`segment_row`). The Save
+  route validates it apart from the card schema and the phone Save turns it into an insert.
+- **Between Saves.** The pinned recipe. `project_phone_subtitled_editor_sections` and the Save
+  derive the rows from its scene `insert-` clips (`rows_from_recipe`), and
+  `inserts_from_recipe(recipe, bindings, visuals)` reads them back.
+- **Receipt.** A Save that changes the scenes rewrites `phone_insert_clips.placed`; a scene row
+  carries `scene: true`. An iPhone build that does not know scenes finds no source clip for it
+  and previews the finished MP4.
+- **The Save.** A posted `media_overlays` section is the scene set: its rows, merged with the
+  footage the pinned recipe pauses for (`merge_pauses`). No section keeps the pinned scenes. A
+  changed set is refused when scenes are off or the edit carries a lane that cannot move.
+
+### Gate
+
+`GENERATED_SCENES_ENABLED` + `GENERATED_SCENES_USER_IDS` (`generated_scenes_available`), and a
+build at `scene_segments_min_client_protocol` that names `sceneSegments` in
+`X-Kria-Client-Features` (a chat turn's worker reads the sending build's protocol). Anything
+missing: the scene set places a `segment` idea as a cover over its quote (as before) and chat is
+not offered `add_scene_segment`. A Save keeps segments already pinned whatever the gate says.
+
+The floor is 999 (no build) until the iPhone editor previews a paused take and locks a segment row
+(it must never be dragged, trimmed or deleted by hand: only the op closes the gap). That change
+names `sceneSegments` and sets the floor with `scripts/bump-protocol.py scene-segments
+--config-field scene_segments_min_client_protocol`. An older editor that opens a segment row
+draws it as a card on top of the take (its preview runs the take on under it) but saves it
+unchanged, so the export stays right.
+
+### The opening scene and the hook rule
+
+The proposer keeps its first-seconds rule (F8 in `scene-ideas.md`): an idea never pauses the
+take inside the first 2.5 s. An opening scene is an explicit ask: chat's
+`add_scene_segment {asset_id, at_s: 0}` (or the editor) places it before her first word, the
+way an explicit insert ask overrides the hook window (`place_inserts`). No prompt or eval of the
+proposer changes.
+
+### Failure list (written before the tests)
+
+| Case | Expected | Checked by |
+| --- | --- | --- |
+| Scene at 0 (opening) | Plays first; the take starts at its first second after it; every caption later by `L` | E2E; `test_an_opening_scene_plays_first...` |
+| Scene after the last word | Plays after the talk, before an ending clip or closing card | `test_a_scene_after_her_last_word...`, `test_a_scene_after_the_last_word...` |
+| Two scenes at one point | Play one after the other; a Save round trip keeps their order | `test_two_scenes_at_one_point...` |
+| A point inside another pause | Refused (`inside_pause` at Save; a sentence in chat) | `test_a_point_inside_another_pause...`, `test_a_scene_row_that_starts_inside...` |
+| A cleaned-up take | The pause is on the cut take; an original second inside a removed span is the seam | `test_a_second_inside_a_cleanup_cut...`, `test_the_scene_sets_clock...` |
+| A point inside a word | Moved to the end of that word: no word is split; a cue the pause cuts keeps its id before it and is `<id>-b` after | `test_a_point_inside_a_word...` |
+| A sound that started before `p` | Plays on over the scene; a later one moves by `L` | `test_a_scene_between_two_sentences...`, `test_an_opening_scene...` |
+| Music bed across the scene | Not moved; plays under the silent scene, not ducked there | `test_the_bed_plays_on_under_a_silent_scene...` |
+| A card or text row across `p` | Split around the scene; nothing is drawn on the scene; rows keep their order | `test_a_scene_between_two_sentences...`, `test_text_rows_move_with_the_scenes...` |
+| Two scenes in one chat bundle | The second reads its `at_s` on the snapshot's clock | `test_one_bundle_with_an_opening_and_a_between_scene...`; E2E |
+| Undo before and after Save | The gap closes; the recipe is back to the take's length | `test_taking_the_scene_out...`, W16 |
+| A scene replaced by a different one (KRI-1713) | Refused as `placement_refused` before anything is designed, rendered or counted; the scene stays. Swapping the asset on a segment row in place would desync the pause from the new length, so a change is remove, then add (not built) | `test_c16_a_scene_playing_as_its_own_part...` |
+| A segment row whose length was edited | Refused at Save (`length_changed`) | `test_a_scene_row_whose_length_was_edited...` |
+| A build without `sceneSegments`, or scenes off | Cover, as before; a Save keeps a pinned segment | `test_an_older_build...`, `test_a_save_keeps_a_pinned_scene...`, W16 |
+| A lane that cannot move (see 2) | Refused; the scene set places a cover | `test_a_lane_the_pause_cannot_move...` |
+| A scene file with no audio track | The engine plays silence (no gap in the take's audio, no sliver of it in the scene) | E2E |
+
+Not handled: a chat turn that keeps the text unchanged (`preserve_text`) refuses a scene pause,
+because the pause moves the text rows; and ops after `add_scene_segment` in one bundle read the
+drafted clock, not the snapshot's.
+
+### Verification
+
+```bash
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --mode segment --out DIR
+# then the xcodebuild command the cover mode prints (same simulator test), then:
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
+```
+
+`prepare --mode segment` renders two reference scenes at 3 s, places one at the start and one
+between her first two sentences through the chat op and the Save, and pins the recipe the Save
+compiles. `check` writes `DIR/check/report.json` and `montage.png`: the scene frames against
+the right and the wrong scene, the frame on each side of every edge, the take's marker (its
+second on screen) after each scene, the export's audio against the take spliced at the scenes
+(an unshifted take and a silenced second are the controls that must fail), the loudest 20 ms
+just inside each scene edge, and every caption's start against its word plus the scenes before
+it. `tests/routes/test_scene_segment_commit.py` and `tests/pipeline/test_phone_scene_segments.py`
+cover the failure list through the op, the Save and the compiler.

@@ -66,7 +66,7 @@ def _encoded(frames: int, size: str) -> Path:
 def encoder(size: str = "1080x1920"):  # noqa: ANN201
     """A stand-in for `render_scene`: a real MP4 as long as the document says."""
 
-    def render(doc: dict[str, Any], out_path: str) -> None:
+    def render(doc: dict[str, Any], out_path: str, **_: Any) -> None:
         shutil.copyfile(_encoded(int(doc["duration_frames"]), size), out_path)
 
     return render
