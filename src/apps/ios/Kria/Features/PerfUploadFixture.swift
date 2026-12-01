@@ -106,8 +106,25 @@ final class PerfUploadBench: @unchecked Sendable {
             capabilities: capabilities?.phoneRendering, creationMode: capabilities?.creationMode,
             capabilitiesLoaded: capabilities != nil, sourcePurposes: [], role: .clip)
         purpose = destination == .phone ? .analysisProxy : .cloudRenderSource
+        model.uploads.pickThumbnails = { identifier in
+            AsyncStream { continuation in
+                if let image = Self.tiles[identifier] { continuation.yield(image) }
+                continuation.finish()
+            }
+        }
         counters.set("upload.ready", 1)
     }
+
+    /// What the picker's image cache holds for each pick: the tile it already drew. The bench's picks are not Photos
+    /// assets, so these stand in; the coordinator writes them the way it writes a real one.
+    private static let tiles: [String: UIImage] = Dictionary(uniqueKeysWithValues: (0..<clipCount).map { index in
+        let size = CGSize(width: 240, height: 427)
+        let image = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(hue: CGFloat(index) / CGFloat(clipCount), saturation: 0.5, brightness: 0.8, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        return (identifier(index), image)
+    })
 
     /// Today the pick disables Send and the composer closes the interval when it comes back. A build that never
     /// disables it has no change to report, so two frames after the pick an enabled Send closes it here.

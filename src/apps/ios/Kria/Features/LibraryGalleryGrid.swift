@@ -18,7 +18,7 @@ struct LibraryGalleryGrid: View {
     @State private var dragBase: LibraryGallerySelection?
     @State private var limitMessage: String?
     @State private var tapToken = 0
-    @State private var loader = GalleryThumbnailLoader()
+    private let loader = GalleryThumbnailLoader.shared
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 2), count: 4)
 
     private var current: LibraryGallerySelection {
@@ -151,8 +151,21 @@ struct GalleryThumbnail: View {
 }
 
 final class GalleryThumbnailLoader: @unchecked Sendable {
+    /// One for the app, so a picked clip's row asks the manager that just drew its tile, with the same request.
+    static let shared = GalleryThumbnailLoader()
     private let manager = PHCachingImageManager()
     private let size = CGSize(width: 240, height: 240)
+
+    /// The tile's images for an asset known only by its identifier. Empty without library access: fetching would
+    /// otherwise prompt for it.
+    func images(assetIdentifier: String) -> AsyncStream<UIImage> {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited,
+              let asset = PHAsset.fetchAssets(withLocalIdentifiers: [assetIdentifier], options: nil).firstObject else {
+            return AsyncStream { $0.finish() }
+        }
+        return images(for: asset)
+    }
 
     func images(for asset: PHAsset) -> AsyncStream<UIImage> {
         AsyncStream { continuation in
