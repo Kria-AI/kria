@@ -4233,6 +4233,24 @@
       ]
     },
     {
+      "id": "kri-1707-scene-designer",
+      "needs_native": false,
+      "api_tests": "tests/evals/test_scene_designer_evals.py tests/agents/test_prompt_fingerprint.py",
+      "paths": [
+        "src/apps/api/app/agents/scene_designer.py",
+        "src/apps/api/app/pipeline/scene_design_rules.py",
+        "src/apps/api/app/agents/skills/scene-design/",
+        "src/apps/api/prompts/scene_designer.txt",
+        "src/apps/api/prompts/scene_teardowns.json",
+        "src/apps/api/prompts/scene_references/",
+        "src/apps/api/app/pipeline/scene_doc.py",
+        "src/apps/api/app/cli/compare_scene_models.py",
+        "src/apps/api/tests/evals/test_scene_designer_evals.py",
+        "src/apps/api/tests/evals/scene_designer/",
+        "src/apps/api/tests/fixtures/agent_evals/scene_designer/"
+      ]
+    },
+    {
       "id": "kri-1560-opening-titles",
       "needs_native": true,
       "api_tests": "tests/kria/test_kri1560_opening_titles_postgres.py tests/services/test_creative_copy_decisions.py tests/kria/test_creative_copy_planner.py",
