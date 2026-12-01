@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.88.0] - 2026-12-01
+
+### Changed
+- fix(ios): recover the local preview when a new chat draft arrives (KRI-1660) (#2614) <!-- release-pr: 2614 -->
+
 ## [0.91.87.0] - 2026-12-01
 
 ### Changed
