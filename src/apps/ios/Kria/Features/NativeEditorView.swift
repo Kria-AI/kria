@@ -10,6 +10,9 @@ struct NativeEditorView: View {
     /// Changes when the conversation asks to close its sheet (its "Open editor" while this editor is open).
     private let conversationCloseID: UUID?
     private let conversationActivity: NativeEditorAIActivity?
+    /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
+    /// editor was opened without its chat.
+    private let sceneSets: SceneSetCoordinator?
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -86,10 +89,12 @@ struct NativeEditorView: View {
         conversationCloseID: UUID? = nil,
         conversationActivity: NativeEditorAIActivity? = nil,
         conversation: (() -> AnyView)? = nil,
+        sceneSets: SceneSetCoordinator? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
+        self.sceneSets = sceneSets
         self.onBack = onBack
         self.conversation = conversation
         self.conversationAcceptedID = conversationAcceptedID
@@ -817,7 +822,7 @@ struct NativeEditorView: View {
         case .translation:
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
-            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: panelDrafts) { changePanel(to: nil) }
+            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: panelDrafts, sceneSets: sceneSets) { changePanel(to: nil) }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
         case .speaker:

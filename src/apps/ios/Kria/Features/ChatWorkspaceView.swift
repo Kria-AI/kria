@@ -2521,6 +2521,7 @@ private struct CreationWorkspaceView: View {
                     conversationCloseID: editorConversationCloseID,
                     conversationActivity: editorAIActivity,
                     conversation: { AnyView(editorConversation) },
+                    sceneSets: showsSceneSets ? sceneSets : nil,
                     onBack: close
                 )
                 .environmentObject(model)
@@ -3058,7 +3059,9 @@ private struct CreationWorkspaceView: View {
     }
 
     private func configureSceneSets() {
-        sceneSets.configure(client: model.api, threadID: project.id, refresh: { await refreshNow() })
+        // A change or undo writes a draft head; the open editor reads it even when the chat is mid-turn.
+        sceneSets.configure(client: model.api, threadID: project.id, refresh: { await refreshNow() },
+                            draftChanged: { await editorSession.synchronizePromptRevision() })
         sceneSets.reconcile(sceneSetEntries.map(\.set))
     }
 

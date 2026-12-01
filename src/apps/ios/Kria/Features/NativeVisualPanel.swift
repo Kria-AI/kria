@@ -12,6 +12,7 @@ struct NativeVisualPanel: View {
     @ObservedObject private var network = NetworkReachability.shared
     let projectID: UUID
     @ObservedObject var panelDrafts: NativeEditorPanelDrafts
+    var sceneSets: SceneSetCoordinator? = nil
     let onDone: () -> Void
     @State private var showsGenerator = false
     @State private var showsImporter = false
@@ -123,7 +124,11 @@ struct NativeVisualPanel: View {
                     } else { browse }
                 } else {
                     switch panelDrafts.visualTab {
-                    case .edit: placement
+                    case .edit:
+                        if let sceneSets, let selected, selected.kind == .mediaOverlay {
+                            SceneCardChanges(coordinator: sceneSets, card: selected.id)
+                        }
+                        placement
                     case .animation: animations
                     }
                 }
