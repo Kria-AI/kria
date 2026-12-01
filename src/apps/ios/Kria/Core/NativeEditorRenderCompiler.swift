@@ -587,12 +587,15 @@ enum CaptionGuides {
         // KRI-1737: a scene the take pauses for plays on the recipe's main track, under every card, while the take holds
         // one muted frame (`NativePhoneTalkingSource`). The preview draws its row full screen over exactly that gap.
         func isFullscreenCard(_ card: EditorTimedEffect) -> Bool { card.raw["display_mode"]?.stringValue == "fullscreen" || card.isSceneSegment }
+        // Within a frame: the take's length is rebuilt from millisecond-rounded cleanup cuts, so a scene after her last
+        // word can sit a few milliseconds from its row. A gap missing or a scene away from it is a stale document.
+        let frame = 1.0 / Double(EditorLimits.outputFPS)
         for scene in document.mediaOverlays where scene.isSceneSegment {
             let gap = clips.first { clip in
                 document.clips.first { $0.id == clip.slotID }?.raw[NativePhoneTalkingSource.sceneSegmentField] == .string(scene.id)
             }
             guard let gap, let item = items.first(where: { $0.kind == .mediaOverlay && $0.id == scene.id }),
-                  abs(gap.start - item.start) < 0.002, abs(gap.end - item.end) < 0.002 else {
+                  abs(gap.start - item.start) < frame, abs(gap.end - item.end) < frame else {
                 throw NativeEditorRenderError.unsupportedLane("scene segment")
             }
         }
@@ -612,7 +615,11 @@ enum CaptionGuides {
             // A card whose photo or video could not be loaded stays in the document (and the saved edit) but
             // is not drawn: one bad file must not take the whole live preview down. Only a card the session
             // explicitly gave up on is skipped; a card that was never offered still throws.
-            if skippedMediaOverlayIDs.contains(id), mediaSources[id] == nil { continue }
+            if skippedMediaOverlayIDs.contains(id), mediaSources[id] == nil {
+                // A scene is the whole picture while the take pauses: without its file the preview is not the video.
+                if overlay.isSceneSegment { throw MediaEngineError.missingAsset(id) }
+                continue
+            }
             guard let source = mediaSources[id], let fingerprint = source.asset.fingerprint, let size = source.asset.naturalSize,
                   let item = items.first(where: { $0.kind == .mediaOverlay && $0.id == overlay.id }), item.end > item.start else {
                 throw MediaEngineError.missingAsset(id)

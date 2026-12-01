@@ -2097,6 +2097,43 @@ import KriaMediaEngine
         XCTAssertThrowsError(try compiler.compile(document: stale, clips: clips(stale), items: staleItems, sources: [0: take],
                                                   mediaSources: mediaSources, deviceCaptions: true),
                              "a row the take does not pause for is never previewed over a playing take")
+        XCTAssertThrowsError(try compiler.compile(document: document, clips: clips(document), items: items, sources: [0: take],
+                                                  mediaSources: ["overlay:card": mediaSources["overlay:card"]!], deviceCaptions: true,
+                                                  skippedMediaOverlayIDs: ["overlay:scene-segment-b"]),
+                             "a scene whose file did not load is not previewed as a frozen take")
+        XCTAssertNoThrow(try compiler.compile(document: document, clips: clips(document), items: items, sources: [0: take],
+                                              mediaSources: ["overlay:scene-segment-b": mediaSources["overlay:scene-segment-b"]!], deviceCaptions: true,
+                                              skippedMediaOverlayIDs: ["overlay:card"]), "an ordinary card that did not load is still skipped")
+    }
+
+    /// KRI-1737: a scene after her last word on a take with millisecond-rounded cleanup cuts. The take's length here can
+    /// be a few milliseconds short of the server's; the pause lands on the take's end and the preview still plays.
+    func testASceneAfterHerLastWordOnACleanedUpTakeStillPreviews() throws {
+        let removed = [(start: 1.0004, end: 2.0004), (start: 3.0003, end: 4.0006)]
+        let takeLength = 20 - 1 - 1.0003
+        let end = takeLength + 0.004
+        let scene = EditorTimedEffect(id: "scene-segment-c", startS: end, endS: end + 2, kind: "video",
+            raw: ["kind": .string("video"), "display_mode": .string("segment"), "src_gcs_path": .string("s.mp4"), "scale": .number(1)])
+        var document = EditorDocument(editFormat: "subtitled", mediaOverlays: [scene], capabilities: ["timeline": .init(editable: false)],
+                                      revision: .init(baseGeneration: "g"))
+        document = try NativePhoneTalkingSource.hydrate(document, speakers: [.init(clipIndex: 0, duration: 20)], removed: removed)
+        let projection = NativeEditorInteraction.timelineProjection(slots: document.clips, carousel: nil)
+        let clips = projection.clipWindows.map { window -> EditorClip in
+            let slot = document.clips[window.sourceIndex]
+            let span = slot.raw["native_source_span_s"]?.numberValue ?? (slot.durationS ?? 0)
+            return EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: window.start, end: window.end,
+                trimIn: slot.inS, trimOut: slot.inS + span, sourceDuration: 20, muted: slot.raw["muted"] == .bool(true), slotID: slot.id)
+        }
+        let take = ResolvedEditorSource(clipIndex: 0, mediaID: "take", asset: MediaAsset(id: "take", relativePath: "take.mov",
+            fingerprint: AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100), duration: 20), url: URL(fileURLWithPath: "/fixture/take.mov"))
+        let media = ResolvedEditorSource(preserveAlpha: false, clipIndex: -1, mediaID: "scene", asset: MediaAsset(id: "scene", relativePath: "s.mp4",
+            fingerprint: AssetFingerprint(hex: String(repeating: "b", count: 64), byteCount: 50), duration: 2, naturalSize: MediaSize(width: 1080, height: 1920)),
+            url: URL(fileURLWithPath: "/fixture/s.mp4"))
+        let items = [NativeEditorTimelineItem(selection: .init(kind: .mediaOverlay, id: scene.id), start: end, end: end + 2)]
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let recipe = try compiler.compile(document: document, clips: clips, items: items, sources: [0: take],
+                                          mediaSources: ["overlay:\(scene.id)": media], deviceCaptions: true).recipe
+        XCTAssertEqual(TimelineMath.totalDuration(of: recipe), takeLength + 2, accuracy: 0.01)
     }
 
     func testClipTrimAndAuthoredTextCompileFromPublicDocument() throws {

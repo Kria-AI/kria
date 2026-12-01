@@ -2287,6 +2287,61 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(Self.overlaySource(session, "card"), "card-media", "the saved card keeps its saved file")
     }
 
+    /// KRI-1737: a chat draft pauses the take for a scene. Ways this could fail: the take's hydrated clips count as a
+    /// timeline edit and the Save posts them (the server reads a Talking timeline as Range); the row is moved, trimmed or
+    /// deleted by hand; the transport still shows the saved video's length; Undo leaves the gap open.
+    func testAChatSceneThatPausesTheTakeSavesOnlyItsRowAndUndoClosesTheGap() async throws {
+        let scene = "users/u/plan/item/pool/op/scene.mp4"
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, visualScenes: [scene])
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        let take = session.timelineProjection.totalDuration
+        let shown = session.playbackDuration
+        let card: JSONValue = .object(["id": .string("card"), "kind": .string("image"), "start_s": .number(0.2), "end_s": .number(0.8),
+            "x_frac": .number(0.5), "y_frac": .number(0.3), "scale": .number(0.35), "z": .number(1)])
+        let row: [String: JSONValue] = ["id": .string("scene-segment-asset"), "kind": .string("video"), "src_gcs_path": .string(scene),
+            "display_mode": .string("segment"), "position": .string("custom"), "start_s": .number(0.4), "end_s": .number(1.9),
+            "clip_trim_start_s": .number(0), "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(1), "z": .number(0)]
+        fake.draftSnapshot = Self.stagedCards([card, .object(row)], revision: 2, jobID: fake.draftSnapshot.baseJobID)
+        await session.synchronizePromptRevision()
+        let paused = await waitUntil(timeout: .seconds(20)) {
+            Self.overlaySource(session, "scene-segment-asset") == "scene-0" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(paused, "the scene is drawn over the paused take: \(session.sourcePreviewState)")
+        XCTAssertEqual(session.timelineProjection.totalDuration, take + 1.5, accuracy: 0.001, "the take pauses for the whole scene")
+        XCTAssertEqual(session.playbackDuration, shown + 1.5, accuracy: 0.05, "the transport shows the longer video")
+        let video = try XCTUnwrap(session.displayedSourcePreviewRecipe?.tracks.first { $0.kind == .video }?.clips)
+        XCTAssertEqual(video.count, 3)
+        for (clip, start) in zip(video, [0, 0.4, 1.9]) { XCTAssertEqual(clip.timelineStart, start, accuracy: 0.001) }
+        XCTAssertEqual(video[1].volume, 0, "nothing of the take is heard under the scene")
+        XCTAssertEqual(video[2].sourceStart, 0.4, accuracy: 0.001, "the take resumes at the second it stopped")
+        XCTAssertTrue(session.hasUnsavedChanges)
+
+        let selection = EditorSelection(kind: .mediaOverlay, id: "scene-segment-asset")
+        session.setMediaOverlayTiming(id: selection.id, startS: 0.1, endS: 0.6)
+        session.setMediaOverlayPosition(id: selection.id, x: 0.2, y: 0.2)
+        XCTAssertFalse(session.deleteSelection(selection), "no hand delete")
+        let kept = try XCTUnwrap(session.document.mediaOverlays.first { $0.id == selection.id })
+        XCTAssertEqual([kept.startS, kept.endS], [0.4, 1.9], "the row is never moved or trimmed by hand")
+        XCTAssertEqual(kept.raw["x_frac"], .number(0.5))
+
+        session.undo()
+        XCTAssertEqual(session.timelineProjection.totalDuration, take, accuracy: 0.001, "Undo takes the scene out and closes the gap")
+        XCTAssertFalse(session.document.mediaOverlays.contains { $0.isSceneSegment })
+        session.redo()
+        XCTAssertEqual(session.timelineProjection.totalDuration, take + 1.5, accuracy: 0.001)
+
+        fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
+            sections: EditorCommitSections(textElements: false, captionMeta: false, timeline: false, mix: false, mediaOverlays: true),
+            revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        XCTAssertNil(request.timelineSlots, "the take's clips are server state: no Range edit goes out")
+        let posted = try XCTUnwrap(request.mediaOverlays?.compactMap(\.objectValue).first { $0["id"] == .string("scene-segment-asset") })
+        for key in ["display_mode", "src_gcs_path", "start_s", "end_s", "kind"] {
+            XCTAssertEqual(posted[key], row[key], "\(key) goes out as the draft wrote it")
+        }
+    }
+
     /// A Save the server refuses (`intro_card_unavailable`: her photo's bytes are gone) keeps the look on screen and
     /// unsaved, and Save can be tapped again; the cards went out in the contract's shape.
     func testAnIntroCardSaveRefusalKeepsTheLookAndSaveCanRetry() async throws {

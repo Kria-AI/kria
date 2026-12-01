@@ -10579,7 +10579,8 @@ enum EditorOpenIntent { case warm, open }
             chatStagedHasNoManualBase = !changedSections.isEmpty
         }
         if let selected, selectionExists(selected) { selection = selected } else { selection = nil }
-        durationSourcesInvalidated = hasUnsavedChanges && (changedSections.contains(.timeline) || changedSections.contains(.carouselMoment))
+        durationSourcesInvalidated = hasUnsavedChanges && (changedSections.contains(.timeline) || changedSections.contains(.carouselMoment)
+            || NativePhoneTalkingSource.scenes(in: document) != NativePhoneTalkingSource.scenes(in: cleanDocument))
         setAuthoritativeDuration(Self.number(target.variant?["duration_s"]))
         refreshDuration()
         if creatorReplayed, converged.replacedCreatorEdits || (target.isNewVersion && converged.document != before) {
@@ -11287,6 +11288,10 @@ enum EditorOpenIntent { case warm, open }
 
     private func refreshDirtyState() {
         changedSections.formUnion(explicitlyDirtySections)
+        // KRI-1737: with a scene pausing the take in either document Range is closed (the server calls it multi-clip),
+        // so the take's clips differ only by the pauses its rows put there. That is hydration, never a timeline edit.
+        let scenes = NativePhoneTalkingSource.scenes(in: document), savedScenes = NativePhoneTalkingSource.scenes(in: cleanDocument)
+        let clipsAreHydration = talkingHydration != nil && !(scenes.isEmpty && savedScenes.isEmpty)
         for section in EditorSection.allCases {
             // Compare typed lanes rather than their encoded envelopes. The
             // latter may intentionally contain compatibility mirrors (for
@@ -11294,7 +11299,8 @@ enum EditorOpenIntent { case warm, open }
             // differ in shape without representing a user edit.
             let differs: Bool
             switch section {
-            case .timeline: differs = !document.hasSameTimelineSlots(as: cleanDocument) || document.splitScreenSections != cleanDocument.splitScreenSections
+            case .timeline: differs = (!clipsAreHydration && !document.hasSameTimelineSlots(as: cleanDocument))
+                || document.splitScreenSections != cleanDocument.splitScreenSections
             case .text: differs = document.textElements != cleanDocument.textElements
             case .captions: differs = document.captionCues != cleanDocument.captionCues
             case .captionMeta: differs = document.captionMeta != cleanDocument.captionMeta
@@ -11320,7 +11326,7 @@ enum EditorOpenIntent { case warm, open }
             else if !explicitlyDirtySections.contains(section) { changedSections.remove(section) }
         }
         hasUnsavedChanges = !changedSections.isEmpty
-        durationSourcesInvalidated = changedSections.contains(.timeline) || changedSections.contains(.carouselMoment)
+        durationSourcesInvalidated = changedSections.contains(.timeline) || changedSections.contains(.carouselMoment) || scenes != savedScenes
     }
 
     private func legacyDraft(from value: EditorDocument) -> EditorDraft {

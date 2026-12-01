@@ -405,6 +405,24 @@ def test_an_older_build_is_not_offered_the_pause(monkeypatch):
     assert ops == [None]
 
 
+def test_the_editor_reads_a_saved_scene_row_and_its_file_like_any_card(monkeypatch):
+    """KRI-1737: the iPhone previews a pinned scene from the editor read: the row in its cards
+    and the row's file in the source pool, under the row's id."""
+    job = segment_job(monkeypatch)
+    _draft_and_save(job, [{"op": "add_scene_segment", "asset_id": BETWEEN, "at_s": GAP_S}])
+    (row,) = _segments(job)
+    [variant] = gj._variants_for_response(job)
+    assert [r["id"] for r in variant["media_overlays"] if r.get("display_mode") == "segment"] == [
+        row["id"]
+    ]
+    assets = gj._native_editor_assets(
+        job, "subtitled", sign_url=lambda path, _ttl: f"https://x/{path}"
+    )
+    (pooled,) = [a for a in assets if a["id"] == row["id"]]
+    assert pooled["kind"] == "media_overlay"
+    assert pooled["source_url"] == f"https://x/{row['src_gcs_path']}"
+
+
 def test_an_older_build_keeps_a_scene_it_leaves_alone_and_must_update_to_change_one(monkeypatch):
     """KRI-1737: the editor read sends the segment row to every build. One below the floor (or
     without `sceneSegments`) cannot lock it, so it may drag or delete it like a card; the pause
