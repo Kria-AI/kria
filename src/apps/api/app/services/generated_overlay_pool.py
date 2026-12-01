@@ -1,59 +1,95 @@
-"""The generated images a phone Talking edit may place as picture cards (KRI-1253).
+"""The generated media a phone Talking edit may place as picture cards (KRI-1253, KRI-1706).
 
-A tapped ``generated_overlay`` card makes one image and the creator accepts it in the native
-review (``accept_generated_media`` marks the operation accepted; the image is a ready row in the
-item's Visuals pool). That image is the only photo chat may place on a Talking edit, and it is
-placed in two steps that share this module's rule:
+Two kinds, each behind its own switch:
 
-* the planner lists it as ``overlays.asset_pool`` so the agent can ``add_overlay`` it, and the
-  compile handler resolves the card's ``src_gcs_path`` from the same rows;
-* a Save that posts a card on it pins it first (`pin_generated_overlays_for_commit`), because
-  ``phone_subtitled_editor._overlays_from_sections`` accepts only a photo the job has pinned.
+* an image a tapped ``generated_overlay`` card made, once the creator accepted it in the native
+  review (``accept_generated_media`` marks the operation accepted;
+  ``KRIA_SUGGESTION_GENERATED_OVERLAY_ENABLED``);
+* a ready generated scene (``services/generated_scenes``), which the creator asked for, so there
+  is no separate review (``GENERATED_SCENES_ENABLED`` and its account list). A scene is placed
+  only full screen.
 
-Any other pool photo stays refused there, as before. ``KRIA_SUGGESTION_GENERATED_OVERLAY_ENABLED``
-off makes every function here a no-op, so a chat turn and a Save are what they were.
+Both are ready rows in the item's Visuals pool, and both are placed in two steps that share
+this module's rule:
+
+* the planner lists them as ``overlays.asset_pool`` so the agent can ``add_overlay`` them, and
+  the compile handler resolves the card's ``src_gcs_path`` from the same rows;
+* a Save that posts a card on one pins it first (`pin_generated_overlays_for_commit`), because
+  ``phone_subtitled_editor._overlays_from_sections`` accepts only a visual the job has pinned.
+
+Any other pool visual stays refused there, as before. With both switches off every function
+here is a no-op, so a chat turn and a Save are what they were.
 """
 
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
+from app.services.generated_scenes import generated_scenes_available
 from app.services.phone_subtitled_editor import is_phone_subtitled_editor_variant, pinned_visual
 
 MAX_POOL_ROWS = 6
 NOT_IN_POOL = "generated_overlay_not_in_pool"
 UNAVAILABLE = "generated_overlay_unavailable"
 
+PoolKind = Literal["image", "scene"]
+# The Visuals row kind each pool kind is pinned as.
+_ROW_KIND: dict[PoolKind, str] = {"image": "image", "scene": "video"}
 
-def enabled_for(variant: dict[str, Any] | None) -> bool:
+
+@dataclass(frozen=True)
+class PoolAsset:
+    gcs_path: str
+    kind: PoolKind
+    duration_s: float | None = None
+
+
+def enabled_for(variant: dict[str, Any] | None, user_id: object) -> bool:
     return bool(
-        settings.kria_suggestion_generated_overlay_enabled
-        and variant is not None
+        variant is not None
         and is_phone_subtitled_editor_variant(variant)
+        and (
+            settings.kria_suggestion_generated_overlay_enabled
+            or generated_scenes_available(user_id)
+        )
     )
 
 
 def _statement(item_id: uuid.UUID, user_id: uuid.UUID):  # noqa: ANN202
+    kinds = []
+    if settings.kria_suggestion_generated_overlay_enabled:
+        kinds.append(
+            and_(
+                GeneratedMediaOperation.capability == "image",
+                GeneratedMediaOperation.request_metadata["accepted"].astext == "true",
+                PlanItemAsset.kind == "image",
+            )
+        )
+    if generated_scenes_available(user_id):
+        kinds.append(
+            and_(GeneratedMediaOperation.capability == "scene", PlanItemAsset.kind == "video")
+        )
+    if not kinds:
+        return None
     return (
         select(PlanItemAsset)
         .join(GeneratedMediaOperation, GeneratedMediaOperation.asset_id == PlanItemAsset.id)
         .where(
             GeneratedMediaOperation.plan_item_id == item_id,
             GeneratedMediaOperation.user_id == user_id,
-            GeneratedMediaOperation.capability == "image",
             GeneratedMediaOperation.state == "ready",
-            GeneratedMediaOperation.request_metadata["accepted"].astext == "true",
+            or_(*kinds),
             PlanItemAsset.plan_item_id == item_id,
             PlanItemAsset.user_id == user_id,
             PlanItemAsset.status == "ready",
-            PlanItemAsset.kind == "image",
             PlanItemAsset.deduplicated_to_asset_id.is_(None),
         )
         .order_by(PlanItemAsset.created_at.desc(), PlanItemAsset.id.desc())
@@ -61,33 +97,41 @@ def _statement(item_id: uuid.UUID, user_id: uuid.UUID):  # noqa: ANN202
     )
 
 
-def _rows(assets: Any) -> list[dict[str, str]]:
+def _rows(assets: Any) -> list[dict[str, Any]]:
     rows = []
     for asset in assets:
         subject = " ".join(str(asset.user_context or "").split())[:60]
+        scene = asset.kind == "video"
         rows.append(
             {
                 "id": str(asset.id),
-                "kind": "image",
+                "kind": "scene" if scene else "image",
                 "gcs_path": asset.gcs_path,
                 **({"subject": subject} if subject else {}),
+                **({"duration_s": round(float(asset.duration_s), 3)} if scene else {}),
             }
         )
     return rows
 
 
 async def load_pool(db: AsyncSession, item_id: uuid.UUID, user_id: uuid.UUID) -> list[dict]:
+    statement = _statement(item_id, user_id)
+    if statement is None:
+        return []
     async with db.begin_nested():
-        assets = (await db.execute(_statement(item_id, user_id))).scalars().all()
+        assets = (await db.execute(statement)).scalars().all()
     return _rows(assets)
 
 
 def load_pool_sync(db: Session, item_id: uuid.UUID, user_id: uuid.UUID) -> list[dict]:
-    return _rows(db.execute(_statement(item_id, user_id)).scalars().all())
+    statement = _statement(item_id, user_id)
+    return [] if statement is None else _rows(db.execute(statement).scalars().all())
 
 
-def paths_by_asset_id(rows: list[dict]) -> dict[str, str]:
-    return {row["id"]: row["gcs_path"] for row in rows}
+def pool_by_asset_id(rows: list[dict]) -> dict[str, PoolAsset]:
+    return {
+        row["id"]: PoolAsset(row["gcs_path"], row["kind"], row.get("duration_s")) for row in rows
+    }
 
 
 def _unpinned_posted_paths(job: Any, variant_id: str, payload: Any) -> set[str]:
@@ -100,7 +144,7 @@ def _unpinned_posted_paths(job: Any, variant_id: str, payload: Any) -> set[str]:
     from app.routes.generative_jobs import _find_variant  # noqa: PLC0415
     from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
 
-    if not enabled_for(_find_variant(job, variant_id)):
+    if not enabled_for(_find_variant(job, variant_id), job.user_id):
         return set()
     plan = job.assembly_plan or {}
     pinned = {row.get("gcs_path") for row in plan.get(PHONE_VISUALS_FIELD) or []}
@@ -114,7 +158,7 @@ def _unpinned_posted_paths(job: Any, variant_id: str, payload: Any) -> set[str]:
 async def pin_generated_overlays_for_commit(
     db: AsyncSession, job: Any, variant_id: str, payload: Any, *, plan_item_id: uuid.UUID
 ) -> None:
-    """Pin the accepted generated images a Save places as cards; a no-op for any other Save."""
+    """Pin the generated media a Save places as cards; a no-op for any other Save."""
     from app.services.phone_speaker_background import (
         pin_pool_visual_for_background,  # noqa: PLC0415
     )
@@ -129,7 +173,7 @@ async def pin_generated_overlays_for_commit(
                 job,
                 plan_item_id=plan_item_id,
                 media_id=row["id"],
-                kind="image",
+                kind=_ROW_KIND[row["kind"]],
                 not_in_pool=NOT_IN_POOL,
                 unavailable=UNAVAILABLE,
             )
@@ -152,7 +196,7 @@ def pin_generated_overlays_for_commit_sync(
                 job,
                 plan_item_id=plan_item_id,
                 media_id=row["id"],
-                kind="image",
+                kind=_ROW_KIND[row["kind"]],
                 not_in_pool=NOT_IN_POOL,
                 unavailable=UNAVAILABLE,
             )

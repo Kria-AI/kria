@@ -2480,11 +2480,12 @@ async def _copilot_clip_context(
             "kria_copilot_background_pool_unavailable", thread_id=str(thread_id), exc_info=True
         )
     try:
-        # KRI-1253: the generated images the creator accepted, which chat may place as a picture
-        # card. No query unless the card's flag is on and this is a phone Talking edit.
+        # KRI-1253 / KRI-1706: the generated images the creator accepted and the scenes made for
+        # this item, which chat may place as cards. No query unless one of their switches is on
+        # for this account and this is a phone Talking edit.
         from app.services import generated_overlay_pool  # noqa: PLC0415
 
-        if generated_overlay_pool.enabled_for(variant):
+        if generated_overlay_pool.enabled_for(variant, thread.creator_id):
             generated = await generated_overlay_pool.load_pool(db, item.id, thread.creator_id)
             if generated:
                 context["generated_overlay_pool"] = generated
@@ -3067,7 +3068,7 @@ async def _load_editor_target(
         compile_check=editor_compile_check(
             job,
             variant,
-            pool_assets=generated_overlay_pool.paths_by_asset_id(
+            pool_assets=generated_overlay_pool.pool_by_asset_id(
                 (clip_context or {}).get("generated_overlay_pool") or []
             ),
         ),
