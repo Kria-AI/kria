@@ -527,8 +527,11 @@ is keeps the scene. A Save from a build without the feature that moves or delete
 - **Lock.** A segment row is listed on the timeline and can be selected, but it has no move or trim
   handles, no canvas gestures, no layer order, style, rotation or remove; Range is closed while one
   is in the document. Removal is Undo or chat (`remove_overlay`).
-- **Cards.** The ideas card says whether an idea plays over her video or on its own and how much
-  longer the video gets; a made scene says how it was placed (`placement_id` `scene-segment-`).
+- **Cards.** An idea that plays on its own says so and how much longer the video gets; a made
+  scene says so when it was placed that way (`placement_id` `scene-segment-`). A cover says nothing
+  new.
+- **Not closed yet.** The clip Tilt and Dim tools (both off by default) stay open while a scene
+  pauses the take; turning either on together with scenes needs that gate first.
 
 ### The opening scene and the hook rule
 

@@ -11291,7 +11291,7 @@ enum EditorOpenIntent { case warm, open }
         // KRI-1737: with a scene pausing the take in either document Range is closed (the server calls it multi-clip),
         // so the take's clips differ only by the pauses its rows put there. That is hydration, never a timeline edit.
         let scenes = NativePhoneTalkingSource.scenes(in: document), savedScenes = NativePhoneTalkingSource.scenes(in: cleanDocument)
-        let clipsAreHydration = talkingHydration != nil && !(scenes.isEmpty && savedScenes.isEmpty)
+        let clipsAreHydration = !(scenes.isEmpty && savedScenes.isEmpty)
         for section in EditorSection.allCases {
             // Compare typed lanes rather than their encoded envelopes. The
             // latter may intentionally contain compatibility mirrors (for
