@@ -1241,6 +1241,16 @@
       ]
     },
     {
+      "id": "kri-1723-scene-set-chain",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_set_backend.py tests/kria/test_scene_set_render_ready_postgres.py",
+      "paths": [
+        "scripts/kria/score_kri1723_scene_set.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1723_scene_set/",
+        "src/apps/api/tests/kria/scene_set_chain.py"
+      ]
+    },
+    {
       "id": "kri-1446-unstated-length-never-blocks",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri_tadic_length_tolerance.py",

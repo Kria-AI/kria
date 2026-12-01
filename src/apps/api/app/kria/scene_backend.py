@@ -19,6 +19,12 @@ from app.services.scene_ideas import SceneIdeas
 MadeState = Literal["ready", "making", "failed", "unknown"]
 
 
+class ScenesNotOffered(Exception):
+    """``propose_ideas`` for an item that cannot take a scene (not a phone Talking edit, or no
+    full-screen video card for the account). A refusal, not a failure: the server open writes
+    nothing and says so, the open route answers like any proposer failure."""
+
+
 @dataclass(frozen=True)
 class SceneSpec:
     """What to make. ``own`` rows are the creator's own prompt: no passage, so no times.
@@ -55,7 +61,8 @@ class SceneMade:
 
 class SceneBackend(Protocol):
     def propose_ideas(self, *, owner_id: uuid.UUID, item_id: uuid.UUID, request: str) -> SceneIdeas:
-        """Text only, nothing rendered. Sync and slow: called off the event loop. May raise."""
+        """Text only, nothing rendered. Sync and slow: called off the event loop. May raise;
+        ``ScenesNotOffered`` when the item cannot take a scene."""
         ...
 
     def make_scene(

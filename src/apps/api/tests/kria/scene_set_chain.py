@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -39,20 +40,15 @@ from tests.services.scene_harness import enable_scenes, encoder, install_bucket
 
 PROTOCOL = settings.scene_set_min_client_protocol
 GENERATION = "first"
-TAKE_S = 20.0
+FIXTURE_PATH = Path(__file__).parents[1] / "fixtures" / "kria_replay" / "kri1723_scene_set"
+FIXTURE: dict[str, Any] = json.loads((FIXTURE_PATH / "fixture.json").read_text())
+TAKE_S: float = FIXTURE["take"]["take_s"]
 # (start_s, end_s, text) of each sentence of the take, on the take clock.
-SENTENCES: list[tuple[float, float, str]] = [
-    (0.0, 2.4, "Hey everyone, today it is football."),
-    (2.6, 6.0, "We won 3 games in a row this month."),
-    (6.2, 9.6, "Our coach moved us to a 4-3-3 formation."),
-    (9.8, 13.2, "I scored 12 goals across the season."),
-    (13.4, 16.8, "We train on Monday, Wednesday and Friday."),
-    (17.0, 19.0, "See you next week."),
-]
+SENTENCES: list[tuple[float, float, str]] = [tuple(s) for s in FIXTURE["take"]["sentences"]]
 # A full-screen picture card the edit already has (sentence 6), and one on top of the video in
 # the hook, where no scene may go anyway.
-FULLSCREEN_CARD = (17.0, 18.5)
-PIP_CARD = (0.5, 2.0)
+FULLSCREEN_CARD: tuple[float, float] = tuple(FIXTURE["take"]["fullscreen_card"])
+PIP_CARD: tuple[float, float] = tuple(FIXTURE["take"]["pip_card"])
 
 
 def words(sentences: list[tuple[float, float, str]] = SENTENCES) -> list[dict[str, Any]]:
@@ -85,44 +81,9 @@ def cues(sentences: list[tuple[float, float, str]] = SENTENCES) -> list[dict[str
 
 # The proposer's answer: four ideas, one per sentence 2-5. The third line invents a figure ("40
 # shots") the creator never said: only her own edit of that line may put it on screen.
-IDEAS = {
-    "ideas": [
-        {
-            "sentence": 2,
-            "quote": "We won 3 games in a row",
-            "title": "Three in a row",
-            "shows": "A counter that climbs to 3 wins",
-            "mode": "cover",
-            "length_s": 3.0,
-        },
-        {
-            "sentence": 3,
-            "quote": "Our coach moved us to a 4-3-3 formation",
-            "title": "Our 4-3-3",
-            "shows": "The 4-3-3 drawn on a pitch",
-            "mode": "cover",
-            "length_s": 3.0,
-        },
-        {
-            "sentence": 4,
-            "quote": "I scored 12 goals",
-            "title": "12 goals",
-            "shows": "A big 12 with 40 shots behind it",
-            "mode": "cover",
-            "length_s": 3.0,
-        },
-        {
-            "sentence": 5,
-            "quote": "Monday, Wednesday and Friday",
-            "title": "Training days",
-            "shows": "The three training days as a list",
-            "mode": "cover",
-            "length_s": 3.0,
-        },
-    ]
-}
-EDITED_PROMPT = "A big 12 and the 40 shots I took"
-OWN_PROMPT = "Our team crest"
+IDEAS: dict[str, Any] = FIXTURE["proposer_answer"]
+EDITED_PROMPT: str = next(p["prompt"] for p in FIXTURE["picks"] if p.get("prompt"))
+OWN_PROMPT: str = FIXTURE["own_prompt"]
 
 
 def scene_answer(*lines: str, facts: list[dict[str, str]] = ()) -> dict[str, Any]:
@@ -155,25 +116,8 @@ def cite(shown: str, source: str, quote: str) -> dict[str, str]:
 
 
 DESIGNS: dict[str, dict[str, Any]] = {
-    "A counter that climbs to 3 wins": scene_answer(
-        "3 wins in a row", facts=[cite("3", "passage", "We won 3 games in a row")]
-    ),
-    "The 4-3-3 drawn on a pitch": scene_answer(
-        "4-3-3", facts=[cite("4-3-3", "passage", "4-3-3 formation")]
-    ),
-    # Kria's own line: "40" is in that line only, never in her words.
-    "A big 12 with 40 shots behind it": scene_answer(
-        "12 goals",
-        "40 shots",
-        facts=[cite("12", "passage", "I scored 12 goals"), cite("40", "prompt", "40 shots")],
-    ),
-    EDITED_PROMPT: scene_answer(
-        "12 goals",
-        "40 shots",
-        facts=[cite("12", "passage", "I scored 12 goals"), cite("40", "prompt", "40 shots")],
-    ),
-    "The three training days as a list": scene_answer("Monday, Wednesday, Friday"),
-    OWN_PROMPT: scene_answer("Our team"),
+    prompt: scene_answer(*spec["lines"], facts=[cite(*fact) for fact in spec["facts"]])
+    for prompt, spec in FIXTURE["designer_answers"].items()
 }
 
 
@@ -318,8 +262,7 @@ def seed(monkeypatch) -> World:  # noqa: ANN001
     return World(seeded.user_id, seeded.thread_id, seeded.item_id, seeded.job_id, replay)
 
 
-def video_made(world: World, generation: str = GENERATION) -> None:
-    """The finished-video review the server opens a set after."""
+def _append(world: World, *, role: str, event_type: str, content: str, payload: dict) -> None:
     with sync_session() as db:
         thread = db.get(CreationThread, world.thread_id, with_for_update=True)
         sequence = (
@@ -337,13 +280,34 @@ def video_made(world: World, generation: str = GENERATION) -> None:
                 thread_id=world.thread_id,
                 sequence=sequence + 1,
                 revision=thread.revision,
-                role="assistant",
-                event_type="assistant_review",
-                content="Your video is ready.",
-                payload={"turn_value": "review", "render_generation_id": generation},
+                role=role,
+                event_type=event_type,
+                content=content,
+                payload=payload,
             )
         )
         db.commit()
+
+
+def video_made(world: World, generation: str = GENERATION) -> None:
+    """The finished-video review the server opens a set after."""
+    _append(
+        world,
+        role="assistant",
+        event_type="assistant_review",
+        content="Your video is ready.",
+        payload={"turn_value": "review", "render_generation_id": generation},
+    )
+
+
+def creator_says(world: World, text: str) -> None:
+    _append(
+        world,
+        role="user",
+        event_type="user_message",
+        content=text,
+        payload={"turn_status": "completed"},
+    )
 
 
 async def call(world: World, handler: Any, *args: Any) -> Any:
@@ -425,3 +389,122 @@ def drafts(world: World) -> int:
                 select(CreatorEditDraft).where(CreatorEditDraft.item_id == world.item_id)
             ).all()
         )
+
+
+def save_plays(world: World) -> dict[str, Any]:
+    """What the phone would play if the creator saved the draft now: the Save the native editor
+    posts (the head's cards), through the real commit preparation and the device recipe (the
+    KRI-1706 S2 path). Nothing is persisted."""
+    from app.services.device_render import device_status
+    from tests.e2e_suggestions.test_r9_place_generated_image import commit, load_job
+
+    draft = head(world)
+    cards = (draft.snapshot_json or {}).get("editor_payload", {}).get("media_overlays") or []
+    job = load_job(world)
+    prep = commit(job, world, media_overlays=list(cards))
+    track = next(
+        t
+        for t in device_status(job, "subtitled").request.recipe.tracks
+        if t.id == "subtitled-fullscreen"
+    )
+    scenes = [c for c in track.clips if round(c.timeline_start, 3) in (2.6, 9.8)]
+    return {
+        "destination": prep["render_destination"],
+        "windows": sorted(
+            [round(c.timeline_start, 3), round(c.timeline_start + c.source_duration, 3)]
+            for c in track.clips
+        ),
+        "muted": bool(scenes) and all(c.volume == 0 for c in scenes),
+    }
+
+
+async def run_done_when(world: World) -> dict[str, Any]:
+    """The ticket's done-when, from ``fixture.json``: every check with its evidence."""
+    from app.kria import scene_set
+    from app.services.scene_set_open import open_server_set
+
+    expect = FIXTURE["expect"]
+    checks: list[dict[str, Any]] = []
+
+    def check(name: str, ok: bool, evidence: Any) -> None:
+        checks.append({"check": name, "ok": bool(ok), "evidence": evidence})
+
+    video_made(world)
+    outcome = open_server_set(world.thread_id)
+    check("the server opens a set after the video is made", outcome == "opened", outcome)
+    set_id = scene_set.server_set_id(world.thread_id, GENERATION)
+    ideas = (await open_set(world, set_id)).scenes
+    check("four text-only ideas", len(ideas) == expect["ideas"], [i.title for i in ideas])
+    spent = {
+        "proposer_calls": len(world.replay.proposer_prompts),
+        "designer_calls": len(world.replay.designer_payloads),
+        "operations": len(operations(world)),
+    }
+    check(
+        "nothing designed or rendered before the pick",
+        spent == {"proposer_calls": 1, "designer_calls": 0, "operations": 0},
+        spent,
+    )
+
+    chosen = [(uuid.UUID(ideas[p["idea"]].id), p.get("prompt")) for p in FIXTURE["picks"]]
+    view = await pick(world, set_id, picks=chosen)
+    picked = [s for s in view.scenes if s.state == "making"]
+    check(
+        "two of four picked, one prompt edited",
+        len(picked) == 2 and [s.state for s in view.scenes].count("passed") == 2,
+        [(s.title, s.state, s.prompt) for s in view.scenes],
+    )
+    for scene in picked:
+        await make(world, set_id, scene.id)
+    rendered = render_pending(world)
+    check("the render task makes each scene", rendered == ["ready"] * len(picked), rendered)
+    done = {}
+    for scene in picked:
+        view = await make(world, set_id, scene.id)
+        done[scene.id] = next(s for s in view.scenes if s.id == scene.id)
+    check(
+        "both scenes ready and placed",
+        all(s.state == "ready" and s.placement_id for s in done.values()),
+        {s.title: (s.state, s.placement_id) for s in done.values()},
+    )
+    designed = world.replay.designed_prompts()
+    check("each picked scene designed once", designed == expect["designed_prompts"], designed)
+    cards = scene_cards(world)
+    windows = sorted([card["start_s"], card["end_s"]] for card in cards)
+    check("placed full screen over their passages", windows == expect["windows"], windows)
+    saved = save_plays(world)
+    check(
+        "a Save of the draft plays both scenes full screen, muted, at their windows",
+        saved["destination"] == "device"
+        and [w for w in saved["windows"] if w in expect["windows"]] == expect["windows"]
+        and saved["muted"],
+        saved,
+    )
+    docs = {str(op.id): op.scene_doc for op in operations(world)}
+    edited = next(s for s in done.values() if s.prompt == EDITED_PROMPT)
+    shown = [node.get("text") for node in docs[edited.operation_id]["nodes"]]
+    check("her edited line is a fact source", expect["edited_scene_shows"] in shown, shown)
+
+    first, second = (done[s.id] for s in picked)
+    before = drafts(world)
+    view = await undo(world, set_id, first.id)
+    remaining = [card["id"] for card in scene_cards(world)]
+    undone = next(s for s in view.scenes if s.id == first.id)
+    check(
+        "Undo takes out that scene and keeps the other",
+        undone.state == "undone" and remaining == [second.placement_id],
+        {"state": undone.state, "remaining": remaining, "new_revisions": drafts(world) - before},
+    )
+    before = drafts(world)
+    await undo(world, set_id, first.id)
+    check("undoing twice changes the draft once", drafts(world) == before, drafts(world) - before)
+    return {
+        "fixture_id": FIXTURE["fixture_id"],
+        "verdict": "VERIFIED" if all(c["ok"] for c in checks) else "NOT VERIFIED",
+        "checks": checks,
+        "operations": [
+            {"id": str(op.id), "state": op.state, "prompt": op.request_metadata.get("prompt")}
+            for op in operations(world)
+        ],
+        "cards": cards,
+    }
