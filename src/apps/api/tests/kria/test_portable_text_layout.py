@@ -103,7 +103,7 @@ def test_legacy_animation_keeps_its_duration_and_effect(effect):
         layer_id="legacy",
         canvas=Canvas(600, 400),
     )
-    assert layer.effect == effect
+    assert layer.effect == ("fade-in" if effect == "pop-in" else effect)
     assert layer.motion is None
     assert layer.start == 0.2
     assert layer.end == 0.32

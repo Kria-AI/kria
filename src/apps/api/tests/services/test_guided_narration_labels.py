@@ -547,7 +547,7 @@ def test_short_transcript_topic_alongside_spoken_script_still_renders():
         )
 
     labels = result["narration_label_text_elements"]
-    assert [(row["text"], row["effect"]) for row in labels] == [("old bridge", "pop-in")]
+    assert [(row["text"], row["effect"]) for row in labels] == [("old bridge", "fade-in")]
     assert [row["reason"] for row in result["narration_label_receipt"]["rejected"]] == [
         TOPIC_SENTENCE_REJECTION
     ]

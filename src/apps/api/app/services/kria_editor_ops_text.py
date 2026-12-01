@@ -942,6 +942,7 @@ def merge_animation_phases(row: dict[str, Any], patch: dict[str, Any]) -> dict[s
     """The row's phases (or the ones its legacy effect implies) with ``patch`` applied."""
     from app.agents._schemas.text_animation_phases import (  # noqa: PLC0415
         LEGACY_EFFECT_ENTRANCE,
+        RETIRED_TEXT_EDGES,
         TextAnimationPhases,
     )
 
@@ -949,7 +950,10 @@ def merge_animation_phases(row: dict[str, Any], patch: dict[str, Any]) -> dict[s
     if not isinstance(current, dict):
         entrance = LEGACY_EFFECT_ENTRANCE.get(str(row.get("effect")), "none")
         current = {"entrance": entrance, "exit": "none", "loop": "none", "speed": 1}
-    merged = {**current, **patch}
+    merged = {
+        key: RETIRED_TEXT_EDGES.get(value, value) if key in ("entrance", "exit") else value
+        for key, value in {**current, **patch}.items()
+    }
     try:
         return TextAnimationPhases(**merged).model_dump()
     except Exception as exc:  # noqa: BLE001

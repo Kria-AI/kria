@@ -1,0 +1,137 @@
+{
+  "agent": "nova.compose.scene_designer",
+  "prompt_version": "",
+  "prompt_sha": "b36ef852daddc73d",
+  "input": {
+    "language": "en",
+    "prompt": "Show the 4-2-3-1 we switched to",
+    "passage": [
+      {
+        "text": "at",
+        "start_s": 0.4,
+        "end_s": 0.64
+      },
+      {
+        "text": "half",
+        "start_s": 0.68,
+        "end_s": 0.92
+      },
+      {
+        "text": "time",
+        "start_s": 0.96,
+        "end_s": 1.2
+      },
+      {
+        "text": "we",
+        "start_s": 1.24,
+        "end_s": 1.48
+      },
+      {
+        "text": "switched",
+        "start_s": 1.52,
+        "end_s": 1.76
+      },
+      {
+        "text": "to",
+        "start_s": 1.8,
+        "end_s": 2.04
+      },
+      {
+        "text": "a",
+        "start_s": 2.08,
+        "end_s": 2.32
+      },
+      {
+        "text": "4-2-3-1",
+        "start_s": 2.36,
+        "end_s": 2.6
+      },
+      {
+        "text": "with",
+        "start_s": 2.64,
+        "end_s": 2.88
+      },
+      {
+        "text": "Osimhen",
+        "start_s": 2.92,
+        "end_s": 3.16
+      },
+      {
+        "text": "up",
+        "start_s": 3.2,
+        "end_s": 3.44
+      },
+      {
+        "text": "top",
+        "start_s": 3.48,
+        "end_s": 3.72
+      },
+      {
+        "text": "and",
+        "start_s": 3.76,
+        "end_s": 4.0
+      },
+      {
+        "text": "Ziyech",
+        "start_s": 4.04,
+        "end_s": 4.28
+      },
+      {
+        "text": "on",
+        "start_s": 4.32,
+        "end_s": 4.56
+      },
+      {
+        "text": "the",
+        "start_s": 4.6,
+        "end_s": 4.84
+      },
+      {
+        "text": "right",
+        "start_s": 4.88,
+        "end_s": 5.12
+      },
+      {
+        "text": "and",
+        "start_s": 5.16,
+        "end_s": 5.4
+      },
+      {
+        "text": "it",
+        "start_s": 5.44,
+        "end_s": 5.68
+      },
+      {
+        "text": "changed",
+        "start_s": 5.72,
+        "end_s": 5.96
+      },
+      {
+        "text": "the",
+        "start_s": 6.0,
+        "end_s": 6.24
+      },
+      {
+        "text": "game",
+        "start_s": 6.28,
+        "end_s": 6.52
+      }
+    ],
+    "facts": [],
+    "look": {
+      "font": "Inter",
+      "ink": "#F4EFE6",
+      "accent": "#E8B04B",
+      "background": null
+    }
+  },
+  "raw_text": "{\"scene\": {\"version\": 1, \"duration_frames\": 184, \"background\": {\"type\": \"field\", \"pattern\": \"grid\", \"color\": \"#0F1A14\", \"ink\": \"#FFFFFF\", \"ink_opacity\": 0.06, \"speed\": 0.5}, \"nodes\": [{\"id\": \"title\", \"type\": \"text\", \"text\": \"Our 4-2-3-1\", \"size\": 64, \"color\": \"#F4EFE6\", \"width\": 900, \"max_lines\": 1, \"x\": 540, \"y\": 150, \"keyframes\": {\"opacity\": [{\"frame\": 0, \"value\": 0}, {\"frame\": 10, \"value\": 1, \"easing\": \"ease-out-cubic\"}], \"y\": [{\"frame\": 0, \"value\": 172}, {\"frame\": 14, \"value\": 150, \"easing\": \"ease-out-cubic\"}]}}, {\"id\": \"pitch\", \"type\": \"pitch\", \"x\": 540, \"y\": 670, \"width\": 620, \"height\": 940, \"formation\": \"4-2-3-1\", \"team_color\": \"#B8452F\", \"pitch_color\": \"#2A5A3A\", \"start_frame\": 4, \"players\": [{\"number\": 1, \"name\": \"GK\"}, {\"number\": 3, \"name\": \"LB\"}, {\"number\": 4, \"name\": \"CB\"}, {\"number\": 5, \"name\": \"CB\"}, {\"number\": 2, \"name\": \"RB\"}, {\"number\": 6, \"name\": \"DM\"}, {\"number\": 8, \"name\": \"DM\"}, {\"number\": 11, \"name\": \"LW\"}, {\"number\": 10, \"name\": \"AM\"}, {\"number\": 7, \"name\": \"Ziyech\"}, {\"number\": 9, \"name\": \"Osimhen\"}]}, {\"id\": \"focus-st\", \"type\": \"circle\", \"x\": 540, \"y\": 482.0, \"radius\": 52, \"stroke\": \"#E8B04B\", \"stroke_width\": 6, \"opacity\": 1, \"keyframes\": {\"draw\": [{\"frame\": 76, \"value\": 0}, {\"frame\": 90, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}]}, \"facts\": [{\"shown\": \"4-2-3-1\", \"source\": \"passage\", \"quote\": \"4-2-3-1\"}, {\"shown\": \"Osimhen\", \"source\": \"passage\", \"quote\": \"Osimhen\"}, {\"shown\": \"Ziyech\", \"source\": \"passage\", \"quote\": \"Ziyech\"}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-authored answer, NOT recorded model output (no paid run, KRI-1707).",
+    "kind": "football_formation",
+    "language": "en",
+    "expect": "designed"
+  }
+}

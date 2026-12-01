@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "duration_frames": 240,
+  "background": {"type": "solid", "color": "#0D2B45"},
+  "nodes": [
+    {
+      "id": "trip", "type": "route", "x": 540, "y": 650, "width": 900, "height": 1000,
+      "land": [
+        [0.30, 0.05], [0.62, 0.04], [0.70, 0.18], [0.66, 0.35], [0.74, 0.52], [0.70, 0.70],
+        [0.76, 0.86], [0.62, 0.96], [0.36, 0.95], [0.30, 0.80], [0.24, 0.62], [0.28, 0.45],
+        [0.22, 0.28], [0.26, 0.14]
+      ],
+      "route": [[0.33, 0.30], [0.40, 0.45], [0.36, 0.58], [0.30, 0.72]],
+      "land_color": "#2F5D50", "route_color": "#FFD400",
+      "start_label": "Porto", "end_label": "Lisbon", "start_frame": 6, "draw_frames": 60
+    },
+    {
+      "id": "distance", "type": "text", "text": "313 km by train", "size": 56, "width": 700,
+      "max_lines": 1, "x": 540, "y": 170, "backing": {"color": "#111111", "padding": 14, "radius": 16},
+      "keyframes": {"opacity": [{"frame": 80, "value": 0}, {"frame": 92, "value": 1, "easing": "ease-out-cubic"}]}
+    }
+  ]
+}

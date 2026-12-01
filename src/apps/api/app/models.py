@@ -4622,12 +4622,17 @@ class GeneratedMediaOperation(Base):
             "user_id", "plan_item_id", "client_event_id", name="uq_generated_media_event"
         ),
         CheckConstraint(
-            "capability IN ('image', 'image_edit', 'narration')",
+            "capability IN ('image', 'image_edit', 'narration', 'scene')",
             name="ck_generated_media_capability",
         ),
         CheckConstraint(
-            "state IN ('pending', 'submitting', 'provider_complete', 'ready', 'unknown', 'failed')",
+            "state IN ('pending', 'submitting', 'rendering', 'provider_complete', 'ready', "
+            "'unknown', 'failed')",
             name="ck_generated_media_state",
+        ),
+        CheckConstraint(
+            "(capability = 'scene') = (scene_doc IS NOT NULL)",
+            name="ck_generated_media_scene_doc",
         ),
         CheckConstraint(
             "pending_content IS NULL OR octet_length(pending_content) BETWEEN 1 AND 20971520",
@@ -4666,6 +4671,9 @@ class GeneratedMediaOperation(Base):
     output_generation: Mapped[str | None] = mapped_column(Text, nullable=True)
     duration_s: Mapped[float | None] = mapped_column(Float, nullable=True)
     failure_code: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # KRI-1706: the checked document a `scene` operation renders, kept so the scene can be remade
+    # or reworded later. Its prompt is `request_metadata["prompt"]`.
+    scene_doc: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPTZ, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMPTZ, server_default=func.now(), onupdate=func.now()

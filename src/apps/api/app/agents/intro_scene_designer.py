@@ -151,7 +151,11 @@ def build_input(
             # The handwriting effect ("pen") draws stroke paths with no text layer, so the approval
             # check cannot find her words in the drawn rows (KRI-1612 found it through the real
             # worker). It is not issued to the model until the check reads it.
-            entrances=[entrance for entrance in menu.entrances if entrance != "pen"],
+            entrances=[
+                entrance
+                for entrance in menu.entrances
+                if entrance != "pen" and entrance not in scene_mod.RETIRED_ENTRANCES
+            ],
             staggers=list(menu.staggers),
             stacks=list(menu.stacks),
             sounds=list(menu.sounds),

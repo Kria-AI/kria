@@ -2766,7 +2766,7 @@ async def test_lisbon_followup_atomically_pins_current_request_without_recreatio
         snapshot = build_editor_snapshot(job, variant)
         db.commit()
     detailed = "typewrite" in message
-    phase = "typewriter" if detailed else "pop"
+    phase = "typewriter" if detailed else "slide"
     addition = {
         "op": "add_text",
         "text": "Lisbon",

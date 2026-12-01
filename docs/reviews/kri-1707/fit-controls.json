@@ -1,0 +1,44 @@
+[
+  {
+    "name": "tr_long_word_narrow_box",
+    "rule_fits": false,
+    "renderer_fits": false,
+    "agree": true
+  },
+  {
+    "name": "tr_long_word_full_width",
+    "rule_fits": true,
+    "renderer_fits": true,
+    "agree": true
+  },
+  {
+    "name": "tr_caps_word_fallback_box",
+    "rule_fits": false,
+    "renderer_fits": false,
+    "agree": true
+  },
+  {
+    "name": "pitch_label_row_of_four",
+    "rule_fits": false,
+    "renderer_fits": false,
+    "agree": true
+  },
+  {
+    "name": "pitch_label_row_of_three",
+    "rule_fits": false,
+    "renderer_fits": false,
+    "agree": true
+  },
+  {
+    "name": "pitch_label_row_of_one",
+    "rule_fits": true,
+    "renderer_fits": true,
+    "agree": true
+  },
+  {
+    "name": "two_lines_in_one",
+    "rule_fits": false,
+    "renderer_fits": false,
+    "agree": true
+  }
+]

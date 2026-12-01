@@ -143,7 +143,7 @@ def test_draft_turn_without_a_text_lane_stays_unchecked() -> None:
         {"set": [{"field": "color", "value": "yellow"}]},
         {"set": [{"field": "entrance", "value": "fade"}], "target": "clip-1"},
         {"set": [{"field": "entrance", "value": "fade"}], "ids": ["a"]},
-        {"set": [{"field": "entrance", "value": "fade"}, {"field": "entrance", "value": "pop"}]},
+        {"set": [{"field": "entrance", "value": "fade"}, {"field": "entrance", "value": "slide"}]},
         {"set": []},
         "fade",
     ],

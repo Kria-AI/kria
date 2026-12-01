@@ -54,6 +54,7 @@ from app.services.generated_image_grounding import (
     is_generated,
     with_generated_grounding,
 )
+from app.services.generated_scenes import is_generated_scene
 from app.services.overlay_autoplace import (
     _MIN_ON_SCREEN_S,
     _snap_to_word_start,
@@ -1113,7 +1114,7 @@ def ground_phone_subtitled_overlays(
     candidate_assets: list[dict] = []
     for asset in assets:
         media_id = str(asset["id"])
-        if media_id in used_media_ids:
+        if media_id in used_media_ids or is_generated_scene(asset.get("analysis")):
             continue
         kind = asset.get("kind")
         if kind == "video":

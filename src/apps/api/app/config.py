@@ -788,6 +788,16 @@ class Settings(BaseSettings):
     generated_images_enabled: bool = False
     generated_narration_enabled: bool = False
     generated_media_live_approved: bool = False
+    # KRI-1706: a scene (`services/generated_scenes.py`) is rendered on our own worker, so it
+    # spends no provider credit and needs none of the paid gates above. Per-account JSON list of
+    # ids, ["*"] admits every account (ENABLED stays the kill switch). The daily limit counts
+    # every scene a creator started in the last 24 hours, failed ones included, because each one
+    # held the one shared render worker. Off = capability `generated_scenes: false`, no scene is
+    # made or offered, and a queued render fails as `scenes_disabled`. Apply: fly secret +
+    # restart api and worker.
+    generated_scenes_enabled: bool = False
+    generated_scenes_user_ids: list[str] = []
+    generated_scenes_daily_limit: int = Field(default=20, ge=0, le=200)
     generated_media_billing_organization: str = ""
     generated_media_max_request_usd: float = Field(default=0, ge=0, le=2.0)
     ai_openai_monthly_budget_usd: float = Field(default=0, ge=0, le=1000)
@@ -930,6 +940,12 @@ class Settings(BaseSettings):
         if not self.intro_scene_enabled or user_id is None:
             return False
         allowed = {value.strip() for value in self.intro_scene_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
+    def generated_scenes_for(self, user_id: object) -> bool:
+        if not self.generated_scenes_enabled or user_id is None:
+            return False
+        allowed = {value.strip() for value in self.generated_scenes_user_ids}
         return "*" in allowed or str(user_id) in allowed
 
     # Daily comparison of delayed Standard Usage Cost export with Nova's

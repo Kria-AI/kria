@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "duration_frames": 180,
+  "background": {"type": "field", "pattern": "dots", "color": "#101828", "ink": "#FFFFFF", "ink_opacity": 0.12, "speed": 0.6},
+  "nodes": [
+    {
+      "id": "kicker", "type": "text", "text": "The hook window", "size": 44, "color": "#FFD400",
+      "width": 800, "max_lines": 1, "x": 540, "y": 300,
+      "keyframes": {"opacity": [{"frame": 0, "value": 0}, {"frame": 10, "value": 1, "easing": "ease-out-cubic"}]}
+    },
+    {
+      "id": "stat", "type": "big_number", "x": 540, "y": 640, "value": 73, "suffix": "%",
+      "label": "of viewers decide in the first three seconds", "size": 300, "label_size": 60,
+      "width": 960, "start_frame": 6, "count_frames": 36
+    }
+  ]
+}

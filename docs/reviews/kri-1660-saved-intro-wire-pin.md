@@ -46,6 +46,15 @@ The [initial hosted API shard](https://github.com/Kria-AI/kria/actions/runs/4660
 The initial hosted shard had 3 fixture-setup failures. The corrected branch was tested with:
 - Local Linux (Python 3.11, local `nova-kri37-ci-tools:local` image, disposable PostgreSQL 16/Redis 7 matching the CI service tags, locked pytest-timeout 2.4.0, no external network): running the original test against the original fixed backend reproduced the hosted failure at its equality assertion (1 failed); the revised six-case test passed (6 passed in 7.79s). The fitting probe independently produced 116.0 px. This is a local Linux approximation, not the identical hosted runner image or architecture.
 - Local Mac: **338 passed** in 61.32s, including intro planning/postgres routes, editor-state turns, wording journeys, fitting, and EN/TR copy catalog guards. A local Redis checkpoint-discard warning in the original replay did not prevent it from entering the saved-editor path.
-- The corrected hosted API suite is a separate pending check.
+- Hosted [CI attempt 4](https://github.com/Kria-AI/kria/actions/runs/46617855756/attempts/4) passed on `e597dd9f48d458e7ada6e093473540248e8662c9` before main advanced.
+
+## Main integration
+
+Current main at `e11be03a4ed468705eefdc62f540dcd413b2d851` added the saved native preview capture hook in #2614. The merge preserves the documented `[new-title]` capture, its three-draft sequence and the new native-state case matrix; other cases cannot overwrite that capture. The runtime numeric canonicalization and real size/word/position and generation refusals are unchanged.
+
+Retested the merged source:
+- **361 passed** on Mac with the two selected journeys' complete API test set, adjacent editor-state, fitting and copy catalog guards. Enabling `KRI1660_SAVED_INTRO_FIXTURE_OUT` across the suite emitted precisely three editor drafts (plain, `grotesk_loop`, `script_serif`), independently verifying main's capture workflow.
+- **3 mapped iPhone tests passed** on the disposable iOS 26.5 iPhone 17 Pro simulator: `SavedIntroPreviewTests.testSavedChatIntroDraftChangesTheActualPausedAndPlayingPreview`, `IntroLookAskUITests.testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey`, and `IntroLookAskUITests.testAMontageLookIsDrawnOverHerClipAndSendsItsKey`.
+- New hosted CI must be evaluated against the merge head separately.
 
 No production footage or private source data was used. Local runtime was replayed offline without model calls. This establishes the numeric representation failure and a local save-path fix, not a production-device replay or proof of the separate playback symptom. An open card minted by the pre-fix digest may require a fresh style offer after a backend deployment. No deployment or merge is included; the refusal fix is API-only, so it does not require a new iOS build.

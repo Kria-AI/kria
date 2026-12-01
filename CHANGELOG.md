@@ -2,6 +2,81 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.93.0] - 2026-12-01
+
+### Changed
+- feat(kria): retire Pop In for phone text and captions, Fade In is the fallback (KRI-1702) (#2624) <!-- release-pr: 2624 -->
+
+## [0.91.92.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene asset kind and full-screen placement (#2628) <!-- release-pr: 2628 -->
+
+## [0.91.91.0] - 2026-12-01
+
+### Changed
+- fix(captions): default captions stay low and centred, mirrored side guides (#2619) <!-- release-pr: 2619 -->
+
+## [0.91.90.0] - 2026-12-01
+
+### Changed
+- fix(ios): captions align to the frame centre and mirrored guides (#2620) <!-- release-pr: 2620 -->
+
+## [0.91.89.0] - 2026-12-01
+
+### Changed
+- fix(kria): place requested venue and city after the montage hook (KRI-1712) (#2618) <!-- release-pr: 2618 -->
+
+## [0.91.88.0] - 2026-12-01
+
+### Changed
+- fix(ios): recover the local preview when a new chat draft arrives (KRI-1660) (#2614) <!-- release-pr: 2614 -->
+
+## [0.91.87.0] - 2026-12-01
+
+### Changed
+- fix(kria): keep requested venue and location out of unrelated caption prompts (KRI-1712) (#2617) <!-- release-pr: 2617 -->
+
+## [0.91.86.0] - 2026-12-01
+
+### Changed
+- fix(kria): verify styled titles within their own time window (KRI-1710) (#2616) <!-- release-pr: 2616 -->
+
+## [0.91.85.0] - 2026-12-01
+
+### Changed
+- perf(ios): fingerprint chat events once per merge, not per row (KRI-1698) (#2626) <!-- release-pr: 2626 -->
+
+## [0.91.84.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene idea proposer (#2622) <!-- release-pr: 2622 -->
+
+## [0.91.83.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene designer agent (#2627) <!-- release-pr: 2627 -->
+
+## [0.91.82.0] - 2026-12-01
+
+### Changed
+- feat(scenes): scene document, checker and server renderer (#2623) <!-- release-pr: 2623 -->
+
+## [0.91.81.0] - 2026-12-01
+
+### Changed
+- fix(kria): show Slider in the iPhone-only picker (KRI-1720) (#2621) <!-- release-pr: 2621 -->
+
+## [0.91.80.0] - 2026-12-01
+
+### Changed
+- perf(api): probe attached uploads before taking the owner media fence (KRI-1701) (#2612) <!-- release-pr: 2612 -->
+
+## [0.91.79.0] - 2026-12-01
+
+### Changed
+- perf(api): chat list loads only the job and thread columns it returns (KRI-1701) (#2613) <!-- release-pr: 2613 -->
+
 ## [0.91.78.0] - 2026-12-01
 
 ### Changed

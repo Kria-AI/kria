@@ -1643,6 +1643,17 @@ TITLE_PX_FAST = 92
 TITLE_PX_STORY = 104
 
 
+def opening_title_end_s(total_s: float, direction: str, hold_s: float | None) -> float:
+    return min(
+        total_s,
+        float(hold_s)
+        if hold_s is not None
+        else GUIDED_TITLE_HOLD_S
+        if direction != "fast_montage"
+        else FAST_MONTAGE_TITLE_HOLD_S,
+    )
+
+
 def _base_text_elements(
     snapshot: EditProposalSnapshot,
     beat_windows: list[dict],
@@ -1670,14 +1681,7 @@ def _base_text_elements(
         return []
     total_s = _snapshot_total_s(snapshot)
     pin_windows = pin_windows or []
-    title_end = min(
-        total_s,
-        float(snapshot.opening_title_duration_s)
-        if snapshot.opening_title_duration_s is not None
-        else GUIDED_TITLE_HOLD_S
-        if snapshot.direction != "fast_montage"
-        else FAST_MONTAGE_TITLE_HOLD_S,
-    )
+    title_end = opening_title_end_s(total_s, snapshot.direction, snapshot.opening_title_duration_s)
     # Confirmed creator copy beyond the title (shot labels, closing title, a
     # typed title hold). Snapshots without it keep the legacy projection.
     typed_copy = bool(
@@ -6210,7 +6214,7 @@ def _apply_guided_caption_meta(
         if own.get("size_px") is not None:
             patch["size_px"] = own["size_px"]
         if meta.get("style") == "word":
-            patch["effect"] = "pop-in"
+            patch["effect"] = "fade-in"
         elif meta.get("style") == "sentence":
             patch["effect"] = "static"
         revised.append(element.model_copy(update=patch) if patch else element)

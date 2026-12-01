@@ -19,6 +19,7 @@ from unittest.mock import Mock
 import pytest
 
 from app.kria.brief import BriefRequirement, CreativeBrief
+from app.kria.brief_binding import BriefBinding
 from app.kria.media_sources import OriginalMediaDescriptor
 from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
 from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
@@ -1677,3 +1678,90 @@ def test_the_m2_notes_read_the_same_in_a_turkish_chat(harness, monkeypatch):
         "Caro's bye-bye wave (son) istediğin yerde değil. "
         "Bu taslak yaklaşık 4.7 saniye; sen 14 saniye istedin."
     )
+
+
+VENUE_TITLE = "a must visit spot for live music in Leeds"
+VENUE_COPY = "Berry Hall · Leeds"
+VENUE_REQUEST = (
+    "We went to a live music bar in Leeds named Berry Hall. "
+    f"Use the hook: {VENUE_TITLE}. Then show the name and location after that."
+)
+
+
+def _venue_brief(**timing) -> CreativeBrief:
+    return CreativeBrief(
+        version=1,
+        requirements=[
+            BriefRequirement(id="r1", kind="text", scope="title", literal=VENUE_TITLE),
+            BriefRequirement(
+                id="r2",
+                kind="text",
+                scope="global",
+                description="Show the venue name and location after the opening title",
+                facts={
+                    "after": "opening_title",
+                    "venue_name": "Berry Hall",
+                    "location": "Leeds",
+                    **timing,
+                },
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("timing", "expected_window"),
+    [({}, None), ({"start_s": 5, "end_s": 7}, (5, 7)), ({"start_s": 1}, "no_fit")],
+)
+def test_after_opening_venue_renders_exact_copy_on_the_native_timeline(
+    harness,
+    monkeypatch,
+    timing,
+    expected_window,
+):
+    from app.agents._runtime import ModelInvocation
+
+    class OfflineComposer:
+        def invoke(self, **_kwargs):
+            return ModelInvocation(
+                raw_text='{"intent":"describe","reply":"Leave the text as planned.","ops":[]}'
+            )
+
+    monkeypatch.setattr(
+        "app.services.creation_text_composition.default_client", lambda: OfflineComposer()
+    )
+    brief = _venue_brief(**timing)
+    job, *_ = harness(brief=brief)
+    binding = BriefBinding.create(uuid.uuid4(), brief, full_creator_request=VENUE_REQUEST)
+    job.assembly_plan["creator_brief_binding"] = binding.model_dump(mode="json")
+    job.all_candidates["creator_request"] = binding.creator_request
+    job.all_candidates["creator_strategy"]["opening_title"] = VENUE_TITLE
+
+    gb._run_generative_job(str(job.id))
+
+    if expected_window == "no_fit":
+        assert job.status != "awaiting_device"
+        assert "guided_edit" not in job.assembly_plan
+        return
+    assert job.status == "awaiting_device"
+    recipe = device_status(job, "guided_story").request.recipe
+    title, venue = recipe.text_layers
+    assert " ".join(" ".join(run.text for run in title.runs).split()) == VENUE_TITLE
+    assert " ".join(" ".join(run.text for run in venue.runs).split()) == VENUE_COPY
+    assert title.end <= venue.start < venue.end <= recipe.duration
+    if expected_window:
+        assert (venue.start, venue.end) == expected_window
+
+
+def test_after_opening_venue_never_uses_the_model_briefs_unproven_place():
+    from app.kria.venue_copy import bind_venue_copy
+
+    brief = _venue_brief()
+    request = BriefBinding.create(
+        uuid.uuid4(), brief, full_creator_request="Use the hook, then show the venue name."
+    ).creator_request
+
+    bound, anchored = bind_venue_copy(brief, request)
+
+    assert not anchored
+    assert bound == brief

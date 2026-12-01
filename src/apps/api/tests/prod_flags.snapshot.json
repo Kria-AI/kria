@@ -457,6 +457,14 @@
       "source": "default",
       "value": false
     },
+    "generated_scenes_enabled": {
+      "source": "default",
+      "value": false
+    },
+    "generated_scenes_user_ids": {
+      "source": "default",
+      "value": []
+    },
     "generative_direct_voiceover_strict_enabled": {
       "source": "legacy-fly-digest-2026-10-08",
       "value": true

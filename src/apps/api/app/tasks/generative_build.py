@@ -8411,8 +8411,11 @@ def _run_phone_unified_montage_job(
     contract = read_render_contract(snapshot)
 
     user_id, assignments, brief = _load_unified_montage_inputs(job_id)
+    from app.kria.venue_copy import bind_venue_copy  # noqa: PLC0415
+
+    brief, venue_text = bind_venue_copy(brief, str(all_candidates.get("creator_request") or ""))
     approved_length_plan = _approved_length_plan_envelope(snapshot)
-    view = brief_view(brief)
+    view = brief_view(brief, after_opening_texts=venue_text)
     # The bound brief is the server-owned proof for a creator length. A raw
     # strategy target is deliberately not proof at this worker boundary.
     creator_duration_proven = creator_duration_s(brief=brief) is not None
@@ -8608,6 +8611,21 @@ def _run_phone_unified_montage_job(
         ):
             return None
         raise UnsupportedPhonePlan(message) from asked
+    if venue_text:
+        from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
+        from app.services.creation_text_composition import CreationTextCompositionError  # noqa: PLC0415
+
+        rows = compile_proposal_execution_plan(plan.snapshot)["text_elements"]
+        title_end = next((row["end_s"] for row in rows if row["id"] == "guided-title"), None)
+        if title_end is None or any(
+            not any(
+                row["text"] == req.literal and row["start_s"] >= title_end - 1e-7 for row in rows
+            )
+            for req in venue_text
+        ):
+            raise CreationTextCompositionError(
+                "Verified venue copy does not fit after the opening title"
+            )
     record = plan.record()
     from app.kria.brief_checks import FINAL_SOURCE_CUTS, montage_final_source_cuts  # noqa: PLC0415
 

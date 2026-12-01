@@ -1,0 +1,107 @@
+{
+  "agent": "nova.compose.scene_designer",
+  "prompt_version": "",
+  "prompt_sha": "fdd50b46f73d9208",
+  "input": {
+    "language": "en",
+    "prompt": "Draw our drive to Ankara",
+    "passage": [
+      {
+        "text": "we",
+        "start_s": 0.4,
+        "end_s": 0.68
+      },
+      {
+        "text": "drove",
+        "start_s": 0.72,
+        "end_s": 1.0
+      },
+      {
+        "text": "from",
+        "start_s": 1.04,
+        "end_s": 1.32
+      },
+      {
+        "text": "Istanbul",
+        "start_s": 1.36,
+        "end_s": 1.64
+      },
+      {
+        "text": "to",
+        "start_s": 1.68,
+        "end_s": 1.96
+      },
+      {
+        "text": "Ankara,",
+        "start_s": 2.0,
+        "end_s": 2.28
+      },
+      {
+        "text": "about",
+        "start_s": 2.32,
+        "end_s": 2.6
+      },
+      {
+        "text": "450",
+        "start_s": 2.64,
+        "end_s": 2.92
+      },
+      {
+        "text": "kilometres,",
+        "start_s": 2.96,
+        "end_s": 3.24
+      },
+      {
+        "text": "and",
+        "start_s": 3.28,
+        "end_s": 3.56
+      },
+      {
+        "text": "stopped",
+        "start_s": 3.6,
+        "end_s": 3.88
+      },
+      {
+        "text": "once",
+        "start_s": 3.92,
+        "end_s": 4.2
+      },
+      {
+        "text": "in",
+        "start_s": 4.24,
+        "end_s": 4.52
+      },
+      {
+        "text": "Bolu",
+        "start_s": 4.56,
+        "end_s": 4.84
+      },
+      {
+        "text": "for",
+        "start_s": 4.88,
+        "end_s": 5.16
+      },
+      {
+        "text": "breakfast",
+        "start_s": 5.2,
+        "end_s": 5.48
+      }
+    ],
+    "facts": [],
+    "look": {
+      "font": "Inter",
+      "ink": "#F4EFE6",
+      "accent": "#E8B04B",
+      "background": "#13202B"
+    }
+  },
+  "raw_text": "{\"scene\": {\"version\": 1, \"duration_frames\": 152, \"background\": {\"type\": \"solid\", \"color\": \"#13202B\"}, \"nodes\": [{\"id\": \"trip\", \"type\": \"route\", \"x\": 540, \"y\": 660, \"width\": 860, \"height\": 700, \"route\": [[0.12, 0.3], [0.38, 0.38], [0.62, 0.58], [0.88, 0.72]], \"route_color\": \"#E8B04B\", \"route_width\": 10, \"start_label\": \"Istanbul\", \"end_label\": \"Ankara\", \"label_backing\": \"#0B1218\", \"start_frame\": 2, \"draw_frames\": 60}, {\"id\": \"distance\", \"type\": \"text\", \"text\": \"450 km by car\", \"size\": 64, \"color\": \"#F4EFE6\", \"width\": 900, \"max_lines\": 1, \"x\": 540, \"y\": 200, \"keyframes\": {\"opacity\": [{\"frame\": 67, \"value\": 0}, {\"frame\": 77, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}]}, \"facts\": [{\"shown\": \"Istanbul\", \"source\": \"passage\", \"quote\": \"Istanbul\"}, {\"shown\": \"Ankara\", \"source\": \"passage\", \"quote\": \"Ankara\"}, {\"shown\": \"450 km\", \"source\": \"passage\", \"quote\": \"450 kilometres\"}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-authored answer, NOT recorded model output (no paid run, KRI-1707).",
+    "kind": "route_map",
+    "language": "en",
+    "expect": "designed"
+  }
+}

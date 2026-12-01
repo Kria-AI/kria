@@ -1630,8 +1630,17 @@ enum EditorOpenIntent { case warm, open }
         // Chat changes authored fields; rendered authority remains the current one.
         latest.revision = document.revision
         latest.capabilities = document.capabilities
+        // A source read can fail before installing the compiler. The document observer then
+        // cannot schedule a local rebuild, and the same-generation rebase would skip a new read.
+        let needsSourceRetry: Bool
+        if case .failed = sourcePreviewState {
+            needsSourceRetry = !sourcePreviewFailureIsPermanent && (resolvedSources == nil || sourceCompiler == nil)
+        } else {
+            needsSourceRetry = false
+        }
         applyConverged(ConvergeTarget(base: base, clean: cleanDocument, latest: latest, variant: previewVariant,
-            destination: (jobID, variantKey, itemID), isNewVersion: false, stagedSections: staged.sections, stagedRevision: revision))
+            destination: (jobID, variantKey, itemID), isNewVersion: false, forcePreview: needsSourceRetry,
+            stagedSections: staged.sections, stagedRevision: revision))
     }
 
     var hasOnlyChatStagedChanges: Bool {
@@ -9055,11 +9064,29 @@ enum EditorOpenIntent { case warm, open }
             var appearance = $0.captionMeta["appearance"]?.objectValue ?? [:]
             appearance[key] = value
             if key == "highlight_spoken_word", value == .bool(true) { Self.keepTextMotion(&appearance, in: &$0.captionMeta, canKeep: offersCaptionAnimation) }
-            if key == "alignment", appearance["position_x_frac"] != nil {
-                appearance["position_x_frac"] = .number(value.stringValue == "left" ? 0.06 : value.stringValue == "right" ? 0.82 : 0.5)
+            if key == "alignment", Self.hasCaptionX(appearance) {
+                Self.shareCaptionX(&appearance, CaptionGuides.x(for: value.stringValue ?? "center"))
             }
             $0.captionMeta["appearance"] = .object(appearance)
         }
+    }
+
+    /// A caption look that carries its own sideways position, shared or per line.
+    private static func hasCaptionX(_ appearance: [String: JSONValue]) -> Bool {
+        appearance["position_x_frac"] != nil
+            || appearance["line_overrides"]?.objectValue?.values.contains { $0.objectValue?["position_x_frac"] != nil } == true
+    }
+
+    /// Every caption takes `x` as its anchor: the shared value is set and no line keeps an x of its own.
+    private static func shareCaptionX(_ appearance: inout [String: JSONValue], _ x: Double) {
+        appearance["position_x_frac"] = .number(x)
+        guard var overrides = appearance["line_overrides"]?.objectValue else { return }
+        for (id, value) in overrides {
+            var own = value.objectValue ?? [:]
+            own.removeValue(forKey: "position_x_frac")
+            overrides[id] = own.isEmpty ? nil : .object(own)
+        }
+        appearance["line_overrides"] = .object(overrides)
     }
 
     /// Opening a new display mode explicitly decouples display and highlighting.
@@ -9152,7 +9179,7 @@ enum EditorOpenIntent { case warm, open }
         let own = appearance["line_overrides"]?.objectValue?[id]?.objectValue ?? [:]
         let row = document.textElements.first { $0.id == id }
         let alignment = appearance["alignment"]?.stringValue ?? "center"
-        let fallbackX = alignment == "left" ? 80.0 / 1080 : alignment == "right" ? 1000.0 / 1080 : 0.5
+        let fallbackX = CaptionGuides.x(for: alignment)
         let legacyCenterY = document.isCueNative && own["position_y_frac"] == nil && appearance["position_y_frac"] == nil
             ? previewSelectionBounds(for: .init(kind: .captionCue, id: id), at: currentTime)?.centerY : nil
         let inheritedX = appearance["position_x_frac"]?.numberValue ?? row.map { Double($0.anchor.x) } ?? fallbackX
@@ -9230,6 +9257,17 @@ enum EditorOpenIntent { case warm, open }
         captionPlacementMessage = nil
         let meta = document.captionMeta
         let appearance = meta["appearance"]?.objectValue ?? [:]
+        // Position Left, Center or Right on every caption is an alignment: all lines share one guide.
+        let sharesGuide = scope == .all && placement.isHorizontal
+        var measureMeta = meta
+        if sharesGuide {
+            var measureAppearance = appearance
+            measureAppearance["alignment"] = .string(placement.rawValue)
+            measureMeta["appearance"] = .object(measureAppearance)
+        }
+        var measureDocument = document
+        measureDocument.captionMeta = measureMeta
+        let measureAlignment = measureMeta["appearance"]?.objectValue?["alignment"]?.stringValue ?? "center"
         if textMeasurer == nil, let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) {
             textMeasurer = try? NativeEditorRenderCompiler(fontDirectory: fonts)
         }
@@ -9245,10 +9283,10 @@ enum EditorOpenIntent { case warm, open }
             if document.isCueNative {
                 raw = unit.raw
                 raw["font_family"] = raw["font_family"] ?? meta["font"] ?? .string("TikTok Sans")
-                raw["alignment"] = appearance["alignment"] ?? .string("center")
-                raw["max_width_frac"] = appearance["max_width_frac"] ?? .number(920.0 / 1080)
+                raw["alignment"] = .string(measureAlignment)
+                raw["max_width_frac"] = .number(CaptionGuides.widthFraction(stored: appearance["max_width_frac"]?.numberValue, alignment: measureAlignment))
             } else if let row {
-                raw = NativeEditorRenderCompiler.applyingCaptionMeta(meta, to: row).raw
+                raw = NativeEditorRenderCompiler.applyingCaptionMeta(measureMeta, to: row).raw
             } else { return }
             raw["source_params"] = nil
             raw["position"] = .string("custom")
@@ -9258,7 +9296,7 @@ enum EditorOpenIntent { case warm, open }
         }
         guard !measuredRows.isEmpty else { return }
         let safe = NativeTextBlockGeometry.safeRect
-        var coordinate = 0.5
+        var coordinate = sharesGuide ? CaptionGuides.x(for: placement.rawValue) : 0.5
         var converged = false
         for _ in 0..<8 {
             var left = 0.0, right = 0.0, above = 0.0, below = 0.0
@@ -9266,7 +9304,7 @@ enum EditorOpenIntent { case warm, open }
                 let x = placement.isHorizontal ? coordinate : Double(captionPosition(id: row.id).x)
                 row.raw["x_frac"] = .number(x)
                 row.raw["y_frac"] = .number(0.5)
-                guard let block = textMeasurer?.textBlockRect(for: row, in: document) else {
+                guard let block = textMeasurer?.textBlockRect(for: row, in: measureDocument) else {
                     captionPlacementMessage = String(localized: "This font could not be measured. The caption has not moved.")
                     return
                 }
@@ -9279,9 +9317,10 @@ enum EditorOpenIntent { case warm, open }
             }
             let next: Double
             switch placement {
-            case .left: next = safe.minX + left
+            case _ where sharesGuide: next = coordinate
+            case .left: next = CaptionGuides.leftEdge + left
             case .center: next = 0.5 + (left - right) / 2
-            case .right: next = safe.maxX - right
+            case .right: next = CaptionGuides.rightEdge - right
             case .top: next = safe.minY + above
             case .middle: next = 0.5 + (above - below) / 2
             case .bottom: next = safe.maxY - below
@@ -9293,8 +9332,12 @@ enum EditorOpenIntent { case warm, open }
             captionPlacementMessage = String(localized: "This caption cannot fit at that position. Try a smaller size.")
             return
         }
-        writeCaptionStyle(scope, values: placement.isHorizontal
-            ? ["position_x_frac": .number(coordinate)] : ["position_y_frac": .number(coordinate)])
+        if sharesGuide {
+            writeCaptionStyle(.all, values: ["position_x_frac": .number(coordinate), "alignment": .string(placement.rawValue)])
+        } else {
+            writeCaptionStyle(scope, values: placement.isHorizontal
+                ? ["position_x_frac": .number(coordinate)] : ["position_y_frac": .number(coordinate)])
+        }
     }
 
     private func writeCaptionStyle(_ scope: CaptionStyleScope, values: [String: JSONValue]) {

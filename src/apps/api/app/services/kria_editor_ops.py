@@ -18,9 +18,12 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from types import SimpleNamespace
-from typing import Any, Literal, NamedTuple
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 import structlog
+
+if TYPE_CHECKING:
+    from app.services.generated_overlay_pool import PoolAsset
 
 from app.agents._schemas.text_element import (
     _ALLOWED_FONTS,
@@ -1334,9 +1337,10 @@ def _overlay_snapshot(
 
     ``counts`` is the whole picture even when the prompt can only list the first few
     rows, so "put all my photos on top" is answerable with ONE bulk op instead of
-    thirty patches. ``asset_pool`` lists only the generated images the creator accepted
-    (``pool``, built by the planner): a Talking Save refuses any other photo Kria did not pin
-    for this edit, so with no accepted image ``add_overlay`` fails closed in the parser.
+    thirty patches. ``asset_pool`` lists only the generated images the creator accepted and the
+    scenes made for this item (``pool``, built by the planner): a Talking Save refuses any other
+    visual Kria did not pin for this edit, so with an empty pool ``add_overlay`` fails closed in
+    the parser.
 
     ``tilt`` (KRI-1141, ``editor_capabilities.media_overlay_tilt``) opens ``patch_overlay``'s
     ``rotation_deg`` / ``rotation_delta_deg`` and lists a tilted card's angle. It is present only
@@ -1372,7 +1376,7 @@ def _overlay_snapshot(
             "fullscreen": sum(1 for c in cards if c["display_mode"] == "fullscreen"),
         },
         "asset_pool": [
-            {key: row[key] for key in ("id", "kind", "subject") if key in row}
+            {key: row[key] for key in ("id", "kind", "subject", "duration_s") if key in row}
             for row in pool or []
             if isinstance(row, dict)
         ],
@@ -3227,8 +3231,8 @@ class _DraftState:
     post: dict[str, Any] = field(default_factory=dict)
     # Phone Talking picture cards (KRI-661); reaches the payload as `media_overlays`.
     media_overlays: list[dict[str, Any]] = field(default_factory=list)
-    # Accepted generated images by pool id -> storage path (KRI-1253). Only `add_overlay` reads it.
-    pool_assets: dict[str, str] = field(default_factory=dict)
+    # Placeable generated media by pool id (KRI-1253, KRI-1706). Only `add_overlay` reads it.
+    pool_assets: dict[str, PoolAsset] = field(default_factory=dict)
     # Phone Talking background (KRI-1117): the document `set_background` chose, None once
     # `remove_background` cleared it. Reaches the payload only when "speaker_background" is in
     # `changed`, so an untouched lane is absent (leave unchanged), never an explicit clear.
@@ -4046,7 +4050,7 @@ def compile_editor_ops(
     ops: list[dict],
     *,
     preserve_text: bool = False,
-    pool_assets: Mapping[str, str] | None = None,
+    pool_assets: Mapping[str, PoolAsset] | None = None,
 ) -> CompiledEditorDraft:
     """Compile one all-or-nothing portable operation bundle.
 
@@ -4621,7 +4625,7 @@ def validate_ops_per_op(
     variant: dict[str, Any],
     ops: list[dict],
     *,
-    pool_assets: Mapping[str, str] | None = None,
+    pool_assets: Mapping[str, PoolAsset] | None = None,
 ) -> tuple[list[dict], list[tuple[dict, str]]]:
     """Split a bundle into the ops the editor compiles and the ones it refuses, with why.
 
@@ -4661,7 +4665,7 @@ def editor_compile_check(
     job: Any,
     variant: dict[str, Any],
     *,
-    pool_assets: Mapping[str, str] | None = None,
+    pool_assets: Mapping[str, PoolAsset] | None = None,
 ) -> Callable[[list[dict]], tuple[list[dict], list[tuple[dict, str]]]]:
     """``validate_ops_per_op`` bound to a detached copy of the draft's job and variant.
 

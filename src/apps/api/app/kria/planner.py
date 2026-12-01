@@ -182,6 +182,7 @@ from app.kria.turn_outcome import (
     refusal_diagnostics,
     stamp_outcome,
 )
+from app.kria.venue_copy import after_opening_venue
 from app.kria.voiceover_clips import keep_every_voiceover_clip
 from app.models import (
     ContentPlan,
@@ -2479,11 +2480,12 @@ async def _copilot_clip_context(
             "kria_copilot_background_pool_unavailable", thread_id=str(thread_id), exc_info=True
         )
     try:
-        # KRI-1253: the generated images the creator accepted, which chat may place as a picture
-        # card. No query unless the card's flag is on and this is a phone Talking edit.
+        # KRI-1253 / KRI-1706: the generated images the creator accepted and the scenes made for
+        # this item, which chat may place as cards. No query unless one of their switches is on
+        # for this account and this is a phone Talking edit.
         from app.services import generated_overlay_pool  # noqa: PLC0415
 
-        if generated_overlay_pool.enabled_for(variant):
+        if generated_overlay_pool.enabled_for(variant, thread.creator_id):
             generated = await generated_overlay_pool.load_pool(db, item.id, thread.creator_id)
             if generated:
                 context["generated_overlay_pool"] = generated
@@ -3066,7 +3068,7 @@ async def _load_editor_target(
         compile_check=editor_compile_check(
             job,
             variant,
-            pool_assets=generated_overlay_pool.paths_by_asset_id(
+            pool_assets=generated_overlay_pool.pool_by_asset_id(
                 (clip_context or {}).get("generated_overlay_pool") or []
             ),
         ),
@@ -4076,8 +4078,9 @@ async def _rerun_after_stale_refusal(
     creator_id: uuid.UUID,
     inputs: _CreatorInputs,
     creator_agent_session_id: uuid.UUID | None,
+    note: str | None = None,
 ) -> MainCreatorOutput | None:
-    """The Main Creator's answer to ONE corrective re-run, else None (the first answer stands).
+    """The Main Creator's answer to ONE corrective re-run, else None.
 
     The model declined an ask the server's own gates say this edit builds (thread 6fa36e51).
     No re-run when the turn has no room for another model call; a failed re-run never costs the
@@ -4101,7 +4104,8 @@ async def _rerun_after_stale_refusal(
                 inputs,
                 agent_input=inputs.agent_input.model_copy(
                     update={
-                        "server_note": ask_refusals.correction_note(
+                        "server_note": note
+                        or ask_refusals.correction_note(
                             capability,
                             inserts_open=bool(
                                 insert_clip_candidates(inputs.agent_input.capability_manifest)
@@ -4131,6 +4135,44 @@ async def _rerun_after_stale_refusal(
         return None
 
 
+def _creator_planning_failed_detail() -> str:
+    return say(
+        en="I couldn't turn that into a plan this time.",
+        tr="Bu sefer bunu bir plana dönüştüremedim.",
+    )
+
+
+def _venue_follow_on_as_closing_candidate(
+    output: MainCreatorOutput,
+    brief: CreativeBrief | None,
+    inputs: _CreatorInputs,
+    user_message: str,
+) -> bool:
+    if brief is None or not isinstance(output.action, AskUser):
+        return False
+    decision = getattr(output, "creative_decision", None)
+    if (
+        decision is None
+        or decision.target != "closing_title"
+        or decision.status not in {"candidate", "delegated"}
+        or not decision.proposed_text
+        or (getattr(inputs, "creative_copy_state", None) or {}).get("closing_title") is not None
+    ):
+        return False
+    live = brief.live()
+    if any(req.kind == "text" and req.facts.get("closing") for req in live):
+        return False
+    if not any(req.kind == "text" and req.scope == "title" and req.literal for req in live):
+        return False
+    return any(
+        loose_text(user_message) == loose_text(venue)
+        and loose_text(decision.proposed_text) == loose_text(location)
+        for req in live
+        if (details := after_opening_venue(req)) is not None
+        for venue, location in (details,)
+    )
+
+
 async def _plan_from_creator_output(
     db: AsyncSession,
     *,
@@ -4154,8 +4196,41 @@ async def _plan_from_creator_output(
     when it is not ``output``.
     """
     replaced: MainCreatorOutput | None = None
-    capability = stale_capability_refusal(output.action, manifest, effective_brief)
-    if capability is not None:
+    user_message = rest.get("user_message", "")
+    misplaced_venue = _venue_follow_on_as_closing_candidate(
+        output, effective_brief, inputs, user_message
+    )
+    if misplaced_venue:
+        replaced = await _rerun_after_stale_refusal(
+            db,
+            capability="venue_follow_on_as_closing_title",
+            thread_id=thread_id,
+            item_id=item_id,
+            creator_id=creator_id,
+            inputs=rerun_inputs or inputs,
+            creator_agent_session_id=creator_agent_session_id,
+            note=(
+                "The creator repeated the venue already named in their request. Keep their "
+                "opening title exactly as written, and show the venue name and location after "
+                "that title, not as a closing title or a caption on a selected clip. Do not ask "
+                "them to approve the city on its own."
+            ),
+        )
+        if replaced is None or _venue_follow_on_as_closing_candidate(
+            replaced, effective_brief, inputs, user_message
+        ):
+            return PlannedKriaTurn(
+                plan=KriaTurnPlan(
+                    mode="respond",
+                    turn_value="recovery",
+                    response=_creator_planning_failed_detail(),
+                    diagnostics=refusal_diagnostics("venue_follow_on_as_closing_title"),
+                ),
+                manifest_hash=manifest.manifest_hash,
+                context_hash=manifest.context_hash,
+            )
+    capability = stale_capability_refusal((replaced or output).action, manifest, effective_brief)
+    if capability is not None and not misplaced_venue:
         replaced = await _rerun_after_stale_refusal(
             db,
             capability=capability,
@@ -6894,10 +6969,7 @@ def _request_recovery(
             tr="İsteğinin tamamı 12.000 karakter sınırını aşıyor.",
         ),
         # KRI-523: the planner itself failed (not the reading of the request), so say so.
-        "creator_planning_failed": say(
-            en="I couldn't turn that into a plan this time.",
-            tr="Bu sefer bunu bir plana dönüştüremedim.",
-        ),
+        "creator_planning_failed": _creator_planning_failed_detail(),
         "editor_planning_failed": say(
             en="I couldn't prepare those edits this time.",
             tr="Bu sefer bu düzenlemeleri hazırlayamadım.",
