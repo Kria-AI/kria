@@ -599,22 +599,21 @@ struct NativeVisualThumbnail: View {
         let url = thumbnailURL(for: asset)
         return [asset.id, asset.kind, url?.host ?? "", url?.path ?? ""].joined(separator: "|")
     }
+    /// The still a tile shows: a video's preview frame, an image's display (or original) picture.
+    static func still(for asset: CreationVisual) -> CachedPicture? {
+        (asset.kind == "video" ? asset.previewURL : asset.displayURL ?? asset.sourceURL).map(asset.picture(at:))
+    }
     private var sourceURL: URL? { Self.thumbnailURL(for: asset) }
     var body: some View {
         GeometryReader { geometry in
             Group {
-            if asset.kind == "video" {
-                if let preview = asset.previewURL {
-                    AsyncImage(url: preview) { phase in
-                        if let image = phase.image { image.resizable().scaledToFill() }
-                        else { videoFallback }
-                    }
-                } else { videoFallback }
-            } else {
-                AsyncImage(url: asset.displayURL ?? asset.sourceURL) { image in
-                    image.resizable().scaledToFill()
-                } placeholder: { placeholder }
-            }
+            if let still = Self.still(for: asset) {
+                CachedPosterImage(url: still.url, key: still.key) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                    else if asset.kind == "video" { videoFallback }
+                    else { placeholder }
+                }
+            } else if asset.kind == "video" { videoFallback } else { placeholder }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()

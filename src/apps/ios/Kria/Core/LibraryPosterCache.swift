@@ -35,8 +35,28 @@ extension PlanClipItem {
     var thumbnailCacheKey: String? { thumbnailURL.map { ["plan-clip", mediaID ?? "", $0.path].joined(separator: "|") } }
 }
 
+/// A picture's signed URL and its stable identity in `SlidePostImageCache.library` (see `CachedPosterImage`).
+struct CachedPicture: Equatable {
+    let url: URL
+    let key: String
+}
+
 extension CreationVisual {
     var thumbnailURL: URL? { previewURL ?? (kind == "image" ? displayURL : nil) }
+    var thumbnailCacheKey: String? { thumbnailURL.map { picture(at: $0).key } }
     /// Path plus the source generation: an edited image can keep its path.
-    var thumbnailCacheKey: String? { thumbnailURL.map { "visual|\(id)|\($0.path)|\(sourceGeneration ?? "")" } }
+    func picture(at url: URL) -> CachedPicture { CachedPicture(url: url, key: "visual|\(id)|\(url.path)|\(sourceGeneration ?? "")") }
+}
+
+extension PlanMusicPayload {
+    /// The track's stored art URL is not signed and stays the same across plan reads; new art is a new URL.
+    var art: CachedPicture? { artURL.map { CachedPicture(url: $0, key: "song-art|\($0.absoluteString)") } }
+}
+
+extension GeneratedMediaOperation {
+    var preview: CachedPicture? { (previewURL ?? sourceURL).map { Self.preview(operationID: id, url: $0) } }
+    /// Each operation writes its output once (`upload_local_file_immutable`), so its object path never changes bytes.
+    static func preview(operationID: String, url: URL) -> CachedPicture {
+        CachedPicture(url: url, key: "generated|\(operationID)|\(url.path)")
+    }
 }
