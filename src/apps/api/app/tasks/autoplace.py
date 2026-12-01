@@ -67,6 +67,7 @@ from app.services.content_plan_persona import (
     PlanPersonaOwnershipError,
     load_owned_plan_persona_sync,
 )
+from app.services.generated_scenes import is_generated_scene
 from app.services.job_phases import mark_reattempt, stamp_variant_attempt
 from app.worker import celery_app
 
@@ -500,6 +501,7 @@ def plan_visual_blocks(job_id: str, variant_id: str) -> None:
                 )
                 .scalars()
                 .all()
+                if not is_generated_scene(asset.analysis)
             ]
             duration_s = float(variant.get("duration_s") or variant.get("output_duration_s") or 0)
             persisted_words = words_from_variant(variant)
@@ -949,7 +951,7 @@ def analysis_is_stale(analysis: dict | None, *, kind: str | None = None) -> bool
     — omit it (or pass an unrecognized kind) to fall back to the global
     ANALYSIS_VERSION, the common case where a bump touches both kinds."""
     a = analysis or {}
-    if a.get("source") == "stub":
+    if a.get("source") == "stub" or is_generated_scene(a):
         return False
     try:
         version = int(a.get("analysis_version") or 1)
@@ -2373,6 +2375,7 @@ def match_overlay_suggestions(
                     )
                     .scalars()
                     .all()
+                    if not is_generated_scene(a.analysis)
                 ]
                 glossary = _load_glossary(db)
 

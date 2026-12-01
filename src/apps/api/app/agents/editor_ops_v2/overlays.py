@@ -9,9 +9,9 @@ family was never offered for a phone edit and no handler compiled the legacy
   video, or one card) between ``pip`` and ``fullscreen`` -- "put all my photos on
   top" must not cost thirty ``patch_overlay`` ops.
 * compile handlers for ``add_overlay``, ``patch_overlay`` and ``remove_overlay``.
-  ``add_overlay`` places one accepted generated image (KRI-1253): the snapshot's
-  ``overlays.asset_pool`` lists only those, and the card's path comes from the server's rows
-  (``state.pool_assets``), never from the model.
+  ``add_overlay`` places one accepted generated image (KRI-1253) or one generated scene, always
+  full screen (KRI-1706): the snapshot's ``overlays.asset_pool`` lists only those, and the
+  card's path comes from the server's rows (``state.pool_assets``), never from the model.
 
 Cards are addressed by ``overlay_index`` into ``snapshot.overlays.cards``. The Save
 (`phone_subtitled_editor._overlays_from_sections`) is the authority on what a card
@@ -259,14 +259,18 @@ def _op_set_overlay_display(state: Any, op: dict[str, Any]) -> None:
 def _op_add_overlay(state: Any, op: dict[str, Any]) -> None:
     from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
 
-    path = state.pool_assets.get(str(op.get("asset_id")))
-    if not path:
+    asset = state.pool_assets.get(str(op.get("asset_id")))
+    if asset is None:
         raise KriaEditorOpError(
             "That picture isn't ready to place -- accept it in the editor first"
         )
     start, end = float(op["start_s"]), float(op["end_s"])
     if end <= start:
         raise KriaEditorOpError("A picture needs to stay on screen for some time")
+    if asset.kind == "scene":
+        _add_scene(state, op, asset, start, end)
+        return
+    path = asset.gcs_path
     mode = op.get("display_mode") or "pip"
     if mode not in DISPLAY_MODES:
         raise KriaEditorOpError("Overlay display must be on top or full screen")
@@ -295,6 +299,39 @@ def _op_add_overlay(state: Any, op: dict[str, Any]) -> None:
         card["effect_group_id"] = op["effect_bundle_id"]
     if mode == "fullscreen":
         _to_fullscreen(card)
+    state.media_overlays.append(card)
+    _check_fullscreen(state, [card])
+    state.changed.add("media_overlays")
+
+
+def _add_scene(state: Any, op: dict[str, Any], asset: Any, start: float, end: float) -> None:
+    """A generated scene (KRI-1706) covers the speaker full screen while her voice runs on.
+
+    A scene is drawn for the whole 1080x1920 frame, so it has no place on top of the video.
+    The card's window is what the render shows (`_compile_fullscreen_track` never holds a last
+    frame): a passage shorter than the scene cuts the scene at the passage's end, and a longer
+    passage gets the speaker back when the scene ends.
+    """
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    if (op.get("display_mode") or "fullscreen") != "fullscreen":
+        raise KriaEditorOpError("A scene always plays full screen -- it can't sit on top")
+    if asset.duration_s:
+        end = min(end, start + asset.duration_s)
+    card: dict[str, Any] = {
+        "id": uuid.uuid4().hex,
+        "kind": "video",
+        "clip_trim_start_s": 0.0,
+        "src_gcs_path": asset.gcs_path,
+        "position": "custom",
+        "start_s": start,
+        "end_s": end,
+        "z": max((int(row.get("z") or 0) for row in state.media_overlays), default=-1) + 1,
+        "x_frac": 0.5,
+        "y_frac": 0.4,
+        "scale": 0.35,
+    }
+    _to_fullscreen(card)
     state.media_overlays.append(card)
     _check_fullscreen(state, [card])
     state.changed.add("media_overlays")

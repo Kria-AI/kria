@@ -397,6 +397,8 @@ class CreationCapabilitiesOut(BaseModel):
     generated_images: bool = False
     generated_image_editing: bool = False
     generated_narration: bool = False
+    # KRI-1706: Kria can make a scene for this account and place it full-screen on a Talking edit.
+    generated_scenes: bool = False
     media_library: bool = False
     media_collections: bool = False
     media_collection_cache_only: bool = False

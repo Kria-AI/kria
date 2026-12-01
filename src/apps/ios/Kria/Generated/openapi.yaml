@@ -2002,6 +2002,11 @@
             "title": "Generated Narration",
             "type": "boolean"
           },
+          "generated_scenes": {
+            "default": false,
+            "title": "Generated Scenes",
+            "type": "boolean"
+          },
           "held_send": {
             "default": false,
             "title": "Held Send",
