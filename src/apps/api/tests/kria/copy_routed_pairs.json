@@ -4130,6 +4130,11 @@
    "app/agents/editor_ops_v2/scene_segments.py",
    "A scene can't pause this video yet: it has {lanes}",
    "Bu videoda bir sahne için video henüz durdurulamıyor: {lanes} var"
+  ],
+  [
+   "app/kria/planner.py",
+   "Your video can open with a title.",
+   "Videon bir başlıkla açılabilir."
   ]
  ],
  "retired": [

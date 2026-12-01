@@ -49,6 +49,8 @@ def title_offered(events) -> bool  # any offered question in the thread (asked o
 
 `latest_open_creative_question` closes an offered question at her next message, so a later "no" to another question is never read as an answer to it.
 
+The Main Creator may still state a title decision beside its strategy on her reply. On that turn (`answers_title_offer`), with no decision opened, an `unresolved` decision would ask a second, unmarked question and a `cancelled` one would record a skip, so the planner drops both. `candidate`, `delegated` and `creator_supplied` are kept: they carry wording she asked for or typed.
+
 The gate step, after the collector asked nothing:
 
 ```python
@@ -84,14 +86,14 @@ A request that declines a title records a title requirement (`facts.title = "off
 
 ## Tradeoffs accepted
 
-- We accept that her typed title in reply to the offer relies on the Main Creator reading the conversation (no `authorship` state tells it the server is waiting), in exchange for an offer that never holds the render.
+- We accept that her typed title in reply to the offer relies on the Main Creator carrying it (no `authorship` state tells it the server is waiting), in exchange for an offer that never holds the render. A title she types in quotes, as the titles card's pencil writes it, is kept by the existing `creator_quoted` rule once the model puts it in the strategy.
 - We accept that once she taps "Generate one" the negotiation is today's, so an ignored wording question is asked again, because she opted in.
 - We accept that the look turn after the title is stamped `blocked / unresolved_choice:intro_look`, like every first-render look ask today. Changing that classifier is not behind this flag.
 - We accept one paid KRI-1560 titles call per offered thread in production (`kria_opening_title_options_enabled` is on there), as every other gate title ask makes.
 
 ## Verification
 
-`src/apps/api/tests/kria/test_kri1736_first_render_title_ask_e2e_postgres.py` runs submit, worker, planner, approval and the real approval dispatch on PostgreSQL, then the real Talking worker over the dispatched pins. Only model answers are scripted. It covers the offer before any approval card, Generate, wording, approve, look pick and the drawn look; skip by tap, typed Turkish skip and an ignored offer, each compared with the switch-off control and not asked again; a request that declines a title; and the switch off.
+`src/apps/api/tests/kria/test_kri1736_first_render_title_ask_e2e_postgres.py` runs submit, worker, planner, approval and the real approval dispatch on PostgreSQL, then the real Talking worker over the dispatched pins. Only model answers are scripted. It covers the offer before any approval card, Generate, wording, approve, look pick and the drawn look; skip by tap, typed Turkish skip (stored as the `cancel` selection) and an ignored offer, each with the model stating no title decision, `unresolved` or `cancelled`, compared with the switch-off control and not asked again; a request that declines a title, and a decline followed later by the chip; the titles card with her talk seeded (a title tap leads to the look, "No title" to today's draft) and her own quoted words typed back; and the switch off. Mutations: without the decision drop the six `unresolved` and `cancelled` cases fail; without the live-brief clause both decline cases fail.
 
 ## Gaps
 

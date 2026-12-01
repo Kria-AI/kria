@@ -685,15 +685,28 @@ def latest_open_creative_question(events: Events) -> dict[str, Any] | None:
     return list(current.values())[-1] if current else None
 
 
+def _offer_question(role: str, payload: Mapping[str, Any] | None) -> bool | None:
+    """For an assistant question, whether it is Kria's title offer; None for any other event."""
+    if role != "assistant" or not isinstance(payload, Mapping):
+        return None
+    question = payload.get("choice_question")
+    return question.get(TITLE_OFFER_KEY) is True if isinstance(question, Mapping) else None
+
+
 def title_offered(events: Events) -> bool:
     """Kria already offered this thread an opening title (`TITLE_OFFER_KEY`): never again."""
-    return any(
-        role == "assistant"
-        and isinstance(payload, Mapping)
-        and isinstance(payload.get("choice_question"), Mapping)
-        and payload["choice_question"].get(TITLE_OFFER_KEY) is True
-        for role, payload in events
-    )
+    return any(_offer_question(role, payload) for role, payload in events)
+
+
+def answers_title_offer(events: Events) -> bool:
+    """Her latest message is the first one after Kria's title offer: her reply to it."""
+    offered = answering = False
+    for role, payload in events:
+        if (asked := _offer_question(role, payload)) is not None:
+            offered = asked
+        elif role == "user":
+            answering, offered = offered, False
+    return answering
 
 
 __all__ = [
@@ -707,6 +720,7 @@ __all__ = [
     "SUGGESTION_PIN_KEY",
     "TITLE_OFFER_KEY",
     "CreativeCopyState",
+    "answers_title_offer",
     "authorship_question",
     "bind_approved_copy",
     "creator_quoted",

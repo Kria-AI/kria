@@ -271,6 +271,7 @@ from app.services.creative_copy_decisions import (
     OPT_APPROVE_TITLE_ONLY,
     TITLE_OFFER_KEY,
     CreativeCopyState,
+    answers_title_offer,
     authorship_question,
     bind_approved_copy,
     chat_button_language,
@@ -3464,6 +3465,8 @@ class _CreatorInputs:
     delegation_read_ids: tuple[str, ...] = ()
     # KRI-1560: what the creator said in her clips, as numbered sentences, for opening titles.
     talk: tuple = ()
+    # KRI-1736: her message replies to Kria's title offer (`answers_title_offer`).
+    answers_title_offer: bool = False
 
 
 async def _plan_editor_revision_with_brief(effective, *args, requirements=(), **kwargs):  # noqa: ANN001, ANN202
@@ -3772,6 +3775,7 @@ async def _load_creator_inputs(
         raw_creator_request=raw_creator_request,
         delegation_read_ids=delegation_read_ids,
         talk=talk,
+        answers_title_offer=answers_title_offer(thread_events),
     )
 
 
@@ -4336,6 +4340,16 @@ async def _plan_creator_answer(
             action=output.action,
         )
     decision = getattr(output, "creative_decision", None)
+    if (
+        decision is not None
+        and decision.target == "opening_title"
+        and decision.status in {"unresolved", "cancelled"}
+        and inputs.answers_title_offer
+        and "opening_title" not in (inputs.creative_copy_state or {})
+    ):
+        # KRI-1736: her reply to the title offer opened nothing (no Generate, no words of hers):
+        # the draft is today's, never a second ask or a recorded skip.
+        decision = None
     # Only the current creator message can authorize a replacement. Brief prose and
     # earlier assistant suggestions are not creator-authored evidence.
     resolution = None
