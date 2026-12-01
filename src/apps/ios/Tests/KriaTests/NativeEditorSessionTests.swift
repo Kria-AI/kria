@@ -2330,6 +2330,16 @@ final class NativeEditorSessionTests: XCTestCase {
         session.redo()
         XCTAssertEqual(session.timelineProjection.totalDuration, take + 1.5, accuracy: 0.001)
 
+        // An ordinary edit with the scene in the video: another card moves, the scene and the pause stay.
+        session.setMediaOverlayTiming(id: "card", startS: 0.1, endS: 0.3)
+        XCTAssertEqual(session.document.mediaOverlays.first { $0.id == "card" }?.endS, 0.3)
+        XCTAssertEqual(session.document.mediaOverlays.first { $0.id == selection.id }.map { [$0.startS, $0.endS] }, [0.4, 1.9])
+        XCTAssertEqual(session.timelineProjection.totalDuration, take + 1.5, accuracy: 0.001)
+        let rebuilt = await waitUntil(timeout: .seconds(20)) {
+            session.sourcePreviewState == .ready && Self.overlaySource(session, "scene-segment-asset") == "scene-0"
+        }
+        XCTAssertTrue(rebuilt, "the preview still pauses for the scene after another edit: \(session.sourcePreviewState)")
+
         fake.commitResponse = EditorCommitResponse(ok: true, generation: "generation-2",
             sections: EditorCommitSections(textElements: false, captionMeta: false, timeline: false, mix: false, mediaOverlays: true),
             revisionNumber: nil, revisionHash: nil, expectedDuration: nil)
