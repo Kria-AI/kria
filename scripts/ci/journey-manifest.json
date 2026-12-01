@@ -1517,6 +1517,7 @@
         "src/apps/api/tests/pipeline/test_phone_text_fit_never_fails.py",
         "src/apps/api/tests/pipeline/test_caption_legibility.py",
         "src/apps/api/tests/fixtures/phone_text_fit/job_07efa44c.json",
+        "src/apps/api/tests/fixtures/phone_giant_title.json",
         "src/apps/api/tests/pipeline/test_tahini_narrated_text.py",
         "src/apps/api/tests/fixtures/tahini_narrated_text.json",
         "src/apps/api/tests/services/test_creator_direction_postgres.py",
