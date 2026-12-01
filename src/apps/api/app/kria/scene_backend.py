@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from app.services.scene_ideas import SceneIdeas
 
@@ -59,6 +59,34 @@ class SceneMade:
     length_s: float | None = None
 
 
+ChangeKind = Literal["prompt", "again", "words"]
+
+
+@dataclass(frozen=True)
+class SceneChange:
+    """A new scene for a placed one (KRI-1713). ``prompt`` and ``again`` design it again for the
+    words under the card's window as it is now; ``words`` renders the stored document with
+    ``words`` (key, text) set, with no model. The card ``card_id`` keeps its window and shows the
+    new scene once it is ready."""
+
+    kind: ChangeKind
+    card_id: str
+    from_operation_id: uuid.UUID
+    prompt: str
+    prompt_by_creator: bool
+    title: str
+    words: tuple[tuple[str, str], ...] = ()
+
+
+class ChangeRefused(Exception):
+    """Undo of a change cannot be done: ``scene_gone`` (the card was taken out or shows
+    something else) or ``placement_refused``."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
+
+
 class SceneBackend(Protocol):
     def propose_ideas(self, *, owner_id: uuid.UUID, item_id: uuid.UUID, request: str) -> SceneIdeas:
         """Text only, nothing rendered. Sync and slow: called off the event loop. May raise;
@@ -75,6 +103,32 @@ class SceneBackend(Protocol):
 
     def undo_scene(self, *, owner_id: uuid.UUID, item_id: uuid.UUID, placement_id: str) -> None:
         """Take the placed scene back out of the draft. Idempotent. Raises when it cannot."""
+        ...
+
+    def scene_doc(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, operation_id: uuid.UUID
+    ) -> dict[str, Any]:
+        """The checked document a made scene was rendered from. Raises ``LookupError``."""
+        ...
+
+    def change_scene(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, change: SceneChange, event_id: uuid.UUID
+    ) -> SceneMade:
+        """Make the new scene and show it in the card. Polls like ``make_scene``: ``event_id``
+        is derived from the change, so a repeat follows its operation. Never raises."""
+        ...
+
+    def undo_change(
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        card_id: str,
+        from_operation_id: uuid.UUID,
+        to_operation_id: uuid.UUID,
+    ) -> None:
+        """The card shows the earlier scene again. Idempotent. Raises ``ChangeRefused``, or
+        anything else when it cannot right now."""
         ...
 
 

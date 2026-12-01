@@ -1251,6 +1251,19 @@
       ]
     },
     {
+      "id": "kri-1713-scene-change",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_change.py",
+      "paths": [
+        "scripts/kria/score_kri1713_scene_change.py",
+        "src/apps/api/app/kria/scene_change.py",
+        "src/apps/api/app/pipeline/scene_words.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1713_scene_change/",
+        "src/apps/api/tests/kria/scene_change_chain.py",
+        "src/apps/api/tests/routes/test_scene_change.py"
+      ]
+    },
+    {
       "id": "kri-1446-unstated-length-never-blocks",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri_tadic_length_tolerance.py",
