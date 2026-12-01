@@ -1,0 +1,59 @@
+{
+  "agent": "nova.compose.scene_frame_check",
+  "prompt_version": "sfc-e18e651e6445",
+  "input": {
+    "language": "en",
+    "idea": "Three ways to save on rent: share, negotiate, move out of the centre",
+    "frames": [
+      {
+        "frame_id": "f0",
+        "frame": 7,
+        "t_s": 0.23333333333333334
+      },
+      {
+        "frame_id": "f1",
+        "frame": 63,
+        "t_s": 2.1
+      },
+      {
+        "frame_id": "f2",
+        "frame": 119,
+        "t_s": 3.966666666666667
+      }
+    ],
+    "texts": [
+      {
+        "text_id": "title",
+        "shown": "Three ways to save on rent",
+        "frame_ids": [
+          "f1",
+          "f2"
+        ]
+      },
+      {
+        "text_id": "body",
+        "shown": "Share, negotiate, move out of the centre",
+        "frame_ids": [
+          "f1",
+          "f2"
+        ]
+      }
+    ]
+  },
+  "raw_text": "{\"schema_version\": 1, \"readable\": true, \"matches_idea\": true, \"problems\": []}",
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-written reply, NOT recorded model output (no paid run, KRI-1718). Replay proves the reply contract and the server's judgment, not that a model sees the problem.",
+    "case": "F2: dark grey on near black; the reply says readable, the pixels win with no call",
+    "frames_dir": "low_contrast",
+    "expect": {
+      "status": "fail",
+      "codes": [
+        "empty_frame",
+        "text_low_contrast"
+      ],
+      "calls": 0
+    }
+  },
+  "prompt_sha": "cbd4f2a5bf444a77"
+}

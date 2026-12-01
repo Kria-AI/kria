@@ -2742,6 +2742,19 @@ def check_scene_designer(output: Any) -> list[str]:
     return failures
 
 
+def check_scene_frame_check(output: Any, input: Any) -> list[str]:  # noqa: A002
+    """KRI-1718: the reply the server would judge. `parse_reply` already refuses unissued ids and
+    a self-contradicting verdict; this re-runs it on the parsed output so a replay that slipped
+    past the agent's parse still fails here."""
+    from app.agents.scene_frame_check import InvalidReply, parse_reply  # noqa: PLC0415
+
+    try:
+        parse_reply(output.model_dump_json(), input)
+    except InvalidReply as exc:
+        return [str(exc)]
+    return []
+
+
 def check_intro_scene(output: Any, input: Any) -> list[str]:  # noqa: A002
     """KRI-1612: structural checks on the intro-scene agent. Skia-free: it reads only the issued
     ids in the input, never the compiler. A decline carries no choice; a compose uses only what
@@ -3267,6 +3280,8 @@ def run_structural(
         return check_intro_scene(output, input)
     if agent_name == "nova.compose.scene_designer":
         return check_scene_designer(output)
+    if agent_name == "nova.compose.scene_frame_check":
+        return check_scene_frame_check(output, input)
     if agent_name == "nova.compose.phone_typography":
         return check_phone_typography(output, input)
     if agent_name == "nova.compose.narrated_storyboard":

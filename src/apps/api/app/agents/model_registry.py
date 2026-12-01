@@ -216,6 +216,9 @@ JSON_COPILOT_MODEL = "gemini-3.1-pro-preview"
 # the blind compare (P-KRI-30) picks one from SCENE_DESIGNER_CANDIDATES, the compare's arms.
 SCENE_DESIGNER_MODEL = "gemini-3.1-pro-preview"
 SCENE_DESIGNER_CANDIDATES = (SCENE_DESIGNER_MODEL, "gemini-3.6-flash", SONNET, SOL)
+# The frame check (KRI-1718) looks at three frames of a made scene through the bounded image
+# transport, which sends only `_openai_vision.VISION_MODEL`.
+SCENE_FRAME_CHECK_MODEL = SOL
 
 
 def cross_provider_fallback(name: str) -> tuple[str, ...]:

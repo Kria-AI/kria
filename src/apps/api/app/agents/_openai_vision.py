@@ -90,6 +90,7 @@ class OpenAIVisionClient:
         schema: dict,
         *,
         timeout_s: float = DEFAULT_TIMEOUT_S,
+        schema_name: str = "intent_review",
     ) -> VisionResult:
         validate_frames(frames)
         content: list[dict[str, Any]] = [{"type": "input_text", "text": prompt}]
@@ -112,7 +113,7 @@ class OpenAIVisionClient:
                 text={
                     "format": {
                         "type": "json_schema",
-                        "name": "intent_review",
+                        "name": schema_name,
                         "strict": True,
                         "schema": schema,
                     }

@@ -1,0 +1,75 @@
+{
+ "version": 1,
+ "duration_frames": 180,
+ "background": {
+  "type": "field",
+  "pattern": "dots",
+  "color": "#101828",
+  "ink": "#FFFFFF",
+  "ink_opacity": 0.12,
+  "speed": 0.6
+ },
+ "nodes": [
+  {
+   "id": "kicker",
+   "x": 540.0,
+   "y": 300.0,
+   "scale": 1.0,
+   "rotation": 0.0,
+   "opacity": 1.0,
+   "draw": 1.0,
+   "keyframes": {
+    "opacity": [
+     {
+      "frame": 0,
+      "value": 0.0,
+      "easing": "ease-in-out-cubic"
+     },
+     {
+      "frame": 10,
+      "value": 1.0,
+      "easing": "ease-out-cubic"
+     }
+    ]
+   },
+   "type": "text",
+   "text": "The hook window",
+   "font": "Inter",
+   "size": 44.0,
+   "color": "#FFD400",
+   "width": 800.0,
+   "max_lines": 1,
+   "align": "center",
+   "line_height": 1.15,
+   "backing": null,
+   "on": null,
+   "counter": null
+  },
+  {
+   "id": "stat",
+   "x": 540.0,
+   "y": 640.0,
+   "scale": 1.0,
+   "rotation": 0.0,
+   "opacity": 1.0,
+   "draw": 1.0,
+   "keyframes": {},
+   "start_frame": 6,
+   "font": "Inter",
+   "type": "big_number",
+   "value": 73.0,
+   "from_value": 0.0,
+   "decimals": 0,
+   "prefix": "",
+   "suffix": "%",
+   "separator": ",",
+   "label": "of viewers decide in the first three seconds",
+   "width": 960.0,
+   "size": 300.0,
+   "label_size": 60.0,
+   "color": "#FFFFFF",
+   "label_color": "#FFFFFF",
+   "count_frames": 36
+  }
+ ]
+}
