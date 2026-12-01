@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.91.0] - 2026-12-01
+
+### Changed
+- fix(captions): default captions stay low and centred, mirrored side guides (#2619) <!-- release-pr: 2619 -->
+
 ## [0.91.90.0] - 2026-12-01
 
 ### Changed
