@@ -268,8 +268,7 @@ struct ChatMessageRow: View {
                     .accessibilityLabel(String(localized: "You: \(message.content)"))
                     .accessibilityIdentifier("chat-message-\(message.id)")
                     .onAppear {
-                        Perf.endOpenOnNextFrame("launch.toPixels")
-                        Perf.endOpenOnNextFrame("chat.toPixels")
+                        Perf.endOpenOnNextFrame("launch.toPixels", "chat.toPixels")
                     }
             }
             .frame(maxWidth: .infinity)
