@@ -31,6 +31,7 @@ from app.kria.brief_route import fold_text, loose_text
 from app.kria.reply_language import current_reply_language, say
 from app.kria.research_preview import RESEARCH_FACT
 from app.kria.text_sequence import TEXT_SEQUENCE_KIND
+from app.kria.venue_copy import after_opening_venue
 from app.schemas.clip_intents import (
     CLIP_DESCRIPTION_ATTRIBUTE,
     CREATOR_EVIDENCE,
@@ -314,7 +315,8 @@ def whole_video_text_asks(brief: CreativeBrief | None) -> list[str]:
     lane, a title by the title lane; the words are the research request quote, the literal
     and the description. A global text with only a literal or a description is left out:
     prod briefs scope chapter captions ("Bölüm başlıkları") and spoken-word texts global,
-    and those are placed on clips.
+    and those are placed on clips. A venue card with an explicit after-opening anchor
+    is not attached to a clip, so it uses the whole-video text lane.
     """
     if brief is None:
         return []
@@ -324,6 +326,7 @@ def whole_video_text_asks(brief: CreativeBrief | None) -> list[str]:
         if requirement.kind != "text" or not (
             requirement.scope == "title"
             or (requirement.scope == "global" and isinstance(research, Mapping))
+            or after_opening_venue(requirement) is not None
         ):
             continue
         quote = research.get("request_quote") if isinstance(research, Mapping) else None
