@@ -444,7 +444,7 @@ struct ClipThumbnailView: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let url = media.previewURL, let key = media.thumbnailCacheKey {
-                CachedPosterImage(url: url, key: key, variant: .thumb) { phase in
+                CachedPosterImage(url: url, key: key) { phase in
                     if let loaded = phase.image { loaded.resizable().scaledToFill() } else { placeholder }
                 }
             } else {

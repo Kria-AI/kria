@@ -32,7 +32,9 @@ struct CachedPosterImage<Content: View>: View {
     }
 
     var body: some View {
-        content(phase).task(id: "\(key)|\(cacheOnly)") { await load() }
+        // Until a picture is shown, a freshly signed URL retries (a failed or expired one never reloads by itself);
+        // once shown, re-signs change nothing.
+        content(phase).task(id: "\(key)|\(cacheOnly)|\(shownKey == key ? "" : url.absoluteString)") { await load() }
     }
 
     private func load() async {
