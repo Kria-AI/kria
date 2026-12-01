@@ -189,3 +189,77 @@ reference scene. The report records render seconds per scene and the cgroup
 CPU and memory limits it ran under. It exits 1 when a reference scene fails,
 a failure-list case deviates from the table above, a control passes, or a
 6-second scene takes 60 seconds or more.
+
+## The designer (KRI-1707): `app/agents/scene_designer.py`
+
+A prompt and the creator's spoken passage become a checked `SceneDoc`. Dark: nothing calls it
+yet (KRI-1706 renders the document, KRI-1709 asks for it).
+
+```python
+design_scene(
+    input: SceneDesignInput,          # language, prompt, passage words with times, kept facts, look
+    *, client=None, ctx=None,         # default_client(); pass the job's RunContext
+    model=None, thinking_level=None,  # a compare arm; default SCENE_DESIGNER_MODEL, "medium"
+) -> SceneDesign                      # outcome, doc, reason, calls, turns, repairs, facts
+```
+
+- **Input.** `SceneDesignInput(language, prompt, passage=[PassageWord(text, start_s, end_s)],
+  facts=[str], look=SceneLook(font, ink, accent, background))`. The passage's span is the
+  scene's length (60 to 240 frames); the server owns `duration_frames`. The prompt is the idea
+  she picked or wrote, so its figures count as hers.
+- **Answer.** `{"scene": SceneDoc, "facts": [{"shown", "source", "quote"}]}`: data only, no
+  response schema (the recursive document is checked by `check_scene_doc` instead).
+- **Gates, in order.** Duration set by the server; faces outside `SCENE_FONTS` set to the edit's
+  face; `check_scene_doc`; then `scene_design_rules`: no pictures (`picture_not_offered`), no
+  emoji (`emoji_not_offered`: the colour emoji face exists only in the worker image), text
+  that fits its box at the smallest size (`text_overflow`, measured with the face's advance
+  widths because the checker measures only the box), and facts from her words
+  (`ungrounded_number`, `quote_not_found`).
+- **Facts.** Every digit group on screen (including a pitch formation and a counted value) must
+  appear in her passage, a kept fact or her prompt, or in a citation whose quote is verbatim in
+  the named source (case, Turkish i and accents folded). The model maps spoken numbers to digits
+  in its citation; no number words or language tables live in code (DECISIONS.md 2026-10-21).
+  Not caught: an uncited invented name (no digits), a real quote cited for the wrong number, a
+  wrong claim built from her words, and pitch shirt numbers (skipped as slot numbers, though
+  they sit beside real names). `test_an_uncited_invented_name_is_not_caught_by_the_server`
+  keeps the first gap visible. Open for KRI-1709: the prompt counts as her words because she
+  picks or writes it, but if Kria proposes the prompt, a figure the proposing model invented
+  would ground itself; the idea step must ground its own figures or pass them as kept facts.
+- **One repair, then the fallback.** A refused answer goes back once with its codes, paths and
+  the previous answer; the checker's black-or-white ink flip (`low_contrast`) also earns that
+  turn and is accepted on the last one. A second refusal gives `simplified`: her own words, page
+  by page as she says them, in the edit's face and ink. At most two paid calls, each reserved
+  on the cost ledger by the agent runtime. Provider errors, refusals and budget stops raise.
+- **Zero-call outcomes.** No passage (`no_passage`) and a letter no bundled face draws
+  (`unsupported_script`, Hebrew today) return before any call.
+- **Taste.** The `scene-design` skill plus `prompts/scene_teardowns.json` (five teardowns, each
+  with the reference scene as its English example and a Turkish scene of its own; authored from
+  the references, not from creator videos). The catalogue and limits in the prompt are rendered
+  from the schema. `prompt_version` fingerprints all of it.
+- **Faces.** `SCENE_FONTS` is Inter and Noto Sans Arabic Bold, the faces with a passing scene
+  render. The taste rulings ask for editorial serifs; a serif joins once it has a passing render
+  in `make verify-scenes`. Open decision for Emir.
+
+Failure list: the module docstring. Checks: `tests/evals/test_scene_designer_evals.py` (free
+structural replay of ten hand-authored cassettes, five kinds in English and Turkish, and every
+failure-list case through the real loop with the provider replayed).
+
+### Blind compare (Emir's)
+
+```bash
+python -m app.cli.compare_scene_models estimate                                   # free
+python -m app.cli.compare_scene_models controls --json-out fit-controls.json      # free: fit rule vs renderer
+python -m app.cli.compare_scene_models build --mode replay --out .scene-compare   # free: checks the tool
+python -m app.cli.compare_scene_models build --mode live --passages <ids> \
+  --test-run-id scene-compare-<date>-<n> --max-cost-usd 2 --approve-reservation --out .scene-compare-<n>
+python -m app.cli.compare_scene_models score --key .scene-compare-<n>/key.json --picks picks.json
+```
+
+`build` runs the 20 fixed passages (`tests/evals/scene_designer/compare_passages.json`, ten
+English and ten Turkish) through the real loop once per arm and draws three stills of each scene
+with the real renderer (measure-only). The board (`index.html`, `montage.png`) shows the arms as
+letters in a random order per passage; `key.json` is sealed by its sha256 on the page. Live mode
+needs `AI_COST_CONTROL_ENABLED=true` with a migrated ledger database (tests/evals/README.md), and
+the OpenAI and Anthropic budgets for the Sol and Sonnet arms. The ledger stops a run at its
+approved cap; arms run per passage, so a stop leaves at most one row incomplete, and `score`
+leaves out every row where an arm errored. `--arms` takes registered models only.

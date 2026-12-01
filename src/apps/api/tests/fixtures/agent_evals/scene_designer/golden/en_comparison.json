@@ -1,0 +1,117 @@
+{
+  "agent": "nova.compose.scene_designer",
+  "prompt_version": "",
+  "prompt_sha": "8c7c9f0ac01a5edb",
+  "input": {
+    "language": "en",
+    "prompt": "Compare the flight and the train",
+    "passage": [
+      {
+        "text": "flying",
+        "start_s": 0.4,
+        "end_s": 0.68
+      },
+      {
+        "text": "to",
+        "start_s": 0.72,
+        "end_s": 1.0
+      },
+      {
+        "text": "Madrid",
+        "start_s": 1.04,
+        "end_s": 1.32
+      },
+      {
+        "text": "cost",
+        "start_s": 1.36,
+        "end_s": 1.64
+      },
+      {
+        "text": "me",
+        "start_s": 1.68,
+        "end_s": 1.96
+      },
+      {
+        "text": "89",
+        "start_s": 2.0,
+        "end_s": 2.28
+      },
+      {
+        "text": "euros,",
+        "start_s": 2.32,
+        "end_s": 2.6
+      },
+      {
+        "text": "the",
+        "start_s": 2.64,
+        "end_s": 2.92
+      },
+      {
+        "text": "train",
+        "start_s": 2.96,
+        "end_s": 3.24
+      },
+      {
+        "text": "was",
+        "start_s": 3.28,
+        "end_s": 3.56
+      },
+      {
+        "text": "64",
+        "start_s": 3.6,
+        "end_s": 3.88
+      },
+      {
+        "text": "euros",
+        "start_s": 3.92,
+        "end_s": 4.2
+      },
+      {
+        "text": "but",
+        "start_s": 4.24,
+        "end_s": 4.52
+      },
+      {
+        "text": "it",
+        "start_s": 4.56,
+        "end_s": 4.84
+      },
+      {
+        "text": "took",
+        "start_s": 4.88,
+        "end_s": 5.16
+      },
+      {
+        "text": "five",
+        "start_s": 5.2,
+        "end_s": 5.48
+      },
+      {
+        "text": "hours",
+        "start_s": 5.52,
+        "end_s": 5.8
+      },
+      {
+        "text": "longer",
+        "start_s": 5.84,
+        "end_s": 6.12
+      }
+    ],
+    "facts": [],
+    "look": {
+      "font": "Inter",
+      "ink": "#F4EFE6",
+      "accent": null,
+      "background": "#121417"
+    }
+  },
+  "raw_text": "{\"scene\": {\"version\": 1, \"duration_frames\": 172, \"background\": {\"type\": \"solid\", \"color\": \"#121417\"}, \"nodes\": [{\"id\": \"title\", \"type\": \"text\", \"text\": \"Fly or train to Madrid?\", \"size\": 72, \"color\": \"#F4EFE6\", \"width\": 900, \"max_lines\": 2, \"x\": 540, \"y\": 300, \"keyframes\": {\"opacity\": [{\"frame\": 0, \"value\": 0}, {\"frame\": 10, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}, {\"id\": \"versus\", \"type\": \"comparison\", \"x\": 540, \"y\": 720, \"width\": 920, \"height\": 500, \"left\": {\"title\": \"Fly\", \"value\": \"€89\", \"color\": \"#30487A\"}, \"right\": {\"title\": \"Train\", \"value\": \"€64\", \"color\": \"#8A3B2A\"}, \"start_frame\": 38, \"value_size\": 120}, {\"id\": \"note\", \"type\": \"text\", \"text\": \"The train takes five hours longer\", \"size\": 46, \"color\": \"#F4EFE6\", \"width\": 900, \"max_lines\": 1, \"x\": 540, \"y\": 1060, \"keyframes\": {\"opacity\": [{\"frame\": 125, \"value\": 0}, {\"frame\": 135, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}]}, \"facts\": [{\"shown\": \"€89\", \"source\": \"passage\", \"quote\": \"89 euros\"}, {\"shown\": \"€64\", \"source\": \"passage\", \"quote\": \"64 euros\"}, {\"shown\": \"Madrid\", \"source\": \"passage\", \"quote\": \"Madrid\"}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-authored answer, NOT recorded model output (no paid run, KRI-1707).",
+    "kind": "comparison",
+    "language": "en",
+    "expect": "designed"
+  }
+}

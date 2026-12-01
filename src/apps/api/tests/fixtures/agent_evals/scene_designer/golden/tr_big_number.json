@@ -1,0 +1,82 @@
+{
+  "agent": "nova.compose.scene_designer",
+  "prompt_version": "",
+  "prompt_sha": "ed47d54696ef0ecb",
+  "input": {
+    "language": "tr",
+    "prompt": "Yüzde elli ikiyi tek büyük sayı olarak göster",
+    "passage": [
+      {
+        "text": "bu",
+        "start_s": 0.4,
+        "end_s": 0.68
+      },
+      {
+        "text": "ay",
+        "start_s": 0.72,
+        "end_s": 1.0
+      },
+      {
+        "text": "yeni",
+        "start_s": 1.04,
+        "end_s": 1.32
+      },
+      {
+        "text": "takipçilerimin",
+        "start_s": 1.36,
+        "end_s": 1.64
+      },
+      {
+        "text": "yüzde",
+        "start_s": 1.68,
+        "end_s": 1.96
+      },
+      {
+        "text": "elli",
+        "start_s": 2.0,
+        "end_s": 2.28
+      },
+      {
+        "text": "ikisi",
+        "start_s": 2.32,
+        "end_s": 2.6
+      },
+      {
+        "text": "tek",
+        "start_s": 2.64,
+        "end_s": 2.92
+      },
+      {
+        "text": "bir",
+        "start_s": 2.96,
+        "end_s": 3.24
+      },
+      {
+        "text": "videodan",
+        "start_s": 3.28,
+        "end_s": 3.56
+      },
+      {
+        "text": "geldi",
+        "start_s": 3.6,
+        "end_s": 3.88
+      }
+    ],
+    "facts": [],
+    "look": {
+      "font": "Inter",
+      "ink": "#F4EFE6",
+      "accent": "#E8B04B",
+      "background": "#16181D"
+    }
+  },
+  "raw_text": "{\"scene\": {\"version\": 1, \"duration_frames\": 104, \"background\": {\"type\": \"gradient\", \"colors\": [\"#16181D\", \"#262830\"], \"angle\": 90}, \"nodes\": [{\"id\": \"kicker\", \"type\": \"text\", \"text\": \"Hepsi tek videodan\", \"size\": 56, \"color\": \"#F4EFE6\", \"width\": 860, \"max_lines\": 1, \"x\": 540, \"y\": 330, \"keyframes\": {\"opacity\": [{\"frame\": 67, \"value\": 0}, {\"frame\": 77, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}, {\"id\": \"share\", \"type\": \"big_number\", \"x\": 540, \"y\": 690, \"value\": 52, \"prefix\": \"%\", \"label\": \"bu ayki yeni takipçilerim\", \"size\": 280, \"label_size\": 56, \"width\": 960, \"color\": \"#E8B04B\", \"label_color\": \"#F4EFE6\", \"start_frame\": 38, \"count_frames\": 30}]}, \"facts\": [{\"shown\": \"%52\", \"source\": \"passage\", \"quote\": \"yüzde elli ikisi\"}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-authored answer, NOT recorded model output (no paid run, KRI-1707).",
+    "kind": "big_number",
+    "language": "tr",
+    "expect": "designed"
+  }
+}

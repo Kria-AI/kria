@@ -212,6 +212,11 @@ PLANNING_FALLBACK = "gemini-3.1-pro-preview"
 # (tests/agents/test_copilot_model_scope.py).
 JSON_COPILOT_MODEL = "gemini-3.1-pro-preview"
 
+# The scene designer (KRI-1707) writes a whole scene document in plain JSON. A Google model until
+# the blind compare (P-KRI-30) picks one from SCENE_DESIGNER_CANDIDATES, the compare's arms.
+SCENE_DESIGNER_MODEL = "gemini-3.1-pro-preview"
+SCENE_DESIGNER_CANDIDATES = (SCENE_DESIGNER_MODEL, "gemini-3.6-flash", SONNET, SOL)
+
 
 def cross_provider_fallback(name: str) -> tuple[str, ...]:
     """The fallback chain a planning agent configured on ``name`` gets: none on Google."""

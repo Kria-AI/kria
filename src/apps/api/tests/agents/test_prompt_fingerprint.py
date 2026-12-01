@@ -79,6 +79,7 @@ from app.agents.main_creator import (
     MainCreatorAgent,
 )
 from app.agents.persona_generator import PersonaGeneratorAgent
+from app.agents.scene_designer import SCENE_DESIGNER_PROMPT_SOURCES
 from app.services.creation_text_composition import (
     CREATION_TEXT_COMPOSER_PROMPT_EXTRA,
     CREATION_TEXT_COMPOSER_PROMPT_SOURCES,
@@ -107,6 +108,7 @@ LOADS_PROMPT_FILES = {
     "app/agents/content_plan_generator.py": CONTENT_PLAN_PROMPT_SOURCES,
     "app/agents/agentic_style_selector.py": AGENTIC_STYLE_SELECTOR_PROMPT_SOURCES,
     "app/agents/audio_template.py": AUDIO_TEMPLATE_PROMPT_SOURCES,
+    "app/agents/scene_designer.py": SCENE_DESIGNER_PROMPT_SOURCES,
 }
 ALL_SOURCES = [
     *LOADS_PROMPT_FILES.values(),
@@ -126,7 +128,7 @@ def test_every_loaded_prompt_file_is_a_source(module: str, sources: tuple[str, .
         assert f"prompts/{name}.txt" in sources, f"{module} loads prompts/{name}.txt"
 
 
-@pytest.mark.parametrize(("module", "sources"), AGENTS.items())
+@pytest.mark.parametrize(("module", "sources"), LOADS_PROMPT_FILES.items())
 def test_every_loaded_skill_is_a_source(module: str, sources: tuple[str, ...]) -> None:
     text = (API_ROOT / module).read_text(encoding="utf-8")
     for name in re.findall(r'load_skill\(\s*"([^"]+)"', text):
