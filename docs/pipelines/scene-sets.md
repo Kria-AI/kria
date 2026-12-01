@@ -167,7 +167,8 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   (`{id, kind, state, prompt, error_code}`), and `undo_change_id` names the change Undo takes back
   (null: Undo takes the scene out, the set's own Undo).
 - **Undo** swaps the earlier scene back, newest change first. Undo of an older change while a newer
-  one shows is a 409. Twice undoes once.
+  one shows is a 409. Twice undoes once. A scene keeps its newest 8 changes (`MAX_CHANGES`, failed
+  ones included), so Undo steps back through those only; past them, Undo takes the scene out.
 
 Routes, under `/creation-threads/{thread_id}`, gated like the set routes:
 
