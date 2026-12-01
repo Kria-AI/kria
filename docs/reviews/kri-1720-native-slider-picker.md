@@ -16,3 +16,6 @@ Slider and non-native capabilities. Existing admission tests exercise
 native draft writes and refusal of cloud rendering; existing Slider route and
 dispatch tests also ran. No live setting change, real iPhone export, or
 production smoke test was part of local verification.
+
+Release qualification also verifies that Slider is visible to the phone while
+the generic video recipe dispatcher still refuses Slider jobs.
