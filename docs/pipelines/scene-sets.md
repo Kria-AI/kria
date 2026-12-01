@@ -158,8 +158,9 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
 - **Replace.** The new scene is a new operation and a new Visuals row. Once it is ready,
   `scene_placement.replace` writes one draft revision with the editor op `replace_overlay_media`:
   the same card id, window, layer and display, the new file. A chat turn in flight holds it (the
-  change stays `making`); a card taken out or showing something else fails the change as
-  `scene_gone`. The op is compile-only: chat is not taught it (that is a copilot prompt change).
+  change stays `making`); a card taken out or showing something else (an editor Undo of the change)
+  fails the change as `scene_gone`, checked again before the design is paid for. The old and new
+  scenes are looked up by id, not in chat's six-row asset pool, so Undo reaches the first scene. The op is compile-only: chat is not taught it (that is a copilot prompt change).
 - **The row stays `ready`** while a change is made: the earlier scene is in the draft until the new
   one replaces it, so the make route and the relaunch resume never place a second card. A failed
   change keeps the earlier scene. The row's `change` is the newest change
