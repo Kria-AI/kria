@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.102.0] - 2026-12-01
+
+### Changed
+- feat(scenes): register scene_set backends (KRI-1723) (#2635) <!-- release-pr: 2635 -->
+
 ## [0.91.101.0] - 2026-12-01
 
 ### Changed
