@@ -321,6 +321,10 @@ def _build_agent_class_for(agent_name: str) -> type[Agent]:
         from app.agents.intro_scene_designer import IntroSceneDesignerAgent
 
         return IntroSceneDesignerAgent
+    if agent_name == "nova.compose.scene_designer":
+        from app.agents.scene_designer import SceneDesignerAgent
+
+        return SceneDesignerAgent
     if agent_name == "nova.compose.visual_treatment_planner":
         from app.agents.visual_treatment_planner import VisualTreatmentPlannerAgent
 

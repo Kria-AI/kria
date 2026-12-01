@@ -1,0 +1,102 @@
+{
+  "agent": "nova.compose.scene_designer",
+  "prompt_version": "",
+  "prompt_sha": "6747a50f0646c01f",
+  "input": {
+    "language": "tr",
+    "prompt": "Sabah rutinimi listele",
+    "passage": [
+      {
+        "text": "sabah",
+        "start_s": 0.4,
+        "end_s": 0.68
+      },
+      {
+        "text": "rutinim",
+        "start_s": 0.72,
+        "end_s": 1.0
+      },
+      {
+        "text": "dört",
+        "start_s": 1.04,
+        "end_s": 1.32
+      },
+      {
+        "text": "şey:",
+        "start_s": 1.36,
+        "end_s": 1.64
+      },
+      {
+        "text": "önce",
+        "start_s": 1.68,
+        "end_s": 1.96
+      },
+      {
+        "text": "su,",
+        "start_s": 2.0,
+        "end_s": 2.28
+      },
+      {
+        "text": "on",
+        "start_s": 2.32,
+        "end_s": 2.6
+      },
+      {
+        "text": "dakika",
+        "start_s": 2.64,
+        "end_s": 2.92
+      },
+      {
+        "text": "dışarıda,",
+        "start_s": 2.96,
+        "end_s": 3.24
+      },
+      {
+        "text": "dokuza",
+        "start_s": 3.28,
+        "end_s": 3.56
+      },
+      {
+        "text": "kadar",
+        "start_s": 3.6,
+        "end_s": 3.88
+      },
+      {
+        "text": "telefon",
+        "start_s": 3.92,
+        "end_s": 4.2
+      },
+      {
+        "text": "yok,",
+        "start_s": 4.24,
+        "end_s": 4.52
+      },
+      {
+        "text": "sonra",
+        "start_s": 4.56,
+        "end_s": 4.84
+      },
+      {
+        "text": "kahve",
+        "start_s": 4.88,
+        "end_s": 5.16
+      }
+    ],
+    "facts": [],
+    "look": {
+      "font": "Inter",
+      "ink": "#F4EFE6",
+      "accent": "#E8B04B",
+      "background": null
+    }
+  },
+  "raw_text": "{\"scene\": {\"version\": 1, \"duration_frames\": 143, \"background\": {\"type\": \"gradient\", \"colors\": [\"#1A1630\", \"#2C2346\"], \"angle\": 90}, \"nodes\": [{\"id\": \"title\", \"type\": \"text\", \"text\": \"4 adımda sabahım\", \"size\": 72, \"color\": \"#F4EFE6\", \"width\": 900, \"max_lines\": 2, \"x\": 540, \"y\": 270, \"keyframes\": {\"opacity\": [{\"frame\": 0, \"value\": 0}, {\"frame\": 10, \"value\": 1, \"easing\": \"ease-out-cubic\"}], \"scale\": [{\"frame\": 0, \"value\": 0.94}, {\"frame\": 14, \"value\": 1, \"easing\": \"ease-out-cubic\"}]}}, {\"id\": \"steps\", \"type\": \"list\", \"x\": 540, \"y\": 720, \"width\": 920, \"items\": [\"Önce su\", \"10 dakika dışarıda\", \"9'a kadar telefon yok\", \"Sonra kahve\"], \"size\": 60, \"color\": \"#F4EFE6\", \"accent\": \"#E8B04B\", \"start_frame\": 38, \"stagger_frames\": 10}]}, \"facts\": [{\"shown\": \"4 adımda\", \"source\": \"passage\", \"quote\": \"dört şey\"}, {\"shown\": \"10 dakika dışarıda\", \"source\": \"passage\", \"quote\": \"on dakika dışarıda\"}, {\"shown\": \"9'a kadar telefon yok\", \"source\": \"passage\", \"quote\": \"dokuza kadar telefon yok\"}]}",
+  "output": {},
+  "meta": {
+    "source": "hand_authored",
+    "note": "A hand-authored answer, NOT recorded model output (no paid run, KRI-1707).",
+    "kind": "numbered_steps",
+    "language": "tr",
+    "expect": "designed"
+  }
+}
