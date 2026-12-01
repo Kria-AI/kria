@@ -58,7 +58,7 @@ public enum PortableTextEffect: String, Codable, CaseIterable, Sendable {
     case streamIn = "stream-in", staggeredSlice = "staggered-slice", inkReveal = "ink-reveal"
     case handwriting, dissolveOut = "dissolve-out", bounce, slideIn = "slide-in", smoothType = "smooth-type"
 
-    /// Pop In and the Talking caption pop are retired (KRI-1702): they still decode, and draw as Fade In.
+    /// Retired on the phone, kept so old recipes decode.
     public var canonical: Self { self == .popIn || self == .captionPop ? .fadeIn : self }
 }
 

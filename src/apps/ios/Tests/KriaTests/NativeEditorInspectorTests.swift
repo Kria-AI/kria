@@ -133,6 +133,10 @@ final class NativeEditorInspectorTests: XCTestCase {
         XCTAssertEqual(session.document.clips[0].transitionDurationS, 0.1)
         XCTAssertEqual(session.document.textElements[0].raw["effect"], .string("slide-in"), "Pop In is retired, so the later request changes nothing")
         XCTAssertFalse(NativeEditorWireContract.textAnimations.contains("pop-in"))
+        for tag in ["pop-in", "none", "fade-in", "slide-in", nil] {
+            XCTAssertTrue(NativeEditorWireContract.textAnimations.contains(NativeEditorWireContract.shownTextAnimation(tag)), "\(tag ?? "nil") has a picker tag")
+        }
+        XCTAssertEqual(NativeEditorWireContract.shownTextAnimation("pop-in"), "fade-in")
         XCTAssertEqual(session.document.captionMeta["font_set"], .bool(true))
         XCTAssertEqual(session.document.captionMeta["size_px"], .number(36))
         XCTAssertEqual(session.document.captionMeta["y_frac"], .number(0.30))

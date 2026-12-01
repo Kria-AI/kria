@@ -29,7 +29,6 @@ public extension TextAnimationPhases {
         }
         return TextTransformSample(alpha: alpha, scale: scale, xTranslate: x, yTranslate: y, revealProgress: reveal)
     }
-    /// The same phases with a retired edge replaced, for readers that surface them (picker, saved JSON).
     var canonical: TextAnimationPhases {
         var phases = self
         phases.entrance = entrance.canonical
@@ -46,10 +45,8 @@ public extension TextAnimationPhases {
 }
 
 public extension TextAnimationPhases.Edge {
-    /// Pop In is retired for text and captions (KRI-1702). It still decodes, so old edits and recipes open, and
-    /// the generated enum keeps it for the cloud renderers, but a picker never offers it.
+    /// Pop stays in the generated enum so old edits and recipes decode, and for the cloud renderers; the phone no longer offers it.
     static var offered: [Self] { allCases.filter { $0 != .pop } }
-    /// What an edge draws as: Fade for the retired Pop, itself otherwise.
     var canonical: Self { self == .pop ? .fade : self }
     static let designed: [Self] = [.silkReveal, .elasticCondensed, .focusPull, .wordRelay, .ribbonWipe, .echoStack]
     var isDesigned: Bool { Self.designed.contains(self) }
