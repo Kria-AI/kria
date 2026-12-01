@@ -2701,6 +2701,21 @@
       ]
     },
     {
+      "id": "kri-1708-scene-ideas",
+      "needs_native": false,
+      "api_tests": "tests/evals/test_scene_proposer_evals.py",
+      "paths": [
+        "docs/pipelines/scene-ideas.md",
+        "docs/reviews/kri-1708/report.json",
+        "src/apps/api/app/agents/scene_proposer.py",
+        "src/apps/api/app/services/scene_ideas.py",
+        "src/apps/api/prompts/scene_proposer.txt",
+        "src/apps/api/tests/evals/scene_ideas_replay.py",
+        "src/apps/api/tests/evals/test_scene_proposer_evals.py",
+        "src/apps/api/tests/fixtures/scene_idea_talks.json"
+      ]
+    },
+    {
       "id": "kri-945-global-text",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri945_global_text_journey.py tests/kria/test_kri945_claims_journey.py tests/services/test_kri945_whole_video_captions.py",
