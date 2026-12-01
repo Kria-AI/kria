@@ -19,6 +19,8 @@ from app.database import AsyncSessionLocal
 from app.kria.approval_readiness import is_open_request
 from app.kria.overlay_set import EVENT_TYPE as OVERLAY_SET_EVENT
 from app.kria.overlay_set import STATE_KEY
+from app.kria.scene_set import EVENT_TYPE as SCENE_SET_EVENT
+from app.kria.scene_set import STATE_KEY as SCENE_STATE_KEY
 from app.models import CreationThread, CreationThreadEvent
 
 log = structlog.get_logger()
@@ -152,7 +154,7 @@ def conversation_revision_matches_sync(
     return bool(rows) and all(
         (kind == "thread_title_generated" and revision == title_revision)
         or kind == "thread_renamed"
-        or kind == OVERLAY_SET_EVENT
+        or kind in (OVERLAY_SET_EVENT, SCENE_SET_EVENT)
         or (isinstance(payload, dict) and payload.get("duplicate_of"))
         or (
             kind == "user_message"
@@ -180,12 +182,17 @@ async def conversation_revision_matches(
     if matches_conversation_revision(thread, expected_revision):
         return True
     current = int(thread.revision)
-    has_overlay_sets = STATE_KEY in (getattr(thread, "state", None) or {})
-    if current <= expected_revision or not (settings.live_plan_review_enabled or has_overlay_sets):
+    state = getattr(thread, "state", None) or {}
+    bookkeeping = {
+        event
+        for event, key in ((OVERLAY_SET_EVENT, STATE_KEY), (SCENE_SET_EVENT, SCENE_STATE_KEY))
+        if key in state
+    }
+    if current <= expected_revision or not (settings.live_plan_review_enabled or bookkeeping):
         return False
-    tolerated = (_FEED_EVENT_TYPES if settings.live_plan_review_enabled else frozenset()) | (
-        {OVERLAY_SET_EVENT} if has_overlay_sets else frozenset()
-    )
+    tolerated = (
+        _FEED_EVENT_TYPES if settings.live_plan_review_enabled else frozenset()
+    ) | bookkeeping
     rows = (
         (
             await db.execute(

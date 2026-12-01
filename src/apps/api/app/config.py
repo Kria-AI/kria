@@ -1923,6 +1923,13 @@ class Settings(BaseSettings):
     # declaring `X-Kria-Client-Protocol` >= this are told the capability, may write or read them.
     # Kill switch: `fly secrets set OVERLAY_SET_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
     overlay_set_min_client_protocol: int = 61
+    # Generated scenes (KRI-1704): full-screen animated scenes proposed, picked and made in chat.
+    # Off by default. ENABLED is the kill switch; USER_IDS admits accounts (empty admits nobody,
+    # `["*"]` every account). The `scene_set` events also need a registered scene backend.
+    # Apply: fly secret on api + worker, then restart. Docs: docs/pipelines/scene-sets.md.
+    generated_scenes_enabled: bool = False
+    generated_scenes_user_ids: Annotated[list[str], NoDecode] = []
+    scene_set_min_client_protocol: int = 61
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
     kria_suggester_model: str = "gpt-6.1-sol"
@@ -1940,6 +1947,7 @@ class Settings(BaseSettings):
         "kria_suggestion_chips_user_ids",
         "kria_steer_now_user_ids",
         "kria_intent_review_user_ids",
+        "generated_scenes_user_ids",
         mode="before",
     )
     @classmethod
@@ -1985,6 +1993,15 @@ class Settings(BaseSettings):
         return user_id is not None and str(user_id) in {
             str(uid) for uid in self.kria_suggestion_chips_user_ids
         }
+
+    def generated_scenes_for(self, user_id: object) -> bool:
+        """The kill switch AND the allowlist (empty admits nobody, `*` admits every account)."""
+        allowed = {str(uid).strip() for uid in self.generated_scenes_user_ids}
+        return bool(
+            self.generated_scenes_enabled
+            and user_id is not None
+            and ("*" in allowed or str(user_id) in allowed)
+        )
 
     def steer_now_for(self, user_id: object) -> bool:
         """Global flag OR the per-account allowlist (allowlist only ever adds)."""
