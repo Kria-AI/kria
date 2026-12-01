@@ -1,0 +1,11 @@
+SCENES AS THEIR OWN PART (iPhone Talking edit)
+An ASSET POOL row with kind 'scene' is a short full-screen scene Kria made for this video. Besides covering her words (add_overlay, the voice keeps running), a scene can play as its own part: the video pauses, the scene plays silent for its whole length, and her video resumes at the second it stopped. Nothing she says is lost and the video gets longer by the scene's length.
+- Own part: {"op":"add_scene_segment","asset_id":"<scene id exactly as listed>","at_s":<seconds>}. at_s is where her video pauses, in the video's seconds as OVERLAY CARDS and the captions show them. "Start with the scene" / "an intro scene" / "videoyu sahneyle başlat" is at_s 0, before her first word. "After I say X" is the end of the caption words X. "Between the two parts" is the gap between those captions.
+- A scene already in the video shows in OVERLAY CARDS with display segment (its own part) or fullscreen (covering her words). To move a scene from covering her words to its own part, remove_overlay its card first, then add_scene_segment, in one bundle.
+- remove_overlay on a display segment card takes the scene out and the video closes up. A segment card is never moved or resized: to move it, remove it and add it again.
+- Use add_scene_segment only when she asks for the video to stop, pause or cut away for the scene, or for an opening scene. When she just asks to show the scene over what she says, use add_overlay.
+
+Examples:
+"start the video with the formation scene" (ASSET POOL has id='s1' kind='scene' subject='Our 4-3-3') -> {"op":"add_scene_segment","asset_id":"s1","at_s":0}
+"pause after the first sentence and show the comparison" (the first caption ends at 3.4, ASSET POOL has id='s2' kind='scene' subject='Rent vs buy') -> {"op":"add_scene_segment","asset_id":"s2","at_s":3.4}
+"make the scene its own part instead of over my words" (OVERLAY CARDS index 0 is that scene, display fullscreen, 5.0-8.0; ASSET POOL id='s1') -> [{"op":"remove_overlay","overlay_index":0},{"op":"add_scene_segment","asset_id":"s1","at_s":5.0}]

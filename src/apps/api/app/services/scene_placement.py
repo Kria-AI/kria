@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.db_locks import acquire_locked_rows_sync
 from app.models import CreationThread, CreatorAgentSession, CreatorEditDraft, Job, PlanItem
+from app.pipeline.phone_scene_segments import is_segment_row
 from app.services.overlay_apply import validate_fullscreen_constraints
 
 BUSY: Literal["busy"] = "busy"
@@ -136,6 +137,72 @@ def card_windows(edit: dict[str, Any]) -> list[tuple[float, float]]:
     ]
 
 
+@dataclass(frozen=True)
+class Clock:
+    """The original take (the words a scene idea quotes) against the video the editor shows: the
+    speaker's cleanup cut and every pause (KRI-1715) moved the cards off the take's seconds."""
+
+    keep: tuple[tuple[float, float], ...]
+    pauses: tuple[Any, ...]
+
+    def to_video(self, original_s: float) -> float:
+        from app.pipeline.phone_scene_segments import cut_time, video_time  # noqa: PLC0415
+
+        cut = cut_time(original_s, self.keep) if self.keep else original_s
+        return video_time(cut, self.pauses)
+
+    def to_original(self, video_s: float) -> float:
+        from app.pipeline.phone_scene_segments import original_time, take_time  # noqa: PLC0415
+
+        cut = take_time(video_s, self.pauses)
+        return original_time(cut, self.keep) if self.keep else cut
+
+    def taken_on_take(self, windows: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        """``windows`` (video seconds) on the original take, and each pause as a sliver there:
+        no cover may run across a pause."""
+        from app.agents.editor_ops_v2.scene_segments import pause_windows  # noqa: PLC0415
+
+        taken = [(self.to_original(a), self.to_original(b)) for a, b in windows]
+        taken += [
+            (self.to_original(a) - 0.05, self.to_original(a) + 0.05)
+            for a, _ in pause_windows(list(self.pauses))
+        ]
+        return sorted((max(0.0, a), b) for a, b in taken if b > a)
+
+
+def clock(ed: Editable, edit: dict[str, Any]) -> Clock:
+    from app.agents.editor_ops_v2.scene_segments import edit_pauses  # noqa: PLC0415
+    from app.pipeline.phone_subtitled_plan import (  # noqa: PLC0415
+        additional_speakers_from_recipe,
+        speaker_binding_from_recipe,
+    )
+    from app.services.phone_editor import _previous_keep_segments  # noqa: PLC0415
+    from app.services.phone_sources import (  # noqa: PLC0415
+        PHONE_SOURCES_FIELD,
+        PhoneSourceBinding,
+    )
+    from app.services.phone_subtitled_editor import _pinned_recipe  # noqa: PLC0415
+
+    plan = ed.job.assembly_plan or {}
+    recipe = _pinned_recipe(plan, ed.variant_key)
+    keep: tuple[tuple[float, float], ...] = ()
+    if recipe is not None:
+        bindings = tuple(
+            PhoneSourceBinding.model_validate(row) for row in plan.get(PHONE_SOURCES_FIELD) or []
+        )
+        try:
+            speaker = speaker_binding_from_recipe(recipe, bindings)
+        except ValueError:
+            speaker = None
+        # With more than one take the words run on past the first take's kept seconds, which a
+        # cut map would clamp: such an edit keeps the take's seconds as they are (no scene pauses
+        # it, `blocked_lanes`).
+        if speaker is not None and not additional_speakers_from_recipe(recipe, bindings):
+            keep = tuple(_previous_keep_segments(recipe, speaker.render_asset().id) or ())
+    rows = [r for r in edit.get("media_overlays") or [] if isinstance(r, dict)]
+    return Clock(keep=keep, pauses=tuple(edit_pauses(edit, rows)))
+
+
 def _write(
     db: Session, ed: Editable, head: CreatorEditDraft | None, payload: dict, change: str
 ) -> None:
@@ -197,6 +264,23 @@ def _compile(ed: Editable, base: Any, ops: list[dict], pool: Any = None) -> dict
     return merge_editor_draft(base.prior_payload, editor_payload_dump(compiled.payload))
 
 
+def _check_save_accepts(ed: Editable, payload: dict) -> None:
+    """The chat compiler checks full-screen cards only against each other; the Save checks them
+    against every card but a segment row (KRI-1715), which it validates apart. A draft the Save
+    would refuse is never written."""
+    try:
+        validate_fullscreen_constraints(
+            [
+                SimpleNamespace(**row)
+                for row in payload.get("media_overlays") or []
+                if not is_segment_row(row)
+            ],
+            ed.variant,
+        )
+    except ValueError as exc:
+        raise PlacementRefused("placement_refused", str(exc)) from None
+
+
 def _card_showing(edit: dict[str, Any], path: str) -> dict[str, Any] | None:
     return next(
         (
@@ -208,6 +292,10 @@ def _card_showing(edit: dict[str, Any], path: str) -> dict[str, Any] | None:
     )
 
 
+class SegmentNotPossible(Exception):
+    """The take cannot pause for this scene here; place it as a cover instead."""
+
+
 def place(
     db: Session,
     owner_id: uuid.UUID,
@@ -216,8 +304,12 @@ def place(
     asset_id: uuid.UUID,
     start_s: float,
     end_s: float,
+    segment: bool = False,
 ) -> str | Literal["busy"]:
-    """The id of the full-screen card that shows ``asset_id`` over ``start_s``..``end_s``."""
+    """The id of the card that shows ``asset_id``: full screen over ``start_s``..``end_s``, or,
+    with ``segment``, as its own part of the video with the take paused at ``start_s``
+    (KRI-1715; `SegmentNotPossible` when the edit cannot pause for it). Both are seconds on the
+    original take, the clock the scene's words were quoted on."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -238,19 +330,30 @@ def place(
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
-    op = {"op": "add_overlay", "asset_id": str(asset_id), "start_s": start_s, "end_s": end_s}
-    payload = _compile(ed, base, [op], pool)
+    on_video = clock(ed, base.projected)
+    if segment:
+        op = {
+            "op": "add_scene_segment",
+            "asset_id": str(asset_id),
+            "at_s": on_video.to_video(start_s),
+        }
+        try:
+            payload = _compile(ed, base, [op], pool)
+        except PlacementRefused as exc:
+            db.rollback()
+            raise SegmentNotPossible(str(exc)) from None
+    else:
+        op = {
+            "op": "add_overlay",
+            "asset_id": str(asset_id),
+            "start_s": on_video.to_video(start_s),
+            "end_s": on_video.to_video(end_s),
+        }
+        payload = _compile(ed, base, [op], pool)
     card = _card_showing(payload, asset.gcs_path)
     if card is None:
         raise PlacementRefused("placement_refused", "the editor did not place the scene")
-    try:
-        # The chat compiler checks full-screen cards only against each other; the Save checks
-        # them against every card. A draft the Save would refuse is never written.
-        validate_fullscreen_constraints(
-            [SimpleNamespace(**row) for row in payload.get("media_overlays") or []], ed.variant
-        )
-    except ValueError as exc:
-        raise PlacementRefused("placement_refused", str(exc)) from None
+    _check_save_accepts(ed, payload)
     _write(db, ed, head, payload, _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi"))
     db.commit()
     return str(card["id"])
@@ -267,15 +370,24 @@ def _card_index(edit: dict[str, Any], card_id: str) -> int | None:
 def card_window(
     db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
 ) -> tuple[float, float, str]:
-    """Where the card plays now and the file it shows, as the creator last left it in the draft
-    (KRI-1713)."""
+    """Where the card plays now, on the original take (the clock of the words it shows), and the
+    file it shows, as the creator last left it in the draft (KRI-1713). A scene that plays as its
+    own part (KRI-1715) cannot be changed in place, so it is refused before anything is paid for:
+    the swap would desync the pause from the new scene's length."""
     ed = editable(db, owner_id, item_id, lock=False)
     edit = projected(db, ed).projected
     index = _card_index(edit, card_id)
     if index is None:
         raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
     card = edit["media_overlays"][index]
-    return float(card["start_s"]), float(card["end_s"]), str(card.get("src_gcs_path") or "")
+    if is_segment_row(card):
+        raise PlacementRefused("placement_refused", "a scene that pauses the take is not changed")
+    on_take = clock(ed, edit)
+    return (
+        on_take.to_original(float(card["start_s"])),
+        on_take.to_original(float(card["end_s"])),
+        str(card.get("src_gcs_path") or ""),
+    )
 
 
 def replace(
@@ -320,12 +432,7 @@ def replace(
         return BUSY
     op = {"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}
     payload = _compile(ed, base, [op], pool)
-    try:
-        validate_fullscreen_constraints(
-            [SimpleNamespace(**row) for row in payload.get("media_overlays") or []], ed.variant
-        )
-    except ValueError as exc:
-        raise PlacementRefused("placement_refused", str(exc)) from None
+    _check_save_accepts(ed, payload)
     label = (
         _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
         if undo

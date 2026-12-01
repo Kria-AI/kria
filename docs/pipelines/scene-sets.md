@@ -39,14 +39,14 @@ API (`main.py`) and the worker (`tasks/scene_sets.py`) only while `GENERATED_SCE
 | `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | follows the operation recorded for `event_id` if there is one; else checks the switch and the daily limit, designs (`design_scene`, KRI-1707), records the scene (`request_scene`, KRI-1706) and, once it is ready, places it in the draft (`scene_placement.place`). |
 | `undo_scene(owner_id, item_id, placement_id)` | takes that card out of the draft (`scene_placement.remove`); a card already gone changes nothing |
 
-**One clock.** The words are the take's own transcript (`overlay_transcript`, which the Talking
+**Two clocks.** The words are the take's own transcript (`overlay_transcript`, which the Talking
 worker writes in the original take's time when the media lanes are on), never the caption cues:
 after a cleanup cut those are on the cut clock. The take's length is the one speaker clip's. The
 full-screen card windows and the placement come from the edit a chat turn would see now (the saved
-Talking variant with the fresh draft head over it, `resolve_editor_base`). A phone Talking edit
-keeps its cards on the original take's time and moves them into the cut timeline only when the
-recipe compiles (`phone_subtitled_lanes.remap_lanes_for_cut`), so placing at the idea's take
-seconds needs no mapping. Every card's window is taken, on top of the video or full screen: a Save
+Talking variant with the fresh draft head over it, `resolve_editor_base`), whose cards are on the
+video's clock: the speaker's cleanup cut and every pause (her inserted clips, scenes as their own
+part) move them off the take's seconds. `scene_placement.Clock` (KRI-1715) maps between the two:
+the ideas see every card on the take's clock, and a scene is placed on the video's. Every card's window is taken, on top of the video or full screen: a Save
 refuses a full-screen card that overlaps any card (`overlay_apply.validate_fullscreen_constraints`),
 while the chat compiler checks full-screen cards only against each other. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
 place every scene a second early.
@@ -65,10 +65,14 @@ the scene falls back to her own words.
 
 **Where a scene plays.** A picked idea covers its quote in the take as it is now (`scene_window`);
 a video re-rendered since the ideas that no longer says the quote fails the row as `passage_gone`
-before any design. A `segment` idea also plays as a cover over its quote: no card pauses the take
-yet. An own prompt covers the first sentence that keeps the hook, the tail and every card clear
-(`free_window`). The make reports the window (`SceneMade.start_s`/`length_s`), the set keeps it on
-the row, and every later poll places the scene there.
+before any design. A `segment` idea (KRI-1715) pauses the take at the end of the sentence that says
+its quote, held half the silence after it (`scene_ideas.pause_point`), and plays as its own part
+of the video, for a build that shows a paused take (`scene_segments_available`); for any other
+build, or an edit carrying a lane the pause cannot move, it covers its quote as before
+(docs/pipelines/generated-scenes.md, "A scene as its own segment"). An own prompt covers the first
+sentence that keeps the hook, the tail and every card clear (`free_window`). The make reports the
+design window (`SceneMade.start_s`/`length_s`), the set keeps it on the row, and every later poll
+places the scene there (a segment at its pause point).
 
 **Placement.** `scene_placement.place` writes one new draft head revision with the full-screen card
 (`add_overlay` compiled on the chat base), keyed on the scene's asset, so a repeated poll never
@@ -146,8 +150,14 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   row's `placement_id`). The chat card and a card selected in the editor both name the card; the
   server finds the row. A card whose set was trimmed (past 8 sets) cannot be changed.
 - **Edit prompt and Try again** design again (`design_scene`) for the words under the card's window
-  as the draft holds it now, so a card the creator moved gets a scene for its new passage. Try again
+  as the draft holds it now, so a card the creator moved gets a scene for its new passage. The window
+  is on the video's clock; `scene_placement.card_window` maps it back onto the take's
+  (`Clock.to_original`, KRI-1715), where the words are. Try again
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
+- **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
+  fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
+  (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
+  segment row too. Changing one needs remove, then add, so the pause takes the new length.
 - **Edit words** renders the stored document with her words and calls no model. The edited document
   goes through `check_scene_doc` and the designer's fit and emoji rules before anything is recorded,
   so a word too long for its place is refused with its key and a reason in the edit's language
@@ -249,7 +259,6 @@ Guards: `tests/kria/test_scene_set_render_ready_postgres.py` (O1 to O4).
 - Chat has no "add a scene about X" path. The planner has no typed signal for it (unmet asks are
   free text, the brief has no visual kind), so it needs a planner contract change; until then the
   phone's `POST /scene-sets {request}` is the way to ask for one.
-- A `segment` idea is placed as a cover: the take does not pause.
 - Whether scene ideas are also a suggestion card kind (AI suggestion blocks, one tap opens a set) is
   undecided; `scene_set` is in the suggestion chips' bookkeeping list so a set never counts as an
   open question.

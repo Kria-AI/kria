@@ -26,7 +26,8 @@ ideas = propose_scene_ideas(
 ```
 
 Called by the scene set's backend (`app/services/scene_set_backend.py`, KRI-1723), which also
-uses `scene_window` and `free_window` to place a picked idea or an own prompt by the same rules.
+uses `scene_window` and `free_window` to place a picked idea or an own prompt by the same rules,
+and `pause_point` (KRI-1715) for where a `segment` idea pauses the take.
 
 Returns `SceneIdeas(ideas, dropped, skipped)`. `ideas` is best first, at most `MAX_IDEAS` (4), each
 a `SceneIdea(title, shows, mode, quote, quote_start_s, quote_end_s, start_s, length_s, sentence)`.

@@ -23,6 +23,7 @@ from app.models import (
     CreatorAgentTurn,
     CreatorEditDraft,
     GeneratedMediaOperation,
+    Job,
 )
 from app.services import generated_overlay_pool
 from app.services.client_protocol import clear_request_context
@@ -422,3 +423,91 @@ async def test_c14_undo_reaches_the_first_scene_past_the_pool_and_a_save_pins_it
     assert back.operation_id == scene.operation_id and back.undo_change_id is None
     assert cc.card(world, scene.placement_id)["src_gcs_path"] == first_path
     assert first_path in cc.save_paths(world).values()
+
+
+# ── C15, C16 (KRI-1715) ───────────────────────────────────────────────────────────
+
+
+def _paused_take(world) -> None:  # noqa: ANN001
+    """Idea 1 ("Our coach moved us to a 4-3-3 formation.", 6.2-9.6) pauses the take, for a build
+    that shows a paused take, on an edit whose captions are on the take's own seconds."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        SCENE_SEGMENTS_FEATURE,
+        SCENE_SETS_FEATURE,
+        set_client_features,
+        set_client_protocol,
+    )
+
+    ideas = [dict(idea) for idea in chain.IDEAS["ideas"]]
+    ideas[1]["mode"] = "segment"
+    world.replay.ideas = {"ideas": ideas}
+    set_client_protocol(settings.scene_segments_min_client_protocol)
+    set_client_features([SCENE_SETS_FEATURE, SCENE_SEGMENTS_FEATURE])
+    with sync_session() as db:
+        job = db.get(Job, world.job_id, with_for_update=True)
+        plan = dict(job.assembly_plan)
+        plan["variants"] = [{**plan["variants"][0], "caption_cues": chain.cues()}]
+        job.assembly_plan = plan
+        db.commit()
+
+
+def _segment_row(world, card_id):  # noqa: ANN001, ANN202
+    draft = chain.head(world)
+    rows = (draft.snapshot_json or {}).get("editor_payload", {}).get("media_overlays") or []
+    return next((r for r in rows if r.get("id") == card_id), None)
+
+
+async def test_c15_a_cover_after_a_paused_take_is_designed_for_its_own_words(world):
+    _paused_take(world)
+    _set_id, (segment, cover) = await cc.placed(world, picks=[(1, None), (2, None)])
+    assert _segment_row(world, segment.placement_id)["display_mode"] == "segment"
+    # "I scored 12 goals across the season." is 9.8-13.2 on the take; the scene before it
+    # moved its card later on the video.
+    assert cc.card(world, cover.placement_id)["start_s"] > 9.8 + 1.0
+    before = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world, cover.placement_id, uuid.uuid4(), kind="again", operation_id=cover.operation_id
+    )
+    passage = world.replay.designer_payloads[before]["untrusted"]["passage"]["text"]
+    assert passage.startswith("I scored 12 goals"), passage
+    assert cc.by_card(view, cover.placement_id).change.state == "ready"
+
+
+async def test_c15_a_cover_on_a_cleaned_up_take_is_designed_for_its_own_words(world):
+    # A cleanup cut took 6.1-7.1 out of "Our coach moved us to a 4-3-3 formation." (6.2-9.6), so
+    # "I scored 12 goals across the season." (9.8-13.2 on the take) plays a second earlier.
+    chain.pin_cut(world, [(0.0, 6.1), (7.1, chain.TAKE_S)])
+    _set_id, (cover,) = await cc.placed(world, picks=[(2, None)])
+    assert cc.card(world, cover.placement_id)["start_s"] == pytest.approx(8.8)
+    before = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world, cover.placement_id, uuid.uuid4(), kind="again", operation_id=cover.operation_id
+    )
+    passage = world.replay.designer_payloads[before]["untrusted"]["passage"]["text"]
+    assert passage.startswith("I scored 12 goals"), passage
+    again = cc.by_card(view, cover.placement_id)
+    assert again.change.state == "ready"
+    assert cc.save_paths(world)[8.8] == cc.operation(again.operation_id).output_path
+
+
+async def test_c16_a_scene_playing_as_its_own_part_is_refused_before_anything_is_made(world):
+    _paused_take(world)
+    _set_id, (segment,) = await cc.placed(world, picks=[(1, None)])
+    row = _segment_row(world, segment.placement_id)
+    assert row["display_mode"] == "segment"
+    key = (await cc.words(world, segment.placement_id)).words[0].key
+    designed, operations = len(world.replay.designer_payloads), len(chain.operations(world))
+    revisions = chain.drafts(world)
+    for body in (
+        {"kind": "again"},
+        {"kind": "prompt", "prompt": "A pitch with the 4-3-3"},
+        {"kind": "words", "words": [{"key": key, "text": "Our 4-3-3"}]},
+    ):
+        view = await cc.change(
+            world, segment.placement_id, uuid.uuid4(), operation_id=segment.operation_id, **body
+        )
+        assert cc.by_card(view, segment.placement_id).change.error_code == "placement_refused"
+    assert len(world.replay.designer_payloads) == designed
+    assert len(chain.operations(world)) == operations
+    assert chain.drafts(world) == revisions
+    assert _segment_row(world, segment.placement_id) == row

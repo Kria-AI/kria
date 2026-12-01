@@ -4120,6 +4120,16 @@
    "app/services/scene_placement.py",
    "Changed the scene",
    "Sahne değiştirildi"
+  ],
+  [
+   "app/agents/editor_ops_v2/scene_segments.py",
+   "Add a scene",
+   "Sahne ekle"
+  ],
+  [
+   "app/agents/editor_ops_v2/scene_segments.py",
+   "A scene can't pause this video yet: it has {lanes}",
+   "Bu videoda bir sahne için video henüz durdurulamıyor: {lanes} var"
   ]
  ],
  "retired": [

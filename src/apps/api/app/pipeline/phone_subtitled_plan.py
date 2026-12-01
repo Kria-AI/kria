@@ -252,13 +252,68 @@ class PhoneInsert(BaseModel):
     """One clip that plays while the first speaker's take is paused (parent KRI-1151):
     ``binding``'s whole clip, from its start, at ``at_take_s`` on the TAKE timeline -- the
     first speaker's (possibly cut) seconds, with no insert counted. Its own audio plays at
-    full volume unless ``keep_audio`` is False."""
+    full volume unless ``keep_audio`` is False.
+
+    KRI-1715: ``binding`` may be a Visuals-pool video (a generated scene) instead of filmed
+    footage. A scene plays silent, so it never keeps audio."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, allow_inf_nan=False)
 
-    binding: PhoneSourceBinding
+    binding: PhoneSourceBinding | PhoneVisualBinding
     at_take_s: float = Field(ge=0, le=1800)
     keep_audio: bool = True
+
+    @model_validator(mode="after")
+    def _scene_is_a_silent_video(self) -> PhoneInsert:
+        if isinstance(self.binding, PhoneVisualBinding):
+            if self.binding.kind != "video":
+                raise ValueError("an inserted Visual must be a video")
+            if self.keep_audio:
+                raise ValueError("an inserted scene plays silent")
+        return self
+
+    @property
+    def media_id(self) -> str:
+        return self.binding.media_id
+
+    @property
+    def is_visual(self) -> bool:
+        return isinstance(self.binding, PhoneVisualBinding)
+
+    @property
+    def duration_s(self) -> float:
+        if isinstance(self.binding, PhoneVisualBinding):
+            return float(self.binding.duration_s or 0.0)
+        return float(self.binding.original.duration_s)
+
+    def media_asset(self) -> tuple[object, MediaAsset]:
+        """The manifest entry and the recipe asset the inserted clip plays from."""
+        asset = self.binding.render_asset()
+        if isinstance(self.binding, PhoneVisualBinding):
+            visual = self.binding
+            return asset, MediaAsset(
+                id=asset.id,
+                relative_path=asset.id,
+                fingerprint=AssetFingerprint(hex=visual.sha256, byte_count=visual.byte_count),
+                duration=visual.duration_s,
+                natural_size=MediaSize(width=visual.width or 1, height=visual.height or 1),
+                orientation_degrees=visual.orientation_degrees,
+            )
+        original = self.binding.original
+        return asset, MediaAsset(
+            id=asset.id,
+            relative_path=asset.id,
+            fingerprint=AssetFingerprint(hex=original.sha256, byte_count=original.byte_count),
+            duration=original.duration_s,
+            natural_size=MediaSize(width=original.width, height=original.height),
+            orientation_degrees=original.orientation_degrees,
+            is_proxy_available=True,
+        )
+
+    def display_dims(self) -> tuple[int, int]:
+        if isinstance(self.binding, PhoneVisualBinding):
+            return _display_dims(self.binding)
+        return _display_dims(self.binding.original)
 
 
 def compile_phone_subtitled_plan(
@@ -569,22 +624,11 @@ def compile_phone_subtitled_plan(
 
     def _emit_insert(insert: PhoneInsert) -> None:
         nonlocal cursor
-        insert_original = insert.binding.original
-        insert_asset = insert.binding.render_asset()
+        insert_asset, insert_media = insert.media_asset()
         manifest[insert_asset.id] = insert_asset
-        assets[insert_asset.id] = MediaAsset(
-            id=insert_asset.id,
-            relative_path=insert_asset.id,
-            fingerprint=AssetFingerprint(
-                hex=insert_original.sha256, byte_count=insert_original.byte_count
-            ),
-            duration=insert_original.duration_s,
-            natural_size=MediaSize(width=insert_original.width, height=insert_original.height),
-            orientation_degrees=insert_original.orientation_degrees,
-            is_proxy_available=True,
-        )
-        insert_width, insert_height = _display_dims(insert_original)
-        insert_duration = grid(float(insert_original.duration_s))
+        assets[insert_asset.id] = insert_media
+        insert_width, insert_height = insert.display_dims()
+        insert_duration = grid(insert.duration_s)
         main_clips.append(
             TimelineClip(
                 id=f"{INSERT_CLIP_PREFIX}{len(ordered_inserts) - len(insert_queue) - 1}",
@@ -758,6 +802,9 @@ def compile_phone_subtitled_plan(
     if any(not insert.keep_audio for insert in ordered_inserts):
         # A silent insert is a main-track clip at volume 0; the device derives `audioMix` from it.
         required_capabilities |= {"audioMix"}
+    if any(insert.is_visual for insert in ordered_inserts):
+        # A scene plays from Visuals bytes, the path the ending clip already takes.
+        required_capabilities |= {"visualVideos"}
 
     # `timeline_end` grows to include the ending clip, if any, BEFORE the sfx
     # lane is compiled -- an sfx clip is allowed to play under the ending
@@ -1092,13 +1139,14 @@ def _validated_inserts(
     ordered = tuple(sorted(inserts, key=lambda i: i.at_take_s))
     seen = {speaker_media_id, *extra_media_ids}
     for insert in ordered:
-        original = insert.binding.original
-        if insert.binding.media_id in seen:
+        if insert.media_id in seen:
             raise UnsupportedPhonePlan("a Talking clip cannot play twice")
-        seen.add(insert.binding.media_id)
-        if original.width is None or original.height is None:
+        seen.add(insert.media_id)
+        if not insert.is_visual and (
+            insert.binding.original.width is None or insert.binding.original.height is None
+        ):
             raise UnsupportedPhonePlan("an inserted Talking clip must be a video")
-        if original.duration_s <= 0 or exceeds(original.duration_s, "talking_clip"):
+        if insert.duration_s <= 0 or exceeds(insert.duration_s, "talking_clip"):
             raise UnsupportedPhonePlan(
                 "an inserted Talking clip must be at most "
                 f"{limit_phrase(max_duration_s('talking_clip'))}"

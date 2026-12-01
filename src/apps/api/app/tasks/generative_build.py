@@ -12511,7 +12511,7 @@ def _run_phone_subtitled_job(
                     ),
                 )
                 insert_drops.extend(over_budget)
-                insert_total_s = sum(float(i.binding.original.duration_s) for i in inserts)
+                insert_total_s = sum(i.duration_s for i in inserts)
                 insert_basis = {
                     p.insert.binding.media_id: {
                         "basis": p.basis,
@@ -14013,9 +14013,7 @@ def _run_phone_subtitled_job(
                                 title_rows + spoken_text_rows + closing_text_rows
                             )
                         # Rows are on the take timeline; the inserts' length is on the recipe.
-                        take_duration = recipe.duration - sum(
-                            float(i.binding.original.duration_s) for i in inserts
-                        )
+                        take_duration = recipe.duration - sum(i.duration_s for i in inserts)
                         if closing_text_rows and closing_text_rows[0]["end_s"] < (
                             take_duration - 1e-3
                         ):

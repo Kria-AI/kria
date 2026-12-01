@@ -1,0 +1,43 @@
+{
+  "ticket": "KRI-1715",
+  "done_when": "Simulator export: an opening scene of 3 s, then the talk starts at its first word with captions on time; a scene inserted mid-talk loses no words.",
+  "source": "the take as recorded (three macOS `say` sentences on a 10 s grey take with a 340 Hz pilot tone and a marker moving 90 px a second), and two reference scenes rendered at 90 frames",
+  "take_sentences": [
+    {
+      "text": "We lined up in a four three three today.",
+      "start_s": 0.4,
+      "end_s": 2.643
+    },
+    {
+      "text": "Watch the left winger cut inside behind their full back.",
+      "start_s": 2.893,
+      "end_s": 5.925
+    },
+    {
+      "text": "That run is what broke the game open in the second half.",
+      "start_s": 6.175,
+      "end_s": 9.041
+    }
+  ],
+  "scene_length_s": 3.0,
+  "expected": {
+    "opening_scene_window_s": [
+      0.0,
+      3.0
+    ],
+    "first_word_at_s": 3.4,
+    "pause_take_s": 2.768,
+    "between_scene_window_s": [
+      5.768,
+      8.768
+    ],
+    "caption_starts_s": [
+      3.4,
+      8.893,
+      12.175
+    ],
+    "video_length_s": 16.0,
+    "audio": "silent inside both scenes; everywhere else the take, spliced at the scenes",
+    "take_second_on_screen_after_a_scene": "the second it stopped at (marker x = 90 * take second)"
+  }
+}
