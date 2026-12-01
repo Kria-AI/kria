@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.108.0] - 2026-12-01
+
+### Changed
+- feat(scenes): pictures inside scenes (KRI-1714) (#2646) <!-- release-pr: 2646 -->
+
 ## [0.91.107.0] - 2026-12-01
 
 ### Changed
