@@ -15,7 +15,8 @@ failure list), real routes on real Postgres with a recorder for the backend.
 ## Gate (dark by default)
 
 `GENERATED_SCENES_ENABLED` (kill switch) AND `GENERATED_SCENES_USER_IDS` (JSON list; empty admits
-nobody, `["*"]` every account), both default off. Also required: a scene backend registered
+nobody, `["*"]` every account), both default off and defined once, with the scene asset (KRI-1706, `generated_scenes_for` is the one
+allowlist check). Also required: a scene backend registered
 (`scene_backend.register_backend`), a build at `SCENE_SET_MIN_CLIENT_PROTOCOL` (default 67; `999` = kill switch)
 that names `sceneSets` in `X-Kria-Client-Features`. Anything missing: every route is a 404 (a build
 below the protocol or without the token gets a 426 on a write), `scene_sets` on
