@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.117.0] - 2026-12-02
+
+### Changed
+- fix(ios): keep the editor responsive when turning on Highlight spoken word (KRI-1735) (#2644) <!-- release-pr: 2644 -->
+
 ## [0.91.116.0] - 2026-12-02
 
 ### Changed
