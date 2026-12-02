@@ -175,15 +175,22 @@ def _montage_take(db, ed: Any, edit: dict[str, Any], language: str) -> SceneTake
     scenes = clips.scene_sources(edit)
     flags = [slot.media_id in scenes for slot in slots]
     at = clips.next_index(flags)
+    reserved = _in_flight(db, ed.item.id)
     clip: tuple[float, float, bool] | str = "no_room"
     if clips.blocked_lanes(ed.job, edit):
         clip = "placement_refused"
-    elif at is not None and clips.next_index(flags, _in_flight(db, ed.item.id)) is not None:
+    elif at is not None and clips.next_index(flags, reserved) is not None:
         at_s = 0.0 if at == 0 else slots[at - 1].end_s
+        revision = _guided_v2_revision(ed.job, edit) or {}
         plan = clips.effective_plan(ed.job.assembly_plan or {}, ed.variant) or {}
-        beats = clips.video_beats(ed.item, plan, _guided_v2_revision(ed.job, edit))
-        length, on_beats = clips.scene_length(at_s, beats)
-        clip = (round(at_s, 3), length, on_beats)
+        length, on_beats = clips.scene_length(at_s, clips.video_beats(ed.item, plan, revision))
+        added = reserved + 1
+        fits = clips.fits(
+            slots=len(slots) + added,
+            sources=len(revision.get("sources") or []) + added,
+            total_s=max((slot.end_s for slot in slots), default=0.0) + added * length,
+        )
+        clip = (round(at_s, 3), length, on_beats) if fits else "placement_refused"
     return SceneTake(
         thread_id=ed.thread.id,
         job_id=ed.job.id,

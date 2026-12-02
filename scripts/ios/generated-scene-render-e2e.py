@@ -1842,19 +1842,14 @@ def check_montage(args: argparse.Namespace, plan: dict) -> None:
             runs.append([label, index, index + 1])
     order = [label for label, _, _ in runs]
     cuts = [first / fps for _, first, _ in runs[1:]]
-    # Independent expectation: her clips' lengths in beats, each scene L at its room, never the
-    # recipe's own times.
+    # The expectation comes from the rule and her inputs, never from the code's own output: L is
+    # the whole-beat span nearest 3 s inside 2 to 4 s, in whole frames; the first scene opens the
+    # video and the second plays between clip 1 and clip 2; her clips keep their beat lengths.
+    spans = [round(n * beat * fps) / fps for n in range(1, 20) if 2.0 <= n * beat <= 4.0]
+    length_l = min(spans, key=lambda span: (abs(span - 3.0), span))
+    (c0, d0), (c1, d1), (c2, d2) = zip(colours, plan["clip_durations_s"], strict=True)
+    sequence = [("scene", length_l), (c0, d0), ("scene", length_l), (c1, d1), (c2, d2)]
     expected_order, expected_cuts, t = [], [], 0.0
-    # Each scene's index was chosen with the scenes before it in place.
-    scene_at = {scene["at_index"]: scene for scene in plan["scenes"]}
-    sequence = []
-    clip_iter = iter(zip(colours, plan["clip_durations_s"], strict=True))
-    for index in range(len(colours) + len(plan["scenes"])):
-        if index in scene_at:
-            sequence.append(("scene", scene_at[index]["length_s"]))
-        else:
-            name, length = next(clip_iter)
-            sequence.append((name, length))
     for name, length in sequence:
         expected_order.append(name)
         t += length
@@ -1913,7 +1908,7 @@ def check_montage(args: argparse.Namespace, plan: dict) -> None:
     later_cuts = [c for c in cuts if c > scenes[0]["end_s"] - 0.5]
     checks = {
         "export_duration_is_her_clips_plus_the_scenes": abs(
-            duration - (sum(plan["clip_durations_s"]) + sum(s["length_s"] for s in plan["scenes"]))
+            duration - sum(length for _, length in sequence)
         )
         < 0.1,
         "pictures_play_scene_clip_scene_clip_clip": order == expected_order,
@@ -1921,9 +1916,9 @@ def check_montage(args: argparse.Namespace, plan: dict) -> None:
         "wrong_length_control_rejected": not matches(wrong_l),
         "every_cut_on_a_beat_of_the_song": all(on_grid(c, start) <= 1 / fps + 1e-6 for c in cuts),
         "scene_length_is_whole_beats": all(
-            abs(s["length_s"] / beat - round(s["length_s"] / beat)) * beat <= 1 / fps
-            for s in plan["scenes"]
-        ),
+            abs(s["length_s"] - length_l) < 1e-6 for s in plan["scenes"]
+        )
+        and abs(length_l / beat - round(length_l / beat)) * beat <= 1 / fps,
         "scene_frames_are_the_scenes": all(d["vs_right_scene"] < 12 for d in diffs.values()),
         "wrong_scene_control_rejected": all(
             d["vs_wrong_scene"] > 2 * max(d["vs_right_scene"], 4) for d in diffs.values()
@@ -1944,6 +1939,7 @@ def check_montage(args: argparse.Namespace, plan: dict) -> None:
         "wrong_length_cuts_s": [round(c, 4) for c in wrong_l],
         "cut_offsets_from_beat_ms": [round(on_grid(c, start) * 1000, 1) for c in cuts],
         "later_cuts_s": [round(c, 4) for c in later_cuts],
+        "expected_scene_length_s": round(length_l, 4),
         "scene_lengths_s": [s["length_s"] for s in plan["scenes"]],
         "scene_lengths_in_beats": [round(s["length_s"] / beat, 3) for s in plan["scenes"]],
         "scene_frame_diffs": diffs,

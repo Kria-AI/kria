@@ -43,6 +43,13 @@ Failure list (written before the code; each row is a test below):
       remake is identical to the render that failed.
   M13 a lane an inserted clip would leave on the wrong second (colour moments, timed cards,
       drawings) refuses the scene (``placement_refused``) before it is designed.
+  M14 a Save under her bound render contract re-pins the clip order with the scenes in it and
+      the new length.
+  M15 the gate closes after a scene was placed: its Save and its Undo still work.
+  M16 a scene that would take the video past the editor's length limit is refused before it is
+      designed.
+
+Known gap, pinned: an opening title anchored at 0 s stays there, drawn over an opening scene.
 """
 
 from __future__ import annotations
@@ -101,11 +108,12 @@ def _montage(
     *,
     durations: tuple[float, ...] = (2.0, 2.5, 2.0),
     song_start: float | None = None,
-    crossfade: bool = False,
+    contract: bool = False,
 ) -> dict[str, Any]:
     """The edit as the unified montage leaves it: a ``fast_montage`` approval of silent clips,
     the guided plan, the receipt and the pinned phone recipe (her song as the bed when
-    ``song_start`` is set)."""
+    ``song_start`` is set; her bound render contract, which pins the clip order and the
+    length, with ``contract``)."""
     from app.kria.device_render import make_device_request
     from app.kria.media_sources import OriginalMediaDescriptor
     from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
@@ -230,6 +238,14 @@ def _montage(
             "variants": [variant],
         },
     )
+    if contract:
+        from app.services.creator_render_contract import CONTRACT_FIELD, build_render_contract
+
+        order = tuple(m["media_id"] for m in plan["story_timeline"])
+        bound = build_render_contract({}, generation_id=chain.GENERATION, clip_order=order)
+        job.assembly_plan[CONTRACT_FIELD] = bound.rebind(
+            duration_s=total, order_ids=order, order_required=True, order_basis="editor"
+        ).model_dump(mode="json")
     pin_device_request(
         job,
         make_device_request(
@@ -477,6 +493,74 @@ async def test_m1_two_own_prompts_become_an_opening_clip_and_a_clip_between(worl
     assert chain.drafts(world) == revisions + 1
     assert [kind for kind, _, _ in _layout(world)] == ["clip", "scene", "clip", "clip"]
     assert _save(world).duration == pytest.approx(6.5 + 3.0)
+
+
+async def test_m1_a_save_under_her_render_contract_rebinds_the_order_and_the_length(world):
+    from app.routes import generative_jobs as gj
+    from app.services.creator_render_contract import CONTRACT_FIELD, read_render_contract
+    from app.services.device_render import CONTRACT_REVISIONS_FIELD
+    from tests.e2e_suggestions.test_r9_place_generated_image import load_job
+
+    _pin(world, contract=True)
+    set_id, picked = await _picked(world, *PROMPTS)
+    scenes = [await _made(world, set_id, scene.id) for scene in picked]
+    assert [s.state for s in scenes] == ["ready", "ready"]
+    ids = {
+        row["slot_id"][len("scene-") :]
+        for row in _active(world)
+        if row["slot_id"].startswith("scene-")
+    }
+    job = load_job(world)
+    gj.prepare_editor_commit(
+        job,
+        VARIANT,
+        gj.EditorCommitRequest.model_validate(_payload(world)),
+        user_id=str(world.user_id),
+        plan_item_id=str(world.item_id),
+    )
+    rebound = read_render_contract(
+        {CONTRACT_FIELD: job.assembly_plan[CONTRACT_REVISIONS_FIELD][VARIANT]}
+    )
+    order = list(rebound.order_ids)
+    assert [o.startswith("asset-") for o in order] == [True, False, True, False, False]
+    assert {o[len("asset-") :] for o in order if o.startswith("asset-")} == ids
+    assert [o for o in order if not o.startswith("asset-")] == ["clip-0", "clip-1", "clip-2"]
+    assert rebound.duration_s == pytest.approx(6.5 + 6.0)
+
+
+async def test_m9_a_scene_placed_before_the_gate_closed_keeps_its_undo_and_its_save(
+    world, monkeypatch
+):
+    set_id, picked = await _picked(world, *PROMPTS)
+    made = [await _made(world, set_id, scene.id) for scene in picked]
+    monkeypatch.setattr(settings, "scene_clips_min_client_protocol", chain.PROTOCOL + 1)
+    assert _save(world).duration == pytest.approx(6.5 + 6.0)
+    view = await chain.undo(world, set_id, made[0].id)
+    assert next(s for s in view.scenes if s.id == made[0].id).state == "undone"
+    assert _save(world).duration == pytest.approx(6.5 + 3.0)
+
+
+async def test_known_gap_an_opening_title_stays_over_an_opening_scene(world):
+    """Open product call (KRI-1717): the guided rebase keeps a title anchored at 0 s where it is,
+    so it is drawn over an opening scene. Pinned so a change to it is a decision."""
+    title = [r for r in _variant(world)["text_elements"] if r.get("id") == "guided-title"]
+    assert [(r["start_s"], r["end_s"]) for r in title] == [(0.0, 2.2)]
+    set_id, picked = await _picked(world, PROMPTS[0])
+    assert (await _made(world, set_id, picked[0].id)).state == "ready"
+    drafted = [r for r in _payload(world)["text_elements"] if r.get("id") == "guided-title"]
+    assert [(r["start_s"], r["end_s"]) for r in drafted] == [(0.0, 2.2)]
+
+
+async def test_m2_a_video_at_the_editor_s_length_limit_refuses_before_the_design(
+    world, monkeypatch
+):
+    import app.schemas.edit_proposal as proposal
+
+    monkeypatch.setattr(proposal, "MAX_PROPOSAL_DURATION_S", 8.0)
+    set_id, picked = await _picked(world, PROMPTS[0])
+    made = next(s for s in (await chain.make(world, set_id, picked[0].id)).scenes)
+    assert (made.state, made.error_code) == ("failed", "placement_refused")
+    assert world.replay.designer_payloads == [] and chain.operations(world) == []
 
 
 # ── M2 ────────────────────────────────────────────────────────────────────────────

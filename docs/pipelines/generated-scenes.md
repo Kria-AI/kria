@@ -471,7 +471,9 @@ draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op
 - **Where.** The first scene opens the video. Each later one goes at the first boundary after her
   clip 1, clip 2, ... that is not next to another scene, and never after the last clip
   (`next_index`). Scenes still rendering reserve their rooms, so a scene with no room left is
-  refused `no_room` before its design. A one-clip montage takes only an opening scene.
+  refused `no_room` before its design. A one-clip montage takes only an opening scene. A scene
+  that would take the edit past the editor's slots, length or source limits is refused
+  `placement_refused` before its design (`fits`).
 - **The op.** `add_scene_clip {asset_id, at_index}` is compile-only. Chat is not taught it, and no
   copilot prompt changes. It inserts the scene before active slot `at_index` as slot
   `scene-<asset id>` (also the scene set's `placement_id`). The slot is the scene's own length,
@@ -507,9 +509,12 @@ draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op
 scene_clips_min_client_protocol`:
 
 1. **A video clip of its own length.** Today the timeline lane treats an admitted `.visual` source
-   as a 3 s photo (`NativeEditorSession.swift`). A source whose asset the editor snapshot's pool
-   lists as `kind: "scene"` (its slot id is `scene-<asset id>`) must be a video clip of the
-   source's `duration_s`, from 0, at rate 1.
+   as a 3 s photo (`NativeEditorSession.swift`). A slot whose `slot_id` is `scene-<asset id>`
+   (the draft row and, after a Save, the revision's `segment_id`; its source is `lane: "asset"`,
+   `kind: "video"`) must be a video clip of the source's `duration_s`, from 0, at rate 1. That id
+   is the only scene signal the editor read carries today: the generated pool that lists
+   `kind: "scene"` is Talking only, and the `scene_clip` marker sits in the private
+   `_editor_sources_v1` registry. If the iPhone needs more, the server adds a public flag first.
 2. **Muted.** The slot's `muted: true` is kept, and the song plays on under it.
 3. **Locked like a segment row.** No trim or split handles, no speed, freeze or transition editor
    on either edge. Its draft row is posted back unchanged; a changed length is a 422
@@ -539,6 +544,9 @@ scene_clips_min_client_protocol`:
 | M11 | Clip analysis | A sentinel in her clips' records and the approved media never reaches the designer | `test_m11_...` |
 | M12 | `simplified` design, frame-check fallback | `scene_not_designed` / `scene_frames_failed`; her prompt is never rendered | `test_m12_...` |
 | M13 | Colour moments, timed cards, drawings | `placement_refused` before the design | `test_m13_...` |
+| M14 | A Save under her bound render contract | The order is re-pinned with the scenes as `asset-<id>`, the length with them | `test_m1_a_save_under_her_render_contract...` |
+| M15 | The gate closes after a scene was placed | Its Save and its Undo still work | `test_m9_a_scene_placed_before_the_gate_closed...` |
+| M16 | A scene past the editor's length limit | `placement_refused` before the design | `test_m2_a_video_at_the_editor_s_length_limit...` |
 
 All in `tests/routes/test_scene_montage.py` (real routes on Postgres, the designer with the
 provider replayed, the real render task with the FFmpeg ink stand-in, the real draft and Save).
@@ -547,9 +555,12 @@ provider replayed, the real render task with the FFmpeg ink stand-in, the real d
 Not covered: a creator who moved the song's start in an unsaved draft (beats are read from the
 saved revision); scenes made in parallel take `L` for the room as it was when each was designed
 (still whole beats); a scene added from Visuals through the editor's own picker is a plain Visuals
-video, not a scene clip. Open product calls: an opening title anchored at 0 s stays at 0 s, drawn
-over an opening scene; text that spans the whole video spans the scenes; song lyrics follow the
-song and keep playing in the caption band over a scene.
+video, not a scene clip. A scene that is ready but not yet placed does not reserve its room. A
+later chat or Save may put a transition on a scene clip's edges; nothing refuses it. Open product
+calls: an opening title anchored at 0 s stays at 0 s and is drawn over an opening scene
+(`test_known_gap_an_opening_title...` pins it; the export evidence has no title); text that spans
+the whole video spans the scenes; song lyrics follow the song and keep playing in the caption
+band over a scene.
 
 ### Verification
 

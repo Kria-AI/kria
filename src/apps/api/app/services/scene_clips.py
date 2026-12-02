@@ -81,6 +81,23 @@ def next_index(scenes: Sequence[bool], reserved: int = 0) -> int | None:
     return _first_room(flags)
 
 
+def fits(*, slots: int, sources: int, total_s: float) -> bool:
+    """Would the edit, with its new scene clips, stay inside the editor's limits: the timeline's
+    slots and length, and the sources one revision may name. Checked before a scene is designed,
+    because the placement would refuse it after the design and the render were paid for."""
+    from app.schemas.edit_proposal import (  # noqa: PLC0415
+        MAX_EDIT_PROPOSAL_MEDIA,
+        MAX_PROPOSAL_DURATION_S,
+    )
+    from app.services.editor_limits import EDITOR_MAX_TIMELINE_SLOTS  # noqa: PLC0415
+
+    return (
+        slots <= EDITOR_MAX_TIMELINE_SLOTS
+        and sources <= MAX_EDIT_PROPOSAL_MEDIA
+        and total_s <= float(MAX_PROPOSAL_DURATION_S) + 1e-6
+    )
+
+
 # -- length --------------------------------------------------------------------------------------
 
 
