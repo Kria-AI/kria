@@ -28,7 +28,9 @@ Flow:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Any
 
 import structlog
 
@@ -37,12 +39,21 @@ from app.models import Job
 log = structlog.get_logger()
 
 
-def validate_fullscreen_constraints(cards: list, variant: dict) -> None:
-    """Server-side fullscreen contract (plan 009 E4 + E9) — ONE helper shared by
-    BOTH manual write paths (dispatch_set_media_overlays render:true and
-    _persist_overlay_metadata_only render:false) so they can never drift.
+def _card_field(card: Any, name: str) -> Any:
+    return card.get(name) if isinstance(card, Mapping) else getattr(card, name, None)
 
-    Raises ValueError with user-facing copy; routes map it to HTTP 422.
+
+def validate_fullscreen_constraints(
+    cards: list, variant: dict, *, touched: list | None = None
+) -> None:
+    """Server-side fullscreen contract (plan 009 E4 + E9) — ONE helper shared by
+    every manual write path (dispatch_set_media_overlays render:true,
+    _persist_overlay_metadata_only render:false, the editor-commit Save) and by
+    the chat compiler (`editor_ops_v2.overlays`, KRI-1731), so chat never writes
+    a draft the Save refuses.
+
+    Raises ValueError with user-facing copy; routes map it to HTTP 422 and the
+    chat compiler to a refused op in the same words.
 
     Rules:
     - E9: fullscreen cards are rejected on lyric variants — lyrics ARE the
@@ -50,22 +61,41 @@ def validate_fullscreen_constraints(cards: list, variant: dict) -> None:
     - E4: no card may overlap a fullscreen card's window (both directions).
       Overlapping pip+pip stays legal — z-order resolves it, as today.
 
+    ``cards`` are the Save's ``MediaOverlay`` models or a draft's card dicts. A
+    scene that pauses the take (``display_mode: segment``, KRI-1715) is not a
+    card: the Save takes it out first and validates it apart, so it is skipped
+    here. ``touched`` (the chat compiler): only a card an op changed can raise,
+    so an edit that already carried a refused pair is not refused for an op
+    that left that pair alone; None (the Save) checks every card.
+
     This is the FOURTH coupled overlap site; the other three live on the AI
     path (build_suggestions taken-intervals, apply_suggestions_to_variant
     re-check, _occupied_intervals in tasks/autoplace.py). A future relaxation
     of pip stacking must visit all four.
     """
-    fullscreen = [c for c in cards if getattr(c, "display_mode", "pip") == "fullscreen"]
+    from app.pipeline.phone_scene_segments import is_segment_row  # noqa: PLC0415
+
+    rows = [c for c in cards if not is_segment_row(c)]
+    fullscreen = [c for c in rows if (_card_field(c, "display_mode") or "pip") == "fullscreen"]
+    marked = None if touched is None else {id(c) for c in touched}
+
+    def checked(*pair: Any) -> bool:
+        return marked is None or any(id(c) in marked for c in pair)
+
     if not fullscreen:
         return
     is_lyrics = variant.get("text_mode") == "lyrics" or variant.get("variant_id") == "song_lyrics"
-    if is_lyrics:
+    if is_lyrics and any(checked(fs) for fs in fullscreen):
         raise ValueError("Full-screen cutaways aren't available on lyric edits.")
     for fs in fullscreen:
-        for other in cards:
-            if other is fs:
+        start, end = float(_card_field(fs, "start_s")), float(_card_field(fs, "end_s"))
+        for other in rows:
+            if other is fs or not checked(fs, other):
                 continue
-            if fs.start_s < other.end_s and other.start_s < fs.end_s:
+            if (
+                start < float(_card_field(other, "end_s"))
+                and float(_card_field(other, "start_s")) < end
+            ):
                 raise ValueError("That would overlap a full-screen moment.")
 
 
