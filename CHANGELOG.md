@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.119.0] - 2026-12-02
+
+### Fixed
+- fix(slides): second AI chat edit no longer refused after the JSONB round trip (KRI-1742) (#2658) <!-- release-pr: 2658 -->
+
 ## [0.91.118.0] - 2026-12-02
 
 ### Changed
