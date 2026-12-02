@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.116.0] - 2026-12-02
+
+### Changed
+- fix(kria): chat can add sound effects on never-saved Talking edits (KRI-1733) (#2641) <!-- release-pr: 2641 -->
+
 ## [0.91.115.0] - 2026-12-02
 
 ### Changed
