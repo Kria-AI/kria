@@ -51,12 +51,16 @@ MAX_REQUEST_CHARS = 500
 MAX_PROMPT_CHARS = 500
 ATTEMPT_NAMESPACE = uuid.UUID("5b1e7d3a-92c4-5f60-a8d1-4e0c6b7f3a29")
 SERVER_SET_NAMESPACE = uuid.UUID("c3a8f1d6-47be-5d92-b0e5-19a74c2d6e83")
+PLANNED_SET_NAMESPACE = uuid.UUID("9d4f2b71-3c8e-5a06-b1f7-62e05a9c4d18")
 # Longer than one make request: the scene designer's two paid turns at their 120 s timeout, then
 # its pictures (KRI-1714), made side by side at the image transport's 90 s timeout.
 MAKE_LEASE = timedelta(seconds=480)
 
 Phase = Literal["ideas", "making", "done"]
 Origin = Literal["server", "creator", "chat"]
+# KRI-1716: the two sets Kria opens before a thread's first video. ``named`` holds the scenes her
+# request asked for (answered when opened, made without a pick); ``ideas`` is the one ask.
+Planned = Literal["named", "ideas"]
 SceneState = Literal["idea", "passed", "making", "ready", "failed", "undone"]
 ChangeState = Literal["making", "ready", "failed", "undone"]
 
@@ -201,7 +205,7 @@ class ScenePickBody(BaseModel):
         return form
 
 
-def _build_ok(protocol: int | None, features: frozenset[str]) -> bool:
+def build_ok(protocol: int | None, features: frozenset[str]) -> bool:
     floor = settings.scene_set_min_client_protocol
     return bool(
         floor < 999
@@ -216,13 +220,13 @@ def capability(user_id: Any, native_client: bool, protocol: int | None) -> bool:
         native_client
         and settings.generated_scenes_for(user_id)
         and scene_backend.backend() is not None
-        and _build_ok(protocol, current_client_features())
+        and build_ok(protocol, current_client_features())
     )
 
 
 def visible_events(rows: list[Any]) -> list[Any]:
     """The events the calling build may decode: an older build gets none of this type."""
-    if settings.generated_scenes_enabled and _build_ok(
+    if settings.generated_scenes_enabled and build_ok(
         current_client_protocol(), current_client_features()
     ):
         return rows
@@ -238,7 +242,7 @@ def admit(user_id: Any, native_client: bool, protocol: int | None) -> scene_back
         and backend is not None
     ):
         raise HTTPException(404, "Scenes are unavailable")
-    if not _build_ok(protocol, current_client_features()):
+    if not build_ok(protocol, current_client_features()):
         raise HTTPException(426, "Update Kria to continue")
     return backend
 
@@ -287,6 +291,7 @@ def event_payload(set_id: str, rec: dict[str, Any]) -> dict[str, Any]:
         origin=rec["origin"],
         request=rec["request"],
         skipped=rec["skipped"],
+        max_scenes=rec.get("max_scenes", MAX_SCENES),
         max_pictures=rec.get("max_pictures", 0),
         pictures_agreed=rec.get("pictures", 0) > 0,
         scenes=[_row_view(row) for row in rec["scenes"]],
@@ -301,6 +306,31 @@ def attempt_event_id(set_id: str, scene_id: str, attempt: int) -> uuid.UUID:
 def server_set_id(thread_id: uuid.UUID, generation_id: str) -> uuid.UUID:
     """One server-opened set per rendered video: the same video always names the same set."""
     return uuid.uuid5(SERVER_SET_NAMESPACE, f"{thread_id}:{generation_id}")
+
+
+def planned_set_id(thread_id: uuid.UUID, planned: Planned) -> uuid.UUID:
+    """One of each planned set per thread: its first video is planned once."""
+    return uuid.uuid5(PLANNED_SET_NAMESPACE, f"{thread_id}:{planned}")
+
+
+def planned_records(ideas: SceneIdeas, *, max_pictures: int) -> dict[Planned, dict[str, Any]]:
+    """The sets for the ideas found before the first video: the asked ones already picked, the
+    rest as the ask, which may take only what the asked ones left of ``MAX_SCENES`` (the
+    proposer keeps at most that many ideas in all, asked ones first)."""
+    asked = SceneIdeas(ideas=tuple(i for i in ideas.ideas if i.asked))
+    offered = SceneIdeas(ideas=tuple(i for i in ideas.ideas if not i.asked))
+    records: dict[Planned, dict[str, Any]] = {}
+    if asked.ideas:
+        named = new_record(asked, origin="server", request="")
+        for row in named["scenes"]:
+            row["state"] = "making"
+        named["answer"] = {"picks": sorted([row["id"], None] for row in named["scenes"]), "own": []}
+        records["named"] = {**named, "planned": "named", "video": None}
+    if offered.ideas:
+        rec = new_record(offered, origin="server", request="", max_pictures=max_pictures)
+        room = MAX_SCENES - len(asked.ideas)
+        records["ideas"] = {**rec, "planned": "ideas", "video": None, "max_scenes": room}
+    return records
 
 
 def new_record(
@@ -467,6 +497,9 @@ async def answer_pick(
         if rec["answer"] != answer:
             raise HTTPException(409, "This set was already answered")
         return _view(str(set_id), rec)
+    cap = rec.get("max_scenes", MAX_SCENES)
+    if len(body.picks) + len(body.own) > cap:
+        raise HTTPException(422, f"Pick at most {cap} scenes")
     picked = {str(p.scene_id): p.prompt for p in body.picks}
     unknown = picked.keys() - {row["id"] for row in rec["scenes"]}
     if unknown:
@@ -504,7 +537,7 @@ async def answer_pick(
     return await _save(db, thread, sets, str(set_id), role="user")
 
 
-def _spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
+def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
     return SceneSpec(
         title=row["title"],
         prompt=row["prompt"],
@@ -538,7 +571,7 @@ async def begin_make(
     if row["state"] in ("idea", "passed"):
         raise HTTPException(409, "Pick this scene first")
     if row["state"] in ("ready", "undone"):
-        return _view(str(set_id), rec), _spec(row, rec), row["attempt"], item_id
+        return _view(str(set_id), rec), row_spec(row, rec), row["attempt"], item_id
     now = datetime.now(UTC)
     if row["state"] == "failed":
         if not row["retryable"]:
@@ -563,11 +596,11 @@ async def begin_make(
         if datetime.fromisoformat(row.get("lease_until") or now.isoformat()) > now:
             view = _view(str(set_id), rec)
             await db.rollback()
-            return view, _spec(row, rec), row["attempt"], item_id
+            return view, row_spec(row, rec), row["attempt"], item_id
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
         thread.state = {**(thread.state or {}), STATE_KEY: sets}
         await db.commit()
-    spec, attempt = _spec(row, rec), row["attempt"]
+    spec, attempt = row_spec(row, rec), row["attempt"]
     await db.rollback()  # the backend call must not run under the thread lock
     return None, spec, attempt, item_id
 
@@ -587,8 +620,15 @@ async def finish_make(
     thread, sets = await _locked(db, thread_id, owner_id)
     rec = _rec(sets, set_id)
     row = _scene(rec, scene_id)
-    if row["attempt"] != attempt or row["state"] != "making":
+    if row["attempt"] != attempt or not settle_row(row, made):
         return _view(str(set_id), rec)
+    return await _save(db, thread, sets, str(set_id))
+
+
+def settle_row(row: dict[str, Any], made: scene_backend.SceneMade) -> bool:
+    """Write one attempt's outcome on its ``making`` row; False when the row shows nothing new."""
+    if row["state"] != "making":
+        return False
     operation = str(made.operation_id) if made.operation_id else None
     window = (
         {"start_s": made.start_s, "length_s": made.length_s} if made.start_s is not None else {}
@@ -598,7 +638,7 @@ async def finish_make(
     if made.state == "making":
         seen = {**window, **pictures}
         if operation == row["operation_id"] and all(row.get(k) == v for k, v in seen.items()):
-            return _view(str(set_id), rec)
+            return False
         row.update(operation_id=operation, **window, **pictures)
     elif made.state == "ready":
         row.update(
@@ -620,7 +660,7 @@ async def finish_make(
             error_code=made.failure_code or "generation_failed",
             retryable=made.state == "failed",
         )
-    return await _save(db, thread, sets, str(set_id))
+    return True
 
 
 async def begin_undo(

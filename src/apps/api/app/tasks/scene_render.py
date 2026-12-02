@@ -132,7 +132,7 @@ def _look(claim: scenes.Claim, local: Path) -> dict:
             run_context=RunContext(
                 creator_id=str(claim.owner_id),
                 plan_item_id=str(claim.item_id),
-                job_id=str(ask["job_id"]),
+                job_id=str(ask["job_id"]) if ask.get("job_id") else None,
                 request_id=f"scene-frames:{claim.operation_id}",
             ),
             operation_id=str(claim.operation_id),
