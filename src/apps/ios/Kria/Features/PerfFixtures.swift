@@ -511,11 +511,11 @@ final class PerfSourceURLProtocol: URLProtocol, @unchecked Sendable {
         DispatchQueue.global().asyncAfter(deadline: .now() + PerfFixture.delay(for: request), execute: work)
     }
 
+    /// `/scene-change/<file>`: a file of the KRI-1713 scene-change folder (`SceneChangeExportFixture`); `/clipN.mp4`: a bundled clip.
     private func respond() {
         guard let url = request.url,
-              let index = Int(url.lastPathComponent.dropFirst("clip".count).prefix { $0.isNumber }),
-              PerfFixture.editorSourceFiles.indices.contains(index),
-              let file = Bundle.main.url(forResource: PerfFixture.editorSourceFiles[index], withExtension: "mp4"),
+              let file = url.pathComponents.count == 3 && url.pathComponents[1] == "scene-change"
+                ? SceneChangeExportFixture.file(named: url.lastPathComponent) : Self.bundledClip(url),
               let data = try? Data(contentsOf: file),
               let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: [
                   "Content-Type": "video/mp4", "Content-Length": String(data.count),
@@ -526,6 +526,12 @@ final class PerfSourceURLProtocol: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private static func bundledClip(_ url: URL) -> URL? {
+        guard let index = Int(url.lastPathComponent.dropFirst("clip".count).prefix { $0.isNumber }),
+              PerfFixture.editorSourceFiles.indices.contains(index) else { return nil }
+        return Bundle.main.url(forResource: PerfFixture.editorSourceFiles[index], withExtension: "mp4")
     }
 
     override func stopLoading() { pending?.cancel() }
@@ -679,20 +685,25 @@ final class PerfLocalOriginals: @unchecked Sendable {
     }
 
     private static func prepare(threadID: String, index: Int, mediaID: String) throws -> [String: Any] {
-        guard let projectID = UUID(uuidString: threadID),
-              let bundled = Bundle.main.url(forResource: PerfFixture.editorSourceFiles[index], withExtension: "mp4") else {
+        guard let bundled = Bundle.main.url(forResource: PerfFixture.editorSourceFiles[index], withExtension: "mp4") else {
             throw URLError(.fileDoesNotExist)
         }
+        return try bind(bundled, as: "perf-local-\(index)", mediaID: mediaID, threadID: threadID)
+    }
+
+    /// Copies `source` into the chat's originals and binds it to `mediaID`, as a clip picked on this phone is; returns
+    /// its `original` descriptor.
+    static func bind(_ source: URL, as name: String, mediaID: String, threadID: String) throws -> [String: Any] {
+        guard let projectID = UUID(uuidString: threadID) else { throw URLError(.fileDoesNotExist) }
         let project = BackgroundUploadCoordinator.projectDirectory(projectID)
         try project.createIfNeeded()
-        let name = "perf-local-\(index).mp4"
-        let file = project.originals.appendingPathComponent(name)
-        if !FileManager.default.fileExists(atPath: file.path) { try FileManager.default.copyItem(at: bundled, to: file) }
+        let file = project.originals.appendingPathComponent(name + ".mp4")
+        if !FileManager.default.fileExists(atPath: file.path) { try FileManager.default.copyItem(at: source, to: file) }
         let data = try Data(contentsOf: file)
         let hex = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         let probe = try probe(file)
         try SourceAssetStore(project: project).bind(mediaID: mediaID, original: MediaAsset(
-            id: "perf-local-\(index)", relativePath: "originals/\(name)",
+            id: name, relativePath: "originals/\(name).mp4",
             fingerprint: AssetFingerprint(hex: hex, byteCount: Int64(data.count)), duration: probe.duration,
             naturalSize: MediaSize(width: probe.size.width, height: probe.size.height), frameRate: probe.frameRate))
         return ["kind": "video", "sha256": hex, "byte_count": data.count, "duration_s": probe.duration,

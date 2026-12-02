@@ -34,6 +34,7 @@ from app.agents.edit_copilot import (
     EditCopilotInput,
     EditCopilotOutput,
 )
+from app.agents.editor_ops_v2.scene_chat import SERVER_ACTIONS as SCENE_ACTIONS
 from app.kria.brief_route import loose_text
 from app.kria.photo_placement import PhotoPlacement
 from app.kria.reply_language import current_reply_language, say
@@ -90,6 +91,9 @@ class CopilotTurnResponse(BaseModel):
     length_options: list[dict] = Field(default_factory=list, exclude=True)
     # A successful informational answer, as opposed to a refused or unapplied edit.
     advice: bool = Field(default=False, exclude=True)
+    # KRI-1730: the scene asks of this turn (`request_scenes`, `change_scene`), never draft ops.
+    # Read by the chat planner only; kept out of the HTTP body.
+    scene_actions: list[dict] = Field(default_factory=list, exclude=True)
 
 
 # Edit verbs a reply uses to claim the draft changed. Stem-based so past and
@@ -580,6 +584,9 @@ async def run_copilot_turn(
     # apply; only a question the model itself asks (the prompt's contract: a question
     # carries no ops) keeps them back.
     ops = [] if (output.needs_clarification or output.intent != "edit") else output.ops
+    # KRI-1730: a scene action is no draft edit; the chat planner starts it on its own.
+    scene_actions = [op for op in ops if op.get("op") in SCENE_ACTIONS]
+    ops = [op for op in ops if op.get("op") not in SCENE_ACTIONS]
     outcome, reply = _honest_outcome(
         output,
         ops,
@@ -601,6 +608,7 @@ async def run_copilot_turn(
         pending_actions=(output.pending_actions if outcome == "clarification" else []),
         unmet_requests=output.unmet_requests,
         reply_notes=output.reply_notes,
+        scene_actions=scene_actions,
         length_options=output.length_options if outcome == "clarification" else [],
         advice=(
             output.intent == "describe"

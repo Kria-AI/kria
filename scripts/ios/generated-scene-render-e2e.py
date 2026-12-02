@@ -55,7 +55,16 @@ from it (the take paused for each scene row, the row drawn full screen over the 
 with the same engine to `frames/preview.mp4`, and `check --video preview.mp4` runs the same checks
 on it, so the preview and the export are held to one expectation.
 
-Usage (API venv, it imports `app`; needs ffmpeg, ffprobe, deno and macOS `say` on PATH):
+KRI-1713, `prepare --mode change --scene comparison --words KEY=TEXT` writes the inputs of
+`SceneChangeExportUITests`, the app driven from the tap: the take, the scene first placed, the scene
+with her words (`reword`), a second reference scene standing in for the designer's answer to Edit
+prompt (a paid model call this fixture never makes), and what the routes answer for that edit (the
+status variant, the source pool, the pinned recipe and the draft head after each swap). The test
+makes the scene in the chat, changes it there, and exports twice from the editor; `check` holds both
+exports to the card's window, with the scene before the change as the wrong-content control.
+
+Usage (API venv, it imports `app`; needs ffmpeg, ffprobe and deno on PATH; macOS `say` speaks the
+take, and without it each sentence is a tone as long as reading it takes):
     src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --out DIR
     TEST_RUNNER_KRIA_E2E_DIR=DIR xcodebuild ... (printed by prepare)
     src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
@@ -68,6 +77,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -94,7 +104,7 @@ from app.kria.media_sources import OriginalMediaDescriptor
 from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes
 from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
 from app.pipeline.scene_render import render_scene
-from app.pipeline.scene_words import reword
+from app.pipeline.scene_words import parse_stored, reword, scene_words
 from app.services.generated_overlay_pool import PoolAsset
 from app.services.generated_scenes import inspect_scene_video, scene_analysis
 from app.services.phone_rollout import validate_phone_pilot_recipe
@@ -138,7 +148,12 @@ def _speaker(out: Path) -> tuple[Path, list[dict]]:
     cues, parts, at = [], [], 0.4
     for index, sentence in enumerate(SENTENCES):
         aiff = out / f"sentence-{index}.aiff"
-        _run("say", "-v", "Samantha", "-o", str(aiff), sentence)
+        if shutil.which("say"):
+            _run("say", "-v", "Samantha", "-o", str(aiff), sentence)
+        else:
+            # Linux CI has no `say`: a voice-band tone as long as the sentence would take to read.
+            seconds = round(0.055 * len(sentence), 3)
+            _ffmpeg("-f", "lavfi", "-i", f"sine=frequency=220:duration={seconds}", str(aiff))
         length = _duration(aiff)
         cues.append({"text": sentence, "start_s": round(at, 3), "end_s": round(at + length, 3)})
         parts.append((aiff, at))
@@ -1964,6 +1979,441 @@ def check_montage(args: argparse.Namespace, plan: dict) -> None:
         sys.exit(1)
 
 
+CHANGE_VARIANT = "original_text"
+CHANGE_PROMPT = "A big number: the monthly cost of buying"
+# Stands in for the designer's answer to CHANGE_PROMPT: a different reference document, rendered by
+# the same renderer. The designer itself is a paid model call this offline fixture never makes.
+CHANGE_PROMPT_DESIGN = "big_number"
+ATTEMPTS = ("__ATTEMPT_1__", "__ATTEMPT_2__")
+
+
+def _draft_head(job: SimpleNamespace, payload: dict, revision: int, change: str) -> dict:
+    """A draft head as `scene_placement._write` stores it, in the shape `GET .../draft` answers."""
+    from app.kria.drafts import KriaDraftDocument, canonical_snapshot, draft_etag
+    from app.routes.generative_jobs import variant_render_baseline
+
+    variant = job.assembly_plan["variants"][0]
+    snapshot, digest = canonical_snapshot(
+        KriaDraftDocument(
+            kind="editor",
+            intent=change,
+            edit_format="subtitled",
+            editor_payload=payload,
+            changes=[change],
+        )
+    )
+    return {
+        "draft_id": str(uuid.uuid4()),
+        "item_id": str(job.content_plan_item_id),
+        "variant_key": CHANGE_VARIANT,
+        "draft_revision": revision,
+        "snapshot_hash": digest,
+        "etag": draft_etag(digest),
+        "base_job_id": str(job.id),
+        "base_generation_id": variant_render_baseline(variant) or None,
+        "snapshot": snapshot,
+        "can_undo": revision > 0,
+        "created_at": "2026-12-01T10:00:00Z",
+    }
+
+
+def _swap(job: SimpleNamespace, head: dict | None, ops: list[dict], pool: dict) -> dict:
+    """`scene_placement._compile` on the edit a chat turn sees now (`edit_base`)."""
+    from app.services.kria_editor_ops import (
+        compile_editor_ops,
+        editor_payload_dump,
+        merge_editor_draft,
+    )
+    from app.services.scene_placement import edit_base
+
+    variant = job.assembly_plan["variants"][0]
+    stored = None
+    if head is not None:
+        stored = SimpleNamespace(
+            snapshot_json=head["snapshot"],
+            base_job_id=job.id,
+            base_generation_id=head["base_generation_id"],
+            draft_revision=head["draft_revision"],
+        )
+    base = edit_base(job, variant, stored, "talking")
+    compiled = compile_editor_ops(job, base.projected, ops, pool_assets=pool)
+    return merge_editor_draft(base.prior_payload, editor_payload_dump(compiled.payload))
+
+
+def _editor_state(job: SimpleNamespace, files: dict[str, str]) -> dict:
+    """What the editor reads for the saved edit: the status variant, the source pool and the pinned
+    recipe, each through the route's own projection. Storage paths are signed to fixture URLs."""
+    from app.routes import generative_jobs as gj
+    from app.services.device_render import device_status
+
+    def sign(path: str, _ttl: int) -> str:
+        return f"https://fixture-sources.invalid/scene-change/{files[path]}"
+
+    (variant,) = gj._variants_for_response(job)
+    timeline = gj.dispatch_get_timeline(job, CHANGE_VARIANT, sign_url=sign)
+    timeline["base_generation"] = gj.variant_render_baseline(job.assembly_plan["variants"][0])
+    timeline["native_assets"] = gj._native_editor_assets(job, CHANGE_VARIANT, sign_url=sign)
+    status = device_status(job, CHANGE_VARIANT).model_dump(mode="json")
+    return {"variant": variant, "timeline": timeline, "device_render": status}
+
+
+def _publish(job: SimpleNamespace, attempt: str) -> None:
+    """What `_complete_device_export` writes once the phone's upload of the pinned recipe checks
+    out: the record published under the attempt, and the variant ready at that generation. The
+    route itself needs the database and the uploaded bytes, so its writes are repeated here."""
+    from app.services.device_render import device_record, device_status, save_device_record
+
+    record = device_record(job, CHANGE_VARIANT)
+    status = device_status(job, CHANGE_VARIANT)
+    status.phase = "published"
+    record.update(
+        status=status.model_dump(mode="json"), published_attempt=attempt, base_generation=attempt
+    )
+    save_device_record(job, CHANGE_VARIANT, record)
+    (variant,) = job.assembly_plan["variants"]
+    variant.update(
+        ok=True,
+        render_status="ready",
+        render_generation_id=attempt,
+        video_path=f"users/owner/plan/item/renders/{attempt}.mp4",
+        output_url=f"https://storage.example/renders/{attempt}.mp4",
+        render_destination="device",
+    )
+
+
+def _save(job: SimpleNamespace, payload: dict) -> None:
+    """The editor Save of a draft's card: the route's own validation and recipe pin."""
+    from app.routes import generative_jobs as gj
+
+    gj.prepare_editor_commit(
+        job,
+        CHANGE_VARIANT,
+        gj.EditorCommitRequest(
+            base_generation=gj.variant_render_baseline(job.assembly_plan["variants"][0]),
+            media_overlays=payload["media_overlays"],
+        ),
+        user_id="owner",
+        plan_item_id="item",
+    )
+
+
+def prepare_change(args: argparse.Namespace) -> None:
+    """KRI-1713 on the iPhone: the inputs of `SceneChangeExportUITests`, which taps Edit words and
+    Edit prompt on a made scene in the chat and exports the edit from the editor.
+
+    Production code at every step but storage, the database and the designer (see
+    CHANGE_PROMPT_DESIGN): the take, the scene first placed (`add_overlay` on the chat's
+    `edit_base`), Edit words (`reword`, rendered by `render_scene`, swapped in by
+    `replace_overlay_media` on that draft), the editor Save (`prepare_editor_commit`, which pins
+    the recipe the phone renders), then Edit prompt swapped in on the saved edit and saved again.
+    The status variant, the source pool and the pinned recipe are the routes' own projections;
+    the publish of each phone render repeats the device route's writes (`_publish`).
+    `scene-change.json` is what the app's stub server serves; `plan.json` is what `check` holds
+    the exports to."""
+    from app.services.client_protocol import (
+        SCENE_SETS_FEATURE,
+        set_client_features,
+        set_client_protocol,
+    )
+    from app.services.device_render import pin_device_request
+    from app.services.phone_sources import PHONE_SOURCES_FIELD, PHONE_VISUALS_FIELD
+    from app.services.scene_placement import card_windows
+
+    out: Path = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    take, cues = _speaker(out)
+    speaker = _speaker_binding(take)
+    edits = dict(args.words)
+    if not edits:
+        sys.exit("change mode needs --words KEY=TEXT, e.g. nodes.0.text=Rent or buy in Porto?")
+    before_doc = json.loads((REFERENCES / f"{args.scene}.json").read_text())
+    reworded = reword(before_doc, edits)
+    if reworded.doc is None:
+        sys.exit(f"the words were refused: {reworded.issues}")
+    renders = {
+        "before": before_doc,
+        "words": reworded.doc,
+        "prompt": json.loads((REFERENCES / f"{CHANGE_PROMPT_DESIGN}.json").read_text()),
+    }
+    visuals, meta = {}, {}
+    for name, doc in renders.items():
+        path = out / f"scene-{name}.mp4"
+        receipt = render_scene(doc, str(path))
+        video = inspect_scene_video(path, doc)
+        visuals[name] = PhoneVisualBinding(
+            media_id=str(uuid.uuid4()),
+            gcs_path=f"users/owner/plan/item/pool/{uuid.uuid4()}/{video.sha256}.mp4",
+            generation="202",
+            sha256=video.sha256,
+            byte_count=video.byte_count,
+            kind="video",
+            **probed_phone_video(path),
+        )
+        meta[name] = {
+            "file": path.name,
+            "duration_s": video.duration_s,
+            "sha256": video.sha256,
+            "render_seconds": receipt.render_seconds,
+        }
+    files = {speaker.proxy_path: take.name}
+    files |= {visuals[name].gcs_path: meta[name]["file"] for name in renders}
+
+    for flag in (
+        "phone_rendering_enabled",
+        "sound_effects_enabled",
+        "media_overlays_enabled",
+        "phone_subtitled_editor_lanes_enabled",
+        "phone_subtitled_media_lanes_enabled",
+        "generated_scenes_enabled",
+        "phone_subtitled_fullscreen_overlays_enabled",
+        "phone_subtitled_video_overlays_enabled",
+    ):
+        setattr(settings, flag, True)
+    settings.generated_scenes_user_ids = ["*"]
+    settings.phone_render_verified_features = sorted(
+        {"stillImages", "visualBlocks", "alphaOverlay", "visualVideos", "audioMix", "soundEffects"}
+        | {"positionedText", "animatedText", "basicComposition", "local1080Export"}
+    )
+    set_client_protocol(settings.scene_set_min_client_protocol)
+    set_client_features(SCENE_SETS_FEATURE)
+    first = compile_phone_subtitled_plan(
+        (speaker,), caption_cues=cues, caption_style="sentence", visuals=tuple(visuals.values())
+    )
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        status="ready",
+        mode="generative",
+        current_phase=None,
+        content_plan_item_id=uuid.uuid4(),
+        all_candidates={"clip_paths": [speaker.proxy_path]},
+        assembly_plan={
+            PHONE_SOURCES_FIELD: [speaker.model_dump(mode="json")],
+            PHONE_VISUALS_FIELD: [v.model_dump(mode="json") for v in visuals.values()],
+            "variants": [
+                {
+                    "variant_id": CHANGE_VARIANT,
+                    "resolved_archetype": "subtitled",
+                    "render_destination": "device",
+                    "render_status": "awaiting_device",
+                    "render_generation_id": "first",
+                    "duration_s": first.duration,
+                    "caption_cues": cues,
+                    "voiceover_caption_style": "sentence",
+                }
+            ],
+        },
+    )
+    pin_device_request(
+        job,
+        make_device_request(job_id=job.id, variant_id=CHANGE_VARIANT, revision=1, recipe=first),
+        base_generation="first",
+    )
+    pool = {
+        v.media_id: PoolAsset(v.gcs_path, "scene", meta[name]["duration_s"])
+        for name, v in visuals.items()
+    }
+    end = args.start + args.seconds
+    _publish(job, "first")
+    editor = {"made": _editor_state(job, files)}
+    placed = _swap(
+        job,
+        None,
+        [
+            {
+                "op": "add_overlay",
+                "asset_id": visuals["before"].media_id,
+                "start_s": args.start,
+                "end_s": end,
+            }
+        ],
+        pool,
+    )
+    (card,) = placed["media_overlays"]
+    swap = {"op": "replace_overlay_media", "overlay_index": 0}
+    heads = {"made": _draft_head(job, placed, 0, "Added a scene")}
+    words_payload = _swap(
+        job, heads["made"], [swap | {"asset_id": visuals["words"].media_id}], pool
+    )
+    heads["words"] = _draft_head(job, words_payload, 1, "Changed the scene")
+    # The phone names its upload attempt; the app's stub writes it over these placeholders.
+    _save(job, words_payload)
+    editor["words_saved"] = _editor_state(job, files)
+    _publish(job, ATTEMPTS[0])
+    editor["words_published"] = _editor_state(job, files)
+    prompt_payload = _swap(job, None, [swap | {"asset_id": visuals["prompt"].media_id}], pool)
+    heads["prompt"] = _draft_head(job, prompt_payload, 2, "Changed the scene")
+    _save(job, prompt_payload)
+    editor["prompt_saved"] = _editor_state(job, files)
+    _publish(job, ATTEMPTS[1])
+    editor["prompt_published"] = _editor_state(job, files)
+
+    shown = {
+        name: next(row for row in heads[name]["snapshot"]["editor_payload"]["media_overlays"])
+        for name in heads
+    }
+    placement = ("id", "start_s", "end_s", "display_mode", "z", "x_frac", "y_frac", "scale")
+    for name, row in shown.items():
+        if any(row.get(key) != card.get(key) for key in placement):
+            sys.exit(f"the {name} draft moved or re-keyed the card: {row} != {card}")
+    expected_paths = {"made": "before", "words": "words", "prompt": "prompt"}
+    for name, scene in expected_paths.items():
+        if shown[name]["src_gcs_path"] != visuals[scene].gcs_path:
+            sys.exit(f"the {name} draft does not show the {scene} scene")
+    if card_windows({"media_overlays": [card]}) != [(args.start, end)]:
+        sys.exit(f"the card is not in its window: {card}")
+
+    words = [
+        {"key": w.key, "text": w.text, "max_chars": w.max_chars}
+        for w in scene_words(parse_stored(before_doc))
+    ]
+    fixture = {
+        "variant_id": CHANGE_VARIANT,
+        "card_id": card["id"],
+        "window": [args.start, end],
+        "words": words,
+        "edits": [{"key": k, "text": v} for k, v in edits.items()],
+        "prompt": CHANGE_PROMPT,
+        "idea": {
+            "title": "Rent or buy?",
+            "shows": "Renting and buying side by side, a month at a time.",
+            "quote": cues[1]["text"],
+            "start_s": args.start,
+            "length_s": args.seconds,
+        },
+        "files": {path.rsplit("/", 1)[-1]: name for path, name in files.items()},
+        "visuals": [
+            {
+                "id": v.media_id,
+                "kind": "video",
+                "status": "ready",
+                "gcs_path": v.gcs_path,
+                "source_url": f"https://fixture-sources.invalid/scene-change/{meta[name]['file']}",
+                "source_generation": v.generation,
+                "duration_s": meta[name]["duration_s"],
+                "source_filename": f"{name}.mp4",
+            }
+            for name, v in visuals.items()
+        ],
+        "editor": editor,
+        "drafts": heads,
+    }
+    (out / "scene-change.json").write_text(json.dumps(fixture, indent=1, default=str))
+    plan = {
+        "mode": "change",
+        "scene": args.scene,
+        "prompt_design_stand_in": CHANGE_PROMPT_DESIGN,
+        "edits": edits,
+        "start_s": args.start,
+        "end_s": end,
+        "card": card,
+        "scenes": meta,
+        "take": {"file": take.name, "duration_s": _duration(take)},
+        "recipe_duration_s": first.duration,
+        "exports": {"words": "editor-export-1.mp4", "prompt": "editor-export-2.mp4"},
+        "cues": cues,
+    }
+    (out / "plan.json").write_text(json.dumps(plan, indent=2, default=str))
+    print(f"card {card['id']} {args.start}-{end}s; scenes {sorted(meta)}")
+    print(
+        f"Run SceneChangeExportUITests with TEST_RUNNER_KRIA_E2E_DIR={out}, then "
+        f"`check --out {out}`"
+    )
+
+
+def check_change(args: argparse.Namespace, plan: dict) -> None:
+    """The two exports `SceneChangeExportUITests` made in the editor after Edit words and after
+    Edit prompt, each saved first. Each shows its scene just inside both edges of the card's window
+    and the speaker just outside them; mid-window the first shows the new words and is rejected as
+    the scene before the change on the pixels the words changed (the wrong-content control), and
+    the second shows the new design and differs from the first. Both are this iPhone's render of
+    the saved recipe (`editor-export-<n>.json`, written by the app's evidence hook)."""
+    out: Path = args.out
+    folder = out / "check"
+    folder.mkdir(exist_ok=True)
+    start, end = plan["start_s"], plan["end_s"]
+    step, mid = 1 / 30, (start + end) / 2
+    times = {
+        "outside-start": start - 2 * step,
+        "inside-start": start + 2 * step,
+        "mid": mid,
+        "inside-end": end - 2 * step,
+        "outside-end": end + 2 * step,
+    }
+    scenes = {"words": "scene-words.mp4", "prompt": "scene-prompt.mp4"}
+    diffs: dict[str, float] = {}
+    checks: dict[str, bool] = {}
+    frames: dict[str, Image.Image] = {}
+    receipts = {}
+    for name, file in plan["exports"].items():
+        export = out / file
+        if not export.exists():
+            sys.exit(f"no export at {export}: run SceneChangeExportUITests first")
+        receipts[name] = json.loads(export.with_suffix(".json").read_text())
+        copy = out / str(receipts[name].get("published_copy"))
+        checks[f"{name}_export_is_this_iphones_render"] = (
+            receipts[name].get("route") in ("localFile", "server")
+            and copy.is_file()
+            and copy.read_bytes() == export.read_bytes()
+        )
+        for label, t in times.items():
+            frames[f"{name}-{label}"] = _frame(export, t, folder / f"{name}-{label}.png")
+            if label.startswith("outside"):
+                take = _frame(out / plan["take"]["file"], t, folder / f"take-{label}.png")
+                diffs[f"{name}_{label}_vs_speaker"] = _mean_diff(frames[f"{name}-{label}"], take)
+                checks[f"{name}_speaker_{label.replace('-', '_')}"] = (
+                    diffs[f"{name}_{label}_vs_speaker"] < 12
+                )
+            else:
+                scene = _frame(out / scenes[name], t - start, folder / f"{name}-scene-{label}.png")
+                diffs[f"{name}_{label}_vs_its_scene"] = _mean_diff(frames[f"{name}-{label}"], scene)
+                checks[f"{name}_scene_{label.replace('-', '_')}"] = (
+                    diffs[f"{name}_{label}_vs_its_scene"] < 12
+                )
+    new = _frame(out / scenes["words"], mid - start, folder / "expected-new-words.png")
+    old = _frame(out / "scene-before.mp4", mid - start, folder / "control-old-words.png")
+    design = _frame(out / scenes["prompt"], mid - start, folder / "expected-design.png")
+    changed, new_words, old_words = _changed_pixels(frames["words-mid"], new, old)
+    diffs |= {
+        "changed_pixels": changed,
+        "words_mid_vs_new_words": new_words,
+        "words_mid_vs_old_words": old_words,
+        "prompt_mid_vs_design": _mean_diff(frames["prompt-mid"], design),
+        "prompt_mid_vs_words_scene": _mean_diff(frames["prompt-mid"], new),
+        "prompt_mid_vs_words_export": _mean_diff(frames["prompt-mid"], frames["words-mid"]),
+    }
+    checks |= {
+        "the_words_changed_visibly": changed >= 2000,
+        "mid_window_shows_the_new_words": new_words < 20,
+        "old_words_control_rejected": old_words > 3 * max(new_words, 5),
+        "mid_window_shows_the_new_design": diffs["prompt_mid_vs_design"] < 12,
+        "reworded_scene_rejected_after_edit_prompt": diffs["prompt_mid_vs_words_scene"]
+        > 2 * max(diffs["prompt_mid_vs_design"], 4),
+        "second_export_differs_from_the_first": diffs["prompt_mid_vs_words_export"] > 12,
+    }
+    report = {
+        "exports": {name: str(out / file) for name, file in plan["exports"].items()},
+        "routes": receipts,
+        "window_s": [start, end],
+        "times_s": times,
+        "prompt_design_stand_in": plan["prompt_design_stand_in"],
+        "diffs": diffs,
+        "checks": checks,
+        "frames": {name: str(folder / f"{name}.png") for name in frames},
+    }
+    columns = list(times)
+    montage = Image.new("RGB", (len(columns) * 216, 2 * 384))
+    for row, name in enumerate(plan["exports"]):
+        for column, label in enumerate(columns):
+            montage.paste(frames[f"{name}-{label}"].resize((216, 384)), (column * 216, row * 384))
+    montage.save(folder / "montage.png")
+    report["montage"] = str(folder / "montage.png")
+    (folder / "report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+    if not all(checks.values()):
+        sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1983,12 +2433,14 @@ def main() -> None:
     prep.add_argument("--seconds", type=float, default=4.0)
     prep.add_argument(
         "--mode",
-        choices=("cover", "segment", "voiceover", "montage"),
+        choices=("cover", "segment", "voiceover", "montage", "change"),
         default="cover",
         help="cover: the scene runs over her words; segment (KRI-1715): the take pauses for an "
         "opening scene and for one between her first two sentences; voiceover (KRI-1717): the "
         "scene covers part of a Voiceover edit and her voice runs on; montage (KRI-1717): two "
-        "scenes become clips of a beat-synced Montage, at the opening and between clips 1 and 2",
+        "scenes become clips of a beat-synced Montage, at the opening and between clips 1 and 2; "
+        "change (KRI-1713): the inputs of SceneChangeExportUITests, Edit words then Edit prompt "
+        "on a made scene",
     )
     verify = sub.add_parser("check")
     verify.add_argument("--out", type=Path, required=True)
@@ -2004,11 +2456,17 @@ def main() -> None:
             "segment": prepare_segment,
             "voiceover": prepare_voiceover,
             "montage": prepare_montage,
+            "change": prepare_change,
         }
         modes.get(args.mode, prepare)(args)
         return
     plan = json.loads((args.out / "plan.json").read_text())
-    checks = {"segment": check_segment, "voiceover": check_voiceover, "montage": check_montage}
+    checks = {
+        "segment": check_segment,
+        "voiceover": check_voiceover,
+        "montage": check_montage,
+        "change": check_change,
+    }
     if plan.get("mode") == "montage" and args.video == "talking_head.mp4":
         args.video = "music.mp4"
     if plan.get("mode") in checks:

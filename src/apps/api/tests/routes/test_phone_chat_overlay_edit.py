@@ -146,7 +146,8 @@ def test_chat_says_so_instead_of_stacking_two_full_screen_pictures(monkeypatch):
     base = _two_cards(job)
     base["media_overlays"][0].update(display_mode="pip", start_s=4.0, end_s=6.0)
     base["media_overlays"][1]["display_mode"] = "fullscreen"
-    with pytest.raises(KriaEditorOpError, match="same time"):
+    # KRI-1731: the Save's own rule, in its words (`validate_fullscreen_constraints`).
+    with pytest.raises(KriaEditorOpError, match="overlap a full-screen moment"):
         _run(
             job,
             base,

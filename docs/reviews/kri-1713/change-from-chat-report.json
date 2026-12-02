@@ -1,0 +1,121 @@
+{
+  "issue": "KRI-1713",
+  "evidence_level": "native_output",
+  "tested_revision": "b9c714b922dc097dbec2d9c5c34b8e0b9e4ed28f",
+  "platform": "iOS Simulator, iPhone 17, iOS 27.2, Xcode 27.2 (27B52)",
+  "ui_test": "KriaUITests/SceneChangeExportUITests/testAChangedSceneIsExportedInItsWindowAndANewPromptReplacesItThere",
+  "result": {
+    "result": "Passed",
+    "passedTests": 1,
+    "failedTests": 0,
+    "skippedTests": 0
+  },
+  "commands": [
+    "src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --mode change --scene comparison --words 'nodes.0.text=Rent or buy in Porto?' --out DIR",
+    "TEST_RUNNER_KRIA_E2E_DIR=DIR xcodebuild -project src/apps/ios/Kria.xcodeproj -scheme Kria -destination 'platform=iOS Simulator,id=<verify-kria-ios simulator>' -only-testing:KriaUITests/SceneChangeExportUITests test-without-building",
+    "src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR"
+  ],
+  "what_is_real": [
+    "the app: chat, scene card, Edit words sheet, Edit prompt field, chat to editor handoff, draft sync, editor preview, Save, device render coordinator, AVFoundation export engine, Save to Photos",
+    "server code that made every answer: reword + render_scene (scene MP4s), replace_overlay_media on the chat's edit_base (draft heads), _variants_for_response, dispatch_get_timeline, _native_editor_assets, prepare_editor_commit + device_status (the recipe each Save pinned)"
+  ],
+  "what_is_stubbed": [
+    "HTTP: the chat fixture serves those answers in order (SceneChangeExportFixture); no API server, database or storage",
+    "the designer for Edit prompt: a second reference document (big_number) stands in for its answer",
+    "the device render's sources (the folder's files) and its upload (the stub keeps the rendered file as the server's copy); the publish repeats the device route's writes",
+    "the take is bound as her original on the phone by the fixture, not picked from Photos"
+  ],
+  "change": {
+    "scene": "comparison",
+    "words": {
+      "nodes.0.text": "Rent or buy in Porto?"
+    },
+    "prompt_design_stand_in": "big_number",
+    "card_window_s": [
+      3.0,
+      7.0
+    ],
+    "card_id_kept": "49a743ff55b9414b87f3d60b70f6c9df"
+  },
+  "exports": {
+    "words": {
+      "route": "server",
+      "step": "words_published",
+      "published_copy": "published-1.mp4",
+      "sha256": "91c9d7d017057e84a0c57c84a500fd0bfa847bd396cf900bd0267270fbfc1c68"
+    },
+    "prompt": {
+      "route": "server",
+      "step": "prompt_published",
+      "published_copy": "published-2.mp4",
+      "sha256": "44160e1077b1ef27ad1d85f9f5a9343761b6877bcbaf330bcc9dd069a319d895"
+    }
+  },
+  "controls": {
+    "wrong_content": "the scene before Edit words: on the pixels where the two scenes differ, the first export must match the new words and not the old ones",
+    "prompt_edit": "the reworded scene: mid-window the second export must match the new design and not the reworded scene, and differ from the first export",
+    "window": "two frames inside each edge show the scene; two frames outside each edge show the speaker"
+  },
+  "times_s": {
+    "outside-start": 2.933333333333333,
+    "inside-start": 3.066666666666667,
+    "mid": 5.0,
+    "inside-end": 6.933333333333334,
+    "outside-end": 7.066666666666666
+  },
+  "diffs": {
+    "words_outside-start_vs_speaker": 0.0,
+    "words_inside-start_vs_its_scene": 0.45658454106280194,
+    "words_mid_vs_its_scene": 0.21434755770263017,
+    "words_inside-end_vs_its_scene": 0.20633789586688137,
+    "words_outside-end_vs_speaker": 0.03246376811594203,
+    "prompt_outside-start_vs_speaker": 0.0,
+    "prompt_inside-start_vs_its_scene": 0.3047638217928073,
+    "prompt_mid_vs_its_scene": 0.15135587761674718,
+    "prompt_inside-end_vs_its_scene": 0.15112479871175524,
+    "prompt_outside-end_vs_speaker": 0.03246376811594203,
+    "changed_pixels": 17023,
+    "words_mid_vs_new_words": 0.3005345708746989,
+    "words_mid_vs_old_words": 211.18610115725784,
+    "prompt_mid_vs_design": 0.15135587761674718,
+    "prompt_mid_vs_words_scene": 51.082402576489535,
+    "prompt_mid_vs_words_export": 51.05929549114332
+  },
+  "checks": {
+    "words_export_is_this_iphones_render": true,
+    "words_speaker_outside_start": true,
+    "words_scene_inside_start": true,
+    "words_scene_mid": true,
+    "words_scene_inside_end": true,
+    "words_speaker_outside_end": true,
+    "prompt_export_is_this_iphones_render": true,
+    "prompt_speaker_outside_start": true,
+    "prompt_scene_inside_start": true,
+    "prompt_scene_mid": true,
+    "prompt_scene_inside_end": true,
+    "prompt_speaker_outside_end": true,
+    "the_words_changed_visibly": true,
+    "mid_window_shows_the_new_words": true,
+    "old_words_control_rejected": true,
+    "mid_window_shows_the_new_design": true,
+    "reworded_scene_rejected_after_edit_prompt": true,
+    "second_export_differs_from_the_first": true
+  },
+  "ui_frame_check": {
+    "changed-pixels": 1050,
+    "prompt-inside-end-vs-scene": 0.16034807956104252,
+    "prompt-inside-start-vs-scene": 0.07833504801097393,
+    "prompt-mid-vs-design": 0.15180898491083678,
+    "prompt-mid-vs-words-export": 54.19991855281207,
+    "prompt-mid-vs-words-scene": 54.20430812757202,
+    "prompt-outside-end-vs-speaker": 0,
+    "prompt-outside-start-vs-speaker": 0,
+    "words-inside-end-vs-scene": 0.20338648834019205,
+    "words-inside-start-vs-scene": 0.01190843621399177,
+    "words-mid-vs-new-words": 0.26857142857142857,
+    "words-mid-vs-old-words": 212.6704761904762,
+    "words-outside-end-vs-speaker": 0,
+    "words-outside-start-vs-speaker": 0
+  },
+  "tested_tree_note": "inputs prepared at b9c714b922; the app and test were built at 7b844afbfb, and no file under src/apps/ios has changed since"
+}

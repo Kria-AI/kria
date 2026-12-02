@@ -2499,6 +2499,21 @@ async def _copilot_clip_context(
             thread_id=str(thread_id),
             exc_info=True,
         )
+    try:
+        # KRI-1730: ask for scenes and change a made one from chat, on the item's current video
+        # (where a scene is placed). Nothing is read unless scenes are available to the account
+        # (`generated_scenes_available`, the one scene gate, KRI-1731), so every other turn reads
+        # exactly what it read.
+        from app.services.generated_scenes import generated_scenes_available  # noqa: PLC0415
+
+        if generated_scenes_available(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import scene_chat  # noqa: PLC0415
+
+            scenes = await scene_chat.view(db, thread=thread, item_id=item.id, variant=variant)
+            if scenes is not None:
+                context["chat_scenes"] = scenes
+    except Exception:  # noqa: BLE001 - fail closed: no section => no scene ops
+        log.warning("kria_copilot_chat_scenes_unavailable", thread_id=str(thread_id), exc_info=True)
     return context
 
 
@@ -3263,6 +3278,7 @@ async def _plan_editor_revision(
         original_request = "\n".join(
             part for part in (original_request, _settled_title_note(title_answer.state)) if part
         )
+    item_id = getattr(item, "id", None)
     # Release the read transaction before Copilot model I/O. The response is
     # derived only from the immutable snapshot and copied conversation rows.
     await db.rollback()
@@ -3288,6 +3304,21 @@ async def _plan_editor_revision(
         **({"photo_placement": single_placement} if single_placement is not None else {}),
     )
     ops = [] if preview_only else list(response.ops or [])
+    scenes = None
+    scene_asks = getattr(response, "scene_actions", None)
+    if not preview_only and isinstance(scene_asks, list) and scene_asks:
+        from app.kria import scene_chat  # noqa: PLC0415
+
+        # KRI-1730: a scene ask only starts here; the work runs after the turn commits.
+        scenes = await scene_chat.check(
+            db,
+            thread_id=thread_id,
+            item_id=item_id,
+            asks=scene_asks,
+            snapshot=target.snapshot,
+        )
+        if not ops and title_answer is None and scenes.sentences:
+            return scenes.plan()
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
     if (
@@ -3376,6 +3407,8 @@ async def _plan_editor_revision(
             unmet_requests=getattr(response, "unmet_requests", None) or (),
             notes=getattr(response, "reply_notes", None) or None,
         )
+        if scenes is not None and scenes.sentences and len(plan.intents) == 1:
+            plan = scenes.attach(plan)
         if target.last_ready is None:
             return plan
         return plan.model_copy(

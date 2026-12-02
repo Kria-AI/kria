@@ -175,6 +175,11 @@ async def run_done_when(world: chain.World) -> dict[str, Any]:
             "prompt": payload["untrusted"]["prompt"],
         },
     )
+    check(
+        "Edit prompt is told no earlier scene",
+        "try_again" not in payload and "earlier_words" not in payload["untrusted"],
+        {"keys": sorted(payload), "untrusted": sorted(payload["untrusted"])},
+    )
     now = card(world, first.placement_id)
     check(
         "the new scene replaces the old one in the same card and window",
@@ -265,6 +270,15 @@ async def run_done_when(world: chain.World) -> dict[str, Any]:
         and card(world, second.placement_id)["src_gcs_path"]
         == operation(retried.operation_id).output_path,
         {"prompt": payload["untrusted"]["prompt"], "shows": shown(retried.operation_id)},
+    )
+    told = {
+        "earlier": (payload.get("try_again") or {}).get("earlier"),
+        "earlier_words": payload["untrusted"].get("earlier_words"),
+    }
+    check(
+        "Try again tells the designer the scene it replaces and asks for a different one",
+        told == expect["try_again_told"] and bool(payload.get("try_again", {}).get("ask")),
+        told,
     )
     plays = save_paths(world)
     check(
