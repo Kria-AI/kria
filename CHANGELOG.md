@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.109.0] - 2026-12-02
+
+### Changed
+- feat(ios): scenes as their own segment on iPhone (KRI-1737) (#2648) <!-- release-pr: 2648 -->
+
 ## [0.91.108.0] - 2026-12-01
 
 ### Changed
