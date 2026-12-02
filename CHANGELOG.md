@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.115.0] - 2026-12-02
+
+### Changed
+- feat(scenes): scenes on Montage edits (KRI-1717) (#2653) <!-- release-pr: 2653 -->
+
 ## [0.91.114.0] - 2026-12-02
 
 ### Changed
