@@ -88,12 +88,19 @@ def ready_for_job(
             for row in rec["scenes"]:
                 if row["state"] != "making" or row.get("start_s") is None:
                     continue
+                # The row names the operation its make follows once one answered; before that,
+                # the attempt's own event id finds the one the make recorded.
                 event_id = scene_set.attempt_event_id(set_id, row["id"], row["attempt"])
+                found = (
+                    GeneratedMediaOperation.id == uuid.UUID(row["operation_id"])
+                    if row.get("operation_id")
+                    else GeneratedMediaOperation.client_event_id == str(event_id)
+                )
                 operation = db.scalar(
                     select(GeneratedMediaOperation).where(
                         GeneratedMediaOperation.user_id == job.user_id,
                         GeneratedMediaOperation.plan_item_id == job.content_plan_item_id,
-                        GeneratedMediaOperation.client_event_id == str(event_id),
+                        found,
                     )
                 )
                 if operation is None or operation.state != "ready" or operation.asset_id is None:
