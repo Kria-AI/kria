@@ -209,7 +209,7 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   the same card id, window, layer and display, the new file. A chat turn in flight holds it (the
   change stays `making`); a card taken out or showing something else (an editor Undo of the change)
   fails the change as `scene_gone`, checked again before the design is paid for. The old and new
-  scenes are looked up by id, not in chat's six-row asset pool, so Undo reaches the first scene. The op is compile-only: chat is not taught it (that is a copilot prompt change).
+  scenes are looked up by id, not in chat's six-row asset pool, so Undo reaches the first scene. The op is compile-only: chat asks for a change with `change_scene` (below), which starts this same change.
 - **The row stays `ready`** while a change is made: the earlier scene is in the draft until the new
   one replaces it, so the make route and the relaunch resume never place a second card. A failed
   change keeps the earlier scene. The row's `change` is the newest change
@@ -229,6 +229,52 @@ Routes, under `/creation-threads/{thread_id}`, gated like the set routes:
    same id with other details is a 409, and so is a new change while one is being made. A refusal's
    `detail` is `{code, message, key}`.
 3. `POST /scene-cards/{card_id}/changes/{change_id}/undo` brings back the scene before that change.
+
+## From chat (KRI-1730; the chat path of KRI-1713)
+
+"Add a scene about the formation", "try that scene again", "make the scene show the 4-4-2
+instead" and "make the scene's title say 3 wins" work from chat, in any language: the copilot
+reads the message, as for any edit of a ready video, and nothing reads her words for a list of
+phrases. Code: `app/kria/scene_chat.py` (gate, check, what runs after the commit; its docstring is
+the design), `app/agents/editor_ops_v2/scene_chat.py` (the two ops),
+`prompts/edit_copilot_ops/scene_chat.txt`. Guard: `tests/kria/test_scene_chat_postgres.py` (its
+docstring is the failure list S1 to S14: a real chat turn on Postgres with the copilot's answer
+hand-written) and `tests/agents/test_scene_chat_ops.py` (the gate's byte-identical pin, the
+parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
+`.dev/kri1730-scene-chat/report.json`).
+
+- **Two copilot ops, no draft edit.** `request_scenes {request}` carries her words for a new
+  scene; `change_scene {card_id, kind: again|prompt|words, prompt?, words?}` names a made scene by
+  its card. The parser keeps them out of the draft (`run_copilot_turn` hands them to the planner
+  apart from `ops`; the compile check never sees them), so a draft op and a scene ask can share a
+  message.
+- **What the copilot sees.** The family `scene` and a `scenes.made` section (each ready row whose
+  card is in the edit as the turn sees it: card id, title, what it shows, its window, its words with
+  their keys, and `changing` / `segment` marks), printed as MADE SCENES with the SCENES FROM CHAT
+  rules. A card the editor took out is not listed, so it cannot be named.
+- **A turn only starts the work.** `scene_chat.check` reads the thread's sets as they are, keeps at
+  most one open and one change per card, derives every id from the turn, and writes one sentence
+  per ask in the chat's language (the model's reply never describes them). A scene still changing,
+  a `segment` scene and words that do not fit (`reword`, the phone's C4 check) are said, never
+  recorded. The plan carries the rest (`KriaTurnPlan.scene_actions`, server-only).
+- **After the commit.** The runtime enqueues `tasks.run_chat_scene_actions` once the completion
+  that carries them commits (a reply turn, or a draft turn that was not turned into a reply):
+  enqueue-only, never raises, no turn status, lease or promotion change, so the turn model
+  (`formal/kria_turns`) does not cover it, like the KRI-1716 enqueue beside it. A turn that is
+  thrown back to plan again starts nothing until the commit that carries its asks.
+  - `open`: the open route's work with origin `chat` and her words as `request` (one proposer call,
+    text only). The set waits for her pick like any other; a proposer that fails still writes the
+    set with no ideas, so she can write her own.
+  - `change`: `scene_change.record_change` records the change `making` with no lease, fenced on the
+    scene the turn saw (a scene changed since is a 409 and nothing is recorded). The phone's resume
+    (`SceneSetCoordinator.reconcile` polls every `making` change it did not start with `{}`) claims
+    it on its next thread read; the change route designs, renders and swaps the card as for a tap.
+    A turn in flight holds the swap (C9).
+- **Gate.** The account's switch and full-screen video card (`generated_scenes_available`), a scene
+  backend, the item's current video on a scene host (`scene_host`) and a sending build at
+  `SCENE_SET_MIN_CLIENT_PROTOCOL` naming `sceneSets` (the turn's message stamp, read by the
+  planner). Closed: no family, no section, no fragment, so the snapshot, the JSON prompt and the
+  tools request are byte-identical (pinned from 20e48201bc).
 
 ## The iPhone card (KRI-1711)
 
@@ -357,9 +403,6 @@ Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
   length, muted and locked, and offers a way to open a montage set (the server open writes nothing
   without ideas). Contract: `docs/pipelines/generated-scenes.md`, "Scenes on Montage edits".
 
-- Chat has no "add a scene about X" path. The planner has no typed signal for it (unmet asks are
-  free text, the brief has no visual kind), so it needs a planner contract change; until then the
-  phone's `POST /scene-sets {request}` is the way to ask for one.
 - Whether scene ideas are also a suggestion card kind (AI suggestion blocks, one tap opens a set) is
   undecided; `scene_set` is in the suggestion chips' bookkeeping list so a set never counts as an
   open question.

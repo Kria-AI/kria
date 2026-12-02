@@ -247,3 +247,87 @@ async def make_change(world: chain.World, rig: SimpleNamespace, card_id: str) ->
     chain.render_pending(world)
     await resume(world, card_id, change["id"])
     return next(c for c in changes(world, card_id) if c["id"] == change["id"])
+
+
+async def run_done_when(world: chain.World, rig: SimpleNamespace) -> dict[str, Any]:
+    """The tickets' done-when, from ``fixture.json``: every check with its evidence."""
+    turns, expect = FIXTURE["turns"], FIXTURE["expect"]
+    checks: list[dict[str, Any]] = []
+
+    def check(name: str, ok: bool, evidence: Any) -> None:
+        checks.append({"check": name, "ok": bool(ok), "evidence": evidence})
+
+    first, second = await placed(world)
+    operations = len(chain.operations(world))
+    turn = await chat(world, rig, turns["open_en"])
+    outcomes = await run_enqueued(rig)
+    requests = [rec["request"] for rec in chat_sets(world)]
+    check(
+        "EN ask: the reply says ideas are coming and one chat set opens on her words",
+        turn["reply"].startswith("I'll find scene ideas for that.")
+        and outcomes == [["opened"]]
+        and requests == ["a scene about the formation"],
+        {"reply": turn["reply"], "outcomes": outcomes, "requests": requests},
+    )
+    turn = await chat(world, rig, turns["open_tr"])
+    outcomes = await run_enqueued(rig)
+    requests = [rec["request"] for rec in chat_sets(world)]
+    check(
+        "TR ask: the reply is Turkish and the set's request is her Turkish words",
+        turn["reply"].startswith("Bunun için sahne fikirleri buluyorum.")
+        and sorted(requests) == ["a scene about the formation", "formasyonu anlatan bir sahne"],
+        {"reply": turn["reply"], "outcomes": outcomes, "requests": requests},
+    )
+    check(
+        "nothing designed or rendered before her pick",
+        len(chain.operations(world)) == operations,
+        len(chain.operations(world)) - operations,
+    )
+
+    world.replay.designs[second.prompt] = scene_change_chain.answer(turns["again"]["answer"])
+    turn = await chat(world, rig, turns["again"], card=second.placement_id)
+    change = await make_change(world, rig, second.placement_id)
+    row = row_of(world, second.placement_id)
+    check(
+        "try again: one change, made by the phone's resume poll, shown in the same card",
+        change["state"] == "ready" and shown(world, row["operation_id"]) == expect["again_shows"],
+        {"reply": turn["reply"], "shows": shown(world, row["operation_id"])},
+    )
+    spec = turns["prompt"]
+    world.replay.designs[spec["copilot"]["ops"][0]["prompt"]] = scene_change_chain.answer(
+        spec["answer"]
+    )
+    turn = await chat(world, rig, spec, card=first.placement_id)
+    change = await make_change(world, rig, first.placement_id)
+    row = row_of(world, first.placement_id)
+    check(
+        "a new idea: her words are the prompt and the new scene shows them",
+        change["state"] == "ready"
+        and change["prompt_by_creator"] is True
+        and shown(world, row["operation_id"]) == expect["prompt_shows"],
+        {"reply": turn["reply"], "prompt": change["prompt"]},
+    )
+    before = len(changes(world, first.placement_id))
+    turn = await chat(world, rig, turns["words_too_long_tr"], card=first.placement_id)
+    check(
+        "a Turkish word too long for its place is refused in Turkish and nothing is recorded",
+        "sığmıyor" in (turn["reply"] or "")
+        and turn["enqueued"] == 0
+        and len(changes(world, first.placement_id)) == before,
+        turn["reply"],
+    )
+    turn = await chat(world, rig, turns["unknown_card"])
+    check(
+        "a card MADE SCENES does not list is never invented",
+        not turn["scene_actions"] and turn["enqueued"] == 0,
+        turn["reply"],
+    )
+    windows = sorted([card["start_s"], card["end_s"]] for card in chain.scene_cards(world))
+    check("every changed scene keeps its window", windows == expect["windows"], windows)
+    return {
+        "fixture_id": FIXTURE["fixture_id"],
+        "verdict": "VERIFIED" if all(c["ok"] for c in checks) else "NOT VERIFIED",
+        "label": "copilot answers are hand-written, not recorded model output",
+        "checks": checks,
+        "cards": chain.scene_cards(world),
+    }

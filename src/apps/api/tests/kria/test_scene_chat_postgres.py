@@ -348,3 +348,9 @@ def _finish(turn_id: str) -> None:
         turn = db.get(CreatorAgentTurn, uuid.UUID(turn_id), with_for_update=True)
         turn.status = "cancelled"
         db.commit()
+
+
+async def test_the_replay_chain_is_verified(world, rig):
+    report = await sc.run_done_when(world, rig)
+    failed = [c for c in report["checks"] if not c["ok"]]
+    assert not failed, failed
