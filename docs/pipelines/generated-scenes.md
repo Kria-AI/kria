@@ -502,6 +502,22 @@ draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op
   prompt, the frame check, and the planned-before-video open (Talking only). The server open
   writes nothing on a Montage: it has no ideas.
 
+### The six timeline decisions
+
+1. **Duration source.** The guided v2 revision's segments (`build_guided_segments`), compiled by
+   `compile_guided_runtime_plan`: her clips plus each scene's `L`, plus the overlap of a transition
+   the insert turned into cuts.
+2. **Ripple policy.** Every clip after the insert point moves by `L`; a text bar on a clip moves with
+   it. Not moved: her song (it keeps its start and plays on under the silent scene), text anchored
+   at 0 s (an opening title stays over an opening scene) and whole-video text (it spans the scenes).
+   Lanes with no rule refuse the scene: colour moments, exact-timed cards, drawings.
+3. **Scrub bounds.** The recipe's duration, the revision's total.
+4. **Resize behaviour.** None: a scene slot is never cut, trimmed, retimed or held (a Save is a 422
+   `length_changed` beyond one 30 fps frame; chat is refused). Moving the whole clip is allowed.
+5. **Undo.** One draft revision per add and per remove; removing closes the gap.
+6. **Preview/render parity.** The export is proven (`--mode montage`: order, cut frames on beats,
+   the song under the scenes). The iPhone editor's preview is not, which is why the gate is 999.
+
 ### What the iPhone editor must do before the gate opens
 
 `scene_clips_min_client_protocol` stays at 999 until one iPhone build does all of this, names
