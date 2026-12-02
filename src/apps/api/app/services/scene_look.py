@@ -8,8 +8,9 @@ the one reading of those fields, the same one the phone's Save compiles her capt
 
 - The face is passed as hers. The designer's face menu (`scene_design_rules.SCENE_FONTS`) decides
   what draws it: a face with no passing scene render yet (TikTok Sans) is set in Inter.
-- A word is lit by a word caption or by Highlight spoken word, never by a sentence caption or
-  with the highlight turned off: only a lit word gives the scene an accent.
+- A word is lit by a word caption or by Highlight spoken word, never by a sentence caption, with
+  the highlight turned off, in a caption box or under a whole-line animation: only a lit word
+  gives the scene an accent.
 - A colour that is not ``#RRGGBB`` is the captions' own default, as on her video.
 - An ink that reads better on a light ground than on the scene's deep default gets the warm
   white background, so even the model-free fallback needs no ink flip.
@@ -61,10 +62,14 @@ def edit_look(edit: Mapping[str, Any], caption_meta: Any = None) -> SceneLook:
     if not captions.captions_enabled:
         return SceneLook()
     highlight = captions.highlight_spoken_word
+    # As `compile_caption_layers` decides a karaoke line: a box, or a whole-line animation with
+    # no default phases, turns the word highlight off.
     lit = (
         (fields.get("voiceover_caption_style") == "word" or highlight is True)
         and highlight is not False
         and not (captions.dim_words and highlight is None)
+        and captions.box_color is None
+        and (captions.animation_phases is None or captions.default_animation_phases is not None)
     )
     ink = captions.text_color
     on_ink = relative_luminance(ink)

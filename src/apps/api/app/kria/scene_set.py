@@ -21,8 +21,8 @@ attempt), and only a failed attempt whose reservation was released starts the ne
 from __future__ import annotations
 
 import copy
-import dataclasses
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -30,6 +30,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
 from app.kria import scene_backend
@@ -65,6 +66,13 @@ Origin = Literal["server", "creator", "chat"]
 Planned = Literal["named", "ideas"]
 SceneState = Literal["idea", "passed", "making", "ready", "failed", "undone"]
 ChangeState = Literal["making", "ready", "failed", "undone"]
+# KRI-1731: the attempt an own prompt's window was booked for (``begin_make``), kept on the row.
+BOOKED_KEY = "window_attempt"
+# ``(item_id, windows held by the other scenes being made)`` -> the window an own prompt takes,
+# a failure code, or None when the backend places it itself (a Montage clip).
+ChooseWindow = Callable[
+    [uuid.UUID, tuple[tuple[float, float], ...]], tuple[float, float] | str | None
+]
 
 
 class SceneChangeView(BaseModel):
@@ -554,33 +562,48 @@ def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
         own=row["own"],
         prompt_by_creator=row["own"] or row["prompt"] != row["shows"],
         pictures=rec.get("pictures", 0),
+        window_booked=bool(row["own"]) and row.get(BOOKED_KEY) == row["attempt"],
     )
 
 
-def held_by_others(
+def windows_held(
     sets: dict[str, Any], set_id: str, scene_id: str
-) -> tuple[tuple[tuple[float, float], ...], int]:
-    """What the thread's other scenes being made hold now (KRI-1731), read under the thread lock:
-    the windows they keep, and how many own prompts ordered before ``scene_id`` (by set id, then
-    row) have no window yet. Two own prompts made at once both choose before either window is
-    written, so the later one in this order leaves the next free sentence to the earlier one. An
-    own row's window counts once its attempt recorded an operation (a retry's old window is
-    stale until then); an idea keeps its proposed window from the start."""
-    taken: list[tuple[float, float]] = []
-    ahead, before = 0, True
-    for key in sorted(sets):
-        for row in sets[key]["scenes"]:
-            if key == set_id and row["id"] == scene_id:
-                before = False
-                continue
-            if row["state"] != "making":
+) -> tuple[tuple[float, float], ...]:
+    """The windows the thread's other scenes being made hold now, on the take clock (KRI-1731):
+    an idea its proposed window, an own prompt the window booked for its attempt (or recorded
+    with its operation). A ready scene is a card in the draft, which the backend reads itself; a
+    failed or undone one holds nothing."""
+    held: list[tuple[float, float]] = []
+    for key, rec in sets.items():
+        for row in rec["scenes"]:
+            if row["state"] != "making" or (key == set_id and row["id"] == scene_id):
                 continue
             start, length = row.get("start_s"), row.get("length_s")
-            if (not row["own"] or row["operation_id"]) and start is not None and length:
-                taken.append((float(start), float(start) + float(length)))
-            elif row["own"] and before:
-                ahead += 1
-    return tuple(taken), ahead
+            current = not row["own"] or row.get(BOOKED_KEY) == row["attempt"] or row["operation_id"]
+            if current and start is not None and length:
+                held.append((float(start), float(start) + float(length)))
+    return tuple(sorted(held))
+
+
+async def _book(
+    row: dict[str, Any],
+    sets: dict[str, Any],
+    set_id: str,
+    item_id: uuid.UUID,
+    choose_window: ChooseWindow | None,
+) -> str | None:
+    """Book an own prompt's window for its attempt, under the thread lock and before anything is
+    paid for (KRI-1731). Returns the failure code when no sentence is free."""
+    if not row["own"] or choose_window is None or row.get(BOOKED_KEY) == row["attempt"]:
+        return None
+    taken = windows_held(sets, set_id, row["id"])
+    chosen = await run_in_threadpool(choose_window, item_id, taken)
+    if chosen is None:
+        return None
+    if isinstance(chosen, str):
+        return chosen
+    row.update(start_s=chosen[0], length_s=chosen[1], **{BOOKED_KEY: row["attempt"]})
+    return None
 
 
 async def begin_make(
@@ -589,12 +612,22 @@ async def begin_make(
     owner_id: uuid.UUID,
     set_id: uuid.UUID,
     scene_id: uuid.UUID,
+    *,
+    choose_window: ChooseWindow | None = None,
 ) -> tuple[SceneSetEvent | None, SceneSpec, int, uuid.UUID]:
     """``(receipt, spec, attempt, item_id)``: a scene that needs no making returns its set.
 
     A ``failed`` scene whose attempt released its reservation starts the next attempt and shows
     ``making``. A scene already ``making`` repeats its own attempt, which finds its operation.
     A scene the creator did not pick is refused: nothing is spent before the pick.
+
+    An own prompt names no passage (KRI-1731). Before its attempt pays for a design, its window
+    is chosen here (``choose_window``: the backend's quick, model-free read of the take, the
+    first free sentence clear of every card and of ``windows_held``) and booked on the row for
+    that attempt, under the thread lock. Two own prompts made at once are booked one after the
+    other, whatever their order, so the second never takes the first's sentence; a repeat after
+    a lost request keeps the window its design was made for. No sentence free: the row fails
+    (``no_room``, retryable) and nothing is designed.
     """
     thread, sets = await _locked(db, thread_id, owner_id)
     rec = _rec(sets, set_id)
@@ -605,6 +638,7 @@ async def begin_make(
     if row["state"] in ("ready", "undone"):
         return _view(str(set_id), rec), row_spec(row, rec), row["attempt"], item_id
     now = datetime.now(UTC)
+    refused: str | None = None
     if row["state"] == "failed":
         if not row["retryable"]:
             raise HTTPException(409, "This scene cannot be made again")
@@ -621,7 +655,12 @@ async def begin_make(
             frames_codes=[],
         )
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
-        await _save(db, thread, sets, str(set_id))
+        refused = await _book(row, sets, str(set_id), item_id, choose_window)
+        if refused is not None:
+            row.update(state="failed", error_code=refused, retryable=True)
+        view = await _save(db, thread, sets, str(set_id))
+        if refused is not None:
+            return view, row_spec(row, rec), row["attempt"], item_id
     elif row["operation_id"] is None:
         # Until the first request records an operation, a repeat (a relaunch while the paid
         # design runs) waits instead of paying for a second design of the same attempt.
@@ -630,11 +669,14 @@ async def begin_make(
             await db.rollback()
             return view, row_spec(row, rec), row["attempt"], item_id
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
+        refused = await _book(row, sets, str(set_id), item_id, choose_window)
+        if refused is not None:
+            row.update(state="failed", error_code=refused, retryable=True)
+            view = await _save(db, thread, sets, str(set_id))
+            return view, row_spec(row, rec), row["attempt"], item_id
         thread.state = {**(thread.state or {}), STATE_KEY: sets}
         await db.commit()
-    taken, ahead = held_by_others(sets, str(set_id), row["id"])
-    spec = dataclasses.replace(row_spec(row, rec), taken=taken, own_ahead=ahead)
-    attempt = row["attempt"]
+    spec, attempt = row_spec(row, rec), row["attempt"]
     await db.rollback()  # the backend call must not run under the thread lock
     return None, spec, attempt, item_id
 

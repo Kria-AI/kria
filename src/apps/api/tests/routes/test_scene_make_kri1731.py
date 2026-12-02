@@ -19,7 +19,8 @@ The edit's look (the designer used the default ``SceneLook`` for every scene):
   L5  a frame-check remake and the model-free fallback after it keep the first design's look:
       the fallback draws her words in her ink and face.
   L6  an untouched edit gets its captions' own defaults (TikTok Sans, white); a sentence caption
-      lights no word, so it has no accent; a word caption lights its words lime.
+      lights no word, so it has no accent; a word caption lights its words lime, unless it sits
+      in a caption box (the box turns the highlight off).
   L7  a face the scene menu cannot draw (TikTok Sans) is passed as the edit's face; the menu sets
       the scene in Inter with no refusal and no extra paid turn.
   L8  a caption colour that is not ``#RRGGBB`` is ignored: the make never fails on it.
@@ -31,15 +32,22 @@ Room for a prompt of her own (an own prompt names no passage; it takes the first
 sentence, and two made at once both took the same one, so the second failed to place):
 
   O1  two own prompts of one set made at once take two different sentences on their first
-      attempts, in the set's order, and both are placed: no failed row, two designs.
+      attempts (the first made, the first free sentence) and both are placed: no failed row, two
+      designs.
   O2  the same whichever of the two the phone sends first.
   O3  an own prompt made while a picked idea is still being made keeps clear of the idea's
       window.
   O4  own prompts made one after another while the earlier ones still render each take the next
       free sentence.
   O5  a failed own row holds no sentence; its retry takes the next free one.
+  O6  (from review) the order is when they are made, not where the rows sit: retrying the later
+      row first, or an own prompt in a set whose id sorts first made after one in another set,
+      still lands on another sentence.
   O7  with every free sentence held, another own prompt is refused ``no_room`` before any
       design, and can be tried again.
+  O8  (from review) a request lost after its design was paid for: another own prompt made
+      meanwhile keeps clear of the lost one's window, and the repeat places the lost one where
+      its design was made for.
 
 Whose prompt it is (a designer not told that a prompt is Kria's line cites it for a figure,
 gets ``quote_not_found`` and pays one repair turn):
@@ -64,7 +72,7 @@ from sqlalchemy import select
 from app.agents._runtime import TransientError
 from app.database import sync_session
 from app.kria import scene_backend, scene_set
-from app.models import CreatorEditDraft, Job
+from app.models import CreationThread, CreatorEditDraft, Job
 from app.services.client_protocol import clear_request_context
 from app.services.scene_set_open import open_server_set
 from tests.kria import scene_change_chain as cc
@@ -136,6 +144,18 @@ def _replace_variant(world, **values):  # noqa: ANN001, ANN003, ANN202
         plan = dict(job.assembly_plan)
         plan["variants"] = [{**plan["variants"][0], **values}]
         job.assembly_plan = plan
+        db.commit()
+
+
+def _set_row(world, scene_id, **values):  # noqa: ANN001, ANN003, ANN202
+    set_id = str(scene_set.server_set_id(world.thread_id, chain.GENERATION))
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        sets = copy.deepcopy(thread.state[scene_set.STATE_KEY])
+        for row in sets[set_id]["scenes"]:
+            if row["id"] == str(scene_id):
+                row.update(values)
+        thread.state = {**thread.state, scene_set.STATE_KEY: sets}
         db.commit()
 
 
@@ -279,6 +299,13 @@ async def test_l5_a_remake_and_the_fallback_keep_her_look(world):
             {"font": "TikTok Sans", "ink": "#FFFFFF", "accent": "#84CC16", "background": None},
         ),
         (
+            {
+                "voiceover_caption_style": "word",
+                "caption_shape": {"version": 1, "box": "#000000"},
+            },
+            {"font": "TikTok Sans", "ink": "#FFFFFF", "accent": None, "background": None},
+        ),
+        (
             {"caption_text_color": "yellow", "caption_highlight_color": "#E53935AA"},
             {"font": "TikTok Sans", "ink": "#FFFFFF", "accent": None, "background": None},
         ),
@@ -288,7 +315,14 @@ async def test_l5_a_remake_and_the_fallback_keep_her_look(world):
         ),
         ({**HER_CAPTIONS, "captions_enabled": False}, DEFAULT_LOOK),
     ],
-    ids=["l6_untouched", "l6_word_captions", "l8_not_hex", "l9_dark_ink", "l10_captions_off"],
+    ids=[
+        "l6_untouched",
+        "l6_word_captions",
+        "l6_boxed_word_captions",
+        "l8_not_hex",
+        "l9_dark_ink",
+        "l10_captions_off",
+    ],
 )
 async def test_l6_to_l10_the_look_her_captions_give(world, captions, look):
     _replace_variant(world, **captions)
@@ -323,8 +357,8 @@ async def test_o1_o2_two_own_prompts_made_at_once_take_two_sentences(world, firs
     hold.release.set()
     made_held = _row(await in_flight, held.id)
 
-    windows = {s.prompt: (s.start_s, s.length_s) for s in (made_held, made_other)}
-    assert windows == {OWN_A: (2.6, 3.0), "Our home ground": (6.2, 3.0)}
+    assert (made_held.start_s, made_held.length_s) == (2.6, 3.0), "the first made"
+    assert (made_other.start_s, made_other.length_s) == (6.2, 3.0), "the next free sentence"
     assert await _place_all(world, set_id, rows) == [[2.6, 5.6], [6.2, 9.2]]
     assert len(world.replay.designed_prompts()) == 2 and len(chain.operations(world)) == 2
 
@@ -371,6 +405,75 @@ async def test_o4_o7_own_prompts_one_after_another_then_no_room(world):
         [9.8, 12.8],
         [13.4, 16.4],
     ]
+
+
+async def test_o6_retrying_the_later_row_first_still_takes_another_sentence(world):
+    set_id, view = await _opened(world, own=[OWN_A, "Our home ground"])
+    first, second = _making(view, own=True)
+    world.replay.design_error = TransientError("provider timed out")
+    for row in (first, second):
+        assert _row(await chain.make(world, set_id, row.id), row.id).state == "failed"
+    world.replay.design_error = None
+    hold = Hold(world, second.prompt)
+
+    in_flight = asyncio.create_task(chain.make(world, set_id, second.id))
+    await hold.started()
+    made_first = _row(await chain.make(world, set_id, first.id), first.id)
+    hold.release.set()
+    made_second = _row(await in_flight, second.id)
+
+    assert (made_second.start_s, made_first.start_s) == (2.6, 6.2)
+    assert await _place_all(world, set_id, [first, second]) == [[2.6, 5.6], [6.2, 9.2]]
+
+
+async def test_o6_an_own_prompt_in_a_set_that_sorts_first_made_second(world):
+    late, early = (
+        uuid.UUID("ffffffff-ffff-4fff-bfff-ffffffffffff"),
+        uuid.UUID("00000000-0000-4000-8000-000000000001"),
+    )
+    chain.video_made(world)
+    for set_id in (late, early):
+        await chain.open_set(world, set_id)
+    (y,) = _making(await chain.pick(world, late, own=["Our home ground"]), own=True)
+    (x,) = _making(await chain.pick(world, early, own=[OWN_A]), own=True)
+    hold = Hold(world, y.prompt)
+
+    in_flight = asyncio.create_task(chain.make(world, late, y.id))
+    await hold.started()
+    made_x = _row(await chain.make(world, early, x.id), x.id)
+    hold.release.set()
+    made_y = _row(await in_flight, y.id)
+
+    assert (made_y.start_s, made_x.start_s) == (2.6, 6.2)
+    chain.render_pending(world)
+    for set_id, row in ((late, y), (early, x)):
+        placed = _row(await chain.make(world, set_id, row.id), row.id)
+        assert (placed.state, placed.error_code) == ("ready", None)
+
+
+async def test_o8_a_lost_request_keeps_its_window_and_others_keep_clear(world, monkeypatch):
+    set_id, view = await _opened(world, own=[OWN_A, "Our home ground"])
+    lost, other = _making(view, own=True)
+    finish = scene_set.finish_make
+
+    async def killed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise RuntimeError("the request died after the design was paid for")
+
+    monkeypatch.setattr(scene_set, "finish_make", killed)
+    with pytest.raises(RuntimeError):
+        await chain.make(world, set_id, lost.id)
+    monkeypatch.setattr(scene_set, "finish_make", finish)
+    (operation,) = chain.operations(world)
+
+    made_other = _row(await chain.make(world, set_id, other.id), other.id)
+    assert (made_other.start_s, made_other.length_s) == (6.2, 3.0), "clear of the lost one"
+    _set_row(world, lost.id, lease_until="2000-01-01T00:00:00+00:00")
+    repeat = _row(await chain.make(world, set_id, lost.id), lost.id)
+
+    assert repeat.operation_id == str(operation.id), "the paid design is followed"
+    assert (repeat.start_s, repeat.length_s) == (2.6, 3.0), "where it was designed for"
+    assert len(world.replay.designed_prompts()) == 2
+    assert await _place_all(world, set_id, [lost, other]) == [[2.6, 5.6], [6.2, 9.2]]
 
 
 async def test_o5_a_failed_own_row_holds_no_sentence_and_its_retry_takes_the_next(world):

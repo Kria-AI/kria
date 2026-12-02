@@ -35,9 +35,10 @@ daily limit: they are part of the scene she started. The row reports what the ch
 
 **Look and room** (KRI-1731). Every design is asked in the edit's own look (`scene_look`, read
 with the take: her captions' face, ink and lit-word accent); a remake and the fallback keep the
-first design's. An own prompt's first free sentence also keeps clear of what the thread's other
-scenes being made hold (``SceneSpec.taken`` and ``own_ahead``, read by the set under its lock), so
-two made at once never choose the same one. Failure list and tests:
+first design's. An own prompt's window is booked by the set under its thread lock before the
+design (``choose_window``: the first free sentence clear of every card and of what the thread's
+other scenes being made hold), so two made at once never choose the same one. Failure list and
+tests:
 ``tests/routes/test_scene_make_kri1731.py``.
 
 ``change_scene`` (KRI-1713) makes a new scene for a placed card and swaps the card's media in its
@@ -368,13 +369,11 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
     if take.host == "montage":
         return take.clip[:2] if isinstance(take.clip, tuple) else take.clip or "no_room"
     if spec.own:
-        # KRI-1731: clear of the cards and of what the scenes still being made hold.
+        if spec.window_booked and spec.start_s is not None and spec.length_s is not None:
+            # KRI-1731: the set booked it for this attempt, clear of every scene being made.
+            return spec.start_s, spec.length_s
         room = free_window(
-            take.words,
-            take_s=take.take_s,
-            length_s=OWN_SCENE_S,
-            occupied=(*take.occupied, *spec.taken),
-            skip=spec.own_ahead,
+            take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=take.occupied
         )
         return room if room is not None else "no_room"
     room = scene_window(
@@ -462,6 +461,30 @@ class SceneSetBackend:
             )
 
     # -- make ----------------------------------------------------------------------------------
+
+    def choose_window(
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        taken: tuple[tuple[float, float], ...],
+    ) -> tuple[float, float] | str | None:
+        """An own prompt's window (KRI-1731): the first free sentence clear of every card and of
+        ``taken``. Called by the set under its thread lock: it only reads the take (never that
+        lock) and calls no model. None on a Montage, whose own scenes are clips (`_window`)."""
+        from app.services.scene_ideas import free_window  # noqa: PLC0415
+
+        with sync_session() as db:
+            try:
+                take = load_take(db, owner_id, item_id)
+            except PlacementRefused as exc:
+                return exc.code
+        if take.host == "montage":
+            return None
+        room = free_window(
+            take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=(*take.occupied, *taken)
+        )
+        return room if room is not None else "no_room"
 
     def make_scene(
         self, *, owner_id: uuid.UUID, item_id: uuid.UUID, spec: SceneSpec, event_id: uuid.UUID

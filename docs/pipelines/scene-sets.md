@@ -88,12 +88,17 @@ of the video, for a build that shows a paused take (`scene_segments_available`);
 build, or an edit carrying a lane the pause cannot move, it covers its quote as before
 (docs/pipelines/generated-scenes.md, "A scene as its own segment"). An own prompt covers the first
 sentence that keeps the hook, the tail and every card clear (`free_window`), and clear of what the
-thread's other scenes being made right now hold (KRI-1731): `begin_make` reads, under the thread
-lock, the windows they keep and how many own prompts ahead of this one (by set id, then row) have
-not chosen yet (`scene_set.held_by_others`, `SceneSpec.taken`/`own_ahead`); each of those leaves
-the next free sentence to the one ahead of it. So two own prompts made at once land on two
-sentences on their first attempts, whichever the phone sends first; a failed row holds nothing,
-and with no sentence left the make fails `no_room` before any design. On a Montage (KRI-1717)
+thread's other scenes being made right now hold (KRI-1731). `begin_make` books it before the
+attempt pays for a design, under the thread lock it already holds: it asks the backend
+(`choose_window`, a quick model-free read of the take that never takes that lock) for the first
+free sentence clear of every card and of `scene_set.windows_held` (an idea's proposed window, an
+own prompt's window booked for its attempt or recorded with its operation), and keeps it on the
+row (`window_attempt`; `SceneSpec.window_booked`). Bookings happen one after another, so two own
+prompts made at once land on two sentences on their first attempts, whatever order the phone
+sends them in or whichever sets they sit in. A repeat after a lost request keeps the window its
+design was made for; a retry books afresh; a failed row holds nothing. With no sentence left the
+row fails `no_room` (retryable) and nothing is designed. A Montage books nothing (its own scenes
+are clips). On a Montage (KRI-1717)
 every scene is an own prompt that becomes a clip of the sequence: the opening, then the first
 boundary after clip 1, 2, ... not beside another scene, at a length from her song's beats
 (docs/pipelines/generated-scenes.md, "Scenes on Montage edits"); the row's `start_s` is where the
