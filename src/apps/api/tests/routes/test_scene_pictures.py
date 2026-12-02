@@ -30,7 +30,7 @@ from app.services.generated_scenes import SceneRefused, SceneRequest, request_sc
 from app.services.scene_set_backend import SceneSetBackend
 from app.services.scene_set_open import open_server_set
 from tests.kria import scene_set_chain as chain
-from tests.services.scene_harness import encoder, require_test_database
+from tests.services.scene_harness import ink_renderer, require_test_database
 
 require_test_database()
 
@@ -162,11 +162,11 @@ def _reservations(world) -> list[AiCostReservation]:  # noqa: ANN001
 
 
 class Renders:
-    """The render task's renderer (an FFmpeg stand-in) keeping what it was handed."""
+    """The render task's renderer (the FFmpeg ink stand-in) keeping what it was handed."""
 
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
-        self._encode = encoder()
+        self._encode = ink_renderer()
 
     def __call__(self, doc, out_path, *, assets=None, render_scale=1.0):  # noqa: ANN001, ANN204
         self.calls.append(

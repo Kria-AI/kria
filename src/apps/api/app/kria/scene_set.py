@@ -96,10 +96,23 @@ class SceneRow(BaseModel):
     # (picture_refused, picture_budget, picture_failed, pictures_off).
     pictures_made: int = 0
     pictures_note: str | None = None
+    # KRI-1732: what the frame check did to the scene the card shows: ``pass``, ``remade`` (its
+    # first render failed and was designed again), ``fallback`` (her own words, after two fails) or
+    # ``unchecked`` (nothing looked: budget, ledger, reply); null for no check. ``frames_codes``
+    # are the failed looks' codes, or why nothing looked. A failed row keeps the codes too.
+    frames: Literal["pass", "remade", "fallback", "unchecked"] | None = None
+    frames_codes: list[str] = Field(default_factory=list)
 
 
 # Rows written before a field existed lack it; those are read with their default.
-_DEFAULTED_ROW_KEYS = ("change", "undo_change_id", "pictures_made", "pictures_note")
+_DEFAULTED_ROW_KEYS = (
+    "change",
+    "undo_change_id",
+    "pictures_made",
+    "pictures_note",
+    "frames",
+    "frames_codes",
+)
 _STORED_ROW_KEYS = tuple(k for k in SceneRow.model_fields if k not in _DEFAULTED_ROW_KEYS)
 
 
@@ -262,6 +275,8 @@ def _row_view(row: dict[str, Any]) -> SceneRow:
         undo_change_id=undo["id"] if undo else None,
         pictures_made=row.get("pictures_made", 0),
         pictures_note=row.get("pictures_note"),
+        frames=row.get("frames"),
+        frames_codes=row.get("frames_codes") or [],
     )
 
 
@@ -537,6 +552,8 @@ async def begin_make(
             retryable=False,
             pictures_made=0,
             pictures_note=None,
+            frames=None,
+            frames_codes=[],
         )
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
         await _save(db, thread, sets, str(set_id))
@@ -577,6 +594,7 @@ async def finish_make(
         {"start_s": made.start_s, "length_s": made.length_s} if made.start_s is not None else {}
     )
     pictures = {"pictures_made": made.pictures_made, "pictures_note": made.pictures_note}
+    frames = {"frames": made.frames, "frames_codes": list(made.frames_codes)}
     if made.state == "making":
         seen = {**window, **pictures}
         if operation == row["operation_id"] and all(row.get(k) == v for k, v in seen.items()):
@@ -586,6 +604,7 @@ async def finish_make(
         row.update(
             **window,
             **pictures,
+            **frames,
             state="ready",
             operation_id=operation,
             placement_id=made.placement_id,
@@ -595,6 +614,7 @@ async def finish_make(
     else:
         row.update(
             **pictures,
+            **frames,
             state="failed",
             operation_id=operation,
             error_code=made.failure_code or "generation_failed",

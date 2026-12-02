@@ -36,7 +36,7 @@ from app.services.client_protocol import SCENE_SETS_FEATURE, set_client_features
 from app.services.phone_sources import PHONE_SOURCES_FIELD, PHONE_VISUALS_FIELD
 from app.services.scene_set_backend import SceneSetBackend
 from app.tasks.scene_render import run_scene_render
-from tests.services.scene_harness import enable_scenes, encoder, install_bucket
+from tests.services.scene_harness import enable_scenes, ink_renderer, install_bucket
 
 PROTOCOL = settings.scene_set_min_client_protocol
 GENERATION = "first"
@@ -128,6 +128,9 @@ class Replay(ModelClient):
     def __init__(self) -> None:
         self.ideas: dict[str, Any] = IDEAS
         self.designs = dict(DESIGNS)
+        # KRI-1732: the answer to a remake after a failed frame check, by prompt; a prompt not
+        # here gets its first answer again.
+        self.remakes: dict[str, Any] = {}
         self.proposer_prompts: list[str] = []
         self.designer_payloads: list[dict[str, Any]] = []
         self.on_design: Any = None
@@ -141,7 +144,9 @@ class Replay(ModelClient):
                 self.on_design(payload)
             if self.design_error is not None:
                 raise self.design_error
-            answer = self.designs[payload["untrusted"]["prompt"]]
+            prompt_ = payload["untrusted"]["prompt"]
+            remake = "repair" in payload and prompt_ in self.remakes
+            answer = self.remakes[prompt_] if remake else self.designs[prompt_]
             return ModelInvocation(raw_text=json.dumps(answer))
         self.proposer_prompts.append(prompt)
         return ModelInvocation(raw_text=json.dumps(self.ideas))
@@ -366,9 +371,10 @@ def operations(world: World) -> list[GeneratedMediaOperation]:
 
 
 def render_pending(world: World, render: Any = None) -> list[str]:
-    """Run the real render task for every pending scene (the worker's part)."""
+    """Run the real render task for every pending scene (the worker's part). The default
+    stand-in draws each scene's texts, so its frame check passes."""
     return [
-        run_scene_render(op.id, render=render or encoder())
+        run_scene_render(op.id, render=render or ink_renderer())
         for op in operations(world)
         if op.state == "pending"
     ]
