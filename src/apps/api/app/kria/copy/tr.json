@@ -1817,6 +1817,7 @@
     "Your text covers your face: I found no spot clear of it": "Yazın yüzünün üstünde kalıyor: yüzünü açıkta bırakan bir yer bulamadım",
     "Your text ends at {exc_required_duration_s:g}s, past the {exc_requested_duration_s:g}s you asked for. Keep the video at least {exc_minimum_duration_s:g}s, or should I retime the text? Nothing was changed.": "Yazıların {exc_required_duration_s:g}. saniyede bitiyor. Videoyu en az {exc_minimum_duration_s:g} saniye mi tutayım, yoksa yazıların zamanlamasını değiştirebilir miyim? Hiçbir şey değişmedi.",
     "Your text is on the video as you wrote it. I didn't change how it looks because I wasn't sure what you meant. Tell me what you'd like and I'll change it.": "Yazın videoda senin yazdığın gibi duruyor. Ne demek istediğinden emin olamadığım için görünümünü değiştirmedim. Ne istediğini söyle, değiştireyim.",
+    "Your video can open with a title.": "Videon bir başlıkla açılabilir.",
     "Your video changed — reopen the editor and try again.": "Videon değişti. Editörü yeniden açıp tekrar dene.",
     "Your video couldn't be started. Give it another go.": "Videon başlatılamadı. Bir kez daha dene.",
     "Your video has no sound, so there's nothing to caption or cut.": "Videonda hiç ses yok, o yüzden altyazı eklenecek ya da kesilecek bir şey yok.",
