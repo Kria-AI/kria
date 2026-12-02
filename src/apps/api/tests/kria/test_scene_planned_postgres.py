@@ -26,6 +26,8 @@ P15 A video that is not the first: the planned sets stay with the first, and the
     open offers the new video as before.
 P16 She types a follow-up before answering: the phone closes the ask, so the made video is
     offered scenes again instead of getting none.
+P17 A scene whose render failed its frame look when the video is made: the render-ready open
+    pays for no remake; the phone's make owns it.
 """
 
 from __future__ import annotations
@@ -132,6 +134,30 @@ def test_p4_an_asked_scene_the_timing_rules_drop_is_logged(monkeypatch, caplog):
     assert open_planned_set(world.thread_id) == "no_ideas"
     assert logged and logged[0][0] == "scene_set_planned_asked_dropped"
     assert logged[0][1]["reasons"] == ["not_said"]
+
+
+def test_p17_the_render_ready_open_pays_for_no_remake(monkeypatch):
+    """A flat render fails its frame look; settling it here would design a remake."""
+    from tests.services.scene_harness import encoder
+
+    world = chain.seed(monkeypatch)
+
+    async def go() -> None:
+        assert open_planned_set(world.thread_id) == "opened"
+        ids = chain.set_ids(world)
+        named, _ideas = _offer(world)
+        await chain.make(world, ids["named"], named["scenes"][0]["id"])
+        assert [
+            chain.run_scene_render(op.id, render=encoder()) for op in chain.operations(world)
+        ] == ["failed"]
+        designed = len(world.replay.designer_payloads)
+        chain.approved(world)
+        chain.video_made(world, "first")
+        assert open_server_set(world.thread_id) == "planned"
+        assert len(world.replay.designer_payloads) == designed
+        assert chain.newest(world)[str(ids["named"])]["scenes"][0]["state"] == "making"
+
+    _run(go())
 
 
 def test_p5_p9_a_scene_not_ready_never_holds_the_video_and_is_added_after_it(monkeypatch):

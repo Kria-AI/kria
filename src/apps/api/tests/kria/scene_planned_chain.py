@@ -438,13 +438,20 @@ def render_first_video(world: World, job_id: uuid.UUID) -> Any:
     from tests.tasks.test_phone_subtitled_narrated_dispatch import _setup_subtitled
 
     real = planned_scenes.ready_for_job
+    real_pool = ogm._load_ready_pool_assets
     dispatched = str(job_id)
     with pytest.MonkeyPatch.context() as mp:
         job, *_ = _setup_subtitled(mp, transcript_words=whisper_words(), duration_s=TAKE_S)
         _flags(mp, world.user_id)
         mp.setattr(ogm.settings, "gemini_api_key", "", raising=False)
         mp.setattr(ogm, "sample_face_regions", lambda *a, **k: ([], {"attempted": 0}))
-        mp.setattr(ogm, "_load_ready_pool_assets", lambda *a, **k: [])
+        # Her Visuals as the worker reads them: the made scenes are in the pool, so the generic
+        # pass must leave them to the planned cards.
+        mp.setattr(
+            ogm,
+            "_load_ready_pool_assets",
+            lambda _open, **_: real_pool(sync_session, job_id=dispatched),
+        )
         mp.setattr(pt, "record_pipeline_event", lambda *a, **k: None)
         mp.setattr(phone_visuals_mod, "bind_phone_visual_assets", _bind)
         mp.setattr(
@@ -635,8 +642,8 @@ async def run_done_when(world: World) -> dict[str, Any]:
     scene_ids = set(assets.values())
     by_asset = {p["asset_id"]: p["window"] for p in played}
     check(
-        "the first video carries both scenes, full screen and muted",
-        set(by_asset) >= scene_ids
+        "the first video carries both scenes once each, full screen and muted",
+        sorted(p["asset_id"] for p in played if p["asset_id"] in scene_ids) == sorted(scene_ids)
         and all(p["muted"] for p in played if p["asset_id"] in scene_ids),
         played,
     )

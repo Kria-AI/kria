@@ -40,6 +40,7 @@ from app.models import (
     CreatorAgentApproval,
     CreatorAgentTurn,
     CreatorEditDraft,
+    GeneratedMediaOperation,
     PlanItem,
 )
 from app.services import scene_pictures
@@ -343,7 +344,7 @@ def _walked_away(db, thread_id: uuid.UUID, key: str, rec: dict[str, Any]) -> boo
 
 def settle_planned(thread_id: uuid.UUID) -> bool:
     """When the thread's first video is made: bind its planned sets to it and settle every picked
-    scene whose operation exists (never one that would need a design: the phone's make owns
+    scene whose render is ready (never one that would need a design: the phone's make owns
     that). True when the newest video is the one the planned sets were for and their ask is still
     hers to answer, so the render-ready open offers it nothing more; an ask she typed past is
     offered again for the video."""
@@ -357,13 +358,24 @@ def settle_planned(thread_id: uuid.UUID) -> bool:
         if any(rec.get("video") not in (None, generation) for rec in planned.values()):
             return False
         sets = copy.deepcopy((thread.state or {}).get(scene_set.STATE_KEY) or {})
+        # Only a scene whose render is ready: following any other could pay for a remake here
+        # (a failed frame look), which the phone's make owns.
+        ready = {
+            str(op_id)
+            for op_id in db.scalars(
+                select(GeneratedMediaOperation.id).where(
+                    GeneratedMediaOperation.plan_item_id == thread.active_plan_item_id,
+                    GeneratedMediaOperation.state == "ready",
+                )
+            )
+        }
         work = []
         for key in planned:
             sets[key]["video"] = generation
             work += [
                 (key, row["id"], row["attempt"], scene_set.row_spec(row, sets[key]))
                 for row in sets[key]["scenes"]
-                if row["state"] == "making" and row["operation_id"]
+                if row["state"] == "making" and row["operation_id"] in ready
             ]
         thread.state = {**(thread.state or {}), scene_set.STATE_KEY: sets}
         owner_id, item_id = thread.creator_id, thread.active_plan_item_id
