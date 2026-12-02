@@ -20,6 +20,7 @@ ideas = propose_scene_ideas(
     clips=[SceneClip(media_id, analysis_dict, kind="video")],  # read through clip_record
     include_facts=False,    # clip facts in the clip view (settings.clip_facts_for(...))
     occupied=[(12.0, 15.5)],  # existing full-screen card windows, (start_s, end_s) on the take clock
+    segments=True,          # False on a Voiceover edit (KRI-1717): no pause offered, a segment answer is a cover
     run_agent=None,         # SceneRunner for replay; None runs nova.plan.scene_proposer
     ctx=None,               # RunContext for the real run
 )

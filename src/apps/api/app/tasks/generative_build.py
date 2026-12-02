@@ -8613,7 +8613,9 @@ def _run_phone_unified_montage_job(
         raise UnsupportedPhonePlan(message) from asked
     if venue_text:
         from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
-        from app.services.creation_text_composition import CreationTextCompositionError  # noqa: PLC0415
+        from app.services.creation_text_composition import (
+            CreationTextCompositionError,  # noqa: PLC0415
+        )
 
         rows = compile_proposal_execution_plan(plan.snapshot)["text_elements"]
         title_end = next((row["end_s"] for row in rows if row["id"] == "guided-title"), None)
@@ -20721,6 +20723,15 @@ def _run_phone_narrated_job(
         }
         if caption_translation_receipt is not None:
             new_entry["caption_translation"] = caption_translation_receipt  # KRI-1501
+        if settings.generated_scenes_for(job.user_id):
+            # KRI-1717: scene ideas quote her voiceover. The caption cues cannot stand in: they
+            # may be translated, dropped or edited, and nothing else keeps the words.
+            from app.services.scene_host import (  # noqa: PLC0415
+                NARRATION_WORDS_FIELD,
+                narration_word_rows,
+            )
+
+            new_entry[NARRATION_WORDS_FIELD] = narration_word_rows(transcript.words)
         if title_elements or spoken_rows:
             new_entry["narrated_title_text_elements"] = title_elements + spoken_rows
         if intro_look_receipt:

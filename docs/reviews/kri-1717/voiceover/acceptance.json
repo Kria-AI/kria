@@ -1,0 +1,39 @@
+{
+  "ticket": "KRI-1717",
+  "done_when": "One simulator export per edit type with a scene: a Voiceover edit with a scene covering part of her voiceover.",
+  "source": "a Voiceover edit of two silent colour clips (5 s each) under her recorded voice: three macOS `say` sentences over a 340 Hz pilot tone, 10 s; the reference scene football_formation (6 s)",
+  "voiceover_sentences": [
+    {
+      "text": "We lined up in a four three three today.",
+      "start_s": 0.4,
+      "end_s": 2.643
+    },
+    {
+      "text": "Watch the left winger cut inside behind their full back.",
+      "start_s": 2.893,
+      "end_s": 5.925
+    },
+    {
+      "text": "That run is what broke the game open in the second half.",
+      "start_s": 6.175,
+      "end_s": 9.041
+    }
+  ],
+  "picked_idea": {
+    "quote": "Watch the left winger cut inside",
+    "answered_mode": "segment",
+    "length_s": 4.0
+  },
+  "expected": {
+    "idea_mode": "cover",
+    "scene_window_s": [
+      2.893,
+      6.893
+    ],
+    "why_window": "the cover starts at the quote's first word (2.893 s, after the 2.5 s hook) and plays its 4 s",
+    "video_length_s": 10.0,
+    "picture": "footage before the window, the scene inside it, footage after it",
+    "voice": "her voice at one level under the scene and around it; the narration track as pinned before the Save",
+    "captions": "keep running over the scene"
+  }
+}
