@@ -96,6 +96,11 @@ _POSITION_WORDS = {
 }
 
 
+# A centred asked caption wraps at the generated look's width (`generation_caption_look`), not
+# the narrower side width.
+_CENTRED_WIDTH = 0.68
+
+
 def _zone_x(alignment: str) -> tuple[float, float]:
     from app.pipeline.phone_captions import CaptionGuides  # noqa: PLC0415 - keeps this module light
 
@@ -104,7 +109,7 @@ def _zone_x(alignment: str) -> tuple[float, float]:
         return CaptionGuides.LEFT_EDGE, CaptionGuides.LEFT_EDGE + width
     if alignment == "right":
         return CaptionGuides.RIGHT_EDGE - width, CaptionGuides.RIGHT_EDGE
-    return CaptionGuides.CENTER - width / 2, CaptionGuides.CENTER + width / 2
+    return CaptionGuides.CENTER - _CENTRED_WIDTH / 2, CaptionGuides.CENTER + _CENTRED_WIDTH / 2
 
 
 # Where each asked position puts the caption block on the canvas (x0, y0, x1, y1): x from

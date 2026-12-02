@@ -620,15 +620,15 @@ import KriaMediaEngine
         }
     }
 
-    /// Left starts at 0.16 and right ends at 0.84 of the frame, mirrored. The cloud ASS burn keeps its own
-    /// margins (80 / 1000 of 1080) and is not changed with these guides.
+    /// Left starts at 0.22 and right ends at 0.78 of the frame, mirrored and clear of the Kria mark (KRI-1703). The
+    /// cloud ASS burn keeps its own margins (80 / 1000 of 1080) and is not changed with these guides.
     func testCaptionAlignmentUsesTheMirroredFrameGuides() throws {
         let source = ResolvedEditorSource(clipIndex: 0, mediaID: "original", asset: MediaAsset(id: "local", relativePath: "original.mov",
             fingerprint: AssetFingerprint(hex: String(repeating: "a", count: 64), byteCount: 100)), url: URL(fileURLWithPath: "/fixture/original.mov"))
         let clip = EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: 0, start: 0, end: 3,
             trimIn: 0, trimOut: 3, sourceDuration: 3, slotID: "slot")
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
-        for (alignment, anchor) in [("left", 0.16 * 1080), ("center", 540.0), ("right", 0.84 * 1080)] {
+        for (alignment, anchor) in [("left", 0.22 * 1080), ("center", 540.0), ("right", 0.78 * 1080)] {
             let document = EditorDocument(captionMeta: ["appearance": .object(["alignment": .string(alignment), "highlight_spoken_word": .bool(false)])],
                 captionCues: [.init(id: "cue", startS: 0, endS: 2, text: "One more game")])
             let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0, end: 2)

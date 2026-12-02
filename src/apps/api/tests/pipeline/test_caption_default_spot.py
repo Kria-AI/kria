@@ -108,18 +108,18 @@ def test_an_asked_size_is_drawn_as_asked_at_the_default_spot():
 @pytest.mark.parametrize(
     ("policy", "anchor", "x_max", "y_max"),
     [
-        pytest.param({"caption_ask": {"position": "top_left"}}, "left", 0.2, 0.3, id="asked"),
+        pytest.param({"caption_ask": {"position": "top_left"}}, "left", 0.25, 0.3, id="asked"),
         pytest.param(
             {"preferences": {"caption": {"position": "top_left"}}},
             "left",
-            0.2,
+            0.25,
             0.3,
             id="saved-account-spot",
         ),
         pytest.param(
             {"requested": {"caption": {"position": "top_left"}}},
             "left",
-            0.2,
+            0.25,
             0.3,
             id="named-this-turn",
         ),

@@ -1021,9 +1021,17 @@ def _candidates(
                 y = max(0.12, y - max(0.0, 0.86 - float(original.get("y_frac") or 0.86)))
         elif position.startswith("top"):
             y += offset
-        if alignment == "right" and position != "authored":
+        # KRI-1703: a side caption is drawn on its guide at the side width
+        # (`generation_caption_look` moves it there), so it is measured there too, or a face
+        # clear at 0.06 ends up under it.
+        caption_side = role == "caption" and alignment in {"left", "right"}
+        if caption_side:
+            from app.pipeline.phone_captions import CaptionGuides  # noqa: PLC0415 - import cycle
+        if caption_side and position != "authored":
+            x = CaptionGuides.x_for(alignment)
+        elif alignment == "right" and position != "authored":
             x = 0.82  # provisional platform action-rail keep-out
-        if alignment == "left" and position != "authored":
+        elif alignment == "left" and position != "authored":
             x = 0.06
         row.update(position="custom", x_frac=x, y_frac=y, alignment=alignment)
         row["max_width_frac"] = (
@@ -1033,6 +1041,8 @@ def _candidates(
         )
         if "max_width_frac" in authored:
             row["max_width_frac"] = original["max_width_frac"]
+        if caption_side:
+            row["max_width_frac"] = CaptionGuides.width_fraction(row["max_width_frac"], alignment)
         sizes = (
             [int(original["size_px"])]
             if "size_px" in authored

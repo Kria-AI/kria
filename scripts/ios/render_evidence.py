@@ -36,6 +36,8 @@ TESTS = (
     "RenderedOriginalClockTests",
     "SavedDraftPreviewRangeTests",
     "CaptionAnimationTests/testScopedCaptionsMatchSyntheticPreviewAndExportPixels",
+    # KRI-1703: six cases, each a live preview plus two exports (the preview and the server recipe), ~130 s.
+    "CaptionAlignmentParityTests",
     # Exports a 92-second source in real time to prove the slide-post
     # 90-second cap: 172 s of the PR unit leg (run 44481108406, 2026-11-19),
     # the slowest single unit test by a factor of two.
@@ -61,9 +63,11 @@ TRIGGER_PREFIXES = (
     "src/apps/ios/Tests/KriaTests/RenderedOriginalClockTests.swift",
     "src/apps/ios/Tests/KriaTests/SavedDraftPreviewRangeTests.swift",
     "src/apps/ios/Tests/KriaTests/CaptionAnimationTests.swift",
+    "src/apps/ios/Tests/KriaTests/CaptionAlignmentParityTests.swift",
     "src/apps/ios/Tests/KriaTests/SlidePostVideoRenderTests.swift",
     "src/apps/ios/Tests/Fixtures/DurationTextPreservation.json",
     "src/apps/ios/Tests/Fixtures/ReferenceStyleSave.json",
+    "src/apps/ios/Tests/Fixtures/KRI1703CaptionAlignment.json",
     "src/apps/web/public/fonts/",
 )
 
