@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.121.0] - 2026-12-02
+
+### Changed
+- feat(scenes): tell the designer the earlier design on Try again (KRI-1713) (#2654) <!-- release-pr: 2654 -->
+
+## [0.91.120.0] - 2026-12-02
+
+### Fixed
+- fix(scenes): chat and the Save hold a scene to one rule; a closed card gate offers no scene (KRI-1731) (#2659) <!-- release-pr: 2659 -->
+
+## [0.91.119.0] - 2026-12-02
+
+### Fixed
+- fix(slides): second AI chat edit no longer refused after the JSONB round trip (KRI-1742) (#2658) <!-- release-pr: 2658 -->
+
 ## [0.91.118.0] - 2026-12-02
 
 ### Changed

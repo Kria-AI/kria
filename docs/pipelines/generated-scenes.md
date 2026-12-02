@@ -208,7 +208,11 @@ design_scene(
 - **Input.** `SceneDesignInput(language, prompt, passage=[PassageWord(text, start_s, end_s)],
   facts=[str], look=SceneLook(font, ink, accent, background))`. The passage's span is the
   scene's length (60 to 240 frames); the server owns `duration_frames`. The prompt is the idea
-  she picked or wrote, so its figures count as hers.
+  she picked or wrote, so its figures count as hers. `earlier` (Try again only, KRI-1713) is the
+  scene she is replacing, built by `earlier_scene(stored_doc)`. It adds a `try_again` key (a fixed
+  ask for a clearly different scene, with the earlier background type and node kinds) and
+  `untrusted.earlier_words` (its words, never a fact source). Without it the request is
+  byte-identical to before, so the pinned cassettes still replay.
 - **Answer.** `{"scene": SceneDoc, "facts": [{"shown", "source", "quote"}]}`: data only, no
   response schema (the recursive document is checked by `check_scene_doc` instead).
 - **Gates, in order.** Duration set by the server; faces outside `SCENE_FONTS` set to the edit's

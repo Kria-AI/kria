@@ -17,7 +17,10 @@ failure list), real routes on real Postgres with a recorder for the backend.
 `GENERATED_SCENES_ENABLED` (kill switch) AND `GENERATED_SCENES_USER_IDS` (JSON list; empty admits
 nobody, `["*"]` every account), both default off and defined once, with the scene asset (KRI-1706, `generated_scenes_for` is the one
 allowlist check). Also required: a scene backend registered
-(`scene_backend.register_backend`), a build at `SCENE_SET_MIN_CLIENT_PROTOCOL` (default 67; `999` = kill switch)
+(`scene_backend.register_backend`), the full-screen video card a scene rides on
+(`PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and `phone_subtitled_video_overlays_supported()`; the
+account switch plus these is `generated_scenes_available`, the one check the capability, every route
+and the server's own open read, KRI-1731), a build at `SCENE_SET_MIN_CLIENT_PROTOCOL` (default 67; `999` = kill switch)
 that names `sceneSets` in `X-Kria-Client-Features`. Anything missing: every route is a 404 (a build
 below the protocol or without the token gets a 426 on a write), `scene_sets` on
 `GET /creation-threads/capabilities` is false and `scene_set` events are left out of that build's
@@ -48,7 +51,8 @@ video's clock: the speaker's cleanup cut and every pause (her inserted clips, sc
 part) move them off the take's seconds. `scene_placement.Clock` (KRI-1715) maps between the two:
 the ideas see every card on the take's clock, and a scene is placed on the video's. Every card's window is taken, on top of the video or full screen: a Save
 refuses a full-screen card that overlaps any card (`overlay_apply.validate_fullscreen_constraints`),
-while the chat compiler checks full-screen cards only against each other. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
+and the chat compiler calls that same function on every card an op touches (KRI-1731), so a placement
+or a chat `add_overlay` the Save would refuse is refused before any draft is written. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
 place every scene a second early.
 
 **Spend.** Opening a set pays for one proposer call and nothing else. A make looks up the attempt's
@@ -184,7 +188,7 @@ for every scene still `making`.
 
 ## Changing a made scene (KRI-1713)
 
-Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure list C1 to C12),
+Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure list C1 to C21),
 `app/pipeline/scene_words.py` (a scene's words and the reworded document), the three routes below in
 `app/routes/scene_sets.py`, and `SceneSetBackend.change_scene` / `undo_change`. Guard:
 `tests/routes/test_scene_change.py`. Replay: `make kria-replay FIXTURE=kri1713_scene_change`
@@ -198,6 +202,10 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   is on the video's clock; `scene_placement.card_window` maps it back onto the take's
   (`Clock.to_original`, KRI-1715), where the words are. Try again
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
+  Try again also tells the designer the scene the card shows (`earlier_scene`: its background
+  type, node and part kinds, and its words under `untrusted`) and asks for a clearly different
+  one. Its remake after a failed frame check keeps that. Edit prompt, a make, and a scene an
+  older schema made send none, so their requests are byte-identical to before.
 - **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
   fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
   (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
@@ -372,5 +380,3 @@ Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
 - Whether scene ideas are also a suggestion card kind (AI suggestion blocks, one tap opens a set) is
   undecided; `scene_set` is in the suggestion chips' bookkeeping list so a set never counts as an
   open question.
-- `scene_sets` on `GET /creation-threads/capabilities` does not check the full-screen video card
-  gate (`generated_scenes_available`); with that gate closed the open route answers 502.

@@ -40,6 +40,7 @@ from app.services.client_protocol import (
     current_client_features,
     current_client_protocol,
 )
+from app.services.generated_scenes import generated_scenes_available
 from app.services.scene_ideas import SceneIdeas
 from app.services.scene_pictures import PICTURE_PRICE_USD
 
@@ -217,9 +218,11 @@ def build_ok(protocol: int | None, features: frozenset[str]) -> bool:
 
 
 def capability(user_id: Any, native_client: bool, protocol: int | None) -> bool:
+    """Does the app draw scenes for this account (the chat card and the editor's scene changes)?
+    The same gate as every scene route (`admit`), so a card the app draws is never answered 404."""
     return bool(
         native_client
-        and settings.generated_scenes_for(user_id)
+        and generated_scenes_available(user_id)
         and scene_backend.backend() is not None
         and build_ok(protocol, current_client_features())
     )
@@ -236,9 +239,11 @@ def visible_events(rows: list[Any]) -> list[Any]:
 
 def admit(user_id: Any, native_client: bool, protocol: int | None) -> scene_backend.SceneBackend:
     backend = scene_backend.backend()
+    # `generated_scenes_available`, not the account switch alone: with the full-screen video card
+    # gate closed nothing could be placed, and the open route answered 502 (KRI-1731).
     if not (
         native_client
-        and settings.generated_scenes_for(user_id)
+        and generated_scenes_available(user_id)
         and settings.scene_set_min_client_protocol < 999
         and backend is not None
     ):
