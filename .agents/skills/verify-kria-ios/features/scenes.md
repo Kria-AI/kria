@@ -31,6 +31,30 @@ that agrees (`[pictures yes]` in the title), a set offering none that shows no
 notice and sends no yes (`[pictures no]`), and a missing picture's note on a row
 that is still added. Read the result bundle and screenshots.
 
+## A changed scene in the exported video (KRI-1713)
+
+`SceneChangeExportUITests` needs a folder the server code made, so no `drive` runs it. After `launch`
+and `doctor`, run it on the helper's simulator and build:
+
+```bash
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --mode change \
+  --scene comparison --words 'nodes.0.text=Rent or buy in Porto?' --out /abs/folder
+TEST_RUNNER_KRIA_E2E_DIR=/abs/folder xcodebuild -project src/apps/ios/Kria.xcodeproj -scheme Kria \
+  -derivedDataPath .dev/verify-kria-ios/ios-build -skipPackagePluginValidation CODE_SIGNING_ALLOWED=NO \
+  -destination "platform=iOS Simulator,id=$(cat .dev/verify-kria-ios/simulator)" -parallel-testing-enabled NO \
+  -only-testing:KriaUITests/SceneChangeExportUITests -resultBundlePath /abs/folder/native.xcresult \
+  test-without-building
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out /abs/folder
+```
+
+The creator makes the scene in the chat, changes its title with Edit words, opens the editor from the
+card, saves and exports; then changes it with Edit prompt, saves and exports again. A phone Talking edit
+exports this iPhone's render of the saved recipe, so the app's device render runs with the real engine;
+its sources are the folder's files and its upload is a stub publish. The app copies each export to
+`editor-export-<n>.mp4` with the route it took. `check` writes `check/report.json`, the frames and
+`check/montage.png`. The stub (`SceneChangeExportFixture`) serves what the server code wrote; the Edit
+prompt scene is a second reference document, not a designer call.
+
 ## Gotchas
 
 The fixture server (`SceneSetUITestFixture`) stands in for the scene routes.

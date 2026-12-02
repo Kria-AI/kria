@@ -323,6 +323,13 @@ closes the actions and Undo while any of them, or a change the thread shows in f
   placed one is drawn instead of skipped.
 - Fixture: `KRIA_CHAT_SCENE_CHANGE=hold|elsewhere|outdated|fail`; `KRIA_EDITOR_SCENE_CARD=<card id>` makes
   an editor fixture card a made scene held by an in-process stub.
+- From the tap to the export: `SceneChangeExportUITests` makes a scene in the chat, changes it with Edit words,
+  saves and exports from the editor, then changes it with Edit prompt, saves and exports again. Each export is this
+  iPhone's render of the recipe the Save pinned. Its inputs come from the server code
+  (`scripts/ios/generated-scene-render-e2e.py prepare --mode change`, served by `SceneChangeExportFixture` under
+  `KRIA_SCENE_CHANGE_DIR`), and `check` holds both exports to the card's window. It runs only in the
+  `kri-1713-scene-change-export` journey step on the nightly `creation` leg (`journey_only` in
+  `scripts/ios/ui-test-groups.json`).
 
 **Pictures on the iPhone (KRI-1738).** When `max_pictures` is above 0 and `picture_price_usd` is set, the ideas card
 draws one notice for the set above its confirm: Kria may make up to that many pictures for each scene, at the price

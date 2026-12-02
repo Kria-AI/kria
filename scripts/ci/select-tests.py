@@ -140,6 +140,7 @@ LEG_JOURNEYS = {
         "kri-492-length-ownership",
         "kri-669-gameday",
         "kri-689-clip-speed",
+        "kri-1713-scene-change-export",
         "kri-729-camera-roll-recommendations",
     ),
     "screens": (
