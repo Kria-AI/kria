@@ -385,6 +385,51 @@ src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare 
 src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
 ```
 
+## Scenes on Voiceover edits (KRI-1717)
+
+A phone Voiceover edit (`narrated`) takes a scene as a cover: the scene replaces the picture over
+part of her recorded voiceover, and the voice, the captions and the video's length stay as they
+are. Nothing pauses a Voiceover edit, so an idea is always a cover (a `segment` answer is kept as a
+cover over its quote, also for a build that shows a paused take). Code:
+`app/services/scene_host.py` (which edits take a scene, and her words on the video's clock).
+
+- **Host.** `scene_host(variant)`: `talking` for a phone `subtitled` edit, `voiceover` for a phone
+  `narrated` edit while its editor lanes are open (`phone_voiceover_editor_lanes_supported`,
+  server side), else none (not offered). `scene_placement.Editable.host` carries it; the montage
+  `voiceover` archetype (a montage under a recorded voice) is not a host.
+- **Words.** `_run_phone_narrated_job` keeps the words the render aligned to (cleaned or raw) as
+  `narration_words` (`{word, start_s, end_s}` on the recording's clock), only for an account
+  `GENERATED_SCENES_ENABLED` and `GENERATED_SCENES_USER_IDS` admit; for anyone else the variant
+  is unchanged. `voiceover_take` maps them through the pinned recipe's `narration-voice` clip
+  (`timeline_start`, `source_start`, `source_duration`) onto the video's clock and leaves out what
+  a shorter video no longer plays. A Voiceover edit with no kept words gets no ideas
+  (`no_speech`, no model call) and her own prompt finds no room. Caption cues are never read:
+  they may be translated, dropped or edited.
+- **Cards.** A never-Saved Voiceover edit keeps the cards its first render compiled in the pinned
+  recipe only. `scene_placement.edit_base` derives them as the editor read does, so a scene's
+  draft keeps them and the ideas and placement keep clear of them.
+- **Save.** The creator's Save pins the scene (`generated_overlay_pool.pins_for`; chat's own pool
+  stays Talking) and recompiles the Voiceover lanes (`phone_narrated_plan.replace_editor_lanes`):
+  the scene plays muted on the `subtitled-fullscreen` track over the footage; the `narration`
+  track is untouched.
+- **Not changed.** The proposer's prompt (its `pause ok` column reads "no" on every sentence), the
+  designer, the frame check, Edit prompt / Try again / Edit words (KRI-1713), Undo, and the
+  planned-before-video open (KRI-1716), which stays Talking only.
+
+Failure list V1 to V7 and its tests: `tests/routes/test_scene_voiceover.py`; the words a render
+keeps: `test_narrated_keeps_*` in `tests/tasks/test_phone_subtitled_narrated_dispatch.py`.
+Simulator export:
+
+```bash
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --mode voiceover --out DIR
+# then the printed xcodebuild command (testVoiceoverNarrationRendersOnTheIPhone), then:
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
+```
+
+`check` holds the export to her footage before the scene, the scene over the passage (a different
+scene is the control that must fail), her footage after it, the video's length, and her voice at
+one level under the scene and around it (one second silenced is the control that must fail).
+
 ## Variety, reference intake and the frame check (KRI-1718)
 
 Three dev and CI tools keep designed scenes varied and catch a bad render before the creator

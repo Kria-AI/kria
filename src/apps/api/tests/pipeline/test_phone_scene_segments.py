@@ -190,6 +190,6 @@ def test_on_an_edit_with_two_takes_the_scene_sets_clock_keeps_her_seconds():
         make_device_request(job_id=job.id, variant_id="subtitled", revision=1, recipe=recipe),
         base_generation="first",
     )
-    ed = SimpleNamespace(job=job, variant_key="subtitled")
+    ed = SimpleNamespace(job=job, variant_key="subtitled", host="talking")
     # The second take's words (past the first take's 11 kept seconds) are not clamped.
     assert clock(ed, {}).to_video(14.0) == pytest.approx(14.0)

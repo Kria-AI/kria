@@ -32,6 +32,13 @@ window), and the export must show the NEW words where the old ones were. The wro
 control is the scene before the change: on the pixels where the two scenes differ, the export
 must match the new words and not the old ones.
 
+KRI-1717, `prepare --mode voiceover`: a Voiceover (``narrated``) edit of two silent colour clips
+under her recorded voice (the same three sentences and pilot tone). The idea quotes her kept
+voiceover words, a ``segment`` answer stays a cover, chat's ``add_overlay`` places it on the scene
+base and the editor Save recompiles the Voiceover lanes. The export runs through
+`testVoiceoverNarrationRendersOnTheIPhone` (case ``narration``); `check` holds the frames to the
+footage, the scene and the footage again, and the voice to one level under the scene and around it.
+
 KRI-1737, `prepare --mode segment` also writes `editor-preview.json`: the sections and receipt the
 iPhone editor reads after the Save. `SceneSegmentPreviewE2ETests` builds the editor's live preview
 from it (the take paused for each scene row, the row drawn full screen over the gap), exports that
@@ -496,6 +503,381 @@ def check(args: argparse.Namespace) -> None:
         "duration_s": duration,
         "diffs": diffs,
         "audio_worst_deviation_from_take_under_scene": deviation,
+        "audio_control_deviation_with_one_second_silenced": cut_deviation,
+        "checks": checks,
+        "frames": {name: str(folder / f"{name}.png") for name in frames},
+    }
+    montage = Image.new("RGB", (3 * 360, 640))
+    for index, name in enumerate(("before", "scene", "after")):
+        montage.paste(frames[name].resize((360, 640)), (index * 360, 0))
+    montage.save(folder / "montage.png")
+    report["montage"] = str(folder / "montage.png")
+    (folder / "report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+    if not all(checks.values()):
+        sys.exit(1)
+
+
+VOICE_ITEM = "item"
+FOOTAGE = (("footage-0", "0x2a9d8f"), ("footage-1", "0xe76f51"))
+VOICE_QUOTE = "Watch the left winger cut inside"
+
+
+def _footage(
+    out: Path, media_id: str, color: str, seconds: float
+) -> tuple[Path, PhoneSourceBinding]:
+    """A silent portrait clip of one colour: the footage her voiceover plays over."""
+    import hashlib
+
+    path = out / f"{media_id}.mp4"
+    _ffmpeg(
+        *("-f", "lavfi", "-i", f"color=c={color}:s=1080x1920:r=30:d={seconds}"),
+        *("-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(path)),
+    )
+    probe = probed_phone_video(path)
+    return path, PhoneSourceBinding(
+        media_id=media_id,
+        proxy_path=f"users/owner/creation/analysis-proxy-{media_id}.mp4",
+        generation="101",
+        original=OriginalMediaDescriptor(
+            sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+            byte_count=path.stat().st_size,
+            duration_s=probe["duration_s"],
+            width=probe["width"],
+            height=probe["height"],
+            has_audio=False,
+        ),
+    )
+
+
+def _spoken_words(cues: list[dict]) -> list[dict]:
+    """Each sentence's words timed by their share of it, as the render keeps them."""
+    words = []
+    for cue in cues:
+        parts = cue["text"].split()
+        step = (cue["end_s"] - cue["start_s"]) / len(parts)
+        words += [
+            {
+                "word": part,
+                "start_s": round(cue["start_s"] + i * step, 3),
+                "end_s": round(cue["start_s"] + (i + 1) * step, 3),
+            }
+            for i, part in enumerate(parts)
+        ]
+    return words
+
+
+def prepare_voiceover(args: argparse.Namespace) -> None:
+    """KRI-1717: a scene covers part of a Voiceover edit and her voice runs on under it.
+
+    The creator's path on a pinned ``narrated`` job: the idea quotes her kept voiceover words
+    (`scene_host.voiceover_take`, the proposer's answer replayed as a ``segment`` that a Voiceover
+    edit keeps as a cover), chat's ``add_overlay`` on the scene base (`scene_placement.edit_base`),
+    then the editor Save (`prepare_editor_commit`, the Voiceover lanes recompile)."""
+    import hashlib
+
+    from app.agents.scene_proposer import ProposedScene, SceneProposerOutput
+    from app.kria.render_assets import RenderFingerprint
+    from app.pipeline.phone_narrated_plan import NarratedPhoneStep, compile_phone_narrated_plan
+    from app.pipeline.phone_recipe_shared import PhoneNarrationBed
+    from app.routes import generative_jobs as gj
+    from app.services.device_render import device_status, pin_device_request
+    from app.services.kria_editor_ops import (
+        compile_editor_ops,
+        editor_payload_dump,
+        merge_editor_draft,
+    )
+    from app.services.phone_sources import PHONE_SOURCES_FIELD, PHONE_VISUALS_FIELD
+    from app.services.scene_host import scene_host, voiceover_take
+    from app.services.scene_ideas import propose_scene_ideas
+    from app.services.scene_placement import edit_base
+
+    out: Path = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    take, cues = _speaker(out)
+    voice = out / "voice.m4a"
+    _ffmpeg("-i", str(take), "-vn", "-c:a", "aac", "-b:a", "192k", str(voice))
+    half = SPEAKER_SECONDS / 2
+    footage = [_footage(out, media_id, color, half) for media_id, color in FOOTAGE]
+    bindings = tuple(binding for _, binding in footage)
+    bed = PhoneNarrationBed(
+        plan_item_id=VOICE_ITEM,
+        generation="9",
+        fingerprint=RenderFingerprint(
+            sha256=hashlib.sha256(voice.read_bytes()).hexdigest(),
+            byte_count=voice.stat().st_size,
+        ),
+        duration_s=_duration(voice),
+    )
+    for flag in (
+        "phone_rendering_enabled",
+        "sound_effects_enabled",
+        "media_overlays_enabled",
+        "phone_voiceover_editor_lanes_enabled",
+        "phone_subtitled_media_lanes_enabled",
+        "generated_scenes_enabled",
+        "phone_subtitled_fullscreen_overlays_enabled",
+        "phone_subtitled_video_overlays_enabled",
+    ):
+        setattr(settings, flag, True)
+    settings.generated_scenes_user_ids = ["*"]
+    first = compile_phone_narrated_plan(
+        [
+            NarratedPhoneStep(step_id="s0", media_id=FOOTAGE[0][0], start_s=0.0, end_s=half),
+            NarratedPhoneStep(
+                step_id="s1", media_id=FOOTAGE[1][0], start_s=half, end_s=SPEAKER_SECONDS
+            ),
+        ],
+        bindings,
+        bed,
+        voiceover_duration_s=SPEAKER_SECONDS,
+        caption_cues=cues,
+    )
+    settings.phone_render_verified_features = sorted(
+        set(first.required_capabilities)
+        | {"stillImages", "visualBlocks", "alphaOverlay", "visualVideos", "audioMix"}
+        | {"positionedText", "animatedText", "soundEffects"}
+    )
+    scene, scene_meta = _scene_binding(out, args.scene, None)
+    (out / "scene.mp4").write_bytes((out / scene_meta["file"]).read_bytes())
+    _render(args.wrong_scene, out / "scene-wrong.mp4")
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        status="awaiting_device",
+        current_phase=None,
+        assembly_plan={
+            PHONE_SOURCES_FIELD: [b.model_dump(mode="json") for b in bindings],
+            PHONE_VISUALS_FIELD: [scene.model_dump(mode="json")],
+            "variants": [
+                {
+                    "variant_id": "narrated",
+                    "rank": 1,
+                    "resolved_archetype": "narrated",
+                    "render_destination": "device",
+                    "render_status": "awaiting_device",
+                    "render_generation_id": "first",
+                    "duration_s": first.duration,
+                    "caption_cues": cues,
+                    "voiceover_caption_style": "sentence",
+                    "caption_language": "en",
+                    "narration_words": _spoken_words(cues),
+                    "ok": False,
+                }
+            ],
+        },
+    )
+    pin_device_request(
+        job,
+        make_device_request(job_id=job.id, variant_id="narrated", revision=1, recipe=first),
+        base_generation="first",
+    )
+    variant = job.assembly_plan["variants"][0]
+    if scene_host(variant) != "voiceover":
+        sys.exit("the Voiceover edit is not offered scenes: check the lane flags")
+
+    words, take_s = voiceover_take(job.assembly_plan, variant)
+    answer = SceneProposerOutput(
+        ideas=[
+            ProposedScene(
+                sentence=2,
+                quote=VOICE_QUOTE,
+                title="The winger's run",
+                shows="The winger's run drawn on a pitch",
+                mode="segment",
+                length_s=args.seconds,
+            )
+        ]
+    )
+    ideas = propose_scene_ideas(
+        words, take_s=take_s, language="en", segments=False, run_agent=lambda _input: answer
+    )
+    if len(ideas.ideas) != 1:
+        sys.exit(f"the idea was dropped: {ideas.dropped}")
+    idea = ideas.ideas[0]
+    base = edit_base(job, variant, None, "voiceover")
+    start, end = idea.start_s, round(idea.start_s + idea.length_s, 3)
+    compiled = compile_editor_ops(
+        job,
+        base.projected,
+        [{"op": "add_overlay", "asset_id": scene.media_id, "start_s": start, "end_s": end}],
+        pool_assets={scene.media_id: PoolAsset(scene.gcs_path, "scene", scene.duration_s)},
+    )
+    draft = merge_editor_draft(base.prior_payload, editor_payload_dump(compiled.payload))
+    gj.prepare_editor_commit(
+        job,
+        "narrated",
+        gj.EditorCommitRequest(base_generation="first", media_overlays=draft["media_overlays"]),
+        user_id="owner",
+        plan_item_id=VOICE_ITEM,
+    )
+    recipe = device_status(job, "narrated").request.recipe
+    required = sorted(recipe.required_capabilities)
+    settings.phone_render_verified_features = sorted(
+        set(required) | set(settings.phone_render_verified_features)
+    )
+    validate_phone_pilot_recipe(recipe, allow_editor_media=True)
+    (track,) = [t for t in recipe.tracks if t.id == "subtitled-fullscreen"]
+    (clip,) = track.clips
+    (voice_track,) = [t for t in recipe.tracks if t.id == "narration"]
+    (first_voice,) = [t for t in first.tracks if t.id == "narration"]
+    if voice_track != first_voice:
+        sys.exit("the Save moved or changed her voice")
+
+    mid = (start + end) / 2
+    covered = _frame(out / "scene.mp4", mid - start, out / "expected-scene.png")
+    colours = {
+        media_id: list(_frame(path, 1.0, out / f"expected-{media_id}.png").getpixel((540, 330)))
+        for (media_id, _), (path, _) in zip(FOOTAGE, footage, strict=True)
+    }
+    before_t, after_t = start - 1.0, end + 1.0
+    owner = lambda t: FOOTAGE[0][0] if t < half else FOOTAGE[1][0]  # noqa: E731
+    samples = [
+        {"name": "before", "t": before_t, "x": 540, "y": 330, "rgb": colours[owner(before_t)]},
+        {
+            "name": "scene",
+            "t": mid,
+            "x": BACKGROUND_POINT[0],
+            "y": BACKGROUND_POINT[1],
+            "rgb": list(covered.getpixel(BACKGROUND_POINT)),
+        },
+        {"name": "after", "t": after_t, "x": 540, "y": 330, "rgb": colours[owner(after_t)]},
+    ]
+    status = DeviceRenderStatus(
+        phase="awaiting_device",
+        request=make_device_request(
+            job_id=uuid.uuid4(), variant_id="narration", revision=1, recipe=recipe
+        ),
+    ).model_dump(mode="json")
+    (out / "narration-status.json").write_text(json.dumps(status, indent=2))
+    e2e = {
+        "verified_features": required,
+        "cases": {
+            "narration": {
+                "status_file": "narration-status.json",
+                "duration_s": recipe.duration,
+                "required_capabilities": required,
+                "drop_capability": "visualVideos",
+                "clips": [
+                    {"media_id": m, "file": p.name}
+                    for (m, _), (p, _) in zip(FOOTAGE, footage, strict=True)
+                ],
+                "visual_files": {f"visual-{scene.media_id}": "scene.mp4"},
+                "voiceover_asset_id": f"voiceover-{VOICE_ITEM}",
+                "voiceover_file": voice.name,
+                "music_asset_id": None,
+                "music_file": None,
+                "expects_source_audio": False,
+                "expects_music_audio": False,
+                "expects_narration_audio": True,
+                "samples": samples,
+            }
+        },
+    }
+    (out / "e2e.json").write_text(json.dumps(e2e, indent=2))
+    plan = {
+        "mode": "voiceover",
+        "scene": args.scene,
+        "wrong_scene": args.wrong_scene,
+        "idea": {
+            "quote": idea.quote,
+            "mode": idea.mode,
+            "quote_start_s": idea.quote_start_s,
+            "start_s": idea.start_s,
+            "length_s": idea.length_s,
+        },
+        "start_s": start,
+        "end_s": end,
+        "cards": draft["media_overlays"],
+        "scene_video": scene_meta,
+        "fullscreen_clip": clip.model_dump(mode="json"),
+        "voice_clip": voice_track.clips[0].model_dump(mode="json"),
+        "recipe_duration_s": recipe.duration,
+        "first_recipe_duration_s": first.duration,
+        "required_capabilities": required,
+        "cues": cues,
+        "samples": samples,
+    }
+    (out / "plan.json").write_text(json.dumps(plan, indent=2, default=str))
+    print(f"idea {idea.quote!r} ({idea.mode}) at {start}-{end}s; scene {scene_meta}")
+    print(f"recipe {recipe.duration:.2f}s (first {first.duration:.2f}s) caps={required}")
+    print("Render it on a simulator from src/apps/ios:")
+    print(
+        f"  TEST_RUNNER_KRIA_E2E_DIR={out} xcodebuild -project Kria.xcodeproj -scheme Kria "
+        "-skipPackagePluginValidation -derivedDataPath .derived-data CODE_SIGNING_ALLOWED=NO "
+        "ONLY_ACTIVE_ARCH=YES ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO "
+        "-collect-test-diagnostics never "
+        '-destination "platform=iOS Simulator,name=iPhone 17 Pro" '
+        "-only-testing:KriaTests/DeviceMontageRenderE2ETests/"
+        "testVoiceoverNarrationRendersOnTheIPhone test"
+    )
+
+
+def check_voiceover(args: argparse.Namespace, plan: dict) -> None:
+    """The export shows her footage, then the scene over the passage, then her footage again;
+    her voice runs on under the scene at the level it has around it; the video keeps its length.
+    Controls that must fail: a different scene, and the export with one second silenced."""
+    out: Path = args.out
+    export = out / "frames" / "narration.mp4"
+    if not export.exists():
+        sys.exit(f"no export at {export}: run the simulator test first")
+    folder = out / "check"
+    folder.mkdir(exist_ok=True)
+    start, end = plan["start_s"], plan["end_s"]
+    mid = (start + end) / 2
+    frames = {
+        name: _frame(export, t, folder / f"{name}.png")
+        for name, t in (("before", start - 1.0), ("scene", mid), ("after", end + 1.0))
+    }
+    right = _frame(out / "scene.mp4", mid - start, folder / "expected-scene.png")
+    wrong = _frame(out / "scene-wrong.mp4", mid - start, folder / "wrong-scene.png")
+    half = SPEAKER_SECONDS / 2
+    footage = {
+        name: Image.new(
+            "RGB",
+            frames[name].size,
+            tuple(Image.open(out / f"expected-{media}.png").getpixel((540, 330))),
+        )
+        for name, t in (("before", start - 1.0), ("after", end + 1.0))
+        for media in [FOOTAGE[0][0] if t < half else FOOTAGE[1][0]]
+    }
+    diffs = {
+        "scene_vs_right_scene": _mean_diff(frames["scene"], right),
+        "scene_vs_wrong_scene": _mean_diff(frames["scene"], wrong),
+        "before_vs_footage": _mean_diff(frames["before"], footage["before"]),
+        "after_vs_footage": _mean_diff(frames["after"], footage["after"]),
+    }
+    exported, voice = _levels(export), _levels(out / "voice.m4a")
+    lo, hi = int(start * 10) - 5, int(end * 10) + 5
+    # The mix may set the voice's level; it must be one level, the same under the scene as around
+    # it, so the export is held to the voice scaled by its own gain before the scene.
+    calibration = [i for i in range(max(0, lo - 15), lo) if voice[i][0] > 0.02]
+    gain = sum(exported[i][0] / voice[i][0] for i in calibration) / max(len(calibration), 1)
+    scaled = [(p * gain, r * gain) for p, r in voice]
+    deviation = _worst_deviation(exported, scaled, lo, hi)
+    cut = [(0.0, 0.0) if lo + 10 <= i < lo + 20 else level for i, level in enumerate(exported)]
+    cut_deviation = _worst_deviation(cut, scaled, lo, hi)
+    duration = _duration(export)
+    checks = {
+        "idea_quotes_her_voiceover": plan["idea"]["quote"] == VOICE_QUOTE,
+        "segment_answer_kept_as_a_cover": plan["idea"]["mode"] == "cover",
+        "video_keeps_its_length": abs(plan["recipe_duration_s"] - plan["first_recipe_duration_s"])
+        < 1e-6,
+        "export_duration_matches_recipe": abs(duration - plan["recipe_duration_s"]) < 0.1,
+        "covered_frame_is_the_scene": diffs["scene_vs_right_scene"] < 12,
+        "footage_before_the_scene": diffs["before_vs_footage"] < 12,
+        "footage_back_after_the_scene": diffs["after_vs_footage"] < 12,
+        "wrong_scene_control_rejected": diffs["scene_vs_wrong_scene"]
+        > 2 * max(diffs["scene_vs_right_scene"], 4),
+        "voice_unbroken_under_the_scene": bool(calibration) and deviation < 0.25,
+        "silenced_second_control_rejected": cut_deviation >= 0.25,
+    }
+    report = {
+        "export": str(export),
+        "duration_s": duration,
+        "diffs": diffs,
+        "voice_gain": gain,
+        "audio_worst_deviation_from_voice_under_scene": deviation,
         "audio_control_deviation_with_one_second_silenced": cut_deviation,
         "checks": checks,
         "frames": {name: str(folder / f"{name}.png") for name in frames},
@@ -1030,10 +1412,11 @@ def main() -> None:
     prep.add_argument("--seconds", type=float, default=4.0)
     prep.add_argument(
         "--mode",
-        choices=("cover", "segment"),
+        choices=("cover", "segment", "voiceover"),
         default="cover",
         help="cover: the scene runs over her words; segment (KRI-1715): the take pauses for an "
-        "opening scene and for one between her first two sentences",
+        "opening scene and for one between her first two sentences; voiceover (KRI-1717): the "
+        "scene covers part of a Voiceover edit and her voice runs on",
     )
     verify = sub.add_parser("check")
     verify.add_argument("--out", type=Path, required=True)
@@ -1045,10 +1428,14 @@ def main() -> None:
     )
     args = parser.parse_args()
     if args.command == "prepare":
-        prepare_segment(args) if args.mode == "segment" else prepare(args)
+        {"segment": prepare_segment, "voiceover": prepare_voiceover}.get(args.mode, prepare)(args)
         return
     plan = json.loads((args.out / "plan.json").read_text())
-    check_segment(args, plan) if plan.get("mode") == "segment" else check(args)
+    checks = {"segment": check_segment, "voiceover": check_voiceover}
+    if plan.get("mode") in checks:
+        checks[plan["mode"]](args, plan)
+    else:
+        check(args)
 
 
 if __name__ == "__main__":

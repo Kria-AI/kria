@@ -1299,6 +1299,15 @@
       ]
     },
     {
+      "id": "kri-1717-scene-voiceover",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_voiceover.py tests/routes/test_scene_set_backend.py tests/tasks/test_phone_subtitled_narrated_dispatch.py",
+      "paths": [
+        "src/apps/api/app/services/scene_host.py",
+        "src/apps/api/tests/routes/test_scene_voiceover.py"
+      ]
+    },
+    {
       "id": "kri-1446-unstated-length-never-blocks",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri_tadic_length_tolerance.py",

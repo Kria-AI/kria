@@ -25,6 +25,7 @@ from app.db_locks import acquire_locked_rows_sync
 from app.models import CreationThread, CreatorAgentSession, CreatorEditDraft, Job, PlanItem
 from app.pipeline.phone_scene_segments import is_segment_row
 from app.services.overlay_apply import validate_fullscreen_constraints
+from app.services.scene_host import SceneHost, scene_host
 
 BUSY: Literal["busy"] = "busy"
 
@@ -45,6 +46,7 @@ class Editable:
     item: PlanItem
     job: Job
     variant: dict[str, Any]
+    host: SceneHost = "talking"
 
     @property
     def variant_key(self) -> str:
@@ -70,11 +72,8 @@ def _variant(db: Session, thread: CreationThread, job: Job) -> dict[str, Any] | 
 
 
 def editable(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, lock: bool) -> Editable:
-    """The creator's open Talking edit of ``item_id``. ``lock`` takes the item and job rows."""
-    from app.services.phone_subtitled_editor import (
-        is_phone_subtitled_editor_variant,  # noqa: PLC0415
-    )
-
+    """The creator's open Talking or Voiceover edit of ``item_id`` (`scene_host`). ``lock``
+    takes the item and job rows."""
     thread = db.scalar(
         select(CreationThread)
         .where(
@@ -101,9 +100,10 @@ def editable(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, lock: bool
     if job is None or job.user_id != owner_id or job.content_plan_item_id != item.id:
         raise PlacementRefused("not_editable")
     variant = _variant(db, thread, job)
-    if variant is None or not is_phone_subtitled_editor_variant(variant):
+    host = scene_host(variant)
+    if variant is None or host is None:
         raise PlacementRefused("not_editable")
-    return Editable(thread, item, job, variant)
+    return Editable(thread, item, job, variant, host)
 
 
 def _head(db: Session, ed: Editable, *, lock: bool) -> CreatorEditDraft | None:
@@ -117,12 +117,33 @@ def _head(db: Session, ed: Editable, *, lock: bool) -> CreatorEditDraft | None:
 
 def projected(db: Session, ed: Editable, head: CreatorEditDraft | None = None) -> Any:
     """The edit as a chat turn would see it now: the saved variant with the fresh head over it."""
-    from app.services.kria_editor_ops import resolve_editor_base  # noqa: PLC0415
-
     head = head if head is not None else _head(db, ed, lock=False)
-    return resolve_editor_base(
-        ed.job, ed.variant, head if head is not None and head.base_job_id == ed.job.id else None
+    return edit_base(
+        ed.job,
+        ed.variant,
+        head if head is not None and head.base_job_id == ed.job.id else None,
+        ed.host,
     )
+
+
+def edit_base(job: Any, variant: dict[str, Any], head: Any, host: SceneHost) -> Any:
+    """`resolve_editor_base` with the cards the editor shows. A never-Saved Voiceover edit keeps
+    its cards in the pinned recipe only, and the editor read derives them from it, so a scene
+    draft keeps them and is placed around them."""
+    from app.services.kria_editor_ops import resolve_editor_base  # noqa: PLC0415
+    from app.services.phone_subtitled_editor import (  # noqa: PLC0415
+        project_phone_subtitled_editor_sections,
+    )
+
+    base = resolve_editor_base(job, variant, head)
+    if host == "voiceover" and "media_overlays" not in base.projected:
+        rows = (
+            project_phone_subtitled_editor_sections(job.assembly_plan or {}, variant) or {}
+        ).get("media_overlays")
+        base.projected["media_overlays"] = [
+            dict(row) for row in rows or [] if isinstance(row, dict)
+        ]
+    return base
 
 
 def card_windows(edit: dict[str, Any]) -> list[tuple[float, float]]:
@@ -183,6 +204,10 @@ def clock(ed: Editable, edit: dict[str, Any]) -> Clock:
     )
     from app.services.phone_subtitled_editor import _pinned_recipe  # noqa: PLC0415
 
+    if ed.host == "voiceover":
+        # Her words are already on the video's clock (`scene_host.voiceover_take`) and nothing
+        # pauses a Voiceover edit.
+        return Clock(keep=(), pauses=())
     plan = ed.job.assembly_plan or {}
     recipe = _pinned_recipe(plan, ed.variant_key)
     keep: tuple[tuple[float, float], ...] = ()

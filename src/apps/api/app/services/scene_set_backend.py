@@ -102,6 +102,7 @@ from app.kria.scene_backend import (
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.services import scene_placement
 from app.services.scene_frame_check import FRAMES_FAILED, after_fail
+from app.services.scene_host import SceneHost
 from app.services.scene_ideas import SceneIdeas
 from app.services.scene_placement import BUSY, PlacementRefused, SegmentNotPossible
 
@@ -128,6 +129,8 @@ class SceneTake:
     words: tuple[dict[str, Any], ...]
     take_s: float
     occupied: tuple[tuple[float, float], ...]
+    # A Voiceover edit (KRI-1717) is never paused: its ideas are covers only.
+    host: SceneHost = "talking"
 
 
 def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
@@ -146,8 +149,10 @@ def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
 def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa: ANN001
     """The words are the take's own transcript (``overlay_transcript``, the original take's time
     the cards are on), never the caption cues: after a cleanup cut those are on the cut clock.
-    Before the thread's first video they are the one take's understanding (`take_before_video`)."""
+    Before the thread's first video they are the one take's understanding (`take_before_video`).
+    On a Voiceover edit they are her voiceover's words on the video's clock (`scene_host`)."""
     from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
+    from app.services.scene_host import voiceover_take  # noqa: PLC0415
     from app.services.transcript_source import words_from_variant  # noqa: PLC0415
 
     try:
@@ -158,19 +163,24 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
             raise
         return planned
     edit = scene_placement.projected(db, ed).projected
-    words = tuple(
-        {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
-        for w in words_from_variant(edit) or []
-    )
+    if ed.host == "voiceover":
+        words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
+    else:
+        words = tuple(
+            {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
+            for w in words_from_variant(edit) or []
+        )
+        take_s = _take_s(ed.job, words)
     return SceneTake(
         thread_id=ed.thread.id,
         job_id=ed.job.id,
         language=thread_reply_language(ed.thread) or "",
         words=words,
-        take_s=_take_s(ed.job, words),
+        take_s=take_s,
         occupied=tuple(
             scene_placement.clock(ed, edit).taken_on_take(scene_placement.card_windows(edit))
         ),
+        host=ed.host,
     )
 
 
@@ -291,7 +301,12 @@ def _pause_at(spec: SceneSpec, take: SceneTake, owner_id: uuid.UUID) -> float | 
     from app.services.generated_scenes import scene_segments_available  # noqa: PLC0415
     from app.services.scene_ideas import pause_point  # noqa: PLC0415
 
-    if spec.mode != "segment" or spec.own or not scene_segments_available(owner_id):
+    if (
+        take.host != "talking"
+        or spec.mode != "segment"
+        or spec.own
+        or not scene_segments_available(owner_id)
+    ):
         return None
     return pause_point(spec.quote, take.words, take_s=take.take_s)
 
@@ -337,6 +352,7 @@ class SceneSetBackend:
                 clips=clips,
                 include_facts=settings.clip_facts_for(owner_id),
                 occupied=list(take.occupied),
+                segments=take.host == "talking",
                 run_agent=run_agent,
                 ctx=ctx,
             )
@@ -892,7 +908,10 @@ def frames_outcome(renders: list[GeneratedMediaOperation]) -> dict[str, Any]:
 
 
 def _trace_follow_up(job_id: Any, stage: str, renders: list[GeneratedMediaOperation]) -> None:
-    from app.services.pipeline_trace import pipeline_trace_for, record_pipeline_event  # noqa: PLC0415
+    from app.services.pipeline_trace import (  # noqa: PLC0415
+        pipeline_trace_for,
+        record_pipeline_event,
+    )
 
     with pipeline_trace_for(job_id):
         record_pipeline_event(

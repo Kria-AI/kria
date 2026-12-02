@@ -35,7 +35,7 @@ API (`main.py`) and the worker (`tasks/scene_sets.py`) only while `GENERATED_SCE
 
 | Method | Does |
 | --- | --- |
-| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only: loads the take (`load_take`), clips and brief, calls `propose_scene_ideas` (KRI-1708). Refuses (the open route's 502, the server open's `propose_failed`) when the item is not a phone Talking edit or the account has no full-screen video card. |
+| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only: loads the take (`load_take`), clips and brief, calls `propose_scene_ideas` (KRI-1708). Refuses (the open route's 502, the server open's `propose_failed`) when the item is not a phone Talking or Voiceover edit (`scene_host`, KRI-1717) or the account has no full-screen video card. |
 | `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | follows the operation recorded for `event_id` if there is one; else checks the switch and the daily limit, designs (`design_scene`, KRI-1707), records the scene (`request_scene`, KRI-1706) and, once it is ready, places it in the draft (`scene_placement.place`). |
 | `undo_scene(owner_id, item_id, placement_id)` | takes that card out of the draft (`scene_placement.remove`); a card already gone changes nothing |
 
@@ -339,6 +339,8 @@ Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
 `.dev/kri1716-scene-planned/report.json`).
 
 ## Not done here (owners)
+
+- Montage edits (KRI-1717, second half). A Voiceover edit takes covers only (`docs/pipelines/generated-scenes.md`, "Scenes on Voiceover edits").
 
 - Chat has no "add a scene about X" path. The planner has no typed signal for it (unmet asks are
   free text, the brief has no visual kind), so it needs a planner contract change; until then the

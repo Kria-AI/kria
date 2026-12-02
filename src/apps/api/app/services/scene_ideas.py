@@ -239,14 +239,19 @@ def _room_segment(
 
 
 def _sentence_views(
-    sentences: Sequence[Sentence], take_s: float, occupied: Sequence[tuple[float, float]]
+    sentences: Sequence[Sentence],
+    take_s: float,
+    occupied: Sequence[tuple[float, float]],
+    segments: bool = True,
 ) -> list[SceneSentenceView]:
     """Every sentence, flagged by whether a scene could start there, so the model does not spend
     one of its ideas on a protected second. The checks below decide again on the real quote."""
     views = []
     for s in sentences:
         cover = not isinstance(_room_cover(s.start_s, s.end_s, MIN_SCENE_S, take_s, occupied), str)
-        segment = not isinstance(_room_segment(s.end_s, MIN_SCENE_S, take_s, occupied), str)
+        segment = segments and not isinstance(
+            _room_segment(s.end_s, MIN_SCENE_S, take_s, occupied), str
+        )
         views.append(
             SceneSentenceView(
                 id=s.index, s=s.start_s, e=s.end_s, text=s.text, cover=cover, segment=segment
@@ -339,6 +344,7 @@ def build_input(
     clips: Sequence[SceneClip] = (),
     include_facts: bool = False,
     occupied: Sequence[tuple[float, float]] = (),
+    segments: bool = True,
 ) -> SceneProposerInput | SkipReason:
     """The model's input, or the reason there is nothing to ask."""
     sentences, stream = _timeline(words, take_s)
@@ -348,7 +354,7 @@ def build_input(
         return "too_short"
     if len(sentences) > MAX_SENTENCES:
         return "too_long"
-    views = _sentence_views(sentences, take_s, occupied)
+    views = _sentence_views(sentences, take_s, occupied, segments)
     if not any(v.cover or v.segment for v in views):
         return "no_room"
     return SceneProposerInput(
@@ -377,6 +383,7 @@ def propose_scene_ideas(
     clips: Sequence[SceneClip] = (),
     include_facts: bool = False,
     occupied: Sequence[tuple[float, float]] = (),
+    segments: bool = True,
     run_agent: SceneRunner | None = None,
     ctx: RunContext | None = None,
 ) -> SceneIdeas:
@@ -384,8 +391,10 @@ def propose_scene_ideas(
 
     ``take_s`` is the take's length. ``occupied`` are ``(start_s, end_s)`` windows of existing
     full-screen cards. ``brief`` is a ``CreativeBrief`` or ``None``; ``request`` the creator's
-    latest message. The model's own failures propagate unchanged (the caller tells a refusal from
-    a timeout); a model that finds nothing worth showing returns ``SceneIdeas()`` with no skip.
+    latest message. ``segments`` false (a Voiceover edit, KRI-1717): no sentence offers a pause
+    and an idea answered as a ``segment`` is checked and kept as a cover over its quote. The
+    model's own failures propagate unchanged (the caller tells a refusal from a timeout); a model
+    that finds nothing worth showing returns ``SceneIdeas()`` with no skip.
     """
     from app.agents._schemas.creator_agent import CREATOR_REQUEST_MAX_CHARS
     from app.kria.brief import render_brief_request
@@ -400,11 +409,12 @@ def propose_scene_ideas(
         clips=clips,
         include_facts=include_facts,
         occupied=windows,
+        segments=segments,
     )
     if isinstance(scene_input, str):
         return SceneIdeas(skipped=scene_input)
     answer = (run_agent or _default_runner(ctx))(scene_input)
-    return _check(answer, words, take_s, windows)
+    return _check(answer, words, take_s, windows, segments)
 
 
 def _clashes(start: float, end: float, claimed: Sequence[tuple[float, float]]) -> bool:
@@ -424,6 +434,7 @@ def _check(
     words: Sequence[Any],
     take_s: float,
     occupied: Sequence[tuple[float, float]],
+    segments: bool = True,
 ) -> SceneIdeas:
     sentences, stream = _timeline(words, take_s)
     by_id = {s.index: s for s in sentences}
@@ -455,7 +466,8 @@ def _check(
             drop("sentence_taken", idea)
             continue
         first, last = stream[found[0]], stream[found[1]]
-        if idea.mode == "segment":
+        mode = idea.mode if segments else "cover"
+        if mode == "segment":
             placed = _room_segment(sentence.end_s, idea.length_s, take_s, occupied)
         else:
             placed = _room_cover(first.start_s, last.end_s, idea.length_s, take_s, occupied)
@@ -463,7 +475,7 @@ def _check(
             drop(placed, idea)
             continue
         start, length = placed
-        end = start + (length if idea.mode == "cover" else 0.0)
+        end = start + (length if mode == "cover" else 0.0)
         if _clashes(start, end, claimed):
             drop("overlaps_idea", idea)
             continue
@@ -476,7 +488,7 @@ def _check(
             SceneIdea(
                 title=idea.title,
                 shows=idea.shows,
-                mode=idea.mode,
+                mode=mode,
                 quote=" ".join(w.text for w in stream[found[0] : found[1] + 1]),
                 quote_start_s=round(first.start_s, 3),
                 quote_end_s=round(last.end_s, 3),
