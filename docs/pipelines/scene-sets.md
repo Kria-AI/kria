@@ -86,7 +86,16 @@ The creator's Save renders the draft on the phone, as for any draft write.
 **Failure codes** on a `failed` row (all retryable: a retry is a new attempt that designs again):
 `scenes_unavailable`, `scene_limit_reached`, `not_editable`, `passage_gone`, `no_room`,
 `budget_reached`, `design_failed`, `scene_not_designed`, `request_scene`'s `SceneRefused` codes, the
-render's failure codes (`docs/pipelines/generated-scenes.md`) and `placement_refused`.
+render's failure codes (`docs/pipelines/generated-scenes.md`), `scene_frames_failed` (KRI-1732: the
+first render, its remake and the fallback of her own words all failed the frame check) and
+`placement_refused`.
+
+**Frames** (KRI-1732). Each scene is looked at before it becomes a Visual (three frames, the free
+pixel reading, then a paid look while `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` is above 0). A fail
+is remade once by the designer, then falls back to her own words, each a new operation followed by
+the make's polls; the row's `operation_id` names the one the card shows. Remakes and fallbacks do
+not count against `GENERATED_SCENES_DAILY_LIMIT`. Details: `docs/pipelines/generated-scenes.md`,
+"On the make path".
 
 Guard: `tests/routes/test_scene_set_backend.py` (failure list W1 to W14), real routes, real agents
 with the provider replayed, real operation, render task and draft.
@@ -106,7 +115,8 @@ object is every route's answer.
              "start_s": 12.0, "length_s": 3.0, "own": false, "prompt": "...",
              "state": "idea|passed|making|ready|failed|undone", "operation_id": "<uuid>|null",
              "placement_id": "...|null", "error_code": "provider_rejected|null", "retryable": false,
-             "pictures_made": 0, "pictures_note": "picture_refused|null"}],
+             "pictures_made": 0, "pictures_note": "picture_refused|null",
+             "frames": "pass|remade|fallback|unchecked|null", "frames_codes": ["text_missing"]}],
  "scene_ids": ["<ready ids>"]}
 ```
 
@@ -119,6 +129,14 @@ object is every route's answer.
 - `own: true` rows are the creator's own prompt: `quote` is empty and the times are `null`. The
   backend places them.
 - Times are seconds on the take clock (see `docs/pipelines/scene-ideas.md`).
+- `frames` (KRI-1732, additive: a build that does not read it ignores it, and rows written before
+  it read as `null` and `[]`) says what the frame check did to the scene the card shows: `pass`,
+  `remade` (its first render failed and was designed again), `fallback` (her own words after two
+  fails) or `unchecked` (nothing looked: `budget_off`, `ledger_unavailable`, `invalid_reply`,
+  `look_error`, ...). `frames_codes` are the failed looks' codes (`text_missing`,
+  `text_low_contrast`, `off_idea`, ...) or why nothing looked. A `failed` row with
+  `scene_frames_failed` keeps the codes and `frames: null`. A change that lands sets them for its
+  scene; its Undo puts back the earlier scene's. No iPhone build reads them yet.
 
 ## Routes
 
@@ -163,6 +181,10 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
   (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
   segment row too. Changing one needs remove, then add, so the pause takes the new length.
+- **Frames** (KRI-1732). Edit prompt and Try again are looked at, remade and fall back like a make;
+  the card keeps the earlier scene until the new one is ready. An Edit words render is read by
+  the pixels only: with no designer to remake her words, a fail fails the change
+  (`scene_frames_failed`) and the earlier scene stays.
 - **Edit words** renders the stored document with her words and calls no model. The edited document
   goes through `check_scene_doc` and the designer's fit and emoji rules before anything is recorded,
   so a word too long for its place is refused with its key and a reason in the edit's language

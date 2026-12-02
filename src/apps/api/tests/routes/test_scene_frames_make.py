@@ -34,6 +34,7 @@ from app.services.generated_scenes import SceneRequest, request_scene, scenes_le
 from app.services.scene_set_open import open_server_set
 from app.tasks.scene_render import run_scene_render
 from tests.kria import scene_change_chain as cc
+from tests.kria import scene_frames_chain
 from tests.kria import scene_set_chain as chain
 from tests.services.scene_harness import ink_renderer, require_test_database
 
@@ -187,6 +188,17 @@ def _trace(world) -> list[tuple[str, str]]:  # noqa: ANN001
     with sync_session() as db:
         events = db.get(Job, world.job_id).pipeline_trace or []
     return [(e["stage"], e["event"]) for e in events if e["stage"] == "scene_frame_check"]
+
+
+# ── the replay chain ─────────────────────────────────────────────────────────────
+
+
+async def test_the_chain(world):
+    """The done-when of ``kri1732_scene_frames`` (the same run as ``make kria-replay``)."""
+    report = await scene_frames_chain.run_done_when(world)
+    failed = [c for c in report["checks"] if not c["ok"]]
+    assert report["verdict"] == "VERIFIED", failed
+    assert len(report["checks"]) == 8
 
 
 # ── K1 ─────────────────────────────────────────────────────────────────────────────

@@ -5,10 +5,11 @@ scene "render" here encodes a real H.264 MP4 of the document's length with FFmpe
 after the encode (the bind-time probe, storage identity, the Visuals row) is production code.
 `scripts/ios/generated-scene-render-e2e.py` renders the real scene on the simulator path.
 
-`encoder` draws nothing (a flat frame). `ink_renderer` draws each text of the document as bars of
-its colour inside its box at its opacity, frame by frame, so the frame check (KRI-1732) reads
-real frames of the scene's layout; it can also leave the text out of a render, the way a broken
-render does.
+`encoder` draws nothing (a flat frame). `ink_renderer` draws each filled rectangle of the document
+and each text as bars of its colour inside its box, at their opacity, frame by frame and in draw
+order, so the frame check (KRI-1732) reads real frames of the scene's layout (a light panel that
+fades in behind white text reads as it would). It can also leave the text out of a render, the
+way a broken render does.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from app.database import sync_session
 from app.pipeline.scene_doc import (
     CANVAS_W,
     SCENE_FPS,
+    RectNode,
     SceneDoc,
     TextNode,
     compile_primitives,
@@ -103,7 +105,11 @@ def _inked(doc_json: str, mode: str) -> Path:
         or (getattr(background, "colors", None) or ["#808080"])[0]
     )
     under = np.array(_hex(paint), dtype=np.float64)
-    texts = [p for p in compile_primitives(doc) if isinstance(p.node, TextNode)]
+    drawn = [
+        p
+        for p in compile_primitives(doc)
+        if isinstance(p.node, TextNode) or (isinstance(p.node, RectNode) and p.node.fill)
+    ]
     scale = _INK_W / CANVAS_W
     out = Path(tempfile.mkdtemp(prefix="scene-ink-")) / "scene.mp4"
     encode = subprocess.Popen(
@@ -122,22 +128,27 @@ def _inked(doc_json: str, mode: str) -> Path:
     for frame in range(doc.duration_frames):
         image = np.empty((_INK_H, _INK_W, 3), dtype=np.float64)
         image[:] = under
-        for text_ in texts if mode != "blank" else ():
-            alpha = text_.opacity[frame] if text_.draw[frame] > 0 else 0.0
-            if alpha <= 0:
+        for primitive in drawn:
+            node = primitive.node
+            alpha = primitive.opacity[frame] if primitive.draw[frame] > 0 else 0.0
+            if alpha <= 0 or (mode == "blank" and isinstance(node, TextNode)):
                 continue
-            node = text_.node
-            half_w, half_h = node.width / 2, node.box_height / 2
+            is_text = isinstance(node, TextNode)
+            half_w, half_h = node.width / 2, (node.box_height if is_text else node.height) / 2
             x0, y0, x1, y1 = device_box(
-                text_.matrices[frame],
+                primitive.matrices[frame],
                 [(-half_w, -half_h), (half_w, -half_h), (half_w, half_h), (-half_w, half_h)],
             )
-            left, right = int(x0 * scale + 0.1 * (x1 - x0) * scale), math.ceil(x1 * scale)
+            inset = int(0.1 * (x1 - x0) * scale) if is_text else 0
+            left, right = (
+                max(0, int(x0 * scale) + inset),
+                min(_INK_W, math.ceil(x1 * scale) - inset),
+            )
             top, bottom = max(0, int(y0 * scale)), min(_INK_H, math.ceil(y1 * scale))
-            ink = np.array(_hex(node.color), dtype=np.float64)
+            ink = np.array(_hex(node.color if is_text else node.fill), dtype=np.float64)
             for row in range(top, bottom):
-                if (row - top) // 6 % 3 == 0:
-                    span = image[row, left : right - int(0.1 * (x1 - x0) * scale)]
+                if not is_text or (row - top) // 6 % 3 == 0:
+                    span = image[row, left:right]
                     span[:] = ink * alpha + span * (1 - alpha)
         encode.stdin.write(image.round().astype(np.uint8).tobytes())
     encode.stdin.close()
@@ -146,9 +157,9 @@ def _inked(doc_json: str, mode: str) -> Path:
 
 
 def ink_renderer(*plan: str):  # noqa: ANN201
-    """A stand-in for `render_scene` whose frames show the document's texts. ``plan`` says what
-    each render in turn does: ``ok`` draws the texts, ``blank`` leaves them out (a broken
-    render); renders past the plan are ``ok``. ``render.modes`` keeps what each one did."""
+    """A stand-in for `render_scene` whose frames show the document's panels and texts. ``plan``
+    says what each render in turn does: ``ok`` draws the texts, ``blank`` leaves them out (a
+    broken render); renders past the plan are ``ok``. ``render.modes`` keeps what each one did."""
     modes: list[str] = []
 
     def render(doc: dict[str, Any], out_path: str, **_: Any) -> None:

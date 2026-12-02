@@ -127,12 +127,11 @@ def scene_segments_available(user_id: object) -> bool:
     return generated_scenes_available(user_id) and scene_segments_client_supported()
 
 
-def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
-    """Under ``GENERATED_SCENES_DAILY_LIMIT`` scenes started in 24 hours, failed ones included,
-    remakes and fallbacks not (`FOLLOW_UP_STAGES`). The scene set asks before it pays for a
-    design; ``request_scene`` decides under its lock."""
+def scenes_started_today(db: Session, owner_id) -> int:  # noqa: ANN001
+    """Scenes started in 24 hours, failed ones included, remakes and fallbacks not
+    (`FOLLOW_UP_STAGES`)."""
     stage = GeneratedMediaOperation.request_metadata["frame_check"]["stage"].astext
-    started_today = db.scalar(
+    return db.scalar(
         select(func.count())
         .select_from(GeneratedMediaOperation)
         .where(
@@ -142,7 +141,12 @@ def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
             func.coalesce(stage, literal("first")).notin_(FOLLOW_UP_STAGES),
         )
     )
-    return started_today < settings.generated_scenes_daily_limit
+
+
+def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
+    """Under ``GENERATED_SCENES_DAILY_LIMIT`` (`scenes_started_today`). The scene set asks before
+    it pays for a design; ``request_scene`` decides under its lock."""
+    return scenes_started_today(db, owner_id) < settings.generated_scenes_daily_limit
 
 
 def _one_line(value: str, limit: int) -> str:
