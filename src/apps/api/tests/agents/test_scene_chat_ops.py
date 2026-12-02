@@ -4,7 +4,7 @@ Failure list:
 
   P1 chat scenes closed: the copilot's snapshot, JSON prompt and tools request for a phone
      Talking edit (overlay family open, a made scene in ASSET POOL) are byte-identical to before
-     KRI-1730. The pins were computed on 20e48201bc, the base of this change, with these inputs.
+     KRI-1730. The pins were computed on 0a4b1ee7db, the base of this change, with these inputs.
      An unrelated copilot change on main moves them: recompute them on the merge base (the same
      inputs, before this change's commits), never on this branch.
   P2 open: the ``scene`` family, MADE SCENES and SCENES FROM CHAT appear, and tools mode offers
@@ -48,11 +48,11 @@ MADE = {
         }
     ]
 }
-# Computed on 20e48201bc (before KRI-1730) by building exactly these inputs.
+# Computed on 0a4b1ee7db (before KRI-1730) by building exactly these inputs.
 BEFORE = {
-    "snapshot": "e0801cb3bf16b5fe85bf0ef3501c911c48ad98375b9434bd64e95689f44ee102",
-    "prompt": "c1b77573ccbe19226f4f3eeb300efe3b98a81a11b455e9c68d30576270c3d813",
-    "tools": "c43c2c648406cfd34fd3632b3494122c8f039a764013e5573c1f46ec1f0aa955",
+    "snapshot": "734d950351e970a8a2cf0493645c4b0b177df78bf01d3cce0f1f0bc94e04c758",
+    "prompt": "05af20663b963f39e8e5ced76ea0c099b04a16476e80f69995fb4dfe16625394",
+    "tools": "0df8983296dad3616102ba92e871403ec425db6c3fc3b4f7d6cf88f55daa56d4",
 }
 
 
