@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.123.0] - 2026-12-02
+
+### Changed
+- feat(scenes): add or change a scene from chat (KRI-1730, KRI-1713) (#2657) <!-- release-pr: 2657 -->
+
 ## [0.91.122.0] - 2026-12-02
 
 ### Changed
