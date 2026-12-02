@@ -180,7 +180,11 @@ log = structlog.get_logger()
 # Talking video (the take pauses for it), and OVERLAY CARDS shows such a scene as display segment
 # (prompts/edit_copilot_ops/scene_segments.txt), printed only where the snapshot offers the
 # `scene_segment` family, so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-01-v139"
+# v140 (KRI-1730): request_scenes {request} asks for scene ideas built on her words, and
+# change_scene {card_id, kind, prompt?, words?} makes a made scene again (SCENES FROM CHAT,
+# prompts/edit_copilot_ops/scene_chat.txt, and the MADE SCENES block), printed only where the
+# snapshot offers the `scene` family, so every other prompt is byte-identical.
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-02-v140"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -2287,6 +2291,36 @@ def _format_snapshot(snapshot: dict) -> str:
                     f"{_fmt_round3(_first_number(suggestion, ('end_s',)))}s"
                 )
         else:
+            lines.append("(none)")
+
+    if isinstance(snapshot.get("scenes"), dict):
+        # KRI-1730: only where chat scenes are open (`app.kria.scene_chat.view`).
+        made = snapshot["scenes"].get("made")
+        lines.append(
+            "\nMADE SCENES (card_id values and word keys are authoritative for this turn):"
+        )
+        rows = [row for row in made if isinstance(row, dict)] if isinstance(made, list) else []
+        for row in rows[:12]:
+            marks = "".join(f" {mark}" for mark in ("changing", "segment") if row.get(mark) is True)
+            lines.append(
+                f"- card_id={_field(row.get('card_id'), max_chars=80)!r} "
+                f"title={_field(row.get('title'), max_chars=80)!r} "
+                f"shows={_field(row.get('shows'), max_chars=200)!r} "
+                f"timing={_fmt_round3(_first_number(row, ('start_s',)))}-"
+                f"{_fmt_round3(_first_number(row, ('end_s',)))}s{marks}"
+            )
+            words = row.get("words")
+            if isinstance(words, list):
+                for word in words[:16]:
+                    if isinstance(word, dict):
+                        lines.append(
+                            f"  word key={_field(word.get('key'), max_chars=80)!r} "
+                            f"text={_field(word.get('text'), max_chars=120)!r} "
+                            f"max_chars={word.get('max_chars')}"
+                        )
+            else:
+                lines.append("  (its words can't be edited: made by an older Kria)")
+        if not rows:
             lines.append("(none)")
 
     shape = snapshot.get("video_shape")
@@ -5114,9 +5148,16 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
     compile_check: Callable[[list[dict]], tuple[list[dict], list[tuple[dict, str]]]] | None = None
 
     def _compiled_ops(self, ops: list[dict], state: _ParseState) -> list[dict]:
-        """Keep the ops the editor compiles; a refused op becomes a rejection in this turn."""
+        """Keep the ops the editor compiles; a refused op becomes a rejection in this turn. A
+        scene action (KRI-1730) is no draft edit, so the compiler never sees it."""
+        from app.agents.editor_ops_v2.scene_chat import SERVER_ACTIONS  # noqa: PLC0415
+
+        actions = [op for op in ops if op.get("op") in SERVER_ACTIONS]
+        drafts = [op for op in ops if op.get("op") not in SERVER_ACTIONS]
+        if not drafts:
+            return ops
         try:
-            ok, refused = self.compile_check(ops)  # type: ignore[misc]
+            ok, refused = self.compile_check(drafts)  # type: ignore[misc]
         except Exception:  # noqa: BLE001 - advisory: the runtime compile still decides
             log.warning("edit_copilot.compile_check_failed", exc_info=True)
             return ops
@@ -5124,7 +5165,7 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
             state.current_raw = op
             state.reject(op=str(op.get("op") or "unknown"), reason="compile_error", detail=error)
             state.end_op()
-        return ok
+        return [*ok, *actions]
 
     def schema_clarification(self) -> str:
         return (

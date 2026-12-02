@@ -2321,6 +2321,13 @@
     "This scene is no longer in your edit, so the earlier one can't come back.": "Diese Szene ist nicht mehr in deinem Schnitt, daher kann die frühere nicht zurückkommen.",
     "This scene was made by an older version of Kria, so its words can't be edited. Edit its prompt or try again instead.": "Diese Szene wurde mit einer älteren Kria-Version erstellt, daher lässt sich ihr Text nicht bearbeiten. Bearbeite stattdessen den Prompt oder versuche es erneut.",
     "“{text}” doesn't fit in its place. Use shorter words.": "„{text}“ passt nicht an diese Stelle. Verwende kürzere Wörter.",
-    "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen."
+    "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen.",
+    "I'll find scene ideas for that. Pick the ones you want when they show up here.": "Ich suche dafür Szenenideen. Wähle die gewünschten aus, sobald sie hier erscheinen.",
+    "Making “{title}” again. The new version takes its place when it's ready.": "Ich erstelle „{title}“ neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
+    "Making “{title}” again with your idea. The new version takes its place when it's ready.": "Ich erstelle „{title}“ mit deiner Idee neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
+    "Changing the words on “{title}”. The new version takes its place when it's ready.": "Ich ändere den Text von „{title}“. Die neue Version ersetzt sie, sobald sie fertig ist.",
+    "“{title}” is still being changed. Ask again once it's done.": "„{title}“ wird gerade noch geändert. Frag noch einmal, wenn das fertig ist.",
+    "“{title}” plays as its own part of the video, so it can't be changed in place. Take it out and ask for a new scene.": "„{title}“ läuft als eigener Teil des Videos und lässt sich daher nicht an Ort und Stelle ändern. Nimm die Szene heraus und bitte um eine neue.",
+    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern."
   }
 }

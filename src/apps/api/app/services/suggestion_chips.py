@@ -173,6 +173,9 @@ CHIP_OP_DENY = frozenset(
         "set_texts_timing",
         "patch_text_style",
         "patch_text_appearance",
+        # KRI-1730: a scene ask starts paid work after the turn and carries her words
+        "request_scenes",
+        "change_scene",
         # overlays / intro layout / speech cuts / music swap: not chat-executable from a chip
         "add_overlay",
         "patch_overlay",

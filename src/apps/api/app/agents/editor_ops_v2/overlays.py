@@ -422,5 +422,6 @@ def register_handlers() -> None:
     kria_editor_ops.register_handler("add_overlay", _op_add_overlay)
     kria_editor_ops.register_handler("patch_overlay", _op_patch_overlay)
     kria_editor_ops.register_handler("remove_overlay", _op_remove_overlay)
-    # Compile-only: chat is not taught this op yet (a copilot prompt change), so it has no spec.
+    # Compile-only, so it has no spec: chat asks for a change with `change_scene`
+    # (`app.kria.scene_chat`), and the change writes this swap once its new scene is ready.
     kria_editor_ops.register_handler("replace_overlay_media", _op_replace_overlay_media)

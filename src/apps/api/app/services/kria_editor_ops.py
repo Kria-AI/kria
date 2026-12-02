@@ -2475,6 +2475,12 @@ def build_editor_snapshot(
             marks = _beat_marks(variant, duration, music_beats.get("beats"))
             if marks:
                 snapshot["beat_marks"] = marks
+    scenes = clip_context.get("chat_scenes")
+    if isinstance(scenes, dict):
+        # KRI-1730: ask for scenes and change a made one, only where the planner found chat
+        # scenes open for this account, its build and this edit (`app.kria.scene_chat.view`).
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "scene"]
+        snapshot["scenes"] = scenes
     # KRI-219: server-built snapshots ONLY (the web drawer builds its own in
     # snapshot.ts and never carries this). Unlocks v2 ops + their prompt
     # fragments in EditCopilot; see app/agents/editor_ops_v2.
