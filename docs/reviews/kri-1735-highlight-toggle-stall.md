@@ -17,7 +17,22 @@ Run: `xcodebuild test-without-building -scheme Kria -only-testing KriaTests/Capt
 | Playing, highlight on | 225 | 31 | 230 | 222 |
 | Playing, highlight off | 125 | 0 | 130 | 129 |
 
-Before the fix the test fails 9 of 12 stall assertions in each of 3 runs (150 ms budget). After it passes 3 of 3. Every toggle took the in-place path (`editor.preview.inPlace`), never the full rebuild.
+Every toggle took the in-place path (`editor.preview.inPlace`), never the full rebuild (asserted per toggle).
+
+## What the test asserts
+
+The first version asserted `longestMainStall < 150 ms` per toggle. On the hosted macOS runner (run 46732709170) the same fixed code read 34 to 192 ms while toggles took 494 to 3652 ms, 5 to 10 times a Mac, so one playing toggle read 192 ms and failed the gate. An absolute budget cannot separate the two on a runner that slow.
+
+The test now asserts the property the fix guarantees: the main thread is not unreachable for most of the toggle. Per scenario and direction it takes the median of 3 rounds and fails only when the median stall is above 100 ms (imperceptible, well under the 250 ms hang line) and above 50% of that toggle's own toggle-to-applied time. Runner speed and load scale both numbers, so the share cancels them. Before the fix the share is 0.96 to 0.99 (the store build blocks the whole toggle). After it, it is 0.01 to 0.15 on the hosted runner and 0 to 0.14 locally. The tail of the table below records the measured separation.
+
+Measured separation of the new assertion on the simulator (median main stall in ms, and its share of the toggle, per group; each cell is one run of the test):
+
+| Build | Paused on | Paused off | Playing on | Playing off | Verdict |
+| --- | --- | --- | --- | --- | --- |
+| Before the fix (d5d1bd4aa1 sources, this test), 3 runs | 376 (98%), 335 (98%), 317 (98%) | 337 (99%), 317 (98%), 278 (98%) | 265 (98%), 317 (98%), 225 (97%) | 135 (96%), 159 (97%), 127 (96%) | fails 4 of 4 groups, 3 of 3 runs |
+| After the fix, 5 quiet runs | 0 to 31 (0 to 9%) | 0 (0%) | 0 to 30 (0 to 13%) | 0 (0%) | passes 5 of 5 |
+| After the fix, 2 runs under 4 busy loops | 32, 31 (9%) | 0 | 30, 31 (14%) | 0 | passes 2 of 2 |
+| After the fix, hosted runner (run 46732709170, 3 rounds per group) | 68, 56, 133 (3 to 4%) | 34, 35, 88 (1 to 3%) | 131, 113, 192 (8 to 15%) | 45, 91, 73 (3 to 15%) | would pass: every share is at most 15% |
 
 ## Where the time went
 

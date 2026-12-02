@@ -243,8 +243,33 @@ final class CaptionHighlightResponsivenessTests: XCTestCase {
         XCTAssertEqual(turnedOn.count, 6)
         for sample in samples {
             XCTAssertEqual(sample.intervalsMs["path.inPlace"], 1, "\(sample.scenario) round \(sample.round) took the full rebuild")
-            XCTAssertLessThan(sample.longestMainStallMs, 150,
-                "\(sample.scenario) round \(sample.round) highlight=\(sample.highlight): the main thread was unreachable for \(Int(sample.longestMainStallMs)) ms")
         }
+
+        // Before the fix the store was built on the main actor, so the main thread was unreachable for the whole toggle
+        // (stall / toggle-to-applied of 0.96 to 1.0 on a quiet Mac). After it the store builds off the main actor and the
+        // stall is a small share of the toggle (0.1 to 0.15 on the hosted runner, which is 5 to 10 times slower than a
+        // Mac in both numbers). Comparing the stall with the same toggle's own duration cancels runner speed and load, and
+        // the median of 3 rounds drops a single scheduling spike. Under `maxImperceptibleStallMs` a stall is not a hang
+        // whatever its share is.
+        for scenario in ["paused", "playing"] {
+            for highlight in [true, false] {
+                let group = samples.filter { $0.scenario == scenario && $0.highlight == highlight }
+                XCTAssertEqual(group.count, 3)
+                let share = Self.median(group.map { $0.longestMainStallMs / max($0.toAppliedMs, 1) })
+                let stall = Self.median(group.map(\.longestMainStallMs))
+                let label = "\(scenario) highlight=\(highlight): median main stall \(Int(stall)) ms, \(Int(share * 100))% of the toggle"
+                print("HLBENCH verdict \(label)")
+                XCTAssertFalse(stall > Self.maxImperceptibleStallMs && share > Self.maxStallShareOfToggle,
+                               "the main thread was unreachable for most of the toggle (\(label)); the caption store is being built on the main actor again")
+            }
+        }
+    }
+
+    private static let maxImperceptibleStallMs = 100.0
+    private static let maxStallShareOfToggle = 0.5
+
+    private static func median(_ values: [Double]) -> Double {
+        let sorted = values.sorted()
+        return sorted[sorted.count / 2]
     }
 }
