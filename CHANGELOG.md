@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.114.0] - 2026-12-02
+
+### Changed
+- fix(kria): ask the intro look before adding the title and apply the tapped look (KRI-1734) (#2643) <!-- release-pr: 2643 -->
+
 ## [0.91.113.0] - 2026-12-02
 
 ### Changed
