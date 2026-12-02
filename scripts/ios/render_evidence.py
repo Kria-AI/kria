@@ -68,6 +68,8 @@ TRIGGER_PREFIXES = (
     "src/apps/ios/Tests/Fixtures/DurationTextPreservation.json",
     "src/apps/ios/Tests/Fixtures/ReferenceStyleSave.json",
     "src/apps/ios/Tests/Fixtures/KRI1703CaptionAlignment.json",
+    # The server half of that proof: its caption guides decide where the saved video draws captions.
+    "src/apps/api/app/pipeline/phone_captions.py",
     "src/apps/web/public/fonts/",
 )
 
