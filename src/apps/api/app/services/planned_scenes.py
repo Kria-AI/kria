@@ -57,7 +57,12 @@ def ready_for_job(
         PlanItemAsset,
     )
     from app.services.generated_scenes import generated_scenes_available  # noqa: PLC0415
+    from app.services.phone_rollout import phone_subtitled_editor_lanes_supported  # noqa: PLC0415
 
+    # Without the editor's card lanes the make after the video cannot see a card this render
+    # placed, and would place the scene a second time.
+    if not phone_subtitled_editor_lanes_supported():
+        return []
     with open_session() as db:
         job = db.get(Job, uuid.UUID(str(job_id)))
         if job is None or job.content_plan_item_id is None:
@@ -76,7 +81,8 @@ def ready_for_job(
         )
         sets = ((thread.state or {}).get(scene_set.STATE_KEY) or {}) if thread else {}
         ready: list[ReadyScene] = []
-        for set_id, rec in sets.items():
+        # The stored object's key order is not kept: the named set first, as it was offered.
+        for set_id, rec in sorted(sets.items(), key=lambda kv: kv[1].get("planned") != "named"):
             if not rec.get("planned") or rec.get("video") is not None:
                 continue
             for row in rec["scenes"]:
