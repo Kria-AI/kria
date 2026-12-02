@@ -1,0 +1,336 @@
+"""KRI-1716: scenes planned with the first video, on real Postgres.
+
+Failure list (written before the tests; each test names its rows):
+
+P1  The take's understanding holds no words yet: no set, no proposer call, the approval stands.
+P2  Nothing in the talk is worth a scene: no set, nothing to answer, the video goes ahead.
+P3  Her request names a scene: it is made without a pick, and the ask offers only the rest.
+P4  She names a scene the proposer would not offer on its own: the asked idea is kept ahead of
+    the cap and of every other idea; a timing rule that drops it is logged, never silent.
+P5  She answers after the video started rendering: the pick is taken and the scene is placed
+    in the draft after the video, never in a render that has begun.
+P6  A relaunch mid-ask, or the trigger twice: the same sets, one proposer call.
+P7  An older build (no ``sceneSets``, or a protocol below the floor): no set and no spend; the
+    plain approval flow.
+P8  Two devices answer: the same pick returns the set, a different one is a 409.
+P9  A scene still rendering when the video compiles: the video does not wait; the scene is
+    placed in the draft once the video is made.
+P10 "Not now": nothing more is made, the named scene still is, and the made video gets no
+    second ask.
+P11 A Turkish request and take: the named idea's quote is found with the Turkish fold.
+P12 Her request names two scenes: both are made, and the ask may take only two more.
+P13 A turn still planning, or no render approval waiting: nothing is opened.
+P14 The real words time the quote differently from the understanding: the scene starts where
+    she says it; a quote the real words do not hold keeps the window it was designed for.
+P15 A video that is not the first: the planned sets stay with the first, and the render-ready
+    open offers the new video as before.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+
+import pytest
+from fastapi import HTTPException
+
+from app.kria import scene_backend
+from app.services.client_protocol import SCENE_SETS_FEATURE, clear_request_context
+from app.services.scene_set_open import open_planned_set, open_server_set
+from tests.kria import scene_planned_chain as chain
+from tests.services.scene_harness import require_test_database
+
+pytestmark = pytest.mark.journey("kri-1716-scene-planned")
+
+require_test_database()
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    yield
+    scene_backend.register_backend(None)
+    clear_request_context()
+
+
+def _run(coro):  # noqa: ANN001, ANN202
+    return asyncio.run(coro)
+
+
+def test_done_when_one_request_one_confirm_first_video_carries_two_scenes(monkeypatch):
+    """P3, P9 (inverse: both ready in time), P14, and the ticket's done-when."""
+    world = chain.seed(monkeypatch)
+    report = _run(chain.run_done_when(world))
+    failed = [c for c in report["checks"] if not c["ok"]]
+    assert not failed, json.dumps(failed, indent=2, default=str)
+
+
+def _offer(world) -> tuple[dict, dict]:  # noqa: ANN001
+    ids = chain.set_ids(world)
+    sets = chain.newest(world)
+    return sets.get(str(ids["named"])), sets.get(str(ids["ideas"]))
+
+
+def _answer(*ideas: dict) -> dict:
+    return {"ideas": list(ideas)}
+
+
+def _idea(sentence: int, quote: str, title: str, *, asked: bool = False) -> dict:
+    return {
+        "sentence": sentence,
+        "quote": quote,
+        "title": title,
+        "shows": f"{title} on screen",
+        "mode": "cover",
+        "length_s": 2.0,
+        "asked": asked,
+    }
+
+
+def test_p1_no_words_yet_opens_nothing_and_spends_nothing(monkeypatch):
+    world = chain.seed(monkeypatch, understanding=[])
+    assert open_planned_set(world.thread_id) == "no_transcript"
+    assert chain.scene_events(world) == [] and world.replay.proposer_prompts == []
+
+
+def test_p2_nothing_worth_showing_opens_nothing(monkeypatch):
+    world = chain.seed(monkeypatch)
+    world.replay.ideas = _answer()
+    assert open_planned_set(world.thread_id) == "no_ideas"
+    assert chain.scene_events(world) == [] and len(world.replay.proposer_prompts) == 1
+
+
+def test_p4_an_asked_scene_is_kept_ahead_of_the_cap_and_of_every_other_idea(monkeypatch):
+    """Five ideas Kria would offer, then the one her request asked for, last in the answer."""
+    world = chain.seed(monkeypatch)
+    sentences = chain.FIXTURE["take"]["understanding"]
+    others = [
+        _idea(2, "We won 3 games in a row", "Three in a row"),
+        _idea(3, "Our coach moved us to a 4-3-3 formation", "Our 4-3-3"),
+        _idea(4, "I scored 12 goals", "12 goals"),
+        _idea(5, "Monday, Wednesday and Friday", "Training days"),
+    ]
+    asked = _idea(6, "See you next week", "Next week", asked=True)
+    assert sentences[5][2].startswith("See you next week")
+    world.replay.ideas = _answer(*others, asked)
+    assert open_planned_set(world.thread_id) == "opened"
+    named, ideas = _offer(world)
+    assert [r["title"] for r in named["scenes"]] == ["Next week"]
+    assert [r["state"] for r in named["scenes"]] == ["making"]
+    assert len(ideas["scenes"]) == 3 and ideas["max_scenes"] == 3
+
+
+def test_p4_an_asked_scene_the_timing_rules_drop_is_logged(monkeypatch, caplog):
+    """A quote she never said cannot carry a scene; the drop is reported, not silent."""
+    world = chain.seed(monkeypatch)
+    world.replay.ideas = _answer(_idea(3, "our left back scored twice", "Left back", asked=True))
+    logged = []
+    monkeypatch.setattr(
+        "app.services.scene_set_open.log.info",
+        lambda event, **kw: logged.append((event, kw)),
+    )
+    assert open_planned_set(world.thread_id) == "no_ideas"
+    assert logged and logged[0][0] == "scene_set_planned_asked_dropped"
+    assert logged[0][1]["reasons"] == ["not_said"]
+
+
+def test_p5_p9_a_scene_not_ready_never_holds_the_video_and_is_added_after_it(monkeypatch):
+    """She approves before her pick is made: the first video has no scene, and once it is made
+    the same set places the scene in her draft."""
+    world = chain.seed(monkeypatch)
+
+    async def go() -> None:
+        assert open_planned_set(world.thread_id) == "opened"
+        named, _ideas = _offer(world)
+        ids = chain.set_ids(world)
+        scene_id = named["scenes"][0]["id"]
+        job_id = chain.dispatch(world)
+        await chain.make(world, ids["named"], scene_id)
+        job = chain.render_first_video(world, job_id)
+        assert chain.first_video_scenes(job) == []
+        assert chain.render_pending(world) == ["ready"]
+        before = chain.drafts(world)
+        chain.video_made(world, str(job.assembly_plan["variants"][0]["render_generation_id"]))
+        assert open_server_set(world.thread_id) == "planned"
+        row = chain.newest(world)[str(ids["named"])]["scenes"][0]
+        assert row["state"] == "ready" and row["placement_id"]
+        assert chain.drafts(world) == before + 1
+
+    _run(go())
+
+
+def test_p6_the_trigger_twice_offers_one_set_with_one_proposer_call(monkeypatch):
+    world = chain.seed(monkeypatch)
+    assert open_planned_set(world.thread_id) == "opened"
+    first = chain.scene_events(world)
+    assert open_planned_set(world.thread_id) == "exists"
+    assert chain.scene_events(world) == first and len(world.replay.proposer_prompts) == 1
+
+
+@pytest.mark.parametrize(
+    ("features", "protocol"),
+    [((), chain.PROTOCOL), ((SCENE_SETS_FEATURE,), chain.PROTOCOL - 1), ((), None)],
+    ids=["no-token", "old-protocol", "web"],
+)
+def test_p7_a_build_that_cannot_show_scenes_gets_the_plain_flow(monkeypatch, features, protocol):
+    world = chain.seed(monkeypatch, features=features, protocol=protocol)
+    assert open_planned_set(world.thread_id) == "old_build"
+    assert chain.scene_events(world) == [] and world.replay.proposer_prompts == []
+
+
+def test_p8_p12_two_devices_and_the_cap_left_by_named_scenes(monkeypatch):
+    world = chain.seed(monkeypatch)
+    world.replay.ideas = _answer(
+        _idea(3, "Our coach moved us to a 4-3-3 formation", "Our 4-3-3", asked=True),
+        _idea(4, "I scored 12 goals", "12 goals", asked=True),
+        _idea(2, "We won 3 games in a row", "Three in a row"),
+        _idea(5, "Monday, Wednesday and Friday", "Training days"),
+        _idea(6, "See you next week", "Next week"),
+    )
+    assert open_planned_set(world.thread_id) == "opened"
+    named, ideas = _offer(world)
+    assert [r["title"] for r in named["scenes"]] == ["Our 4-3-3", "12 goals"]
+    assert [r["title"] for r in ideas["scenes"]] == ["Three in a row", "Training days"]
+    assert ideas["max_scenes"] == 2
+    ids = chain.set_ids(world)
+    rows = [uuid.UUID(r["id"]) for r in ideas["scenes"]]
+
+    async def go() -> None:
+        with pytest.raises(HTTPException) as over:
+            await chain.pick(
+                world, ids["ideas"], picks=[(rows[0], None), (rows[1], None)], own=["Our crest"]
+            )
+        assert over.value.status_code == 422
+        first = await chain.pick(world, ids["ideas"], picks=[(rows[0], None)])
+        again = await chain.pick(world, ids["ideas"], picks=[(rows[0], None)])
+        assert again == first
+        with pytest.raises(HTTPException) as other:
+            await chain.pick(world, ids["ideas"], picks=[(rows[1], None)])
+        assert other.value.status_code == 409
+        with pytest.raises(HTTPException) as named_pick:
+            await chain.pick(world, ids["named"], picks=[(rows[1], None)])
+        assert named_pick.value.status_code == 409
+
+    _run(go())
+
+
+def test_p10_not_now_makes_nothing_more_and_asks_nothing_after_the_video(monkeypatch):
+    world = chain.seed(monkeypatch)
+
+    async def go() -> None:
+        assert open_planned_set(world.thread_id) == "opened"
+        ids = chain.set_ids(world)
+        view = await chain.pick(world, ids["ideas"])
+        assert {s.state for s in view.scenes} == {"passed"}
+        chain.video_made(world, "first")
+        assert open_server_set(world.thread_id) == "planned"
+        sets = chain.newest(world)
+        assert len(sets) == 2
+        assert [r["state"] for r in sets[str(ids["named"])]["scenes"]] == ["making"]
+        assert world.replay.designer_payloads == []
+
+    _run(go())
+
+
+def test_p11_a_turkish_request_keeps_her_named_scene_with_the_turkish_fold(monkeypatch):
+    take = [
+        [0.0, 2.4, "Herkese merhaba, bugün futbol var."],
+        [2.6, 6.0, "Bu ay üst üste üç maç kazandık."],
+        [6.2, 9.6, "İstanbul'da on iki gol attım."],
+        [9.8, 13.2, "Pazartesi, çarşamba ve cuma antrenman yapıyoruz."],
+        [13.4, 15.0, "Haftaya görüşürüz."],
+    ]
+    world = chain.seed(
+        monkeypatch,
+        understanding=take,
+        request="Konuşma videomu yap. İstanbul'daki golleri anlatırken bir sahne ekle.",
+    )
+    world.replay.ideas = _answer(
+        _idea(3, "İSTANBUL'DA on iki gol", "On iki gol", asked=True),
+        _idea(2, "üst üste üç maç kazandık", "Üç galibiyet"),
+    )
+    assert open_planned_set(world.thread_id) == "opened"
+    named, ideas = _offer(world)
+    assert [(r["title"], r["quote"]) for r in named["scenes"]] == [
+        ("On iki gol", "İstanbul'da on iki gol")
+    ]
+    assert [r["title"] for r in ideas["scenes"]] == ["Üç galibiyet"]
+    assert "golleri anlatırken" in world.replay.proposer_prompts[0]
+
+
+def test_p13_nothing_opens_while_a_turn_plans_or_with_no_approval_waiting(monkeypatch):
+    from app.database import sync_session
+    from app.models import CreatorAgentTurn
+
+    world = chain.seed(monkeypatch)
+    with sync_session() as db:
+        turn = db.query(CreatorAgentTurn).filter_by(thread_id=world.thread_id).one()
+        turn.status = "planning"
+        db.commit()
+    assert open_planned_set(world.thread_id) == "busy"
+    other = chain.seed(monkeypatch, approval=False)
+    assert open_planned_set(other.thread_id) == "no_approval"
+    assert world.replay.proposer_prompts == [] and other.replay.proposer_prompts == []
+
+
+def test_p14_a_quote_the_real_words_do_not_hold_keeps_its_designed_window():
+    from app.services.planned_scenes import ReadyScene, scene_cards
+
+    def scene(quote: str, start: float, *, own: bool = False) -> ReadyScene:
+        return ReadyScene(
+            scene_id=quote,
+            operation_id=str(uuid.uuid4()),
+            asset_id=str(uuid.uuid4()),
+            gcs_path=f"users/u/plan/i/pool/{quote}.mp4",
+            generation="1",
+            quote=quote,
+            own=own,
+            start_s=start,
+            length_s=3.0,
+        )
+
+    words = chain.whisper_words()
+    cards, receipt = scene_cards(
+        [
+            scene("Our coach moved us to a 4-3-3 formation", 6.2),
+            scene("a line nobody said", 10.0),
+            scene("I scored 12 goals", 9.8),
+        ],
+        words=words,
+        take_s=chain.TAKE_S,
+        taken=[(14.0, 15.0)],
+    )
+    assert [(c.start_s, c.end_s) for c in cards] == [(6.5, 9.5), (10.0, 13.0)]
+    assert [r["regrounded"] for r in receipt["placed"]] == [True, False]
+    assert receipt["left_out"] == [{"scene_id": "I scored 12 goals", "reason": "overlaps_card"}]
+
+
+def test_p15_a_later_video_is_offered_as_before(monkeypatch):
+    world = chain.seed(monkeypatch)
+    assert open_planned_set(world.thread_id) == "opened"
+    chain.video_made(world, "first")
+    assert open_server_set(world.thread_id) == "planned"
+    chain.video_made(world, "second")
+    assert open_server_set(world.thread_id) != "planned"
+    assert open_planned_set(world.thread_id) == "video_made"
+
+
+def test_the_first_video_takes_no_scene_while_the_editor_cannot_show_its_card(monkeypatch):
+    """Otherwise the make after the video would not see the card and place it a second time."""
+    from app.config import settings
+    from app.database import sync_session
+    from app.services import planned_scenes
+
+    world = chain.seed(monkeypatch)
+
+    async def go() -> uuid.UUID:
+        assert open_planned_set(world.thread_id) == "opened"
+        named, _ideas = _offer(world)
+        await chain.make(world, chain.set_ids(world)["named"], named["scenes"][0]["id"])
+        assert chain.render_pending(world) == ["ready"]
+        return chain.dispatch(world)
+
+    job_id = str(_run(go()))
+    assert len(planned_scenes.ready_for_job(sync_session, job_id=job_id)) == 1
+    monkeypatch.setattr(settings, "phone_subtitled_editor_lanes_enabled", False)
+    assert planned_scenes.ready_for_job(sync_session, job_id=job_id) == []
