@@ -275,6 +275,9 @@ def test_flag_off_is_byte_identical_to_legacy(monkeypatch):
     monkeypatch.setattr(
         "app.agents.editor_ops_v2.video_shape.video_shape_snapshot", lambda *_a, **_k: None
     )
+    # Likewise the sound-effects lane (KRI-1733): a never-saved phone edit now derives its
+    # `sound_effects` base from the pinned recipe, so `sfx` opens whenever the rollout is on.
+    monkeypatch.setattr(settings, "sound_effects_enabled", False)
     snapshot = _snapshot(job)
     digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True, default=str).encode()).hexdigest()
     assert digest == PRE_LANE_SNAPSHOT_SHA256
