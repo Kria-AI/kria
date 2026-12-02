@@ -46,12 +46,12 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.editor_ops_v2.scene_chat import made_scenes
-from app.config import settings
 from app.kria import scene_backend, scene_change, scene_set
 from app.kria.contracts import KriaTurnPlan
 from app.kria.reply_language import current_reply_language, say
 from app.kria.scene_change import SceneChangeBody
 from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn
+from app.services.generated_scenes import generated_scenes_available
 
 log = structlog.get_logger()
 
@@ -152,7 +152,6 @@ def _open_for(owner_id: uuid.UUID, variant: dict[str, Any]) -> bool:
     """A Talking or Voiceover edit. ``scene_host`` is asked without the job on purpose, so a
     Montage (KRI-1717) stays closed: its scenes are clips of the sequence, not cards a change can
     swap, and every build is gated off them."""
-    from app.services.generated_scenes import generated_scenes_available  # noqa: PLC0415
     from app.services.scene_host import scene_host  # noqa: PLC0415
 
     return bool(
@@ -399,7 +398,7 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
     outcomes = []
     for action in _ACTIONS.validate_python(payload):
         try:
-            if scene_backend.backend() is None or not settings.generated_scenes_for(owner_id):
+            if scene_backend.backend() is None or not generated_scenes_available(owner_id):
                 outcomes.append("off")
             elif isinstance(action, OpenScenes):
                 outcomes.append(await _open(db, thread_id, owner_id, action))

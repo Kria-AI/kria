@@ -89,6 +89,7 @@ async def _run_chat_scene_actions(turn_id: str) -> list[str]:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: PLC0415
     from sqlalchemy.pool import NullPool  # noqa: PLC0415
 
+    from app.config import settings  # noqa: PLC0415
     from app.kria import scene_chat  # noqa: PLC0415
 
     # A loop of its own per run, as the turn task plans on: a pooled engine is bound to the loop
@@ -104,7 +105,7 @@ async def _run_chat_scene_actions(turn_id: str) -> list[str]:
 def enqueue_chat_scene_actions(turn_id: object, *, creator_id: object) -> bool:
     """Only the turn's id travels: the task reads the asks from the plan the turn committed."""
     try:
-        if not settings.generated_scenes_for(creator_id):
+        if not generated_scenes_available(creator_id):
             return False
         run_chat_scene_actions.apply_async(
             kwargs={"turn_id": str(turn_id)}, queue="agent-control", expires=600

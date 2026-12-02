@@ -271,8 +271,8 @@ parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
     (`SceneSetCoordinator.reconcile` polls every `making` change it did not start with `{}`) claims
     it on its next thread read; the change route designs, renders and swaps the card as for a tap.
     A turn in flight holds the swap (C9).
-- **Gate.** The account's switch and full-screen video card (`generated_scenes_available`), a scene
-  backend, the item's current video on a Talking or Voiceover edit (`scene_host` asked without the
+- **Gate.** The account's switch and full-screen video card (`generated_scenes_available`, the one
+  scene gate of KRI-1731, read by the planner, the enqueue and the task), a scene backend, the item's current video on a Talking or Voiceover edit (`scene_host` asked without the
   job, so a Montage stays closed: its scenes are clips, not cards a change can swap) and a sending
   build at `SCENE_SET_MIN_CLIENT_PROTOCOL` naming `sceneSets` (the turn's message stamp, read by the
   planner). Closed: no family, no section, no fragment, so the snapshot, the JSON prompt and the

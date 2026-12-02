@@ -2501,9 +2501,12 @@ async def _copilot_clip_context(
         )
     try:
         # KRI-1730: ask for scenes and change a made one from chat, on the item's current video
-        # (where a scene is placed). Nothing is read unless the account's scene switch is on, so
-        # every other turn reads exactly what it read.
-        if settings.generated_scenes_for(thread.creator_id) and job.id == item.current_job_id:
+        # (where a scene is placed). Nothing is read unless scenes are available to the account
+        # (`generated_scenes_available`, the one scene gate, KRI-1731), so every other turn reads
+        # exactly what it read.
+        from app.services.generated_scenes import generated_scenes_available  # noqa: PLC0415
+
+        if generated_scenes_available(thread.creator_id) and job.id == item.current_job_id:
             from app.kria import scene_chat  # noqa: PLC0415
 
             scenes = await scene_chat.view(db, thread=thread, item_id=item.id, variant=variant)
