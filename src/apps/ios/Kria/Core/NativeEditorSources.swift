@@ -893,7 +893,7 @@ actor NativeEditorSourceResolver {
         // This session is private to the resolver, so a fixture can only reach it from here.
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays") {
             configuration.protocolClasses = [GeneratedMediaImageFixtureProtocol.self]
-        } else if PerfFixture.editorFixture { configuration.protocolClasses = [PerfSourceURLProtocol.self] }
+        } else if PerfFixture.editorFixture || SceneChangeExportFixture.isEnabled { configuration.protocolClasses = [PerfSourceURLProtocol.self] }
         #endif
         return URLSession(configuration: configuration)
     }

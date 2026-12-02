@@ -187,7 +187,7 @@ private final class ChatUITestURLProtocol: URLProtocol, @unchecked Sendable {
         if answersHeldReserve { PerfUploadBench.shared.heldReserveAnswered() }
         if PerfFixture.isFullProjectionRead(request) { Perf.mark("fixture.full.sent") }
         let served = buffered ?? request
-        if let perf = DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
+        if let perf = SceneChangeExportFixture.respond(served) ?? DesignPickerUITestFixture.respond(served) ?? ChatShortenFixture.respond(served) ?? PerfFixture.respond(served) {
             guard let url = request.url,
                   let response = HTTPURLResponse(url: url, statusCode: perf.status, httpVersion: nil, headerFields: perf.headers.merging(["Content-Type": "application/json"]) { first, _ in first }) else {
                 client?.urlProtocol(self, didFailWithError: URLError(.badURL))
@@ -268,7 +268,7 @@ enum DeltaCarryFixture {
         var request = original
         request.url = components.url
         request.httpMethod = "GET"
-        let answer: (Int, Data)? = (DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? PerfFixture.respond(request))
+        let answer: (Int, Data)? = (SceneChangeExportFixture.respond(request) ?? DesignPickerUITestFixture.respond(request) ?? ChatShortenFixture.respond(request) ?? PerfFixture.respond(request))
             .map { ($0.status, $0.data) } ?? CreationChatFixture.shared.respond(request)
         guard let answer, answer.0 == 200 else { return nil }
         return try? JSONSerialization.jsonObject(with: answer.1)
@@ -771,7 +771,8 @@ final class CreationChatFixture: @unchecked Sendable {
                 // Reopening an edit plays from the phone's open snapshot (KRI-1680); "0" reads the server first, as before.
                 capabilities["editor_disk_first_open"] = ProcessInfo.processInfo.environment["KRIA_EDITOR_DISK_FIRST_OPEN"] != "0"
             }
-            if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" || PerfFixture.uploadBench {
+            if DeviceRenderUITestFixture.scenario != nil || Self.partialUploads || ProcessInfo.processInfo.environment["KRIA_TELEPROMPTER_REVIEW_FIXTURE"] == "1" || PerfFixture.uploadBench
+                || SceneChangeExportFixture.isEnabled {
                 capabilities["phone_rendering"] = ["enabled": true, "recipe_versions": [1, 2], "verified_features": MediaCapability.allCases.map(\.rawValue)]
             }
             return response(capabilities)
@@ -2653,7 +2654,8 @@ enum DeviceRenderUITestFixture {
         return ProcessInfo.processInfo.environment["KRIA_CHAT_DEVICE_RENDER"]
     }
 
-    static func coordinator(directory: URL) throws -> DeviceRenderCoordinator? {
+    @MainActor static func coordinator(directory: URL) throws -> DeviceRenderCoordinator? {
+        if let sceneChange = try SceneChangeExportFixture.coordinator(directory: directory) { return sceneChange }
         guard scenario != nil else { return nil }
         // KRI-823 (`KRIA_CHAT_DEVICE_LOST_LOCAL_EXPORT=1`): this iPhone lost what an earlier launch exported (an
         // interrupted device), so only the server's record of the delivery remains. Once per launch and directory.

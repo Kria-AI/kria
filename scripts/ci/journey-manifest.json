@@ -4657,6 +4657,25 @@
       ]
     },
     {
+      "id": "kri-1713-scene-change-export",
+      "needs_native": true,
+      "fixture_dir": "kri-1713-change",
+      "fixture_generator": "scripts/ios/generated-scene-render-e2e.py",
+      "api_tests": "tests/routes/test_scene_change.py",
+      "xctests": [
+        "KriaUITests/SceneChangeExportUITests/testAChangedSceneIsExportedInItsWindowAndANewPromptReplacesItThere"
+      ],
+      "paths": [
+        "scripts/ios/generated-scene-render-e2e.py",
+        "src/apps/api/app/pipeline/scene_words.py",
+        "src/apps/api/app/services/scene_placement.py",
+        "src/apps/ios/Kria/Features/SceneChangeExportFixture.swift",
+        "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeEditorExport.swift",
+        "src/apps/ios/Tests/KriaUITests/SceneChangeExportUITests.swift"
+      ]
+    },
+    {
       "id": "kri-1737-scene-segments-iphone",
       "needs_native": true,
       "api_tests": "tests/routes/test_scene_segment_commit.py tests/kria/test_editor_capability_parity.py tests/test_client_protocol_single_source.py",
