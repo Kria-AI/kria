@@ -246,7 +246,8 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
         if planned is None:
             raise
         return planned
-    edit = scene_placement.projected(db, ed).projected
+    base = scene_placement.projected(db, ed)
+    edit = base.projected
     if ed.host == "montage":
         return _montage_take(db, ed, edit, thread_reply_language(ed.thread) or "")
     if ed.host == "voiceover":
@@ -267,7 +268,7 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
             scene_placement.clock(ed, edit).taken_on_take(scene_placement.card_windows(edit))
         ),
         host=ed.host,
-        look=edit_look(edit),
+        look=edit_look(edit, (base.prior_payload or {}).get("caption_meta")),
     )
 
 

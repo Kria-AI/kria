@@ -234,7 +234,9 @@ async def test_l3_a_retry_designs_in_the_look_as_it_is_now(world):
 async def test_l2_l4_try_again_and_edit_prompt_design_in_the_drafts_look(world, kind):
     _replace_variant(world, **HER_CAPTIONS)
     _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
-    _draft_caption_meta(world, color="#7CF2FF", highlight_color="#FF5A1F")
+    _draft_caption_meta(
+        world, color="#7CF2FF", highlight_color="#FF5A1F", font="TikTok Sans", font_set=True
+    )
     body = {"kind": kind, "operation_id": scene.operation_id}
     if kind == "prompt":
         body["prompt"] = "Our home ground"
@@ -243,7 +245,12 @@ async def test_l2_l4_try_again_and_edit_prompt_design_in_the_drafts_look(world, 
 
     first, changed = world.replay.designer_payloads
     assert _look(first) == HER_LOOK
-    assert _look(changed) == {**HER_LOOK, "ink": "#7CF2FF", "accent": "#FF5A1F"}
+    assert _look(changed) == {
+        **HER_LOOK,
+        "font": "TikTok Sans",
+        "ink": "#7CF2FF",
+        "accent": "#FF5A1F",
+    }, "her unsaved caption change wins"
 
 
 async def test_l5_a_remake_and_the_fallback_keep_her_look(world):

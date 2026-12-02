@@ -32,26 +32,27 @@ from app.agents.scene_designer import FALLBACK_BACKGROUND, WARM_WHITE, SceneLook
 
 log = structlog.get_logger()
 
-# A draft's caption change as the editor projection writes it (`caption_<key>`), by the name a
-# Save stores it under, which `caption_look_from_variant` reads.
-_DRAFT_TO_SAVED = {
-    "caption_font": "voiceover_caption_font",
-    "caption_color": "caption_text_color",
-    "caption_style": "voiceover_caption_style",
-}
+# The draft's caption change the editor projection stores under another name than a Save does,
+# by the variant field the Save writes (`routes/generative_jobs.py`, caption_meta), which
+# `caption_look_from_variant` reads. The projection already writes the others (highlight colour,
+# appearance, enabled) under the saved names.
+_DRAFT_TO_SAVED = {"color": "caption_text_color", "style": "voiceover_caption_style"}
 
 
-def edit_look(edit: Mapping[str, Any]) -> SceneLook:
-    """The scene look of ``edit`` (a projected Talking or Voiceover edit). Never raises: an edit
+def edit_look(edit: Mapping[str, Any], caption_meta: Any = None) -> SceneLook:
+    """The scene look of ``edit`` (a projected Talking or Voiceover edit) with ``caption_meta``,
+    the draft's unsaved caption change, applied as the Save applies it. Never raises: an edit
     whose captions cannot be read is designed in the default look."""
     from app.pipeline.phone_captions import caption_look_from_variant  # noqa: PLC0415
     from app.pipeline.scene_doc import contrast_ratio, relative_luminance  # noqa: PLC0415
 
     fields = dict(edit)
-    for draft, saved in _DRAFT_TO_SAVED.items():
-        value = edit.get(draft)
-        if isinstance(value, str) and value.strip():
-            fields[saved] = value.strip()
+    meta = caption_meta if isinstance(caption_meta, Mapping) else {}
+    if meta.get("font_set"):
+        fields["voiceover_caption_font"] = meta.get("font")
+    for key, saved in _DRAFT_TO_SAVED.items():
+        if meta.get(key) is not None:
+            fields[saved] = meta[key]
     try:
         captions = caption_look_from_variant(fields)
     except (TypeError, ValueError):
