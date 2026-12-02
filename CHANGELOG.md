@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.121.0] - 2026-12-02
+
+### Changed
+- feat(scenes): tell the designer the earlier design on Try again (KRI-1713) (#2654) <!-- release-pr: 2654 -->
+
 ## [0.91.120.0] - 2026-12-02
 
 ### Fixed
