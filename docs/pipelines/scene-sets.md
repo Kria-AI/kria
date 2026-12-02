@@ -287,7 +287,7 @@ Kria offers scenes before the first video is made, beside its render approval. T
 never held: a scene that is not made by the time the video compiles is placed afterwards through
 the same set. Code: `scene_set_open.open_planned_set` / `settle_planned`, `scene_set.planned_records`,
 `services/planned_scenes.py` (the first render's cards), `scene_set_backend.take_before_video`.
-Failure list and guard: `tests/kria/test_scene_planned_postgres.py` (P1 to P15).
+Failure list and guard: `tests/kria/test_scene_planned_postgres.py` (P1 to P16).
 
 - **Trigger.** After a draft turn commits, `run_kria_turn` enqueues `tasks.open_planned_scene_set`
   (flag-checked, enqueue-only, never raises; no turn status, lease or promotion changes). The task
@@ -319,8 +319,10 @@ Failure list and guard: `tests/kria/test_scene_planned_postgres.py` (P1 to P15).
 - **After the video.** The render-ready open calls `settle_planned` first: it binds both sets to
   the video, then settles every `making` row whose operation is recorded, through the backend's
   make. A scene the render took is found in the video by its file (no new draft); one it missed is
-  placed in the draft. It returns `planned`, so the first video gets no second ask. A row with no
-  operation yet is left to the phone's make. A later video is offered as before.
+  placed in the draft. It returns `planned`, so the first video gets no second ask, unless she
+  typed past the unanswered ask (a typed reply closes it on the phone): then the video is offered
+  as before. A row with no operation yet is left to the phone's make. A later video is offered as
+  before.
 
 Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
 `.dev/kri1716-scene-planned/report.json`).
