@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.110.0] - 2026-12-02
+
+### Changed
+- feat(scenes): check each made scene's frames before it reaches the creator (KRI-1732) (#2650) <!-- release-pr: 2650 -->
+
 ## [0.91.109.0] - 2026-12-02
 
 ### Changed
