@@ -48,7 +48,7 @@ from app.services.client_protocol import SCENE_SETS_FEATURE, set_client_features
 from app.services.scene_set_backend import SceneSetBackend
 from app.tasks.scene_render import run_scene_render
 from tests.kria.scene_set_chain import Replay, cite, scene_answer
-from tests.services.scene_harness import enable_scenes, encoder, install_bucket
+from tests.services.scene_harness import enable_scenes, ink_renderer, install_bucket
 
 PROTOCOL = settings.scene_set_min_client_protocol
 FIXTURE_PATH = Path(__file__).parents[1] / "fixtures" / "kria_replay" / "kri1716_scene_planned"
@@ -331,7 +331,7 @@ def operations(world: World) -> list[GeneratedMediaOperation]:
 
 def render_pending(world: World) -> list[str]:
     return [
-        run_scene_render(op.id, render=encoder())
+        run_scene_render(op.id, render=ink_renderer())
         for op in operations(world)
         if op.state == "pending"
     ]
