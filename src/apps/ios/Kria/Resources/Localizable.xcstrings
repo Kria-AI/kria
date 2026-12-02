@@ -2079,6 +2079,22 @@
         }
       }
     },
+    "%lld generated pictures" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld erstellte Bilder"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld oluşturulmuş görsel"
+          }
+        }
+      }
+    },
     "%lld ideas" : {
       "localizations" : {
         "de" : {
@@ -3840,6 +3856,22 @@
         }
       }
     },
+    "1 generated picture" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "1 erstelltes Bild"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "1 oluşturulmuş görsel"
+          }
+        }
+      }
+    },
     "100%" : {
       "localizations" : {
         "de" : {
@@ -4348,6 +4380,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Klibin arkasındaki fotoğraf ya da video şu an kullanılamıyor. Başka bir arka plan seç ya da eğimi sıfırla, sonra tekrar kaydet. Düzenlemelerin hâlâ burada."
+          }
+        }
+      }
+    },
+    "A picture couldn’t be made, so the scene plays without it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Ein Bild konnte nicht erstellt werden, daher läuft die Szene ohne es."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir görsel oluşturulamadı, bu yüzden sahne onsuz oynuyor."
           }
         }
       }
@@ -21424,6 +21472,38 @@
         }
       }
     },
+    "Kria may make a picture for each scene, about %@." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria kann für jede Szene ein Bild erstellen, etwa %@."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria her sahne için bir görsel oluşturabilir, yaklaşık %@."
+          }
+        }
+      }
+    },
+    "Kria may make up to %lld pictures for each scene, about %@ each." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria kann für jede Szene bis zu %1$lld Bilder erstellen, je etwa %2$@."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria her sahne için en fazla %1$lld görsel oluşturabilir, tanesi yaklaşık %2$@."
+          }
+        }
+      }
+    },
     "Kria needs Photos access to save this video." : {
       "localizations" : {
         "de" : {
@@ -28667,6 +28747,22 @@
         }
       }
     },
+    "Pictures are paused for now, so the scene plays without one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bilder sind gerade pausiert, daher läuft die Szene ohne Bild."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görseller şimdilik duraklatıldı, bu yüzden sahne görselsiz oynuyor."
+          }
+        }
+      }
+    },
     "Pictures can’t go on this slide." : {
       "localizations" : {
         "de" : {
@@ -28679,6 +28775,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu slayta resim eklenemez."
+          }
+        }
+      }
+    },
+    "Pictures were turned off, so the scene plays without them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bilder wurden ausgeschaltet, daher läuft die Szene ohne Bilder."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görseller kapatıldı, bu yüzden sahne görselsiz oynuyor."
           }
         }
       }
@@ -41383,6 +41495,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tam ekran açılış bu videoya uymuyor. Onu kaldır ve tekrar kaydet. Düzenlemelerin hâlâ burada."
+          }
+        }
+      }
+    },
+    "The image service turned down a picture, so the scene plays without it." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Der Bilddienst hat ein Bild abgelehnt, daher läuft die Szene ohne es."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel servisi bir görseli reddetti, bu yüzden sahne onsuz oynuyor."
           }
         }
       }

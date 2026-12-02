@@ -1,0 +1,29 @@
+{
+  "title": "Test - Kria",
+  "result": "Passed",
+  "totalTestCount": 17,
+  "passedTests": 17,
+  "failedTests": 0,
+  "skippedTests": 0,
+  "devicesAndConfigurations": [
+    {
+      "device": {
+        "architecture": "arm64",
+        "deviceId": "E7AD2729-739E-48BD-9DAE-84BE29705C24",
+        "deviceName": "Kria verification",
+        "modelName": "iPhone 17",
+        "osBuildNumber": "24B8117",
+        "osVersion": "27.2",
+        "platform": "iOS Simulator"
+      },
+      "expectedFailures": 0,
+      "failedTests": 0,
+      "passedTests": 17,
+      "skippedTests": 0,
+      "testPlanConfiguration": {
+        "configurationId": "1",
+        "configurationName": "Test Scheme Action"
+      }
+    }
+  ]
+}

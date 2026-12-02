@@ -24,6 +24,12 @@ import XCTest
 /// empty word sent without a word; words an older scene cannot edit taking Try again away; a relaunch mid-change
 /// sending a second change instead of finishing the one in flight; the editor not offering the change on a selected
 /// card that is a made scene.
+///
+/// KRI-1738, pictures inside scenes (`KRIA_CHAT_SCENE_PICTURES`), with what the pick sent echoed into each picked scene's
+/// title (`[pictures yes]` / `[pictures no]`). Failure modes pinned here: the notice missing, below the confirm or
+/// without its price; a pick from that card not agreeing to pictures; a set offering none drawing a notice or sending
+/// a yes; a missing picture hiding the made scene or saying nothing; the notice pushing the actions off the card in
+/// Turkish at the largest text size beside a right-to-left quote.
 @MainActor
 final class SceneChatUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -289,11 +295,15 @@ final class SceneChatUITests: XCTestCase {
     }
 
     func testTurkishLongTitlesARightToLeftQuoteAndTheLargestTextKeepTheActionsOnTheCard() {
-        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long"], language: "tr", largestText: true)
+        let app = launch(["KRIA_CHAT_SCENE_IDEAS": "long", "KRIA_CHAT_SCENE_PICTURES": "2"], language: "tr", largestText: true)
         openIdeas(app, language: "tr")
         let make = app.buttons["scene-make"]
         let window = app.windows.firstMatch.frame
         XCTAssertEqual(make.label, localized("Make scenes", "tr"))
+        let notice = element(app, "scene-pictures-notice")
+        XCTAssertTrue(notice.exists, "the picture notice is drawn in Turkish too")
+        XCTAssertTrue(notice.label.contains("0,04"), "the price is written the Turkish way: \(notice.label)")
+        XCTAssertLessThanOrEqual(notice.frame.maxX, window.maxX + 1, "the notice wraps inside the card")
         app.buttons["scene-idea-1"].tap()
         XCTAssertTrue(app.buttons["scene-idea-1"].label.contains("الاستحواذ"), "the right-to-left quote is shown")
         reveal(make, in: app)
@@ -312,6 +322,58 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1711-turkish-editor")
         field(app).tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the prompt takes typing")
+    }
+
+    // MARK: Pictures inside scenes (KRI-1738)
+
+    func testTheCardSaysPicturesMayBeMadeBeforeTheConfirmAndItsPickAgreesToThem() {
+        let app = launch(["KRIA_CHAT_SCENE_PICTURES": "2"])
+        openIdeas(app)
+        let notice = element(app, "scene-pictures-notice")
+        XCTAssertTrue(notice.exists, "a set that offers pictures says so")
+        XCTAssertTrue(notice.label.contains("may") && notice.label.contains("2") && notice.label.contains("$0.04"), notice.label)
+        XCTAssertLessThan(notice.frame.maxY, app.buttons["scene-make"].frame.minY, "the notice sits before the confirm")
+        app.buttons["scene-idea-0"].tap()
+        reveal(notice, in: app)
+        shot(app, "kri1738-notice")
+
+        app.buttons["scene-make"].tap()
+        XCTAssertTrue(titled(app, "The 4-3-3 switch [paid 1] [pictures yes]").waitForExistence(timeout: 40),
+                      "the pick from the card that drew the notice agreed to pictures")
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-0"), contains: "Added"))
+        XCTAssertTrue(waitForLabel(element(app, "scene-pictures-0"), contains: "2 generated pictures", timeout: 10))
+        bringDown(element(app, "scene-row-0"), in: app)
+        shot(app, "kri1738-made-with-pictures")
+    }
+
+    func testASetOfferingNoPicturesShowsNoNoticeAndItsPickSendsNoYes() {
+        let app = launch(["KRIA_CHAT_SCENE_PICTURES": "0"])
+        openIdeas(app)
+        XCTAssertFalse(element(app, "scene-pictures-notice").exists, "max_pictures 0 shows nothing")
+        app.buttons["scene-idea-0"].tap()
+        app.buttons["scene-make"].tap()
+        XCTAssertTrue(titled(app, "The 4-3-3 switch [paid 1] [pictures no]").waitForExistence(timeout: 40), "the pick sent no yes")
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-0"), contains: "Added"))
+        XCTAssertFalse(element(app, "scene-pictures-0").exists, "a scene without pictures looks as it did")
+        shot(app, "kri1738-no-pictures")
+    }
+
+    func testAMissingPictureSaysWhyAndTheSceneIsStillAdded() {
+        let app = launch(["KRIA_CHAT_SCENE_PICTURES": "1", "KRIA_CHAT_SCENE_PICTURE_NOTE": "picture_failed"])
+        openIdeas(app)
+        XCTAssertTrue(element(app, "scene-pictures-notice").label.contains("a picture"), "one picture is singular")
+        app.buttons["scene-idea-0"].tap()
+        app.buttons["scene-idea-1"].tap()
+        app.buttons["scene-make"].tap()
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-0"), contains: "Added"), "a missing picture does not fail the scene")
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-1"), contains: "Added"))
+        let note = element(app, "scene-pictures-0")
+        XCTAssertTrue(waitForLabel(note, contains: "couldn’t be made, so the scene plays without it", timeout: 10), note.label)
+        XCTAssertFalse(note.label.contains("generated picture"), "no picture was made for it")
+        XCTAssertTrue(waitForLabel(element(app, "scene-pictures-1"), contains: "1 generated picture", timeout: 10))
+        XCTAssertTrue(app.buttons["scene-open-0"].exists && app.buttons["scene-undo-0"].exists, "the scene is in the video")
+        bringDown(element(app, "scene-row-0"), in: app)
+        shot(app, "kri1738-picture-missing")
     }
 
     func testWithoutTheCapabilityNoSceneCardIsDrawn() {

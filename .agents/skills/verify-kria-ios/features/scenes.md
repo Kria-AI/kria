@@ -6,7 +6,8 @@ Scene ideas offered after a video is ready, an edited idea prompt, an own
 prompt, the four-scene cap, making, retry, a relaunch mid-making, Undo and
 "Not now". A made scene's pencil menu (Edit prompt, Try again, Edit words), the
 same menu in the editor's Visuals panel for a selected scene card, and Undo of a
-change (KRI-1713). Source is `Kria/Features/SceneSetCards.swift`,
+change (KRI-1713). The picture notice on the ideas card, the pick's `pictures: true`
+and a made scene's pictures and missing-picture note (KRI-1738). Source is `Kria/Features/SceneSetCards.swift`,
 `Kria/Core/SceneSetCoordinator.swift` and
 `Tests/KriaUITests/SceneChatUITests.swift` under `src/apps/ios/`.
 
@@ -25,7 +26,10 @@ that finishes the scene still being made, then each change of a made scene:
 one new version per change, Undo bringing the earlier scene back, a 409 while
 another change is in flight, a refused Turkish word at its field, words an
 older scene cannot edit, a relaunch that finishes the change in flight, and the
-editor's menu. Read the result bundle and screenshots.
+editor's menu. For pictures: the notice above the confirm with its price, a pick
+that agrees (`[pictures yes]` in the title), a set offering none that shows no
+notice and sends no yes (`[pictures no]`), and a missing picture's note on a row
+that is still added. Read the result bundle and screenshots.
 
 ## Gotchas
 
