@@ -80,6 +80,7 @@
     "guided_story_editor_v2_section_unsupported",
     "invalid_effect_spec",
     "landscape_fit_unsupported",
+    "length_changed",
     "linear_timeline_unavailable",
     "lyric_timing_locked",
     "motion_asset_unavailable",

@@ -391,6 +391,166 @@ final class SceneSetTests: XCTestCase {
         XCTAssertEqual(client.calls, ["make s1/a"], "a refusal is not repeated")
         XCTAssertEqual(coordinator.makeFailure(set: "s1", scene: "a"), "Update Kria to add scenes.")
     }
+
+    // MARK: Pictures inside scenes (KRI-1738)
+    //
+    // Failure modes, written before the code:
+    // - an older server (no picture fields) or `max_pictures: 0` drawing a notice, or its pick sending `pictures: true`;
+    // - a notice drawn without its price (a missing or negative `picture_price_usd`): her yes must name what it costs;
+    // - `pictures: true` from a card that never drew the notice: a relaunched card (a fresh draft), a draft picked
+    //   before the notice appeared, or a set whose offer changed since the notice was drawn;
+    // - her yes lost when a failed pick is sent again (the server compares the repeat with the stored answer: a 409);
+    // - the notice redrawn clearing a failed pick's message;
+    // - "Not now" carrying `pictures`, or `pictures: false` written into a body (an old-shape pick no longer equal);
+    // - a price with the wrong decimal mark (Turkish writes 0,04), or a notice that does not say "may";
+    // - an unknown `pictures_note` hiding the row instead of reading as no note; a known note with no words;
+    // - a row's picture fields drawn on a row that is not made, or while it shows a later version (a change does not
+    //   update them).
+    // The largest text size, Turkish and a right-to-left quote beside the notice are in SceneChatUITests.
+
+    private func pictured(_ maxPictures: Int?, price: Double? = 0.04, agreed: Bool = false,
+                          scenes: [[String: Any]]? = nil) -> [String: JSONValue] {
+        var body: [String: Any] = ["v": 1, "set_id": "s1", "phase": "ideas", "origin": "server", "request": "", "max_scenes": 4,
+                                   "skipped": NSNull(), "scenes": scenes ?? (1...3).map { row("i\($0)", "idea") }, "scene_ids": [String](),
+                                   "pictures_agreed": agreed]
+        if let maxPictures { body["max_pictures"] = maxPictures }
+        if let price { body["picture_price_usd"] = price }
+        return try! JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: body))
+    }
+
+    private func madeRow(_ id: String, pictures: Int? = nil, note: String? = nil) -> [String: Any] {
+        var made = row(id, "ready")
+        if let pictures { made["pictures_made"] = pictures }
+        made["pictures_note"] = note ?? NSNull()
+        return made
+    }
+
+    func testDecodesThePictureOfferAndEachMadeRowsPictures() throws {
+        let set = try XCTUnwrap(SceneSet.parse(pictured(2, agreed: true, scenes: [
+            madeRow("a", pictures: 1, note: "picture_failed"), madeRow("b"), madeRow("c", pictures: 2, note: "picture_sparkles"),
+            madeRow("d", note: "picture_refused"), madeRow("e", note: "picture_budget"), madeRow("f", note: "pictures_off"),
+        ])))
+        XCTAssertEqual(set.pictures, SceneSet.PictureOffer(maxPictures: 2, priceUSD: 0.04))
+        XCTAssertTrue(set.picturesAgreed)
+        XCTAssertEqual(set.scenes.map(\.picturesMade), [1, 0, 2, 0, 0, 0])
+        XCTAssertEqual(set.scenes.map(\.picturesNote), [.failed, nil, nil, .refused, .budget, .off])
+        XCTAssertEqual(set.scenes.count, 6, "a note this build does not know reads as none; the row still draws")
+    }
+
+    func testNoNoticeIsOfferedWithoutPicturesOrAPrice() throws {
+        XCTAssertNil(try XCTUnwrap(SceneSet.parse(payload())).pictures, "an older server sends no picture fields")
+        XCTAssertNil(try XCTUnwrap(SceneSet.parse(pictured(0))).pictures, "0: show nothing")
+        XCTAssertNil(try XCTUnwrap(SceneSet.parse(pictured(nil))).pictures)
+        XCTAssertNil(try XCTUnwrap(SceneSet.parse(pictured(2, price: nil))).pictures, "a yes must name what it costs")
+        XCTAssertNil(try XCTUnwrap(SceneSet.parse(pictured(2, price: -1))).pictures)
+        XCTAssertFalse(try XCTUnwrap(SceneSet.parse(payload())).picturesAgreed)
+    }
+
+    func testThePickAgreesToPicturesOnlyAfterItsCardDrewTheNotice() throws {
+        let set = try XCTUnwrap(SceneSet.parse(pictured(2)))
+        let offer = try XCTUnwrap(set.pictures)
+        var draft = ScenePickDraft(maxScenes: 4)
+        draft.toggle(idea: "i1")
+        XCTAssertFalse(draft.body(for: set).pictures, "picked before the notice was drawn")
+        draft.showedPictures(offer)
+        XCTAssertTrue(draft.body(for: set).pictures)
+
+        var relaunched = ScenePickDraft(maxScenes: 4)
+        relaunched.toggle(idea: "i1")
+        XCTAssertFalse(relaunched.body(for: set).pictures, "a relaunched card that has not drawn the notice says no")
+
+        let none = try XCTUnwrap(SceneSet.parse(pictured(0)))
+        XCTAssertFalse(draft.body(for: none).pictures, "a set offering none stays none")
+        let fewer = try XCTUnwrap(SceneSet.parse(pictured(1)))
+        XCTAssertFalse(draft.body(for: fewer).pictures, "her yes covers the offer she was shown, not another")
+        let dearer = try XCTUnwrap(SceneSet.parse(pictured(2, price: 0.08)))
+        XCTAssertFalse(draft.body(for: dearer).pictures)
+    }
+
+    func testThePicturesKeyIsWrittenOnlyForAYes() throws {
+        func json(_ body: ScenePickBody) throws -> [String: Any] {
+            try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any])
+        }
+        XCTAssertEqual(try json(ScenePickBody(picks: [.init(sceneID: "i1", prompt: nil)], own: [], pictures: true))["pictures"] as? Bool, true)
+        XCTAssertNil(try json(ScenePickBody(picks: [.init(sceneID: "i1", prompt: nil)], own: []))["pictures"])
+        XCTAssertNil(try json(ScenePickBody(picks: [], own: []))["pictures"], "Not now carries no pictures")
+    }
+
+    func testAFailedPickSentAgainKeepsHerYesAndRedrawingTheNoticeKeepsTheFailure() async throws {
+        let client = FakeSceneClient()
+        client.pickFailures = [APIError.offline]
+        let coordinator = coordinator(client)
+        let set = try XCTUnwrap(SceneSet.parse(pictured(2)))
+        coordinator.changeDraft(set) { $0.toggle(idea: "i1") }
+        coordinator.showedPictures(set)
+        coordinator.pick(set)
+        await coordinator.waitForIdle()
+        XCTAssertNotNil(coordinator.failure(for: "s1"))
+        coordinator.showedPictures(set)
+        XCTAssertNotNil(coordinator.failure(for: "s1"), "the notice coming back into view keeps the message")
+        coordinator.pick(set)
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.pickBodies.map(\.pictures), [true, true], "the repeat is the same answer")
+    }
+
+    func testAPickFromACardThatNeverDrewTheNoticeAndNotNowSendNoYes() async throws {
+        let client = FakeSceneClient()
+        let coordinator = coordinator(client)
+        let set = try XCTUnwrap(SceneSet.parse(pictured(2)))
+        coordinator.changeDraft(set) { $0.toggle(idea: "i1") }
+        coordinator.pick(set)
+        await coordinator.waitForIdle()
+        let other = SceneSetCoordinator(client: client, threadID: UUID(), refresh: {}, retryDelay: .milliseconds(1))
+        other.showedPictures(set)
+        other.notNow(set)
+        await other.waitForIdle()
+        XCTAssertEqual(client.pickBodies.map(\.pictures), [false, false])
+    }
+
+    func testThePriceIsWrittenForTheLocaleAndTheNoticeSaysMay() {
+        let english = SceneCardText.price(0.04, locale: Locale(identifier: "en_US"))
+        let turkish = SceneCardText.price(0.04, locale: Locale(identifier: "tr_TR"))
+        XCTAssertTrue(english.contains("0.04"), english)
+        XCTAssertTrue(turkish.contains("0,04"), turkish)
+        XCTAssertFalse(turkish.contains("0.04"), turkish)
+        XCTAssertTrue(english.contains("$") && turkish.contains("$"), "the price is in dollars in every language")
+
+        let two = SceneCardText.pictureNotice(.init(maxPictures: 2, priceUSD: 0.04), locale: Locale(identifier: "en_US"))
+        XCTAssertTrue(two.contains("may") && two.contains("2") && two.contains("$0.04"), two)
+        let one = SceneCardText.pictureNotice(.init(maxPictures: 1, priceUSD: 0.04), locale: Locale(identifier: "en_US"))
+        XCTAssertTrue(one.contains("may") && one.contains("$0.04"), one)
+        XCTAssertFalse(one.contains("pictures"), "one picture is singular: \(one)")
+    }
+
+    func testAMadeRowSaysItsPicturesInPlainWordsOnlyWhileItShowsTheFirstMake() throws {
+        let set = try XCTUnwrap(SceneSet.parse(pictured(2, agreed: true, scenes: [
+            madeRow("a", pictures: 2), madeRow("b", pictures: 1, note: "picture_failed"), madeRow("c"), madeRow("d", note: "picture_sparkles"),
+        ])))
+        XCTAssertEqual(SceneCardText.pictureLines(set.scenes[0]).count, 1)
+        XCTAssertTrue(SceneCardText.pictureLines(set.scenes[0])[0].contains("2"))
+        XCTAssertEqual(SceneCardText.pictureLines(set.scenes[1]).count, 2, "what was made and why one is missing")
+        XCTAssertEqual(SceneCardText.pictureLines(set.scenes[2]), [], "a scene without pictures looks as it did")
+        XCTAssertEqual(SceneCardText.pictureLines(set.scenes[3]), [], "an unknown note says nothing")
+
+        let notes = SceneSet.Scene.PictureNote.allCases.map(SceneCardText.pictureNote)
+        XCTAssertEqual(Set(notes).count, SceneSet.Scene.PictureNote.allCases.count, "each note has its own words")
+        XCTAssertFalse(notes.contains(where: \.isEmpty))
+
+        let failed = SceneSet.Scene(id: "x", title: "t", shows: "s", quote: "", quoteStart: nil, start: nil, length: nil, own: false,
+                                    prompt: "p", state: .failed, retryable: true, picturesMade: 0, picturesNote: .failed)
+        XCTAssertEqual(SceneCardText.pictureLines(failed), [], "a failed scene does not play, so it says nothing about pictures")
+        var changed = set.scenes[1]
+        changed.change = SceneChange(id: "c1", kind: .again, state: .ready, prompt: "", errorCode: nil)
+        changed.undoChangeID = "c1"
+        XCTAssertEqual(SceneCardText.pictureLines(changed), [], "the fields describe the first make, not a later version")
+        changed.change = SceneChange(id: "c2", kind: .again, state: .failed, prompt: "", errorCode: nil)
+        XCTAssertEqual(SceneCardText.pictureLines(changed), [], "a later failed change leaves the earlier new version shown")
+        changed.change = SceneChange(id: "c2", kind: .again, state: .making, prompt: "", errorCode: nil)
+        changed.undoChangeID = nil
+        XCTAssertEqual(SceneCardText.pictureLines(changed), [], "nothing is said while a new version is made")
+        changed.change = SceneChange(id: "c1", kind: .again, state: .undone, prompt: "", errorCode: nil)
+        XCTAssertEqual(SceneCardText.pictureLines(changed).count, 2, "Undo of the change brings the first make back")
+    }
 }
 
 private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
@@ -414,8 +574,12 @@ private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
         return SceneSet(id: id, phase: phase, maxScenes: 4, skipped: nil, scenes: rows)
     }
 
+    private var bodies: [ScenePickBody] = []
+    var pickBodies: [ScenePickBody] { lock.withLock { bodies } }
+
     func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet {
         record("pick \(setID) [\(body.picks.map(\.sceneID).joined(separator: ","))] [\(body.own.joined(separator: ","))]")
+        lock.withLock { bodies.append(body) }
         if let failure = lock.withLock({ pickFailures.isEmpty ? nil : pickFailures.removeFirst() }) { throw failure }
         return set(setID, phase: body.picks.isEmpty && body.own.isEmpty ? .done : .making)
     }

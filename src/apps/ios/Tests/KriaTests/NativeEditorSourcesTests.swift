@@ -558,6 +558,116 @@ final class NativeEditorSourcesTests: XCTestCase {
         XCTAssertThrowsError(try NativePhoneTalkingSource.hydrate(document, speakers: take, inserts: [insert(1, at: -1, 4)]))
     }
 
+    // KRI-1737 failure list (written before the code): a scene at 0, after the last word, two scenes at one point,
+    // a scene on a cut take or beside her own footage, a scene that starts inside another pause or past the take,
+    // Undo (the row goes, the gap closes), and a receipt that names the scene the preview builds from the row.
+    private func sceneRow(_ asset: String, at start: Double, _ length: Double) -> EditorTimedEffect {
+        EditorTimedEffect(id: "scene-segment-\(asset)", startS: start, endS: start + length, kind: "video",
+            raw: ["id": .string("scene-segment-\(asset)"), "kind": .string("video"), "display_mode": .string("segment"),
+                  "src_gcs_path": .string("users/u/plan/i/pool/op/\(asset).mp4"), "position": .string("custom"),
+                  "start_s": .number(start), "end_s": .number(start + length), "clip_trim_start_s": .number(0),
+                  "x_frac": .number(0.5), "y_frac": .number(0.5), "scale": .number(1), "z": .number(0)])
+    }
+
+    private func sceneDocument(_ rows: [EditorTimedEffect]) -> EditorDocument {
+        EditorDocument(editFormat: "subtitled", mediaOverlays: rows, capabilities: ["timeline": .init(editable: false)],
+                       revision: .init(baseGeneration: "g"))
+    }
+
+    /// Each clip as `scene id` or `clip index`, its source second and its length on the video.
+    private func sceneLayout(_ document: EditorDocument) -> [String] {
+        document.clips.map { slot in
+            let what = slot.raw["scene_segment_id"]?.stringValue ?? "\(slot.clipIndex)"
+            return "\(what)@\((slot.inS * 1000).rounded() / 1000)+\(((slot.durationS ?? 0) * 1000).rounded() / 1000)"
+        }
+    }
+
+    func testSceneSegmentRowsPauseTheTakeWhereTheyStart() throws {
+        let take: [NativePhoneTalkingSource.Speaker] = [.init(clipIndex: 0, duration: 20)]
+        func hydrated(_ rows: [EditorTimedEffect]) throws -> EditorDocument {
+            try NativePhoneTalkingSource.hydrate(sceneDocument(rows), speakers: take)
+        }
+        let opening = try hydrated([sceneRow("a", at: 0, 3)])
+        XCTAssertEqual(sceneLayout(opening), ["scene-segment-a@0.0+3.0", "0@0.0+20.0"], "an opening scene plays before her first second")
+        let between = try hydrated([sceneRow("b", at: 5, 3)])
+        XCTAssertEqual(sceneLayout(between), ["0@0.0+5.0", "scene-segment-b@5.0+3.0", "0@5.0+15.0"], "the take resumes at the second it stopped")
+        let both = try hydrated([sceneRow("a", at: 0, 3), sceneRow("b", at: 8, 3)])
+        XCTAssertEqual(sceneLayout(both), ["scene-segment-a@0.0+3.0", "0@0.0+5.0", "scene-segment-b@5.0+3.0", "0@5.0+15.0"],
+                       "a row's start counts the scene before it")
+        let end = try hydrated([sceneRow("c", at: 20, 2)])
+        XCTAssertEqual(sceneLayout(end), ["0@0.0+20.0", "scene-segment-c@19.967+2.0"], "after her last word")
+        let adjacent = try hydrated([sceneRow("d", at: 8, 2), sceneRow("b", at: 5, 3)])
+        XCTAssertEqual(sceneLayout(adjacent), ["0@0.0+5.0", "scene-segment-b@5.0+3.0", "scene-segment-d@5.0+2.0", "0@5.0+15.0"],
+                       "two scenes at one point play one after the other, with no take between them")
+
+        let projection = NativeEditorInteraction.timelineProjection(slots: both.clips, carousel: nil)
+        XCTAssertEqual(projection.totalDuration, 26, accuracy: 0.000_001, "the video grows by every scene")
+        for row in both.mediaOverlays {
+            let index = try XCTUnwrap(both.clips.firstIndex { $0.raw["scene_segment_id"] == .string(row.id) })
+            let window = try XCTUnwrap(projection.clipWindows.first { $0.sourceIndex == index })
+            XCTAssertEqual(window.start, row.startS, accuracy: 0.000_001, "the gap opens where the row starts")
+            XCTAssertEqual(window.end, row.endS, accuracy: 0.000_001, "and closes where it ends")
+        }
+        for slot in both.clips where slot.raw["scene_segment_id"] != nil {
+            XCTAssertEqual(slot.raw["muted"], .bool(true), "the take is silent under the scene")
+            XCTAssertEqual(slot.raw["native_composite_source"], .bool(true))
+            XCTAssertLessThanOrEqual(try XCTUnwrap(slot.raw["native_source_span_s"]?.numberValue), 1.0 / 30 + 0.000_001,
+                                     "one frame of the take held, not footage played twice")
+            XCTAssertFalse(NativePhoneTalkingSource.isSourceSlot(slot), "a Range never moves the gap")
+        }
+        XCTAssertEqual(Set(both.clips.compactMap(\.id)).count, both.clips.count, "ids are unique")
+        XCTAssertEqual(try NativePhoneTalkingSource.hydrate(both, speakers: take), both, "rehydrating is stable")
+
+        var undone = both
+        undone.mediaOverlays.removeAll { $0.id == "scene-segment-b" }
+        XCTAssertEqual(sceneLayout(try NativePhoneTalkingSource.hydrate(undone, speakers: take)),
+                       ["scene-segment-a@0.0+3.0", "0@0.0+20.0"], "Undo takes the row out and the gap closes")
+        undone.mediaOverlays = []
+        XCTAssertEqual(try NativePhoneTalkingSource.hydrate(undone, speakers: take).clips,
+                       try NativePhoneTalkingSource.hydrate(sceneDocument([]), speakers: take).clips, "no scene: the take as before")
+    }
+
+    func testSceneSegmentOnACutTakeBesideHerFootageOrSomewhereItCannotPlay() throws {
+        let take: [NativePhoneTalkingSource.Speaker] = [.init(clipIndex: 0, duration: 20)]
+        let cut = [(start: 4.0, end: 6.0)]
+        let inside = try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("b", at: 6, 3)]), speakers: take, removed: cut)
+        XCTAssertEqual(sceneLayout(inside), ["0@0.0+4.0", "0@6.0+2.0", "scene-segment-b@8.0+3.0", "0@8.0+12.0"],
+                       "the pause is on the cut take: video 6 is source 8")
+        let seam = try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("b", at: 4, 3)]), speakers: take, removed: cut)
+        XCTAssertEqual(sceneLayout(seam), ["0@0.0+4.0", "scene-segment-b@4.0+3.0", "0@6.0+14.0"], "on the seam of a cleanup cut")
+
+        let footage: [NativePhoneTalkingSource.PlacedInsert] = [(.init(clipIndex: 1, atTake: 5, duration: 4, keepAudio: true), 4)]
+        let before = try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("b", at: 5, 3)]), speakers: take, inserts: footage)
+        XCTAssertEqual(sceneLayout(before), ["0@0.0+5.0", "scene-segment-b@5.0+3.0", "1@0.0+4.0", "0@5.0+15.0"],
+                       "a scene that starts where her clip starts plays first and moves it later")
+        let after = try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("b", at: 9, 3)]), speakers: take, inserts: footage)
+        XCTAssertEqual(sceneLayout(after), ["0@0.0+5.0", "1@0.0+4.0", "scene-segment-b@5.0+3.0", "0@5.0+15.0"],
+                       "a scene that starts where her clip ends plays after it")
+        let later = try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("b", at: 15, 3)]), speakers: take, inserts: footage)
+        XCTAssertEqual(sceneLayout(later), ["0@0.0+5.0", "1@0.0+4.0", "0@5.0+6.0", "scene-segment-b@11.0+3.0", "0@11.0+9.0"],
+                       "her clip before the scene counts on the video clock")
+
+        XCTAssertThrowsError(try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("b", at: 6, 3)]), speakers: take, inserts: footage),
+                             "a scene cannot start while her clip has the take paused")
+        XCTAssertThrowsError(try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("a", at: 1, 3), sceneRow("b", at: 2, 3)]), speakers: take),
+                             "nor inside another scene")
+        XCTAssertThrowsError(try NativePhoneTalkingSource.hydrate(sceneDocument([sceneRow("b", at: 21, 3)]), speakers: take),
+                             "nor past the end of the take")
+    }
+
+    func testReceiptSceneRowsAreTheDocumentsRowsNotClipsFromThePool() {
+        let pool = insertPool()
+        var scene = insertRow("scene-asset", at: 5, duration: 3, keepAudio: false)
+        if case .object(var fields) = scene { fields["scene"] = .bool(true); scene = .object(fields) }
+        XCTAssertEqual(NativePhoneTalkingSource.inserts(variant: insertVariant([scene]), pool: pool, speakerIndices: [0]), [],
+                       "a scene is not in the source pool: the preview pauses for its segment row instead")
+        XCTAssertEqual(NativePhoneTalkingSource.inserts(variant: insertVariant([insertRow("congress", at: 2, duration: 3), scene]),
+                                                        pool: pool, speakerIndices: [0]),
+                       [.init(clipIndex: 1, atTake: 2, duration: 3, keepAudio: true)], "her own clips still come from the receipt")
+        XCTAssertNil(NativePhoneTalkingSource.inserts(variant: insertVariant([insertRow("gone", at: 5, duration: 3)]), pool: pool, speakerIndices: [0]),
+                     "an unknown clip that is not a scene still falls back to the finished MP4")
+    }
+
     func testPhoneTalkingTakePausesForTheInsertAndResumesWhereItStopped() throws {
         let document = EditorDocument(capabilities: ["timeline": .init(editable: false)], revision: .init(baseGeneration: "g"))
         let insert = NativePhoneTalkingSource.Insert(clipIndex: 1, atTake: 21.8, duration: 15, keepAudio: true)

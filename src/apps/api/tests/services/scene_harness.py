@@ -4,11 +4,18 @@ The renderer needs Deno and the CanvasKit cache, which the API test job does not
 scene "render" here encodes a real H.264 MP4 of the document's length with FFmpeg. Everything
 after the encode (the bind-time probe, storage identity, the Visuals row) is production code.
 `scripts/ios/generated-scene-render-e2e.py` renders the real scene on the simulator path.
+
+`encoder` draws nothing (a flat frame). `ink_renderer` draws each filled rectangle of the document
+and each text as bars of its colour inside its box, at their opacity, frame by frame and in draw
+order, so the frame check (KRI-1732) reads real frames of the scene's layout (a light panel that
+fades in behind white text reads as it would). It can also leave the text out of a render, the
+way a broken render does.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import subprocess
 import tempfile
@@ -25,7 +32,15 @@ from sqlalchemy.exc import OperationalError
 from app import storage
 from app.config import settings
 from app.database import sync_session
-from app.pipeline.scene_doc import SCENE_FPS
+from app.pipeline.scene_doc import (
+    CANVAS_W,
+    SCENE_FPS,
+    RectNode,
+    SceneDoc,
+    TextNode,
+    compile_primitives,
+    device_box,
+)
 from tests.postgres_required import postgres_required
 
 STORED_GENERATION = "1700000000000099"
@@ -66,9 +81,93 @@ def _encoded(frames: int, size: str) -> Path:
 def encoder(size: str = "1080x1920"):  # noqa: ANN201
     """A stand-in for `render_scene`: a real MP4 as long as the document says."""
 
-    def render(doc: dict[str, Any], out_path: str) -> None:
+    def render(doc: dict[str, Any], out_path: str, **_: Any) -> None:
         shutil.copyfile(_encoded(int(doc["duration_frames"]), size), out_path)
 
+    return render
+
+
+_INK_W, _INK_H = 540, 960
+
+
+def _hex(color: str) -> list[int]:
+    return [int(color[i : i + 2], 16) for i in (1, 3, 5)]
+
+
+@cache
+def _inked(doc_json: str, mode: str) -> Path:
+    import numpy as np
+
+    doc = SceneDoc.model_validate(json.loads(doc_json))
+    background = doc.background
+    paint = (
+        getattr(background, "color", None)
+        or (getattr(background, "colors", None) or ["#808080"])[0]
+    )
+    under = np.array(_hex(paint), dtype=np.float64)
+    drawn = [
+        p
+        for p in compile_primitives(doc)
+        if isinstance(p.node, TextNode) or (isinstance(p.node, RectNode) and p.node.fill)
+    ]
+    scale = _INK_W / CANVAS_W
+    out = Path(tempfile.mkdtemp(prefix="scene-ink-")) / "scene.mp4"
+    encode = subprocess.Popen(
+        [
+            shutil.which("ffmpeg") or "ffmpeg",
+            *("-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"),
+            *("-s", f"{_INK_W}x{_INK_H}", "-r", str(SCENE_FPS), "-i", "-"),
+            *("-vf", "scale=1080:1920:out_color_matrix=bt709:out_range=tv,format=yuv420p"),
+            *("-c:v", "libx264", "-preset", "ultrafast", "-colorspace", "bt709"),
+            *("-color_primaries", "bt709", "-color_trc", "bt709"),
+            *("-movflags", "+faststart", "-an", str(out)),
+        ],
+        stdin=subprocess.PIPE,
+    )
+    assert encode.stdin is not None
+    for frame in range(doc.duration_frames):
+        image = np.empty((_INK_H, _INK_W, 3), dtype=np.float64)
+        image[:] = under
+        for primitive in drawn:
+            node = primitive.node
+            alpha = primitive.opacity[frame] if primitive.draw[frame] > 0 else 0.0
+            if alpha <= 0 or (mode == "blank" and isinstance(node, TextNode)):
+                continue
+            is_text = isinstance(node, TextNode)
+            half_w, half_h = node.width / 2, (node.box_height if is_text else node.height) / 2
+            x0, y0, x1, y1 = device_box(
+                primitive.matrices[frame],
+                [(-half_w, -half_h), (half_w, -half_h), (half_w, half_h), (-half_w, half_h)],
+            )
+            inset = int(0.1 * (x1 - x0) * scale) if is_text else 0
+            left, right = (
+                max(0, int(x0 * scale) + inset),
+                min(_INK_W, math.ceil(x1 * scale) - inset),
+            )
+            top, bottom = max(0, int(y0 * scale)), min(_INK_H, math.ceil(y1 * scale))
+            ink = np.array(_hex(node.color if is_text else node.fill), dtype=np.float64)
+            for row in range(top, bottom):
+                if not is_text or (row - top) // 6 % 3 == 0:
+                    span = image[row, left:right]
+                    span[:] = ink * alpha + span * (1 - alpha)
+        encode.stdin.write(image.round().astype(np.uint8).tobytes())
+    encode.stdin.close()
+    assert encode.wait() == 0
+    return out
+
+
+def ink_renderer(*plan: str):  # noqa: ANN201
+    """A stand-in for `render_scene` whose frames show the document's panels and texts. ``plan``
+    says what each render in turn does: ``ok`` draws the texts, ``blank`` leaves them out (a
+    broken render); renders past the plan are ``ok``. ``render.modes`` keeps what each one did."""
+    modes: list[str] = []
+
+    def render(doc: dict[str, Any], out_path: str, **_: Any) -> None:
+        mode = plan[len(modes)] if len(modes) < len(plan) else "ok"
+        modes.append(mode)
+        shutil.copyfile(_inked(json.dumps(doc, sort_keys=True), mode), out_path)
+
+    render.modes = modes  # type: ignore[attr-defined]
     return render
 
 

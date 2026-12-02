@@ -8613,7 +8613,9 @@ def _run_phone_unified_montage_job(
         raise UnsupportedPhonePlan(message) from asked
     if venue_text:
         from app.pipeline.guided_story import compile_proposal_execution_plan  # noqa: PLC0415
-        from app.services.creation_text_composition import CreationTextCompositionError  # noqa: PLC0415
+        from app.services.creation_text_composition import (
+            CreationTextCompositionError,  # noqa: PLC0415
+        )
 
         rows = compile_proposal_execution_plan(plan.snapshot)["text_elements"]
         title_end = next((row["end_s"] for row in rows if row["id"] == "guided-title"), None)
@@ -10941,6 +10943,8 @@ def _run_phone_subtitled_job(
     # strategy carried no beats/closing at all), byte-identical.
     beat_receipt: dict | None = None
     beat_cards: list = []
+    scene_cards_planned: list = []
+    scene_receipt: dict[str, Any] | None = None
     # KRI-1511: the beat cards held for a set time from their word (see `remap_lanes_for_cut`).
     beat_held_card_ids: frozenset[str] = frozenset()
     beat_sfx_requests: list = []
@@ -13302,6 +13306,32 @@ def _run_phone_subtitled_job(
                         beat_cards = [*beat_cards, *title_cards]
                         beat_media_ids = frozenset(card.media_id for card in beat_cards)
 
+                # KRI-1716: the scenes she picked before this first video that are made by
+                # now, after her own beats and before the generic pass (which keeps clear of
+                # them). One not made yet is placed after the video; nothing waits for it.
+                if (
+                    video_overlays_enabled
+                    and fullscreen_beats_enabled
+                    and lane_request is None
+                    and not multi_speaker_beats
+                ):
+                    from app.services import planned_scenes  # noqa: PLC0415
+
+                    try:
+                        ready_scenes = planned_scenes.ready_for_job(_sync_session, job_id=job_id)
+                        if ready_scenes:
+                            scene_cards_planned, scene_receipt = planned_scenes.scene_cards(
+                                ready_scenes,
+                                words=raw_words or [],
+                                take_s=float(probe.duration_s),
+                                taken=[(float(c.start_s), float(c.end_s)) for c in beat_cards],
+                            )
+                    except OperationalError:
+                        raise  # transient DB -> Celery autoretry, never a lane drop
+                    except Exception as exc:  # noqa: BLE001 - scenes never fail the video
+                        log.warning("phone_planned_scenes_failed", job_id=job_id, exc_info=True)
+                        scene_receipt = {"placed": [], "left_out": [], "error": str(exc)[:200]}
+
                 # KRI-183: the creator's explicit beats direction still wins
                 # its Visuals and its time windows, but no longer silences the
                 # generic pass -- in one prompt that asks for both ("pop up
@@ -13325,6 +13355,9 @@ def _run_phone_subtitled_job(
                     for card in beat_cards
                     if card.display_mode == "fullscreen"
                 ]
+                for card in scene_cards_planned:
+                    beat_windows.append((float(card.start_s), float(card.end_s)))
+                    fullscreen_beat_windows.append((float(card.start_s), float(card.end_s)))
                 # KRI-514: closing text with no closing photo to sit on takes
                 # the last 3 s near the top; keep generic cards out of it.
                 if talking_closing_text and not beat_closing_card_id:
@@ -13379,6 +13412,7 @@ def _run_phone_subtitled_job(
                                     for card in (lane_request.overlays if lane_request else [])
                                 )
                                 | beat_media_ids
+                                | frozenset(card.media_id for card in scene_cards_planned)
                                 # KRI-1019: nor is a Visual pinned to a beat the beat lane
                                 # placed nowhere (or could not run for).
                                 | creator_pinned_media_ids
@@ -13457,6 +13491,7 @@ def _run_phone_subtitled_job(
                     lane_request is not None
                     or grounded_cards
                     or beat_cards
+                    or scene_cards_planned
                     or strategy_ending_lane is not None
                     or strategy_background_lane is not None
                 ):
@@ -13471,6 +13506,7 @@ def _run_phone_subtitled_job(
                     overlay_cards = list(lane_request.overlays) if lane_request is not None else []
                     overlay_cards += grounded_cards
                     overlay_cards += beat_cards
+                    overlay_cards += scene_cards_planned
                     ending_clip = lane_request.ending_clip if lane_request is not None else None
                     if ending_clip is None:
                         ending_clip = strategy_ending_lane  # KRI-841 (None without the ask)
@@ -14101,6 +14137,19 @@ def _run_phone_subtitled_job(
                     "applied": list(lane_names(lanes)) if lanes is not None else [],
                     "dropped": lane_drops,
                 }
+                if scene_receipt is not None:
+                    # KRI-1716: a planned scene the binding or the compiler dropped is not placed.
+                    kept = {card.id for card in (lanes.overlays if lanes is not None else ())}
+                    lane_receipt["scenes"] = {
+                        **scene_receipt,
+                        "placed": [r for r in scene_receipt["placed"] if r["card_id"] in kept],
+                        "left_out": scene_receipt["left_out"]
+                        + [
+                            {"scene_id": r["scene_id"], "reason": "compile_dropped"}
+                            for r in scene_receipt["placed"]
+                            if r["card_id"] not in kept
+                        ],
+                    }
                 if lanes is not None and lanes.background is not None:
                     # KRI-1161: what the finished video really has behind the speaker, so the
                     # render-ready review judges the ask (omitted while the background is plain).
@@ -20677,6 +20726,15 @@ def _run_phone_narrated_job(
         }
         if caption_translation_receipt is not None:
             new_entry["caption_translation"] = caption_translation_receipt  # KRI-1501
+        if settings.generated_scenes_for(job.user_id):
+            # KRI-1717: scene ideas quote her voiceover. The caption cues cannot stand in: they
+            # may be translated, dropped or edited, and nothing else keeps the words.
+            from app.services.scene_host import (  # noqa: PLC0415
+                NARRATION_WORDS_FIELD,
+                narration_word_rows,
+            )
+
+            new_entry[NARRATION_WORDS_FIELD] = narration_word_rows(transcript.words)
         if title_elements or spoken_rows:
             new_entry["narrated_title_text_elements"] = title_elements + spoken_rows
         if intro_look_receipt:

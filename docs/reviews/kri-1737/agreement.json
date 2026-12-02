@@ -1,0 +1,58 @@
+{
+  "head": "d1db5e872eb40379f6001fb12629f63e16a57e72",
+  "what": "The saved recipe exported by the engine (export) and the iPhone editor's live preview of the same saved edit exported by the same engine (preview), on an iPhone 17 simulator (iOS 27.2).",
+  "commands": [
+    "src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --mode segment --out DIR",
+    "TEST_RUNNER_KRIA_E2E_DIR=DIR xcodebuild ... -only-testing:KriaTests/DeviceMontageRenderE2ETests/testTalkingHeadCutawayRendersOnTheIPhone -only-testing:KriaTests/SceneSegmentPreviewE2ETests test-without-building",
+    "scripts/ios/generated-scene-render-e2e.py check --out DIR",
+    "scripts/ios/generated-scene-render-e2e.py check --out DIR --video preview.mp4"
+  ],
+  "checks_passed": {
+    "export": "15/15",
+    "preview": "15/15"
+  },
+  "durations_s": {
+    "export": 16.0,
+    "preview": 16.0
+  },
+  "worst_100ms_rms_difference": 0.0,
+  "caption_band_rows": [
+    1064,
+    1859
+  ],
+  "frames_export_vs_preview": {
+    "after": {
+      "mean_abs_diff": 6.7,
+      "max_diff_outside_caption_band": 0
+    },
+    "after-first-frame": {
+      "mean_abs_diff": 0.0,
+      "max_diff_outside_caption_band": 0
+    },
+    "between": {
+      "mean_abs_diff": 0.0,
+      "max_diff_outside_caption_band": 0
+    },
+    "between-first-frame": {
+      "mean_abs_diff": 0.0,
+      "max_diff_outside_caption_band": 0
+    },
+    "opening": {
+      "mean_abs_diff": 0.0,
+      "max_diff_outside_caption_band": 0
+    },
+    "opening-last-frame": {
+      "mean_abs_diff": 0.0,
+      "max_diff_outside_caption_band": 0
+    },
+    "talk": {
+      "mean_abs_diff": 4.996,
+      "max_diff_outside_caption_band": 0
+    },
+    "talk-first-frame": {
+      "mean_abs_diff": 0.0,
+      "max_diff_outside_caption_band": 0
+    }
+  },
+  "caption_layout_note": "Outside the caption band every compared frame is pixel-identical. Inside it the caption wraps differently: the test feeds the editor a default caption_meta (enabled, sentence), not the server's caption look, so this compares the pause, not caption styling."
+}

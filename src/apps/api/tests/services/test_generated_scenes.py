@@ -7,8 +7,8 @@ Failure list (written before the code; each row is a test below):
   L2  the same event with other input is refused, never answered with the first scene.
   L3  switch off, or an account outside the list: no capability, no scene, and a scene already
       queued fails as `scenes_disabled` instead of rendering.
-  L4  a document the checker refuses, or one that draws pictures, starts nothing: no operation,
-      no publish.
+  L4  a document the checker refuses, or one that draws a picture that is not a ready image of
+      this item (KRI-1714), starts nothing: no operation, no publish.
   L5  a render that fails, a file the phone could not compose (the negative control: a
       landscape frame), and a storage failure each fail the operation with their own code and
       leave no Visuals row.
@@ -202,7 +202,7 @@ def test_l3_switch_off_or_account_outside_the_list_makes_nothing(owner, monkeypa
                 **FORMATION,
                 "background": {"type": "picture", "asset_id": "photo-1"},
             },
-            "scene_pictures_unsupported",
+            "scene_picture_missing",
         ),
     ],
 )
@@ -222,7 +222,7 @@ def test_l4_a_refused_document_starts_nothing(owner, scene, code):  # noqa: ANN0
 # ── L5: render, compose and storage failures ─────────────────────────────────────────
 
 
-def _broken(doc, out_path):  # noqa: ANN001, ANN202
+def _broken(doc, out_path, **_):  # noqa: ANN001, ANN003, ANN202
     raise SceneRenderError("renderer crashed mid-stream")
 
 

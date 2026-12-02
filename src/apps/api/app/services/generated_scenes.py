@@ -6,6 +6,7 @@ carries it. Contract and lifecycle: docs/pipelines/generated-scenes.md.
 
     pending --claim--> rendering --admit--> ready
     pending | rendering --refused, render, storage, kill switch--> failed
+    rendering --its frames fail the look (KRI-1732)--> failed (scene_frames_failed)
     rendering, lease expired (worker died) --claim again, at most twice--> rendering
     pending | rendering, older than STALE_AFTER --reconcile--> failed (scene_render_lost)
 """
@@ -19,11 +20,11 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import structlog
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, literal, select, text, update
 from sqlalchemy.orm import Session
 
 from app import storage
@@ -57,6 +58,25 @@ class SceneRefused(ValueError):
         super().__init__(message)
 
 
+# A remake or fallback of a scene whose frames failed is part of the scene she started: it neither
+# counts against nor is refused by GENERATED_SCENES_DAILY_LIMIT (KRI-1732).
+FOLLOW_UP_STAGES = ("remake", "fallback")
+
+
+class FrameCheckAsk(BaseModel):
+    """What the render task looks at the made scene against (KRI-1732), and which look it is.
+    ``design`` is the designer's input, so a remake or the fallback can be made from the
+    operation alone; empty for an Edit words render, which has neither."""
+
+    model_config = ConfigDict(extra="forbid")
+    stage: Literal["first", "remake", "fallback", "words"]
+    idea: str = Field(min_length=1, max_length=600)
+    language: str = Field(default="", max_length=8)
+    # None for a scene made before the thread's first video (KRI-1716): the item owns the look.
+    job_id: uuid.UUID | None = None
+    design: dict[str, Any] = Field(default_factory=dict)
+
+
 class SceneRequest(BaseModel):
     """One scene to make. ``client_event_id`` makes a repeat find the first operation."""
 
@@ -65,6 +85,10 @@ class SceneRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=1500)
     title: str = Field(default="", max_length=200)
     scene: dict[str, Any]
+    # KRI-1714: what happened to the pictures the design asked for (`scene_pictures.realize`).
+    pictures: dict[str, Any] | None = None
+    # KRI-1732: None renders and admits the scene unchecked, as before.
+    frame_check: FrameCheckAsk | None = None
 
 
 def generated_scenes_available(user_id: object) -> bool:
@@ -79,10 +103,10 @@ def generated_scenes_available(user_id: object) -> bool:
     )
 
 
-def scene_segments_available(user_id: object) -> bool:
-    """May a made scene pause this account's Talking take (KRI-1715): scenes are available and
-    the build locks and previews a scene that is its own part of the video. A request names
-    ``sceneSegments``; a chat turn's worker reads the sending build's protocol."""
+def scene_segments_client_supported() -> bool:
+    """Does the calling build lock and preview a scene that is its own part of the video
+    (KRI-1737)? A request names ``sceneSegments``; a chat turn's worker reads the sending
+    build's protocol."""
     from app.services.client_protocol import (  # noqa: PLC0415
         SCENE_SEGMENTS_FEATURE,
         current_client_features,
@@ -92,26 +116,59 @@ def scene_segments_available(user_id: object) -> bool:
 
     protocol = current_client_protocol()
     return bool(
-        generated_scenes_available(user_id)
-        and protocol is not None
+        protocol is not None
         and protocol >= settings.scene_segments_min_client_protocol
         and (not in_http_request() or SCENE_SEGMENTS_FEATURE in current_client_features())
     )
 
 
-def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
-    """Under ``GENERATED_SCENES_DAILY_LIMIT`` scenes started in 24 hours, failed ones included.
-    The scene set asks before it pays for a design; ``request_scene`` decides under its lock."""
-    started_today = db.scalar(
+def scene_segments_available(user_id: object) -> bool:
+    """May a made scene pause this account's Talking take (KRI-1715): scenes are available and
+    the build locks and previews a scene that is its own part of the video."""
+    return generated_scenes_available(user_id) and scene_segments_client_supported()
+
+
+def scene_clips_available(user_id: object) -> bool:
+    """May this account start a scene as a clip of a Montage (KRI-1717): scenes are available and
+    the calling build is at ``scene_clips_min_client_protocol`` and names ``sceneClips`` (a chat
+    turn's worker reads the sending build's protocol). It gates the offer and a new make only: a
+    scene already placed keeps its Undo and its Save whatever this says."""
+    from app.services.client_protocol import (  # noqa: PLC0415
+        SCENE_CLIPS_FEATURE,
+        current_client_features,
+        current_client_protocol,
+        in_http_request,
+    )
+
+    protocol = current_client_protocol()
+    return bool(
+        generated_scenes_available(user_id)
+        and protocol is not None
+        and protocol >= settings.scene_clips_min_client_protocol
+        and (not in_http_request() or SCENE_CLIPS_FEATURE in current_client_features())
+    )
+
+
+def scenes_started_today(db: Session, owner_id) -> int:  # noqa: ANN001
+    """Scenes started in 24 hours, failed ones included, remakes and fallbacks not
+    (`FOLLOW_UP_STAGES`)."""
+    stage = GeneratedMediaOperation.request_metadata["frame_check"]["stage"].astext
+    return db.scalar(
         select(func.count())
         .select_from(GeneratedMediaOperation)
         .where(
             GeneratedMediaOperation.user_id == owner_id,
             GeneratedMediaOperation.capability == "scene",
             GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
+            func.coalesce(stage, literal("first")).notin_(FOLLOW_UP_STAGES),
         )
     )
-    return started_today < settings.generated_scenes_daily_limit
+
+
+def scenes_left_today(db: Session, owner_id) -> bool:  # noqa: ANN001
+    """Under ``GENERATED_SCENES_DAILY_LIMIT`` (`scenes_started_today`). The scene set asks before
+    it pays for a design; ``request_scene`` decides under its lock."""
+    return scenes_started_today(db, owner_id) < settings.generated_scenes_daily_limit
 
 
 def _one_line(value: str, limit: int) -> str:
@@ -129,9 +186,10 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
     if not generated_scenes_available(owner_id):
         raise SceneRefused("scenes_unavailable", "Generated scenes are unavailable")
     owned_item(db, owner_id, item_id)
-    digest = hashlib.sha256(
-        json.dumps(body.model_dump(mode="json"), sort_keys=True).encode()
-    ).hexdigest()
+    # A request without pictures or a frame check keeps the digest it had before they existed.
+    unset = {name for name in ("pictures", "frame_check") if not getattr(body, name)}
+    digest_body = body.model_dump(mode="json", exclude=unset or None)
+    digest = hashlib.sha256(json.dumps(digest_body, sort_keys=True).encode()).hexdigest()
     # One lock per creator: the daily count and the new row are one decision.
     db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:key,0))"),
@@ -164,9 +222,13 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
             "; ".join(f"{e.code} at {e.path}: {e.message}" for e in check.errors),
         )
     assert check.doc is not None
-    if check.doc.asset_ids():
-        raise SceneRefused("scene_pictures_unsupported", "Scenes cannot draw pictures yet")
-    if not scenes_left_today(db, owner_id):
+    from app.services import scene_pictures  # noqa: PLC0415
+
+    refused = scene_pictures.refusal(db, owner_id, item_id, check.doc.asset_ids())
+    if refused is not None:
+        raise SceneRefused(refused, "A scene draws only her own generated pictures, at most two")
+    follow_up = body.frame_check is not None and body.frame_check.stage in FOLLOW_UP_STAGES
+    if not follow_up and not scenes_left_today(db, owner_id):
         raise SceneRefused("scene_limit_reached", "That's all the scenes for today")
     operation = GeneratedMediaOperation(
         user_id=owner_id,
@@ -180,6 +242,12 @@ def request_scene(db: Session, *, owner_id, item_id, body: SceneRequest):
             "prompt": body.prompt,
             "repairs": [issue.code for issue in check.repairs],
             "render_attempts": 0,
+            **({"pictures": body.pictures} if body.pictures else {}),
+            **(
+                {"frame_check": body.frame_check.model_dump(mode="json")}
+                if body.frame_check
+                else {}
+            ),
         },
         scene_doc=check.doc.model_dump(mode="json"),
     )
@@ -223,6 +291,9 @@ class Claim:
     doc: dict[str, Any]
     prompt: str
     title: str
+    frame_check: dict[str, Any] | None = None
+    # The look a redelivered render already paid for (KRI-1732), reused when its frames match.
+    frames: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -273,6 +344,8 @@ def claim_scene(db: Session, operation_id: uuid.UUID) -> Claim | Busy | None:
         doc=dict(operation.scene_doc or {}),
         prompt=str(operation.request_metadata.get("prompt") or ""),
         title=operation.editable_title or "",
+        frame_check=operation.request_metadata.get("frame_check"),
+        frames=operation.request_metadata.get("frames"),
     )
 
 
@@ -288,6 +361,23 @@ def _held(db: Session, claim: Claim) -> GeneratedMediaOperation | None:
     ):
         return None
     return operation
+
+
+def record_frames(db: Session, claim: Claim, record: dict[str, Any]) -> bool:
+    """Keep the look on the operation before anything is stored; a failed look fails the
+    operation (``scene_frames_failed``) so the scene never becomes a Visual. False: this
+    delivery no longer holds the claim."""
+    from app.services.scene_frame_check import FRAMES_FAILED  # noqa: PLC0415
+
+    operation = _held(db, claim)
+    if operation is None:
+        db.commit()
+        return False
+    operation.request_metadata = {**operation.request_metadata, "frames": record}
+    if record["status"] == "fail":
+        _fail(operation, FRAMES_FAILED)
+    db.commit()
+    return True
 
 
 def fail_claim(db: Session, claim: Claim, code: str) -> None:

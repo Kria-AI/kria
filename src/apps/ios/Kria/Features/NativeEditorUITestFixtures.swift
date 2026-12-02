@@ -46,6 +46,10 @@ enum NativeEditorUITestFixtures {
         /// relaunches (`-ui-testing-editor-talking-range-reset` starts clean; `-ui-testing-editor-talking-range-closed`
         /// closes the leaf with a reason).
         case talkingRange = "talking-range"
+        /// KRI-1737: a phone Talking take (the bundled 4.67 s clip, three captions) that two chat drafts pause for a
+        /// scene each: one before her first word, one between her first two sentences. Needs
+        /// `-ui-testing-editor-live-preview`.
+        case sceneSegments = "scene-segments"
     }
 
     /// Three catalog sounds in two categories; nil preview URLs keep UI tests off the network.
@@ -189,7 +193,62 @@ enum NativeEditorUITestFixtures {
         case .speakerBackground: speakerBackground
         case .reorderClips: reorderClips
         case .talkingRange: talkingRange
+        case .sceneSegments: sceneSegments
         }
+    }
+
+    // MARK: KRI-1737 scenes that pause the take
+
+    static let sceneSegmentTakeS = 4.666667
+    static let sceneSegmentLengthS = 1.5
+    /// Her first sentence ends here on the take; the second scene pauses the take at this second.
+    static let sceneSegmentBetweenTakeS = 1.5
+
+    private static let sceneSegmentCues: [(text: String, start: Double, end: Double)] = [
+        ("First sentence", 0.2, 1.4), ("Second sentence", 1.6, 2.8), ("Third sentence", 3.0, 4.4),
+    ]
+
+    static let sceneSegments: EditorDraft = draft(clips: [], text: [], captions: true, music: false, sections: [
+        "timeline_slots": .array([]),
+        "caption_cues": .array(sceneSegmentCues.enumerated().map { index, cue in
+            .object(["id": .string("scene-cue-\(index)"), "text": .string(cue.text), "start_s": .number(cue.start), "end_s": .number(cue.end)])
+        }),
+        "caption_meta": .object(["enabled": .bool(true), "style": .string("sentence")]),
+        "media_overlays": .array([]),
+    ], rootExtras: [
+        "render_destination": .string("device"),
+        "resolved_archetype": .string("subtitled"),
+        "editor_capabilities": .object([
+            "timeline": .bool(false),
+            "caption_cues": .object(["editable": .bool(true)]),
+            "caption_meta": .object(["editable": .bool(true)]),
+            "media_overlays": .object(["editable": .bool(true)]),
+            "text_elements": .object(["editable": .bool(false), "reason": .string("Text isn’t editable for this edit on this iPhone.")]),
+        ]),
+    ])
+
+    /// The two chat drafts, as `add_scene_segment` writes them (`phone_scene_segments.ripple`): the row on the video
+    /// clock, and every caption at or after the pause later by the scene. Each builds on the one before.
+    static func sceneSegmentChatDrafts(over clean: EditorDocument) -> [EditorDocument] {
+        func adding(_ asset: String, at point: Double, to base: EditorDocument) -> EditorDocument {
+            var next = base
+            let length = sceneSegmentLengthS
+            for index in next.captionCues.indices where next.captionCues[index].startS >= point - 1e-6 {
+                next.captionCues[index].startS += length
+                next.captionCues[index].endS += length
+            }
+            let id = "scene-segment-\(asset)"
+            next.mediaOverlays.append(EditorTimedEffect(id: id, startS: point, endS: point + length, kind: "video", raw: [
+                "id": .string(id), "kind": .string("video"), "display_mode": .string("segment"), "position": .string("custom"),
+                "src_gcs_path": .string("users/fixture/plan/fixture/pool/\(asset)/scene.mp4"), "start_s": .number(point),
+                "end_s": .number(point + length), "clip_trim_start_s": .number(0), "x_frac": .number(0.5), "y_frac": .number(0.5),
+                "scale": .number(1), "z": .number(0),
+            ]))
+            return next
+        }
+        let opening = adding("opening", at: 0, to: clean)
+        let between = adding("between", at: sceneSegmentLengthS + sceneSegmentBetweenTakeS, to: opening)
+        return [opening, between]
     }
 
     /// The Talking Range windows the stub commit transport last saved (UserDefaults, so a relaunch "reopens" them).

@@ -11214,6 +11214,11 @@ def _guided_v2_revision_for_write(
         )
     except GuidedTimelineError as exc:
         raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, exc.code) from exc
+    from app.services.scene_clips import changed_scene_segment  # noqa: PLC0415
+
+    if changed_scene_segment(variant, segments) is not None:
+        # KRI-1717: a scene clip of a Montage plays whole; take it out to change it.
+        raise _timeline_error(status.HTTP_422_UNPROCESSABLE_ENTITY, "length_changed")
     raw = {
         **current,
         "revision_number": int(current["revision_number"]) + 1,

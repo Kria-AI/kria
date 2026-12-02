@@ -1724,6 +1724,39 @@ def derived_phone_overlays(job: Any, variant: dict[str, Any]) -> list[dict[str, 
     return [dict(row) for row in rows if isinstance(row, dict)] if rows is not None else None
 
 
+def derived_phone_sound_effects(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """A phone Talking or Voiceover edit's sound effects as the editor shows them before a Save.
+
+    Until a Save persists ``sound_effects`` the effects live only in the pinned device recipe
+    (the HTTP read paths project them the same way,
+    `_augment_variant_with_phone_subtitled_editor_sections`); the chat base must index the same
+    rows, or ``sfx`` stays withheld (`_sfx_base_missing`). None when the variant is neither
+    lane's or its lanes are closed.
+    """
+    from app.config import settings as app_settings  # noqa: PLC0415
+    from app.services.phone_rollout import (  # noqa: PLC0415
+        phone_subtitled_editor_lanes_supported,
+        phone_voiceover_editor_lanes_supported,
+    )
+    from app.services.phone_subtitled_editor import (  # noqa: PLC0415
+        project_phone_subtitled_editor_sections,
+    )
+
+    if is_phone_subtitled_editor_variant(variant):
+        lanes_open = phone_subtitled_editor_lanes_supported()
+    elif is_phone_voiceover_lane_variant(variant):
+        lanes_open = phone_voiceover_editor_lanes_supported()
+    else:
+        return None
+    if not (app_settings.sound_effects_enabled and lanes_open):
+        return None
+    projected = project_phone_subtitled_editor_sections(
+        getattr(job, "assembly_plan", None) or {}, variant
+    )
+    rows = (projected or {}).get("sound_effects")
+    return [dict(row) for row in rows if isinstance(row, dict)] if rows is not None else None
+
+
 def derived_phone_background(job: Any, variant: dict[str, Any]) -> dict[str, Any] | None:
     """A Talking edit's background as the editor shows it before its first Save.
 
@@ -2728,6 +2761,12 @@ def project_editor_draft(
     for key in ("sound_effects", "camera_effects", "drawings"):
         if payload.get(key) is not None:
             projected[key] = copy.deepcopy(payload[key])
+    # A never-Saved phone edit has no `sound_effects` key. Derive it from the pinned recipe so an
+    # add or patch indexes the effects already playing (`_sfx_base_missing` withholds `sfx`).
+    if job is not None and "sound_effects" not in projected:
+        derived_sfx = derived_phone_sound_effects(job, projected)
+        if derived_sfx is not None:
+            projected["sound_effects"] = derived_sfx
     # KRI-661: a Talking edit's picture cards. The client's unsaved lane wins; otherwise a
     # never-Saved edit derives them from its pinned recipe so chat indexes what Save sees.
     if isinstance(payload.get("media_overlays"), list):
@@ -4246,6 +4285,13 @@ def compile_editor_ops(
             from app.agents.editor_ops_v2.split_screen import validate_state
 
             validate_state(state)
+        from app.services.scene_clips import changed_scene_slot, scene_sources  # noqa: PLC0415
+
+        # KRI-1717: a scene clip of a Montage plays whole; the Save would refuse the draft.
+        if scene_sources(variant) and changed_scene_slot(
+            variant, state.slots, (_guided_v2_revision(job, variant) or {}).get("sources") or []
+        ):
+            raise KriaEditorOpError("A scene plays its whole length -- take it out to change it")
 
     if sequence_ops:
         from app.services.authored_text_fit import _segments

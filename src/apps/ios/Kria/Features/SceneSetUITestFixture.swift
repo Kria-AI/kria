@@ -19,27 +19,36 @@ import Foundation
 /// `KRIA_CHAT_SCENE_CHANGE=hold`: a change never settles. `=elsewhere`: the first change of a scene finds one from
 /// another device in flight (409); that one settles when polled. `=outdated`: the words cannot be read (409
 /// `scene_outdated`). `=fail`: a change fails with `scene_limit_reached`.
+/// Pictures (KRI-1714): `KRIA_CHAT_SCENE_PICTURES=<n>` offers each scene up to n pictures at $0.04 (`max_pictures`;
+/// unset or 0 offers none, as the server does with its switch off). A pick's `pictures: true` agrees to the offer, never
+/// more, and a made scene draws all n. With `KRIA_CHAT_SCENE_ECHO=1` and the offer variable set, a picked scene's title
+/// says what the phone sent, `[pictures yes]` or `[pictures no]`, even where the offer is 0.
+/// `KRIA_CHAT_SCENE_PICTURE_NOTE=<code>`: one picture of the first picked scene is missing for that `pictures_note`.
 /// Words are refused as the server refuses them, in the app's language: an empty word, one over its limit, and one
 /// longer than two thirds of its limit (it does not fit its place).
 enum SceneSetUITestFixture {
     private static var environment: [String: String] { ProcessInfo.processInfo.environment }
     private static let maxScenes = 4
     private static let maxPrompt = 500
+    private static var maxPictures: Int { max(Int(environment["KRIA_CHAT_SCENE_PICTURES"] ?? "") ?? 0, 0) }
 
     static var isEnabled: Bool { environment["KRIA_CHAT_SCENE_SETS"] == "1" }
 
-    private static var ideas: [(title: String, shows: String, quote: String, start: Double, length: Double)] {
+    /// `KRIA_CHAT_SCENE_SEGMENT_IDEA=1`: the second idea pauses the video (`segment`, KRI-1737); otherwise every idea
+    /// plays over it.
+    private static var ideas: [(title: String, shows: String, quote: String, start: Double, length: Double, mode: String)] {
+        let second = environment["KRIA_CHAT_SCENE_SEGMENT_IDEA"] == "1" ? "segment" : "cover"
         if environment["KRIA_CHAT_SCENE_IDEAS"] == "long" {
             return [
-                ("İkinci yarıda dörtlü savunmadan üçlü savunmaya geçişin bütün hikâyesi", "Yeşil bir saha, on bir nokta 4-4-2'den 4-3-3'e kayıyor ve ortada büyük bir başlık beliriyor.", "ikinci yarıda dörtlü savunmayı bıraktık", 12, 4),
-                ("Topa sahip olma oranı yüzde altmış sekiz", "Büyük bir sayı sıfırdan altmış sekize sayıyor.", "الاستحواذ كان ثمانية وستين بالمئة", 31, 3),
-                ("Maçı değiştiren üç şey", "Her biri söylendiğinde beliren üç satırlık bir liste.", "üç şey değişti", 44, 6),
+                ("İkinci yarıda dörtlü savunmadan üçlü savunmaya geçişin bütün hikâyesi", "Yeşil bir saha, on bir nokta 4-4-2'den 4-3-3'e kayıyor ve ortada büyük bir başlık beliriyor.", "ikinci yarıda dörtlü savunmayı bıraktık", 12, 4, "cover"),
+                ("Topa sahip olma oranı yüzde altmış sekiz", "Büyük bir sayı sıfırdan altmış sekize sayıyor.", "الاستحواذ كان ثمانية وستين بالمئة", 31, 3, second),
+                ("Maçı değiştiren üç şey", "Her biri söylendiğinde beliren üç satırlık bir liste.", "üç şey değişti", 44, 6, "cover"),
             ]
         }
         return [
-            ("The 4-3-3 switch", "Eleven dots move from a 4-4-2 to a 4-3-3.", "a 4-3-3 after half-time", 12, 4),
-            ("68% of the ball", "A big number counts up to 68%.", "68 percent possession", 31, 3),
-            ("Three things that changed", "A list, one line as you say each.", "three things changed", 44, 6),
+            ("The 4-3-3 switch", "Eleven dots move from a 4-4-2 to a 4-3-3.", "a 4-3-3 after half-time", 12, 4, "cover"),
+            ("68% of the ball", "A big number counts up to 68%.", "68 percent possession", 31, 3, second),
+            ("Three things that changed", "A list, one line as you say each.", "three things changed", 44, 6, "cover"),
         ]
     }
 
@@ -71,19 +80,25 @@ enum SceneSetUITestFixture {
                  "error_code": change["error_code"] ?? NSNull()]
             } ?? NSNull()
             shown["undo_change_id"] = undoable?["id"] ?? NSNull()
+            if echo, environment["KRIA_CHAT_SCENE_PICTURES"] != nil, rec["answer"] != nil, !(rec["answer"] is NSNull),
+               row["state"] as? String != "passed" {
+                shown["title"] = (shown["title"] as? String ?? "") + (rec["pictures_sent"] as? Bool == true ? " [pictures yes]" : " [pictures no]")
+            }
             for key in ["paid", "attempt", "polls", "changes", "sent", "words"] { shown.removeValue(forKey: key) }
             return shown
         }
         return ["v": 1, "set_id": setID, "phase": phase(rec), "origin": "server", "request": "", "max_scenes": maxScenes, "skipped": NSNull(),
+                "max_pictures": maxPictures, "picture_price_usd": 0.04, "pictures_agreed": (rec["pictures"] as? Int ?? 0) > 0,
                 "scenes": rows, "scene_ids": rows.filter { $0["state"] as? String == "ready" }.compactMap { $0["id"] }]
     }
 
-    private static func row(id: String, title: String, shows: String, quote: String, start: Double?, length: Double?, own: Bool) -> [String: Any] {
-        ["id": id, "title": title, "shows": shows, "mode": "cover", "quote": quote,
+    private static func row(id: String, title: String, shows: String, quote: String, start: Double?, length: Double?, own: Bool,
+                            mode: String = "cover") -> [String: Any] {
+        ["id": id, "title": title, "shows": shows, "mode": mode, "quote": quote,
          "quote_start_s": start.map { $0 as Any } ?? NSNull(), "quote_end_s": start.map { ($0 + 2) as Any } ?? NSNull(),
          "start_s": start.map { $0 as Any } ?? NSNull(), "length_s": length.map { $0 as Any } ?? NSNull(), "own": own,
          "prompt": shows, "state": own ? "making" : "idea", "operation_id": NSNull(), "placement_id": NSNull(), "error_code": NSNull(),
-         "retryable": false, "attempt": 0, "paid": 0, "polls": 0]
+         "retryable": false, "pictures_made": 0, "pictures_note": NSNull(), "attempt": 0, "paid": 0, "polls": 0]
     }
 
     /// The ideas event the server writes once the chat's video is ready, or nil.
@@ -91,7 +106,8 @@ enum SceneSetUITestFixture {
         guard isEnabled, thread["scene_fixture"] == nil, (thread["job"] as? [String: Any])?["status"] as? String == "ready" else { return nil }
         let setID = UUID().uuidString.lowercased()
         let rec: [String: Any] = ["answer": NSNull(), "scenes": ideas.map {
-            row(id: UUID().uuidString.lowercased(), title: $0.title, shows: $0.shows, quote: $0.quote, start: $0.start, length: $0.length, own: false)
+            row(id: UUID().uuidString.lowercased(), title: $0.title, shows: $0.shows, quote: $0.quote, start: $0.start, length: $0.length, own: false,
+                mode: $0.mode)
         }]
         thread["scene_fixture"] = ["set_id": setID, "rec": rec]
         return payload(setID, rec)
@@ -128,7 +144,10 @@ enum SceneSetUITestFixture {
             let edits = picks.map { ($0["prompt"] as? String).map(clean) ?? "" }
             guard picks.count + own.count <= maxScenes, !own.contains(where: \.isEmpty),
                   !(own + edits).contains(where: { $0.unicodeScalars.count > maxPrompt }) else { return (422, ["detail": "Invalid pick"]) }
-            let answer = ["picks": zip(picks, edits).map { "\($0.0["scene_id"] as? String ?? "")=\($0.1)" }.sorted(), "own": own]
+            // Like `ScenePickBody.normal_form`: `pictures` is part of the answer only when true.
+            let sentPictures = body["pictures"] as? Bool == true
+            var answer: [String: Any] = ["picks": zip(picks, edits).map { "\($0.0["scene_id"] as? String ?? "")=\($0.1)" }.sorted(), "own": own]
+            if sentPictures { answer["pictures"] = true }
             if let stored = rec["answer"] as? [String: Any] {
                 return NSDictionary(dictionary: stored).isEqual(to: answer) ? (200, payload(setID, rec)) : (409, ["detail": "This set was already answered"])
             }
@@ -152,6 +171,9 @@ enum SceneSetUITestFixture {
             }
             rec["scenes"] = scenes
             rec["answer"] = answer
+            // Her yes covers what the card showed, never more: a set opened with none offered stays none.
+            rec["pictures"] = sentPictures ? maxPictures : 0
+            rec["pictures_sent"] = sentPictures
             return (200, publish(role: "user"))
         }
 
@@ -201,7 +223,15 @@ enum SceneSetUITestFixture {
         if environment["KRIA_CHAT_SCENE_FAIL"] == "first", index == picked.first, attempt == 0 {
             update { $0["state"] = "failed"; $0["error_code"] = "provider_rejected"; $0["retryable"] = true }
         } else {
-            update { $0["state"] = "ready"; $0["placement_id"] = "placement-\($0["id"] as? String ?? "")" }
+            // Like `scene_set_backend._pause_at`: a segment idea pauses the video only for a build naming `sceneSegments`.
+            let pauses = scenes[index]["mode"] as? String == "segment" && (features ?? "").split(separator: ",").contains("sceneSegments")
+            let pictures = rec["pictures"] as? Int ?? 0
+            let note = index == picked.first && pictures > 0 ? environment["KRIA_CHAT_SCENE_PICTURE_NOTE"] : nil
+            update {
+                $0["state"] = "ready"; $0["placement_id"] = (pauses ? "scene-segment-" : "placement-") + ($0["id"] as? String ?? "")
+                $0["pictures_made"] = note == nil ? pictures : pictures - 1
+                $0["pictures_note"] = note ?? NSNull()
+            }
         }
         return (200, publish())
     }

@@ -291,7 +291,67 @@ def remove_segment(state: Any, row: dict[str, Any]) -> None:
     _set_lanes(state, unripple(_lanes(state), start, end - start))
 
 
+def _op_add_scene_clip(state: Any, op: dict[str, Any]) -> None:
+    """Compile-only (KRI-1717): ``add_scene_clip {asset_id, at_index}`` plays a made scene of the
+    pool as a clip of a phone Montage, before active slot ``at_index`` (0 opens the video; never
+    after the last). The scene must already be an editor source of the edit (the scene set admits
+    it). It plays whole, silent, at rate 1, with hard cuts on both sides; every other clip keeps
+    its window. Chat is not taught it."""
+    from app.routes.generative_jobs import _guided_v2_revision  # noqa: PLC0415
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+    from app.services.scene_clips import slot_id  # noqa: PLC0415
+
+    asset_id = str(op.get("asset_id"))
+    asset = state.pool_assets.get(asset_id)
+    if asset is None or asset.kind != "scene" or not asset.duration_s:
+        raise KriaEditorOpError("That scene isn't ready to place yet")
+    sources = (_guided_v2_revision(state.job, state.variant) or {}).get("sources") or []
+    index = next((i for i, row in enumerate(sources) if str(row.get("media_id")) == asset_id), None)
+    if index is None:
+        raise KriaEditorOpError("That scene isn't a source of this video yet")
+    key = slot_id(asset_id)
+    # A scene taken out and added again is a new clip, not the removed row brought back.
+    state.slots = [
+        row for row in state.slots if not (row.get("removed") and row.get("slot_id") == key)
+    ]
+    active = [i for i, row in enumerate(state.slots) if not row.get("removed")]
+    if any(state.slots[i].get("slot_id") == key for i in active):
+        raise KriaEditorOpError(
+            "That scene is already in the video -- take it out first to place it again"
+        )
+    at = op.get("at_index")
+    if isinstance(at, bool) or not isinstance(at, int) or not 0 <= at < len(active):
+        raise KriaEditorOpError("A scene goes before one of the video's clips")
+    if at:
+        before = state.slots[active[at - 1]]
+        before["transition_after"] = "cut"
+        before["transition_duration_s"] = None
+    length = float(sources[index].get("duration_s") or asset.duration_s)
+    state.slots.insert(
+        active[at],
+        {
+            "slot_id": key,
+            "clip_index": index,
+            "media_id": asset_id,
+            "media_kind": "video",
+            "source_duration_s": length,
+            "in_s": 0.0,
+            "duration_s": length,
+            "duration_beats": None,
+            "removed": False,
+            "muted": True,
+            "layout": "fullscreen",
+            "transition_after": "cut",
+            "transition_duration_s": None,
+            "look_preset": "none",
+        },
+    )
+    state.changed.add("timeline")
+    state.summary = say(en="Add a scene", tr="Sahne ekle")
+
+
 def register_handlers() -> None:
     from app.services import kria_editor_ops  # noqa: PLC0415
 
+    kria_editor_ops.register_handler("add_scene_clip", _op_add_scene_clip)
     kria_editor_ops.register_handler("add_scene_segment", _op_add_scene_segment)

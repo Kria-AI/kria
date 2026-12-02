@@ -12,9 +12,13 @@ must also:
 2. Fit its words in their boxes. The checker measures the declared box, not the glyphs, so a
    long Turkish word in a narrow box passes it and fails only at render. This measures each
    word with the face's advance widths at the smallest size the renderer may shrink to.
-3. Use only the faces this step offers (`SCENE_FONTS`), no pictures (no assets are issued
-   yet) and no emoji: the colour emoji face exists only in the worker image, so an emoji that
-   passes here can fail a render elsewhere, and a scene has no use for one.
+3. Use only the faces this step offers (`SCENE_FONTS`) and no emoji: the colour emoji face
+   exists only in the worker image, so an emoji that passes here can fail a render elsewhere,
+   and a scene has no use for one.
+4. Draw pictures only when the creator agreed to them (KRI-1714), at most as many as she agreed
+   to, each one asked for in the answer's ``pictures`` with the words of hers it depicts, and no
+   text straight on a picture background: the picture is made after the design, so the checker
+   cannot measure what the text sits on.
 
 What rule 1 does not catch: an invented name or claim without a digit and without a citation,
 a citation whose quote is real but does not mean the number shown, a wrong claim built from her
@@ -37,6 +41,7 @@ from app.pipeline import font_coverage
 from app.pipeline.scene_doc import (
     DEFAULT_FONT,
     MIN_TEXT_PX,
+    AssetId,
     BigNumberPart,
     ComparisonPart,
     Counter,
@@ -57,6 +62,8 @@ from app.text_fold import loose_words
 # Faces with a passing scene render in the prod image (`make verify-scenes`, KRI-1705). A face
 # joins only with a render behind it; the checker's glyph fallback may still pick a script face.
 SCENE_FONTS: tuple[str, ...] = (DEFAULT_FONT, "Noto Sans Arabic Bold")
+# Each picture is a paid image (KRI-1714): two per scene is the cap, not the default.
+MAX_SCENE_PICTURES = 2
 
 # Separators inside one number ("1,200", "3.9", "1 200"); the digits around them are one value.
 _IN_NUMBER = frozenset(".,'   ")
@@ -127,16 +134,110 @@ def restrict_fonts(raw: dict[str, Any], look_font: str | None) -> list[SceneIssu
     return repairs
 
 
-def picture_issues(doc: SceneDoc) -> list[SceneIssue]:
+class PictureAsk(BaseModel):
+    """One picture the designer asks for: generated after the design, drawn where the scene names
+    ``id``. ``quote`` is her words the picture depicts, checked like a fact's."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: AssetId
+    prompt: str = Field(min_length=1, max_length=300)
+    source: Literal["passage", "facts", "prompt"]
+    quote: str = Field(min_length=1, max_length=300)
+
+
+@dataclass(frozen=True)
+class PictureCheck:
+    """``asks`` are the pictures the scene draws, in the answer's order; an asked picture the
+    scene never draws is dropped (a repair), so it is never paid for."""
+
+    issues: list[SceneIssue]
+    asks: list[PictureAsk]
+    repairs: list[SceneIssue]
+
+
+def _drawn(doc: SceneDoc) -> list[tuple[str, str]]:
+    """(asset id, path) of every picture the document draws."""
+    drawn = (
+        [(doc.background.asset_id, "background")]
+        if isinstance(doc.background, PictureBackground)
+        else []
+    )
+    drawn += [
+        (node.asset_id, path)
+        for node, path in _walk(doc.nodes, "nodes")
+        if isinstance(node, PictureNode)
+    ]
+    return drawn
+
+
+def picture_issues(
+    doc: SceneDoc, asks: list[PictureAsk], offered: int, sources: Sources
+) -> PictureCheck:
+    drawn = _drawn(doc)
+    if not offered:
+        issues = [
+            SceneIssue("picture_not_offered", path, "no pictures are offered; use a colour")
+            for _asset, path in drawn
+        ]
+        if asks:
+            issues.append(SceneIssue("picture_not_offered", "pictures", "ask for no pictures"))
+        return PictureCheck(issues, [], [])
     issues: list[SceneIssue] = []
-    if isinstance(doc.background, PictureBackground):
+    repairs: list[SceneIssue] = []
+    seen: set[str] = set()
+    for index, ask in enumerate(asks):
+        if ask.id in seen:
+            issues.append(
+                SceneIssue("duplicate_picture", f"pictures.{index}", f"{ask.id!r} is asked twice")
+            )
+        seen.add(ask.id)
+    drawn_ids = {asset for asset, _path in drawn}
+    issues += [
+        SceneIssue("unknown_picture", path, f"{asset!r} is not in `pictures`; ask for it there")
+        for asset, path in drawn
+        if asset not in seen
+    ]
+    if len(drawn_ids) > offered:
         issues.append(
-            SceneIssue("picture_not_offered", "background", "no pictures are offered; use a colour")
+            SceneIssue(
+                "too_many_pictures", "pictures", f"draw at most {offered} different pictures"
+            )
         )
-    for node, path in _walk(doc.nodes, "nodes"):
-        if isinstance(node, PictureNode):
-            issues.append(SceneIssue("picture_not_offered", path, "no pictures are offered"))
-    return issues
+    kept: list[PictureAsk] = []
+    for index, ask in enumerate(asks):
+        if ask.id not in drawn_ids:
+            repairs.append(
+                SceneIssue("picture_unused", f"pictures.{index}", f"{ask.id!r} is never drawn")
+            )
+        elif not quote_found(ask.quote, sources.texts(ask.source)):
+            issues.append(
+                SceneIssue(
+                    "picture_not_grounded",
+                    f"pictures.{index}",
+                    f"the quote {ask.quote!r} is not in the creator's {ask.source}; a picture "
+                    "shows only what her words describe",
+                )
+            )
+        elif ask.id not in {k.id for k in kept}:
+            kept.append(ask)
+    if isinstance(doc.background, PictureBackground):
+        unbacked = {
+            _owner_path(primitive.path): None
+            for primitive in compile_primitives(doc)
+            if isinstance(primitive.node, TextNode)
+            and primitive.node.backing is None
+            and primitive.node.on is None
+        }
+        issues += [
+            SceneIssue(
+                "text_on_picture",
+                path,
+                "text on a picture background needs a `backing` or must sit `on` a filled node",
+            )
+            for path in unbacked
+        ]
+    return PictureCheck(issues, kept, repairs)
 
 
 def emoji_issues(doc: SceneDoc) -> list[SceneIssue]:
@@ -371,8 +472,11 @@ def _walk(nodes: list[Any], prefix: str) -> Iterator[tuple[Any, str]]:
 
 
 __all__ = [
+    "MAX_SCENE_PICTURES",
     "SCENE_FONTS",
     "Citation",
+    "PictureAsk",
+    "PictureCheck",
     "emoji_issues",
     "Sources",
     "fit_issues",
