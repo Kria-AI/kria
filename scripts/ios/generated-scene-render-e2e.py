@@ -39,6 +39,16 @@ base and the editor Save recompiles the Voiceover lanes. The export runs through
 `testVoiceoverNarrationRendersOnTheIPhone` (case ``narration``); `check` holds the frames to the
 footage, the scene and the footage again, and the voice to one level under the scene and around it.
 
+KRI-1717, `prepare --mode montage`: a unified-montage edit of three silent colour clips under
+her own song (a click on every beat over a quiet bed). Two reference scenes become clips of the
+sequence at the length `scene_clips.scene_length` picks from the beats (the opening, and between
+clip 1 and clip 2) through the admission, the compile-only `add_scene_clip` op and the real
+Save. The export runs through `testLicensedMusicBedReplacesOriginalAudioOnTheIPhone` (case
+``music``); `check` labels every exported frame by its colour to find the order and the cuts
+and holds them to the clips' lengths and the beat grid (a 3 s scene is the wrong-length control),
+the scene frames to the right scene (a different scene is the control), and the song's clicks in
+the export's audio to the beat grid, under the scenes too (a half-beat shift is the control).
+
 KRI-1737, `prepare --mode segment` also writes `editor-preview.json`: the sections and receipt the
 iPhone editor reads after the Save. `SceneSegmentPreviewE2ETests` builds the editor's live preview
 from it (the take paused for each scene row, the row drawn full screen over the gap), exports that
@@ -1393,6 +1403,571 @@ def check_segment(args: argparse.Namespace, plan: dict) -> None:
         sys.exit(1)
 
 
+# KRI-1717, `--mode montage`: three silent colour clips under her own song, a click on every beat
+# of 16 frames (112.5 BPM) over a quiet 220 Hz bed, the song starting on its tenth beat. Six beats
+# (3.2 s) is the whole-beat span nearest 3 s, so `L` visibly snaps.
+MONTAGE_CLIPS = (("clip-0", "0x2a9d8f", 4), ("clip-1", "0xe76f51", 5), ("clip-2", "0xe9c46a", 4))
+MONTAGE_SCENES = ("big_number", "comparison")
+MONTAGE_WRONG_SCENE = "route_map"
+MONTAGE_BEAT_S = 16 / 30
+MONTAGE_SONG_START_BEAT = 10
+MONTAGE_SONG_S = 40.0
+CLICK_HZ, BED_HZ = 1000, 220
+CLIP_POINT = (540, 330)
+
+
+def _song(out: Path) -> Path:
+    """Her song: a 30 ms click on every beat, sample-exact, over a quiet bed, as AAC."""
+    import wave
+
+    rate = 44100
+    clicks = {round(k * MONTAGE_BEAT_S * rate) for k in range(int(MONTAGE_SONG_S / MONTAGE_BEAT_S))}
+    burst = int(0.03 * rate)
+    samples = bytearray()
+    since = burst
+    for n in range(int(MONTAGE_SONG_S * rate)):
+        since = 0 if n in clicks else since + 1
+        value = 0.08 * math.sin(2 * math.pi * BED_HZ * n / rate)
+        if since < burst:
+            value += 0.5 * math.sin(2 * math.pi * CLICK_HZ * since / rate)
+        samples += struct.pack("<h", int(value * 32767))
+    raw = out / "song.wav"
+    with wave.open(str(raw), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(bytes(samples))
+    path = out / "song.m4a"
+    _ffmpeg("-i", str(raw), "-c:a", "aac", "-b:a", "192k", str(path))
+    return path
+
+
+def prepare_montage(args: argparse.Namespace) -> None:
+    """KRI-1717: two scenes become clips of a phone Montage under her beat-synced song.
+
+    The production path on a pinned unified-montage ``guided_story`` job: the clip length from
+    the song's beats (`scene_clips.scene_length`), the real scene renders at that length, each
+    scene admitted as a scene clip source (`scene_clips.admit`), placed by the compile-only
+    ``add_scene_clip`` op at the room `scene_clips.next_index` picks (the opening, then between
+    clip 1 and clip 2), the drafts merged as the scene set writes them, and the real Save
+    (`prepare_editor_commit`). The pinned recipe goes into the ``music`` case of
+    `DeviceMontageRenderE2ETests` (`testLicensedMusicBedReplacesOriginalAudioOnTheIPhone`).
+    """
+    import copy
+    import hashlib
+
+    from app.kria.render_assets import RenderFingerprint
+    from app.pipeline.guided_story import GuidedStoryExecutionPlan, compile_execution_plan
+    from app.pipeline.phone_guided_plan import compile_phone_guided_plan
+    from app.pipeline.phone_recipe_shared import PhoneSongBed
+    from app.routes import generative_jobs as gj
+    from app.schemas.edit_proposal import (
+        EditProposalSnapshot,
+        FastMontageCut,
+        MediaRef,
+        StoryBeat,
+        canonical_media_digest,
+    )
+    from app.schemas.user_song import UserSongPlan
+    from app.services import scene_clips as clips
+    from app.services.device_render import device_status, pin_device_request
+    from app.services.kria_editor_ops import (
+        compile_editor_ops,
+        editor_payload_dump,
+        merge_editor_draft,
+        project_editor_draft,
+    )
+    from app.services.phone_sources import PHONE_SOURCES_FIELD
+
+    out: Path = args.out
+    out.mkdir(parents=True, exist_ok=True)
+    for flag in (
+        "phone_rendering_enabled",
+        "guided_story_editor_v2_enabled",
+        "kria_guided_timeline_ops",
+        "edit_transitions_enabled",
+        "phone_editor_media_enabled",
+        "visual_blocks_enabled",
+    ):
+        setattr(settings, flag, True)
+    settings.phone_render_verified_features = sorted(
+        {"stillImages", "visualBlocks", "alphaOverlay", "visualVideos", "audioMix", "musicBed"}
+        | {"positionedText", "animatedText", "authoredText", "basicComposition"}
+        | {"local1080Export", "crossfade"}
+    )
+    beat = MONTAGE_BEAT_S
+    start = round(MONTAGE_SONG_START_BEAT * beat, 6)
+    durations = [round(beats * beat, 3) for _, _, beats in MONTAGE_CLIPS]
+    footage = [_footage(out, media_id, color, 6.0) for media_id, color, _ in MONTAGE_CLIPS]
+    song = _song(out)
+    item_id = "item"
+    refs = [
+        MediaRef(
+            lane="clip",
+            media_id=binding.media_id,
+            gcs_path=binding.proxy_path,
+            generation=binding.generation,
+            kind="video",
+            duration_s=binding.original.duration_s,
+        )
+        for _, binding in footage
+    ]
+    total = round(sum(durations), 3)
+    snapshot = EditProposalSnapshot(
+        direction="fast_montage",
+        duration_s=total,
+        title="Match day",
+        video_reuse_policy="once",
+        media=refs,
+        fast_cuts=[
+            FastMontageCut(
+                cut_id=f"cut-{i}",
+                media_id=ref.media_id,
+                source_start_s=1.0,
+                source_end_s=1.0 + duration,
+                output_duration_s=duration,
+                role="hook" if i == 0 else "build",
+            )
+            for i, (ref, duration) in enumerate(zip(refs, durations, strict=True))
+        ],
+        story_beats=[
+            StoryBeat(
+                beat_id="story",
+                topic="Match day",
+                media_ids=[ref.media_id for ref in refs],
+                duration_s=total,
+            )
+        ],
+        user_song=UserSongPlan(
+            mode="background",
+            plan_item_id=item_id,
+            generation=77,
+            duration_s=MONTAGE_SONG_S,
+            window_start_s=start,
+            window_end_s=round(start + total, 3),
+        ),
+    )
+    guided = {
+        "proposal_version": 1,
+        "media_digest": canonical_media_digest(refs),
+        "approved_proposal": snapshot.model_dump(mode="json"),
+        "media_identities": [
+            {k: getattr(m, k) for k in ("lane", "media_id", "gcs_path", "generation", "kind")}
+            for m in refs
+        ],
+    }
+    plan = compile_execution_plan(guided, track=None)
+    plan["text_elements"] = []
+    bindings = tuple(binding for _, binding in footage)
+    bed = PhoneSongBed(
+        plan_item_id=item_id,
+        generation="77",
+        fingerprint=RenderFingerprint(
+            sha256=hashlib.sha256(song.read_bytes()).hexdigest(), byte_count=song.stat().st_size
+        ),
+        duration_s=_duration(song),
+    )
+    variant = {
+        "variant_id": "guided_story",
+        "resolved_archetype": "guided_story",
+        "render_destination": "device",
+        "render_status": "awaiting_device",
+        "render_generation_id": "first",
+        "duration_s": plan["resolved_duration_s"],
+        "text_mode": "agent_text",
+        "intro_mode": "linear",
+        "intro_layout": "linear",
+        "text_elements": [],
+    }
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        status="awaiting_device",
+        current_phase=None,
+        assembly_plan={
+            "guided_edit": guided,
+            "guided_story_execution_plan": plan,
+            "unified_montage": {"user_song": {"mode": "background", "window_start_s": start}},
+            PHONE_SOURCES_FIELD: [b.model_dump(mode="json") for b in bindings],
+            "variants": [variant],
+        },
+    )
+    pin_device_request(
+        job,
+        make_device_request(
+            job_id=job.id,
+            variant_id="guided_story",
+            revision=1,
+            recipe=compile_phone_guided_plan(
+                GuidedStoryExecutionPlan.model_validate(plan), bindings, song=bed
+            ),
+        ),
+        base_generation="first",
+    )
+    before = device_status(job, "guided_story").request.recipe
+    song_beats = [k * beat for k in range(1, int(MONTAGE_SONG_S / beat))]
+    video_beats = [b - start for b in song_beats if b - start >= 0]
+
+    def variant_now() -> dict:
+        return job.assembly_plan["variants"][0]
+
+    payload: dict = {}
+    placed = []
+    for name in MONTAGE_SCENES:
+        edit = project_editor_draft(variant_now(), payload, job)
+        slots = clips.timeline(job, edit)
+        scenes = clips.scene_sources(edit)
+        at = clips.next_index([slot.media_id in scenes for slot in slots])
+        at_s = 0.0 if at == 0 else slots[at - 1].end_s
+        length, snapped = clips.scene_length(at_s, video_beats)
+        binding, meta = _scene_binding(out, name, round(length * 30))
+        receipt = {"length_s": binding.duration_s, "at_s": round(at_s, 3), "on_beats": snapped}
+        admitted = copy.deepcopy(job.assembly_plan)
+        clips.admit(job, admitted, "guided_story", binding, receipt)
+        job.assembly_plan = admitted
+        edit = project_editor_draft(variant_now(), payload, job)
+        compiled = compile_editor_ops(
+            job,
+            edit,
+            [{"op": "add_scene_clip", "asset_id": binding.media_id, "at_index": at}],
+            pool_assets={binding.media_id: PoolAsset(binding.gcs_path, "scene", length)},
+        )
+        payload = merge_editor_draft(payload, editor_payload_dump(compiled.payload))
+        placed.append(
+            {
+                "name": name,
+                "asset_id": binding.media_id,
+                "at_index": at,
+                "at_s": round(at_s, 4),
+                "length_s": length,
+                "on_beats": snapped,
+                **meta,
+            }
+        )
+    _render(MONTAGE_WRONG_SCENE, out / "scene-wrong.mp4", round(placed[0]["length_s"] * 30))
+    gj.prepare_editor_commit(job, "guided_story", gj.EditorCommitRequest.model_validate(payload))
+    recipe = device_status(job, "guided_story").request.recipe
+    required = sorted(recipe.required_capabilities)
+    settings.phone_render_verified_features = sorted(
+        set(required) | set(settings.phone_render_verified_features)
+    )
+    validate_phone_pilot_recipe(recipe, allow_editor_media=True)
+    (story,) = [t for t in recipe.tracks if t.kind == "video"]
+    segments = [
+        {
+            "asset": clip.source_asset_id,
+            "start_s": round(clip.timeline_start, 4),
+            "end_s": round(clip.timeline_start + clip.source_duration, 4),
+            "source_start_s": round(clip.source_start, 4),
+            "volume": clip.volume,
+        }
+        for clip in sorted(story.clips, key=lambda c: c.timeline_start)
+    ]
+    colours = {media_id: colour for media_id, colour, _ in MONTAGE_CLIPS}
+    by_asset = {f"visual-{scene['asset_id']}": scene for scene in placed}
+    for segment in segments:
+        scene = by_asset.get(segment["asset"])
+        segment["kind"] = "scene" if scene else "clip"
+        segment["name"] = (
+            scene["name"]
+            if scene
+            else next(media_id for media_id in colours if segment["asset"].endswith(media_id))
+        )
+    samples = []
+    for segment in segments:
+        mid = (segment["start_s"] + segment["end_s"]) / 2
+        if segment["kind"] == "scene":
+            local = mid - segment["start_s"]
+            file = out / by_asset[segment["asset"]]["file"]
+            rgb = list(
+                _frame(file, local, out / f"expected-{segment['name']}.png").getpixel(
+                    BACKGROUND_POINT
+                )
+            )
+            point = BACKGROUND_POINT
+        else:
+            value = int(colours[segment["name"]], 16)
+            rgb, point = [value >> 16, (value >> 8) & 255, value & 255], CLIP_POINT
+        samples.append(
+            {"name": segment["name"], "t": round(mid, 3), "x": point[0], "y": point[1], "rgb": rgb}
+        )
+    (song_asset,) = [t for t in recipe.tracks if t.id == "song"][0].clips
+    status = DeviceRenderStatus(
+        phase="awaiting_device",
+        request=make_device_request(job_id=job.id, variant_id="music", revision=1, recipe=recipe),
+    ).model_dump(mode="json")
+    (out / "montage-status.json").write_text(json.dumps(status, indent=2))
+    e2e = {
+        "verified_features": required,
+        "cases": {
+            "music": {
+                "status_file": "montage-status.json",
+                "duration_s": recipe.duration,
+                "required_capabilities": required,
+                "drop_capability": "visualVideos",
+                "clips": [{"media_id": b.media_id, "file": p.name} for p, b in footage],
+                "music_asset_id": recipe.audio.music_asset_id,
+                "music_file": song.name,
+                "visual_files": {f"visual-{s['asset_id']}": s["file"] for s in placed},
+                "expects_source_audio": False,
+                "expects_music_audio": True,
+                "expects_narration_audio": False,
+                "samples": samples,
+            }
+        },
+    }
+    (out / "e2e.json").write_text(json.dumps(e2e, indent=2))
+    plan_out = {
+        "mode": "montage",
+        "beat_s": beat,
+        "song_start_s": start,
+        "clip_durations_s": durations,
+        "clip_colours": colours,
+        "scenes": placed,
+        "wrong_scene": MONTAGE_WRONG_SCENE,
+        "segments": segments,
+        "song_bed": {
+            "asset": song_asset.source_asset_id,
+            "timeline_start": song_asset.timeline_start,
+            "source_start": song_asset.source_start,
+            "source_duration": song_asset.source_duration,
+            "volume": song_asset.volume,
+        },
+        "recipe_duration_s": recipe.duration,
+        "recipe_duration_before_s": before.duration,
+        "draft_slots": [
+            {k: row.get(k) for k in ("slot_id", "clip_index", "in_s", "duration_s", "muted")}
+            | {"transition_after": row.get("transition_after")}
+            for row in payload["timeline_slots"]
+        ],
+        "required_capabilities": required,
+        "samples": samples,
+    }
+    (out / "plan.json").write_text(json.dumps(plan_out, indent=2, default=str))
+    for segment in segments:
+        print(f"{segment['kind']} {segment['name']}: {segment['start_s']}-{segment['end_s']}s")
+    print(f"recipe {recipe.duration:.3f}s (was {before.duration:.3f}s) caps={required}")
+    print(
+        "Render it on a simulator from src/apps/ios with the cover mode's command and "
+        "-only-testing:KriaTests/DeviceMontageRenderE2ETests/"
+        "testLicensedMusicBedReplacesOriginalAudioOnTheIPhone"
+    )
+
+
+def _label(pixel: tuple, colours: dict[str, str]) -> str:
+    """The clip whose colour this pixel is, else ``scene``."""
+    for name, colour in colours.items():
+        value = int(colour, 16)
+        rgb = (value >> 16, (value >> 8) & 255, value & 255)
+        if sum(abs(a - b) for a, b in zip(pixel[:3], rgb, strict=True)) < 60:
+            return name
+    return "scene"
+
+
+def _onsets(pcm: list[float], hz: float, rate: int = 16000, window_s: float = 0.005) -> list:
+    """Times a tone of ``hz`` starts, from its Goertzel amplitude in 5 ms windows."""
+    size = int(rate * window_s)
+    coefficient = 2 * math.cos(2 * math.pi * hz / rate)
+    levels = []
+    for lo in range(0, len(pcm) - size, size):
+        s1 = s2 = 0.0
+        for sample in pcm[lo : lo + size]:
+            s1, s2 = sample + coefficient * s1 - s2, s1
+        levels.append(2 * math.sqrt(max(s1 * s1 + s2 * s2 - coefficient * s1 * s2, 0)) / size)
+    peak = max(levels or [0.0])
+    onsets, above = [], False
+    for index, level in enumerate(levels):
+        if not above and level > peak * 0.5:
+            first = index
+            while first > 0 and levels[first - 1] > peak * 0.25:
+                first -= 1
+            onsets.append(first * window_s)
+            above = True
+        elif above and level < peak * 0.25:
+            above = False
+    return onsets
+
+
+def _tone(pcm: list[float], hz: float, start_s: float, end_s: float, rate: int = 16000) -> float:
+    values = pcm[int(start_s * rate) : int(end_s * rate)]
+    coefficient = 2 * math.cos(2 * math.pi * hz / rate)
+    s1 = s2 = 0.0
+    for sample in values:
+        s1, s2 = sample + coefficient * s1 - s2, s1
+    return 2 * math.sqrt(max(s1 * s1 + s2 * s2 - coefficient * s1 * s2, 0)) / max(1, len(values))
+
+
+def check_montage(args: argparse.Namespace, plan: dict) -> None:
+    """The export against expectations derived from the song and the clips, not the recipe:
+    which picture plays when (every frame labelled by its colour), where the cuts fall against
+    the beat grid, the scenes' pixels against the right and a wrong scene, and the clicks of the
+    song in the export's audio."""
+    out: Path = args.out
+    export = out / "frames" / args.video
+    if not export.exists():
+        sys.exit(f"no export at {export}: run the simulator test first")
+    folder = out / "check"
+    folder.mkdir(exist_ok=True)
+    beat, start = plan["beat_s"], plan["song_start_s"]
+    colours = plan["clip_colours"]
+    duration = _duration(export)
+    fps, (w, h) = 30, (54, 96)
+    raw = _run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-i",
+        str(export),
+        "-vf",
+        f"fps={fps},scale={w}:{h}",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-",
+    )
+    count = len(raw) // (w * h * 3)
+    px, py = round(BACKGROUND_POINT[0] * w / 1080), round(BACKGROUND_POINT[1] * h / 1920)
+    labels = [
+        _label(
+            tuple(raw[(i * w * h + py * w + px) * 3 : (i * w * h + py * w + px) * 3 + 3]), colours
+        )
+        for i in range(count)
+    ]
+    runs: list[list] = []
+    for index, label in enumerate(labels):
+        if runs and runs[-1][0] == label:
+            runs[-1][2] = index + 1
+        else:
+            runs.append([label, index, index + 1])
+    order = [label for label, _, _ in runs]
+    cuts = [first / fps for _, first, _ in runs[1:]]
+    # Independent expectation: her clips' lengths in beats, each scene L at its room, never the
+    # recipe's own times.
+    expected_order, expected_cuts, t = [], [], 0.0
+    # Each scene's index was chosen with the scenes before it in place.
+    scene_at = {scene["at_index"]: scene for scene in plan["scenes"]}
+    sequence = []
+    clip_iter = iter(zip(colours, plan["clip_durations_s"], strict=True))
+    for index in range(len(colours) + len(plan["scenes"])):
+        if index in scene_at:
+            sequence.append(("scene", scene_at[index]["length_s"]))
+        else:
+            name, length = next(clip_iter)
+            sequence.append((name, length))
+    for name, length in sequence:
+        expected_order.append(name)
+        t += length
+        expected_cuts.append(t)
+    expected_cuts = expected_cuts[:-1]
+
+    def on_grid(value: float, offset: float) -> float:
+        song_t = value + offset
+        return abs(song_t - round(song_t / beat) * beat)
+
+    def matches(predicted: list[float]) -> bool:
+        return len(predicted) == len(cuts) and all(
+            abs(a - b) <= 1 / fps + 1e-6 for a, b in zip(predicted, cuts, strict=True)
+        )
+
+    wrong_l = []
+    t = 0.0
+    for name, length in sequence[:-1]:
+        t += 3.0 if name == "scene" else length
+        wrong_l.append(t)
+    scenes = [s for s in plan["segments"] if s["kind"] == "scene"]
+    frames, diffs = {}, {}
+    for index, segment in enumerate(plan["segments"]):
+        mid = (segment["start_s"] + segment["end_s"]) / 2
+        frames[f"{index}-{segment['name']}"] = _frame(
+            export, mid, folder / f"{index}-{segment['name']}.png"
+        )
+    for scene in scenes:
+        mid = (scene["start_s"] + scene["end_s"]) / 2
+        local = mid - scene["start_s"]
+        meta = next(s for s in plan["scenes"] if s["name"] == scene["name"])
+        exported = _frame(export, mid, folder / f"scene-{scene['name']}.png")
+        right = _frame(out / meta["file"], local, folder / f"right-{scene['name']}.png")
+        wrong = _frame(out / "scene-wrong.mp4", local, folder / f"wrong-{scene['name']}.png")
+        diffs[scene["name"]] = {
+            "vs_right_scene": _mean_diff(exported, right),
+            "vs_wrong_scene": _mean_diff(exported, wrong),
+        }
+    pcm = _pcm(export)
+    clicks = _onsets(pcm, CLICK_HZ)
+    beats = [k * beat - start for k in range(int((start + duration) / beat) + 1)]
+    beats = [b for b in beats if 0.05 <= b <= duration - 0.05]
+
+    def heard(times: list[float]) -> tuple[int, float]:
+        near = [min((abs(c - b) for c in clicks), default=9.0) for b in times]
+        return sum(n <= 0.03 for n in near), max(near, default=9.0)
+
+    hit, worst = heard(beats)
+    half_hit, _ = heard([b + beat / 2 for b in beats])
+    in_scenes = [b for b in beats if any(s["start_s"] < b < s["end_s"] for s in scenes)]
+    scene_hit, _ = heard(in_scenes)
+    bed_scene = [_tone(pcm, BED_HZ, s["start_s"] + 0.2, s["end_s"] - 0.2) for s in scenes]
+    clips_ = [s for s in plan["segments"] if s["kind"] == "clip"]
+    bed_clip = [_tone(pcm, BED_HZ, s["start_s"] + 0.2, s["end_s"] - 0.2) for s in clips_]
+    bed_ratio = (sum(bed_scene) / len(bed_scene)) / max(sum(bed_clip) / len(bed_clip), 1e-9)
+    later_cuts = [c for c in cuts if c > scenes[0]["end_s"] - 0.5]
+    checks = {
+        "export_duration_is_her_clips_plus_the_scenes": abs(
+            duration - (sum(plan["clip_durations_s"]) + sum(s["length_s"] for s in plan["scenes"]))
+        )
+        < 0.1,
+        "pictures_play_scene_clip_scene_clip_clip": order == expected_order,
+        "cuts_where_the_lengths_put_them": matches(expected_cuts),
+        "wrong_length_control_rejected": not matches(wrong_l),
+        "every_cut_on_a_beat_of_the_song": all(on_grid(c, start) <= 1 / fps + 1e-6 for c in cuts),
+        "scene_length_is_whole_beats": all(
+            abs(s["length_s"] / beat - round(s["length_s"] / beat)) * beat <= 1 / fps
+            for s in plan["scenes"]
+        ),
+        "scene_frames_are_the_scenes": all(d["vs_right_scene"] < 12 for d in diffs.values()),
+        "wrong_scene_control_rejected": all(
+            d["vs_wrong_scene"] > 2 * max(d["vs_right_scene"], 4) for d in diffs.values()
+        ),
+        "every_beat_heard_on_time": hit == len(beats) and worst <= 0.03,
+        "half_beat_shift_control_rejected": half_hit < len(beats) / 2,
+        "song_plays_on_under_the_scenes": scene_hit == len(in_scenes) and 0.7 < bed_ratio < 1.4,
+        "song_keeps_its_start": abs(plan["song_bed"]["source_start"] - start) < 1e-3,
+    }
+    report = {
+        "export": f"frames/{args.video}",
+        "duration_s": duration,
+        "frames_decoded": count,
+        "order": order,
+        "expected_order": expected_order,
+        "cuts_s": [round(c, 4) for c in cuts],
+        "expected_cuts_s": [round(c, 4) for c in expected_cuts],
+        "wrong_length_cuts_s": [round(c, 4) for c in wrong_l],
+        "cut_offsets_from_beat_ms": [round(on_grid(c, start) * 1000, 1) for c in cuts],
+        "later_cuts_s": [round(c, 4) for c in later_cuts],
+        "scene_lengths_s": [s["length_s"] for s in plan["scenes"]],
+        "scene_lengths_in_beats": [round(s["length_s"] / beat, 3) for s in plan["scenes"]],
+        "scene_frame_diffs": diffs,
+        "beats_expected": len(beats),
+        "beats_heard_within_30ms": hit,
+        "worst_click_offset_ms": round(worst * 1000, 1),
+        "half_beat_shift_hits": half_hit,
+        "beats_inside_scenes": len(in_scenes),
+        "beats_heard_inside_scenes": scene_hit,
+        "bed_220hz_scene_over_clip_ratio": round(bed_ratio, 3),
+        "checks": checks,
+    }
+    names = list(frames)
+    montage = Image.new("RGB", (len(names) * 216, 384))
+    for index, name in enumerate(names):
+        montage.paste(frames[name].resize((216, 384)), (index * 216, 0))
+    montage.save(folder / "montage.png")
+    report["montage"] = "check/montage.png"
+    (folder / "report.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report, indent=2))
+    if not all(checks.values()):
+        sys.exit(1)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -1412,11 +1987,12 @@ def main() -> None:
     prep.add_argument("--seconds", type=float, default=4.0)
     prep.add_argument(
         "--mode",
-        choices=("cover", "segment", "voiceover"),
+        choices=("cover", "segment", "voiceover", "montage"),
         default="cover",
         help="cover: the scene runs over her words; segment (KRI-1715): the take pauses for an "
         "opening scene and for one between her first two sentences; voiceover (KRI-1717): the "
-        "scene covers part of a Voiceover edit and her voice runs on",
+        "scene covers part of a Voiceover edit and her voice runs on; montage (KRI-1717): two "
+        "scenes become clips of a beat-synced Montage, at the opening and between clips 1 and 2",
     )
     verify = sub.add_parser("check")
     verify.add_argument("--out", type=Path, required=True)
@@ -1424,14 +2000,21 @@ def main() -> None:
         "--video",
         default="talking_head.mp4",
         help="segment mode: the file under frames/ to check; preview.mp4 is the iPhone editor's "
-        "live preview of the same saved edit, exported (KRI-1737)",
+        "live preview of the same saved edit, exported (KRI-1737); montage mode: music.mp4",
     )
     args = parser.parse_args()
     if args.command == "prepare":
-        {"segment": prepare_segment, "voiceover": prepare_voiceover}.get(args.mode, prepare)(args)
+        modes = {
+            "segment": prepare_segment,
+            "voiceover": prepare_voiceover,
+            "montage": prepare_montage,
+        }
+        modes.get(args.mode, prepare)(args)
         return
     plan = json.loads((args.out / "plan.json").read_text())
-    checks = {"segment": check_segment, "voiceover": check_voiceover}
+    checks = {"segment": check_segment, "voiceover": check_voiceover, "montage": check_montage}
+    if plan.get("mode") == "montage" and args.video == "talking_head.mp4":
+        args.video = "music.mp4"
     if plan.get("mode") in checks:
         checks[plan["mode"]](args, plan)
     else:

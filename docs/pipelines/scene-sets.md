@@ -35,7 +35,7 @@ API (`main.py`) and the worker (`tasks/scene_sets.py`) only while `GENERATED_SCE
 
 | Method | Does |
 | --- | --- |
-| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only: loads the take (`load_take`), clips and brief, calls `propose_scene_ideas` (KRI-1708). Refuses (the open route's 502, the server open's `propose_failed`) when the item is not a phone Talking or Voiceover edit (`scene_host`, KRI-1717) or the account has no full-screen video card. |
+| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only: loads the take (`load_take`), clips and brief, calls `propose_scene_ideas` (KRI-1708). On a Montage (KRI-1717) it asks no model and reads no clip: `SceneIdeas(skipped="no_speech")`, so she writes her own. Refuses (the open route's 502, the server open's `propose_failed`) when the item is not a phone Talking, Voiceover or Montage edit (`scene_host`, KRI-1717), a Montage for a build without `sceneClips`, or the account has no full-screen video card. |
 | `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | follows the operation recorded for `event_id` if there is one; else checks the switch and the daily limit, designs (`design_scene`, KRI-1707), records the scene (`request_scene`, KRI-1706) and, once it is ready, places it in the draft (`scene_placement.place`). |
 | `undo_scene(owner_id, item_id, placement_id)` | takes that card out of the draft (`scene_placement.remove`); a card already gone changes nothing |
 
@@ -72,7 +72,11 @@ its quote, held half the silence after it (`scene_ideas.pause_point`), and plays
 of the video, for a build that shows a paused take (`scene_segments_available`); for any other
 build, or an edit carrying a lane the pause cannot move, it covers its quote as before
 (docs/pipelines/generated-scenes.md, "A scene as its own segment"). An own prompt covers the first
-sentence that keeps the hook, the tail and every card clear (`free_window`). The make reports the
+sentence that keeps the hook, the tail and every card clear (`free_window`). On a Montage (KRI-1717)
+every scene is an own prompt that becomes a clip of the sequence: the opening, then the first
+boundary after clip 1, 2, ... not beside another scene, at a length from her song's beats
+(docs/pipelines/generated-scenes.md, "Scenes on Montage edits"); the row's `start_s` is where the
+clip would start on the video when it was designed. The make reports the
 design window (`SceneMade.start_s`/`length_s`), the set keeps it on the row, and every later poll
 places the scene there (a segment at its pause point).
 
@@ -340,7 +344,10 @@ Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
 
 ## Not done here (owners)
 
-- Montage edits (KRI-1717, second half). A Voiceover edit takes covers only (`docs/pipelines/generated-scenes.md`, "Scenes on Voiceover edits").
+- The iPhone half of scenes on Montage edits (KRI-1717): the server places them, but every build is
+  gated off (`scene_clips_min_client_protocol` 999) until an editor shows a scene clip at its own
+  length, muted and locked, and offers a way to open a montage set (the server open writes nothing
+  without ideas). Contract: `docs/pipelines/generated-scenes.md`, "Scenes on Montage edits".
 
 - Chat has no "add a scene about X" path. The planner has no typed signal for it (unmet asks are
   free text, the brief has no visual kind), so it needs a planner contract change; until then the
