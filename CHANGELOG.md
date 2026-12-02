@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.124.0] - 2026-12-02
+
+### Changed
+- test(scenes): change a made scene from chat to export on the iPhone (KRI-1713) (#2656) <!-- release-pr: 2656 -->
+
 ## [0.91.123.0] - 2026-12-02
 
 ### Changed
