@@ -1161,7 +1161,11 @@ def text_style_defaults() -> dict:
             "font": "auto",
             "font_hint": CAPTION_PREFERRED_FONT if role == "caption" else None,
             "placement": "auto" if auto_placed else "usual",
-            "placement_order": list(PLACEMENT_CASCADE) if auto_placed else [],
+            "placement_order": (
+                list(CAPTION_PLACEMENT_CASCADE if role == "caption" else PLACEMENT_CASCADE)
+                if auto_placed
+                else []
+            ),
             # Labels sit at the montage's default label spot. A corner text has no
             # account-wide default: the creator names its corner on each pin.
             "usual_position": LABEL_DEFAULT_POSITION if role == "label" else None,
