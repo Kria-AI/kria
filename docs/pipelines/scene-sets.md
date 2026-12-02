@@ -171,7 +171,7 @@ for every scene still `making`.
 
 ## Changing a made scene (KRI-1713)
 
-Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure list C1 to C12),
+Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure list C1 to C21),
 `app/pipeline/scene_words.py` (a scene's words and the reworded document), the three routes below in
 `app/routes/scene_sets.py`, and `SceneSetBackend.change_scene` / `undo_change`. Guard:
 `tests/routes/test_scene_change.py`. Replay: `make kria-replay FIXTURE=kri1713_scene_change`
@@ -185,6 +185,10 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   is on the video's clock; `scene_placement.card_window` maps it back onto the take's
   (`Clock.to_original`, KRI-1715), where the words are. Try again
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
+  Try again also tells the designer the scene the card shows (`earlier_scene`: its background
+  type, node and part kinds, and its words under `untrusted`) and asks for a clearly different
+  one. Its remake after a failed frame check keeps that. Edit prompt, a make, and a scene an
+  older schema made send none, so their requests are byte-identical to before.
 - **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
   fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
   (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
