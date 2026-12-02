@@ -3275,7 +3275,7 @@ async def _plan_editor_revision(
         original_request = "\n".join(
             part for part in (original_request, _settled_title_note(title_answer.state)) if part
         )
-    item_id = item.id
+    item_id = getattr(item, "id", None)
     # Release the read transaction before Copilot model I/O. The response is
     # derived only from the immutable snapshot and copied conversation rows.
     await db.rollback()
@@ -3302,7 +3302,8 @@ async def _plan_editor_revision(
     )
     ops = [] if preview_only else list(response.ops or [])
     scenes = None
-    if not preview_only and getattr(response, "scene_actions", None):
+    scene_asks = getattr(response, "scene_actions", None)
+    if not preview_only and isinstance(scene_asks, list) and scene_asks:
         from app.kria import scene_chat  # noqa: PLC0415
 
         # KRI-1730: a scene ask only starts here; the work runs after the turn commits.
@@ -3310,7 +3311,7 @@ async def _plan_editor_revision(
             db,
             thread_id=thread_id,
             item_id=item_id,
-            asks=response.scene_actions,
+            asks=scene_asks,
             snapshot=target.snapshot,
         )
         if not ops and title_answer is None and scenes.sentences:

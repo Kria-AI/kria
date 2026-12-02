@@ -354,3 +354,128 @@ async def test_the_replay_chain_is_verified(world, rig):
     report = await sc.run_done_when(world, rig)
     failed = [c for c in report["checks"] if not c["ok"]]
     assert not failed, failed
+
+
+# ── Paths beside the list: a mixed turn, the backend's own refusals, the brief route ────────
+
+
+class _Extractor(sc.ModelClient):
+    """The brief extractor's hand-written answers; any other planner model call fails the test."""
+
+    def __init__(self) -> None:
+        self.answers: list[dict] = []
+
+    def invoke(self, *, model: str, prompt: str, **_):  # noqa: ANN003, ANN202
+        assert "request_scope" in prompt, "only the brief extractor may run on this turn"
+        return sc.ModelInvocation(raw_text=sc.json.dumps(self.answers.pop(0)))
+
+
+def _brief_on(monkeypatch, description: str) -> _Extractor:  # noqa: ANN001
+    from app.config import settings
+    from app.kria import planner
+
+    monkeypatch.setattr(settings, "kria_creative_brief_enabled", True)
+    monkeypatch.setattr(settings, "kria_brief_binding_enabled", True)
+    extractor = _Extractor()
+    extractor.answers.append(
+        {
+            "brief_updates": [
+                {"operation": "add", "kind": "style", "scope": "global", "description": description}
+            ],
+            "delegates_all_choices": False,
+            "request_scope": "edit",
+        }
+    )
+    monkeypatch.setattr(planner, "default_client", lambda: extractor)
+    return extractor
+
+
+async def test_brief_on_an_ask_still_opens_its_set_and_keeps_her_requirement(
+    world, rig, monkeypatch
+):
+    from app.kria.brief import load_latest_brief_sync
+
+    await sc.placed(world)
+    extractor = _brief_on(monkeypatch, "a scene about the formation")
+    turn = await sc.chat(world, rig, TURNS["open_en"])
+    assert extractor.answers == [], "the brief extractor read the message first"
+    assert turn["status"] == "completed" and turn["enqueued"] == 1, turn
+    assert turn["reply"].startswith("I'll find scene ideas for that."), turn
+    assert await sc.run_enqueued(rig) == [["opened"]]
+    with sync_session() as db:
+        brief = load_latest_brief_sync(db, world.thread_id)
+    assert [r.description for r in brief.live()] == ["a scene about the formation"]
+
+
+async def test_brief_on_try_again_still_starts_its_change(world, rig, monkeypatch):
+    _first, second = await sc.placed(world)
+    _brief_on(monkeypatch, "try the scene again")
+    turn = await sc.chat(world, rig, TURNS["again"], card=second.placement_id)
+    assert turn["reply"].startswith(f"Making “{second.title}” again."), turn
+    assert await sc.run_enqueued(rig) == [["started"]]
+    assert sc.changes(world, second.placement_id)[0]["state"] == "making"
+
+
+async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
+    await sc.placed(world)
+    drafts = chain.drafts(world)
+    spec = {
+        "message": "make the first caption say Hello team and add a scene about the formation",
+        "copilot": {
+            "intent": "edit",
+            "confidence": 0.9,
+            "reply": "Changed the first caption.",
+            "claimed_ops": ["edit_caption"],
+            "ops": [
+                {"op": "edit_caption", "cue_index": 0, "text": "Hello team"},
+                {"op": "request_scenes", "request": "a scene about the formation"},
+            ],
+        },
+    }
+    turn = await sc.chat(world, rig, spec)
+    assert turn["status"] == "completed", turn
+    assert chain.drafts(world) == drafts + 1, "the caption edit is one draft revision"
+    assert "I'll find scene ideas for that." in turn["reply"], turn
+    assert await sc.run_enqueued(rig) == [["opened"]]
+
+
+async def test_a_chat_change_the_backend_cannot_place_fails_before_any_design(world, rig):
+    first, _second = await sc.placed(world)
+    card = first.placement_id
+    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.run_enqueued(rig)
+    (change,) = sc.changes(world, card)
+    _edit_card(world, card, display_mode="segment")
+    designs = len(world.replay.designer_payloads)
+    await sc.resume(world, card, change["id"])
+    (change,) = sc.changes(world, card)
+    assert change["state"] == "failed" and change["error_code"] == "placement_refused"
+    assert sc.row_of(world, card)["operation_id"] == first.operation_id, "the scene stays"
+    assert len(world.replay.designer_payloads) == designs
+
+
+async def test_a_proposer_that_fails_still_opens_her_set_with_no_ideas(world, rig):
+    await sc.placed(world)
+    await sc.chat(world, rig, TURNS["open_en"])
+    world.replay.ideas = {"not": "an answer"}
+    assert await sc.run_enqueued(rig) == [["opened"]]
+    (opened,) = sc.chat_sets(world)
+    assert opened["scenes"] == [] and opened["request"] == "a scene about the formation"
+
+
+async def test_an_item_that_no_longer_takes_scenes_writes_no_set(world, rig, monkeypatch):
+    from app.config import settings
+
+    await sc.placed(world)
+    await sc.chat(world, rig, TURNS["open_en"])
+    monkeypatch.setattr(settings, "phone_subtitled_fullscreen_overlays_enabled", False)
+    assert await sc.run_enqueued(rig) == [["not_offered"]]
+    assert sc.chat_sets(world) == []
+
+
+async def test_a_reply_that_starts_nothing_is_a_coded_refusal(world, rig):
+    first, _second = await sc.placed(world)
+    turn = await sc.chat(world, rig, TURNS["words_too_long_tr"], card=first.placement_id)
+    with sync_session() as db:
+        plan = db.get(CreatorAgentTurn, uuid.UUID(turn["turn_id"])).plan_json
+    assert plan["diagnostics"]["outcome"] == {"kind": "refused", "code": "scene_chat_not_started"}

@@ -1,10 +1,12 @@
 """Scenes from chat in the copilot (KRI-1730): the gate, the parser and the byte-identical pin.
 
-Failure list (written before the code):
+Failure list:
 
   P1 chat scenes closed: the copilot's snapshot, JSON prompt and tools request for a phone
      Talking edit (overlay family open, a made scene in ASSET POOL) are byte-identical to before
      KRI-1730. The pins were computed on 20e48201bc, the base of this change, with these inputs.
+     An unrelated copilot change on main moves them: recompute them on the merge base (the same
+     inputs, before this change's commits), never on this branch.
   P2 open: the ``scene`` family, MADE SCENES and SCENES FROM CHAT appear, and tools mode offers
      the two operations as tools.
   P3 the parser keeps ``request_scenes`` with her words and ``change_scene`` on a listed card and

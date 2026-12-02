@@ -13,8 +13,9 @@ a design and a render), so a turn only starts them:
    with an id derived from the turn, and writes one sentence per ask in the chat's language (the
    model's reply never describes them). The planner puts the asks on the plan
    (``KriaTurnPlan.scene_actions``).
-2. After the commit that carries them, the runtime enqueues ``tasks.run_chat_scene_actions``
-   (enqueue-only, never raises; no turn status, lease or promotion changes), which calls ``run``:
+2. After the commit, the runtime enqueues ``tasks.run_chat_scene_actions`` with the turn's id
+   (enqueue-only, never raises; no turn status, lease or promotion changes). ``run`` reads the asks
+   from the plan the turn committed, so a turn that ended as another reply starts none:
 
    * ``open``: the phone's open route with origin ``chat`` and her words as the request. One
      proposer call, text only; the set waits for her pick like any other.
@@ -95,12 +96,15 @@ class SceneTurn:
         return [action.model_dump(mode="json") for action in self.actions] or None
 
     def plan(self) -> KriaTurnPlan:
-        """The turn when the scene asks are all it does."""
+        """The turn when the scene asks are all it does. Nothing started is a coded refusal."""
+        from app.kria.turn_outcome import refusal_diagnostics  # noqa: PLC0415
+
         return KriaTurnPlan(
             mode="respond",
             turn_value="progress" if self.actions else "recovery",
             response=self.reply,
             scene_actions=self.payload(),
+            diagnostics=None if self.actions else refusal_diagnostics("scene_chat_not_started"),
         )
 
     def attach(self, plan: KriaTurnPlan) -> KriaTurnPlan:
@@ -119,10 +123,6 @@ class SceneTurn:
             for intent in plan.intents
         ]
         return plan.model_copy(update={"intents": intents, "scene_actions": self.payload()})
-
-
-def actions_of(payload: Any) -> list[OpenScenes | ChangeScene]:
-    return _ACTIONS.validate_python(payload or [])
 
 
 # -- the gate and what the copilot sees ----------------------------------------------------------
@@ -149,6 +149,9 @@ async def _sending_build_ok(db: AsyncSession) -> bool:
 
 
 def _open_for(owner_id: uuid.UUID, variant: dict[str, Any]) -> bool:
+    """A Talking or Voiceover edit. ``scene_host`` is asked without the job on purpose, so a
+    Montage (KRI-1717) stays closed: its scenes are clips of the sequence, not cards a change can
+    swap, and every build is gated off them."""
     from app.services.generated_scenes import generated_scenes_available  # noqa: PLC0415
     from app.services.scene_host import scene_host  # noqa: PLC0415
 
@@ -382,13 +385,19 @@ async def check(
 # -- after the commit ------------------------------------------------------------------------------
 
 
-async def run(
-    db: AsyncSession, *, thread_id: uuid.UUID, owner_id: uuid.UUID, payload: list[dict[str, Any]]
-) -> list[str]:
-    """Start each ask a committed turn carries. Each outcome is a code: ``opened``, ``exists``,
-    ``started``, ``off`` or a refusal (``refused_<status>``). Repeating it starts nothing twice."""
+async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
+    """Start each ask the plan this turn committed carries. Each outcome is a code: ``opened``,
+    ``exists``, ``not_offered``, ``started``, ``off`` or a refusal (``refused_<status>``).
+    Repeating it starts nothing twice."""
+    turn = await db.get(CreatorAgentTurn, turn_id)
+    thread = await db.get(CreationThread, turn.thread_id) if turn is not None else None
+    payload = ((turn.plan_json if turn is not None else None) or {}).get("scene_actions")
+    if thread is None or not payload:
+        return []
+    thread_id, owner_id = thread.id, thread.creator_id
+    await db.rollback()
     outcomes = []
-    for action in actions_of(payload):
+    for action in _ACTIONS.validate_python(payload):
         try:
             if scene_backend.backend() is None or not settings.generated_scenes_for(owner_id):
                 outcomes.append("off")
@@ -399,7 +408,7 @@ async def run(
         except HTTPException as exc:
             await db.rollback()
             outcomes.append(f"refused_{exc.status_code}")
-    log.info("scene_chat_actions", thread_id=str(thread_id), outcomes=outcomes)
+    log.info("scene_chat_actions", turn_id=str(turn_id), outcomes=outcomes)
     return outcomes
 
 

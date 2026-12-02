@@ -257,10 +257,11 @@ parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
   per ask in the chat's language (the model's reply never describes them). A scene still changing,
   a `segment` scene and words that do not fit (`reword`, the phone's C4 check) are said, never
   recorded. The plan carries the rest (`KriaTurnPlan.scene_actions`, server-only).
-- **After the commit.** The runtime enqueues `tasks.run_chat_scene_actions` once the completion
-  that carries them commits (a reply turn, or a draft turn that was not turned into a reply):
-  enqueue-only, never raises, no turn status, lease or promotion change, so the turn model
-  (`formal/kria_turns`) does not cover it, like the KRI-1716 enqueue beside it. A turn that is
+- **After the commit.** The runtime enqueues `tasks.run_chat_scene_actions` with the turn's id
+  once its completion commits: enqueue-only, never raises, no turn status, lease or promotion
+  change, so the turn model (`formal/kria_turns`) does not cover it, like the KRI-1716 enqueue
+  beside it. The task reads the asks from the plan the turn committed (`plan_json`), so her words
+  never ride the broker and a draft turn that ended as another reply starts none. A turn that is
   thrown back to plan again starts nothing until the commit that carries its asks.
   - `open`: the open route's work with origin `chat` and her words as `request` (one proposer call,
     text only). The set waits for her pick like any other; a proposer that fails still writes the
@@ -271,10 +272,15 @@ parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
     it on its next thread read; the change route designs, renders and swaps the card as for a tap.
     A turn in flight holds the swap (C9).
 - **Gate.** The account's switch and full-screen video card (`generated_scenes_available`), a scene
-  backend, the item's current video on a scene host (`scene_host`) and a sending build at
-  `SCENE_SET_MIN_CLIENT_PROTOCOL` naming `sceneSets` (the turn's message stamp, read by the
+  backend, the item's current video on a Talking or Voiceover edit (`scene_host` asked without the
+  job, so a Montage stays closed: its scenes are clips, not cards a change can swap) and a sending
+  build at `SCENE_SET_MIN_CLIENT_PROTOCOL` naming `sceneSets` (the turn's message stamp, read by the
   planner). Closed: no family, no section, no fragment, so the snapshot, the JSON prompt and the
-  tools request are byte-identical (pinned from 20e48201bc).
+  tools request are byte-identical (`tests/agents/test_scene_chat_ops.py` pins them from the
+  merge base).
+- **Known limits.** On a turn that also edits the draft, a reply led by its receipts may not show
+  the scene line; the set or the change still shows in the thread. With the creative brief on, the
+  brief extractor reads the message first and may keep the ask as an open requirement.
 
 ## The iPhone card (KRI-1711)
 

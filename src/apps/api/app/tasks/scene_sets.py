@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from typing import Any
 
 import structlog
 
@@ -82,13 +81,11 @@ def enqueue_planned_scene_set(thread_id: object, *, creator_id: object) -> bool:
     time_limit=120,
     max_retries=0,
 )
-def run_chat_scene_actions(thread_id: str, owner_id: str, actions: list[dict[str, Any]]) -> list:
-    return asyncio.run(_run_chat_scene_actions(thread_id, owner_id, actions))
+def run_chat_scene_actions(turn_id: str) -> list[str]:
+    return asyncio.run(_run_chat_scene_actions(turn_id))
 
 
-async def _run_chat_scene_actions(
-    thread_id: str, owner_id: str, actions: list[dict[str, Any]]
-) -> list[str]:
+async def _run_chat_scene_actions(turn_id: str) -> list[str]:
     from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: PLC0415
     from sqlalchemy.pool import NullPool  # noqa: PLC0415
 
@@ -99,28 +96,20 @@ async def _run_chat_scene_actions(
     engine = create_async_engine(settings.asyncpg_database_url, poolclass=NullPool)
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            return await scene_chat.run(
-                db,
-                thread_id=uuid.UUID(thread_id),
-                owner_id=uuid.UUID(owner_id),
-                payload=actions,
-            )
+            return await scene_chat.run(db, turn_id=uuid.UUID(turn_id))
     finally:
         await engine.dispose()
 
 
-def enqueue_chat_scene_actions(
-    thread_id: object, *, creator_id: object, actions: list[dict[str, Any]]
-) -> bool:
+def enqueue_chat_scene_actions(turn_id: object, *, creator_id: object) -> bool:
+    """Only the turn's id travels: the task reads the asks from the plan the turn committed."""
     try:
         if not settings.generated_scenes_for(creator_id):
             return False
         run_chat_scene_actions.apply_async(
-            kwargs={"thread_id": str(thread_id), "owner_id": str(creator_id), "actions": actions},
-            queue="agent-control",
-            expires=600,
+            kwargs={"turn_id": str(turn_id)}, queue="agent-control", expires=600
         )
         return True
     except Exception:  # noqa: BLE001 - scenes are an enhancement, never a turn failure
-        log.warning("scene_chat_enqueue_failed", thread_id=str(thread_id), exc_info=True)
+        log.warning("scene_chat_enqueue_failed", turn_id=str(turn_id), exc_info=True)
         return False
