@@ -8,6 +8,7 @@ from typing import Any
 
 from app.kria.contracts import KriaTurnPlan
 from app.kria.reply_language import say
+from app.kria.turn_outcome import outcome_diagnostics
 from app.pipeline import intro_styles
 from app.pipeline.phone_title_look import title_family_of
 from app.routes.generative_jobs import variant_render_baseline
@@ -70,10 +71,12 @@ def rows_digest(rows: list[dict]) -> str:
     ).hexdigest()
 
 
-def unavailable() -> KriaTurnPlan:
+def unavailable(code: str) -> KriaTurnPlan:
+    """The one refusal she sees; ``code`` names the gate that refused, for the turn's outcome."""
     return KriaTurnPlan(
         mode="respond",
         turn_value="recovery",
+        diagnostics=outcome_diagnostics("recovery", code),
         response=say(
             en="I couldn't apply that edit, so your video is unchanged.",
             tr="Bu düzenlemeyi uygulayamadım, videon değişmedi.",
@@ -101,9 +104,15 @@ def supported(job: Any, variant: dict | None, item: Any) -> bool:
     )
 
 
+def _style_op(pin: dict[str, str], words: str, rows: list[dict]) -> dict[str, Any]:
+    return {"op": "apply_saved_intro_style", "pin": pin, "title": words, "rows": rows}
+
+
 async def stage_approved_title(
     words: str, *, job: Any, variant: dict | None, item: Any, duration: float, stage: Any
 ) -> KriaTurnPlan | None:
+    """Her approved words on a saved Talking edit without a title: the look question, with
+    nothing staged until she picks (KRI-1734). With no look to offer, the plain title."""
     from app.pipeline.canvas import PORTRAIT  # noqa: PLC0415
     from app.pipeline.phone_subtitled_title import talking_title_element  # noqa: PLC0415
 
@@ -118,22 +127,13 @@ async def stage_approved_title(
     )
     if not row or row["text"] != words:
         return None
-    plan = stage(
+    asked = await prepare(True, job=job, variant=variant, item=item, stage=stage, approved=[row])
+    if asked is not None and asked.choice_question is not None:
+        return asked
+    return stage(
         reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."),
-        ops=[
-            {
-                "op": "apply_saved_intro_style",
-                "pin": _pin(job, variant, []),
-                "title": words,
-                "rows": [row],
-            }
-        ],
+        ops=[_style_op(_pin(job, variant, []), words, [row])],
     )
-    projected = {**variant, "text_elements": [*(variant.get("text_elements") or []), row]}
-    offer = await prepare(True, job=job, variant=projected, item=item, stage=stage)
-    if offer is not None and offer.choice_question is not None:
-        return plan.model_copy(update={"choice_question": offer.choice_question})
-    return plan
 
 
 async def prepare(
@@ -143,19 +143,31 @@ async def prepare(
     variant: dict | None,
     item: Any,
     stage: Any,
+    approved: list[dict] | None = None,
 ) -> KriaTurnPlan | None:
-    if variant is None or not supported(job, variant, item):
-        return unavailable() if isinstance(request, tuple) else None
+    """The look question for her title, or her tap on it staged as editor ops.
+
+    ``approved``: the plain title rows of words she approved that are not on the video yet; a
+    tap reads them back from the question. Her pick adds them and its look in one draft, and
+    "Just the title" adds them as they are."""
+    if variant is None or job is None:
+        return unavailable("editor_intro_no_target") if isinstance(request, tuple) else None
+    if not supported(job, variant, item):
+        return unavailable("editor_intro_unsupported") if isinstance(request, tuple) else None
     rows = title_rows(variant)
+    if isinstance(request, tuple):
+        approved = request[0].get("approved_title_rows")
+    pending = [] if rows else list(approved or [])
+    shown = rows or pending
     try:
-        title = intro_styles.read_title_rows(rows, "talking")
+        title = intro_styles.read_title_rows(shown, "talking")
     except intro_styles.TitleRowsInvalid:
-        return unavailable()
+        return unavailable("editor_intro_title_rows_invalid")
     variant_id = str(variant["variant_id"])
     baseline = variant_render_baseline(variant)
     pin = _pin(job, variant, rows)
     if isinstance(request, tuple) and request[0].get("editor_intro") != pin:
-        return unavailable()
+        return unavailable("editor_intro_stale_pin")
     arguments = {
         "user_id": str(job.user_id),
         "plan_item_id": str(item.id),
@@ -165,35 +177,34 @@ async def prepare(
         intro_styles.build_offer,
         intro_styles.detach(job),
         variant_id,
-        rows,
+        shown,
         baseline,
         save_arguments=arguments,
     )
     offered = offer["options"]
     if not offer["available"] or not all(option.get("preview") for option in offered):
-        return unavailable()
+        return unavailable("editor_intro_offer_unavailable")
     if isinstance(request, tuple):
         question, key = request
         selected = next((option for option in offered if option["key"] == key), None)
         previous = next((option for option in question["options"] if option["key"] == key), None)
         if selected is None or previous is None or selected["preview"] != previous.get("preview"):
-            return unavailable()
-        if selected["current"]:
-            return unavailable()
+            return unavailable("editor_intro_option_changed")
+        if selected["current"] and not pending:
+            return unavailable("editor_intro_already_current")
+        ops = []
+        if pending:
+            ops.append(_style_op(pin, title.words, pending))
+            pin = _pin(job, variant, pending)
+        if not selected["current"]:
+            ops.append(_style_op(pin, title.words, selected["rows"]))
         return stage(
             reply=say(en="Updated the opening title.", tr="Açılış başlığı güncellendi."),
-            ops=[
-                {
-                    "op": "apply_saved_intro_style",
-                    "pin": pin,
-                    "title": title.words,
-                    "rows": selected["rows"],
-                }
-            ],
+            ops=ops,
         )
     options = []
     for option in offered:
-        if option["current"]:
+        if option["current"] and not pending:
             continue
         key = option["key"]
         en, tr = ("Just the title", "Sadece başlık") if key == "none" else _INTRO_LOOK_NAMES[key]
@@ -206,7 +217,7 @@ async def prepare(
             }
         )
     if len(options) < 2:
-        return unavailable()
+        return unavailable("editor_intro_too_few_looks")
     return KriaTurnPlan(
         mode="respond",
         turn_value="question",
@@ -216,9 +227,10 @@ async def prepare(
             "version": 2,
             "question_id": str(uuid.uuid4()),
             "conflict": _EDITOR_ORIGIN,
-            "input_digest": pin["title_rows_digest"],
+            "input_digest": rows_digest(shown),
             "allow_free_text": False,
             "editor_intro": pin,
+            **({"approved_title_rows": pending} if pending else {}),
             "options": options,
         },
     )
