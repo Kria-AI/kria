@@ -69,6 +69,7 @@ from app.services.creation_thread_titles import (
 from app.services.scene_ideas import SceneIdea, SceneIdeas
 from app.services.scene_set_open import open_server_set
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
+from tests.services.scene_harness import enable_scenes
 
 PROTOCOL = settings.scene_set_min_client_protocol
 
@@ -166,8 +167,9 @@ class Backend:
 
 @pytest.fixture(autouse=True)
 def backend(monkeypatch):
-    monkeypatch.setattr(settings, "generated_scenes_enabled", True)
-    monkeypatch.setattr(settings, "generated_scenes_user_ids", ["*"])
+    # Every account, and the full-screen video card a scene rides on (KRI-1731: the capability and
+    # the routes read `generated_scenes_available`, not the account switch alone).
+    enable_scenes(monkeypatch, "*")
     fake = Backend()
     scene_backend.register_backend(fake)
     set_client_features(SCENE_SETS_FEATURE)

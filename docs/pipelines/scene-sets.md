@@ -17,7 +17,10 @@ failure list), real routes on real Postgres with a recorder for the backend.
 `GENERATED_SCENES_ENABLED` (kill switch) AND `GENERATED_SCENES_USER_IDS` (JSON list; empty admits
 nobody, `["*"]` every account), both default off and defined once, with the scene asset (KRI-1706, `generated_scenes_for` is the one
 allowlist check). Also required: a scene backend registered
-(`scene_backend.register_backend`), a build at `SCENE_SET_MIN_CLIENT_PROTOCOL` (default 67; `999` = kill switch)
+(`scene_backend.register_backend`), the full-screen video card a scene rides on
+(`PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and `phone_subtitled_video_overlays_supported()`; the
+account switch plus these is `generated_scenes_available`, the one check the capability, every route
+and the server's own open read, KRI-1731), a build at `SCENE_SET_MIN_CLIENT_PROTOCOL` (default 67; `999` = kill switch)
 that names `sceneSets` in `X-Kria-Client-Features`. Anything missing: every route is a 404 (a build
 below the protocol or without the token gets a 426 on a write), `scene_sets` on
 `GET /creation-threads/capabilities` is false and `scene_set` events are left out of that build's
@@ -48,7 +51,8 @@ video's clock: the speaker's cleanup cut and every pause (her inserted clips, sc
 part) move them off the take's seconds. `scene_placement.Clock` (KRI-1715) maps between the two:
 the ideas see every card on the take's clock, and a scene is placed on the video's. Every card's window is taken, on top of the video or full screen: a Save
 refuses a full-screen card that overlaps any card (`overlay_apply.validate_fullscreen_constraints`),
-while the chat compiler checks full-screen cards only against each other. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
+and the chat compiler calls that same function on every card an op touches (KRI-1731), so a placement
+or a chat `add_overlay` the Save would refuse is refused before any draft is written. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
 place every scene a second early.
 
 **Spend.** Opening a set pays for one proposer call and nothing else. A make looks up the attempt's
@@ -355,5 +359,3 @@ Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
 - Whether scene ideas are also a suggestion card kind (AI suggestion blocks, one tap opens a set) is
   undecided; `scene_set` is in the suggestion chips' bookkeeping list so a set never counts as an
   open question.
-- `scene_sets` on `GET /creation-threads/capabilities` does not check the full-screen video card
-  gate (`generated_scenes_available`); with that gate closed the open route answers 502.

@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import structlog
 
-from app.config import settings
 from app.services import scene_set_backend
+from app.services.generated_scenes import generated_scenes_available
 from app.services.scene_set_open import open_planned_set, open_server_set
 from app.worker import celery_app
 
@@ -36,7 +36,7 @@ def open_server_scene_set(thread_id: str) -> str:
 
 def enqueue_server_scene_set(thread_id: object, *, creator_id: object) -> bool:
     try:
-        if not settings.generated_scenes_for(creator_id):
+        if not generated_scenes_available(creator_id):
             return False
         open_server_scene_set.apply_async(
             kwargs={"thread_id": str(thread_id)}, queue="agent-control", expires=600
@@ -61,7 +61,7 @@ def open_planned_scene_set(thread_id: str) -> str:
 
 def enqueue_planned_scene_set(thread_id: object, *, creator_id: object) -> bool:
     try:
-        if not settings.generated_scenes_for(creator_id):
+        if not generated_scenes_available(creator_id):
             return False
         open_planned_scene_set.apply_async(
             kwargs={"thread_id": str(thread_id)}, queue="agent-control", expires=600
