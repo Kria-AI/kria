@@ -1712,6 +1712,7 @@
     "Your text covers your face: I found no spot clear of it": "Dein Text verdeckt dein Gesicht: Ich habe keine Stelle gefunden, an der es frei bleibt",
     "Your text ends at {exc_required_duration_s:g}s, past the {exc_requested_duration_s:g}s you asked for. Keep the video at least {exc_minimum_duration_s:g}s, or should I retime the text? Nothing was changed.": "Dein Text endet bei {exc_required_duration_s:g} s, also nach den {exc_requested_duration_s:g} s, die du wolltest. Soll das Video mindestens {exc_minimum_duration_s:g} s lang bleiben, oder soll ich das Timing des Textes anpassen? Es wurde nichts geändert.",
     "Your text is on the video as you wrote it. I didn't change how it looks because I wasn't sure what you meant. Tell me what you'd like and I'll change it.": "Dein Text steht im Video so, wie du ihn geschrieben hast. Ich habe sein Aussehen nicht verändert, weil ich nicht sicher war, was du meinst. Sag mir, was du möchtest, dann ändere ich es.",
+    "Your video can open with a title.": "Dein Video kann mit einem Titel beginnen.",
     "Your video changed — reopen the editor and try again.": "Dein Video hat sich geändert. Öffne den Editor neu und versuch es nochmal.",
     "Your video has no sound, so there's nothing to caption or cut.": "Dein Video hat keinen Ton, deshalb gibt es nichts zu untertiteln oder zu schneiden.",
     "Your video has no sound, so there's nothing to caption or cut. Record it again and check that nothing is covering the microphone.": "Dein Video hat keinen Ton, deshalb gibt es nichts zu untertiteln oder zu schneiden. Nimm es nochmal auf und achte darauf, dass nichts das Mikrofon verdeckt.",
@@ -2323,6 +2324,13 @@
     "This scene is no longer in your edit, so the earlier one can't come back.": "Diese Szene ist nicht mehr in deinem Schnitt, daher kann die frühere nicht zurückkommen.",
     "This scene was made by an older version of Kria, so its words can't be edited. Edit its prompt or try again instead.": "Diese Szene wurde mit einer älteren Kria-Version erstellt, daher lässt sich ihr Text nicht bearbeiten. Bearbeite stattdessen den Prompt oder versuche es erneut.",
     "“{text}” doesn't fit in its place. Use shorter words.": "„{text}“ passt nicht an diese Stelle. Verwende kürzere Wörter.",
-    "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen."
+    "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen.",
+    "I'll find scene ideas for that. Pick the ones you want when they show up here.": "Ich suche dafür Szenenideen. Wähle die gewünschten aus, sobald sie hier erscheinen.",
+    "Making “{title}” again. The new version takes its place when it's ready.": "Ich erstelle „{title}“ neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
+    "Making “{title}” again with your idea. The new version takes its place when it's ready.": "Ich erstelle „{title}“ mit deiner Idee neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
+    "Changing the words on “{title}”. The new version takes its place when it's ready.": "Ich ändere den Text von „{title}“. Die neue Version ersetzt sie, sobald sie fertig ist.",
+    "“{title}” is still being changed. Ask again once it's done.": "„{title}“ wird gerade noch geändert. Frag noch einmal, wenn das fertig ist.",
+    "“{title}” plays as its own part of the video, so it can't be changed in place. Take it out and ask for a new scene.": "„{title}“ läuft als eigener Teil des Videos und lässt sich daher nicht an Ort und Stelle ändern. Nimm die Szene heraus und bitte um eine neue.",
+    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern."
   }
 }

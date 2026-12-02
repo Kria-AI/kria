@@ -60,6 +60,16 @@ def executor_code_digest():
     return digest.hexdigest()
 
 
+def canonical_agent_input(snapshot):
+    """The captured agent input with every object's keys sorted; lists keep their order.
+
+    Prepared input lives in JSONB, which returns object keys in PostgreSQL's order rather
+    than the order they were written in, and some prompt lines dump settings in key order.
+    Pinning and running from this one form keeps the prompt a function of the content.
+    """
+    return json.loads(json.dumps(snapshot["agent_input"], sort_keys=True))
+
+
 def executor_manifest(kind, snapshot):
     from app.agents.edit_copilot import EditCopilotAgent, EditCopilotInput
     from app.agents.slide_post_composer import SlidePostComposerAgent, SlidePostComposerInput
@@ -71,7 +81,7 @@ def executor_manifest(kind, snapshot):
         else (SlidePostComposerAgent, SlidePostComposerInput)
     )
     agent = agent_type(None)
-    value = input_type.model_validate(snapshot["agent_input"])
+    value = input_type.model_validate(canonical_agent_input(snapshot))
     # Rendered bytes include the actual prompt/skill fragments, not merely their version labels.
     return {
         "executor_version": 1,
@@ -118,9 +128,10 @@ async def execute_prepared(kind, value):
         from app.kria.brief_binding import BriefBinding
         from app.services.slide_post_chat_edit import EditCopilotAgent, finish_prepared_chat
 
+        # The same canonical input the manifest pinned, so the pin names the prompt that runs.
         output = await asyncio.to_thread(
             EditCopilotAgent(default_client()).run,
-            EditCopilotInput.model_validate(snapshot["agent_input"]),
+            EditCopilotInput.model_validate(canonical_agent_input(snapshot)),
             ctx=ctx,
         )
         binding = (
@@ -137,7 +148,7 @@ async def execute_prepared(kind, value):
 
     output = await asyncio.to_thread(
         SlidePostComposerAgent(default_client()).run,
-        SlidePostComposerInput.model_validate(snapshot["agent_input"]),
+        SlidePostComposerInput.model_validate(canonical_agent_input(snapshot)),
         ctx=ctx,
     )
     result = finish_prepared_composition(

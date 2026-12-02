@@ -240,6 +240,7 @@ from app.services.choice_questions import (
     fold_choice_answers,
     follows_change_request,
     length_inputs_waiting,
+    opening_title_offer_open,
     resolve_choices,
     simpler_version_accepted,
     simpler_version_carried,
@@ -268,7 +269,9 @@ from app.services.clip_selection import answered_rows, fold_clip_selections
 from app.services.clip_understanding import understanding_incomplete
 from app.services.creative_copy_decisions import (
     OPT_APPROVE_TITLE_ONLY,
+    TITLE_OFFER_KEY,
     CreativeCopyState,
+    answers_title_offer,
     authorship_question,
     bind_approved_copy,
     chat_button_language,
@@ -280,6 +283,7 @@ from app.services.creative_copy_decisions import (
     normalize_copy,
     positional_labels_grounded,
     question_message,
+    title_offered,
     wording_question,
 )
 from app.services.creative_copy_gate import OPEN_COPY_STATES
@@ -2495,6 +2499,21 @@ async def _copilot_clip_context(
             thread_id=str(thread_id),
             exc_info=True,
         )
+    try:
+        # KRI-1730: ask for scenes and change a made one from chat, on the item's current video
+        # (where a scene is placed). Nothing is read unless scenes are available to the account
+        # (`generated_scenes_available`, the one scene gate, KRI-1731), so every other turn reads
+        # exactly what it read.
+        from app.services.generated_scenes import generated_scenes_available  # noqa: PLC0415
+
+        if generated_scenes_available(thread.creator_id) and job.id == item.current_job_id:
+            from app.kria import scene_chat  # noqa: PLC0415
+
+            scenes = await scene_chat.view(db, thread=thread, item_id=item.id, variant=variant)
+            if scenes is not None:
+                context["chat_scenes"] = scenes
+    except Exception:  # noqa: BLE001 - fail closed: no section => no scene ops
+        log.warning("kria_copilot_chat_scenes_unavailable", thread_id=str(thread_id), exc_info=True)
     return context
 
 
@@ -3259,6 +3278,7 @@ async def _plan_editor_revision(
         original_request = "\n".join(
             part for part in (original_request, _settled_title_note(title_answer.state)) if part
         )
+    item_id = getattr(item, "id", None)
     # Release the read transaction before Copilot model I/O. The response is
     # derived only from the immutable snapshot and copied conversation rows.
     await db.rollback()
@@ -3284,6 +3304,21 @@ async def _plan_editor_revision(
         **({"photo_placement": single_placement} if single_placement is not None else {}),
     )
     ops = [] if preview_only else list(response.ops or [])
+    scenes = None
+    scene_asks = getattr(response, "scene_actions", None)
+    if not preview_only and isinstance(scene_asks, list) and scene_asks:
+        from app.kria import scene_chat  # noqa: PLC0415
+
+        # KRI-1730: a scene ask only starts here; the work runs after the turn commits.
+        scenes = await scene_chat.check(
+            db,
+            thread_id=thread_id,
+            item_id=item_id,
+            asks=scene_asks,
+            snapshot=target.snapshot,
+        )
+        if not ops and title_answer is None and scenes.sentences:
+            return scenes.plan()
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
     if (
@@ -3372,6 +3407,8 @@ async def _plan_editor_revision(
             unmet_requests=getattr(response, "unmet_requests", None) or (),
             notes=getattr(response, "reply_notes", None) or None,
         )
+        if scenes is not None and scenes.sentences and len(plan.intents) == 1:
+            plan = scenes.attach(plan)
         if target.last_ready is None:
             return plan
         return plan.model_copy(
@@ -3461,6 +3498,8 @@ class _CreatorInputs:
     delegation_read_ids: tuple[str, ...] = ()
     # KRI-1560: what the creator said in her clips, as numbered sentences, for opening titles.
     talk: tuple = ()
+    # KRI-1736: her message replies to Kria's title offer (`answers_title_offer`).
+    answers_title_offer: bool = False
 
 
 async def _plan_editor_revision_with_brief(effective, *args, requirements=(), **kwargs):  # noqa: ANN001, ANN202
@@ -3769,6 +3808,7 @@ async def _load_creator_inputs(
         raw_creator_request=raw_creator_request,
         delegation_read_ids=delegation_read_ids,
         talk=talk,
+        answers_title_offer=answers_title_offer(thread_events),
     )
 
 
@@ -4333,6 +4373,16 @@ async def _plan_creator_answer(
             action=output.action,
         )
     decision = getattr(output, "creative_decision", None)
+    if (
+        decision is not None
+        and decision.target == "opening_title"
+        and decision.status in {"unresolved", "cancelled"}
+        and inputs.answers_title_offer
+        and "opening_title" not in (inputs.creative_copy_state or {})
+    ):
+        # KRI-1736: her reply to the title offer opened nothing (no Generate, no words of hers):
+        # the draft is today's, never a second ask or a recorded skip.
+        decision = None
     # Only the current creator message can authorize a replacement. Brief prose and
     # earlier assistant suggestions are not creator-authored evidence.
     resolution = None
@@ -6321,6 +6371,17 @@ def _authorship_plan(digest: str) -> KriaTurnPlan:
             ),
         ),
         choice_question=question,
+    )
+
+
+def _as_title_offer(plan: KriaTurnPlan) -> KriaTurnPlan:
+    """The gate's opening-title question as Kria's own offer (`TITLE_OFFER_KEY`), said as one."""
+    lead = say(en="Your video can open with a title.", tr="Videon bir başlıkla açılabilir.")
+    return plan.model_copy(
+        update={
+            "choice_question": {**(plan.choice_question or {}), TITLE_OFFER_KEY: True},
+            "response": f"{lead} {plan.response}",
+        }
     )
 
 
@@ -8441,6 +8502,22 @@ async def _gate_unresolved_choices(
             choice_question=question,
         )
         return replace(planned, plan=asked)
+    # KRI-1736: a draft she handed every choice to (her brief, once read, asks for nothing) is
+    # offered an opening title before its first render, where its look would then be asked.
+    if (
+        settings.kria_first_render_title_ask_enabled
+        and (planned.brief_delegated or typed_brief is not None)
+        and (typed_brief is None or not typed_brief.live())
+        and not resolution.strategy.get("opening_title")
+        and "opening_title" not in creative
+        and not title_offered(events)
+        and opening_title_offer_open(resolution.strategy, enriched_snapshot, capability)
+    ):
+        digest = media_digest(planned.media_snapshot)
+        offer = await _open_title_question(
+            db, events=events, digest=digest, item_id=item_id, request=creator_text or ""
+        )
+        return replace(planned, plan=_as_title_offer(offer or _authorship_plan(digest)))
     waiting = length_inputs_waiting(resolution)
     if waiting is not None:
         return replace(
@@ -9429,7 +9506,11 @@ async def _plan_live_turn(
             )
     if isinstance(intro_request, tuple):
         return PlannedKriaTurn(
-            plan=editor_intro_look.unavailable(),
+            plan=editor_intro_look.unavailable(
+                "editor_intro_copy_pending"
+                if creative_copy_pending
+                else "editor_intro_not_admitted"
+            ),
             manifest_hash=manifest.manifest_hash,
             context_hash=manifest.context_hash,
         )

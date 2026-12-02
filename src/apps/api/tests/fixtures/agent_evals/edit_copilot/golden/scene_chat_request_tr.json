@@ -1,0 +1,155 @@
+{
+  "agent": "nova.edit.copilot",
+  "prompt_version": "2026-12-02-v140",
+  "input": {
+    "utterance": "formasyonu anlatan bir sahne ekle",
+    "prior_turns": [],
+    "variant_snapshot": {
+      "allowed_op_families": [
+        "caption",
+        "overlay",
+        "text",
+        "title",
+        "video_shape",
+        "scene"
+      ],
+      "base_generation": "first",
+      "has_narrated_captions": true,
+      "max_duration_s": 240,
+      "remaining_duration_s": 230.0,
+      "slots": [
+        {
+          "key": "clip-0",
+          "slot_id": "clip-0",
+          "parent_segment_id": null,
+          "clip_index": 0,
+          "in_s": 0.0,
+          "duration_s": 10.0,
+          "duration_beats": null,
+          "source_duration_s": 10.0,
+          "output_start_s": 0.0,
+          "output_end_s": 10.0,
+          "removed": false,
+          "transition_after": "cut",
+          "transition_duration_s": null,
+          "look_preset": "none",
+          "media_kind": "video",
+          "media_id": "clip-0",
+          "read_only": true
+        }
+      ],
+      "text_bars": [],
+      "total_duration_s": 10.0,
+      "spoken_edit": true,
+      "editor_limits": {
+        "max_timeline_slots": 120
+      },
+      "captions": {
+        "cues": [
+          {
+            "text": "Hello everyone",
+            "start_s": 0.0,
+            "end_s": 1.5
+          },
+          {
+            "text": "welcome back",
+            "start_s": 1.5,
+            "end_s": 3.0
+          }
+        ],
+        "cues_editable": true,
+        "meta": {
+          "enabled": true,
+          "style": "sentence",
+          "font": null,
+          "y_frac": null,
+          "size_px": null,
+          "color": null,
+          "highlight_color": null,
+          "stroke_width": null,
+          "shadow_enabled": null,
+          "appearance": null
+        },
+        "total_cues": 2,
+        "truncated": false
+      },
+      "overlays": {
+        "cards": [
+          {
+            "index": 0,
+            "id": "card-1",
+            "kind": "image",
+            "position": "custom",
+            "display_mode": "fullscreen",
+            "start_s": 1.0,
+            "end_s": 3.0,
+            "x_frac": 0.5,
+            "y_frac": 0.4,
+            "scale": 0.35,
+            "z": 0
+          }
+        ],
+        "counts": {
+          "total": 1,
+          "images": 1,
+          "videos": 0,
+          "fullscreen": 1
+        },
+        "asset_pool": [],
+        "pending_suggestions": []
+      },
+      "video_shape": {
+        "orientation": "portrait",
+        "orientation_editable": false,
+        "landscape_fit": "fill",
+        "landscape_fit_editable": true
+      },
+      "scenes": {
+        "made": [
+          {
+            "card_id": "scene-card-1",
+            "title": "Three in a row",
+            "shows": "A counter that climbs to 3 wins",
+            "start_s": 2.6,
+            "end_s": 5.6,
+            "words": [
+              {
+                "key": "nodes.0.text",
+                "text": "3 wins in a row",
+                "max_chars": 18
+              }
+            ]
+          }
+        ]
+      },
+      "editor_ops_version": 2
+    },
+    "original_request": null
+  },
+  "raw_text": "{\"intent\": \"edit\", \"confidence\": 0.9, \"reply\": \"Hemen.\", \"claimed_ops\": [], \"ops\": [{\"op\": \"request_scenes\", \"request\": \"formasyonu anlatan bir sahne\"}]}",
+  "output": {
+    "intent": "edit",
+    "ops": [
+      {
+        "op": "request_scenes",
+        "request": "formasyonu anlatan bir sahne"
+      }
+    ],
+    "confidence": 0.9,
+    "reply": "Hemen.",
+    "suggestions": [],
+    "needs_clarification": false,
+    "outcome": "proposed",
+    "rejection_reasons": [],
+    "clarification_context": null,
+    "pending_actions": [],
+    "unmet_requests": [],
+    "reply_notes": "",
+    "claimed_ops": []
+  },
+  "meta": {
+    "source": "hand_written_not_recorded",
+    "case": "TR ask for a new scene: request_scenes carries her Turkish words verbatim. HAND-WRITTEN answer, not recorded model output (KRI-1730): it pins what the parser keeps of a scene ask on a gate-open snapshot, not that a live model picks the op."
+  },
+  "prompt_sha": "d0d324823c0ba1af"
+}

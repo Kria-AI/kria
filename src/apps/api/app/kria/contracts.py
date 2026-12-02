@@ -118,6 +118,12 @@ class KriaTurnPlan(_KriaModel):
     requirement_receipts: SkipJsonSchema[list[dict[str, Any]] | None] = Field(
         default=None, exclude_if=lambda value: not value
     )
+    # KRI-1730: the scene asks this turn starts after its commit (`app.kria.scene_chat`): open a
+    # set of ideas, or start a change of a made scene. Server-only, never in the model's schema;
+    # same omit-when-unset rule.
+    scene_actions: SkipJsonSchema[list[dict[str, Any]] | None] = Field(
+        default=None, exclude_if=lambda value: not value
+    )
 
     @field_validator("intents")
     @classmethod

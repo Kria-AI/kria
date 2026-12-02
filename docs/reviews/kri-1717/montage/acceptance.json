@@ -1,0 +1,37 @@
+{
+  "ticket": "KRI-1717",
+  "done_when": "One simulator export per edit type with a scene: a Montage edit with an opening scene clip and a scene clip between clip 1 and clip 2, silent, whole, under her beat-synced song.",
+  "source": "a unified-montage guided_story edit of three silent colour clips (clip-0 #2a9d8f, clip-1 #e76f51, clip-2 #e9c46a) under her background song: a 30 ms 1 kHz click on every beat of 16 frames (112.5 BPM) over a 220 Hz bed, the song starting on its tenth beat (5.3333 s); the reference scenes big_number and comparison",
+  "beat_s": 0.533333,
+  "clip_lengths_in_beats": [
+    4,
+    5,
+    4
+  ],
+  "expected": {
+    "scene_length_s": 3.2,
+    "why_length": "the whole-beat spans from the beat at the insertion point are 5 beats (2.6667 s) and 6 beats (3.2 s); 6 beats is the one nearest 3 s inside 2 to 4 s, and is 96 whole frames",
+    "order": [
+      "scene big_number",
+      "clip-0",
+      "scene comparison",
+      "clip-1",
+      "clip-2"
+    ],
+    "why_order": "the first scene opens the video; the next goes at the first boundary after clip 1 not beside a scene (between clip-0 and clip-1)",
+    "cuts_s": [
+      3.2,
+      5.3333,
+      8.5333,
+      11.2
+    ],
+    "video_length_s": 13.3333,
+    "cuts_on_beats": "every cut plus the song start is a whole number of beats",
+    "audio": "every click of the song inside the video heard within 30 ms of its beat, under the scenes too; the 220 Hz bed at one level under the scenes and her clips",
+    "controls": [
+      "a 3 s scene length predicts other cuts and must not match",
+      "a different reference scene (route_map) must not match the scene frames",
+      "the clicks half a beat later must not be heard"
+    ]
+  }
+}

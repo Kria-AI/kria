@@ -375,6 +375,9 @@ def _copilot_operations(tilt: dict | None = None):
             return selector
         if name == "replace":
             return obj({"find": string, "with": string}, ("find", "with"))
+        if name == "words":
+            # KRI-1730: `change_scene` words, each by the key MADE SCENES lists.
+            return arr(obj({"key": string, "text": string}, ("key", "text")))
         if name == "patch":
             return patch
         if name == "tilt":
@@ -391,6 +394,7 @@ def _copilot_operations(tilt: dict | None = None):
             "below",
             "candidate_id",
             "caption",
+            "card_id",
             "clip_id",
             "criterion",
             "cue_id",
@@ -414,7 +418,9 @@ def _copilot_operations(tilt: dict | None = None):
             "orientation",
             "position",
             "preset_id",
+            "prompt",
             "quantifier",
+            "request",
             "scope",
             "section_id",
             "source",

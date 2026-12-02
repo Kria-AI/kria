@@ -2387,6 +2387,70 @@ def test_narrated_applies_required_speech_cleanup_to_the_recorded_voiceover(monk
     assert binding["asset_id"] == status.request.recipe.audio.narration_asset_id
 
 
+@pytest.mark.parametrize("scenes", [False, True])
+def test_narrated_keeps_her_voiceover_words_only_for_scene_accounts(monkeypatch, scenes):
+    """KRI-1717: scene ideas quote her voiceover's own words; with scenes off the variant is
+    exactly what it was."""
+    monkeypatch.setattr(gb.settings, "generated_scenes_enabled", scenes)
+    monkeypatch.setattr(gb.settings, "generated_scenes_user_ids", ["*"])
+    job, snapshot, _session, _bindings = _setup_narrated(monkeypatch)
+    gb._run_phone_narrated_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
+
+    variant = job.assembly_plan["variants"][0]
+    if not scenes:
+        assert "narration_words" not in variant
+        return
+    assert variant["narration_words"] == [
+        {"word": "First", "start_s": 0.0, "end_s": 0.5},
+        {"word": "clip.", "start_s": 0.5, "end_s": 1.0},
+        {"word": "Second", "start_s": 4.0, "end_s": 4.5},
+        {"word": "clip.", "start_s": 4.5, "end_s": 5.0},
+        {"word": "Third", "start_s": 8.0, "end_s": 8.5},
+        {"word": "clip.", "start_s": 8.5, "end_s": 9.0},
+    ]
+
+
+def test_narrated_keeps_the_cleaned_voiceovers_words_for_scenes(monkeypatch):
+    """KRI-1717: after a required cleanup the voice that plays is the cleaned recording, so the
+    words kept are the cleaned ones, on its own clock."""
+    from app.schemas.edit_proposal import NarrationSpeechCleanup, NarrationTrack, NarrationWord
+
+    monkeypatch.setattr(gb.settings, "generated_scenes_enabled", True)
+    monkeypatch.setattr(gb.settings, "generated_scenes_user_ids", ["*"])
+    job, snapshot, _session, _bindings = _setup_narrated(monkeypatch)
+    snapshot["speech_cleanup_contract"] = "required_v1"
+    snapshot["_speech_cleanup_internal"] = {
+        "preflight_snapshot": _raw_preflight_snapshot(
+            storage_path=job.all_candidates["voiceover_gcs_path"],
+            kind="voiceover",
+            media_identity="voiceover-1",
+        )
+    }
+    cleaned = NarrationTrack(
+        gcs_path="users/u/plan/i/speech-cleanup/analysis/deadbeef.wav",
+        generation="9",
+        duration_s=9.0,
+        words=[
+            NarrationWord(text="First", start_s=0.0, end_s=0.5),
+            NarrationWord(text="Third", start_s=6.0, end_s=6.5),
+        ],
+        speech_cleanup=NarrationSpeechCleanup(
+            analysis_id=str(uuid.uuid4()),
+            source_gcs_path=job.all_candidates["voiceover_gcs_path"],
+            source_generation="1",
+            source_duration_s=12.0,
+            cut_sha256="b" * 64,
+        ),
+    )
+    monkeypatch.setattr(gb, "_phone_narrated_cleaned_narration", lambda *a, **k: cleaned)
+    gb._run_phone_narrated_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
+
+    assert job.assembly_plan["variants"][0]["narration_words"] == [
+        {"word": "First", "start_s": 0.0, "end_s": 0.5},
+        {"word": "Third", "start_s": 6.0, "end_s": 6.5},
+    ]
+
+
 def test_narrated_bed_level_mix_math_matches_montage_convention(monkeypatch):
     job, snapshot, _session, _bindings = _setup_narrated(monkeypatch)
     candidates = {**job.all_candidates, "voiceover_bed_level": 0.4}

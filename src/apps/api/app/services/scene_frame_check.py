@@ -1,15 +1,20 @@
-"""Look at three frames of a made scene before the creator does (KRI-1718).
+"""Look at three frames of a made scene before the creator does (KRI-1718, KRI-1732).
 
-`check_scene_frames` is a library function: nothing calls it yet. The make path in
-`services/scene_set_backend.py` (KRI-1723) is where it belongs: after `render_scene` writes the
-MP4 and before the scene becomes a Visual, take the frames with `frames_from_video`, call this,
-and follow `next_step(attempt)`:
+The render task (`tasks/scene_render.py`) calls `look_at_render` for every scene the scene set
+made, after `render_scene` writes the MP4 and before the scene becomes a Visual: a scene that fails
+never reaches her Visuals. The scene set's backend (`services/scene_set_backend.py`) follows
+`next_step(look)` on its next poll:
 
-* ``keep``: admit the scene as made.
-* ``remake``: the first fail. Design the scene once more with `remake_note` as the reason
-  (`design_scene` already runs one repair turn; the note joins its issues), render and check again.
-* ``fallback``: the second fail. Admit the designer's ``simplified`` scene (her own words), which is
-  not checked again, so a scene costs at most two checks.
+* ``keep``: the scene is admitted and placed.
+* ``remake``: the first fail. The designer designs the scene once more with the findings as its
+  repair issues (`remake_issues`), and the remake is rendered and looked at again (look 2).
+* ``fallback``: the second fail. The model-free scene of her own words (`fallback_scene`) is
+  rendered and gets the free pixel reading only, so a scene costs at most two paid looks. A
+  fallback whose pixels fail too is refused (``scene_frames_failed``, retryable): an unreadable
+  scene of her own words must not reach her either.
+
+Each render is a `Stage`: ``first`` and ``remake`` may pay for a look (`LOOKS`), ``fallback`` and
+an Edit words render (``words``) are read by the pixels only.
 
 Order, and why: the pixels are read first (`pipeline/scene_frames.py`, free). A black or empty frame
 or text the pixels cannot read is a fail with no paid call, so a model that calls an unreadable
@@ -18,7 +23,8 @@ bounded image transport with a reservation on the `scene_frame_check` capability
 (`AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD`, 0 by default: every reserve is refused). A budget stop,
 a ledger outage, an unknown provider outcome or a reply that cannot be judged is ``unchecked``:
 never a fail (a fail would buy a paid remake) and never a pass (nothing was checked), and the
-scene is kept as rendered, as it is today. The policy is the table `NEXT_STEP`.
+scene is kept as rendered. With the budget at 0 `look_at_render` does not even ask the ledger
+(``budget_off``). The policy is the table `NEXT_STEP`.
 
 Failure list (`tests/evals/test_scene_frame_check_evals.py`):
 
@@ -59,6 +65,7 @@ from app.agents.scene_frame_check import (
     render_check_prompt,
     response_schema,
 )
+from app.config import settings
 from app.pipeline.scene_doc import SCENE_FPS, SceneDoc
 from app.pipeline.scene_frames import (
     PixelVerdict,
@@ -83,6 +90,24 @@ NEXT_STEP: dict[tuple[Status, int], Step] = {
     ("unchecked", 2): "keep",
     ("fail", 1): "remake",
     ("fail", 2): "fallback",
+}
+
+Stage = Literal["first", "remake", "fallback", "words"]
+LOOKS: dict[Stage, int] = {"first": 1, "remake": 2}
+FRAMES_FAILED = "scene_frames_failed"
+# What the designer is told about each finding when it designs the scene once more.
+_REMAKE_REASONS = {
+    "black_frame": "The rendered frame is black.",
+    "empty_frame": "Nothing is drawn on the settled frame.",
+    "text_missing": "This text cannot be seen in the rendered frame.",
+    "text_low_contrast": "This text does not stand out from what is under it.",
+    "text_on_busy_background": "This text sits on a busy background and is hard to read.",
+    "unreadable_text": "This text is hard to read in the rendered frame.",
+    "cut_off_text": "This text is cut off in the rendered frame.",
+    "missing_text": "This text cannot be seen in the rendered frame.",
+    "off_idea": "The scene does not show the idea it was made for.",
+    "blank_frame": "A rendered frame is blank.",
+    "render_glitch": "A rendered frame shows a glitch.",
 }
 
 
@@ -210,11 +235,79 @@ def check_scene_frames(
     )
 
 
-def frame_check_key(operation_id: str, attempt: int, frames: Sequence[tuple[int, bytes]]) -> str:
-    """One ledger key per scene operation, look and exact frames: a retry of the same look
-    reuses its reservation instead of paying twice."""
-    digest = hashlib.sha256(b"".join(jpeg for _, jpeg in frames)).hexdigest()[:16]
-    return f"scene_frame_check:{operation_id}:{attempt}:{digest}"
+def frames_digest(frames: Sequence[tuple[int, bytes]]) -> str:
+    return hashlib.sha256(b"".join(jpeg for _, jpeg in frames)).hexdigest()[:16]
+
+
+def frame_check_key(operation_id: str, attempt: int) -> str:
+    """One ledger key per scene operation and look, whatever bytes a re-render encodes: a retry
+    of the same look meets its own reservation instead of paying twice."""
+    return f"scene_frame_check:{operation_id}:{attempt}"
+
+
+def after_fail(stage: Stage) -> Stage | None:
+    """What the make path renders after a fail at ``stage``; None: the attempt fails."""
+    look = LOOKS.get(stage)
+    return None if look is None else NEXT_STEP[("fail", look)]  # type: ignore[return-value]
+
+
+def look_at_render(
+    doc: SceneDoc,
+    frames: Sequence[tuple[int, bytes]],
+    *,
+    stage: Stage,
+    idea: str,
+    language: str,
+    run_context: RunContext,
+    operation_id: str,
+) -> SceneFrameVerdict:
+    """The make path's look at one render: the pixels, then the paid look only where ``stage``
+    may have one and the budget is set."""
+    look = LOOKS.get(stage)
+    if look is None or settings.ai_openai_scene_frame_check_budget_usd <= 0:
+        pixels = read_frames(doc, frames)
+        if not pixels.ok:
+            return SceneFrameVerdict(status="fail", codes=pixels.codes, pixels=pixels)
+        if look is None:
+            return SceneFrameVerdict(status="pass", codes=(), pixels=pixels, reason="pixels_only")
+        return SceneFrameVerdict(status="unchecked", codes=(), pixels=pixels, reason="budget_off")
+    return check_scene_frames(
+        doc,
+        idea=idea,
+        language=language or "en",
+        frames=frames,
+        run_context=run_context,
+        idempotency_key=frame_check_key(operation_id, look),
+    )
+
+
+def verdict_record(
+    verdict: SceneFrameVerdict, *, stage: Stage, frames: Sequence[tuple[int, bytes]]
+) -> dict:
+    """What the operation keeps of a look: codes and ids only, never her words. ``digest`` names
+    the frames it judged."""
+    found = [[f.code, f.text_id] for f in verdict.pixels.findings]
+    if verdict.model is not None:
+        found += [[p.code, p.text_id] for p in verdict.model.problems]
+    return {
+        "status": verdict.status,
+        "codes": list(verdict.codes),
+        "findings": found[:16],
+        "reason": verdict.reason.split(":")[0] if verdict.reason else None,
+        "stage": stage,
+        "look": LOOKS.get(stage),
+        "digest": frames_digest(frames),
+        "prompt_version": PROMPT_VERSION if verdict.model is not None else None,
+    }
+
+
+def remake_issues(record: dict) -> list[tuple[str, str, str]]:
+    """``(code, path, message)`` for the designer's repair turn, one per finding."""
+    issues = []
+    for code, text_id in record.get("findings") or [[code, None] for code in record["codes"]]:
+        reason = _REMAKE_REASONS.get(code, "A rendered frame failed a look.")
+        issues.append((code, f"text {text_id}" if text_id else "frames", reason))
+    return issues
 
 
 def _dims(jpeg: bytes) -> tuple[int, int]:

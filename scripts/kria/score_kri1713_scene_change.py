@@ -4,8 +4,9 @@
 The chain of ``tests/fixtures/kria_replay/kri1713_scene_change/fixture.json``, from the KRI-1723
 chain's two placed scenes: Edit prompt designs a different scene into the same card and window,
 a Turkish word too long for its place is refused in Turkish before anything is made, Edit words
-renders new words with no model call, Try again designs the scene's own prompt again, a Save of
-the draft pins both new scenes at their windows, and Undo brings back each earlier scene, newest
+renders new words with no model call, Try again designs the scene's own prompt again and tells the
+designer the scene it replaces, a Save of the draft pins both new scenes at their windows, and
+Undo brings back each earlier scene, newest
 first. The real routes, designer (provider replayed from the fixture), scene operation, render
 task and draft run; the renderer is the KRI-1706 FFmpeg stand-in. No model or network is called.
 

@@ -30,7 +30,7 @@ from app.tasks import scene_sets
 from app.tasks.kria_runtime import _observe_dispatched_execution
 from tests.kria import scene_set_chain as chain
 from tests.kria.test_render_review_admission_postgres import approve_publication
-from tests.services.scene_harness import require_test_database
+from tests.services.scene_harness import enable_scenes, require_test_database
 
 require_test_database()
 
@@ -77,8 +77,7 @@ async def test_o1_o2_a_settled_render_offers_scenes_once_after_its_review_commit
     monkeypatch, opens
 ):
     claim, thread_id, _job_id, _proof = await approve_publication(monkeypatch)
-    monkeypatch.setattr(settings, "generated_scenes_enabled", True)
-    monkeypatch.setattr(settings, "generated_scenes_user_ids", ["*"])
+    enable_scenes(monkeypatch, "*")
     observed = await asyncio.to_thread(_observe_dispatched_execution, claim.execution_id)
     assert observed[0] == "completed"
 
@@ -104,15 +103,19 @@ async def test_o1_switch_off_or_broker_down_never_touches_the_render(monkeypatch
     assert observed[0] == "completed" and opens == []
 
     claim, _thread_id, _job_id, _proof = await approve_publication(monkeypatch)
-    monkeypatch.setattr(settings, "generated_scenes_enabled", True)
-    monkeypatch.setattr(settings, "generated_scenes_user_ids", ["*"])
+    enable_scenes(monkeypatch, "*")
+    tried: list[dict] = []
 
-    def broker_down(**_kwargs):  # noqa: ANN003, ANN202
+    def broker_down(**kwargs):  # noqa: ANN003, ANN202
+        tried.append(kwargs)
         raise ConnectionError("broker down")
 
     monkeypatch.setattr(scene_sets.open_server_scene_set, "apply_async", broker_down)
     observed = await asyncio.to_thread(_observe_dispatched_execution, claim.execution_id)
     assert observed[0] == "completed"
+    assert len(tried) == 1, (
+        "the enqueue reached the broker and its failure stayed out of the render"
+    )
 
 
 @pytest.fixture

@@ -33,6 +33,7 @@
     "NativeMontageLayoutUITests": "editor",
     "NativeMontagePreviewPlaybackUITests": "editor",
     "NativeQuickAddMenuUITests": "editor",
+    "NativeSceneSegmentUITests": "editor",
     "NativeSourceWindowUITests": "editor",
     "NativeSpeedUITests": "editor",
     "NativeTalkingRangeUITests": "editor",
@@ -291,5 +292,8 @@
     "src/apps/ios/Kria/Core/SceneSetCoordinator.swift": "creation",
     "src/apps/ios/Kria/Features/SceneSetCards.swift": "creation",
     "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift": "creation"
+  },
+  "journey_only": {
+    "SceneChangeExportUITests": "kri-1713-scene-change-export"
   }
 }

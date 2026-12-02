@@ -49,6 +49,7 @@ LANES: tuple[str, ...] = (
     "video_shape",
     "split_full_screen",
     "scene_segments",
+    "scene_chat",
 )
 # Lanes whose prompt fragment is appended ONLY on the named surface, so video
 # prompts stay byte-identical (KRI-301).
@@ -80,6 +81,9 @@ FAMILY_FRAGMENTS: dict[str, str] = {
     "music_library": "talking_music.txt",
     # KRI-1715: a made scene as its own part of the video, only where the take may pause for it.
     "scene_segment": "scene_segments.txt",
+    # KRI-1730: ask for scenes and change a made one, only where chat scenes are open for this
+    # account, its build and this edit (`app.kria.scene_chat.view`).
+    "scene": "scene_chat.txt",
 }
 # KRI-1137: fragments appended only while `snapshot["timeline_patch_capabilities"]` opens the named
 # patch_slots field (and the `clip` family is offered), so a closed gate leaves every prompt
@@ -112,6 +116,7 @@ _GATED_LANES = (
     "video_shape",
     "split_full_screen",
     "scene_segments",
+    "scene_chat",
 )
 
 

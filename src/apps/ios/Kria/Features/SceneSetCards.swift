@@ -35,6 +35,15 @@ enum SceneCardText {
         return scene.quoteStart.map { "\(quote) · \(clock($0))" } ?? quote
     }
 
+    /// KRI-1737: a scene that pauses her video says so and how much longer the video gets. A cover, the usual case,
+    /// says nothing.
+    static func modeLine(_ mode: SceneSet.Scene.Mode, length: Double?) -> String? {
+        guard mode == .segment else { return nil }
+        guard let length else { return String(localized: "Plays on its own · video gets longer") }
+        let added = Duration.seconds(length.rounded()).formatted(.units(allowed: [.seconds], width: .abbreviated))
+        return String(localized: "Plays on its own · video gets \(added) longer")
+    }
+
     static func timeLine(_ scene: SceneSet.Scene) -> String {
         guard let start = scene.start else { return String(localized: "Your scene") }
         guard let length = scene.length else { return clock(start) }
@@ -43,6 +52,40 @@ enum SceneCardText {
 
     static func clock(_ seconds: Double) -> String {
         Duration.seconds(max(seconds, 0).rounded(.down)).formatted(.time(pattern: .minuteSecond))
+    }
+
+    /// One picture's price, in dollars, written the locale's way (`$0.04`, Turkish `$0,04`).
+    static func price(_ usd: Double, locale: Locale = .current) -> String {
+        usd.formatted(.currency(code: "USD").locale(locale))
+    }
+
+    /// KRI-1714: the set's picture notice, drawn above the confirm. It says "may": the designer decides a scene's
+    /// pictures only when it makes the scene.
+    static func pictureNotice(_ offer: SceneSet.PictureOffer, locale: Locale = .current) -> String {
+        let price = price(offer.priceUSD, locale: locale)
+        if offer.maxPictures == 1 { return String(localized: "Kria may make a picture for each scene, about \(price).") }
+        return String(localized: "Kria may make up to \(offer.maxPictures) pictures for each scene, about \(price) each.")
+    }
+
+    static func pictureNote(_ note: SceneSet.Scene.PictureNote) -> String {
+        switch note {
+        case .refused: String(localized: "The image service turned down a picture, so the scene plays without it.")
+        case .budget: String(localized: "Pictures are paused for now, so the scene plays without one.")
+        case .failed: String(localized: "A picture couldn’t be made, so the scene plays without it.")
+        case .off: String(localized: "Pictures were turned off, so the scene plays without them.")
+        }
+    }
+
+    /// What a made scene says about its pictures: how many it draws, and why one it asked for is missing. The fields
+    /// describe the first make, so nothing is said while a later version is shown (Undo would take one back) or made.
+    static func pictureLines(_ scene: SceneSet.Scene) -> [String] {
+        guard scene.state == .ready, scene.undoChangeID == nil, scene.change?.state != .making else { return [] }
+        let made: String? = switch scene.picturesMade {
+        case 0: nil
+        case 1: String(localized: "1 generated picture")
+        default: String(localized: "\(scene.picturesMade) generated pictures")
+        }
+        return [made, scene.picturesNote.map(pictureNote)].compactMap { $0 }
     }
 
     static func skipped(_ reason: String?) -> String? {
@@ -92,7 +135,8 @@ private struct SceneIdeasCard: View {
         KriaQuestionCard(title: String(localized: "Add scenes"), helper: ideas.isEmpty ? SceneCardText.skipped(current.skipped) : nil) {
             VStack(spacing: 8) {
                 ForEach(Array(ideas.enumerated()), id: \.element.id) { index, scene in
-                    SceneChoiceRow(title: scene.title, quote: SceneCardText.quoteLine(scene), prompt: draft.prompt(for: scene),
+                    SceneChoiceRow(title: scene.title, quote: SceneCardText.quoteLine(scene),
+                                   mode: SceneCardText.modeLine(scene.mode, length: scene.length), prompt: draft.prompt(for: scene),
                                    isEdited: draft.isEdited(scene.id), isPicked: draft.isPicked(scene.id),
                                    isLocked: isSending || (draft.isFull && !draft.isPicked(scene.id)), identifier: "scene-idea-\(index)",
                                    toggle: { change { $0.toggle(idea: scene.id) } }, edit: { change { $0.beginEdit(scene) } })
@@ -111,6 +155,10 @@ private struct SceneIdeasCard: View {
                 }
             }
             VStack(spacing: 8) {
+                if let offer = current.pictures {
+                    // Her yes is recorded only once the notice is drawn above the confirm.
+                    ScenePictureNotice(offer: offer).task(id: offer) { coordinator.showedPictures(current) }
+                }
                 if let failure {
                     KriaInlineFailure(text: failure).accessibilityIdentifier("scene-pick-failed")
                 }
@@ -159,10 +207,32 @@ private struct SceneIdeasCard: View {
     }
 }
 
+/// The set's picture notice: each picked scene may make generated pictures, at a price each.
+private struct ScenePictureNotice: View {
+    let offer: SceneSet.PictureOffer
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "photo").font(.system(size: 14, weight: .semibold)).foregroundStyle(KriaColor.mutedInk)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+            Text(SceneCardText.pictureNotice(offer)).kriaType(.label).foregroundStyle(KriaColor.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("scene-pictures-notice")
+    }
+}
+
 /// An idea or an own prompt: the tick (the research-facts tick), its words, and the pencil that opens its prompt.
 private struct SceneChoiceRow: View {
     let title: String
     let quote: String?
+    var mode: String? = nil
     let prompt: String
     let isEdited: Bool
     let isPicked: Bool
@@ -182,6 +252,9 @@ private struct SceneChoiceRow: View {
                             Text(quote).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                         }
                         Text(prompt).kriaType(.label).foregroundStyle(KriaColor.ink)
+                        if let mode {
+                            Text(mode).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        }
                         if isEdited {
                             Text("Edited").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                         }
@@ -494,6 +567,18 @@ private struct SceneProgressRow: View {
         VStack(alignment: .leading, spacing: 3) {
             Text(scene.title).kriaType(.button).foregroundStyle(scene.state == .undone ? KriaColor.mutedInk : KriaColor.ink)
             Text(SceneCardText.timeLine(scene)).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+            if scene.state == .making || scene.state == .ready, let mode = SceneCardText.modeLine(scene.placedMode, length: scene.length) {
+                Text(mode).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("scene-mode-\(index)")
+            }
+            let pictures = SceneCardText.pictureLines(scene)
+            if !pictures.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(pictures, id: \.self) { Text($0).kriaType(.caption).foregroundStyle(KriaColor.mutedInk) }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("scene-pictures-\(index)")
+            }
             state
         }
         .multilineTextAlignment(.leading)

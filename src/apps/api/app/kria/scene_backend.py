@@ -53,7 +53,8 @@ class SceneMade:
     clock once the maker chose it (an own row has no window until then); the set keeps it, so
     every later poll places the scene over the passage it was designed for. ``pictures_made``
     and ``pictures_note`` say how many generated pictures the scene draws and, when one it asked
-    for is missing, why (KRI-1714)."""
+    for is missing, why (KRI-1714). ``frames`` and ``frames_codes`` say what the frame check did
+    (KRI-1732)."""
 
     state: MadeState
     operation_id: uuid.UUID | None = None
@@ -63,6 +64,10 @@ class SceneMade:
     length_s: float | None = None
     pictures_made: int = 0
     pictures_note: str | None = None
+    # KRI-1732: what the frame check did to the scene that is shown (``pass``, ``remade``,
+    # ``fallback``, ``unchecked``), and the codes behind it; None for a scene made without one.
+    frames: str | None = None
+    frames_codes: tuple[str, ...] = ()
 
 
 ChangeKind = Literal["prompt", "again", "words"]

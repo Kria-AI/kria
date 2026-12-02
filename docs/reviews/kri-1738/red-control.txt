@@ -1,0 +1,7 @@
+	 Executed 38 tests, with 5 failures (0 unexpected) in 1.053 (1.063) seconds
+	 Executed 38 tests, with 5 failures (0 unexpected) in 1.053 (1.064) seconds
+src/apps/ios/Tests/KriaTests/SceneSetTests.swift:454: error: -[KriaTests.SceneSetTests testThePickAgreesToPicturesOnlyAfterItsCardDrewTheNotice] : XCTAssertFalse failed - picked before the notice was drawn
+src/apps/ios/Tests/KriaTests/SceneSetTests.swift:460: error: -[KriaTests.SceneSetTests testThePickAgreesToPicturesOnlyAfterItsCardDrewTheNotice] : XCTAssertFalse failed - a relaunched card that has not drawn the notice says no
+src/apps/ios/Tests/KriaTests/SceneSetTests.swift:465: error: -[KriaTests.SceneSetTests testThePickAgreesToPicturesOnlyAfterItsCardDrewTheNotice] : XCTAssertFalse failed - her yes covers the offer she was shown, not another
+src/apps/ios/Tests/KriaTests/SceneSetTests.swift:467: error: -[KriaTests.SceneSetTests testThePickAgreesToPicturesOnlyAfterItsCardDrewTheNotice] : XCTAssertFalse failed
+src/apps/ios/Tests/KriaTests/SceneSetTests.swift:507: error: -[KriaTests.SceneSetTests testAPickFromACardThatNeverDrewTheNoticeAndNotNowSendNoYes] : XCTAssertEqual failed: ("[true, false]") is not equal to ("[false, false]")

@@ -128,7 +128,7 @@ def _check(fixture, client: ReplayVision, *, attempt: int = 1) -> sfc.SceneFrame
         language=inp.language,
         frames=frames,
         run_context=RunContext(request_id=f"scene-frame-check:{fixture.path.stem}"),
-        idempotency_key=sfc.frame_check_key(fixture.path.stem, attempt, frames),
+        idempotency_key=sfc.frame_check_key(fixture.path.stem, attempt),
         client=client,
     )
 

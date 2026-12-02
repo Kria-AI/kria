@@ -2084,6 +2084,7 @@ def _scene_segment_inserts(
         segment_inserts,
         unrippled_lanes,
     )
+    from app.services.generated_scenes import scene_segments_client_supported  # noqa: PLC0415
 
     try:
         inserts = segment_inserts(rows, visuals=visuals, footage=pinned)
@@ -2093,6 +2094,17 @@ def _scene_segment_inserts(
         return inserts
     if not settings.generated_scenes_enabled:
         raise ValueError("Scenes are turned off right now")
+    if not scene_segments_client_supported():
+        # KRI-1737: a build that cannot lock the row moved or deleted it like a card; the pause
+        # and every lane after it would stay where they were. Nothing is committed.
+        raise HTTPException(
+            426,
+            detail={
+                "code": "client_update_required",
+                "feature": "scene_segments",
+                "minimum_client_protocol": settings.scene_segments_min_client_protocol,
+            },
+        )
     blocked = unrippled_lanes(
         speaker_background=lanes.background,
         color_moments=variant.get("color_moments"),

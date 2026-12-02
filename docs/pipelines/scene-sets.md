@@ -17,7 +17,10 @@ failure list), real routes on real Postgres with a recorder for the backend.
 `GENERATED_SCENES_ENABLED` (kill switch) AND `GENERATED_SCENES_USER_IDS` (JSON list; empty admits
 nobody, `["*"]` every account), both default off and defined once, with the scene asset (KRI-1706, `generated_scenes_for` is the one
 allowlist check). Also required: a scene backend registered
-(`scene_backend.register_backend`), a build at `SCENE_SET_MIN_CLIENT_PROTOCOL` (default 67; `999` = kill switch)
+(`scene_backend.register_backend`), the full-screen video card a scene rides on
+(`PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and `phone_subtitled_video_overlays_supported()`; the
+account switch plus these is `generated_scenes_available`, the one check the capability, every route
+and the server's own open read, KRI-1731), a build at `SCENE_SET_MIN_CLIENT_PROTOCOL` (default 67; `999` = kill switch)
 that names `sceneSets` in `X-Kria-Client-Features`. Anything missing: every route is a 404 (a build
 below the protocol or without the token gets a 426 on a write), `scene_sets` on
 `GET /creation-threads/capabilities` is false and `scene_set` events are left out of that build's
@@ -35,7 +38,7 @@ API (`main.py`) and the worker (`tasks/scene_sets.py`) only while `GENERATED_SCE
 
 | Method | Does |
 | --- | --- |
-| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only: loads the take (`load_take`), clips and brief, calls `propose_scene_ideas` (KRI-1708). Refuses (the open route's 502, the server open's `propose_failed`) when the item is not a phone Talking edit or the account has no full-screen video card. |
+| `propose_ideas(owner_id, item_id, request) -> SceneIdeas` | text only: loads the take (`load_take`), clips and brief, calls `propose_scene_ideas` (KRI-1708). On a Montage (KRI-1717) it asks no model and reads no clip: `SceneIdeas(skipped="no_speech")`, so she writes her own. Refuses (the open route's 502, the server open's `propose_failed`) when the item is not a phone Talking, Voiceover or Montage edit (`scene_host`, KRI-1717), a Montage for a build without `sceneClips`, or the account has no full-screen video card. |
 | `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | follows the operation recorded for `event_id` if there is one; else checks the switch and the daily limit, designs (`design_scene`, KRI-1707), records the scene (`request_scene`, KRI-1706) and, once it is ready, places it in the draft (`scene_placement.place`). |
 | `undo_scene(owner_id, item_id, placement_id)` | takes that card out of the draft (`scene_placement.remove`); a card already gone changes nothing |
 
@@ -48,7 +51,8 @@ video's clock: the speaker's cleanup cut and every pause (her inserted clips, sc
 part) move them off the take's seconds. `scene_placement.Clock` (KRI-1715) maps between the two:
 the ideas see every card on the take's clock, and a scene is placed on the video's. Every card's window is taken, on top of the video or full screen: a Save
 refuses a full-screen card that overlaps any card (`overlay_apply.validate_fullscreen_constraints`),
-while the chat compiler checks full-screen cards only against each other. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
+and the chat compiler calls that same function on every card an op touches (KRI-1731), so a placement
+or a chat `add_overlay` the Save would refuse is refused before any draft is written. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
 place every scene a second early.
 
 **Spend.** Opening a set pays for one proposer call and nothing else. A make looks up the attempt's
@@ -72,7 +76,11 @@ its quote, held half the silence after it (`scene_ideas.pause_point`), and plays
 of the video, for a build that shows a paused take (`scene_segments_available`); for any other
 build, or an edit carrying a lane the pause cannot move, it covers its quote as before
 (docs/pipelines/generated-scenes.md, "A scene as its own segment"). An own prompt covers the first
-sentence that keeps the hook, the tail and every card clear (`free_window`). The make reports the
+sentence that keeps the hook, the tail and every card clear (`free_window`). On a Montage (KRI-1717)
+every scene is an own prompt that becomes a clip of the sequence: the opening, then the first
+boundary after clip 1, 2, ... not beside another scene, at a length from her song's beats
+(docs/pipelines/generated-scenes.md, "Scenes on Montage edits"); the row's `start_s` is where the
+clip would start on the video when it was designed. The make reports the
 design window (`SceneMade.start_s`/`length_s`), the set keeps it on the row, and every later poll
 places the scene there (a segment at its pause point).
 
@@ -86,7 +94,16 @@ The creator's Save renders the draft on the phone, as for any draft write.
 **Failure codes** on a `failed` row (all retryable: a retry is a new attempt that designs again):
 `scenes_unavailable`, `scene_limit_reached`, `not_editable`, `passage_gone`, `no_room`,
 `budget_reached`, `design_failed`, `scene_not_designed`, `request_scene`'s `SceneRefused` codes, the
-render's failure codes (`docs/pipelines/generated-scenes.md`) and `placement_refused`.
+render's failure codes (`docs/pipelines/generated-scenes.md`), `scene_frames_failed` (KRI-1732: the
+first render, its remake and the fallback of her own words all failed the frame check) and
+`placement_refused`.
+
+**Frames** (KRI-1732). Each scene is looked at before it becomes a Visual (three frames, the free
+pixel reading, then a paid look while `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` is above 0). A fail
+is remade once by the designer, then falls back to her own words, each a new operation followed by
+the make's polls; the row's `operation_id` names the one the card shows. Remakes and fallbacks do
+not count against `GENERATED_SCENES_DAILY_LIMIT`. Details: `docs/pipelines/generated-scenes.md`,
+"On the make path".
 
 Guard: `tests/routes/test_scene_set_backend.py` (failure list W1 to W14), real routes, real agents
 with the provider replayed, real operation, render task and draft.
@@ -106,7 +123,8 @@ object is every route's answer.
              "start_s": 12.0, "length_s": 3.0, "own": false, "prompt": "...",
              "state": "idea|passed|making|ready|failed|undone", "operation_id": "<uuid>|null",
              "placement_id": "...|null", "error_code": "provider_rejected|null", "retryable": false,
-             "pictures_made": 0, "pictures_note": "picture_refused|null"}],
+             "pictures_made": 0, "pictures_note": "picture_refused|null",
+             "frames": "pass|remade|fallback|unchecked|null", "frames_codes": ["text_missing"]}],
  "scene_ids": ["<ready ids>"]}
 ```
 
@@ -119,6 +137,14 @@ object is every route's answer.
 - `own: true` rows are the creator's own prompt: `quote` is empty and the times are `null`. The
   backend places them.
 - Times are seconds on the take clock (see `docs/pipelines/scene-ideas.md`).
+- `frames` (KRI-1732, additive: a build that does not read it ignores it, and rows written before
+  it read as `null` and `[]`) says what the frame check did to the scene the card shows: `pass`,
+  `remade` (its first render failed and was designed again), `fallback` (her own words after two
+  fails) or `unchecked` (nothing looked: `budget_off`, `ledger_unavailable`, `invalid_reply`,
+  `look_error`, ...). `frames_codes` are the failed looks' codes (`text_missing`,
+  `text_low_contrast`, `off_idea`, ...) or why nothing looked. A `failed` row with
+  `scene_frames_failed` keeps the codes and `frames: null`. A change that lands sets them for its
+  scene; its Undo puts back the earlier scene's. No iPhone build reads them yet.
 
 ## Routes
 
@@ -145,7 +171,7 @@ for every scene still `making`.
 
 ## Changing a made scene (KRI-1713)
 
-Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure list C1 to C12),
+Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure list C1 to C21),
 `app/pipeline/scene_words.py` (a scene's words and the reworded document), the three routes below in
 `app/routes/scene_sets.py`, and `SceneSetBackend.change_scene` / `undo_change`. Guard:
 `tests/routes/test_scene_change.py`. Replay: `make kria-replay FIXTURE=kri1713_scene_change`
@@ -159,10 +185,18 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   is on the video's clock; `scene_placement.card_window` maps it back onto the take's
   (`Clock.to_original`, KRI-1715), where the words are. Try again
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
+  Try again also tells the designer the scene the card shows (`earlier_scene`: its background
+  type, node and part kinds, and its words under `untrusted`) and asks for a clearly different
+  one. Its remake after a failed frame check keeps that. Edit prompt, a make, and a scene an
+  older schema made send none, so their requests are byte-identical to before.
 - **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
   fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
   (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
   segment row too. Changing one needs remove, then add, so the pause takes the new length.
+- **Frames** (KRI-1732). Edit prompt and Try again are looked at, remade and fall back like a make;
+  the card keeps the earlier scene until the new one is ready. An Edit words render is read by
+  the pixels only: with no designer to remake her words, a fail fails the change
+  (`scene_frames_failed`) and the earlier scene stays.
 - **Edit words** renders the stored document with her words and calls no model. The edited document
   goes through `check_scene_doc` and the designer's fit and emoji rules before anything is recorded,
   so a word too long for its place is refused with its key and a reason in the edit's language
@@ -175,7 +209,7 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   the same card id, window, layer and display, the new file. A chat turn in flight holds it (the
   change stays `making`); a card taken out or showing something else (an editor Undo of the change)
   fails the change as `scene_gone`, checked again before the design is paid for. The old and new
-  scenes are looked up by id, not in chat's six-row asset pool, so Undo reaches the first scene. The op is compile-only: chat is not taught it (that is a copilot prompt change).
+  scenes are looked up by id, not in chat's six-row asset pool, so Undo reaches the first scene. The op is compile-only: chat asks for a change with `change_scene` (below), which starts this same change.
 - **The row stays `ready`** while a change is made: the earlier scene is in the draft until the new
   one replaces it, so the make route and the relaunch resume never place a second card. A failed
   change keeps the earlier scene. The row's `change` is the newest change
@@ -195,6 +229,58 @@ Routes, under `/creation-threads/{thread_id}`, gated like the set routes:
    same id with other details is a 409, and so is a new change while one is being made. A refusal's
    `detail` is `{code, message, key}`.
 3. `POST /scene-cards/{card_id}/changes/{change_id}/undo` brings back the scene before that change.
+
+## From chat (KRI-1730; the chat path of KRI-1713)
+
+"Add a scene about the formation", "try that scene again", "make the scene show the 4-4-2
+instead" and "make the scene's title say 3 wins" work from chat, in any language: the copilot
+reads the message, as for any edit of a ready video, and nothing reads her words for a list of
+phrases. Code: `app/kria/scene_chat.py` (gate, check, what runs after the commit; its docstring is
+the design), `app/agents/editor_ops_v2/scene_chat.py` (the two ops),
+`prompts/edit_copilot_ops/scene_chat.txt`. Guard: `tests/kria/test_scene_chat_postgres.py` (its
+docstring is the failure list S1 to S14: a real chat turn on Postgres with the copilot's answer
+hand-written) and `tests/agents/test_scene_chat_ops.py` (the gate's byte-identical pin, the
+parser). Replay: `make kria-replay FIXTURE=kri1730_scene_chat` (writes
+`.dev/kri1730-scene-chat/report.json`).
+
+- **Two copilot ops, no draft edit.** `request_scenes {request}` carries her words for a new
+  scene; `change_scene {card_id, kind: again|prompt|words, prompt?, words?}` names a made scene by
+  its card. The parser keeps them out of the draft (`run_copilot_turn` hands them to the planner
+  apart from `ops`; the compile check never sees them), so a draft op and a scene ask can share a
+  message.
+- **What the copilot sees.** The family `scene` and a `scenes.made` section (each ready row whose
+  card is in the edit as the turn sees it: card id, title, what it shows, its window, its words with
+  their keys, and `changing` / `segment` marks), printed as MADE SCENES with the SCENES FROM CHAT
+  rules. A card the editor took out is not listed, so it cannot be named.
+- **A turn only starts the work.** `scene_chat.check` reads the thread's sets as they are, keeps at
+  most one open and one change per card, derives every id from the turn, and writes one sentence
+  per ask in the chat's language (the model's reply never describes them). A scene still changing,
+  a `segment` scene and words that do not fit (`reword`, the phone's C4 check) are said, never
+  recorded. The plan carries the rest (`KriaTurnPlan.scene_actions`, server-only).
+- **After the commit.** The runtime enqueues `tasks.run_chat_scene_actions` with the turn's id
+  once its completion commits: enqueue-only, never raises, no turn status, lease or promotion
+  change, so the turn model (`formal/kria_turns`) does not cover it, like the KRI-1716 enqueue
+  beside it. The task reads the asks from the plan the turn committed (`plan_json`), so her words
+  never ride the broker and a draft turn that ended as another reply starts none. A turn that is
+  thrown back to plan again starts nothing until the commit that carries its asks.
+  - `open`: the open route's work with origin `chat` and her words as `request` (one proposer call,
+    text only). The set waits for her pick like any other; a proposer that fails still writes the
+    set with no ideas, so she can write her own.
+  - `change`: `scene_change.record_change` records the change `making` with no lease, fenced on the
+    scene the turn saw (a scene changed since is a 409 and nothing is recorded). The phone's resume
+    (`SceneSetCoordinator.reconcile` polls every `making` change it did not start with `{}`) claims
+    it on its next thread read; the change route designs, renders and swaps the card as for a tap.
+    A turn in flight holds the swap (C9).
+- **Gate.** The account's switch and full-screen video card (`generated_scenes_available`, the one
+  scene gate of KRI-1731, read by the planner, the enqueue and the task), a scene backend, the item's current video on a Talking or Voiceover edit (`scene_host` asked without the
+  job, so a Montage stays closed: its scenes are clips, not cards a change can swap) and a sending
+  build at `SCENE_SET_MIN_CLIENT_PROTOCOL` naming `sceneSets` (the turn's message stamp, read by the
+  planner). Closed: no family, no section, no fragment, so the snapshot, the JSON prompt and the
+  tools request are byte-identical (`tests/agents/test_scene_chat_ops.py` pins them from the
+  merge base).
+- **Known limits.** On a turn that also edits the draft, a reply led by its receipts may not show
+  the scene line; the set or the change still shows in the thread. With the creative brief on, the
+  brief extractor reads the message first and may keep the ask as an open requirement.
 
 ## The iPhone card (KRI-1711)
 
@@ -237,6 +323,23 @@ closes the actions and Undo while any of them, or a change the thread shows in f
   placed one is drawn instead of skipped.
 - Fixture: `KRIA_CHAT_SCENE_CHANGE=hold|elsewhere|outdated|fail`; `KRIA_EDITOR_SCENE_CARD=<card id>` makes
   an editor fixture card a made scene held by an in-process stub.
+- From the tap to the export: `SceneChangeExportUITests` makes a scene in the chat, changes it with Edit words,
+  saves and exports from the editor, then changes it with Edit prompt, saves and exports again. Each export is this
+  iPhone's render of the recipe the Save pinned. Its inputs come from the server code
+  (`scripts/ios/generated-scene-render-e2e.py prepare --mode change`, served by `SceneChangeExportFixture` under
+  `KRIA_SCENE_CHANGE_DIR`), and `check` holds both exports to the card's window. It runs only in the
+  `kri-1713-scene-change-export` journey step on the nightly `creation` leg (`journey_only` in
+  `scripts/ios/ui-test-groups.json`).
+
+**Pictures on the iPhone (KRI-1738).** When `max_pictures` is above 0 and `picture_price_usd` is set, the ideas card
+draws one notice for the set above its confirm: Kria may make up to that many pictures for each scene, at the price
+each in the phone's number format. The notice records the offer it drew on `ScenePickDraft.shownPictures`; the pick
+sends `pictures: true` only when the set still offers exactly that, so a card that never drew it (a relaunch, a pick
+before it appeared) or a changed offer sends no yes. A failed pick sent again keeps the yes. A made row shows
+`pictures_made` and `pictures_note` in plain words, only while it shows the first make (no `undo_change_id`, no change
+being made), because a change does not update them. A note on a `failed` row is not shown: that scene does not play.
+An unknown note reads as none. No feature token or protocol: an older build sends no yes and gets no pictures.
+Fixture: `KRIA_CHAT_SCENE_PICTURES=<n>`, `KRIA_CHAT_SCENE_PICTURE_NOTE=<code>`.
 
 ## The server opens a set
 
@@ -259,13 +362,60 @@ ticket's chain: video made, set opened by the server, two of four picked with on
 both placed, Undo removes one. It writes `.dev/kri1723-scene-set/report.json`.
 Guards: `tests/kria/test_scene_set_render_ready_postgres.py` (O1 to O4).
 
+## Scenes planned with the first video (KRI-1716)
+
+Kria offers scenes before the first video is made, beside its render approval. The approval is
+never held: a scene that is not made by the time the video compiles is placed afterwards through
+the same set. Code: `scene_set_open.open_planned_set` / `settle_planned`, `scene_set.planned_records`,
+`services/planned_scenes.py` (the first render's cards), `scene_set_backend.take_before_video`.
+Failure list and guard: `tests/kria/test_scene_planned_postgres.py` (P1 to P17).
+
+- **Trigger.** After a draft turn commits, `run_kria_turn` enqueues `tasks.open_planned_scene_set`
+  (flag-checked, enqueue-only, never raises; no turn status, lease or promotion changes). The task
+  opens only when the thread has no video yet, no turn is planning, a render approval is waiting
+  on a phone Talking draft (`defers_caption_words_to_phone_render`), the take's understanding holds
+  timed words (one video clip), and the build that sent the message names `sceneSets` at the
+  floor protocol (read from the turn's source event; an older build gets nothing and nothing is
+  spent). Outcomes: `opened`, `off`, `old_build`, `video_made`, `exists`, `busy`, `no_approval`,
+  `not_talking`, `no_transcript`, `not_offered`, `no_ideas`, `propose_failed`, `thread_changed`.
+- **The take.** Before approval a clip carries sentence times only; `take_before_video` times each
+  word by its share of its sentence (`opening_cut_ask.segment_words`). These seconds only choose the
+  passage: the worker finds the quote again in its own transcript.
+- **Two sets.** The proposer marks an idea `asked` when her request asks for that scene
+  (`scene-ideas.md`). Asked ideas form the `named` set, written already answered with its rows
+  `making`: made without a pick (the phone's make loop starts them). The rest form the `ideas` set,
+  the one ask, whose `max_scenes` is what the named ones left of four (a bigger pick is a 422).
+  Both ids derive from the thread (`planned_set_id`), so a second trigger finds them. The record
+  keeps `planned` (`named` / `ideas`) and `video` (the generation it was bound to), never sent.
+- **Before the video.** A make designs from the take's understanding (no Job: the run context is
+  owned by the item) and answers `making` until a video exists. No draft is written.
+- **The first render.** `_run_phone_subtitled_job` takes every planned row whose operation is
+  `ready` when it compiles (`planned_scenes.ready_for_job`), after her reaction beats and before the
+  generic pass, which keeps clear of them. Each is a muted full-screen video card where the real
+  words say its quote (else the window it was designed for), left out when it would overlap another
+  card. A `segment` idea plays as a cover here. The variant's `phone_lane_receipt.scenes` names
+  what was placed and what was left out. Only while the editor's card lanes are on
+  (`phone_subtitled_editor_lanes_supported`): otherwise the make after the video could not see the
+  card and would place the scene twice.
+- **After the video.** The render-ready open calls `settle_planned` first: it binds both sets to
+  the video, then settles every `making` row whose recorded operation is `ready`, through the
+  backend's make. A scene the render took is found in the video by its file (no new draft); one it
+  missed is placed in the draft. Any other row (no operation yet, still rendering, or a render that
+  failed its frame look, whose remake the phone's make pays for) is left to the phone. It returns
+  `planned`, so the first video gets no second ask, unless she typed past the unanswered ask (a
+  typed reply closes it on the phone): then the video is offered as before. A later video is
+  offered as before.
+
+Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
+`.dev/kri1716-scene-planned/report.json`).
+
 ## Not done here (owners)
 
-- Chat has no "add a scene about X" path. The planner has no typed signal for it (unmet asks are
-  free text, the brief has no visual kind), so it needs a planner contract change; until then the
-  phone's `POST /scene-sets {request}` is the way to ask for one.
+- The iPhone half of scenes on Montage edits (KRI-1717): the server places them, but every build is
+  gated off (`scene_clips_min_client_protocol` 999) until an editor shows a scene clip at its own
+  length, muted and locked, and offers a way to open a montage set (the server open writes nothing
+  without ideas). Contract: `docs/pipelines/generated-scenes.md`, "Scenes on Montage edits".
+
 - Whether scene ideas are also a suggestion card kind (AI suggestion blocks, one tap opens a set) is
   undecided; `scene_set` is in the suggestion chips' bookkeeping list so a set never counts as an
   open question.
-- `scene_sets` on `GET /creation-threads/capabilities` does not check the full-screen video card
-  gate (`generated_scenes_available`); with that gate closed the open route answers 502.
