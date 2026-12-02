@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.113.0] - 2026-12-02
+
+### Changed
+- feat(scenes): scenes on Voiceover edits (KRI-1717) (#2652) <!-- release-pr: 2652 -->
+
 ## [0.91.112.0] - 2026-12-02
 
 ### Changed
