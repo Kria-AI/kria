@@ -4246,6 +4246,13 @@ def compile_editor_ops(
             from app.agents.editor_ops_v2.split_screen import validate_state
 
             validate_state(state)
+        from app.services.scene_clips import changed_scene_slot, scene_sources  # noqa: PLC0415
+
+        # KRI-1717: a scene clip of a Montage plays whole; the Save would refuse the draft.
+        if scene_sources(variant) and changed_scene_slot(
+            variant, state.slots, (_guided_v2_revision(job, variant) or {}).get("sources") or []
+        ):
+            raise KriaEditorOpError("A scene plays its whole length -- take it out to change it")
 
     if sequence_ops:
         from app.services.authored_text_fit import _segments

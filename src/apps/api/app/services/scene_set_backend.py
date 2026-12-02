@@ -87,7 +87,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.config import settings
 from app.database import sync_session
@@ -102,7 +102,7 @@ from app.kria.scene_backend import (
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.services import scene_placement
 from app.services.scene_frame_check import FRAMES_FAILED, after_fail
-from app.services.scene_host import SceneHost
+from app.services.scene_host import SceneHost, speaks
 from app.services.scene_ideas import SceneIdeas
 from app.services.scene_placement import BUSY, PlacementRefused, SegmentNotPossible
 
@@ -131,6 +131,69 @@ class SceneTake:
     occupied: tuple[tuple[float, float], ...]
     # A Voiceover edit (KRI-1717) is never paused: its ideas are covers only.
     host: SceneHost = "talking"
+    # A Montage (KRI-1717): where the next scene clip would start on the video, its length and
+    # whether that length snapped to her song's beats; else why no clip can be added
+    # (``no_room``, ``placement_refused``).
+    clip: tuple[float, float, bool] | str | None = None
+
+
+def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
+    """Scenes of the item still rendering: each takes a room before a new one may be designed.
+    A remake or fallback is part of a scene already counted."""
+    from app.services.generated_scenes import FOLLOW_UP_STAGES  # noqa: PLC0415
+
+    stage = GeneratedMediaOperation.request_metadata["frame_check"]["stage"].astext
+    return int(
+        db.scalar(
+            select(func.count())
+            .select_from(GeneratedMediaOperation)
+            .where(
+                GeneratedMediaOperation.plan_item_id == item_id,
+                GeneratedMediaOperation.capability == "scene",
+                GeneratedMediaOperation.state.in_(("pending", "rendering")),
+                or_(stage.is_(None), stage.not_in(FOLLOW_UP_STAGES)),
+            )
+        )
+        or 0
+    )
+
+
+def _montage_take(db, ed: Any, edit: dict[str, Any], language: str) -> SceneTake:  # noqa: ANN001
+    """A Montage as the scene set sees it: no words and no cards to keep clear of; ``clip`` is
+    where the next scene clip would start, its length ``L`` and whether ``L`` is whole beats of
+    her song (`scene_clips`). ``no_room`` when every room is taken (by placed scenes and by the
+    ones still rendering), ``placement_refused`` when the edit carries a lane an inserted clip
+    would leave behind: both refused before anything is designed."""
+    from app.routes.generative_jobs import _guided_v2_revision  # noqa: PLC0415
+    from app.services import scene_clips as clips  # noqa: PLC0415
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    try:
+        slots = clips.timeline(ed.job, edit)
+    except KriaEditorOpError:
+        slots = []
+    scenes = clips.scene_sources(edit)
+    flags = [slot.media_id in scenes for slot in slots]
+    at = clips.next_index(flags)
+    clip: tuple[float, float, bool] | str = "no_room"
+    if clips.blocked_lanes(ed.job, edit):
+        clip = "placement_refused"
+    elif at is not None and clips.next_index(flags, _in_flight(db, ed.item.id)) is not None:
+        at_s = 0.0 if at == 0 else slots[at - 1].end_s
+        plan = clips.effective_plan(ed.job.assembly_plan or {}, ed.variant) or {}
+        beats = clips.video_beats(ed.item, plan, _guided_v2_revision(ed.job, edit))
+        length, on_beats = clips.scene_length(at_s, beats)
+        clip = (round(at_s, 3), length, on_beats)
+    return SceneTake(
+        thread_id=ed.thread.id,
+        job_id=ed.job.id,
+        language=language,
+        words=(),
+        take_s=max((slot.end_s for slot in slots), default=0.0),
+        occupied=(),
+        host="montage",
+        clip=clip,
+    )
 
 
 def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
@@ -163,6 +226,8 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
             raise
         return planned
     edit = scene_placement.projected(db, ed).projected
+    if ed.host == "montage":
+        return _montage_take(db, ed, edit, thread_reply_language(ed.thread) or "")
     if ed.host == "voiceover":
         words, take_s = voiceover_take(ed.job.assembly_plan or {}, ed.variant)
     else:
@@ -271,11 +336,14 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
     """Where the scene plays. Once designed, the window the set keeps: the scene shows that
     passage. Before, a picked idea follows its quote in the take as it is now (a ``segment`` idea
     too: its pause point is chosen when it is placed, `_pause_at`) and an own prompt takes the
-    first free sentence."""
+    first free sentence. On a Montage (KRI-1717) it is a clip: where the next one would start
+    and its length ``L``."""
     from app.services.scene_ideas import free_window, scene_window  # noqa: PLC0415
 
     if designed and spec.start_s is not None and spec.length_s is not None:
         return spec.start_s, spec.length_s
+    if take.host == "montage":
+        return take.clip[:2] if isinstance(take.clip, tuple) else take.clip or "no_room"
     if spec.own:
         room = free_window(
             take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=take.occupied
@@ -335,6 +403,14 @@ class SceneSetBackend:
                 take = load_take(db, owner_id, item_id)
             except PlacementRefused as refused:
                 raise ScenesNotOffered(refused.code) from None
+            if take.host == "montage":
+                # KRI-1717: no one speaks, so nothing is quoted and no model is asked; she writes
+                # her own. No clip record is read either.
+                from app.services.generated_scenes import scene_clips_available  # noqa: PLC0415
+
+                if not scene_clips_available(owner_id):
+                    raise ScenesNotOffered("not_editable")
+                return SceneIdeas(skipped="no_speech")
             clips = _clips(db, owner_id, item_id)
             brief = load_latest_brief_sync(db, take.thread_id)
         ctx = _ctx(owner_id, item_id, take.job_id, f"scene-ideas:{uuid.uuid4()}")
@@ -381,6 +457,7 @@ class SceneSetBackend:
     ) -> SceneMade:
         from app.services.generated_scenes import (  # noqa: PLC0415
             generated_scenes_available,
+            scene_clips_available,
             scenes_left_today,
         )
 
@@ -392,6 +469,8 @@ class SceneSetBackend:
                 if not scenes_left_today(db, owner_id):
                     return SceneMade("failed", failure_code="scene_limit_reached")
             take = load_take(db, owner_id, item_id)
+        if operation is None and take.host == "montage" and not scene_clips_available(owner_id):
+            return SceneMade("failed", failure_code="scenes_unavailable")
         window = _window(spec, take, designed=operation is not None)
         if isinstance(window, str):
             if operation is not None:
@@ -402,13 +481,15 @@ class SceneSetBackend:
             if isinstance(designed, SceneMade):
                 return designed
             operation = designed
-        renders = self._follow(owner_id, item_id, event_id, operation)
+        renders = self._follow(owner_id, item_id, event_id, operation, fallback=speaks(take.host))
         if isinstance(renders, SceneMade):
             return renders
         if take.job_id is None:
             # No video to place onto yet: the first render takes it if it is ready by then, and
             # a poll after the video places what the render did not take.
             return self._settle(owner_id, item_id, renders, window, before_video=True)
+        if take.host == "montage":
+            return self._settle(owner_id, item_id, renders, window, clip=True)
         return self._settle(owner_id, item_id, renders, window, _pause_at(spec, take, owner_id))
 
     def _design(
@@ -420,19 +501,30 @@ class SceneSetBackend:
         take: SceneTake,
         window: tuple[float, float],
     ) -> GeneratedMediaOperation | SceneMade:
-        """The paid step, then the scene's operation. Runs with no row lock held."""
+        """The paid step, then the scene's operation. Runs with no row lock held. On a Montage
+        (KRI-1717) the passage is her own prompt spread over the clip's length ``L``, so the scene
+        is designed at exactly ``L`` and nothing but her prompt grounds it."""
         from app.agents.scene_designer import SceneDesignInput  # noqa: PLC0415
         from app.services import scene_pictures  # noqa: PLC0415
+        from app.services.scene_clips import prompt_passage  # noqa: PLC0415
 
         start_s, length_s = window
         pictures, note = scene_pictures.allowed(owner_id, spec.pictures)
+        prompt = spec.prompt[:600]
+        montage = take.host == "montage"
         design_input = SceneDesignInput(
             language=take.language or "en",
-            prompt=spec.prompt[:600],
+            prompt=prompt,
             prompt_is_hers=spec.prompt_by_creator,
-            passage=_passage(take.words, start_s, length_s),
+            passage=(
+                prompt_passage(prompt, length_s)
+                if montage
+                else _passage(take.words, start_s, length_s)
+            ),
             pictures=pictures,
         )
+        if montage:
+            _trace_clip_length(take)
         return self._design_and_request(
             owner_id,
             item_id,
@@ -443,6 +535,7 @@ class SceneSetBackend:
             spec.prompt,
             spec.title,
             stage="first",
+            fallback=speaks(take.host),
         )
 
     def _design_and_request(
@@ -459,7 +552,10 @@ class SceneSetBackend:
         stage: str,
         refused: Sequence[GeneratedMediaOperation] = (),
         instead: Callable[[], GeneratedMediaOperation | SceneMade] | None = None,
+        fallback: bool = True,
     ) -> GeneratedMediaOperation | SceneMade:
+        """``fallback`` false (a Montage): a designer that fell back to the passage would print
+        her instruction on screen, so that outcome fails the make as ``scene_not_designed``."""
         from app.agents._runtime import (  # noqa: PLC0415
             AiBudgetExceededError,
             AiCostControlPolicyError,
@@ -479,7 +575,7 @@ class SceneSetBackend:
         except Exception:  # noqa: BLE001 - a lost design is a failed attempt the creator retries
             log.warning("scene_set_design_failed", item_id=str(item_id), exc_info=True)
             return SceneMade("failed", failure_code="design_failed")
-        if design.doc is None:
+        if design.doc is None or (design.outcome == "simplified" and not fallback):
             return SceneMade("failed", failure_code="scene_not_designed")
         placed = scene_pictures.realize(
             design,
@@ -551,10 +647,13 @@ class SceneSetBackend:
         event_id: uuid.UUID,
         first: GeneratedMediaOperation,
         still_wanted: Callable[[], str | None] | None = None,
+        *,
+        fallback: bool = True,
     ) -> list[GeneratedMediaOperation] | SceneMade:
         """The attempt's renders in order: the first, then its remake and its fallback, each made
         here when the one before failed its look. ``still_wanted`` returns a failure code when
-        nothing more should be paid for (a change whose card moved on)."""
+        nothing more should be paid for (a change whose card moved on). ``fallback`` false (a
+        Montage): no scene of her words is made; the make fails as ``scene_frames_failed``."""
         renders = [first]
         while renders[-1].state == "failed" and renders[-1].failure_code == FRAMES_FAILED:
             failed = renders[-1]
@@ -571,7 +670,7 @@ class SceneSetBackend:
                 gone = still_wanted() if still_wanted is not None else None
                 if gone is not None:
                     return SceneMade("failed", failed.id, failure_code=gone)
-                made = self._redo(owner_id, item_id, event_id, renders, stage)
+                made = self._redo(owner_id, item_id, event_id, renders, stage, fallback)
                 if isinstance(made, SceneMade):
                     return made
                 follow = made
@@ -585,6 +684,7 @@ class SceneSetBackend:
         event_id: uuid.UUID,
         renders: list[GeneratedMediaOperation],
         stage: str,
+        fallback: bool = True,
     ) -> GeneratedMediaOperation | SceneMade:
         """The remake (designed again, told what failed) or the fallback (her own words, no
         model), made from what the first render's request kept. ``event_id`` is the attempt's;
@@ -602,8 +702,14 @@ class SceneSetBackend:
         first, failed = renders[0], renders[-1]
         ask = FrameCheckAsk.model_validate(first.request_metadata["frame_check"])
         design_input = SceneDesignInput.model_validate(ask.design)
-        if stage == "fallback":
+
+        def instead() -> GeneratedMediaOperation | SceneMade:
+            if not fallback:
+                return _frames_refused(renders)
             return self._fallback(owner_id, item_id, event_id, renders, ask)
+
+        if stage == "fallback":
+            return instead()
         if not _lease(failed.id):
             return SceneMade("making", failed.id)
         _trace_follow_up(ask.job_id, stage, renders)
@@ -624,7 +730,8 @@ class SceneSetBackend:
             first.editable_title or "",
             stage=stage,
             refused=renders,
-            instead=lambda: self._fallback(owner_id, item_id, event_id, renders, ask),
+            instead=instead,
+            fallback=fallback,
         )
 
     def _fallback(
@@ -662,7 +769,10 @@ class SceneSetBackend:
         pause_at: float | None = None,
         *,
         before_video: bool = False,
+        clip: bool = False,
     ) -> SceneMade:
+        """``clip`` (a Montage, KRI-1717): the scene becomes a clip of the sequence at the next
+        room, whole length, in one draft revision."""
         from app.services.scene_pictures import row_view  # noqa: PLC0415
 
         operation = renders[-1]
@@ -679,7 +789,11 @@ class SceneSetBackend:
             return SceneMade("making", **made)
         with sync_session() as db:
             try:
-                placed = None
+                placed = (
+                    scene_placement.place_clip(db, owner_id, item_id, asset_id=operation.asset_id)
+                    if clip
+                    else None
+                )
                 if pause_at is not None:
                     try:
                         placed = scene_placement.place(
@@ -905,6 +1019,22 @@ def frames_outcome(renders: list[GeneratedMediaOperation]) -> dict[str, Any]:
     if record["status"] == "unchecked":
         return {"frames": "unchecked", "frames_codes": (record.get("reason") or "unchecked",)}
     return {"frames": "pass", "frames_codes": ()}
+
+
+def _trace_clip_length(take: SceneTake) -> None:
+    """KRI-1717: the length a Montage scene is designed at, and whether it snapped to beats."""
+    from app.services.pipeline_trace import (  # noqa: PLC0415
+        pipeline_trace_for,
+        record_pipeline_event,
+    )
+
+    at_s, length_s, on_beats = take.clip if isinstance(take.clip, tuple) else (None, None, False)
+    with pipeline_trace_for(take.job_id):
+        record_pipeline_event(
+            "scene_clip",
+            "length",
+            {"at_s": at_s, "length_s": length_s, "on_beats": on_beats},
+        )
 
 
 def _trace_follow_up(job_id: Any, stage: str, renders: list[GeneratedMediaOperation]) -> None:

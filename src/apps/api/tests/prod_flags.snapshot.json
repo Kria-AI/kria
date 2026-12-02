@@ -1443,6 +1443,10 @@
       "source": "default",
       "value": true
     },
+    "scene_clips_min_client_protocol": {
+      "source": "default",
+      "value": 999
+    },
     "scene_segments_min_client_protocol": {
       "source": "default",
       "value": 69

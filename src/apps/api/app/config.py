@@ -1941,6 +1941,12 @@ class Settings(BaseSettings):
     # build gets the scene as a cover. 69 (KRI-1737) is the first iPhone editor that previews the
     # paused take and locks the scene's row. Docs: docs/pipelines/generated-scenes.md.
     scene_segments_min_client_protocol: int = 69
+    # KRI-1717: a made scene becomes a clip of a phone Montage (the unified montage's guided
+    # timeline) only for a build at or above this that also names `sceneClips` in
+    # `X-Kria-Client-Features`. 999 = no build yet: no iPhone editor shows a scene clip at its own
+    # length, muted and locked. The iOS change sets it with `scripts/bump-protocol.py scene-clips
+    # --config-field scene_clips_min_client_protocol`. Docs: docs/pipelines/generated-scenes.md.
+    scene_clips_min_client_protocol: int = 999
     # The suggestion agent (OpenAI Responses, strict json_schema). A model outside
     # `agents/model_registry.py` is refused at call time, not here.
     kria_suggester_model: str = "gpt-6.1-sol"
