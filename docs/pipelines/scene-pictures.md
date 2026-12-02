@@ -50,7 +50,7 @@ secret on api and worker, then restart both.
 
 ## The server contract for the iPhone card
 
-The iPhone card change is a separate follow-up; this PR only defines what it reads and sends.
+The iPhone card reads and sends these since KRI-1738 (`docs/pipelines/scene-sets.md`, "Pictures on the iPhone").
 
 `scene_set` event (every route's answer):
 

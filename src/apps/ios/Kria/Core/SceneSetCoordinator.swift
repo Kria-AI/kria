@@ -113,6 +113,15 @@ enum SceneWordsState: Equatable, Sendable {
         failures[set.id] = nil
     }
 
+    /// The card drew the set's picture notice above its confirm. Unlike a draft edit this keeps a failed pick's message:
+    /// the notice comes back into view without anything changing.
+    func showedPictures(_ set: SceneSet) {
+        guard let offer = set.pictures, draft(for: set).shownPictures != offer else { return }
+        var draft = draft(for: set)
+        draft.showedPictures(offer)
+        drafts[set.id] = draft
+    }
+
     func pick(_ set: SceneSet) {
         let body = draft(for: set).body(for: set)
         guard !body.picks.isEmpty || !body.own.isEmpty else { return }

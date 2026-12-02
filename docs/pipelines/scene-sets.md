@@ -260,6 +260,16 @@ closes the actions and Undo while any of them, or a change the thread shows in f
 - Fixture: `KRIA_CHAT_SCENE_CHANGE=hold|elsewhere|outdated|fail`; `KRIA_EDITOR_SCENE_CARD=<card id>` makes
   an editor fixture card a made scene held by an in-process stub.
 
+**Pictures on the iPhone (KRI-1738).** When `max_pictures` is above 0 and `picture_price_usd` is set, the ideas card
+draws one notice for the set above its confirm: Kria may make up to that many pictures for each scene, at the price
+each in the phone's number format. The notice records the offer it drew on `ScenePickDraft.shownPictures`; the pick
+sends `pictures: true` only when the set still offers exactly that, so a card that never drew it (a relaunch, a pick
+before it appeared) or a changed offer sends no yes. A failed pick sent again keeps the yes. A made row shows
+`pictures_made` and `pictures_note` in plain words, only while it shows the first make (no `undo_change_id`, no change
+being made), because a change does not update them. A note on a `failed` row is not shown: that scene does not play.
+An unknown note reads as none. No feature token or protocol: an older build sends no yes and gets no pictures.
+Fixture: `KRIA_CHAT_SCENE_PICTURES=<n>`, `KRIA_CHAT_SCENE_PICTURE_NOTE=<code>`.
+
 ## The server opens a set
 
 When a render settles ready, the completion path (`_observe_dispatched_execution` in

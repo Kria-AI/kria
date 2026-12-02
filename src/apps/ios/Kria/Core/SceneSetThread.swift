@@ -31,6 +31,15 @@ struct SceneSet: Equatable, Identifiable, Sendable {
         var undoChangeID: String? = nil
         /// What Kria proposed. A made scene says how it was placed: a build or edit that cannot pause gets a cover.
         var mode: Mode = .cover
+        /// KRI-1714: generated pictures the scene draws as it was first made; a later change does not update this or
+        /// `picturesNote`.
+        var picturesMade: Int = 0
+        var picturesNote: PictureNote? = nil
+
+        /// Why a picture the design asked for is missing. A value this build does not know reads as none.
+        enum PictureNote: String, CaseIterable, Sendable {
+            case refused = "picture_refused", budget = "picture_budget", failed = "picture_failed", off = "pictures_off"
+        }
 
         var placedMode: Mode {
             guard let placementID else { return mode }
@@ -48,6 +57,22 @@ struct SceneSet: Equatable, Identifiable, Sendable {
     let maxScenes: Int
     let skipped: String?
     let scenes: [Scene]
+    /// KRI-1714: nil when the set offers none (`max_pictures: 0`, an older server) or names no price.
+    var pictures: PictureOffer? = nil
+    /// The pick agreed to `pictures`.
+    var picturesAgreed = false
+
+    /// Each picked scene may make up to `maxPictures` generated pictures at `priceUSD` each. The designer decides a
+    /// scene's pictures only when it is made, so the card says "may".
+    struct PictureOffer: Equatable, Sendable {
+        let maxPictures: Int
+        let priceUSD: Double
+
+        static func parse(max: Double?, price: Double?) -> PictureOffer? {
+            guard let max, max >= 1, let price, price >= 0 else { return nil }
+            return PictureOffer(maxPictures: Int(max), priceUSD: price)
+        }
+    }
 
     var picked: [Scene] { scenes.filter { $0.state != .idea && $0.state != .passed } }
     var readyCount: Int { scenes.filter { $0.state == .ready }.count }
@@ -79,10 +104,14 @@ struct SceneSet: Equatable, Identifiable, Sendable {
                 state: state, retryable: row["retryable"] == .bool(true),
                 operationID: row["operation_id"]?.stringValue, placementID: row["placement_id"]?.stringValue,
                 change: SceneChange.parse(row["change"]), undoChangeID: row["undo_change_id"]?.stringValue,
-                mode: row["mode"]?.stringValue.flatMap(Scene.Mode.init(rawValue:)) ?? .cover))
+                mode: row["mode"]?.stringValue.flatMap(Scene.Mode.init(rawValue:)) ?? .cover,
+                picturesMade: number(row["pictures_made"]).map { max(Int($0), 0) } ?? 0,
+                picturesNote: row["pictures_note"]?.stringValue.flatMap(Scene.PictureNote.init(rawValue:))))
         }
         return SceneSet(id: id, phase: phase, maxScenes: number(payload["max_scenes"]).map(Int.init) ?? 4,
-                        skipped: payload["skipped"]?.stringValue, scenes: scenes)
+                        skipped: payload["skipped"]?.stringValue, scenes: scenes,
+                        pictures: PictureOffer.parse(max: number(payload["max_pictures"]), price: number(payload["picture_price_usd"])),
+                        picturesAgreed: payload["pictures_agreed"] == .bool(true))
     }
 
     /// The made scene shown in `cardID`.
@@ -243,7 +272,8 @@ enum SceneSetThread {
     }
 }
 
-/// The creator's one answer (`POST .../scene-sets/{set_id}/pick`). Both lists empty is "not now".
+/// The creator's one answer (`POST .../scene-sets/{set_id}/pick`). Both lists empty is "not now". `pictures` is her yes to
+/// the set's pictures; like the server's stored answer it is written only when true, so every other pick keeps its shape.
 struct ScenePickBody: Equatable, Encodable, Sendable {
     struct Pick: Equatable, Encodable, Sendable {
         let sceneID: String
@@ -261,10 +291,20 @@ struct ScenePickBody: Equatable, Encodable, Sendable {
 
     let picks: [Pick]
     let own: [String]
+    var pictures = false
+
+    enum CodingKeys: String, CodingKey { case picks, own, pictures }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(picks, forKey: .picks)
+        try container.encode(own, forKey: .own)
+        if pictures { try container.encode(true, forKey: .pictures) }
+    }
 }
 
 /// The pick being made on an open ideas card: which ideas are ticked, the edited words of any, the creator's own
-/// prompts, and the one prompt open in the editor. The server takes at most `max_scenes` in all and a prompt of at
+/// prompts, the one prompt open in the editor, and the picture offer the card drew. The server takes at most `max_scenes` in all and a prompt of at
 /// most 500 code points (after runs of whitespace become one space), so the field stops there rather than send more.
 struct ScenePickDraft: Equatable {
     static let maxPromptLength = 500
@@ -287,6 +327,9 @@ struct ScenePickDraft: Equatable {
     private(set) var edits: [String: String] = [:]
     private(set) var own: [Own] = []
     private(set) var editor: Editor?
+    /// The picture notice this card drew before the pick. Only a pick whose set still offers exactly this agrees to
+    /// pictures: a card that never drew it (a relaunch, a draft picked before it appeared) says no.
+    private(set) var shownPictures: SceneSet.PictureOffer?
 
     init(maxScenes: Int) { self.maxScenes = max(maxScenes, 1) }
 
@@ -342,6 +385,8 @@ struct ScenePickDraft: Equatable {
 
     mutating func cancelEdit() { editor = nil }
 
+    mutating func showedPictures(_ offer: SceneSet.PictureOffer) { shownPictures = offer }
+
     /// An edit back to the idea's own words, or a blank one, is no edit. Editing an idea also ticks it when there is room.
     mutating func save(in set: SceneSet) {
         guard let editor, canSave else { return }
@@ -361,7 +406,7 @@ struct ScenePickDraft: Equatable {
 
     func body(for set: SceneSet) -> ScenePickBody {
         ScenePickBody(picks: set.scenes.filter { picked.contains($0.id) }.map { .init(sceneID: $0.id, prompt: edits[$0.id]) },
-                      own: own.filter(\.isPicked).map(\.prompt))
+                      own: own.filter(\.isPicked).map(\.prompt), pictures: set.pictures != nil && shownPictures == set.pictures)
     }
 }
 
