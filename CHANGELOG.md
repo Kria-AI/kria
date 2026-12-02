@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.118.0] - 2026-12-02
+
+### Changed
+- feat(kria): offer an opening title and look before the first Talking render (KRI-1736) (#2645) <!-- release-pr: 2645 -->
+
 ## [0.91.117.0] - 2026-12-02
 
 ### Changed
