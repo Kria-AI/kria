@@ -1264,6 +1264,18 @@
       ]
     },
     {
+      "id": "kri-1732-scene-frames-make",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_frames_make.py",
+      "paths": [
+        "scripts/kria/score_kri1732_scene_frames.py",
+        "src/apps/api/app/cli/scene_frame_look.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1732_scene_frames/",
+        "src/apps/api/tests/kria/scene_frames_chain.py",
+        "src/apps/api/tests/routes/test_scene_frames_make.py"
+      ]
+    },
+    {
       "id": "kri-1715-scene-segments",
       "needs_native": false,
       "api_tests": "tests/routes/test_scene_segment_commit.py tests/pipeline/test_phone_scene_segments.py tests/routes/test_scene_set_backend.py",

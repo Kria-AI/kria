@@ -1,0 +1,16 @@
+{
+  "fixture_id": "kri1732_scene_frames",
+  "issue": "KRI-1732",
+  "source": "Authored for KRI-1732 from the KRI-1723 chain (kri1723_scene_set: the take, the proposer's answer, the picks). The broken scene is the KRI-1718 late_panel case: a light panel fades in behind white text after the frame the renderer reads that text at, so the checker and the renderer pass it and only the frames show it. The designer's answers are written by hand; the vision model is not called (budget 0, the shipped default).",
+  "picks": [0, 1],
+  "late_panel": {"fill": "#F2F2F2", "fade_in": [56, 66]},
+  "designs": {
+    "A counter that climbs to 3 wins": {"first": "late_panel", "remake": "clean"},
+    "The 4-3-3 drawn on a pitch": {"first": "late_panel", "remake": "late_panel"}
+  },
+  "expect": {
+    "frames": {"A counter that climbs to 3 wins": "remade", "The 4-3-3 drawn on a pitch": "fallback"},
+    "first_look_codes": ["text_low_contrast"],
+    "fallback_shows": "Our coach moved us to a 4-3-3 formation."
+  }
+}

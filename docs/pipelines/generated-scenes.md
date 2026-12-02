@@ -280,7 +280,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
@@ -311,6 +311,7 @@ and pictures (KRI-1714) are paid and reserve their own calls.
 ```
 pending --claim--> rendering --admit--> ready
 pending | rendering --refused, render, storage, kill switch--> failed
+rendering --its frames fail the look (KRI-1732)--> failed (scene_frames_failed)
 rendering, lease expired (worker died) --claim again, at most twice--> rendering
 pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_render_lost)
 ```
@@ -326,7 +327,7 @@ pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_rende
   5 minutes): a scene may wait behind a long render.
 - Failure codes: `scene_check_failed`, `scene_render_failed` (renderer error, or
   a file the phone could not compose), `scene_picture_missing` (a picture it draws left Visuals),
-  `storage_failed`,
+  `scene_frames_failed` (its frames failed the look, KRI-1732), `storage_failed`,
   `scene_admission_failed`, `scene_render_timeout`, `scenes_disabled`,
   `scene_render_lost`, `enqueue_failed`. Storage retry does not apply: a scene
   keeps no bytes, its document makes it again.
@@ -430,14 +431,81 @@ ledger capability `scene_frame_check`, budget `AI_OPENAI_SCENE_FRAME_CHECK_BUDGE
 `0`: every reserve is refused and the scene is `unchecked`). A budget stop, a ledger outage, an
 unknown provider outcome or an unjudgeable reply is `unchecked`: kept as rendered, never remade.
 
-Nothing calls it yet. Where it belongs: the scene set backend
-(`app/services/scene_set_backend.py`, KRI-1723), after `render_scene` writes the MP4 and before
-the scene becomes a Visual: `frames_from_video(mp4, doc)`, then `check_scene_frames`, then
-`next_step`. Wiring it there is a behaviour change for its own PR (and its own rollout of the
-budget). Tests: `tests/evals/test_scene_frame_check_evals.py` (replay only: real frames recorded
+Where it runs (KRI-1732): the render task (`tasks/scene_render.py`), not the scene set backend,
+because the render, the MP4 and admission all live there. Below. Tests: `tests/evals/test_scene_frame_check_evals.py` (replay only: real frames recorded
 with `python -m app.cli.record_scene_frames`, hand-written replies, no paid call). The replies
 are not recorded model output, so replay proves the contract and the policy; that a model sees
 an unreadable or off-idea scene needs an approved live run.
+
+### On the make path (KRI-1732)
+
+Every scene the scene set makes carries a frame check on its request (`SceneRequest.frame_check`:
+the stage, the idea, the edit's language, the job, and the designer's input so a remake or the
+fallback can be made from the operation alone). A request without one (an operation recorded
+before this change) is rendered and admitted unchecked, as before.
+
+1. **Look.** After `render_scene` and `inspect_scene_video`, before the MP4 is stored:
+   `frames_from_video`, then `look_at_render`. The look is written to the operation
+   (`request_metadata.frames`: status, codes, finding ids, reason, stage, look, frames digest)
+   before anything else, and a fail fails the operation `scene_frames_failed`: the scene never
+   becomes a Visual. A look that cannot be taken (an exception) is `unchecked` (`look_error`),
+   never a fail.
+2. **Stages** (`scene_frame_check.LOOKS`, `after_fail`). `first` and `remake` may pay for a look
+   (looks 1 and 2); `fallback` and an Edit words render (`words`) are read by the pixels only.
+   With `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` at 0 (the default) the ledger is not asked and a
+   scene whose pixels pass is `unchecked` (`budget_off`).
+3. **Follow** (`SceneSetBackend._follow`, on the set's next poll). A first render that failed is
+   designed once more (`design_scene` with the findings as its repair issues and the failed
+   document as `previous`), under the event id `uuid5(event_id, "remake")`, and rendered and
+   looked at again. A remake that failed falls back to `fallback_scene` (her own words, no model)
+   under `uuid5(event_id, "fallback")`. A fallback that fails its pixels fails the make
+   (`scene_frames_failed`, retryable): an unreadable scene of her own words must not reach her.
+   A remake identical to a document already refused (the replayed or real designer answered the
+   same) is not rendered: the make goes straight to the fallback. A fallback identical to one
+   (the designer itself fell back to her words) is not rendered either: the make fails the same
+   way. A change (Edit prompt, Try again) follows
+   the same chain, checking first that the card still shows the scene it changes; an Edit words
+   render has no designer, so a pixel fail fails the change and the earlier scene stays.
+4. **Spend.** At most two paid looks and two designs (each up to the designer's two turns) per
+   attempt. A remake design takes a lease (`REMAKE_LEASE`, 480 s) on the failed operation, so a
+   poll that arrives while it runs answers `making` instead of paying again. A redelivered render
+   reuses the look kept on its operation and never looks again. The ledger key is one per
+   operation and look (`frame_check_key`), so a worker that died between the paid call and the
+   write leaves that key reserved and the redelivery is `unchecked` (the ledger refuses the
+   repeated key), never a second payment.
+5. **Daily limit.** The scene she started counts once. Its remake and fallback neither count nor
+   are refused (`FOLLOW_UP_STAGES`): she did not ask for them, and refusing one after a paid design
+   would strand the scene. The render worker's bound becomes at most three renders per started
+   scene.
+6. **Admin job-debug.** The render task records `scene_frame_check` with the look's status
+   (`pass`, `fail`, `unchecked`) and the backend records `remake` and `fallback` when it starts
+   one, under `pipeline_trace_for(job_id)`, outside any row lock, codes only.
+7. **Row.** The scene set row reports `frames` and `frames_codes` (`docs/pipelines/scene-sets.md`).
+
+Failure list K1 to K14: `app/services/scene_set_backend.py`; tests:
+`tests/routes/test_scene_frames_make.py` (real routes, agents with the provider replayed, render
+task and frame check on real Postgres; the renderer is the FFmpeg ink stand-in
+`scene_harness.ink_renderer`, which draws each text as bars of its colour in its box so the pixel
+reading runs on real decoded frames). Replay: `make kria-replay FIXTURE=kri1732_scene_frames`.
+
+Real renderer: the same replay with `--real-renderer` (Deno and the CanvasKit cache) renders the
+late-panel scene with `render_scene`; the pixels refuse it and the remake and fallback pass
+(`docs/reviews/kri-1732/README.md`, `montage.png`: the three check frames of every render).
+
+Not proven here: that a vision model spots an off-idea or unreadable scene (the replies are
+hand-written). `app/cli/scene_frame_look.py` runs the production prompt, schema and reply judge on
+the recorded frames: a healthy scene with its own idea and with an idea it does not show, and two
+unreadable scenes the pixels already refuse. Free by default (pixels and a cost estimate, about
+$0.18 reserved for the four looks); the live run waits for approval (cap $2):
+
+```bash
+cd src/apps/api && AI_COST_CONTROL_ENABLED=true AI_OPENAI_MONTHLY_BUDGET_USD=2 \
+  AI_OPENAI_EVALUATION_BUDGET_USD=2 python -m app.cli.scene_frame_look --live \
+  --test-run-id scene-frame-look-<date> --max-cost-usd 2 --approve-reservation
+```
+
+It books feature `scene_frame_check_eval` on the `evaluation` capability, not the product's
+`scene_frame_check` budget, and needs a migrated ledger database in `DATABASE_URL`.
 
 ## A scene as its own segment (KRI-1715)
 
