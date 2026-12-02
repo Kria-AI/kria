@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.111.0] - 2026-12-02
+
+### Changed
+- feat(scenes): offer scenes with the video before it is made (KRI-1716) (#2651) <!-- release-pr: 2651 -->
+
 ## [0.91.110.0] - 2026-12-02
 
 ### Changed
