@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.112.0] - 2026-12-02
+
+### Changed
+- feat(ios): picture notice on scene cards (KRI-1738) (#2649) <!-- release-pr: 2649 -->
+
 ## [0.91.111.0] - 2026-12-02
 
 ### Changed
