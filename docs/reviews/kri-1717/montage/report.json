@@ -1,0 +1,95 @@
+{
+  "export": "frames/music.mp4",
+  "duration_s": 13.333333,
+  "frames_decoded": 400,
+  "order": [
+    "scene",
+    "clip-0",
+    "scene",
+    "clip-1",
+    "clip-2"
+  ],
+  "expected_order": [
+    "scene",
+    "clip-0",
+    "scene",
+    "clip-1",
+    "clip-2"
+  ],
+  "cuts_s": [
+    3.2,
+    5.3333,
+    8.5333,
+    11.2
+  ],
+  "expected_cuts_s": [
+    3.2,
+    5.333,
+    8.533,
+    11.2
+  ],
+  "wrong_length_cuts_s": [
+    3.0,
+    5.133,
+    8.133,
+    10.8
+  ],
+  "cut_offsets_from_beat_ms": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "later_cuts_s": [
+    3.2,
+    5.3333,
+    8.5333,
+    11.2
+  ],
+  "expected_scene_length_s": 3.2,
+  "scene_lengths_s": [
+    3.2,
+    3.2
+  ],
+  "scene_lengths_in_beats": [
+    6.0,
+    6.0
+  ],
+  "scene_frame_diffs": {
+    "big_number": {
+      "vs_right_scene": 0.1645271068169619,
+      "vs_wrong_scene": 34.93458400429415
+    },
+    "comparison": {
+      "vs_right_scene": 0.22284299516908213,
+      "vs_wrong_scene": 53.94754508856683
+    }
+  },
+  "beats_expected": 24,
+  "beats_heard_within_30ms": 24,
+  "worst_click_offset_ms": 3.3,
+  "half_beat_shift_hits": 0,
+  "beats_inside_scenes": 11,
+  "beats_heard_inside_scenes": 11,
+  "bed_220hz_scene_over_clip_ratio": 1.002,
+  "checks": {
+    "export_duration_is_her_clips_plus_the_scenes": true,
+    "pictures_play_scene_clip_scene_clip_clip": true,
+    "cuts_where_the_lengths_put_them": true,
+    "wrong_length_control_rejected": true,
+    "every_cut_on_a_beat_of_the_song": true,
+    "scene_length_is_whole_beats": true,
+    "scene_frames_are_the_scenes": true,
+    "wrong_scene_control_rejected": true,
+    "every_beat_heard_on_time": true,
+    "half_beat_shift_control_rejected": true,
+    "song_plays_on_under_the_scenes": true,
+    "song_keeps_its_start": true
+  },
+  "montage": "check/montage.png",
+  "simulator": {
+    "test": "KriaTests/DeviceMontageRenderE2ETests/testLicensedMusicBedReplacesOriginalAudioOnTheIPhone",
+    "destination": "iPhone 17 Pro, iOS 27.2 simulator",
+    "result": "passed"
+  }
+}

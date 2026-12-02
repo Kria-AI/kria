@@ -1308,6 +1308,15 @@
       ]
     },
     {
+      "id": "kri-1717-scene-montage",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_montage.py tests/routes/test_scene_set_backend.py tests/routes/test_phone_guided_timeline_commit.py",
+      "paths": [
+        "src/apps/api/app/services/scene_clips.py",
+        "src/apps/api/tests/routes/test_scene_montage.py"
+      ]
+    },
+    {
       "id": "kri-1446-unstated-length-never-blocks",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri_tadic_length_tolerance.py",

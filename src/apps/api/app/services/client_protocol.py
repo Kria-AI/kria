@@ -33,6 +33,9 @@ SCENE_SETS_FEATURE = "sceneSets"
 # KRI-1715: a build that locks a scene playing as its own part of the video (a `segment` row) and
 # previews the take paused for it.
 SCENE_SEGMENTS_FEATURE = "sceneSegments"
+# KRI-1717: a build that shows a generated scene as a clip of a Montage at its own length, muted
+# and locked like a segment row.
+SCENE_CLIPS_FEATURE = "sceneClips"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26

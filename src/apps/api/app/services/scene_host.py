@@ -6,6 +6,10 @@
   render as ``narration_words`` on the voiceover's own clock. A scene only covers them: the voice
   keeps running under it, so nothing pauses and the video keeps its length.
 
+* ``montage`` (a phone Montage the unified montage planned, ``guided_story`` with its v2 editor
+  revision, no narration and no lip-sync song): no one speaks, so there are no words to quote. A
+  scene is her own prompt made into a silent clip of the sequence (``services/scene_clips.py``).
+
 A Voiceover edit made before its words were kept (or with the scene switch off when it was
 made) has no words: it gets no ideas and an own prompt finds no room. Nothing is transcribed
 again here, and the caption cues are never read: they may be translated, dropped or edited.
@@ -15,15 +19,17 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-SceneHost = Literal["talking", "voiceover"]
+SceneHost = Literal["talking", "voiceover", "montage"]
 
 NARRATION_WORDS_FIELD = "narration_words"
 _NARRATION_TRACK = "narration"
 
 
-def scene_host(variant: Any) -> SceneHost | None:
+def scene_host(variant: Any, job: Any = None) -> SceneHost | None:
     """What a scene can do on ``variant``, or None when it cannot take one. A Voiceover edit
-    needs its editor lanes, because the creator's Save is what renders the scene's card."""
+    needs its editor lanes, because the creator's Save is what renders the scene's card. A
+    Montage is told apart by its job (the unified montage's receipt and its pinned plan), so
+    without ``job`` it is never a host."""
     from app.services.phone_rollout import phone_voiceover_editor_lanes_supported  # noqa: PLC0415
     from app.services.phone_subtitled_editor import (  # noqa: PLC0415
         is_phone_subtitled_editor_variant,
@@ -39,7 +45,39 @@ def scene_host(variant: Any) -> SceneHost | None:
         and phone_voiceover_editor_lanes_supported(require_client=False)
     ):
         return "voiceover"
+    if job is not None and _montage(job, variant):
+        return "montage"
     return None
+
+
+def speaks(host: SceneHost) -> bool:
+    """Is a scene's passage words she said? On a Montage it is her own prompt, so a scene of her
+    words (the designer's ``simplified`` outcome, the frame check's fallback) would print her
+    instruction on screen: there it fails the make instead."""
+    return host != "montage"
+
+
+def _montage(job: Any, variant: dict[str, Any]) -> bool:
+    """A phone Montage the unified montage planned, editable in the guided v2 editor that admits
+    a Visuals video as a clip, with no voice over it and no lip-sync song (its takes are pinned
+    to the song: a clip put between them would take every later take off its words)."""
+    from app.routes.generative_jobs import _phone_editor_media_available  # noqa: PLC0415
+    from app.services.scene_clips import effective_plan  # noqa: PLC0415
+
+    assembly = getattr(job, "assembly_plan", None) or {}
+    if not (
+        variant.get("render_destination") == "device"
+        and variant.get("resolved_archetype") == "guided_story"
+        and isinstance(assembly.get("unified_montage"), dict)
+    ):
+        return False
+    plan = effective_plan(assembly, variant) or {}
+    song = plan.get("user_song") if isinstance(plan.get("user_song"), dict) else {}
+    return (
+        plan.get("narration") is None
+        and song.get("mode") != "lipsync"
+        and _phone_editor_media_available(job, variant)
+    )
 
 
 def narration_word_rows(words: Any) -> list[dict[str, Any]]:
