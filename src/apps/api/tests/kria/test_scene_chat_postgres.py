@@ -50,7 +50,7 @@ from sqlalchemy import select
 
 from app.database import sync_session
 from app.kria import scene_backend
-from app.models import CreatorAgentTurn, CreatorEditDraft
+from app.models import CreatorAgentTurn, CreatorEditDraft, Job
 from app.services.client_protocol import clear_request_context
 from tests.kria import scene_change_chain as cc
 from tests.kria import scene_chat_chain as sc
@@ -463,12 +463,27 @@ async def test_a_proposer_that_fails_still_opens_her_set_with_no_ideas(world, ri
     assert opened["scenes"] == [] and opened["request"] == "a scene about the formation"
 
 
-async def test_an_item_that_no_longer_takes_scenes_writes_no_set(world, rig, monkeypatch):
+async def test_a_card_gate_closed_after_the_turn_starts_nothing(world, rig, monkeypatch):
     from app.config import settings
 
     await sc.placed(world)
     await sc.chat(world, rig, TURNS["open_en"])
+    proposer_calls = len(world.replay.proposer_prompts)
     monkeypatch.setattr(settings, "phone_subtitled_fullscreen_overlays_enabled", False)
+    assert await sc.run_enqueued(rig) == [["off"]], "the one scene gate (KRI-1731)"
+    assert sc.chat_sets(world) == []
+    assert len(world.replay.proposer_prompts) == proposer_calls
+
+
+async def test_an_item_that_no_longer_takes_scenes_writes_no_set(world, rig):
+    await sc.placed(world)
+    await sc.chat(world, rig, TURNS["open_en"])
+    with sync_session() as db:
+        job = db.get(Job, world.job_id, with_for_update=True)
+        plan = copy.deepcopy(job.assembly_plan)
+        plan["variants"][0]["render_destination"] = "cloud"
+        job.assembly_plan = plan
+        db.commit()
     assert await sc.run_enqueued(rig) == [["not_offered"]]
     assert sc.chat_sets(world) == []
 
