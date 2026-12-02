@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "ed47d54696ef0ecb",
+  "prompt_sha": "6a1f6a6f9db777dc",
   "input": {
     "language": "tr",
     "prompt": "Yüzde elli ikiyi tek büyük sayı olarak göster",

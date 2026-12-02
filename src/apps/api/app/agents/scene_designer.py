@@ -38,6 +38,9 @@ Failure list, written before the code. Each case is a replay case in
   ungrounded_number [2].
 - A citation whose quote is not in her words (an invented place) -> refused turn,
   quote_not_found [2].
+- A figure cited to a prompt Kria wrote (``prompt_is_hers`` false) -> refused turn,
+  quote_not_found [2]. The payload's ``prompt_by`` tells the model whose prompt it is, so a model
+  that follows it cites her words instead [1] (KRI-1731).
 - A picture when none are offered (she did not agree to pictures) -> refused turn,
   picture_not_offered [2].
 - KRI-1714, pictures offered: more different pictures than offered -> too_many_pictures; a
@@ -460,6 +463,8 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             "look": input.look.model_dump() | {"fonts": [rules.menu_font(input.look.font)]},
             "catalogue": catalogue(),
             "examples": examples_for(input.language),
+            # KRI-1731: a line Kria wrote is not a source; told so, the model never cites it.
+            "prompt_by": "creator" if input.prompt_is_hers else "kria",
             "untrusted": {
                 "prompt": input.prompt,
                 "passage": {

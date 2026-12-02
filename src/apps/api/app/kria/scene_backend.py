@@ -42,6 +42,12 @@ class SceneSpec:
     prompt_by_creator: bool
     # Generated pictures she agreed to on the card (KRI-1714); 0: none may be made.
     pictures: int = 0
+    # KRI-1731: what the thread's other scenes being made right now hold, so an own prompt keeps
+    # clear of them before any of them is in the draft: the windows they keep (start, end on the
+    # take clock), and how many own prompts ahead of this one have not chosen theirs yet (each
+    # takes the next free sentence before this one does).
+    taken: tuple[tuple[float, float], ...] = ()
+    own_ahead: int = 0
 
 
 @dataclass(frozen=True)

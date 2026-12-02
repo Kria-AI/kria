@@ -307,14 +307,21 @@ def free_window(
     take_s: float,
     length_s: float,
     occupied: Sequence[tuple[float, float]] = (),
+    skip: int = 0,
 ) -> tuple[float, float] | None:
     """The first sentence a scene could cover now, for a prompt of the creator's own: it names no
-    passage, so it takes the earliest one that keeps the hook, the tail and every card clear."""
+    passage, so it takes the earliest one that keeps the hook, the tail and every card clear.
+    ``skip`` rooms are left, in order, to own prompts made before this one (KRI-1731)."""
     sentences, _ = _timeline(words, take_s)
+    held = sorted(occupied)
     for sentence in sentences:
-        room = _room_cover(sentence.start_s, sentence.end_s, length_s, take_s, sorted(occupied))
-        if not isinstance(room, str):
+        room = _room_cover(sentence.start_s, sentence.end_s, length_s, take_s, held)
+        if isinstance(room, str):
+            continue
+        if skip <= 0:
             return room
+        skip -= 1
+        held = sorted([*held, (room[0], room[0] + room[1])])
     return None
 
 

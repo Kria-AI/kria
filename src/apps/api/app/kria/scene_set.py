@@ -21,6 +21,7 @@ attempt), and only a failed attempt whose reservation was released starts the ne
 from __future__ import annotations
 
 import copy
+import dataclasses
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -551,6 +552,32 @@ def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
     )
 
 
+def held_by_others(
+    sets: dict[str, Any], set_id: str, scene_id: str
+) -> tuple[tuple[tuple[float, float], ...], int]:
+    """What the thread's other scenes being made hold now (KRI-1731), read under the thread lock:
+    the windows they keep, and how many own prompts ordered before ``scene_id`` (by set id, then
+    row) have no window yet. Two own prompts made at once both choose before either window is
+    written, so the later one in this order leaves the next free sentence to the earlier one. An
+    own row's window counts once its attempt recorded an operation (a retry's old window is
+    stale until then); an idea keeps its proposed window from the start."""
+    taken: list[tuple[float, float]] = []
+    ahead, before = 0, True
+    for key in sorted(sets):
+        for row in sets[key]["scenes"]:
+            if key == set_id and row["id"] == scene_id:
+                before = False
+                continue
+            if row["state"] != "making":
+                continue
+            start, length = row.get("start_s"), row.get("length_s")
+            if (not row["own"] or row["operation_id"]) and start is not None and length:
+                taken.append((float(start), float(start) + float(length)))
+            elif row["own"] and before:
+                ahead += 1
+    return tuple(taken), ahead
+
+
 async def begin_make(
     db: AsyncSession,
     thread_id: str,
@@ -600,7 +627,9 @@ async def begin_make(
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
         thread.state = {**(thread.state or {}), STATE_KEY: sets}
         await db.commit()
-    spec, attempt = row_spec(row, rec), row["attempt"]
+    taken, ahead = held_by_others(sets, str(set_id), row["id"])
+    spec = dataclasses.replace(row_spec(row, rec), taken=taken, own_ahead=ahead)
+    attempt = row["attempt"]
     await db.rollback()  # the backend call must not run under the thread lock
     return None, spec, attempt, item_id
 

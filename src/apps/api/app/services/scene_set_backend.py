@@ -33,6 +33,13 @@ it runs waits instead of paying for a second one. Remakes and fallbacks do not c
 daily limit: they are part of the scene she started. The row reports what the check did
 (``frames``: ``pass``, ``remade``, ``fallback``, ``unchecked``; ``frames_codes``: why).
 
+**Look and room** (KRI-1731). Every design is asked in the edit's own look (`scene_look`, read
+with the take: her captions' face, ink and lit-word accent); a remake and the fallback keep the
+first design's. An own prompt's first free sentence also keeps clear of what the thread's other
+scenes being made hold (``SceneSpec.taken`` and ``own_ahead``, read by the set under its lock), so
+two made at once never choose the same one. Failure list and tests:
+``tests/routes/test_scene_make_kri1731.py``.
+
 ``change_scene`` (KRI-1713) makes a new scene for a placed card and swaps the card's media in its
 own window (``scene_placement.replace``): Edit prompt and Try again design again for the words
 under the card as the draft holds it now; Edit words renders the stored document with her words
@@ -135,6 +142,9 @@ class SceneTake:
     # whether that length snapped to her song's beats; else why no clip can be added
     # (``no_room``, ``placement_refused``).
     clip: tuple[float, float, bool] | str | None = None
+    # The edit's own look (KRI-1731, `scene_look`): her captions' face, ink and accent. None
+    # (the default look) before the first video and on a Montage, which has no captions.
+    look: Any = None
 
 
 def _in_flight(db, item_id: uuid.UUID) -> int:  # noqa: ANN001
@@ -223,6 +233,7 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
     On a Voiceover edit they are her voiceover's words on the video's clock (`scene_host`)."""
     from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
     from app.services.scene_host import voiceover_take  # noqa: PLC0415
+    from app.services.scene_look import edit_look  # noqa: PLC0415
     from app.services.transcript_source import words_from_variant  # noqa: PLC0415
 
     try:
@@ -253,6 +264,7 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
             scene_placement.clock(ed, edit).taken_on_take(scene_placement.card_windows(edit))
         ),
         host=ed.host,
+        look=edit_look(edit),
     )
 
 
@@ -352,8 +364,13 @@ def _window(spec: SceneSpec, take: SceneTake, *, designed: bool) -> tuple[float,
     if take.host == "montage":
         return take.clip[:2] if isinstance(take.clip, tuple) else take.clip or "no_room"
     if spec.own:
+        # KRI-1731: clear of the cards and of what the scenes still being made hold.
         room = free_window(
-            take.words, take_s=take.take_s, length_s=OWN_SCENE_S, occupied=take.occupied
+            take.words,
+            take_s=take.take_s,
+            length_s=OWN_SCENE_S,
+            occupied=(*take.occupied, *spec.taken),
+            skip=spec.own_ahead,
         )
         return room if room is not None else "no_room"
     room = scene_window(
@@ -529,6 +546,7 @@ class SceneSetBackend:
                 else _passage(take.words, start_s, length_s)
             ),
             pictures=pictures,
+            **({"look": take.look} if take.look is not None else {}),
         )
         if montage:
             _trace_clip_length(take)
