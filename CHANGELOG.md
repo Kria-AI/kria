@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.120.0] - 2026-12-02
+
+### Fixed
+- fix(scenes): chat and the Save hold a scene to one rule; a closed card gate offers no scene (KRI-1731) (#2659) <!-- release-pr: 2659 -->
+
 ## [0.91.119.0] - 2026-12-02
 
 ### Fixed
