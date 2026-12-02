@@ -1,0 +1,249 @@
+"""A chat turn adds or changes a scene, on real Postgres (KRI-1730; the chat path of KRI-1713).
+
+From the KRI-1723 chain's two placed scenes on a phone Talking edit: a real chat turn
+(``submit_turn`` -> ``run_kria_turn``) with the real planner, copilot parser, gate and commit. The
+copilot's answers are HAND-WRITTEN in ``fixture.json`` (never recorded model output), so this
+proves what runs behind the ops, not that a live model picks them. The proposer and designer are
+replayed from the KRI-1723 fixture. The post-commit task runs when the chain says so; the phone's
+resume poll is the real change route with ``{}``. Driven by
+``tests/kria/test_scene_chat_postgres.py`` and ``scripts/kria/score_kri1730_scene_chat.py``
+(``make kria-replay FIXTURE=kri1730_scene_chat``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import copy
+import json
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+from sqlalchemy import select
+
+import app.routes.scene_sets as routes
+from app.agents._runtime import ModelClient, ModelInvocation
+from app.config import settings
+from app.database import AsyncSessionLocal, sync_session
+from app.kria import planner, scene_set
+from app.kria.api_schemas import SubmitTurnBody
+from app.kria.runtime import submit_turn
+from app.kria.scene_change import SceneChangeBody
+from app.models import CreationThread, CreationThreadEvent, CreatorAgentTurn, Job
+from app.services.client_protocol import bind_sending_build, unbind_sending_build
+
+# Imported before any world registers its backend: the task module installs the live one.
+from app.tasks import scene_sets as scene_set_tasks
+from tests.kria import scene_change_chain
+from tests.kria import scene_set_chain as chain
+
+FIXTURE_PATH = Path(__file__).parents[1] / "fixtures" / "kria_replay" / "kri1730_scene_chat"
+FIXTURE: dict[str, Any] = json.loads((FIXTURE_PATH / "fixture.json").read_text())
+
+
+class CopilotAnswers(ModelClient):
+    """The copilot's hand-written answers, one per chat turn, and every prompt it was sent."""
+
+    def __init__(self) -> None:
+        self.answers: list[dict[str, Any]] = []
+        self.prompts: list[str] = []
+
+    def invoke(self, *, model: str, prompt: str, **_: Any) -> ModelInvocation:
+        self.prompts.append(prompt)
+        return ModelInvocation(raw_text=json.dumps(self.answers.pop(0), ensure_ascii=False))
+
+
+def install(world: chain.World, monkeypatch) -> SimpleNamespace:  # noqa: ANN001
+    """Chat turns on the world's Talking edit: the runtime on, the creator's manifest fixed, the
+    copilot answering from ``CopilotAnswers``, and every broker call recorded."""
+    from app.tasks.kria_runtime import extract_kria_brief, run_kria_turn
+    from tests.kria.test_creative_brief import _MANIFEST
+
+    for name, value in {
+        "kria_runtime_v2_enabled": True,
+        "kria_creative_brief_enabled": False,
+        "kria_clip_understanding_enabled": False,
+        "clip_intents_enabled": False,
+        "main_creator_agent_enabled": True,
+    }.items():
+        monkeypatch.setattr(settings, name, value)
+    manifest = _MANIFEST.model_copy(update={"item_id": str(world.item_id)})
+    resolver = AsyncMock(return_value=(manifest, []))
+    monkeypatch.setattr(planner, "resolve_item_creator_context", resolver)
+    monkeypatch.setattr("app.services.creator_sessions.resolve_item_creator_context", resolver)
+    copilot = CopilotAnswers()
+    monkeypatch.setattr("app.routes._copilot.default_client", lambda: copilot)
+    rig = SimpleNamespace(copilot=copilot, published=[], enqueued=[], extracted=[])
+    monkeypatch.setattr(
+        run_kria_turn, "apply_async", lambda *a, **k: rig.published.append((a, k)), raising=False
+    )
+    monkeypatch.setattr(
+        extract_kria_brief,
+        "apply_async",
+        lambda *a, **k: rig.extracted.append((a, k)),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        scene_set_tasks.run_chat_scene_actions,
+        "apply_async",
+        lambda *a, **k: rig.enqueued.append(k["kwargs"]),
+        raising=False,
+    )
+    monkeypatch.setattr("app.tasks.kria_runtime.nudge_kria_observer", lambda *a: None)
+    with sync_session() as db:
+        job = db.get(Job, world.job_id, with_for_update=True)
+        plan = copy.deepcopy(job.assembly_plan)
+        for variant in plan["variants"]:
+            variant["render_status"] = "ready"
+        job.assembly_plan = plan
+        db.commit()
+    return rig
+
+
+def speak(world: chain.World, language: str | None) -> None:
+    """The chat's language so far, as an earlier turn would have stored it."""
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        state = dict(thread.state or {})
+        if language is None:
+            state.pop("reply_language", None)
+        else:
+            state["reply_language"] = language
+        thread.state = state
+        db.commit()
+
+
+def answer_for(spec: dict[str, Any], card: str | None = None) -> dict[str, Any]:
+    raw = json.dumps(spec["copilot"], ensure_ascii=False)
+    return json.loads(raw.replace("{card}", card or ""))
+
+
+async def submit(world: chain.World, message: str, *, protocol: int | None) -> str:
+    """The creator's message from a build at ``protocol`` naming the features the world set."""
+    with sync_session() as db:
+        revision = int(db.get(CreationThread, world.thread_id).revision)
+    token = bind_sending_build(protocol)
+    try:
+        async with AsyncSessionLocal() as db:
+            accepted, _published = await submit_turn(
+                db,
+                thread_id=world.thread_id,
+                creator_id=world.user_id,
+                body=SubmitTurnBody(
+                    message=message,
+                    client_event_id=f"chat-{uuid.uuid4().hex}",
+                    expected_thread_revision=revision,
+                ),
+            )
+    finally:
+        unbind_sending_build(token)
+    return str(accepted.turn_id)
+
+
+async def run_turn(turn_id: str) -> dict[str, str]:
+    """The worker's run, in a context of its own: no request's protocol or features."""
+    from app.tasks.kria_runtime import run_kria_turn
+
+    return await asyncio.to_thread(contextvars.Context().run, run_kria_turn.run, turn_id)
+
+
+async def run_enqueued(rig: SimpleNamespace) -> list[list[str]]:
+    """The post-commit task, for everything the turns enqueued so far."""
+    jobs, rig.enqueued[:] = list(rig.enqueued), []
+    return [
+        await asyncio.to_thread(
+            contextvars.Context().run, scene_set_tasks.run_chat_scene_actions.run, **kwargs
+        )
+        for kwargs in jobs
+    ]
+
+
+async def chat(
+    world: chain.World,
+    rig: SimpleNamespace,
+    spec: dict[str, Any],
+    *,
+    card: str | None = None,
+    protocol: int | None = chain.PROTOCOL,
+) -> dict[str, Any]:
+    """One chat turn with the copilot's hand-written answer: the reply and what it carried."""
+    rig.copilot.answers.append(answer_for(spec, card))
+    speak(world, spec.get("language"))
+    turn_id = await submit(world, spec["message"], protocol=protocol)
+    status = await run_turn(turn_id)
+    with sync_session() as db:
+        turn = db.get(CreatorAgentTurn, uuid.UUID(turn_id))
+        reply = db.scalar(
+            select(CreationThreadEvent)
+            .where(CreationThreadEvent.id == turn.observed_event_id)
+            .limit(1)
+        )
+        return {
+            "turn_id": turn_id,
+            "status": status["status"],
+            "reply": reply.content if reply is not None else None,
+            "scene_actions": (turn.plan_json or {}).get("scene_actions"),
+            "enqueued": len(rig.enqueued),
+        }
+
+
+async def resume(world: chain.World, card_id: str, change_id: str) -> Any:
+    """The phone's resume poll of a change it did not start (``{}``)."""
+    return await chain.call(
+        world, routes.change_scene, card_id, uuid.UUID(change_id), SceneChangeBody()
+    )
+
+
+def scene_sets(world: chain.World) -> dict[str, Any]:
+    with sync_session() as db:
+        return copy.deepcopy(
+            (db.get(CreationThread, world.thread_id).state or {}).get(scene_set.STATE_KEY) or {}
+        )
+
+
+def chat_sets(world: chain.World) -> list[dict[str, Any]]:
+    return [rec for rec in scene_sets(world).values() if rec["origin"] == "chat"]
+
+
+def shown(world: chain.World, operation_id: str) -> list[str]:
+    op = next(op for op in chain.operations(world) if str(op.id) == operation_id)
+    return [node.get("text") for node in op.scene_doc["nodes"]]
+
+
+async def placed(world: chain.World) -> list[Any]:
+    """The KRI-1723 chain's two placed scenes, as their rows (picked order)."""
+    _set_id, rows = await scene_change_chain.placed(world)
+    return rows
+
+
+def row_of(world: chain.World, card_id: str) -> dict[str, Any]:
+    """The ready row whose scene ``card_id`` shows."""
+    return next(
+        row
+        for rec in scene_sets(world).values()
+        for row in rec["scenes"]
+        if row.get("placement_id") == card_id and row["state"] == "ready"
+    )
+
+
+def changes(world: chain.World, card_id: str) -> list[dict[str, Any]]:
+    return row_of(world, card_id).get("changes") or []
+
+
+def copilot_saw(rig: SimpleNamespace) -> str:
+    """The prompt of the newest copilot call."""
+    return rig.copilot.prompts[-1]
+
+
+async def make_change(world: chain.World, rig: SimpleNamespace, card_id: str) -> dict[str, Any]:
+    """Run what a chat turn enqueued, then the phone's resume poll until the render, the render,
+    and the poll that swaps the card: the change as the row ends up."""
+    await run_enqueued(rig)
+    (change,) = [c for c in changes(world, card_id) if c["state"] == "making"]
+    await resume(world, card_id, change["id"])
+    chain.render_pending(world)
+    await resume(world, card_id, change["id"])
+    return next(c for c in changes(world, card_id) if c["id"] == change["id"])

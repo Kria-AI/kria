@@ -6532,6 +6532,19 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 from app.tasks.scene_sets import enqueue_planned_scene_set  # noqa: PLC0415
 
                 enqueue_planned_scene_set(snapshot["thread_id"], creator_id=snapshot["creator_id"])
+            if planned.plan.scene_actions and (
+                planned.plan.mode == "respond" or not completion.response_only
+            ):
+                # KRI-1730: the scene asks this turn's reply names start after the commit that
+                # carries them (flag-checked, enqueue-only, never raises; no turn status, lease or
+                # promotion changes).
+                from app.tasks.scene_sets import enqueue_chat_scene_actions  # noqa: PLC0415
+
+                enqueue_chat_scene_actions(
+                    snapshot["thread_id"],
+                    creator_id=snapshot["creator_id"],
+                    actions=planned.plan.scene_actions,
+                )
             if planned.defer_brief:
                 try:
                     extract_kria_brief.apply_async(
