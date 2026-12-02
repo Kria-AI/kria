@@ -50,6 +50,17 @@ Failure list (written before the code; ``tests/routes/test_scene_change.py`` run
   C16 (KRI-1715) a scene that plays as its own part (a ``segment`` row) is not changed: every kind
       fails as placement_refused before anything is designed, rendered or counted, and the scene
       stays. Changing it would need remove, then add (the pause takes the new scene's length).
+  C17 Try again tells the designer the scene the card shows (its background, node and part
+      kinds, and its words under ``untrusted``) and asks for a clearly different one, for the
+      same prompt, passage, card and window. The designer's own repair turn keeps the ask.
+  C18 Edit prompt, Edit words and a first make tell the designer no earlier scene: their
+      requests are byte-identical to the ones sent before Try again learned it.
+  C19 a scene whose stored document cannot be read (an older schema, or an empty one) is tried
+      again as before: designed with no earlier scene, never refused for it.
+  C20 a second Try again is told about the scene the card shows now (the first Try again's), not
+      the scene first placed.
+  C21 a Try again whose render fails its frame check is remade (KRI-1732) still told the earlier
+      scene, with the failed render as its repair.
 """
 
 from __future__ import annotations

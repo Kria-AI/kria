@@ -84,7 +84,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from sqlalchemy import func, or_, select
@@ -105,6 +105,9 @@ from app.services.scene_frame_check import FRAMES_FAILED, after_fail
 from app.services.scene_host import SceneHost, speaks
 from app.services.scene_ideas import SceneIdeas
 from app.services.scene_placement import BUSY, PlacementRefused, SegmentNotPossible
+
+if TYPE_CHECKING:
+    from app.agents.scene_designer import EarlierScene
 
 log = structlog.get_logger()
 
@@ -507,10 +510,12 @@ class SceneSetBackend:
         event_id: uuid.UUID,
         take: SceneTake,
         window: tuple[float, float],
+        earlier: EarlierScene | None = None,
     ) -> GeneratedMediaOperation | SceneMade:
         """The paid step, then the scene's operation. Runs with no row lock held. On a Montage
         (KRI-1717) the passage is her own prompt spread over the clip's length ``L``, so the scene
-        is designed at exactly ``L`` and nothing but her prompt grounds it."""
+        is designed at exactly ``L`` and nothing but her prompt grounds it. ``earlier`` is the
+        scene Try again replaces (KRI-1713)."""
         from app.agents.scene_designer import SceneDesignInput  # noqa: PLC0415
         from app.services import scene_pictures  # noqa: PLC0415
         from app.services.scene_clips import prompt_passage  # noqa: PLC0415
@@ -529,6 +534,7 @@ class SceneSetBackend:
                 else _passage(take.words, start_s, length_s)
             ),
             pictures=pictures,
+            earlier=earlier,
         )
         if montage:
             _trace_clip_length(take)
@@ -598,12 +604,14 @@ class SceneSetBackend:
         # A document already rendered and refused would fail the same way: skip to ``instead``.
         if instead is not None and _seen(placed.doc, refused):
             return instead()
+        # A remake keeps Try again's earlier scene; every other request stores what it did before.
+        dropped = {"repair"} if design_input.earlier is not None else {"repair", "earlier"}
         ask = FrameCheckAsk(
             stage=stage,
             idea=prompt[:600],
             language=design_input.language,
             job_id=job_id,
-            design=design_input.model_dump(mode="json", exclude={"repair"}),
+            design=design_input.model_dump(mode="json", exclude=dropped),
         )
         return self._request(
             owner_id, item_id, event_id, prompt, title, placed.doc, placed.summary, ask
@@ -861,6 +869,7 @@ class SceneSetBackend:
     ) -> SceneMade:
         """Poll before pay, as a make does. The words come from the card's window as the draft
         holds it now, so a card the creator moved gets a scene for its new passage."""
+        from app.agents.scene_designer import earlier_scene  # noqa: PLC0415
         from app.pipeline.scene_words import reword  # noqa: PLC0415
         from app.services.generated_scenes import (  # noqa: PLC0415
             generated_scenes_available,
@@ -920,7 +929,13 @@ class SceneSetBackend:
                 return SceneMade("failed", failure_code="passage_gone")
             else:
                 designed = self._design(
-                    owner_id, item_id, change, event_id, take, (start_s, end_s - start_s)
+                    owner_id,
+                    item_id,
+                    change,
+                    event_id,
+                    take,
+                    (start_s, end_s - start_s),
+                    earlier_scene(stored) if change.kind == "again" else None,
                 )
             if isinstance(designed, SceneMade):
                 return designed
