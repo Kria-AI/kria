@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.122.0] - 2026-12-02
+
+### Changed
+- test(slides): KRI-1742 reopen check compares the caption; evidence starts clean (#2660) <!-- release-pr: 2660 -->
+
 ## [0.91.121.0] - 2026-12-02
 
 ### Changed
