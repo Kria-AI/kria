@@ -13316,12 +13316,14 @@ def _run_phone_subtitled_job(
                     from app.services import planned_scenes  # noqa: PLC0415
 
                     try:
-                        scene_cards_planned, scene_receipt = planned_scenes.scene_cards(
-                            planned_scenes.ready_for_job(_sync_session, job_id=job_id),
-                            words=raw_words or [],
-                            take_s=float(probe.duration_s),
-                            taken=[(float(card.start_s), float(card.end_s)) for card in beat_cards],
-                        )
+                        ready_scenes = planned_scenes.ready_for_job(_sync_session, job_id=job_id)
+                        if ready_scenes:
+                            scene_cards_planned, scene_receipt = planned_scenes.scene_cards(
+                                ready_scenes,
+                                words=raw_words or [],
+                                take_s=float(probe.duration_s),
+                                taken=[(float(c.start_s), float(c.end_s)) for c in beat_cards],
+                            )
                     except OperationalError:
                         raise  # transient DB -> Celery autoretry, never a lane drop
                     except Exception as exc:  # noqa: BLE001 - scenes never fail the video
