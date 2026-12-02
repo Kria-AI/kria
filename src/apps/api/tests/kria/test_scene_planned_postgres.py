@@ -43,8 +43,6 @@ from app.services.scene_set_open import open_planned_set, open_server_set
 from tests.kria import scene_planned_chain as chain
 from tests.services.scene_harness import require_test_database
 
-pytestmark = pytest.mark.journey("kri-1716-scene-planned")
-
 require_test_database()
 
 
