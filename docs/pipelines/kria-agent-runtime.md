@@ -1766,5 +1766,6 @@ Guard: `tests/routes/test_overlay_thread_events.py` (the failure-mode list is it
 Generated scenes are proposed, picked and made in the chat with the same shape as `overlay_set`: the whole
 set in every event, `thread.state["scene_sets"]` as bookkeeping, `scene_set.visible_events` keeping an older build
 from decoding it. Differences: the first event already carries the ideas (text only, nothing rendered or spent),
-rows wait in `idea` until the creator's one pick, and the server may open a set itself in a quiet thread. Gate,
-event, routes and the unwired backend seam: [`scene-sets`](scene-sets.md).
+rows wait in `idea` until the creator's one pick, and the server may open a set itself in a quiet thread. Before
+the first video it also offers one beside the render approval (KRI-1716), enqueued after the draft commit; the
+approval is never held. Gate, event, routes and the backend seam: [`scene-sets`](scene-sets.md).
