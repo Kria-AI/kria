@@ -34,13 +34,14 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from app.pipeline.scene_doc import SCENE_FPS
+
 SCENE_CLIP_FIELD = "scene_clip"
 SLOT_PREFIX = "scene-"
 DEFAULT_LENGTH_S = 3.0
 MIN_LENGTH_S = 2.0
 MAX_LENGTH_S = 4.0
-FPS = 30
-FRAME_S = 1.0 / FPS
+FRAME_S = 1.0 / SCENE_FPS
 
 
 def slot_id(asset_id: object) -> str:
@@ -48,7 +49,7 @@ def slot_id(asset_id: object) -> str:
 
 
 def whole_frames(seconds: float) -> float:
-    return round(seconds * FPS) / FPS
+    return round(seconds * SCENE_FPS) / SCENE_FPS
 
 
 # -- where ---------------------------------------------------------------------------------------
