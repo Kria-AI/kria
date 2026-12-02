@@ -136,6 +136,7 @@ def seed(
     features: tuple[str, ...] = (SCENE_SETS_FEATURE,),
     protocol: int | None = PROTOCOL,
     approval: bool = True,
+    message: bool = True,
 ) -> World:
     """A creator's Talking take before its first video, her request, and the draft turn's
     commit: a strategy draft and its render approval waiting on her."""
@@ -189,6 +190,10 @@ def seed(
                 },
             }
         ]
+        item_id = item.id
+        if not message:
+            db.commit()
+            return _world(monkeypatch, user_id, thread_id, item_id)
         thread.revision += 1
         stamp: dict[str, Any] = {"turn_status": "completed"}
         if protocol is not None:
@@ -243,8 +248,11 @@ def seed(
                     status="pending",
                 )
             )
-        item_id = item.id
         db.commit()
+    return _world(monkeypatch, user_id, thread_id, item_id)
+
+
+def _world(monkeypatch, user_id, thread_id, item_id) -> World:  # noqa: ANN001
     set_client_features(SCENE_SETS_FEATURE)
     replay = Replay()
     replay.ideas = FIXTURE["proposer_answer"]
@@ -475,6 +483,43 @@ def first_video_scenes(job: Any) -> list[dict[str, Any]]:
     ]
 
 
+def approved(world: World) -> None:
+    """Her approval was decided (the render it starts is not needed here)."""
+    with sync_session() as db:
+        for row in db.scalars(
+            select(CreatorAgentApproval).where(CreatorAgentApproval.thread_id == world.thread_id)
+        ):
+            row.status = "approved"
+        db.commit()
+
+
+def creator_says(world: World, text: str) -> None:
+    _append(world, role="user", event_type="user_message", content=text, payload={})
+
+
+def _append(world: World, *, role: str, event_type: str, content: str, payload: dict) -> None:
+    with sync_session() as db:
+        thread = db.get(CreationThread, world.thread_id, with_for_update=True)
+        sequence = db.scalar(
+            select(func.max(CreationThreadEvent.sequence)).where(
+                CreationThreadEvent.thread_id == world.thread_id
+            )
+        )
+        thread.revision += 1
+        db.add(
+            CreationThreadEvent(
+                thread_id=world.thread_id,
+                sequence=sequence + 1,
+                revision=thread.revision,
+                role=role,
+                event_type=event_type,
+                content=content,
+                payload=payload,
+            )
+        )
+        db.commit()
+
+
 def video_made(world: World, generation: str) -> None:
     with sync_session() as db:
         thread = db.get(CreationThread, world.thread_id, with_for_update=True)
@@ -588,17 +633,18 @@ async def run_done_when(world: World) -> dict[str, Any]:
     assets = scene_assets(world)
     played = first_video_scenes(job)
     scene_ids = set(assets.values())
-    in_video = sorted(p["window"] for p in played if p["asset_id"] in scene_ids)
+    by_asset = {p["asset_id"]: p["window"] for p in played}
     check(
         "the first video carries both scenes, full screen and muted",
-        {p["asset_id"] for p in played if p["asset_id"] in scene_ids} == scene_ids
+        set(by_asset) >= scene_ids
         and all(p["muted"] for p in played if p["asset_id"] in scene_ids),
         played,
     )
+    rendered = {prompt: by_asset.get(asset) for prompt, asset in assets.items()}
     check(
-        "each scene starts where the real words say its quote",
-        in_video == expect["first_video_windows"],
-        {"rendered": in_video, "estimate_before_render": expect["estimate_windows"]},
+        "each scene starts where the real words say its own quote",
+        rendered == expect["first_video_windows"],
+        {"rendered": rendered, "estimate_before_render": expect["estimate_windows"]},
     )
     variant = job.assembly_plan["variants"][0]
     receipt = (variant.get("phone_lane_receipt") or {}).get("scenes") or {}

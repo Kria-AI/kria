@@ -11,14 +11,14 @@
       "check": "one ask, and the scene her request named is already picked",
       "ok": true,
       "evidence": {
-        "dc432fc2-2b84-5030-b83e-da1868fdeb0a": [
+        "bb87e5de-0a09-531e-ad0c-dc0c4b450d60": [
           "making",
           [
             "Our 4-3-3"
           ],
           4
         ],
-        "da74270a-510c-5866-8b5a-b193750081bf": [
+        "f7fb6e3d-e92a-5b2d-a452-a49e48cdc24b": [
           "ideas",
           [
             "Three in a row",
@@ -94,7 +94,7 @@
       "ok": true,
       "evidence": [
         {
-          "asset_id": "ebad46ea-db94-43ca-b74d-41dbc289ed63",
+          "asset_id": "aefd1481-7cfb-4ae9-99cd-83d58aa675bb",
           "window": [
             6.5,
             9.5
@@ -102,7 +102,7 @@
           "muted": true
         },
         {
-          "asset_id": "087b0741-bbc2-42a5-99f8-3d08e79b3913",
+          "asset_id": "0b7b60e6-5cf5-4b5e-8a41-267bdcbae8b4",
           "window": [
             10.1,
             13.1
@@ -112,19 +112,19 @@
       ]
     },
     {
-      "check": "each scene starts where the real words say its quote",
+      "check": "each scene starts where the real words say its own quote",
       "ok": true,
       "evidence": {
-        "rendered": [
-          [
+        "rendered": {
+          "The 4-3-3 drawn on a pitch": [
             6.5,
             9.5
           ],
-          [
+          "A big 12 on a scoreboard": [
             10.1,
             13.1
           ]
-        ],
+        },
         "estimate_before_render": [
           [
             6.2,
@@ -143,15 +143,15 @@
       "evidence": {
         "placed": [
           {
-            "scene_id": "18a954c1-5ac9-4990-be60-6e94ec7fe4fa",
-            "card_id": "scene-aa7b3079-f9e8-449d-a302-a641ef845409",
+            "scene_id": "e5757402-a3b5-4f2b-b294-229698993b42",
+            "card_id": "scene-db21474f-9670-410e-8f9b-19743734377e",
             "start_s": 6.5,
             "end_s": 9.5,
             "regrounded": true
           },
           {
-            "scene_id": "2d40f4ae-0939-4a5b-a15e-8951923b101c",
-            "card_id": "scene-8fbfffd6-e452-4418-b396-2f023d75660f",
+            "scene_id": "603eadc0-79e9-4c72-92ee-cbab1c5aec07",
+            "card_id": "scene-8cdd07b1-87ed-477a-b16b-2f156273b66c",
             "start_s": 10.1,
             "end_s": 13.1,
             "regrounded": true
@@ -169,7 +169,7 @@
           [
             "Our 4-3-3",
             "ready",
-            "scene-aa7b3079-f9e8-449d-a302-a641ef845409"
+            "scene-db21474f-9670-410e-8f9b-19743734377e"
           ],
           [
             "Three in a row",
@@ -179,7 +179,7 @@
           [
             "12 goals",
             "ready",
-            "scene-8fbfffd6-e452-4418-b396-2f023d75660f"
+            "scene-8cdd07b1-87ed-477a-b16b-2f156273b66c"
           ],
           [
             "Training days",
@@ -193,14 +193,14 @@
       "check": "no second set is offered for the first video",
       "ok": true,
       "evidence": [
-        "da74270a-510c-5866-8b5a-b193750081bf",
-        "dc432fc2-2b84-5030-b83e-da1868fdeb0a"
+        "bb87e5de-0a09-531e-ad0c-dc0c4b450d60",
+        "f7fb6e3d-e92a-5b2d-a452-a49e48cdc24b"
       ]
     }
   ],
   "first_video_scenes": [
     {
-      "asset_id": "ebad46ea-db94-43ca-b74d-41dbc289ed63",
+      "asset_id": "aefd1481-7cfb-4ae9-99cd-83d58aa675bb",
       "window": [
         6.5,
         9.5
@@ -208,7 +208,7 @@
       "muted": true
     },
     {
-      "asset_id": "087b0741-bbc2-42a5-99f8-3d08e79b3913",
+      "asset_id": "0b7b60e6-5cf5-4b5e-8a41-267bdcbae8b4",
       "window": [
         10.1,
         13.1
@@ -218,12 +218,12 @@
   ],
   "operations": [
     {
-      "id": "aa7b3079-f9e8-449d-a302-a641ef845409",
+      "id": "db21474f-9670-410e-8f9b-19743734377e",
       "state": "ready",
       "prompt": "The 4-3-3 drawn on a pitch"
     },
     {
-      "id": "8fbfffd6-e452-4418-b396-2f023d75660f",
+      "id": "8cdd07b1-87ed-477a-b16b-2f156273b66c",
       "state": "ready",
       "prompt": "A big 12 on a scoreboard"
     }

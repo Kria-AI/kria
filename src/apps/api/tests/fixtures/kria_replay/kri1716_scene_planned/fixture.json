@@ -42,7 +42,7 @@
     "offered": ["Three in a row", "12 goals", "Training days"],
     "ask_cap": 3,
     "designed_prompts": ["The 4-3-3 drawn on a pitch", "A big 12 on a scoreboard"],
-    "first_video_windows": [[6.5, 9.5], [10.1, 13.1]],
+    "first_video_windows": {"The 4-3-3 drawn on a pitch": [6.5, 9.5], "A big 12 on a scoreboard": [10.1, 13.1]},
     "estimate_windows": [[6.2, 9.2], [9.8, 12.8]]
   }
 }

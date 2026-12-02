@@ -30,7 +30,7 @@ scenes:
 | `proposer_answer` | The proposer's answer, replayed; the formation idea is `asked`. |
 | `designer_answers` | One answer per prompt. |
 | `pick` | The one idea she confirms. |
-| `expect` | The named and offered titles, the ask's cap, the prompts designed, the first video's windows (from `take.whisper`) and the earlier estimate it must not use. |
+| `expect` | The named and offered titles, the ask's cap, the prompts designed, each scene's window in the first video by its prompt (from `take.whisper`; swapping the two scenes fails it) and the earlier estimate it must not use. |
 
 The scorecard writes `.dev/kri1716-scene-planned/report.json` with each check and the first
 video's scene clips. Exit 0 means every check passed.

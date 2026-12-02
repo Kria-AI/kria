@@ -316,11 +316,37 @@ def open_planned_set(thread_id: uuid.UUID | str) -> str:
     return "opened"
 
 
+def _walked_away(db, thread_id: uuid.UUID, key: str, rec: dict[str, Any]) -> bool:  # noqa: ANN001
+    """An unanswered ask she typed past: a typed reply closes it on the phone, so it can no
+    longer be answered there."""
+    if rec["answer"] is not None:
+        return False
+    offered = db.scalar(
+        select(CreationThreadEvent.sequence).where(
+            CreationThreadEvent.thread_id == thread_id,
+            CreationThreadEvent.client_event_id == f"{scene_set.EVENT_TYPE}:{key}:1",
+        )
+    )
+    return offered is not None and bool(
+        db.scalar(
+            select(func.count())
+            .select_from(CreationThreadEvent)
+            .where(
+                CreationThreadEvent.thread_id == thread_id,
+                CreationThreadEvent.role == "user",
+                CreationThreadEvent.event_type == "user_message",
+                CreationThreadEvent.sequence > offered,
+            )
+        )
+    )
+
+
 def settle_planned(thread_id: uuid.UUID) -> bool:
     """When the thread's first video is made: bind its planned sets to it and settle every picked
     scene whose operation exists (never one that would need a design: the phone's make owns
-    that). True when the newest video is the one the planned sets were for, so the render-ready
-    open offers it nothing more."""
+    that). True when the newest video is the one the planned sets were for and their ask is still
+    hers to answer, so the render-ready open offers it nothing more; an ask she typed past is
+    offered again for the video."""
     with sync_session() as db:
         thread = _locked_thread(db, thread_id)
         video = newest_video(db, thread_id) if thread is not None else None
@@ -341,6 +367,11 @@ def settle_planned(thread_id: uuid.UUID) -> bool:
             ]
         thread.state = {**(thread.state or {}), scene_set.STATE_KEY: sets}
         owner_id, item_id = thread.creator_id, thread.active_plan_item_id
+        open_ask = not any(
+            _walked_away(db, thread_id, key, rec)
+            for key, rec in planned.items()
+            if rec["planned"] == "ideas"
+        )
         db.commit()
     backend = scene_backend.backend()
     for key, scene_id, attempt, spec in work if backend is not None else ():
@@ -360,4 +391,4 @@ def settle_planned(thread_id: uuid.UUID) -> bool:
                 db.rollback()
                 continue
             _write(db, thread, sets, [key])
-    return True
+    return open_ask

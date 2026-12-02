@@ -24,6 +24,8 @@ P14 The real words time the quote differently from the understanding: the scene 
     she says it; a quote the real words do not hold keeps the window it was designed for.
 P15 A video that is not the first: the planned sets stay with the first, and the render-ready
     open offers the new video as before.
+P16 She types a follow-up before answering: the phone closes the ask, so the made video is
+    offered scenes again instead of getting none.
 """
 
 from __future__ import annotations
@@ -334,3 +336,130 @@ def test_the_first_video_takes_no_scene_while_the_editor_cannot_show_its_card(mo
     assert len(planned_scenes.ready_for_job(sync_session, job_id=job_id)) == 1
     monkeypatch.setattr(settings, "phone_subtitled_editor_lanes_enabled", False)
     assert planned_scenes.ready_for_job(sync_session, job_id=job_id) == []
+
+
+def test_a_real_talking_draft_turn_offers_scenes_and_its_approval_still_stands(monkeypatch):
+    """The trigger and the never-held approval through the real turn: submit, the turn worker
+    (only the Main Creator's transport replayed), the planned open, then the real approve route
+    with the thread revision the approval card was read at."""
+    from types import SimpleNamespace
+
+    import httpx
+    from sqlalchemy import select
+
+    from app.agents._runtime import ModelInvocation
+    from app.auth import get_current_user
+    from app.config import settings
+    from app.database import sync_session
+    from app.kria.runtime import approval_fingerprint
+    from app.main import app
+    from app.models import CreationThread, CreatorAgentApproval
+    from app.services.client_protocol import (
+        bind_sending_build,
+        set_client_features,
+        unbind_sending_build,
+    )
+    from app.tasks.kria_runtime import run_kria_turn
+    from tests.kria.test_runtime_postgres_integration import _submit
+
+    for name in (
+        "kria_runtime_v2_enabled",
+        "main_creator_agent_enabled",
+        "kria_creative_brief_enabled",
+        "kria_brief_binding_enabled",
+    ):
+        monkeypatch.setattr(settings, name, True)
+    monkeypatch.setattr(settings, "kria_clip_understanding_enabled", False)
+    monkeypatch.setattr(settings, "ios_device_only_mode", False)
+    world = chain.seed(monkeypatch, message=False)
+    answer = {
+        "action": {
+            "kind": "propose_strategy",
+            "summary": "Your take with captions.",
+            "strategy": {**chain._strategy(), "target_duration_s": chain.TAKE_S},
+        },
+        "brief_updates": [],
+    }
+
+    class Transport:
+        def invoke(self, **_kwargs):  # noqa: ANN003, ANN202
+            return ModelInvocation(raw_text=json.dumps(answer))
+
+    monkeypatch.setattr("app.kria.planner.default_client", lambda: Transport())
+    enqueued: list[str] = []
+    monkeypatch.setattr(
+        "app.tasks.scene_sets.enqueue_planned_scene_set",
+        lambda thread_id, *, creator_id: enqueued.append(str(thread_id)),
+    )
+    published: list[str] = []
+    monkeypatch.setattr("app.routes.kria_runtime._publish_approval", published.append)
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=world.user_id, email="qa@test.local"
+    )
+    # Importing the task module installs the live backend; the provider stays replayed.
+    from app.services.scene_set_backend import SceneSetBackend
+
+    scene_backend.register_backend(SceneSetBackend(client=world.replay))
+
+    async def go() -> None:
+        with sync_session() as db:
+            revision = db.get(CreationThread, world.thread_id).revision
+        set_client_features(SCENE_SETS_FEATURE)
+        sender = bind_sending_build(chain.PROTOCOL)
+        try:
+            accepted = await _submit(
+                world.user_id, world.thread_id, chain.FIXTURE["request"], revision
+            )
+        finally:
+            unbind_sending_build(sender)
+        result = await asyncio.to_thread(run_kria_turn.run, accepted.turn_id)
+        assert result["status"] in {"completed", "awaiting_approval"}, result
+        assert enqueued == [str(world.thread_id)]
+        with sync_session() as db:
+            approval = db.scalar(
+                select(CreatorAgentApproval).where(
+                    CreatorAgentApproval.thread_id == world.thread_id,
+                    CreatorAgentApproval.status == "pending",
+                )
+            )
+            assert approval is not None
+            body = {
+                "expected_thread_revision": db.get(CreationThread, world.thread_id).revision,
+                "expected_draft_revision": approval.draft_revision,
+                "expected_approval_fingerprint": approval_fingerprint(approval),
+            }
+            approval_id = approval.id
+        assert open_planned_set(world.thread_id) == "opened"
+        ids = chain.set_ids(world)
+        named, ideas = _offer(world)
+        await chain.make(world, ids["named"], named["scenes"][0]["id"])
+        await chain.pick(world, ids["ideas"], picks=[(uuid.UUID(ideas["scenes"][1]["id"]), None)])
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                f"/creation-threads/{world.thread_id}/approvals/{approval_id}/approve", json=body
+            )
+        assert response.status_code == 200, response.text
+        assert published == [str(approval_id)]
+
+    try:
+        _run(go())
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_p16_an_ask_she_typed_past_is_offered_again_for_the_video(monkeypatch):
+    """With no Talking variant in this world, the render-ready open goes on to propose and stops
+    at ``not_offered``; ``planned`` would mean the video got no ask at all."""
+    world = chain.seed(monkeypatch)
+    assert open_planned_set(world.thread_id) == "opened"
+    chain.creator_says(world, "Make the captions bigger")
+    chain.approved(world)
+    chain.video_made(world, "first")
+    assert open_server_set(world.thread_id) == "not_offered"
+    control = chain.seed(monkeypatch)
+    assert open_planned_set(control.thread_id) == "opened"
+    chain.approved(control)
+    chain.video_made(control, "first")
+    assert open_server_set(control.thread_id) == "planned"
