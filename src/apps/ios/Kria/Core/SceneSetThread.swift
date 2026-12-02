@@ -304,8 +304,9 @@ struct ScenePickBody: Equatable, Encodable, Sendable {
 }
 
 /// The pick being made on an open ideas card: which ideas are ticked, the edited words of any, the creator's own
-/// prompts, the one prompt open in the editor, and the picture offer the card drew. The server takes at most `max_scenes` in all and a prompt of at
-/// most 500 code points (after runs of whitespace become one space), so the field stops there rather than send more.
+/// prompts, the one prompt open in the editor, and the picture offer the card drew. The server takes at most
+/// `max_scenes` in all and a prompt of at most 500 code points (after runs of whitespace become one space), so the
+/// field stops there rather than send more.
 struct ScenePickDraft: Equatable {
     static let maxPromptLength = 500
 
