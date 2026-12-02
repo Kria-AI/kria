@@ -1177,6 +1177,9 @@ enum EditorOpenIntent { case warm, open }
     /// KRI-719: a multi-clip Talking edit's footage cutaways, drawn over the speakers in the live preview
     /// only (never part of the document). Set with `resolvedSources`, cleared with it.
     private var previewTalkingCutaways: [NativePhoneTalkingSource.Cutaway] = []
+    /// KRI-1737: the Talking hydration of the open preview, kept so a document that arrives later (a chat draft that adds
+    /// or takes out a scene, a lane put back) pauses the take for its own scene rows. Cleared with `previewTalkingCutaways`.
+    private var talkingHydration: ((EditorDocument) throws -> EditorDocument)?
     private var sourcePreviewTask: Task<Void, Never>?
     private var sourcePreviewSequence = 0
     #if DEBUG
@@ -2467,6 +2470,16 @@ enum EditorOpenIntent { case warm, open }
             document.capabilities["clips.dim"] = EditorCapability(editable: true)
             cleanDocument = document
         }
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-scene-segments") {
+            // KRI-1737: the Talking hydration a phone-rendered variant gets on open, over the bundled take.
+            rendersOnDevice = true
+            previewVariant = ["resolved_archetype": .string("subtitled"), "render_destination": .string("device")]
+            let take = NativePhoneTalkingSource.Speaker(clipIndex: 0, duration: NativeEditorUITestFixtures.sceneSegmentTakeS)
+            let hydrate: (EditorDocument) throws -> EditorDocument = { try NativePhoneTalkingSource.hydrate($0, speakers: [take]) }
+            talkingHydration = hydrate
+            if let hydrated = try? hydrate(document) { document = hydrated }
+            cleanDocument = document
+        }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-talking-range") {
             // KRI-717 on a Talking edit: Save goes through the real request encoder to the stub transport, which
             // keeps the saved rows and captions so a relaunch reopens the saved windows.
@@ -2976,7 +2989,7 @@ enum EditorOpenIntent { case warm, open }
         let edit = snapshot.stagedChatEdit(over: Self.snapshotPreservingClipMetadata(draft), variant: variant, appliedRevision: appliedChatDraftRevision)
         Self.stagingLog.debug("draft received rev=\(snapshot.draftRevision, privacy: .public) applied=\(self.appliedChatDraftRevision ?? -1, privacy: .public) gen=\(variantBaseline(variant), privacy: .public) staged=\(edit.map { $0.sections.map(\.rawValue).sorted().joined(separator: ",") } ?? "skipped", privacy: .public)")
         guard let edit else { return nil }
-        var value = EditorDocument(snapshot: edit.snapshot)
+        var value = withScenePauses(EditorDocument(snapshot: edit.snapshot))
         value.revision.number = draft.revision
         value.userSong = editableUserSong(edit.userSong)
         var sections = edit.sections
@@ -2997,6 +3010,13 @@ enum EditorOpenIntent { case warm, open }
             state.windowEndS = edit.windowEndS
         }
         return state.isEmpty ? nil : state
+    }
+
+    /// KRI-1737: `value` with the take paused for its own scene rows. A row the hydration cannot place leaves the
+    /// document as it came, and the compiler refuses the preview rather than show a take that does not pause.
+    private func withScenePauses(_ value: EditorDocument) -> EditorDocument {
+        guard let talkingHydration else { return value }
+        return (try? talkingHydration(value)) ?? value
     }
 
     /// Show a staged chat edit as unsaved changes on top of the clean document.
@@ -3029,6 +3049,8 @@ enum EditorOpenIntent { case warm, open }
             copy(section, from: cleanDocument, into: &document)
             copy(section, from: cleanDocument, into: &staged)
         }
+        document = withScenePauses(document)
+        staged = withScenePauses(staged)
         chatStagedDocument = staged
         chatStagedSections.subtract(untouched)
         appliedChatDraftRevision = revision
@@ -4041,7 +4063,7 @@ enum EditorOpenIntent { case warm, open }
         player?.pause()
         player = nil
         finishedRenderURL = nil; finishedRenderPlayer = nil; finishedRenderIsCurrent = true
-        sourcePreview = nil; sourceCompiler = nil; sourcePool = nil; resolvedSources = nil; previewTalkingCutaways = []
+        sourcePreview = nil; sourceCompiler = nil; sourcePool = nil; resolvedSources = nil; previewTalkingCutaways = []; talkingHydration = nil
         liveSongVolumeActive = false; previewBuiltDocument = nil
         sourcePreviewState = .idle; sourcePreviewGeneration = nil
         resolvedAudio.removeAll()
@@ -4508,6 +4530,14 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// Account-free verification still uses the production compiler and compositor.
+    /// KRI-1737 fixture: the two chat drafts of `NativeEditorUITestFixtures.sceneSegmentChatDrafts`, staged one after the
+    /// other the way a chat turn's draft is (`applyStagedChatDocument`), each its own Undo step.
+    func stageSceneSegmentFixtureDrafts() {
+        for (index, draft) in NativeEditorUITestFixtures.sceneSegmentChatDrafts(over: cleanDocument).enumerated() {
+            applyStagedChatDocument((withScenePauses(draft), [.mediaOverlays, .captions]), revision: index + 1)
+        }
+    }
+
     func prepareFixtureSourcePreview(url: URL, delayedLoad: Bool = false, mediaSources: [String: ResolvedEditorSource] = [:], forceFailure: Bool = false,
                                       failure: Error = NativeEditorRenderError.missingVideoTrack) async {
         sourcePreviewSequence += 1
@@ -4761,7 +4791,7 @@ enum EditorOpenIntent { case warm, open }
         player?.pause()
         isPlaying = false
         resolvedSources = nil
-        previewTalkingCutaways = []
+        previewTalkingCutaways = []; talkingHydration = nil
         sourcePool = nil
         resolvedAudio = [:]
         deviceNarrationResolutionGeneration = nil
@@ -4920,6 +4950,7 @@ enum EditorOpenIntent { case warm, open }
                 chatStagedDocument = try chatStagedDocument.map(hydrateTalking)
                 undoStack = try undoStack.map(hydrateTalking)
                 redoStack = try redoStack.map(hydrateTalking)
+                talkingHydration = hydrateTalking
                 refreshDuration()
             }
             if !phoneNarratedSeeds.isEmpty {
@@ -5042,7 +5073,7 @@ enum EditorOpenIntent { case warm, open }
         sourcePreviewTask?.cancel()
         sourcePreviewSequence += 1
         resolvedSources = nil
-        previewTalkingCutaways = []
+        previewTalkingCutaways = []; talkingHydration = nil
         sourcePool = nil
         resolvedAudio.removeAll()
         deviceNarrationResolutionGeneration = nil
@@ -8693,21 +8724,28 @@ enum EditorOpenIntent { case warm, open }
     func mutateMediaOverlay(id: String, in document: inout EditorDocument, body: (inout EditorTimedEffect) -> Void) {
         if let index = document.phoneTimedCards.firstIndex(where: { $0.id == id }) {
             body(&document.phoneTimedCards[index])
-        } else if let index = document.mediaOverlays.firstIndex(where: { $0.id == id }) {
+        } else if let index = document.mediaOverlays.firstIndex(where: { $0.id == id }), !document.mediaOverlays[index].isSceneSegment {
             body(&document.mediaOverlays[index])
         }
+    }
+
+    /// KRI-1737: a scene the take pauses for shows on the timeline and can be selected, but nothing here moves, trims,
+    /// restyles or deletes it. Undo, or asking Kria to take it out, closes the gap with it.
+    func isSceneSegment(_ selection: EditorSelection?) -> Bool {
+        guard let selection, selection.kind == .mediaOverlay else { return false }
+        return document.mediaOverlays.contains { $0.id == selection.id && $0.isSceneSegment }
     }
 
     /// KRI-1141: a Talking picture card can turn (`editor_capabilities.media_overlay_tilt`) while its fit stays closed
     /// (`visual_editor_style`). Anything with the full style capability may turn; a card needs a pip card, not a cutaway.
     func canRotateVisual(_ selection: EditorSelection) -> Bool {
-        if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards { return false }
+        if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards || isSceneSegment(selection) { return false }
         return canEdit("visual_editor_style") || canEdit("media_overlay_tilt") && isOnTopCard(selection)
     }
 
     /// KRI-1264: the same for a Talking card's Zoom and Animation (`editor_capabilities.media_overlay_style`).
     func canStyleVisual(_ selection: EditorSelection) -> Bool {
-        if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards { return false }
+        if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards || isSceneSegment(selection) { return false }
         return canEdit("visual_editor_style") || canEdit("media_overlay_style") && isOnTopCard(selection)
     }
 
@@ -8757,7 +8795,7 @@ enum EditorOpenIntent { case warm, open }
     func visualLayerSelections(for selected: EditorSelection) -> [EditorSelection] {
         if selected.kind == .mediaOverlay {
             let lane = mediaOverlaySection(id: selected.id) == .phoneTimedCards ? document.phoneTimedCards : document.mediaOverlays
-            return lane.sorted { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) }
+            return lane.filter { !$0.isSceneSegment }.sorted { ($0.raw["z"]?.numberValue ?? 0) < ($1.raw["z"]?.numberValue ?? 0) }
                 .map { .init(kind: .mediaOverlay, id: $0.id) }
         }
         if selected.kind == .visualBlock {
@@ -8916,7 +8954,7 @@ enum EditorOpenIntent { case warm, open }
                 appendIfPersisted(EditorDeletion(kind: "sound_effect", id: selected.id), selection: selected, to: &document)
             }
         case .mediaOverlay:
-            guard mediaOverlay(id: selected.id) != nil else { return false }
+            guard mediaOverlay(id: selected.id) != nil, !isSceneSegment(selected) else { return false }
             let section = mediaOverlaySection(id: selected.id)
             transactDocument(section: section) { document in
                 if section == .phoneTimedCards { document.phoneTimedCards.removeAll { $0.id == selected.id } }
@@ -10506,8 +10544,10 @@ enum EditorOpenIntent { case warm, open }
         let sameBase = sameDestination && target.clean.revision.baseGeneration == cleanDocument.revision.baseGeneration
         let undoEntry = sameBase ? before : converged.undo
         if !sameDestination { discardPlaybackForNewJob() }
-        document = converged.document
-        cleanDocument = target.clean
+        // A new generation hydrates again when its preview is prepared; the same one keeps this hydration.
+        let paused: (EditorDocument) -> EditorDocument = sameBase ? withScenePauses : { $0 }
+        document = paused(converged.document)
+        cleanDocument = paused(target.clean)
         jobID = target.destination.job; variantKey = target.destination.variant; itemID = target.destination.item
         if let value = target.remoteETag { etag = value }
         if let value = target.legacySnapshot { legacyPromptSnapshot = value }
@@ -10516,7 +10556,7 @@ enum EditorOpenIntent { case warm, open }
             chatStagedDocument = nil; chatStagedSections = []; chatStagedHasNoManualBase = false
         } else {
             chatStagedHasNoManualBase = local == nil
-            chatStagedDocument = target.latest
+            chatStagedDocument = paused(target.latest)
             chatStagedSections = target.stagedSections
         }
         if !sameBase { undoStack.removeAll(); redoStack.removeAll() }
@@ -10539,7 +10579,8 @@ enum EditorOpenIntent { case warm, open }
             chatStagedHasNoManualBase = !changedSections.isEmpty
         }
         if let selected, selectionExists(selected) { selection = selected } else { selection = nil }
-        durationSourcesInvalidated = hasUnsavedChanges && (changedSections.contains(.timeline) || changedSections.contains(.carouselMoment))
+        durationSourcesInvalidated = hasUnsavedChanges && (changedSections.contains(.timeline) || changedSections.contains(.carouselMoment)
+            || NativePhoneTalkingSource.scenes(in: document) != NativePhoneTalkingSource.scenes(in: cleanDocument))
         setAuthoritativeDuration(Self.number(target.variant?["duration_s"]))
         refreshDuration()
         if creatorReplayed, converged.replacedCreatorEdits || (target.isNewVersion && converged.document != before) {
@@ -10721,7 +10762,10 @@ enum EditorOpenIntent { case warm, open }
     /// timeline is open (an authored Talking edit), in which case the ordinary timeline gate decides and a
     /// leaf an older server still sent must not close it.
     private var talkingRangeLeaf: EditorCapability? {
-        canEdit("timeline") ? nil : document.capabilities[NativePhoneTalkingSource.rangeCapabilityKey]
+        guard !canEdit("timeline") else { return nil }
+        // KRI-1737: a scene that pauses the take makes it a several-part edit, as the server says once it is saved.
+        if document.mediaOverlays.contains(where: \.isSceneSegment) { return EditorCapability(editable: false, reason: "talking_range_multi_clip") }
+        return document.capabilities[NativePhoneTalkingSource.rangeCapabilityKey]
     }
 
     /// A closed Talking Range answers a tap with its reason instead of a greyed-out dead end.
@@ -10840,7 +10884,7 @@ enum EditorOpenIntent { case warm, open }
                 guard let index = doc.soundEffects.firstIndex(where: { $0.id == id }) else { return }; body(&doc.soundEffects[index])
             case .mediaOverlay:
                 if let index = doc.phoneTimedCards.firstIndex(where: { $0.id == id }) { body(&doc.phoneTimedCards[index]) }
-                else if let index = doc.mediaOverlays.firstIndex(where: { $0.id == id }) { body(&doc.mediaOverlays[index]) }
+                else if let index = doc.mediaOverlays.firstIndex(where: { $0.id == id }), !doc.mediaOverlays[index].isSceneSegment { body(&doc.mediaOverlays[index]) }
             default: break
             }
         }
@@ -10869,7 +10913,7 @@ enum EditorOpenIntent { case warm, open }
         var layers: [(EditorSelection, Double, Int)] = []
         for (index, item) in document.textElements.enumerated() where !item.isReadOnly { layers.append((EditorSelection(kind: .text, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 300 + Double(index), 0)) }
         for (index, item) in document.visualBlocks.enumerated() { layers.append((EditorSelection(kind: .visualBlock, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 150 + Double(index), 1)) }
-        for (index, item) in document.previewMediaOverlays.enumerated() { layers.append((EditorSelection(kind: .mediaOverlay, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 200 + Double(index), 2)) }
+        for (index, item) in document.previewMediaOverlays.enumerated() where !item.isSceneSegment { layers.append((EditorSelection(kind: .mediaOverlay, id: item.id), Self.number(item.raw["z"] ?? item.raw["z_index"]) ?? 200 + Double(index), 2)) }
         return layers.sorted { lhs, rhs in lhs.1 == rhs.1 ? lhs.2 < rhs.2 : lhs.1 < rhs.1 }.map { ($0.0, $0.1) }
     }
 
@@ -10903,7 +10947,7 @@ enum EditorOpenIntent { case warm, open }
     @discardableResult
     private func beginTimedEdit(selection: EditorSelection, kind: TimedEditKind, edge: NativeTrimEdge?, gestureID: NativeTimelineGestureID? = nil) -> Bool {
         let operation = kind == .move ? "timing" : "trim"
-        guard !timelinePinching, activeTimedEdit == nil, activeTrim == nil,
+        guard !timelinePinching, activeTimedEdit == nil, activeTrim == nil, !isSceneSegment(selection),
               let section = section(for: selection),
               // KRI-589: a drawing's window moves and trims under the server's `drawings.trim` / `drawings.edit`.
               canEditOperation(section == .drawings ? ["drawings.trim", "drawings.edit"] : section == .phoneTimedCards ? ["timed_overlay"] : ["\(section.rawValue).\(operation)", section.rawValue], section: section),
@@ -11244,6 +11288,10 @@ enum EditorOpenIntent { case warm, open }
 
     private func refreshDirtyState() {
         changedSections.formUnion(explicitlyDirtySections)
+        // KRI-1737: with a scene pausing the take in either document Range is closed (the server calls it multi-clip),
+        // so the take's clips differ only by the pauses its rows put there. That is hydration, never a timeline edit.
+        let scenes = NativePhoneTalkingSource.scenes(in: document), savedScenes = NativePhoneTalkingSource.scenes(in: cleanDocument)
+        let clipsAreHydration = !(scenes.isEmpty && savedScenes.isEmpty)
         for section in EditorSection.allCases {
             // Compare typed lanes rather than their encoded envelopes. The
             // latter may intentionally contain compatibility mirrors (for
@@ -11251,7 +11299,8 @@ enum EditorOpenIntent { case warm, open }
             // differ in shape without representing a user edit.
             let differs: Bool
             switch section {
-            case .timeline: differs = !document.hasSameTimelineSlots(as: cleanDocument) || document.splitScreenSections != cleanDocument.splitScreenSections
+            case .timeline: differs = (!clipsAreHydration && !document.hasSameTimelineSlots(as: cleanDocument))
+                || document.splitScreenSections != cleanDocument.splitScreenSections
             case .text: differs = document.textElements != cleanDocument.textElements
             case .captions: differs = document.captionCues != cleanDocument.captionCues
             case .captionMeta: differs = document.captionMeta != cleanDocument.captionMeta
@@ -11277,7 +11326,7 @@ enum EditorOpenIntent { case warm, open }
             else if !explicitlyDirtySections.contains(section) { changedSections.remove(section) }
         }
         hasUnsavedChanges = !changedSections.isEmpty
-        durationSourcesInvalidated = changedSections.contains(.timeline) || changedSections.contains(.carouselMoment)
+        durationSourcesInvalidated = changedSections.contains(.timeline) || changedSections.contains(.carouselMoment) || scenes != savedScenes
     }
 
     private func legacyDraft(from value: EditorDocument) -> EditorDraft {

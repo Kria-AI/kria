@@ -195,6 +195,29 @@ final class SceneChatUITests: XCTestCase {
         shot(app, "kri1711-open-editor")
     }
 
+    /// KRI-1737: an idea that pauses the video says the video gets longer by the scene; one that plays over it says
+    /// nothing new. This build names `sceneSegments`, so the stand-in server places the pausing idea as its own part, and
+    /// the made row says so.
+    func testASceneThatPausesTheVideoSaysItGetsLongerBeforeAndAfterItIsMade() {
+        let app = launch(["KRIA_CHAT_SCENE_SEGMENT_IDEA": "1"])
+        openIdeas(app)
+        XCTAssertTrue(app.buttons["scene-idea-1"].label.contains("Plays on its own"), "the 68% idea pauses the video")
+        XCTAssertTrue(app.buttons["scene-idea-1"].label.contains("longer"))
+        XCTAssertFalse(app.buttons["scene-idea-2"].label.contains("Plays on its own"), "a cover idea plays over her video")
+        shot(app, "kri1737-ideas-mode")
+
+        app.buttons["scene-idea-1"].tap()
+        app.buttons["scene-idea-2"].tap()
+        XCTAssertEqual(app.buttons["scene-make"].label, "Make 2 scenes")
+        app.buttons["scene-make"].tap()
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-0"), contains: "Added"))
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-1"), contains: "Added"))
+        XCTAssertTrue(element(app, "scene-mode-0").label.contains("Plays on its own"), "placed as its own part of the video")
+        XCTAssertFalse(element(app, "scene-mode-1").exists, "the cover says nothing new")
+        reveal(element(app, "scene-state-1"), in: app)
+        shot(app, "kri1737-made-mode")
+    }
+
     func testAFourthSceneIsTheCapAndRetryPaysOnlyForTheFailedOne() {
         let app = launch(["KRIA_CHAT_SCENE_FAIL": "first"])
         openIdeas(app)

@@ -507,12 +507,31 @@ build at `scene_segments_min_client_protocol` that names `sceneSegments` in
 missing: the scene set places a `segment` idea as a cover over its quote (as before) and chat is
 not offered `add_scene_segment`. A Save keeps segments already pinned whatever the gate says.
 
-The floor is 999 (no build) until the iPhone editor previews a paused take and locks a segment row
-(it must never be dragged, trimmed or deleted by hand: only the op closes the gap). That change
-names `sceneSegments` and sets the floor with `scripts/bump-protocol.py scene-segments
---config-field scene_segments_min_client_protocol`. An older editor that opens a segment row
-draws it as a card on top of the take (its preview runs the take on under it) but saves it
-unchanged, so the export stays right.
+The floor is protocol 69 (KRI-1737), the first iPhone editor that previews a paused take and
+locks a segment row; it names `sceneSegments`. An older editor still gets the row (the editor read
+does not depend on the build) and draws it as a card, and its preview of a pinned scene is the
+finished MP4 (the receipt's scene row is not one of its clips). A Save that leaves the row as it
+is keeps the scene. A Save from a build without the feature that moves or deletes the row is a
+426 `client_update_required` (`scene_segments`): it cannot move the lanes after the scene.
+
+### The iPhone editor (KRI-1737)
+
+- **Preview.** `NativePhoneTalkingSource.hydrate` pauses the take for every segment row of the
+  document it hydrates, on the video clock (the server's `merge_pauses`: her own inserted clips
+  keep their take points). Under a scene the take holds one muted frame for the scene's length;
+  the compiler draws the row full screen over exactly that gap, under every card and caption. A
+  document whose gap disagrees with its row is not previewed (`unsupportedLane("scene segment")`).
+- **Chat drafts and Undo.** The session keeps the open preview's hydration and re-applies it to a
+  staged chat draft, a lane put back and a same-generation rebase, so adding or taking out a scene
+  opens or closes the gap; Undo restores the document before it, gap and all.
+- **Lock.** A segment row is listed on the timeline and can be selected, but it has no move or trim
+  handles, no canvas gestures, no layer order, style, rotation or remove; Range is closed while one
+  is in the document. Removal is Undo or chat (`remove_overlay`).
+- **Cards.** An idea that plays on its own says so and how much longer the video gets; a made
+  scene says so when it was placed that way (`placement_id` `scene-segment-`). A cover says nothing
+  new.
+- **Not closed yet.** The clip Tilt and Dim tools (both off by default) stay open while a scene
+  pauses the take; turning either on together with scenes needs that gate first.
 
 ### The opening scene and the hook rule
 
@@ -542,6 +561,9 @@ proposer changes.
 | A build without `sceneSegments`, or scenes off | Cover, as before; a Save keeps a pinned segment | `test_an_older_build...`, `test_a_save_keeps_a_pinned_scene...`, W16 |
 | A lane that cannot move (see 2) | Refused; the scene set places a cover | `test_a_lane_the_pause_cannot_move...` |
 | A scene file with no audio track | The engine plays silence (no gap in the take's audio, no sliver of it in the scene) | E2E |
+| A segment row dragged, trimmed or deleted on the iPhone | Not offered; Undo or chat takes it out | `NativeSceneSegmentUITests` |
+| A build without `sceneSegments` moves or deletes a row | 426 at Save; an untouched row saves | `test_an_older_build_keeps_a_scene_it_leaves_alone...` |
+| The iPhone preview of a paused take | The same checks as the export (`check --video preview.mp4`) | `SceneSegmentPreviewE2ETests` |
 
 Not handled: a chat turn that keeps the text unchanged (`preserve_text`) refuses a scene pause,
 because the pause moves the text rows; and ops after `add_scene_segment` in one bundle read the

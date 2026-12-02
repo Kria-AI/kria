@@ -28,18 +28,21 @@ enum SceneSetUITestFixture {
 
     static var isEnabled: Bool { environment["KRIA_CHAT_SCENE_SETS"] == "1" }
 
-    private static var ideas: [(title: String, shows: String, quote: String, start: Double, length: Double)] {
+    /// `KRIA_CHAT_SCENE_SEGMENT_IDEA=1`: the second idea pauses the video (`segment`, KRI-1737); otherwise every idea
+    /// plays over it.
+    private static var ideas: [(title: String, shows: String, quote: String, start: Double, length: Double, mode: String)] {
+        let second = environment["KRIA_CHAT_SCENE_SEGMENT_IDEA"] == "1" ? "segment" : "cover"
         if environment["KRIA_CHAT_SCENE_IDEAS"] == "long" {
             return [
-                ("İkinci yarıda dörtlü savunmadan üçlü savunmaya geçişin bütün hikâyesi", "Yeşil bir saha, on bir nokta 4-4-2'den 4-3-3'e kayıyor ve ortada büyük bir başlık beliriyor.", "ikinci yarıda dörtlü savunmayı bıraktık", 12, 4),
-                ("Topa sahip olma oranı yüzde altmış sekiz", "Büyük bir sayı sıfırdan altmış sekize sayıyor.", "الاستحواذ كان ثمانية وستين بالمئة", 31, 3),
-                ("Maçı değiştiren üç şey", "Her biri söylendiğinde beliren üç satırlık bir liste.", "üç şey değişti", 44, 6),
+                ("İkinci yarıda dörtlü savunmadan üçlü savunmaya geçişin bütün hikâyesi", "Yeşil bir saha, on bir nokta 4-4-2'den 4-3-3'e kayıyor ve ortada büyük bir başlık beliriyor.", "ikinci yarıda dörtlü savunmayı bıraktık", 12, 4, "cover"),
+                ("Topa sahip olma oranı yüzde altmış sekiz", "Büyük bir sayı sıfırdan altmış sekize sayıyor.", "الاستحواذ كان ثمانية وستين بالمئة", 31, 3, second),
+                ("Maçı değiştiren üç şey", "Her biri söylendiğinde beliren üç satırlık bir liste.", "üç şey değişti", 44, 6, "cover"),
             ]
         }
         return [
-            ("The 4-3-3 switch", "Eleven dots move from a 4-4-2 to a 4-3-3.", "a 4-3-3 after half-time", 12, 4),
-            ("68% of the ball", "A big number counts up to 68%.", "68 percent possession", 31, 3),
-            ("Three things that changed", "A list, one line as you say each.", "three things changed", 44, 6),
+            ("The 4-3-3 switch", "Eleven dots move from a 4-4-2 to a 4-3-3.", "a 4-3-3 after half-time", 12, 4, "cover"),
+            ("68% of the ball", "A big number counts up to 68%.", "68 percent possession", 31, 3, second),
+            ("Three things that changed", "A list, one line as you say each.", "three things changed", 44, 6, "cover"),
         ]
     }
 
@@ -78,8 +81,9 @@ enum SceneSetUITestFixture {
                 "scenes": rows, "scene_ids": rows.filter { $0["state"] as? String == "ready" }.compactMap { $0["id"] }]
     }
 
-    private static func row(id: String, title: String, shows: String, quote: String, start: Double?, length: Double?, own: Bool) -> [String: Any] {
-        ["id": id, "title": title, "shows": shows, "mode": "cover", "quote": quote,
+    private static func row(id: String, title: String, shows: String, quote: String, start: Double?, length: Double?, own: Bool,
+                            mode: String = "cover") -> [String: Any] {
+        ["id": id, "title": title, "shows": shows, "mode": mode, "quote": quote,
          "quote_start_s": start.map { $0 as Any } ?? NSNull(), "quote_end_s": start.map { ($0 + 2) as Any } ?? NSNull(),
          "start_s": start.map { $0 as Any } ?? NSNull(), "length_s": length.map { $0 as Any } ?? NSNull(), "own": own,
          "prompt": shows, "state": own ? "making" : "idea", "operation_id": NSNull(), "placement_id": NSNull(), "error_code": NSNull(),
@@ -91,7 +95,8 @@ enum SceneSetUITestFixture {
         guard isEnabled, thread["scene_fixture"] == nil, (thread["job"] as? [String: Any])?["status"] as? String == "ready" else { return nil }
         let setID = UUID().uuidString.lowercased()
         let rec: [String: Any] = ["answer": NSNull(), "scenes": ideas.map {
-            row(id: UUID().uuidString.lowercased(), title: $0.title, shows: $0.shows, quote: $0.quote, start: $0.start, length: $0.length, own: false)
+            row(id: UUID().uuidString.lowercased(), title: $0.title, shows: $0.shows, quote: $0.quote, start: $0.start, length: $0.length, own: false,
+                mode: $0.mode)
         }]
         thread["scene_fixture"] = ["set_id": setID, "rec": rec]
         return payload(setID, rec)
@@ -201,7 +206,9 @@ enum SceneSetUITestFixture {
         if environment["KRIA_CHAT_SCENE_FAIL"] == "first", index == picked.first, attempt == 0 {
             update { $0["state"] = "failed"; $0["error_code"] = "provider_rejected"; $0["retryable"] = true }
         } else {
-            update { $0["state"] = "ready"; $0["placement_id"] = "placement-\($0["id"] as? String ?? "")" }
+            // Like `scene_set_backend._pause_at`: a segment idea pauses the video only for a build naming `sceneSegments`.
+            let pauses = scenes[index]["mode"] as? String == "segment" && (features ?? "").split(separator: ",").contains("sceneSegments")
+            update { $0["state"] = "ready"; $0["placement_id"] = (pauses ? "scene-segment-" : "placement-") + ($0["id"] as? String ?? "") }
         }
         return (200, publish())
     }

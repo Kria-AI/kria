@@ -869,6 +869,11 @@ struct EditorTimedEffect: Codable, Equatable, Sendable {
         startS = pointS
         endS = Self.soundEffectDisplayEnd(pointS: pointS, raw: raw)
     }
+
+    /// KRI-1737: a scene the take pauses for (`media_overlays` row, `display_mode: "segment"`). The pause and every
+    /// lane after it moved when Kria placed it, so nothing here may move, trim or delete it by hand: Undo or chat
+    /// takes it out and closes the gap.
+    var isSceneSegment: Bool { raw["display_mode"]?.stringValue == "segment" }
 }
 
 struct EditorVisualBlock: Codable, Equatable, Sendable {

@@ -176,6 +176,10 @@ LANDSCAPE_INTRO_PREVIEW_PROTOCOL = 66
 SCENE_SET_PROTOCOL = 67
 SLIDE_PICTURE_DIRECTION_PROTOCOL = 68
 
+# KRI-1737: the first build whose editor previews a take paused for a scene and locks the
+# scene's row (it also names sceneSegments).
+SCENE_SEGMENTS_PROTOCOL = 69
+
 
 def caption_style_scope_supported() -> bool:
     protocol = current_client_protocol()

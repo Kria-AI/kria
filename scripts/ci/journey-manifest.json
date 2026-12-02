@@ -4612,6 +4612,28 @@
         "src/apps/ios/Tests/KriaTests/SceneChangeTests.swift",
         "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
       ]
+    },
+    {
+      "id": "kri-1737-scene-segments-iphone",
+      "needs_native": true,
+      "api_tests": "tests/routes/test_scene_segment_commit.py tests/kria/test_editor_capability_parity.py tests/test_client_protocol_single_source.py",
+      "xctests": [
+        "KriaTests/NativeEditorSourcesTests/testSceneSegmentRowsPauseTheTakeWhereTheyStart",
+        "KriaTests/NativeEditorSourcesTests/testSceneSegmentOnACutTakeBesideHerFootageOrSomewhereItCannotPlay",
+        "KriaTests/NativeEditorSourcesTests/testReceiptSceneRowsAreTheDocumentsRowsNotClipsFromThePool",
+        "KriaTests/NativeEditorRenderCompilerTests/testSceneSegmentPlaysFullScreenOverAMutedPauseOfTheTake",
+        "KriaUITests/NativeSceneSegmentUITests/testScenesPreviewAsTheirOwnPartsCannotBeDraggedAndUndoClosesTheirGaps",
+        "KriaUITests/SceneChatUITests/testASceneThatPausesTheVideoSaysItGetsLongerBeforeAndAfterItIsMade"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/NativeEditorSources.swift",
+        "src/apps/ios/Kria/Core/NativeEditorRenderCompiler.swift",
+        "src/apps/ios/Kria/Core/SceneSetThread.swift",
+        "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Tests/KriaTests/SceneSegmentPreviewE2ETests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeSceneSegmentUITests.swift",
+        "scripts/ios/generated-scene-render-e2e.py"
+      ]
     }
   ]
 }

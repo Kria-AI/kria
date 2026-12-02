@@ -32,6 +32,12 @@ window), and the export must show the NEW words where the old ones were. The wro
 control is the scene before the change: on the pixels where the two scenes differ, the export
 must match the new words and not the old ones.
 
+KRI-1737, `prepare --mode segment` also writes `editor-preview.json`: the sections and receipt the
+iPhone editor reads after the Save. `SceneSegmentPreviewE2ETests` builds the editor's live preview
+from it (the take paused for each scene row, the row drawn full screen over the gap), exports that
+with the same engine to `frames/preview.mp4`, and `check --video preview.mp4` runs the same checks
+on it, so the preview and the export are held to one expectation.
+
 Usage (API venv, it imports `app`; needs ffmpeg, ffprobe, deno and macOS `say` on PATH):
     src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --out DIR
     TEST_RUNNER_KRIA_E2E_DIR=DIR xcodebuild ... (printed by prepare)
@@ -526,6 +532,7 @@ def _segment_recipe(out: Path, speaker: PhoneSourceBinding, cues: list[dict]) ->
         project_editor_draft,
     )
     from app.services.phone_sources import PHONE_SOURCES_FIELD, PHONE_VISUALS_FIELD
+    from app.services.phone_subtitled_editor import project_phone_subtitled_editor_sections
 
     (opening, opening_meta), (between, between_meta) = (
         _scene_binding(out, name, frames) for name, frames in SEGMENT_SCENES
@@ -602,7 +609,18 @@ def _segment_recipe(out: Path, speaker: PhoneSourceBinding, cues: list[dict]) ->
         update={"base_generation": gj.variant_render_baseline(variant)}
     )
     gj.prepare_editor_commit(job, "subtitled", payload, user_id="owner", plan_item_id="item")
+    saved = job.assembly_plan["variants"][0]
+    receipt = ("resolved_archetype", "render_destination", "phone_insert_clips", "silence_cut")
     return {
+        "editor": {
+            # KRI-1737: what the iPhone editor reads after the Save: its sections and the receipt.
+            "sections": {
+                **project_phone_subtitled_editor_sections(job.assembly_plan, saved),
+                "caption_cues": saved["caption_cues"],
+                "caption_meta": {"enabled": True, "style": saved["voiceover_caption_style"]},
+            },
+            "variant": {key: saved[key] for key in receipt if key in saved},
+        },
         "recipe": device_status(job, "subtitled").request.recipe,
         "visuals": (opening, between),
         "meta": (opening_meta, between_meta),
@@ -744,6 +762,19 @@ def prepare_segment(args: argparse.Namespace) -> None:
         "caption_samples": caption_samples,
     }
     (out / "plan.json").write_text(json.dumps(plan, indent=2, default=str))
+    sections = built["editor"]["sections"]
+    rows = [r for r in sections.get("media_overlays") or [] if r.get("display_mode") == "segment"]
+    editor = {
+        **built["editor"],
+        "take": {"file": "take.mp4", "duration_s": _duration(take)},
+        "scene_files": {
+            row["id"]: meta["file"]
+            for row in rows
+            for visual, meta in zip(built["visuals"], built["meta"], strict=True)
+            if row["src_gcs_path"] == visual.gcs_path
+        },
+    }
+    (out / "editor-preview.json").write_text(json.dumps(editor, indent=2, default=str))
     for scene in plan["scenes"]:
         print(f"scene {scene['name']}: {scene['start_s']:.3f}-{scene['end_s']:.3f}s on the video")
     print(f"recipe {recipe.duration:.3f}s caps={required}")
@@ -844,10 +875,11 @@ def _marker_x(frame: Image.Image) -> float | None:
 
 def check_segment(args: argparse.Namespace, plan: dict) -> None:
     out: Path = args.out
-    export = out / "frames" / "talking_head.mp4"
+    export = out / "frames" / args.video
     if not export.exists():
         sys.exit(f"no export at {export}: run the simulator test first")
-    folder = out / "check"
+    name = Path(args.video).stem
+    folder = out / ("check" if args.video == "talking_head.mp4" else f"check-{name}")
     folder.mkdir(exist_ok=True)
     scenes = [(s["start_s"], s["end_s"]) for s in plan["scenes"]]
     (a0, a1), (b0, b1) = scenes
@@ -1005,6 +1037,12 @@ def main() -> None:
     )
     verify = sub.add_parser("check")
     verify.add_argument("--out", type=Path, required=True)
+    verify.add_argument(
+        "--video",
+        default="talking_head.mp4",
+        help="segment mode: the file under frames/ to check; preview.mp4 is the iPhone editor's "
+        "live preview of the same saved edit, exported (KRI-1737)",
+    )
     args = parser.parse_args()
     if args.command == "prepare":
         prepare_segment(args) if args.mode == "segment" else prepare(args)

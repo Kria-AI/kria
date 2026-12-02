@@ -33,6 +33,7 @@
     "NativeMontageLayoutUITests": "editor",
     "NativeMontagePreviewPlaybackUITests": "editor",
     "NativeQuickAddMenuUITests": "editor",
+    "NativeSceneSegmentUITests": "editor",
     "NativeSourceWindowUITests": "editor",
     "NativeSpeedUITests": "editor",
     "NativeTalkingRangeUITests": "editor",
