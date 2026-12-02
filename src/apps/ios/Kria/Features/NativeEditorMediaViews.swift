@@ -2091,6 +2091,11 @@ struct NativeMiniStrip: View {
     }
 
     private var clips: [EditorClip] { didCacheItems ? cachedClips : [] }
+    private var cleanupJoins: Set<Int> {
+        NativePhoneTalkingSource.cleanupJoinIndices(clips: clips, slots: session.document.clips,
+                                                    removed: session.speechCleanupRemovedSpans)
+    }
+
     private var timelineItems: [NativeEditorTimelineItem] { didCacheItems ? cachedItems : makeItems() }
     private var captionTextIDs: Set<String> { Set(session.document.textElements.filter(\.isCaption).map(\.id)) }
     private var textItems: [NativeEditorTimelineItem] {
@@ -2621,6 +2626,20 @@ struct NativeMiniStrip: View {
                         .onEnded { _ in playheadStartTime = nil })
                     .accessibilityLabel("Playhead")
                     .accessibilityIdentifier("native-editor-playhead")
+                if session.splitTrimHint == nil,
+                   let selected = clips.firstIndex(where: { $0.id == session.selectedClipID }),
+                   cleanupJoins.contains(selected) || cleanupJoins.contains(selected + 1) {
+                    Text("A cleanup cut joins this section to the recording.")
+                        .font(KriaFont.body(12).weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(KriaColor.ink, in: Capsule())
+                        .position(x: playheadX, y: 12)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("native-editor-cleanup-cut-hint")
+                }
                 if let hint = session.splitTrimHint {
                     Text(hint)
                         .font(KriaFont.body(12).weight(.semibold))
@@ -2730,29 +2749,44 @@ struct NativeMiniStrip: View {
     }
 
     private func filmstrip(width: CGFloat, playheadX: CGFloat, viewportGlobalRange: ClosedRange<CGFloat>) -> some View {
-        ZStack(alignment: .topLeading) {
+        let cleanupJoinSet = cleanupJoins
+        return ZStack(alignment: .topLeading) {
             Canvas { context, size in
-                for (index, clip) in clips.enumerated() {
-                    let frame = displayClipFrame(clip, index: index, playheadX: playheadX)
-                    guard frame.maxX >= 0, frame.minX <= size.width else { continue }
+                let joins = clipReorder == nil ? cleanupJoinSet : []
+                var index = 0
+                while index < clips.count {
+                    var last = index
+                    while last + 1 < clips.count && joins.contains(last + 1) { last += 1 }
+                    let firstFrame = displayClipFrame(clips[index], index: index, playheadX: playheadX)
+                    let lastFrame = displayClipFrame(clips[last], index: last, playheadX: playheadX)
+                    let frame = firstFrame.union(lastFrame)
                     let visible = frame.intersection(CGRect(origin: .zero, size: size))
-                    guard !visible.isNull, visible.width > 0 else { continue }
-                    // A blank block is drawn as its own flat colour; it has no frames to separate.
-                    let blank = clip.slotID.flatMap { id in session.document.clips.first { $0.id == id } }?.blankColor
-                    context.fill(
-                        Path(roundedRect: visible, cornerRadius: 8),
-                        with: .color(blank.map(nativeEditorColor) ?? (index.isMultiple(of: 2) ? KriaColor.mutedInk : KriaColor.zinc))
-                    )
-                    if blank != nil { continue }
-                    let frameCount = max(2, Int(frame.width / 24))
-                    for frameIndex in 1..<frameCount {
-                        let x = frame.minX + frame.width * CGFloat(frameIndex) / CGFloat(frameCount)
-                        guard x >= 0, x <= size.width else { continue }
-                        var line = Path()
-                        line.move(to: CGPoint(x: x, y: max(0, frame.minY + 8)))
-                        line.addLine(to: CGPoint(x: x, y: min(size.height - 8, frame.maxY - 8)))
-                        context.stroke(line, with: .color(.white.opacity(0.12)), lineWidth: 1)
+                    if !visible.isNull && visible.width > 0 {
+                        let blank = clips[index].slotID.flatMap { id in session.document.clips.first { $0.id == id } }?.blankColor
+                        context.fill(Path(roundedRect: frame, cornerRadius: 8),
+                                     with: .color(blank.map(nativeEditorColor) ?? (index.isMultiple(of: 2) ? KriaColor.mutedInk : KriaColor.zinc)))
+                        if blank == nil {
+                            let count = max(2, Int(frame.width / 24))
+                            for frameIndex in 1..<count {
+                                let x = frame.minX + frame.width * CGFloat(frameIndex) / CGFloat(count)
+                                guard x >= 0, x <= size.width else { continue }
+                                var line = Path()
+                                line.move(to: CGPoint(x: x, y: frame.minY + 8))
+                                line.addLine(to: CGPoint(x: x, y: frame.maxY - 8))
+                                context.stroke(line, with: .color(.white.opacity(0.12)), lineWidth: 1)
+                            }
+                            if last > index {
+                                for seam in (index + 1)...last {
+                                    let x = displayClipFrame(clips[seam], index: seam, playheadX: playheadX).minX
+                                    var mark = Path()
+                                    mark.move(to: CGPoint(x: x, y: frame.minY + 3))
+                                    mark.addLine(to: CGPoint(x: x, y: frame.maxY - 3))
+                                    context.stroke(mark, with: .color(.white.opacity(0.85)), lineWidth: 2)
+                                }
+                            }
+                        }
                     }
+                    index = last + 1
                 }
                 for gap in splitGaps {
                     let visible = gapFrame(gap, playheadX: playheadX).intersection(CGRect(origin: .zero, size: size))
@@ -2863,7 +2897,8 @@ struct NativeMiniStrip: View {
                     },
                     onTrailingDragXChange: { x in updateAutoScrollX(x) },
                     panelTitle: footageRows.titles[footageRows.row(slotID: clip.slotID)],
-                    showsEndHandle: footageRows.isMember(slotID: clip.slotID)
+                    showsEndHandle: footageRows.isMember(slotID: clip.slotID),
+                    isCleanupSection: cleanupJoinSet.contains(index) || cleanupJoinSet.contains(index + 1)
                 )
             }
             if clips.isEmpty {
@@ -3920,6 +3955,7 @@ private struct NativeClipSurface: View {
     /// A split member always carries its own end handle, so any panel can be shortened or extended without selecting
     /// it first. Ordinary clips show handles only while selected.
     var showsEndHandle = false
+    var isCleanupSection = false
 
     private let minimumDuration: TimeInterval = EditorLimits.minClipSeconds
 
@@ -3978,6 +4014,7 @@ private struct NativeClipSurface: View {
                 )
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(accessibilityPrefix)Clip \(index + 1), \(duration, specifier: "%.1f") seconds")
+                .accessibilityHint(isCleanupSection ? Text("A cleanup cut joins this section to the recording.") : Text(""))
                 .accessibilityValue(String(format: "%.3f", duration))
                 .accessibilityIdentifier("native-editor-clip-\(index + 1)")
                 .accessibilityAddTraits(isSelected ? AccessibilityTraits.isSelected : [])

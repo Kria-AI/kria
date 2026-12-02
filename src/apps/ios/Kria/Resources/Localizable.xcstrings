@@ -4000,6 +4000,22 @@
         }
       }
     },
+    "A cleanup cut joins this section to the recording." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Schnitt der Sprachbereinigung verbindet diesen Abschnitt mit der Aufnahme."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konuşma temizliği kesimi bu bölümü kayda bağlıyor."
+          }
+        }
+      }
+    },
     "A clip didn’t finish uploading. Retry or remove it, then save." : {
       "localizations" : {
         "de" : {

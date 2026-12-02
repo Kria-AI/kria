@@ -3,6 +3,25 @@ import UIKit
 
 @MainActor
 final class NativeEditorInspectorUITests: XCTestCase {
+    func testCleanupSectionsShowOneRecordingAndRemainSelectable() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-talking-range", "-ui-testing-editor-cleanup-group", "-ui-testing-editor-live-preview"]
+        app.launchEnvironment["UI_TEST_REDUCE_MOTION"] = "1"
+        app.launch()
+        let first = app.descendants(matching: .any)["native-editor-clip-1"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        first.tap()
+        XCTAssertTrue(app.staticTexts["native-editor-cleanup-cut-hint"].waitForExistence(timeout: 5))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Cleanup joins and selected section"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let second = app.descendants(matching: .any)["native-editor-clip-2"].firstMatch
+        XCTAssertTrue(second.exists)
+        second.tap()
+        XCTAssertTrue(app.staticTexts["native-editor-cleanup-cut-hint"].waitForExistence(timeout: 5))
+    }
+
     private struct SplitTimelineSnapshot {
         let rows: [[String: Any]]
         let sections: [[String: Any]]

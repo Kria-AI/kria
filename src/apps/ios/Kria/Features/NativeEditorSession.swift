@@ -777,6 +777,10 @@ enum EditorOpenIntent { case warm, open }
     }
     /// Narrated footage slows to fill its voiceover step (`timelineClips`).
     private var usesNarratedSourceFit: Bool { previewVariant["resolved_archetype"] == .string("narrated") }
+    var speechCleanupRemovedSpans: [(start: Double, end: Double)] {
+        NativePhoneTalkingSource.removedSpans(variant: previewVariant)
+    }
+
     var musicPlaybackMode: NativeMusicPlaybackMode { .init(variant: previewVariant) }
     /// The creator's own song, for the Sounds tab. The server's `user_song` wins; an
     /// older server falls back to the recipe's `song` clip.
@@ -2501,6 +2505,15 @@ enum EditorOpenIntent { case warm, open }
                     document.clips[index].durationS = row.durationS
                 }
                 if saved["caption_cues"]?.arrayValue != nil { document.captionCues = savedLanes.captionCues }
+            }
+            if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-cleanup-group") {
+                for index in document.clips.indices {
+                    document.clips[index].raw["native_composite_source"] = .bool(true)
+                }
+                previewVariant["silence_cut"] = .object(["removed": .array([
+                    .object(["start_s": .number(1), "end_s": .number(1.5)]),
+                    .object(["start_s": .number(2.5), "end_s": .number(3)]),
+                ])])
             }
             cleanDocument = document
         }

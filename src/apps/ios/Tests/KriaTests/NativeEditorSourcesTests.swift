@@ -423,6 +423,33 @@ final class NativeEditorSourcesTests: XCTestCase {
         XCTAssertThrowsError(try NativePhoneTalkingSource.hydrate(document, clipIndex: 0, duration: 2, removed: [(0, 3)]))
     }
 
+    // Failure modes: a manual cut, a different recording, a moved segment, or an insert
+    // must never be presented as an automatic cleanup join.
+    func testCleanupJoinsMatchOnlyTheRecordedSourceCuts() throws {
+        let document = EditorDocument(capabilities: ["timeline": .init(editable: false)], revision: .init(baseGeneration: "g"))
+        let slots = try NativePhoneTalkingSource.hydrate(document, clipIndex: 0, duration: 20, removed: [(5, 6), (12, 13)]).clips
+        func clip(_ slot: EditorTimelineSlot, _ start: Double) -> EditorClip {
+            EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: slot.clipIndex, start: start,
+                       end: start + (slot.durationS ?? 0), trimIn: slot.inS, trimOut: slot.inS + (slot.durationS ?? 0), slotID: slot.id)
+        }
+        let clips = [clip(slots[0], 0), clip(slots[1], 5), clip(slots[2], 11)]
+        let cuts: [(start: Double, end: Double)] = [(5, 6), (12, 13)]
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: clips, slots: slots, removed: cuts), [1, 2])
+        var changed = clips
+        changed[1].trimIn += 0.2
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: changed, slots: slots, removed: cuts), [2])
+        changed = clips; changed[1].start += 1
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: changed, slots: slots, removed: cuts), [2])
+        var other = slots; other[1].clipIndex = 1
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: clips, slots: other, removed: cuts), [])
+        XCTAssertTrue(NativePhoneTalkingSource.cleanupJoinIndices(clips: clips, slots: slots, removed: []).isEmpty)
+        var otherTakeSlots = slots
+        otherTakeSlots[1].clipIndex = 1; otherTakeSlots[2].clipIndex = 1
+        var otherTakeClips = clips
+        otherTakeClips[1].sourceClipIndex = 1; otherTakeClips[2].sourceClipIndex = 1
+        XCTAssertTrue(NativePhoneTalkingSource.cleanupJoinIndices(clips: otherTakeClips, slots: otherTakeSlots, removed: cuts).isEmpty)
+    }
+
     /// Parent KRI-1151: the preview of a Talking edit whose take is paused for another clip. The editor
     /// rebuilds the preview from the variant's receipts (not the recipe), so the receipt must carry the
     /// insert and the take must be split around it: the prod case is the 58 s take, paused after 21.8 s
