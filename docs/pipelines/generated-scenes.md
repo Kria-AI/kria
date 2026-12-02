@@ -280,7 +280,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
@@ -311,6 +311,7 @@ and pictures (KRI-1714) are paid and reserve their own calls.
 ```
 pending --claim--> rendering --admit--> ready
 pending | rendering --refused, render, storage, kill switch--> failed
+rendering --its frames fail the look (KRI-1732)--> failed (scene_frames_failed)
 rendering, lease expired (worker died) --claim again, at most twice--> rendering
 pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_render_lost)
 ```
@@ -326,7 +327,7 @@ pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_rende
   5 minutes): a scene may wait behind a long render.
 - Failure codes: `scene_check_failed`, `scene_render_failed` (renderer error, or
   a file the phone could not compose), `scene_picture_missing` (a picture it draws left Visuals),
-  `storage_failed`,
+  `scene_frames_failed` (its frames failed the look, KRI-1732), `storage_failed`,
   `scene_admission_failed`, `scene_render_timeout`, `scenes_disabled`,
   `scene_render_lost`, `enqueue_failed`. Storage retry does not apply: a scene
   keeps no bytes, its document makes it again.
@@ -384,6 +385,217 @@ src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare 
 src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
 ```
 
+## Scenes on Voiceover edits (KRI-1717)
+
+A phone Voiceover edit (`narrated`) takes a scene as a cover: the scene replaces the picture over
+part of her recorded voiceover, and the voice, the captions and the video's length stay as they
+are. Nothing pauses a Voiceover edit, so an idea is always a cover (a `segment` answer is kept as a
+cover over its quote, also for a build that shows a paused take). Code:
+`app/services/scene_host.py` (which edits take a scene, and her words on the video's clock).
+
+- **Host.** `scene_host(variant)`: `talking` for a phone `subtitled` edit, `voiceover` for a phone
+  `narrated` edit while its editor lanes are open (`phone_voiceover_editor_lanes_supported`,
+  server side), else none (not offered). `scene_placement.Editable.host` carries it; the montage
+  `voiceover` archetype (a montage under a recorded voice) is not a host.
+- **Words.** `_run_phone_narrated_job` keeps the words the render aligned to (cleaned or raw) as
+  `narration_words` (`{word, start_s, end_s}` on the recording's clock), only for an account
+  `GENERATED_SCENES_ENABLED` and `GENERATED_SCENES_USER_IDS` admit; for anyone else the variant
+  is unchanged. `voiceover_take` maps them through the pinned recipe's `narration-voice` clip
+  (`timeline_start`, `source_start`, `source_duration`) onto the video's clock and leaves out what
+  a shorter video no longer plays. A Voiceover edit with no kept words gets no ideas
+  (`no_speech`, no model call) and her own prompt finds no room. Caption cues are never read:
+  they may be translated, dropped or edited.
+- **Cards.** A never-Saved Voiceover edit keeps the cards its first render compiled in the pinned
+  recipe only. `scene_placement.edit_base` derives them as the editor read does, so a scene's
+  draft keeps them and the ideas and placement keep clear of them.
+- **Save.** The creator's Save pins the scene (`generated_overlay_pool.pins_for`; chat's own pool
+  stays Talking) and recompiles the Voiceover lanes (`phone_narrated_plan.replace_editor_lanes`):
+  the scene plays muted on the `subtitled-fullscreen` track over the footage; the `narration`
+  track is untouched.
+- **Not changed.** The proposer's prompt (its `pause ok` column reads "no" on every sentence), the
+  designer, the frame check, Edit prompt / Try again / Edit words (KRI-1713), Undo, and the
+  planned-before-video open (KRI-1716), which stays Talking only.
+
+Failure list V1 to V7 and its tests: `tests/routes/test_scene_voiceover.py`; the words a render
+keeps: `test_narrated_keeps_*` in `tests/tasks/test_phone_subtitled_narrated_dispatch.py`.
+Simulator export:
+
+```bash
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --mode voiceover --out DIR
+# then the printed xcodebuild command (testVoiceoverNarrationRendersOnTheIPhone), then:
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
+```
+
+`check` holds the export to her footage before the scene, the scene over the passage (a different
+scene is the control that must fail), her footage after it, the video's length, and her voice at
+one level under the scene and around it (one second silenced is the control that must fail).
+
+## Scenes on Montage edits (KRI-1717)
+
+A phone Montage takes a scene as a clip of its sequence: an opening clip, or a clip between two of
+hers, played whole and silent. Nobody speaks in a Montage, so there are no words to quote: a scene
+is her own prompt made into a clip. This is the server half. It is dark for every build until an
+iPhone editor shows a scene clip (the contract below). Code: `app/services/scene_clips.py` (where,
+how long, identity, admission), `scene_host.py` (the host), `scene_placement.place_clip` (the
+draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op).
+
+- **Host.** `scene_host(variant, job)` is `montage` for a device `guided_story` variant that has a
+  unified-montage receipt (`assembly_plan["unified_montage"]`), no narration in its plan, no
+  lip-sync song (its takes are pinned to the song), and the guided v2 editor that admits a Visuals
+  video (`_phone_editor_media_available`). Without the job it is never a host. A lip-sync song
+  montage, a guided story with a voice over it, and the `montage` archetype are not hosts.
+- **Gate.** `GENERATED_SCENES_ENABLED` and `GENERATED_SCENES_USER_IDS` as today, plus a build at
+  `scene_clips_min_client_protocol` (default `999`: no build) that names `sceneClips` in
+  `X-Kria-Client-Features` (`generated_scenes.scene_clips_available`). It gates the offer and a new
+  make only. A scene already placed keeps its Undo and its Save whatever it says. Closed: opening a
+  set answers 502 (`not_editable`, as for any edit that is not a host), a make fails
+  `scenes_unavailable` before any design, and Talking and Voiceover are unchanged.
+- **Grounding.** `propose_ideas` asks no model and reads no clip record: the set opens with no
+  idea and `skipped: "no_speech"`, and she writes her own prompts. The design input is her prompt
+  (`prompt_is_hers`), the thread's language, and a passage of her prompt's words spread evenly over
+  the scene's own clock (0 to `L`). Nothing about her clips reaches it. A designer `simplified`
+  outcome or a frame-check fallback would print her instruction on screen, so on a Montage they fail
+  the make (`scene_not_designed`, `scene_frames_failed`) and never render (`scene_host.speaks`).
+  This is also true when a remake is identical to the render that failed.
+- **Length.** `L` is 3 s. When she has a background song with a ready analysis of its generation,
+  `L` comes from the song's beats on the video clock (`beats_s` minus the song's start in the edit;
+  her moved start wins over the plan's). It is the span of whole beat intervals nearest 3 s within 2
+  to 4 s, from the beat nearest the insertion point, in whole frames. The song keeps its start and
+  re-windows to the longer video, so every later cut moves by `L` and a cut that was on a beat stays
+  on one. An insertion point within a frame of its beat (a snapped cut, or an earlier scene's frame
+  rounding) is taken up into `L`. The scene then ends on the beat and the rounding never adds up
+  scene after scene. A point further off, such as a song that starts between beats, keeps the plain
+  span. The opening scene's own end is then off the beat by that offset. `L` is decided before the
+  design and the scene is designed and rendered at exactly `L`. The make reports it
+  (`SceneMade.length_s`) and the pipeline trace records `scene_clip`/`length` with `on_beats`.
+- **Where.** The first scene opens the video. Each later one goes at the first boundary after her
+  clip 1, clip 2, ... that is not next to another scene, and never after the last clip
+  (`next_index`). Scenes still rendering reserve their rooms, so a scene with no room left is
+  refused `no_room` before its design. A one-clip montage takes only an opening scene. A scene
+  that would take the edit past the editor's slots, length or source limits is refused
+  `placement_refused` before its design (`fits`).
+- **The op.** `add_scene_clip {asset_id, at_index}` is compile-only. Chat is not taught it, and no
+  copilot prompt changes. It inserts the scene before active slot `at_index` as slot
+  `scene-<asset id>` (also the scene set's `placement_id`). The slot is the scene's own length,
+  from its first frame, rate 1, muted, full screen, with hard cuts on both sides: a transition the
+  clip before had is set to a cut. Her clips keep their windows. The video grows by `L`, plus the
+  overlap of a transition the insert turned into cuts. The text lane follows the guided timeline
+  rebase: a bar on a clip moves with it.
+- **Admission.** Before the op, `place_clip` admits the scene as an editor source, the server's
+  side of the phone's own `POST .../editor-sources` for a Visuals video. It reads the bytes back and
+  probes them outside the locks (`bind_phone_visual_assets`), then `_admit` under them. The source
+  row carries `scene_clip: {length_s, at_s, on_beats}`. That marker is what makes a source a scene
+  clip, and `on_beats` is the snap receipt at the place it went. The admission and the draft
+  revision commit together. One draft revision per add.
+- **Undo, change, Save.** The scene set's Undo removes exactly that slot (`remove_clip`) in one
+  revision. Later clips move back by `L`, and the transition that became a cut stays a cut. A
+  KRI-1713 change (Edit prompt, Try again, Edit words) is `placement_refused` in `card_window`
+  before anything is designed, rendered or counted. A Save whose segment cuts, trims, retimes or
+  holds a scene clip beyond one frame is a 422 `length_changed`
+  (`_guided_v2_revision_for_write`); a longer slot is already `TIMELINE_SOURCE_BOUNDS`. A chat
+  edit that would do it is refused in `compile_editor_ops`, so no draft dead-ends at the Save.
+  Moving a whole scene clip is allowed.
+- **Lanes refused.** Colour moments and exact-timed cards keep the video seconds they were pinned
+  at, and drawings are not projected through a timeline change. An edit with any of them refuses
+  the scene (`placement_refused`) before the design.
+- **Not changed.** Talking, Voiceover, segments, the proposer and its prompt, the designer and its
+  prompt, the frame check, and the planned-before-video open (Talking only). The server open
+  writes nothing on a Montage: it has no ideas.
+
+### The six timeline decisions
+
+1. **Duration source.** The guided v2 revision's segments (`build_guided_segments`), compiled by
+   `compile_guided_runtime_plan`: her clips plus each scene's `L`, plus the overlap of a transition
+   the insert turned into cuts.
+2. **Ripple policy.** Every clip after the insert point moves by `L`; a text bar on a clip moves with
+   it. Not moved: her song (it keeps its start and plays on under the silent scene), text anchored
+   at 0 s (an opening title stays over an opening scene) and whole-video text (it spans the scenes).
+   Lanes with no rule refuse the scene: colour moments, exact-timed cards, drawings.
+3. **Scrub bounds.** The recipe's duration, the revision's total.
+4. **Resize behaviour.** None: a scene slot is never cut, trimmed, retimed or held (a Save is a 422
+   `length_changed` beyond one 30 fps frame; chat is refused). Moving the whole clip is allowed.
+5. **Undo.** One draft revision per add and per remove; removing closes the gap.
+6. **Preview/render parity.** The export is proven (`--mode montage`: order, cut frames on beats,
+   the song under the scenes). The iPhone editor's preview is not, which is why the gate is 999.
+
+### What the iPhone editor must do before the gate opens
+
+`scene_clips_min_client_protocol` stays at 999 until one iPhone build does all of this, names
+`sceneClips`, and takes its protocol with `scripts/bump-protocol.py scene-clips --config-field
+scene_clips_min_client_protocol`:
+
+1. **A video clip of its own length.** Today the timeline lane treats an admitted `.visual` source
+   as a 3 s photo (`NativeEditorSession.swift`). A slot whose `slot_id` is `scene-<asset id>`
+   (the draft row and, after a Save, the revision's `segment_id`; its source is `lane: "asset"`,
+   `kind: "video"`) must be a video clip of the source's `duration_s`, from 0, at rate 1. That id
+   is the only scene signal the editor read carries today: the generated pool that lists
+   `kind: "scene"` is Talking only, and the `scene_clip` marker sits in the private
+   `_editor_sources_v1` registry. If the iPhone needs more, the server adds a public flag first.
+2. **Muted.** The slot's `muted: true` is kept, and the song plays on under it.
+3. **Locked like a segment row.** No trim or split handles, no speed, freeze or transition editor
+   on either edge. Its draft row is posted back unchanged; a changed length is a 422
+   `length_changed`. Moving it whole is allowed.
+4. **Undo and chat remove it.** The editor's Undo steps back the one revision that added it. The
+   scene set's Undo (`POST .../undo`) and chat's `remove_clip` take it out.
+5. **An entry point to open a montage scene set.** The server open writes nothing on a Montage (no
+   ideas), so the editor or the chat offers "Add a scene", which calls `POST /scene-sets {set_id}`
+   (the set opens with `skipped: "no_speech"` and no rows) and lets her write her own prompts.
+6. **Preview equals export.** The editor's preview of the draft shows the scene clip where the
+   export plays it (the KRI-1737 preview export pattern).
+
+### Failure list
+
+| # | Case | Expected | Test |
+| --- | --- | --- | --- |
+| M1 | Two own prompts | No proposer call; designed once each from her prompt; opening clip and a clip between clips 1 and 2; one revision each; exact lengths, rate 1, muted, cuts; clips unchanged; Save plays them muted; Undo removes one slot in one revision | `test_m1_...` |
+| M2 | One-clip montage | Opening only; a second scene is `no_room` before its design, also when both are picked together | `test_m2_...` |
+| M3 | Crossfade at the insert point | Hard cuts on both sides; the video grows by `L` plus the removed overlap | `test_m3_...` |
+| M4 | Beat-synced song, on-beat and off-beat start | `L` is whole beats nearest 3 s in whole frames, `on_beats` recorded; every cut that was on a beat stays on one; a scene between clips ends on its beat; the song keeps its start, plays on, not ducked | `test_m4_...` |
+| M5 | No song | `L` = 3 s, not snapped | `test_m1_...`, `test_l_snaps_...` |
+| M6 | KRI-1713 change | `placement_refused` before any design, render or count | `test_m6_...` |
+| M7 | Save or chat changes a scene clip | 422 `length_changed` (a longer slot `TIMELINE_SOURCE_BOUNDS`); half a frame passes; chat refused; a whole move allowed | `test_m7_...` |
+| M8 | Turkish own prompt | Design input `tr`, her Turkish words; no word list | `test_m8_...` |
+| M9 | Old build, no `sceneClips`, scenes off | Not offered (502), make `scenes_unavailable`, nothing designed | `test_m9_...` |
+| M10 | Lip-sync song, voice over it, not unified-montage | Not a host | `test_m10_...` |
+| M11 | Clip analysis | A sentinel in her clips' records and the approved media never reaches the designer | `test_m11_...` |
+| M12 | `simplified` design, frame-check fallback | `scene_not_designed` / `scene_frames_failed`; her prompt is never rendered | `test_m12_...` |
+| M13 | Colour moments, timed cards, drawings | `placement_refused` before the design | `test_m13_...` |
+| M14 | A Save under her bound render contract | The order is re-pinned with the scenes as `asset-<id>`, the length with them | `test_m1_a_save_under_her_render_contract...` |
+| M15 | The gate closes after a scene was placed | Its Save and its Undo still work | `test_m9_a_scene_placed_before_the_gate_closed...` |
+| M16 | A scene past the editor's length limit | `placement_refused` before the design | `test_m2_a_video_at_the_editor_s_length_limit...` |
+
+All in `tests/routes/test_scene_montage.py` (real routes on Postgres, the designer with the
+provider replayed, the real render task with the FFmpeg ink stand-in, the real draft and Save).
+`tests/routes/test_scene_set_backend.py` W13 keeps the `montage` archetype unoffered.
+
+Not covered: a creator who moved the song's start in an unsaved draft (beats are read from the
+saved revision); scenes made in parallel take `L` for the room as it was when each was designed
+(still whole beats); a scene added from Visuals through the editor's own picker is a plain Visuals
+video, not a scene clip. A scene that is ready but not yet placed does not reserve its room. A
+later chat or Save may put a transition on a scene clip's edges; nothing refuses it. Open product
+calls: an opening title anchored at 0 s stays at 0 s and is drawn over an opening scene
+(`test_known_gap_an_opening_title...` pins it; the export evidence has no title); text that spans
+the whole video spans the scenes; song lyrics follow the song and keep playing in the caption
+band over a scene.
+
+### Verification
+
+```bash
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py prepare --mode montage --out DIR
+# then, from src/apps/ios, the cover mode's xcodebuild command with
+# -only-testing:KriaTests/DeviceMontageRenderE2ETests/testLicensedMusicBedReplacesOriginalAudioOnTheIPhone
+src/apps/api/.venv/bin/python scripts/ios/generated-scene-render-e2e.py check --out DIR
+```
+
+`prepare --mode montage` builds a unified-montage edit of three silent colour clips (4, 5 and 4
+beats long) under her song. The song is a click on every beat of 16 frames (112.5 BPM) over a quiet
+220 Hz bed, starting on its tenth beat. It renders two reference scenes at the `L` the beats give
+(six beats, 3.2 s) and places them through `admit`, `add_scene_clip` and the real Save. `check`
+labels every exported frame by its colour and holds the order and the cuts to the clips' lengths
+and the beat grid; a 3 s scene is the wrong-length control. It holds the scene frames to the right
+scene (a different scene is the control) and the song's clicks in the export's audio to the beat
+grid, under the scenes too (half a beat later is the control). Evidence: `docs/reviews/kri-1717/montage/`.
+
 ## Variety, reference intake and the frame check (KRI-1718)
 
 Three dev and CI tools keep designed scenes varied and catch a bad render before the creator
@@ -430,14 +642,81 @@ ledger capability `scene_frame_check`, budget `AI_OPENAI_SCENE_FRAME_CHECK_BUDGE
 `0`: every reserve is refused and the scene is `unchecked`). A budget stop, a ledger outage, an
 unknown provider outcome or an unjudgeable reply is `unchecked`: kept as rendered, never remade.
 
-Nothing calls it yet. Where it belongs: the scene set backend
-(`app/services/scene_set_backend.py`, KRI-1723), after `render_scene` writes the MP4 and before
-the scene becomes a Visual: `frames_from_video(mp4, doc)`, then `check_scene_frames`, then
-`next_step`. Wiring it there is a behaviour change for its own PR (and its own rollout of the
-budget). Tests: `tests/evals/test_scene_frame_check_evals.py` (replay only: real frames recorded
+Where it runs (KRI-1732): the render task (`tasks/scene_render.py`), not the scene set backend,
+because the render, the MP4 and admission all live there. Below. Tests: `tests/evals/test_scene_frame_check_evals.py` (replay only: real frames recorded
 with `python -m app.cli.record_scene_frames`, hand-written replies, no paid call). The replies
 are not recorded model output, so replay proves the contract and the policy; that a model sees
 an unreadable or off-idea scene needs an approved live run.
+
+### On the make path (KRI-1732)
+
+Every scene the scene set makes carries a frame check on its request (`SceneRequest.frame_check`:
+the stage, the idea, the edit's language, the job, and the designer's input so a remake or the
+fallback can be made from the operation alone). A request without one (an operation recorded
+before this change) is rendered and admitted unchecked, as before.
+
+1. **Look.** After `render_scene` and `inspect_scene_video`, before the MP4 is stored:
+   `frames_from_video`, then `look_at_render`. The look is written to the operation
+   (`request_metadata.frames`: status, codes, finding ids, reason, stage, look, frames digest)
+   before anything else, and a fail fails the operation `scene_frames_failed`: the scene never
+   becomes a Visual. A look that cannot be taken (an exception) is `unchecked` (`look_error`),
+   never a fail.
+2. **Stages** (`scene_frame_check.LOOKS`, `after_fail`). `first` and `remake` may pay for a look
+   (looks 1 and 2); `fallback` and an Edit words render (`words`) are read by the pixels only.
+   With `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` at 0 (the default) the ledger is not asked and a
+   scene whose pixels pass is `unchecked` (`budget_off`).
+3. **Follow** (`SceneSetBackend._follow`, on the set's next poll). A first render that failed is
+   designed once more (`design_scene` with the findings as its repair issues and the failed
+   document as `previous`), under the event id `uuid5(event_id, "remake")`, and rendered and
+   looked at again. A remake that failed falls back to `fallback_scene` (her own words, no model)
+   under `uuid5(event_id, "fallback")`. A fallback that fails its pixels fails the make
+   (`scene_frames_failed`, retryable): an unreadable scene of her own words must not reach her.
+   A remake identical to a document already refused (the replayed or real designer answered the
+   same) is not rendered: the make goes straight to the fallback. A fallback identical to one
+   (the designer itself fell back to her words) is not rendered either: the make fails the same
+   way. A change (Edit prompt, Try again) follows
+   the same chain, checking first that the card still shows the scene it changes; an Edit words
+   render has no designer, so a pixel fail fails the change and the earlier scene stays.
+4. **Spend.** At most two paid looks and two designs (each up to the designer's two turns) per
+   attempt. A remake design takes a lease (`REMAKE_LEASE`, 480 s) on the failed operation, so a
+   poll that arrives while it runs answers `making` instead of paying again. A redelivered render
+   reuses the look kept on its operation and never looks again. The ledger key is one per
+   operation and look (`frame_check_key`), so a worker that died between the paid call and the
+   write leaves that key reserved and the redelivery is `unchecked` (the ledger refuses the
+   repeated key), never a second payment.
+5. **Daily limit.** The scene she started counts once. Its remake and fallback neither count nor
+   are refused (`FOLLOW_UP_STAGES`): she did not ask for them, and refusing one after a paid design
+   would strand the scene. The render worker's bound becomes at most three renders per started
+   scene.
+6. **Admin job-debug.** The render task records `scene_frame_check` with the look's status
+   (`pass`, `fail`, `unchecked`) and the backend records `remake` and `fallback` when it starts
+   one, under `pipeline_trace_for(job_id)`, outside any row lock, codes only.
+7. **Row.** The scene set row reports `frames` and `frames_codes` (`docs/pipelines/scene-sets.md`).
+
+Failure list K1 to K14: `app/services/scene_set_backend.py`; tests:
+`tests/routes/test_scene_frames_make.py` (real routes, agents with the provider replayed, render
+task and frame check on real Postgres; the renderer is the FFmpeg ink stand-in
+`scene_harness.ink_renderer`, which draws each text as bars of its colour in its box so the pixel
+reading runs on real decoded frames). Replay: `make kria-replay FIXTURE=kri1732_scene_frames`.
+
+Real renderer: the same replay with `--real-renderer` (Deno and the CanvasKit cache) renders the
+late-panel scene with `render_scene`; the pixels refuse it and the remake and fallback pass
+(`docs/reviews/kri-1732/README.md`, `montage.png`: the three check frames of every render).
+
+Not proven here: that a vision model spots an off-idea or unreadable scene (the replies are
+hand-written). `app/cli/scene_frame_look.py` runs the production prompt, schema and reply judge on
+the recorded frames: a healthy scene with its own idea and with an idea it does not show, and two
+unreadable scenes the pixels already refuse. Free by default (pixels and a cost estimate, about
+$0.18 reserved for the four looks); the live run waits for approval (cap $2):
+
+```bash
+cd src/apps/api && AI_COST_CONTROL_ENABLED=true AI_OPENAI_MONTHLY_BUDGET_USD=2 \
+  AI_OPENAI_EVALUATION_BUDGET_USD=2 python -m app.cli.scene_frame_look --live \
+  --test-run-id scene-frame-look-<date> --max-cost-usd 2 --approve-reservation
+```
+
+It books feature `scene_frame_check_eval` on the `evaluation` capability, not the product's
+`scene_frame_check` budget, and needs a migrated ledger database in `DATABASE_URL`.
 
 ## A scene as its own segment (KRI-1715)
 
@@ -507,12 +786,31 @@ build at `scene_segments_min_client_protocol` that names `sceneSegments` in
 missing: the scene set places a `segment` idea as a cover over its quote (as before) and chat is
 not offered `add_scene_segment`. A Save keeps segments already pinned whatever the gate says.
 
-The floor is 999 (no build) until the iPhone editor previews a paused take and locks a segment row
-(it must never be dragged, trimmed or deleted by hand: only the op closes the gap). That change
-names `sceneSegments` and sets the floor with `scripts/bump-protocol.py scene-segments
---config-field scene_segments_min_client_protocol`. An older editor that opens a segment row
-draws it as a card on top of the take (its preview runs the take on under it) but saves it
-unchanged, so the export stays right.
+The floor is protocol 69 (KRI-1737), the first iPhone editor that previews a paused take and
+locks a segment row; it names `sceneSegments`. An older editor still gets the row (the editor read
+does not depend on the build) and draws it as a card, and its preview of a pinned scene is the
+finished MP4 (the receipt's scene row is not one of its clips). A Save that leaves the row as it
+is keeps the scene. A Save from a build without the feature that moves or deletes the row is a
+426 `client_update_required` (`scene_segments`): it cannot move the lanes after the scene.
+
+### The iPhone editor (KRI-1737)
+
+- **Preview.** `NativePhoneTalkingSource.hydrate` pauses the take for every segment row of the
+  document it hydrates, on the video clock (the server's `merge_pauses`: her own inserted clips
+  keep their take points). Under a scene the take holds one muted frame for the scene's length;
+  the compiler draws the row full screen over exactly that gap, under every card and caption. A
+  document whose gap disagrees with its row is not previewed (`unsupportedLane("scene segment")`).
+- **Chat drafts and Undo.** The session keeps the open preview's hydration and re-applies it to a
+  staged chat draft, a lane put back and a same-generation rebase, so adding or taking out a scene
+  opens or closes the gap; Undo restores the document before it, gap and all.
+- **Lock.** A segment row is listed on the timeline and can be selected, but it has no move or trim
+  handles, no canvas gestures, no layer order, style, rotation or remove; Range is closed while one
+  is in the document. Removal is Undo or chat (`remove_overlay`).
+- **Cards.** An idea that plays on its own says so and how much longer the video gets; a made
+  scene says so when it was placed that way (`placement_id` `scene-segment-`). A cover says nothing
+  new.
+- **Not closed yet.** The clip Tilt and Dim tools (both off by default) stay open while a scene
+  pauses the take; turning either on together with scenes needs that gate first.
 
 ### The opening scene and the hook rule
 
@@ -542,6 +840,9 @@ proposer changes.
 | A build without `sceneSegments`, or scenes off | Cover, as before; a Save keeps a pinned segment | `test_an_older_build...`, `test_a_save_keeps_a_pinned_scene...`, W16 |
 | A lane that cannot move (see 2) | Refused; the scene set places a cover | `test_a_lane_the_pause_cannot_move...` |
 | A scene file with no audio track | The engine plays silence (no gap in the take's audio, no sliver of it in the scene) | E2E |
+| A segment row dragged, trimmed or deleted on the iPhone | Not offered; Undo or chat takes it out | `NativeSceneSegmentUITests` |
+| A build without `sceneSegments` moves or deletes a row | 426 at Save; an untouched row saves | `test_an_older_build_keeps_a_scene_it_leaves_alone...` |
+| The iPhone preview of a paused take | The same checks as the export (`check --video preview.mp4`) | `SceneSegmentPreviewE2ETests` |
 
 Not handled: a chat turn that keeps the text unchanged (`preserve_text`) refuses a scene pause,
 because the pause moves the text rows; and ops after `add_scene_segment` in one bundle read the

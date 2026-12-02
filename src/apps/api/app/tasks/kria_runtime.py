@@ -6527,6 +6527,11 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 refresh_for_thread(
                     snapshot["thread_id"], trigger="draft_commit", creator_id=snapshot["creator_id"]
                 )
+                # KRI-1716: a first Talking video waiting on its approval is offered scenes beside
+                # it (flag-checked, enqueue-only, never raises; the task re-checks everything).
+                from app.tasks.scene_sets import enqueue_planned_scene_set  # noqa: PLC0415
+
+                enqueue_planned_scene_set(snapshot["thread_id"], creator_id=snapshot["creator_id"])
             if planned.defer_brief:
                 try:
                     extract_kria_brief.apply_async(

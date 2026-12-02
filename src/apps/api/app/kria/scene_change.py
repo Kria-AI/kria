@@ -305,6 +305,7 @@ async def begin_change(
         "words": sorted([key, text] for key, text in body.edits().items()) or None,
         "from_operation_id": row["operation_id"],
         "from_prompt": row["prompt"],
+        "from_frames": [row.get("frames"), row.get("frames_codes") or []],
         "operation_id": None,
         "error_code": None,
         "lease_until": (now + MAKE_LEASE).isoformat(),
@@ -345,7 +346,12 @@ async def finish_change(
         return _view(set_id, rec)
     if made.state == "ready" and row["state"] == "ready":
         change.update(state="ready", operation_id=operation, error_code=None)
-        row.update(operation_id=operation, prompt=change["prompt"])
+        row.update(
+            operation_id=operation,
+            prompt=change["prompt"],
+            frames=made.frames,
+            frames_codes=list(made.frames_codes),
+        )
     else:
         code = made.failure_code or "generation_failed"
         change.update(
@@ -406,5 +412,11 @@ async def finish_undo_change(
         await db.rollback()
         return view
     change["state"] = "undone"
-    row.update(operation_id=change["from_operation_id"], prompt=change["from_prompt"])
+    frames, codes = change.get("from_frames") or [None, []]
+    row.update(
+        operation_id=change["from_operation_id"],
+        prompt=change["from_prompt"],
+        frames=frames,
+        frames_codes=codes,
+    )
     return await _save(db, thread, sets, set_id)

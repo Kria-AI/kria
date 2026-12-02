@@ -1526,13 +1526,18 @@ enum KriaClientProtocolContract {
     /// 66: intro-look previews draw the landscape output canvas.
     /// 67: scene_set chat events and the scene routes (a build that also names `sceneSets` in client features).
     /// 68: decodes and reviews Slider chat picture directions without starting generation.
-    static let version = 68
+    /// 69 (KRI-1737): previews a Talking take paused for a scene (`media_overlays` row, `display_mode: "segment"`) and locks
+    /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
+    static let version = 69
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
     /// that names them, on top of the protocol number.
     /// `sceneSets` (KRI-1711) is the chat card, not a renderer: the server sends `scene_set` events only to a build naming it.
-    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets"]
+    /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
+    /// may place a scene as its own part of the video.
+    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
+                                     "sceneSegments"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }

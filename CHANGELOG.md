@@ -2,6 +2,56 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.118.0] - 2026-12-02
+
+### Changed
+- feat(kria): offer an opening title and look before the first Talking render (KRI-1736) (#2645) <!-- release-pr: 2645 -->
+
+## [0.91.117.0] - 2026-12-02
+
+### Changed
+- fix(ios): keep the editor responsive when turning on Highlight spoken word (KRI-1735) (#2644) <!-- release-pr: 2644 -->
+
+## [0.91.116.0] - 2026-12-02
+
+### Changed
+- fix(kria): chat can add sound effects on never-saved Talking edits (KRI-1733) (#2641) <!-- release-pr: 2641 -->
+
+## [0.91.115.0] - 2026-12-02
+
+### Changed
+- feat(scenes): scenes on Montage edits (KRI-1717) (#2653) <!-- release-pr: 2653 -->
+
+## [0.91.114.0] - 2026-12-02
+
+### Changed
+- fix(kria): ask the intro look before adding the title and apply the tapped look (KRI-1734) (#2643) <!-- release-pr: 2643 -->
+
+## [0.91.113.0] - 2026-12-02
+
+### Changed
+- feat(scenes): scenes on Voiceover edits (KRI-1717) (#2652) <!-- release-pr: 2652 -->
+
+## [0.91.112.0] - 2026-12-02
+
+### Changed
+- feat(ios): picture notice on scene cards (KRI-1738) (#2649) <!-- release-pr: 2649 -->
+
+## [0.91.111.0] - 2026-12-02
+
+### Changed
+- feat(scenes): offer scenes with the video before it is made (KRI-1716) (#2651) <!-- release-pr: 2651 -->
+
+## [0.91.110.0] - 2026-12-02
+
+### Changed
+- feat(scenes): check each made scene's frames before it reaches the creator (KRI-1732) (#2650) <!-- release-pr: 2650 -->
+
+## [0.91.109.0] - 2026-12-02
+
+### Changed
+- feat(ios): scenes as their own segment on iPhone (KRI-1737) (#2648) <!-- release-pr: 2648 -->
+
 ## [0.91.108.0] - 2026-12-01
 
 ### Changed

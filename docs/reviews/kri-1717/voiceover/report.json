@@ -1,0 +1,36 @@
+{
+  "export": "frames/narration.mp4",
+  "duration_s": 10.0,
+  "diffs": {
+    "scene_vs_right_scene": 0.3027278582930757,
+    "scene_vs_wrong_scene": 40.25079280730005,
+    "before_vs_footage": 8.0,
+    "after_vs_footage": 8.0
+  },
+  "voice_gain": 0.9993490042019274,
+  "audio_worst_deviation_from_voice_under_scene": 0.02721186516684224,
+  "audio_control_deviation_with_one_second_silenced": 0.9598793976533971,
+  "checks": {
+    "idea_quotes_her_voiceover": true,
+    "segment_answer_kept_as_a_cover": true,
+    "video_keeps_its_length": true,
+    "export_duration_matches_recipe": true,
+    "covered_frame_is_the_scene": true,
+    "footage_before_the_scene": true,
+    "footage_back_after_the_scene": true,
+    "wrong_scene_control_rejected": true,
+    "voice_unbroken_under_the_scene": true,
+    "silenced_second_control_rejected": true
+  },
+  "frames": {
+    "before": "check/before.png",
+    "scene": "check/scene.png",
+    "after": "check/after.png"
+  },
+  "montage": "check/montage.png",
+  "simulator": {
+    "test": "KriaTests/DeviceMontageRenderE2ETests/testVoiceoverNarrationRendersOnTheIPhone",
+    "destination": "iPhone 17 Pro, iOS 27.2 simulator",
+    "result": "passed"
+  }
+}

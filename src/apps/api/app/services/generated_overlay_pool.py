@@ -64,6 +64,16 @@ def enabled_for(variant: dict[str, Any] | None, user_id: object) -> bool:
     )
 
 
+def pins_for(variant: dict[str, Any] | None, user_id: object) -> bool:
+    """May a Save of ``variant`` pin the generated media its cards show: a Talking edit's
+    pool as above, and a Voiceover edit's scenes (KRI-1717). Chat's own pool stays Talking."""
+    from app.services.scene_host import scene_host  # noqa: PLC0415
+
+    return enabled_for(variant, user_id) or bool(
+        scene_host(variant) == "voiceover" and generated_scenes_available(user_id)
+    )
+
+
 def _statement(  # noqa: ANN202
     item_id: uuid.UUID,
     user_id: uuid.UUID,
@@ -166,7 +176,7 @@ def _unpinned_posted_paths(job: Any, variant_id: str, payload: Any) -> set[str]:
     from app.routes.generative_jobs import _find_variant  # noqa: PLC0415
     from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
 
-    if not enabled_for(_find_variant(job, variant_id), job.user_id):
+    if not pins_for(_find_variant(job, variant_id), job.user_id):
         return set()
     plan = job.assembly_plan or {}
     pinned = {row.get("gcs_path") for row in plan.get(PHONE_VISUALS_FIELD) or []}

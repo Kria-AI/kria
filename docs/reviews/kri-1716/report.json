@@ -1,0 +1,231 @@
+{
+  "fixture_id": "kri1716_scene_planned",
+  "verdict": "VERIFIED",
+  "checks": [
+    {
+      "check": "Kria offers scenes beside the waiting approval",
+      "ok": true,
+      "evidence": "opened"
+    },
+    {
+      "check": "one ask, and the scene her request named is already picked",
+      "ok": true,
+      "evidence": {
+        "ff3d11b3-30ee-5575-9ca1-74a460f9be35": [
+          "making",
+          [
+            "Our 4-3-3"
+          ],
+          4
+        ],
+        "8096f54c-6410-50f9-a869-1cef3927f99b": [
+          "ideas",
+          [
+            "Three in a row",
+            "12 goals",
+            "Training days"
+          ],
+          3
+        ]
+      }
+    },
+    {
+      "check": "nothing designed or rendered before the pick",
+      "ok": true,
+      "evidence": {
+        "proposer_calls": 1,
+        "designer_calls": 0,
+        "operations": 0
+      }
+    },
+    {
+      "check": "her request reached the proposer",
+      "ok": true,
+      "evidence": "request quoted in the proposer prompt"
+    },
+    {
+      "check": "the named scene is made without a pick and waits for the video",
+      "ok": true,
+      "evidence": [
+        "making"
+      ]
+    },
+    {
+      "check": "one confirm: one idea picked, the others passed",
+      "ok": true,
+      "evidence": [
+        [
+          "Three in a row",
+          "passed"
+        ],
+        [
+          "12 goals",
+          "making"
+        ],
+        [
+          "Training days",
+          "passed"
+        ]
+      ]
+    },
+    {
+      "check": "each scene designed once",
+      "ok": true,
+      "evidence": [
+        "The 4-3-3 drawn on a pitch",
+        "A big 12 on a scoreboard"
+      ]
+    },
+    {
+      "check": "both scenes rendered into Visuals",
+      "ok": true,
+      "evidence": [
+        "ready",
+        "ready"
+      ]
+    },
+    {
+      "check": "no draft written before the video",
+      "ok": true,
+      "evidence": 0
+    },
+    {
+      "check": "the first video carries both scenes once each, full screen and muted",
+      "ok": true,
+      "evidence": [
+        {
+          "asset_id": "b9213a63-7970-4ebb-8ef3-725140b4c675",
+          "window": [
+            6.5,
+            9.5
+          ],
+          "muted": true
+        },
+        {
+          "asset_id": "0c6d9f2e-4c44-4f17-b07e-97e2305852c2",
+          "window": [
+            10.1,
+            13.1
+          ],
+          "muted": true
+        }
+      ]
+    },
+    {
+      "check": "each scene starts where the real words say its own quote",
+      "ok": true,
+      "evidence": {
+        "rendered": {
+          "The 4-3-3 drawn on a pitch": [
+            6.5,
+            9.5
+          ],
+          "A big 12 on a scoreboard": [
+            10.1,
+            13.1
+          ]
+        },
+        "estimate_before_render": [
+          [
+            6.2,
+            9.2
+          ],
+          [
+            9.8,
+            12.8
+          ]
+        ]
+      }
+    },
+    {
+      "check": "the render's receipt names both scenes as placed and re-found",
+      "ok": true,
+      "evidence": {
+        "placed": [
+          {
+            "scene_id": "0fe82960-f7d5-4a9e-8cad-de66f25fe272",
+            "card_id": "scene-082975c6-ed4a-451d-b1e9-4e94a98d9a19",
+            "start_s": 6.5,
+            "end_s": 9.5,
+            "regrounded": true
+          },
+          {
+            "scene_id": "8dc3b08b-1ce2-4986-99fa-b90ef2e03b17",
+            "card_id": "scene-f33c57e3-9170-4e6a-8c37-08b5b711f377",
+            "start_s": 10.1,
+            "end_s": 13.1,
+            "regrounded": true
+          }
+        ],
+        "left_out": []
+      }
+    },
+    {
+      "check": "after the video both rows show the scene in the video, with no new draft",
+      "ok": true,
+      "evidence": {
+        "outcome": "planned",
+        "rows": [
+          [
+            "Our 4-3-3",
+            "ready",
+            "scene-082975c6-ed4a-451d-b1e9-4e94a98d9a19"
+          ],
+          [
+            "Three in a row",
+            "passed",
+            null
+          ],
+          [
+            "12 goals",
+            "ready",
+            "scene-f33c57e3-9170-4e6a-8c37-08b5b711f377"
+          ],
+          [
+            "Training days",
+            "passed",
+            null
+          ]
+        ]
+      }
+    },
+    {
+      "check": "no second set is offered for the first video",
+      "ok": true,
+      "evidence": [
+        "8096f54c-6410-50f9-a869-1cef3927f99b",
+        "ff3d11b3-30ee-5575-9ca1-74a460f9be35"
+      ]
+    }
+  ],
+  "first_video_scenes": [
+    {
+      "asset_id": "b9213a63-7970-4ebb-8ef3-725140b4c675",
+      "window": [
+        6.5,
+        9.5
+      ],
+      "muted": true
+    },
+    {
+      "asset_id": "0c6d9f2e-4c44-4f17-b07e-97e2305852c2",
+      "window": [
+        10.1,
+        13.1
+      ],
+      "muted": true
+    }
+  ],
+  "operations": [
+    {
+      "id": "082975c6-ed4a-451d-b1e9-4e94a98d9a19",
+      "state": "ready",
+      "prompt": "The 4-3-3 drawn on a pitch"
+    },
+    {
+      "id": "f33c57e3-9170-4e6a-8c37-08b5b711f377",
+      "state": "ready",
+      "prompt": "A big 12 on a scoreboard"
+    }
+  ]
+}

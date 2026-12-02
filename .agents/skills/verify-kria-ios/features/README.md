@@ -1,6 +1,6 @@
 # Native feature map
 
-This map names nine fixture journeys and two missing native product flows.
+This map names ten fixture journeys and two missing native product flows.
 Fixture checks, real-service checks and missing product flows are separate.
 
 | Feature | Proof |
@@ -14,6 +14,7 @@ Fixture checks, real-service checks and missing product flows are separate.
 | [Camera](camera.md) | Script and take recovery when capture or intake fails. |
 | [Retention](retention.md) | A warned cloud copy remains reusable; saved posts stay visible. |
 | [Scenes](scenes.md) | Scene ideas are picked, edited, made, retried and undone in the chat. |
+| [Scene segments](scene-segments.md) | The editor previews a take paused for two scenes, locks their rows, and Undo closes each gap. |
 | [Billing](billing.md) | Missing native purchase flow. The harness records a gap and exits 3. |
 | [Publication](publication.md) | Missing native platform-publish completion. The harness records a gap and exits 3. |
 

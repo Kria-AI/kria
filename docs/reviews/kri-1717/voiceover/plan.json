@@ -1,0 +1,151 @@
+{
+  "mode": "voiceover",
+  "scene": "football_formation",
+  "wrong_scene": "big_number",
+  "idea": {
+    "quote": "Watch the left winger cut inside",
+    "mode": "cover",
+    "quote_start_s": 2.893,
+    "start_s": 2.893,
+    "length_s": 4.0
+  },
+  "start_s": 2.893,
+  "end_s": 6.893,
+  "cards": [
+    {
+      "id": "da984ca12ea5443baa3954bcdc8efc14",
+      "kind": "video",
+      "clip_trim_start_s": 0.0,
+      "src_gcs_path": "users/owner/plan/item/pool/03f139da-26a5-447a-bb05-9c6fe11c7351/a2799f8410e85a718acffabbbf89075d2bee665f0deddf23d41b820c79f333cb.mp4",
+      "position": "custom",
+      "start_s": 2.893,
+      "end_s": 6.893,
+      "z": 0,
+      "x_frac": 0.5,
+      "y_frac": 0.4,
+      "scale": 0.35,
+      "display_mode": "fullscreen"
+    }
+  ],
+  "scene_video": {
+    "file": "scene-football_formation.mp4",
+    "duration_s": 6.0,
+    "codec": "h264"
+  },
+  "fullscreen_clip": {
+    "id": "subtitled-overlay-da984ca12ea5443baa3954bcdc8efc14",
+    "source_asset_id": "visual-78fdd2be-e7a2-43d9-832e-d7774a2e7e09",
+    "source_start": 0.0,
+    "source_duration": 4.0,
+    "timeline_start": 2.893,
+    "rate": 1.0,
+    "transform": {
+      "scale": 1.0,
+      "rotation_degrees": 0.0,
+      "position_x": 0.0,
+      "position_y": 0.0
+    },
+    "transition": null,
+    "text": null,
+    "visual_placement": {
+      "order": 1,
+      "contain": false,
+      "focal_x": 0.5,
+      "focal_y": 0.5,
+      "zoom": 1.0,
+      "pre_crop": false,
+      "motion": "none",
+      "width_fraction": null,
+      "x_fraction": 0.5,
+      "y_fraction": 0.5,
+      "window_start": 2.893,
+      "window_end": 6.893,
+      "fade_in": false,
+      "fade_out": false
+    },
+    "volume": 0.0
+  },
+  "voice_clip": {
+    "id": "narration-voice",
+    "source_asset_id": "voiceover-item",
+    "source_start": 0.0,
+    "source_duration": 10.0,
+    "timeline_start": 0.0,
+    "rate": 1.0,
+    "transform": {
+      "scale": 1.0,
+      "rotation_degrees": 0.0,
+      "position_x": 0.0,
+      "position_y": 0.0
+    },
+    "transition": null,
+    "text": null,
+    "volume": 1.0,
+    "audio_fade_out": 0.5
+  },
+  "recipe_duration_s": 10.0,
+  "first_recipe_duration_s": 10.0,
+  "required_capabilities": [
+    "alphaOverlay",
+    "animatedText",
+    "audioMix",
+    "basicComposition",
+    "local1080Export",
+    "narrationAudio",
+    "positionedText",
+    "visualBlocks",
+    "visualVideos"
+  ],
+  "cues": [
+    {
+      "text": "We lined up in a four three three today.",
+      "start_s": 0.4,
+      "end_s": 2.643
+    },
+    {
+      "text": "Watch the left winger cut inside behind their full back.",
+      "start_s": 2.893,
+      "end_s": 5.925
+    },
+    {
+      "text": "That run is what broke the game open in the second half.",
+      "start_s": 6.175,
+      "end_s": 9.041
+    }
+  ],
+  "samples": [
+    {
+      "name": "before",
+      "t": 1.8929999999999998,
+      "x": 540,
+      "y": 330,
+      "rgb": [
+        39,
+        157,
+        141
+      ]
+    },
+    {
+      "name": "scene",
+      "t": 4.893,
+      "x": 90,
+      "y": 330,
+      "rgb": [
+        12,
+        24,
+        17
+      ]
+    },
+    {
+      "name": "after",
+      "t": 7.893,
+      "x": 540,
+      "y": 330,
+      "rgb": [
+        229,
+        110,
+        80
+      ]
+    }
+  ]
+}

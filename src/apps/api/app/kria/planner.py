@@ -240,6 +240,7 @@ from app.services.choice_questions import (
     fold_choice_answers,
     follows_change_request,
     length_inputs_waiting,
+    opening_title_offer_open,
     resolve_choices,
     simpler_version_accepted,
     simpler_version_carried,
@@ -268,7 +269,9 @@ from app.services.clip_selection import answered_rows, fold_clip_selections
 from app.services.clip_understanding import understanding_incomplete
 from app.services.creative_copy_decisions import (
     OPT_APPROVE_TITLE_ONLY,
+    TITLE_OFFER_KEY,
     CreativeCopyState,
+    answers_title_offer,
     authorship_question,
     bind_approved_copy,
     chat_button_language,
@@ -280,6 +283,7 @@ from app.services.creative_copy_decisions import (
     normalize_copy,
     positional_labels_grounded,
     question_message,
+    title_offered,
     wording_question,
 )
 from app.services.creative_copy_gate import OPEN_COPY_STATES
@@ -3461,6 +3465,8 @@ class _CreatorInputs:
     delegation_read_ids: tuple[str, ...] = ()
     # KRI-1560: what the creator said in her clips, as numbered sentences, for opening titles.
     talk: tuple = ()
+    # KRI-1736: her message replies to Kria's title offer (`answers_title_offer`).
+    answers_title_offer: bool = False
 
 
 async def _plan_editor_revision_with_brief(effective, *args, requirements=(), **kwargs):  # noqa: ANN001, ANN202
@@ -3769,6 +3775,7 @@ async def _load_creator_inputs(
         raw_creator_request=raw_creator_request,
         delegation_read_ids=delegation_read_ids,
         talk=talk,
+        answers_title_offer=answers_title_offer(thread_events),
     )
 
 
@@ -4333,6 +4340,16 @@ async def _plan_creator_answer(
             action=output.action,
         )
     decision = getattr(output, "creative_decision", None)
+    if (
+        decision is not None
+        and decision.target == "opening_title"
+        and decision.status in {"unresolved", "cancelled"}
+        and inputs.answers_title_offer
+        and "opening_title" not in (inputs.creative_copy_state or {})
+    ):
+        # KRI-1736: her reply to the title offer opened nothing (no Generate, no words of hers):
+        # the draft is today's, never a second ask or a recorded skip.
+        decision = None
     # Only the current creator message can authorize a replacement. Brief prose and
     # earlier assistant suggestions are not creator-authored evidence.
     resolution = None
@@ -6321,6 +6338,17 @@ def _authorship_plan(digest: str) -> KriaTurnPlan:
             ),
         ),
         choice_question=question,
+    )
+
+
+def _as_title_offer(plan: KriaTurnPlan) -> KriaTurnPlan:
+    """The gate's opening-title question as Kria's own offer (`TITLE_OFFER_KEY`), said as one."""
+    lead = say(en="Your video can open with a title.", tr="Videon bir başlıkla açılabilir.")
+    return plan.model_copy(
+        update={
+            "choice_question": {**(plan.choice_question or {}), TITLE_OFFER_KEY: True},
+            "response": f"{lead} {plan.response}",
+        }
     )
 
 
@@ -8441,6 +8469,22 @@ async def _gate_unresolved_choices(
             choice_question=question,
         )
         return replace(planned, plan=asked)
+    # KRI-1736: a draft she handed every choice to (her brief, once read, asks for nothing) is
+    # offered an opening title before its first render, where its look would then be asked.
+    if (
+        settings.kria_first_render_title_ask_enabled
+        and (planned.brief_delegated or typed_brief is not None)
+        and (typed_brief is None or not typed_brief.live())
+        and not resolution.strategy.get("opening_title")
+        and "opening_title" not in creative
+        and not title_offered(events)
+        and opening_title_offer_open(resolution.strategy, enriched_snapshot, capability)
+    ):
+        digest = media_digest(planned.media_snapshot)
+        offer = await _open_title_question(
+            db, events=events, digest=digest, item_id=item_id, request=creator_text or ""
+        )
+        return replace(planned, plan=_as_title_offer(offer or _authorship_plan(digest)))
     waiting = length_inputs_waiting(resolution)
     if waiting is not None:
         return replace(
@@ -9429,7 +9473,11 @@ async def _plan_live_turn(
             )
     if isinstance(intro_request, tuple):
         return PlannedKriaTurn(
-            plan=editor_intro_look.unavailable(),
+            plan=editor_intro_look.unavailable(
+                "editor_intro_copy_pending"
+                if creative_copy_pending
+                else "editor_intro_not_admitted"
+            ),
             manifest_hash=manifest.manifest_hash,
             context_hash=manifest.context_hash,
         )
