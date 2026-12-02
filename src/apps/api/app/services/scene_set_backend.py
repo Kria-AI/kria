@@ -119,10 +119,11 @@ _PASSAGE_WORD_CHARS = 48
 class SceneTake:
     """The take as the scene set sees it. ``words`` are ``{text, start_s, end_s}`` on the take
     clock, ``occupied`` the windows of every card on that clock (a full-screen scene may overlap
-    none, on top of the video or full screen)."""
+    none, on top of the video or full screen). ``job_id`` is None before the thread's first video
+    (KRI-1716): the words are then the clip's own understanding, with nothing to place onto."""
 
     thread_id: uuid.UUID
-    job_id: uuid.UUID
+    job_id: uuid.UUID | None
     language: str
     words: tuple[dict[str, Any], ...]
     take_s: float
@@ -144,11 +145,18 @@ def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
 
 def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa: ANN001
     """The words are the take's own transcript (``overlay_transcript``, the original take's time
-    the cards are on), never the caption cues: after a cleanup cut those are on the cut clock."""
+    the cards are on), never the caption cues: after a cleanup cut those are on the cut clock.
+    Before the thread's first video they are the one take's understanding (`take_before_video`)."""
     from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
     from app.services.transcript_source import words_from_variant  # noqa: PLC0415
 
-    ed = scene_placement.editable(db, owner_id, item_id, lock=False)
+    try:
+        ed = scene_placement.editable(db, owner_id, item_id, lock=False)
+    except PlacementRefused:
+        planned = take_before_video(db, owner_id, item_id)
+        if planned is None:
+            raise
+        return planned
     edit = scene_placement.projected(db, ed).projected
     words = tuple(
         {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
@@ -163,6 +171,46 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
         occupied=tuple(
             scene_placement.clock(ed, edit).taken_on_take(scene_placement.card_windows(edit))
         ),
+    )
+
+
+def take_before_video(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake | None:  # noqa: ANN001
+    """The take before the thread's first video, or None once there is one (or no one-take
+    speech to read). Before approval a clip carries sentence times only, so each word is timed by
+    its share of its sentence (`opening_cut_ask.segment_words`); the worker re-finds every quote in
+    the real words, so these seconds only choose the passage."""
+    from app.kria.opening_cut_ask import single_take_speech  # noqa: PLC0415
+    from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
+    from app.models import CreationThread, PlanItem  # noqa: PLC0415
+    from app.services.scene_set_open import newest_video  # noqa: PLC0415
+
+    thread = db.scalar(
+        select(CreationThread)
+        .where(
+            CreationThread.creator_id == owner_id,
+            CreationThread.active_plan_item_id == item_id,
+            CreationThread.runtime_version == 2,
+            CreationThread.status == "active",
+        )
+        .order_by(CreationThread.updated_at.desc())
+        .limit(1)
+    )
+    item = db.get(PlanItem, item_id)
+    if thread is None or item is None or newest_video(db, thread.id) is not None:
+        return None
+    take = single_take_speech({"clip_assignments": list(item.clip_assignments or [])})
+    if take is None:
+        return None
+    return SceneTake(
+        thread_id=thread.id,
+        job_id=None,
+        language=thread_reply_language(thread) or "",
+        words=tuple(
+            {"text": w["text"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
+            for w in take.words
+        ),
+        take_s=float(take.duration_s),
+        occupied=(),
     )
 
 
@@ -187,13 +235,13 @@ def _clips(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> list[Any]:  # noqa: A
     ]
 
 
-def _ctx(owner_id: uuid.UUID, item_id: uuid.UUID, job_id: uuid.UUID, request_id: str) -> Any:
+def _ctx(owner_id: uuid.UUID, item_id: uuid.UUID, job_id: uuid.UUID | None, request_id: str) -> Any:
     from app.agents._runtime import RunContext  # noqa: PLC0415
 
     return RunContext(
         creator_id=str(owner_id),
         plan_item_id=str(item_id),
-        job_id=str(job_id),
+        job_id=str(job_id) if job_id is not None else None,
         request_id=request_id,
     )
 
@@ -341,6 +389,10 @@ class SceneSetBackend:
         renders = self._follow(owner_id, item_id, event_id, operation)
         if isinstance(renders, SceneMade):
             return renders
+        if take.job_id is None:
+            # No video to place onto yet: the first render takes it if it is ready by then, and
+            # a poll after the video places what the render did not take.
+            return self._settle(owner_id, item_id, renders, window, before_video=True)
         return self._settle(owner_id, item_id, renders, window, _pause_at(spec, take, owner_id))
 
     def _design(
@@ -382,7 +434,7 @@ class SceneSetBackend:
         owner_id: uuid.UUID,
         item_id: uuid.UUID,
         event_id: uuid.UUID,
-        job_id: uuid.UUID,
+        job_id: uuid.UUID | None,
         design_input: Any,
         note: str | None,
         prompt: str,
@@ -592,6 +644,8 @@ class SceneSetBackend:
         renders: list[GeneratedMediaOperation],
         window: tuple[float, float],
         pause_at: float | None = None,
+        *,
+        before_video: bool = False,
     ) -> SceneMade:
         from app.services.scene_pictures import row_view  # noqa: PLC0415
 
@@ -605,7 +659,7 @@ class SceneSetBackend:
         }
         if operation.state == "failed":
             return SceneMade("failed", failure_code=operation.failure_code, **made)
-        if operation.state != "ready" or operation.asset_id is None:
+        if before_video or operation.state != "ready" or operation.asset_id is None:
             return SceneMade("making", **made)
         with sync_session() as db:
             try:

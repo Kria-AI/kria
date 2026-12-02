@@ -253,7 +253,7 @@ class _Maker:
         ctx = RunContext(
             creator_id=str(self.owner_id),
             plan_item_id=str(self.item_id),
-            job_id=str(self.job_id),
+            job_id=str(self.job_id) if self.job_id is not None else None,
             request_id=f"scene-picture:{event}",
         )
         try:
@@ -284,7 +284,7 @@ def make(
     *,
     owner_id: uuid.UUID,
     item_id: uuid.UUID,
-    job_id: uuid.UUID,
+    job_id: uuid.UUID | None,
     doc: SceneDoc,
     asks: Sequence[PictureAsk],
     transport: Any = None,
@@ -325,7 +325,7 @@ def realize(
     *,
     owner_id: uuid.UUID,
     item_id: uuid.UUID,
-    job_id: uuid.UUID,
+    job_id: uuid.UUID | None,
     note: str | None,
     transport: Any = None,
 ) -> Placed:

@@ -72,7 +72,8 @@ class FrameCheckAsk(BaseModel):
     stage: Literal["first", "remake", "fallback", "words"]
     idea: str = Field(min_length=1, max_length=600)
     language: str = Field(default="", max_length=8)
-    job_id: uuid.UUID
+    # None for a scene made before the thread's first video (KRI-1716): the item owns the look.
+    job_id: uuid.UUID | None = None
     design: dict[str, Any] = Field(default_factory=dict)
 
 

@@ -107,6 +107,8 @@ class SceneIdea:
     start_s: float
     length_s: float
     sentence: int
+    # Her request names this scene (KRI-1716): checked first, so the cap never drops it.
+    asked: bool = False
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,7 @@ class DroppedIdea:
     sentence: int
     quote: str
     title: str
+    asked: bool = False
 
 
 @dataclass(frozen=True)
@@ -431,9 +434,9 @@ def _check(
     claimed: list[tuple[float, float]] = []
 
     def drop(reason: DropReason, idea: Any) -> None:
-        dropped.append(DroppedIdea(reason, idea.sentence, idea.quote, idea.title))
+        dropped.append(DroppedIdea(reason, idea.sentence, idea.quote, idea.title, idea.asked))
 
-    for idea in answer.ideas:
+    for idea in sorted(answer.ideas, key=lambda idea: not idea.asked):
         sentence = by_id.get(idea.sentence)
         if sentence is None:
             drop("unknown_sentence", idea)
@@ -480,6 +483,7 @@ def _check(
                 start_s=start,
                 length_s=length,
                 sentence=idea.sentence,
+                asked=idea.asked,
             )
         )
     return SceneIdeas(ideas=tuple(kept), dropped=tuple(dropped))
