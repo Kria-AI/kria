@@ -5,8 +5,8 @@ Asset generation, not a video render: there is no Job, so the cloud-render polic
 
 A scene the scene set made carries a frame check (KRI-1732): after the render and before it is
 stored, `_look` reads three of its frames (`services/scene_frame_check.py`). The look is kept on
-the operation first, so a redelivery of the same frames reuses it and never pays twice; a fail
-fails the operation and the scene never becomes a Visual.
+the operation first, so a redelivery reuses it and never pays twice; a fail fails the operation
+and the scene never becomes a Visual.
 """
 
 from __future__ import annotations
@@ -117,11 +117,12 @@ def _look(claim: scenes.Claim, local: Path) -> dict:
     from app.services import scene_frame_check as sfc  # noqa: PLC0415
 
     ask = claim.frame_check or {}
+    if claim.frames:
+        # A redelivery renders the same document again: its look, maybe paid, stands.
+        return claim.frames
     try:
         doc = SceneDoc.model_validate(claim.doc)
         frames = sfc.frames_from_video(str(local), doc)
-        if claim.frames and claim.frames.get("digest") == sfc.frames_digest(frames):
-            return claim.frames
         verdict = sfc.look_at_render(
             doc,
             frames,
@@ -137,6 +138,8 @@ def _look(claim: scenes.Claim, local: Path) -> dict:
             operation_id=str(claim.operation_id),
         )
         return sfc.verdict_record(verdict, stage=ask["stage"], frames=frames)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:  # noqa: BLE001 - see the docstring
         log.warning("scene_frame_look_failed", operation_id=str(claim.operation_id), exc_info=True)
         return {

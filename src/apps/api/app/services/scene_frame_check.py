@@ -239,10 +239,10 @@ def frames_digest(frames: Sequence[tuple[int, bytes]]) -> str:
     return hashlib.sha256(b"".join(jpeg for _, jpeg in frames)).hexdigest()[:16]
 
 
-def frame_check_key(operation_id: str, attempt: int, frames: Sequence[tuple[int, bytes]]) -> str:
-    """One ledger key per scene operation, look and exact frames: a retry of the same look
-    reuses its reservation instead of paying twice."""
-    return f"scene_frame_check:{operation_id}:{attempt}:{frames_digest(frames)}"
+def frame_check_key(operation_id: str, attempt: int) -> str:
+    """One ledger key per scene operation and look, whatever bytes a re-render encodes: a retry
+    of the same look meets its own reservation instead of paying twice."""
+    return f"scene_frame_check:{operation_id}:{attempt}"
 
 
 def after_fail(stage: Stage) -> Stage | None:
@@ -277,15 +277,15 @@ def look_at_render(
         language=language or "en",
         frames=frames,
         run_context=run_context,
-        idempotency_key=frame_check_key(operation_id, look, frames),
+        idempotency_key=frame_check_key(operation_id, look),
     )
 
 
 def verdict_record(
     verdict: SceneFrameVerdict, *, stage: Stage, frames: Sequence[tuple[int, bytes]]
 ) -> dict:
-    """What the operation keeps of a look: codes and ids only, never her words. ``digest`` lets
-    a redelivered render reuse the look of the same frames instead of looking again."""
+    """What the operation keeps of a look: codes and ids only, never her words. ``digest`` names
+    the frames it judged."""
     found = [[f.code, f.text_id] for f in verdict.pixels.findings]
     if verdict.model is not None:
         found += [[p.code, p.text_id] for p in verdict.model.problems]

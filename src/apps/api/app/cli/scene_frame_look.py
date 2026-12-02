@@ -11,12 +11,15 @@ production prompt, schema and reply judge (`scene_frame_check.check_input`, `ren
   never sends them). Sent here only to see whether the model also calls them unreadable.
 
     cd src/apps/api && python -m app.cli.scene_frame_look              # free: pixels, cost estimate
-    AI_COST_CONTROL_ENABLED=true python -m app.cli.scene_frame_look --live \\
+    AI_COST_CONTROL_ENABLED=true AI_OPENAI_MONTHLY_BUDGET_USD=2 AI_OPENAI_EVALUATION_BUDGET_USD=2 \\
+        python -m app.cli.scene_frame_look --live \\
         --test-run-id scene-frame-look-<date> --max-cost-usd 2 --approve-reservation
 
 Without ``--live`` nothing is sent. ``--live`` is one vision call per case, each reserved on the
-cost ledger under ``live_eval`` (capability ``evaluation``), and refuses to run without
-``--test-run-id``, ``--max-cost-usd`` (at most $2 for the run), ``--approve-reservation`` and
+cost ledger under ``live_eval`` (feature ``scene_frame_check_eval``, capability ``evaluation``: the
+product's ``scene_frame_check`` budget is not touched), with a migrated ledger database in
+``DATABASE_URL`` and a real ``OPENAI_API_KEY``. It refuses to run without ``--test-run-id``,
+``--max-cost-usd`` (at most $2 for the run), ``--approve-reservation`` and
 ``AI_COST_CONTROL_ENABLED=true``. CI never runs it. Writes ``.scene-frame-look/report.json``.
 """
 
@@ -80,7 +83,8 @@ def _request(name: str, doc, frames, idea: str, args: argparse.Namespace):  # no
         ),
         max_usd=MAX_CALL_USD,
         prompt_version=PROMPT_VERSION,
-        feature="scene_frame_check",
+        # The product feature books the scene_frame_check capability; an evaluation books its own.
+        feature="scene_frame_check_eval",
         capability="evaluation",
     )
     return check, request

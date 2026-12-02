@@ -488,3 +488,37 @@ async def test_k13_a_fallback_the_designer_already_drew_is_not_rendered_again(wo
     assert (row.state, row.error_code) == ("failed", "scene_frames_failed")
     assert len(render.modes) == 1, "the remake and the fallback are the document that failed"
     assert len(chain.operations(world)) == 1
+
+
+async def test_k13_a_remake_identical_to_the_failed_render_goes_straight_to_the_fallback(world):
+    world.replay.remakes = {}  # the designer answers the remake as it answered the first time
+    set_id, row_id = await _picked(world)
+    render = ink_renderer("blank")
+
+    row = await _settled(world, set_id, row_id, render)
+
+    assert (row.state, row.frames) == ("ready", "fallback")
+    first, fallback = chain.operations(world)
+    assert _frames(fallback)["stage"] == "fallback"
+    assert render.modes == ["blank", "ok"], "the identical remake is never rendered"
+    assert len(world.replay.designer_payloads) == 2
+    again = cc.row(await chain.make(world, set_id, row_id), row_id)
+    assert (again.state, len(world.replay.designer_payloads)) == ("ready", 2), "a poll pays nothing"
+
+
+async def test_a_time_limit_during_the_look_is_a_render_timeout_not_unchecked(world, monkeypatch):
+    from billiard.exceptions import SoftTimeLimitExceeded
+
+    from app.services import scene_frame_check
+
+    set_id, row_id = await _picked(world)
+    await chain.make(world, set_id, row_id)
+    (op,) = chain.operations(world)
+
+    def out_of_time(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        raise SoftTimeLimitExceeded
+
+    monkeypatch.setattr(scene_frame_check, "frames_from_video", out_of_time)
+    assert run_scene_render(op.id, render=ink_renderer()) == "failed"
+    (op,) = chain.operations(world)
+    assert (op.failure_code, op.asset_id) == ("scene_render_timeout", None)

@@ -72,7 +72,8 @@ test_scene_frames_make.py``):
   K11 a 2 s scene (60 frames): three distinct frames, the chain works at the shortest length.
   K12 a Turkish scene: the look is asked in the edit's language; the fallback keeps her words.
   K13 a fallback identical to a design already refused (the designer itself fell back): refused
-      without a third render.
+      without a third render. A remake identical to the render that failed is not rendered: the
+      make goes straight to the fallback.
   K14 a scene requested before this change (no frame check on its request) renders and is placed
       as before, with no ``frames``.
 """
@@ -389,6 +390,7 @@ class SceneSetBackend:
         *,
         stage: str,
         refused: Sequence[GeneratedMediaOperation] = (),
+        instead: Callable[[], GeneratedMediaOperation | SceneMade] | None = None,
     ) -> GeneratedMediaOperation | SceneMade:
         from app.agents._runtime import (  # noqa: PLC0415
             AiBudgetExceededError,
@@ -422,8 +424,9 @@ class SceneSetBackend:
         )
         if placed.doc is None:
             return SceneMade("failed", failure_code="scene_not_designed")
-        if _seen(placed.doc, refused):
-            return _frames_refused(list(refused))
+        # A document already rendered and refused would fail the same way: skip to ``instead``.
+        if instead is not None and _seen(placed.doc, refused):
+            return instead()
         ask = FrameCheckAsk(
             stage=stage,
             idea=prompt[:600],
@@ -490,14 +493,17 @@ class SceneSetBackend:
             stage = after_fail((failed.request_metadata.get("frame_check") or {}).get("stage"))
             if stage is None:
                 return _frames_refused(renders)
-            follow_id = uuid.uuid5(event_id, stage)
             with sync_session() as db:
-                follow = self._operation(db, owner_id, item_id, follow_id)
+                follow = self._operation(db, owner_id, item_id, uuid.uuid5(event_id, stage))
+                if follow is None and stage == "remake":
+                    # A remake identical to the render that failed is skipped for the fallback.
+                    fallback_id = uuid.uuid5(event_id, "fallback")
+                    follow = self._operation(db, owner_id, item_id, fallback_id)
             if follow is None:
                 gone = still_wanted() if still_wanted is not None else None
                 if gone is not None:
                     return SceneMade("failed", failed.id, failure_code=gone)
-                made = self._redo(owner_id, item_id, follow_id, renders, stage)
+                made = self._redo(owner_id, item_id, event_id, renders, stage)
                 if isinstance(made, SceneMade):
                     return made
                 follow = made
@@ -513,60 +519,71 @@ class SceneSetBackend:
         stage: str,
     ) -> GeneratedMediaOperation | SceneMade:
         """The remake (designed again, told what failed) or the fallback (her own words, no
-        model), made from what the first render's request kept."""
+        model), made from what the first render's request kept. ``event_id`` is the attempt's;
+        each follow-up's own is derived from it and its stage."""
         from app.agents.scene_designer import (  # noqa: PLC0415
             MAX_ISSUES_SENT,
             Issue,
             RepairAsk,
             SceneDesignInput,
-            fallback_scene,
         )
         from app.services import scene_pictures  # noqa: PLC0415
         from app.services.generated_scenes import FrameCheckAsk  # noqa: PLC0415
-        from app.services.pipeline_trace import pipeline_trace_for, record_pipeline_event  # noqa: PLC0415
         from app.services.scene_frame_check import remake_issues  # noqa: PLC0415
 
         first, failed = renders[0], renders[-1]
-        ask = FrameCheckAsk.model_validate(
-            {**first.request_metadata["frame_check"], "stage": stage}
-        )
+        ask = FrameCheckAsk.model_validate(first.request_metadata["frame_check"])
         design_input = SceneDesignInput.model_validate(ask.design)
-        prompt = str(first.request_metadata.get("prompt") or ask.idea)
-        title = first.editable_title or ""
-        if stage == "remake" and not _lease(failed.id):
+        if stage == "fallback":
+            return self._fallback(owner_id, item_id, event_id, renders, ask)
+        if not _lease(failed.id):
             return SceneMade("making", failed.id)
-        with pipeline_trace_for(ask.job_id):
-            record_pipeline_event(
-                "scene_frame_check",
-                stage,
-                {"operation_id": str(failed.id), "codes": _codes(renders)},
-            )
-        if stage == "remake":
-            issues = [
-                Issue(code=code[:40], path=path, message=message)
-                for code, path, message in remake_issues(failed.request_metadata["frames"])
-            ]
-            repair = RepairAsk(
-                previous={"scene": failed.scene_doc}, issues=issues[:MAX_ISSUES_SENT]
-            )
-            _, note = scene_pictures.allowed(owner_id, design_input.pictures)
-            return self._design_and_request(
-                owner_id,
-                item_id,
-                event_id,
-                ask.job_id,
-                design_input.model_copy(update={"repair": repair}),
-                note,
-                prompt,
-                title,
-                stage=stage,
-                refused=renders,
-            )
-        doc, _ = fallback_scene(design_input)
+        _trace_follow_up(ask.job_id, stage, renders)
+        issues = [
+            Issue(code=code[:40], path=path, message=message)
+            for code, path, message in remake_issues(failed.request_metadata["frames"])
+        ]
+        repair = RepairAsk(previous={"scene": failed.scene_doc}, issues=issues[:MAX_ISSUES_SENT])
+        _, note = scene_pictures.allowed(owner_id, design_input.pictures)
+        return self._design_and_request(
+            owner_id,
+            item_id,
+            uuid.uuid5(event_id, stage),
+            ask.job_id,
+            design_input.model_copy(update={"repair": repair}),
+            note,
+            str(first.request_metadata.get("prompt") or ask.idea),
+            first.editable_title or "",
+            stage=stage,
+            refused=renders,
+            instead=lambda: self._fallback(owner_id, item_id, event_id, renders, ask),
+        )
+
+    def _fallback(
+        self,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        event_id: uuid.UUID,
+        renders: list[GeneratedMediaOperation],
+        ask: Any,
+    ) -> GeneratedMediaOperation | SceneMade:
+        from app.agents.scene_designer import SceneDesignInput, fallback_scene  # noqa: PLC0415
+
+        first = renders[0]
+        doc, _ = fallback_scene(SceneDesignInput.model_validate(ask.design))
         shown = doc.model_dump(mode="json") if doc is not None else None
         if shown is None or _seen(shown, renders):
             return _frames_refused(renders)
-        return self._request(owner_id, item_id, event_id, prompt, title, shown, frame_check=ask)
+        _trace_follow_up(ask.job_id, "fallback", renders)
+        return self._request(
+            owner_id,
+            item_id,
+            uuid.uuid5(event_id, "fallback"),
+            str(first.request_metadata.get("prompt") or ask.idea),
+            first.editable_title or "",
+            shown,
+            frame_check=ask.model_copy(update={"stage": "fallback"}),
+        )
 
     def _settle(
         self,
@@ -818,6 +835,17 @@ def frames_outcome(renders: list[GeneratedMediaOperation]) -> dict[str, Any]:
     if record["status"] == "unchecked":
         return {"frames": "unchecked", "frames_codes": (record.get("reason") or "unchecked",)}
     return {"frames": "pass", "frames_codes": ()}
+
+
+def _trace_follow_up(job_id: Any, stage: str, renders: list[GeneratedMediaOperation]) -> None:
+    from app.services.pipeline_trace import pipeline_trace_for, record_pipeline_event  # noqa: PLC0415
+
+    with pipeline_trace_for(job_id):
+        record_pipeline_event(
+            "scene_frame_check",
+            stage,
+            {"operation_id": str(renders[-1].id), "codes": _codes(renders)},
+        )
 
 
 def _seen(doc: dict[str, Any], renders: Sequence[GeneratedMediaOperation]) -> bool:

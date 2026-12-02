@@ -460,16 +460,19 @@ before this change) is rendered and admitted unchecked, as before.
    looked at again. A remake that failed falls back to `fallback_scene` (her own words, no model)
    under `uuid5(event_id, "fallback")`. A fallback that fails its pixels fails the make
    (`scene_frames_failed`, retryable): an unreadable scene of her own words must not reach her.
-   A remake or fallback identical to a document already refused (the designer itself fell back)
-   is not rendered again: the make fails the same way. A change (Edit prompt, Try again) follows
+   A remake identical to a document already refused (the replayed or real designer answered the
+   same) is not rendered: the make goes straight to the fallback. A fallback identical to one
+   (the designer itself fell back to her words) is not rendered either: the make fails the same
+   way. A change (Edit prompt, Try again) follows
    the same chain, checking first that the card still shows the scene it changes; an Edit words
    render has no designer, so a pixel fail fails the change and the earlier scene stays.
 4. **Spend.** At most two paid looks and two designs (each up to the designer's two turns) per
    attempt. A remake design takes a lease (`REMAKE_LEASE`, 480 s) on the failed operation, so a
    poll that arrives while it runs answers `making` instead of paying again. A redelivered render
-   of the same frames reuses the kept look (same digest) and never reserves again; a worker that
-   died between the paid call and the write leaves the ledger key reserved, so the redelivery is
-   `unchecked` (the ledger refuses the repeated key), never a second payment.
+   reuses the look kept on its operation and never looks again. The ledger key is one per
+   operation and look (`frame_check_key`), so a worker that died between the paid call and the
+   write leaves that key reserved and the redelivery is `unchecked` (the ledger refuses the
+   repeated key), never a second payment.
 5. **Daily limit.** The scene she started counts once. Its remake and fallback neither count nor
    are refused (`FOLLOW_UP_STAGES`): she did not ask for them, and refusing one after a paid design
    would strand the scene. The render worker's bound becomes at most three renders per started
@@ -496,9 +499,13 @@ unreadable scenes the pixels already refuse. Free by default (pixels and a cost 
 $0.18 reserved for the four looks); the live run waits for approval (cap $2):
 
 ```bash
-cd src/apps/api && AI_COST_CONTROL_ENABLED=true python -m app.cli.scene_frame_look --live \
+cd src/apps/api && AI_COST_CONTROL_ENABLED=true AI_OPENAI_MONTHLY_BUDGET_USD=2 \
+  AI_OPENAI_EVALUATION_BUDGET_USD=2 python -m app.cli.scene_frame_look --live \
   --test-run-id scene-frame-look-<date> --max-cost-usd 2 --approve-reservation
 ```
+
+It books feature `scene_frame_check_eval` on the `evaluation` capability, not the product's
+`scene_frame_check` budget, and needs a migrated ledger database in `DATABASE_URL`.
 
 ## A scene as its own segment (KRI-1715)
 
