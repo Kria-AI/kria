@@ -151,6 +151,26 @@ def test_real_faces_in_the_corner_are_never_under_a_caption(monkeypatch, name):
     assert not hits, f"{name}: {len(hits)}/{len(captured['boxes'])} caption blocks on her face"
 
 
+# KRI-1703: nobody placed the captions, so with her drawn small in a corner they stay centred and
+# in the lower half, as low as they sit off her face. The old fit walked its cascade from
+# bottom-left to top-left, so they came out left-aligned with ragged widths, or top-left.
+@pytest.mark.parametrize(
+    "frame", ["small_bottom_right", "small_bottom_left", "small_top_right", "small_top_left"]
+)
+@pytest.mark.parametrize("name", ["simulated", "man_gestures_2s", "woman_hair_6s"])
+def test_unasked_captions_beside_a_corner_speaker_stay_centred_and_low(monkeypatch, frame, name):
+    take_face = {"simulated": SIMULATED_FACE, **REAL_FACES}[name]
+    job, captured = _windows(monkeypatch, take_face=take_face, frame=frame)
+    _run(job)
+    boxes = [tuple(round(v, 3) for v in b["box"]) for b in captured.get("boxes") or []]
+    assert boxes, "no caption bounds were recorded"
+    face = _drawn(take_face, frame)
+    assert not [box for box in boxes if _overlap(box, face)], f"captions on her face {face}"
+    for box in boxes:
+        assert abs((box[0] + box[2]) / 2 - 0.5) <= 0.01, f"not centred: {box}"
+        assert (box[1] + box[3]) / 2 >= 0.5, f"not in the lower half: {box}"
+
+
 def test_placement_sees_her_face_where_the_phone_draws_it(monkeypatch):
     job, captured = _windows(monkeypatch)
     _run(job)

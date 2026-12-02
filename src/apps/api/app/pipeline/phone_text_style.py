@@ -727,6 +727,10 @@ AUTO_PLACED_ROLES = frozenset({"title", "caption", "lyric", "research", "hook"})
 # with INFORMATIVE_TEXT_DESIGNS_ENABLED; their preferences fall back to all_text.
 TITLE_LIKE_ROLES = frozenset({"title", "research", "hook"})
 PLACEMENT_CASCADE = ("bottom_left", "top_left", "middle", "top_right")
+# KRI-1703: an unasked caption that still runs the fit (a speaker drawn small in a corner, a caption
+# box) tries the low centred spot first, stacked up off her face, then the middle, before any side
+# or top spot: default captions stay low and centred unless the creator places them.
+CAPTION_PLACEMENT_CASCADE = ("bottom", "middle", "bottom_left", "top_left", "top_right")
 # ``source_params`` key (`phone_narrated_plan.narrated_title_element`): a `LABEL_ANCHORS` name
 # the row tries before `PLACEMENT_CASCADE`. A writer's preference, never the creator's spot
 # (hers is ``creator_style_fields``, which pins it).
@@ -841,7 +845,8 @@ def _place(
         wanted = {**wanted, "position": zone + ("_" + side if side else "")}
     if role not in AUTO_PLACED_ROLES and "position" not in wanted:
         return row
-    positions = [wanted["position"]] if "position" in wanted else list(PLACEMENT_CASCADE)
+    cascade = CAPTION_PLACEMENT_CASCADE if role == "caption" else PLACEMENT_CASCADE
+    positions = [wanted["position"]] if "position" in wanted else list(cascade)
     pinned_position = bool(authored & {"position", "x_frac", "y_frac", "alignment"})
     if pinned_position:
         positions = ["authored"]
