@@ -43,6 +43,10 @@ def _card_field(card: Any, name: str) -> Any:
     return card.get(name) if isinstance(card, Mapping) else getattr(card, name, None)
 
 
+def _card_window(card: Any) -> tuple[float, float]:
+    return float(_card_field(card, "start_s") or 0.0), float(_card_field(card, "end_s") or 0.0)
+
+
 def validate_fullscreen_constraints(
     cards: list, variant: dict, *, touched: list | None = None
 ) -> None:
@@ -88,14 +92,12 @@ def validate_fullscreen_constraints(
     if is_lyrics and any(checked(fs) for fs in fullscreen):
         raise ValueError("Full-screen cutaways aren't available on lyric edits.")
     for fs in fullscreen:
-        start, end = float(_card_field(fs, "start_s")), float(_card_field(fs, "end_s"))
+        start, end = _card_window(fs)
         for other in rows:
             if other is fs or not checked(fs, other):
                 continue
-            if (
-                start < float(_card_field(other, "end_s"))
-                and float(_card_field(other, "start_s")) < end
-            ):
+            other_start, other_end = _card_window(other)
+            if start < other_end and other_start < end:
                 raise ValueError("That would overlap a full-screen moment.")
 
 
