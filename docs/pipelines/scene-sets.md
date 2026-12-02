@@ -281,6 +281,50 @@ ticket's chain: video made, set opened by the server, two of four picked with on
 both placed, Undo removes one. It writes `.dev/kri1723-scene-set/report.json`.
 Guards: `tests/kria/test_scene_set_render_ready_postgres.py` (O1 to O4).
 
+## Scenes planned with the first video (KRI-1716)
+
+Kria offers scenes before the first video is made, beside its render approval. The approval is
+never held: a scene that is not made by the time the video compiles is placed afterwards through
+the same set. Code: `scene_set_open.open_planned_set` / `settle_planned`, `scene_set.planned_records`,
+`services/planned_scenes.py` (the first render's cards), `scene_set_backend.take_before_video`.
+Failure list and guard: `tests/kria/test_scene_planned_postgres.py` (P1 to P15).
+
+- **Trigger.** After a draft turn commits, `run_kria_turn` enqueues `tasks.open_planned_scene_set`
+  (flag-checked, enqueue-only, never raises; no turn status, lease or promotion changes). The task
+  opens only when the thread has no video yet, no turn is planning, a render approval is waiting
+  on a phone Talking draft (`defers_caption_words_to_phone_render`), the take's understanding holds
+  timed words (one video clip), and the build that sent the message names `sceneSets` at the
+  floor protocol (read from the turn's source event; an older build gets nothing and nothing is
+  spent). Outcomes: `opened`, `off`, `old_build`, `video_made`, `exists`, `busy`, `no_approval`,
+  `not_talking`, `no_transcript`, `not_offered`, `no_ideas`, `propose_failed`, `thread_changed`.
+- **The take.** Before approval a clip carries sentence times only; `take_before_video` times each
+  word by its share of its sentence (`opening_cut_ask.segment_words`). These seconds only choose the
+  passage: the worker finds the quote again in its own transcript.
+- **Two sets.** The proposer marks an idea `asked` when her request asks for that scene
+  (`scene-ideas.md`). Asked ideas form the `named` set, written already answered with its rows
+  `making`: made without a pick (the phone's make loop starts them). The rest form the `ideas` set,
+  the one ask, whose `max_scenes` is what the named ones left of four (a bigger pick is a 422).
+  Both ids derive from the thread (`planned_set_id`), so a second trigger finds them. The record
+  keeps `planned` (`named` / `ideas`) and `video` (the generation it was bound to), never sent.
+- **Before the video.** A make designs from the take's understanding (no Job: the run context is
+  owned by the item) and answers `making` until a video exists. No draft is written.
+- **The first render.** `_run_phone_subtitled_job` takes every planned row whose operation is
+  `ready` when it compiles (`planned_scenes.ready_for_job`), after her reaction beats and before the
+  generic pass, which keeps clear of them. Each is a muted full-screen video card where the real
+  words say its quote (else the window it was designed for), left out when it would overlap another
+  card. A `segment` idea plays as a cover here. The variant's `phone_lane_receipt.scenes` names
+  what was placed and what was left out. Only while the editor's card lanes are on
+  (`phone_subtitled_editor_lanes_supported`): otherwise the make after the video could not see the
+  card and would place the scene twice.
+- **After the video.** The render-ready open calls `settle_planned` first: it binds both sets to
+  the video, then settles every `making` row whose operation is recorded, through the backend's
+  make. A scene the render took is found in the video by its file (no new draft); one it missed is
+  placed in the draft. It returns `planned`, so the first video gets no second ask. A row with no
+  operation yet is left to the phone's make. A later video is offered as before.
+
+Replay: `make kria-replay FIXTURE=kri1716_scene_planned` (writes
+`.dev/kri1716-scene-planned/report.json`).
+
 ## Not done here (owners)
 
 - Chat has no "add a scene about X" path. The planner has no typed signal for it (unmet asks are
