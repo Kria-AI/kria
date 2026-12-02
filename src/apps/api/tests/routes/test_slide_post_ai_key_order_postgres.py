@@ -228,6 +228,8 @@ def test_second_chat_edit_reaches_the_model_after_the_jsonb_round_trip(
     client: TestClient, photos_only: SimpleNamespace, model: list[EditCopilotInput]
 ) -> None:
     seeded = photos_only
+    EVIDENCE.clear()
+    EVIDENCE["steps"] = []
 
     # F1: chat 1 on the photos-only post.
     staged = _first_edit(client, seeded, model)
@@ -280,7 +282,7 @@ def test_second_chat_edit_reaches_the_model_after_the_jsonb_round_trip(
     assert reopened.status_code == 200, reopened.text
     reopened_draft = reopened.json()["draft"]
     assert reopened_draft["version"] == 2
-    _assert_only_lake_changed(staged, {**reopened_draft, "caption": staged["caption"]})
+    _assert_only_lake_changed(staged, reopened_draft)
     assert _stored(seeded).slides == SlidePostDraft.model_validate(edited).slides
 
     _ParsedOps.ops = [{"op": "set_post_caption", "caption": "An evening in Battersea"}]
