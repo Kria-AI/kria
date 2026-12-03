@@ -22,6 +22,7 @@ from app.kria.scene_set import ScenePickBody, SceneSetEvent, SceneSetOpen
 from app.pipeline.scene_doc import SceneIssue
 from app.pipeline.scene_words import parse_stored, reword
 from app.pipeline.scene_words import scene_words as words_of
+from app.services.scene_ideas import SceneIdeas
 
 log = structlog.get_logger()
 
@@ -38,7 +39,9 @@ async def open_scene_set(
     client_protocol: KriaClientProtocol = None,
 ):
     """Propose ideas (text only, nothing rendered) and write the set. A repeat of the same
-    ``set_id`` returns the set and proposes nothing."""
+    ``set_id`` returns the set and proposes nothing. A proposer that fails still writes the set,
+    with no ideas, so she can describe her own (as a chat ask does); an item that cannot take a
+    scene is a 502 and nothing is written."""
     backend = scene_set.admit(user.id, native_client, client_protocol)
     owner_id = user.id
     existing, item_id = await scene_set.begin_open(db, thread_id, owner_id, body.set_id)
@@ -48,9 +51,11 @@ async def open_scene_set(
         ideas = await run_in_threadpool(
             lambda: backend.propose_ideas(owner_id=owner_id, item_id=item_id, request=body.request)
         )
-    except Exception:
+    except Exception as exc:
         log.warning("scene_set_propose_failed", thread_id=thread_id, exc_info=True)
-        raise HTTPException(502, "Could not find scene ideas right now") from None
+        if isinstance(exc, scene_backend.ScenesNotOffered):
+            raise HTTPException(502, "Could not find scene ideas right now") from None
+        ideas = SceneIdeas()
     return await scene_set.record_ideas(
         db, thread_id, owner_id, body.set_id, ideas, origin="creator", request=body.request
     )

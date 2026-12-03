@@ -184,7 +184,9 @@ log = structlog.get_logger()
 # change_scene {card_id, kind, prompt?, words?} makes a made scene again (SCENES FROM CHAT,
 # prompts/edit_copilot_ops/scene_chat.txt, and the MADE SCENES block), printed only where the
 # snapshot offers the `scene` family, so every other prompt is byte-identical.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-02-v140"
+# v141 (KRI-1730): SCENES FROM CHAT says the scene she names is made at once and the other ideas
+# wait for her pick (Emir, 2026-12-03), instead of "nothing is made before she picks".
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-03-v141"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

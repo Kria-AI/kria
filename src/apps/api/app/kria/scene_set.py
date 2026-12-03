@@ -327,24 +327,35 @@ def planned_set_id(thread_id: uuid.UUID, planned: Planned) -> uuid.UUID:
     return uuid.uuid5(PLANNED_SET_NAMESPACE, f"{thread_id}:{planned}")
 
 
-def planned_records(ideas: SceneIdeas, *, max_pictures: int) -> dict[Planned, dict[str, Any]]:
-    """The sets for the ideas found before the first video: the asked ones already picked, the
-    rest as the ask, which may take only what the asked ones left of ``MAX_SCENES`` (the
-    proposer keeps at most that many ideas in all, asked ones first)."""
-    asked = SceneIdeas(ideas=tuple(i for i in ideas.ideas if i.asked))
-    offered = SceneIdeas(ideas=tuple(i for i in ideas.ideas if not i.asked))
+def asked_records(
+    ideas: SceneIdeas, *, origin: Origin, request: str, max_pictures: int
+) -> dict[Planned, dict[str, Any]]:
+    """The sets a request opens: the ideas the proposer marks ``asked`` (the scenes her request
+    names) as ``named``, already picked so they are made without asking, and the rest as the
+    one ask, which may take only what the asked ones left of ``MAX_SCENES`` (the proposer keeps
+    at most that many ideas in all, asked ones first). With nothing asked the ask is written even
+    with no ideas, so she can describe her own. Before the first video (KRI-1716) and from chat
+    (KRI-1730)."""
+    asked = tuple(i for i in ideas.ideas if i.asked)
+    offered = SceneIdeas(ideas=tuple(i for i in ideas.ideas if not i.asked), skipped=ideas.skipped)
     records: dict[Planned, dict[str, Any]] = {}
-    if asked.ideas:
-        named = new_record(asked, origin="server", request="")
+    if asked:
+        named = new_record(SceneIdeas(ideas=asked), origin=origin, request=request)
         for row in named["scenes"]:
             row["state"] = "making"
         named["answer"] = {"picks": sorted([row["id"], None] for row in named["scenes"]), "own": []}
-        records["named"] = {**named, "planned": "named", "video": None}
-    if offered.ideas:
-        rec = new_record(offered, origin="server", request="", max_pictures=max_pictures)
-        room = MAX_SCENES - len(asked.ideas)
-        records["ideas"] = {**rec, "planned": "ideas", "video": None, "max_scenes": room}
+        records["named"] = named
+    if offered.ideas or not asked:
+        rec = new_record(offered, origin=origin, request=request, max_pictures=max_pictures)
+        records["ideas"] = {**rec, "max_scenes": MAX_SCENES - len(asked)}
     return records
+
+
+def planned_records(ideas: SceneIdeas, *, max_pictures: int) -> dict[Planned, dict[str, Any]]:
+    """The sets for the ideas found before the first video, kept apart as ``planned`` and bound
+    to no video yet."""
+    records = asked_records(ideas, origin="server", request="", max_pictures=max_pictures)
+    return {planned: {**rec, "planned": planned, "video": None} for planned, rec in records.items()}
 
 
 def new_record(
@@ -432,27 +443,30 @@ async def _save(
     thread: CreationThread,
     sets: dict[str, Any],
     set_id: str,
-    *,
+    *more: str,
     role: Literal["assistant", "user"] = "assistant",
 ) -> SceneSetEvent:
+    """One event per changed set, in order, and one commit; the answer is ``set_id``'s."""
     from app.kria.runtime import _append_event  # noqa: PLC0415
 
-    rec = sets[set_id]
-    rec["n"] += 1
-    payload = event_payload(set_id, rec)
-    await _append_event(
-        db,
-        thread,
-        role=role,
-        event_type=EVENT_TYPE,
-        content=None,
-        payload=payload,
-        client_event_id=f"{EVENT_TYPE}:{set_id}:{rec['n']}",
-    )
+    payloads = []
+    for key in (set_id, *more):
+        rec = sets[key]
+        rec["n"] += 1
+        payloads.append(event_payload(key, rec))
+        await _append_event(
+            db,
+            thread,
+            role=role,
+            event_type=EVENT_TYPE,
+            content=None,
+            payload=payloads[-1],
+            client_event_id=f"{EVENT_TYPE}:{key}:{rec['n']}",
+        )
     trim(sets)
     thread.state = {**(thread.state or {}), STATE_KEY: sets}
     await db.commit()
-    return SceneSetEvent.model_validate(payload)
+    return SceneSetEvent.model_validate(payloads[0])
 
 
 def _view(set_id: str, rec: dict[str, Any]) -> SceneSetEvent:
@@ -460,17 +474,18 @@ def _view(set_id: str, rec: dict[str, Any]) -> SceneSetEvent:
 
 
 async def begin_open(
-    db: AsyncSession, thread_id: str, owner_id: uuid.UUID, set_id: uuid.UUID
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID, *set_ids: uuid.UUID
 ) -> tuple[SceneSetEvent | None, uuid.UUID]:
-    """``(existing set, item id)``: a set that is already open is returned and proposes nothing.
+    """``(existing set, item id)``: when any of ``set_ids`` is already open it is returned and
+    nothing is proposed.
 
     The row lock is released before the caller's model call; a racing duplicate that also
-    proposed is settled by ``record_ideas``, which keeps the first set.
+    proposed is settled by ``record_sets``, which keeps the first sets.
     """
     thread, sets = await _locked(db, thread_id, owner_id)
     item_id = thread.active_plan_item_id
-    key = str(set_id)
-    existing = _view(key, sets[key]) if key in sets else None
+    key = next((str(set_id) for set_id in set_ids if str(set_id) in sets), None)
+    existing = _view(key, sets[key]) if key is not None else None
     await db.rollback()
     return existing, item_id
 
@@ -485,16 +500,26 @@ async def record_ideas(
     origin: Origin,
     request: str,
 ) -> SceneSetEvent:
-    thread, sets = await _locked(db, thread_id, owner_id)
-    key = str(set_id)
-    if key in sets:
-        return _view(key, sets[key])
     from app.services import scene_pictures  # noqa: PLC0415
 
-    sets[key] = new_record(
+    rec = new_record(
         ideas, origin=origin, request=request, max_pictures=scene_pictures.offer(owner_id)
     )
-    return await _save(db, thread, sets, key)
+    return await record_sets(db, thread_id, owner_id, {str(set_id): rec})
+
+
+async def record_sets(
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID, records: dict[str, dict[str, Any]]
+) -> SceneSetEvent:
+    """Write new sets together, one event each, in order; the first one's view. When any of them
+    is already there (a racing duplicate that also proposed), nothing is written and it is
+    returned."""
+    thread, sets = await _locked(db, thread_id, owner_id)
+    key = next((key for key in records if key in sets), None)
+    if key is not None:
+        return _view(key, sets[key])
+    sets.update(records)
+    return await _save(db, thread, sets, *records)
 
 
 async def answer_pick(

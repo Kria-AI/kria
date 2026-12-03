@@ -31,7 +31,10 @@ Failure catalogue (written before the code; each row is a test below):
   F13 another creator's thread and unknown ids are a 404.
   F14 the server opens a set only in a quiet thread: no turn in flight, the creator has not
       spoken since the video, the video is still the newest, once per video.
-  F15 a proposer that raises writes nothing and the same open can be tried again.
+  F15 a proposer that raises still writes the set, with no ideas, so the creator can describe
+      her own, as a chat ask does (Emir, 2026-12-03); the same set id again returns that set and
+      asks the proposer nothing. An item that cannot take a scene (``ScenesNotOffered``) is still
+      a 502 and nothing is written. The server's own open still writes nothing (F14).
 """
 
 from __future__ import annotations
@@ -108,6 +111,7 @@ class Backend:
         self.stall_first: set[str] = set()
         self._stalled: set[uuid.UUID] = set()
         self.raise_on_propose = False
+        self.not_offered = False
         self.undo_fails = False
         self.entered = threading.Event()
         self.release: threading.Event | None = None
@@ -119,6 +123,8 @@ class Backend:
         self.entered.set()
         if self.release is not None:
             assert self.release.wait(10), "the test never released the proposer"
+        if self.not_offered:
+            raise scene_backend.ScenesNotOffered("not_editable")
         if self.raise_on_propose:
             raise RuntimeError("proposer down")
         return self.ideas
@@ -679,16 +685,30 @@ async def test_f10_no_ideas_still_lets_the_creator_write_their_own(seeded, backe
 
 
 @pytest.mark.asyncio
-async def test_f10_a_proposer_that_raises_writes_nothing_and_can_be_tried_again(seeded, backend):
+async def test_f15_a_proposer_that_raises_still_opens_a_set_she_can_describe_her_own_in(
+    seeded, backend
+):
     backend.raise_on_propose = True
     set_id = uuid.uuid4()
-    with pytest.raises(HTTPException) as down:
-        await _open(seeded, set_id)
-    assert down.value.status_code == 502
-    assert _events(seeded) == [] and _stored(seeded) == {}
+    opened = await _open(seeded, set_id, request="a map of our route")
+    assert (opened.phase, opened.origin, opened.scenes) == ("ideas", "creator", [])
+    assert opened.request == "a map of our route"
+    assert [e.payload for e in _events(seeded, set_id=set_id)] == [opened.model_dump(mode="json")]
     backend.raise_on_propose = False
-    assert (await _open(seeded, set_id)).phase == "ideas"
-    assert len(backend.propose_calls) == 2
+    assert await _open(seeded, set_id) == opened, "the same set id is that set"
+    assert len(backend.propose_calls) == 1
+    answered = await _pick(seeded, set_id, own=["a map of the route"])
+    assert [(s.own, s.state) for s in answered.scenes] == [(True, "making")]
+
+
+@pytest.mark.asyncio
+async def test_f15_an_item_that_cannot_take_a_scene_is_still_refused(seeded, backend):
+    backend.not_offered = True
+    set_id = uuid.uuid4()
+    with pytest.raises(HTTPException) as refused:
+        await _open(seeded, set_id)
+    assert refused.value.status_code == 502
+    assert _events(seeded) == [] and _stored(seeded) == {}
 
 
 # -- F11 -----------------------------------------------------------------------------------

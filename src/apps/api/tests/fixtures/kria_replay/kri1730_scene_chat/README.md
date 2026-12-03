@@ -11,23 +11,29 @@ from `kri1723_scene_set`. Nothing calls a model or the network.
 
 The chain starts from the KRI-1723 chain's two placed scenes on a phone Talking edit:
 
-1. "add a scene about the formation": the reply says ideas are coming, and after the commit one
-   set opens with origin `chat` and her words as its request.
-2. The same ask in Turkish: a Turkish reply, her Turkish words as the request.
-3. Nothing is designed or rendered before her pick.
-4. "try that scene again": one change, recorded `making` with no lease; the phone's resume poll
+1. "add a scene about the formation", the proposer marking the 4-3-3 idea `asked`: after the
+   commit the 4-3-3 is a set already answered, its row `making`, and the other idea is the one
+   ask (room for three). Both carry origin `chat` and her words. Nothing is designed yet.
+2. The phone's make loop (the make route for every `making` row, as `SceneSetCoordinator`
+   does) designs the 4-3-3 once and places it over her words (6.2 to 9.2 s), with no pick.
+3. The Turkish ask "antrenman günlerini gösteren bir sahne": a Turkish reply, her Turkish words
+   as the request, the training days made and placed (14.857 to 16.857 s: the passage lasts
+   1.943 s, so the scene is the 2 s minimum).
+4. Only the two named scenes are designed; an offered idea waits for her pick.
+5. "try that scene again": one change, recorded `making` with no lease; the phone's resume poll
    (`{}`) designs it, the render task makes it, the next poll swaps it in the same card.
-5. "make the scene show the 4-4-2 instead": her words are the prompt (`prompt_by_creator`).
-6. A Turkish word too long for its place is refused in Turkish; nothing is recorded.
-7. A card the snapshot does not list is never invented.
-8. Every changed scene keeps its window.
+6. "make the scene show the 4-4-2 instead": her words are the prompt (`prompt_by_creator`).
+7. A Turkish word too long for its place is refused in Turkish; nothing is recorded.
+8. A card the snapshot does not list is never invented.
+9. Every changed scene keeps its window beside the named ones.
 
 | Fixture key | What it pins |
 | --- | --- |
 | `turns.<name>.message` | What she types. |
+| `turns.<name>.asked` | The sentences whose ideas the proposer marks `asked` (kri1723's answer, hand-written). |
 | `turns.<name>.copilot` | The copilot's hand-written answer (`{card}` is the scene's card id). |
 | `turns.<name>.answer` | The designer's answer for that change. |
-| `expect` | The windows and the words each new scene shows. |
+| `expect` | The windows, the named scenes and the words each new scene shows. |
 
 The scorecard writes `.dev/kri1730-scene-chat/report.json` with each check. Exit 0 means every
 check passed.

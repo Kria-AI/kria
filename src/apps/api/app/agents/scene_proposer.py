@@ -62,7 +62,7 @@ class ProposedScene(BaseModel):
     mode: SceneMode = "cover"
     length_s: float = Field(default=3.0, ge=0)
     # The creator's request names this scene (KRI-1716): the model's reading of her words, so a
-    # scene she asked for is made without a pick. Only the planned open acts on it.
+    # scene she asked for is made without a pick. The planned open and a chat ask act on it.
     asked: bool = False
 
 
