@@ -2259,6 +2259,8 @@ final class NativeEditorSessionTests: XCTestCase {
         }
         XCTAssertTrue(changed, "the card plays the new scene: \(String(describing: Self.overlaySource(session, "card"))), \(session.sourcePreviewState)")
         XCTAssertEqual(session.previewSkippedMediaCount, 0)
+        let videoCard = session.displayedSourcePreviewRecipe?.tracks.first { $0.kind == .overlay }?.clips.first
+        XCTAssertEqual(videoCard?.overlayPreserveAlpha, false, "a video card stays opaque")
 
         session.undo()
         let earlier = await waitUntil(timeout: .seconds(20)) {
@@ -2285,6 +2287,49 @@ final class NativeEditorSessionTests: XCTestCase {
         }
         XCTAssertTrue(drawn, "the placed scene is drawn: skipped \(session.previewSkippedMediaCount), \(session.sourcePreviewState)")
         XCTAssertEqual(Self.overlaySource(session, "card"), "card-media", "the saved card keeps its saved file")
+    }
+
+    /// KRI-1745: a picture the chat just placed is not saved yet. Its transparent pixels show the take in the live
+    /// preview, as they do after Save, instead of black.
+    func testAnUnsavedChatPictureKeepsItsTransparencyOverTheTake() async throws {
+        let picture = "users/u/plan/item/pool/cutout.png"
+        let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, visualPhotos: [(picture, true)],
+                                                                 cutoutPhotos: true, takeColor: .blue)
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        // The row chat `add_overlay` writes: no `source`.
+        let placed: JSONValue = .object(["id": .string("placed"), "kind": .string("image"), "src_gcs_path": .string(picture),
+            "display_mode": .string("pip"), "position": .string("custom"), "x_frac": .number(0.5), "y_frac": .number(0.3),
+            "scale": .number(0.35), "start_s": .number(0.2), "end_s": .number(0.8), "z": .number(1)])
+        fake.draftSnapshot = Self.stagedCards([placed], revision: 2, jobID: fake.draftSnapshot.baseJobID)
+        await session.synchronizePromptRevision()
+        let drawn = await waitUntil(timeout: .seconds(20)) {
+            Self.overlaySource(session, "placed") == "photo-0" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(drawn, "the picture is drawn from her Visuals: \(session.sourcePreviewState)")
+
+        let item = try XCTUnwrap(session.player?.currentItem)
+        let generator = AVAssetImageGenerator(asset: item.asset)
+        generator.videoComposition = item.videoComposition
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let frame = try await generator.image(at: CMTime(seconds: 0.5, preferredTimescale: 600)).image
+        let pictureHalf = Self.rgb(frame, fx: 0.5 - 0.35 / 4, fy: 0.3)
+        let clearHalf = Self.rgb(frame, fx: 0.5 + 0.35 / 4, fy: 0.3)
+        let take = Self.rgb(frame, fx: 0.9, fy: 0.3)
+        XCTAssertTrue(pictureHalf[1] > 180 && pictureHalf[2] < 80, "the picture itself is on screen: \(pictureHalf)")
+        XCTAssertTrue(take[2] > 180 && take[0] < 80 && take[1] < 80, "the take beside the card: \(take)")
+        XCTAssertTrue(zip(clearHalf, take).allSatisfy { abs($0 - $1) <= 12 },
+                      "a transparent pixel shows the take \(take), not \(clearHalf)")
+    }
+
+    /// `fx`/`fy` are fractions of the frame from its top-left corner.
+    private static func rgb(_ image: CGImage, fx: Double, fy: Double) -> [Int] {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        let context = CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let x = Double(image.width) * fx, y = Double(image.height) * fy
+        context.draw(image, in: CGRect(x: -x, y: y - Double(image.height) + 1, width: Double(image.width), height: Double(image.height)))
+        return bytes.prefix(3).map(Int.init)
     }
 
     /// KRI-1737: a chat draft pauses the take for a scene. Ways this could fail: the take's hydrated clips count as a
@@ -2802,7 +2847,9 @@ final class NativeEditorSessionTests: XCTestCase {
                                             introStyles: Bool = false,
                                             visualPhotos: [(path: String, readable: Bool)] = [],
                                             cardPath: String? = nil,
-                                            visualScenes: [String] = []) async throws -> (NativeEditorSession, EditorCommitSpy) {
+                                            visualScenes: [String] = [],
+                                            cutoutPhotos: Bool = false,
+                                            takeColor: UIColor? = nil) async throws -> (NativeEditorSession, EditorCommitSpy) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
         var visuals: [CreationVisual] = []
@@ -2827,8 +2874,9 @@ final class NativeEditorSessionTests: XCTestCase {
                 let cache = NativePreviewAssetCache(project: project, jobID: jobID)
                 let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
                 try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 75, height: 100)).image { context in
-                    UIColor.systemTeal.setFill()
-                    context.fill(CGRect(x: 0, y: 0, width: 75, height: 100))
+                    (cutoutPhotos ? UIColor.green : UIColor.systemTeal).setFill()
+                    // A cut-out keeps its left half and leaves the right half fully transparent.
+                    context.fill(CGRect(x: 0, y: 0, width: cutoutPhotos ? 37.5 : 75, height: 100))
                 }.pngData()).write(to: download)
                 var image = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                     response: URLResponse(url: remote, mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
@@ -2839,7 +2887,11 @@ final class NativeEditorSessionTests: XCTestCase {
                                           retryable: nil, sourceGeneration: "7", gcsPath: photo.path, sourceURL: remote))
         }
         let input = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
-        try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")), to: input)
+        if let takeColor {
+            try await SpeakerBackgroundLivePreviewTests.writeSolidVideo(input, color: takeColor, seconds: 1)
+        } else {
+            try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4")), to: input)
+        }
         defer { try? FileManager.default.removeItem(at: input) }
         let asset = try await AssetImportCoordinator(project: project).importAsset(from: input)
         if bindOriginal { try SourceAssetStore(project: project).bind(mediaID: "source", original: asset) }
