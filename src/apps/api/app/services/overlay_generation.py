@@ -326,7 +326,8 @@ def with_picture_prompt(row: PlannedOverlay) -> PlannedOverlay:
         if cite.kind == "speech" and cite.quote
     ]
     if spoken:
-        tail += ' It illustrates the spoken words "' + '", "'.join(spoken) + '".'
+        # Image models draw quoted strings into the picture unless told not to.
+        tail += ' Context only, never written in the picture: "' + '", "'.join(spoken) + '".'
     room = max(0, PICTURE_PROMPT_MAX_CHARS - len(tail))
     return row.model_copy(update={"prompt": row.prompt.strip()[:room] + tail})
 
