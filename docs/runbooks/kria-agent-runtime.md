@@ -212,6 +212,14 @@ logs `kria_turn_claims_exhausted`. Look for the kills (`TimeLimitExceeded`,
 `test_turn_abandoned_three_times_fails_and_promotes_its_successor` and
 `test_turn_requeued_past_the_cap_and_stamped_while_waiting_is_still_claimed`.
 
+A slow turn that finished on `lease_epoch` 2 lost its first lease (KRI-1744).
+`kria_turn_lease_lost` is the commit that found it gone: `expired_s` is how long
+before the commit it lapsed (large means the heartbeat stopped, near zero means
+the commit was slow) and `republished=true` means it ran the turn again at once
+instead of waiting for the 60 s sweep. `kria_turn_lease_abandoned` (`by=claim` or
+`by=reconciler`) is the only trace of a run that never reached its commit (killed,
+or its worker lost). Guards: `tests/kria/test_turn_lease_loss_postgres.py`.
+
 ## Adding a tool or recovery
 
 `creation_text_failed` (KRI-651) is a text-preparation failure, not a missing iPhone
