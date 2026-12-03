@@ -727,6 +727,10 @@ AUTO_PLACED_ROLES = frozenset({"title", "caption", "lyric", "research", "hook"})
 # with INFORMATIVE_TEXT_DESIGNS_ENABLED; their preferences fall back to all_text.
 TITLE_LIKE_ROLES = frozenset({"title", "research", "hook"})
 PLACEMENT_CASCADE = ("bottom_left", "top_left", "middle", "top_right")
+# KRI-1703: an unasked caption that still runs the fit (a speaker drawn small in a corner, a caption
+# box) tries the low centred spot first, stacked up off her face, then the middle, before any side
+# or top spot: default captions stay low and centred unless the creator places them.
+CAPTION_PLACEMENT_CASCADE = ("bottom", "middle", "bottom_left", "top_left", "top_right")
 # ``source_params`` key (`phone_narrated_plan.narrated_title_element`): a `LABEL_ANCHORS` name
 # the row tries before `PLACEMENT_CASCADE`. A writer's preference, never the creator's spot
 # (hers is ``creator_style_fields``, which pins it).
@@ -841,7 +845,8 @@ def _place(
         wanted = {**wanted, "position": zone + ("_" + side if side else "")}
     if role not in AUTO_PLACED_ROLES and "position" not in wanted:
         return row
-    positions = [wanted["position"]] if "position" in wanted else list(PLACEMENT_CASCADE)
+    cascade = CAPTION_PLACEMENT_CASCADE if role == "caption" else PLACEMENT_CASCADE
+    positions = [wanted["position"]] if "position" in wanted else list(cascade)
     pinned_position = bool(authored & {"position", "x_frac", "y_frac", "alignment"})
     if pinned_position:
         positions = ["authored"]
@@ -1021,9 +1026,17 @@ def _candidates(
                 y = max(0.12, y - max(0.0, 0.86 - float(original.get("y_frac") or 0.86)))
         elif position.startswith("top"):
             y += offset
-        if alignment == "right" and position != "authored":
+        # KRI-1703: a side caption is drawn on its guide at the side width
+        # (`generation_caption_look` moves it there), so it is measured there too, or a face
+        # clear at 0.06 ends up under it.
+        caption_side = role == "caption" and alignment in {"left", "right"}
+        if caption_side:
+            from app.pipeline.phone_captions import CaptionGuides  # noqa: PLC0415 - import cycle
+        if caption_side and position != "authored":
+            x = CaptionGuides.x_for(alignment)
+        elif alignment == "right" and position != "authored":
             x = 0.82  # provisional platform action-rail keep-out
-        if alignment == "left" and position != "authored":
+        elif alignment == "left" and position != "authored":
             x = 0.06
         row.update(position="custom", x_frac=x, y_frac=y, alignment=alignment)
         row["max_width_frac"] = (
@@ -1033,6 +1046,8 @@ def _candidates(
         )
         if "max_width_frac" in authored:
             row["max_width_frac"] = original["max_width_frac"]
+        if caption_side:
+            row["max_width_frac"] = CaptionGuides.width_fraction(row["max_width_frac"], alignment)
         sizes = (
             [int(original["size_px"])]
             if "size_px" in authored
@@ -1146,7 +1161,11 @@ def text_style_defaults() -> dict:
             "font": "auto",
             "font_hint": CAPTION_PREFERRED_FONT if role == "caption" else None,
             "placement": "auto" if auto_placed else "usual",
-            "placement_order": list(PLACEMENT_CASCADE) if auto_placed else [],
+            "placement_order": (
+                list(CAPTION_PLACEMENT_CASCADE if role == "caption" else PLACEMENT_CASCADE)
+                if auto_placed
+                else []
+            ),
             # Labels sit at the montage's default label spot. A corner text has no
             # account-wide default: the creator names its corner on each pin.
             "usual_position": LABEL_DEFAULT_POSITION if role == "label" else None,

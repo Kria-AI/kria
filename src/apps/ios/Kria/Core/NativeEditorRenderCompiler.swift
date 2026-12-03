@@ -23,12 +23,18 @@ enum NativeEditorRenderError: Error, Equatable {
 /// editor viewport). Left-aligned captions start at `leftEdge`, right-aligned ones end at `rightEdge`, centred
 /// ones are centred on the frame. Every caption fallback and writer reads these, so alignment, Position and the
 /// renderer agree. Regular text, titles and the cloud ASS renderer do not use them.
+///
+/// The saved video is drawn from the server's compile, which moves every left caption right of the Kria mark
+/// (bottom-left, to 0.19 of a portrait width) once any cue's ink meets it; this preview never does. The left
+/// guide therefore clears the mark at the widest outline (12 px) and largest size (160 px) a caption takes, so
+/// that move never happens and both show the caption on the guide (KRI-1703). The server's `CaptionGuides` in
+/// `phone_captions.py` holds the same numbers; `CaptionAlignmentParityTests` checks both.
 enum CaptionGuides {
-    static let leftEdge = 0.16
+    static let leftEdge = 0.22
     static let center = 0.5
-    static let rightEdge = 0.84
+    static let rightEdge = 0.78
     /// The most a left- or right-aligned caption wraps across.
-    static let sideWidthFraction = 0.68
+    static let sideWidthFraction = 0.56
     static let centerWidthFraction = 920.0 / 1080
 
     static func isSide(_ alignment: String) -> Bool { alignment == "left" || alignment == "right" }
