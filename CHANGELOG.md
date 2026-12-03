@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.127.0] - 2026-12-03
+
+### Changed
+- feat(scenes): make a named chat scene at once and open an empty set when ideas fail (KRI-1730) (#2665) <!-- release-pr: 2665 -->
+
 ## [0.91.126.0] - 2026-12-03
 
 ### Fixed
