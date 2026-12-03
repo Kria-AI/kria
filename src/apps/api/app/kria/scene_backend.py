@@ -43,6 +43,9 @@ class SceneSpec:
     prompt_by_creator: bool
     # Generated pictures she agreed to on the card (KRI-1714); 0: none may be made.
     pictures: int = 0
+    # KRI-1731: an own row's ``start_s``/``length_s`` were booked for this attempt by the set
+    # (``choose_window``, under its lock, before the design): the make designs and places there.
+    window_booked: bool = False
 
 
 @dataclass(frozen=True)
@@ -112,6 +115,21 @@ class SceneBackend(Protocol):
         """Make one scene and place it as a reversible draft. Sync and slow. ``event_id`` is
         derived from (set, scene, attempt): a repeat finds the first operation instead of paying
         again. Never raises: a refusal is a ``failed`` result."""
+        ...
+
+    def choose_window(
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        taken: tuple[tuple[float, float], ...],
+    ) -> tuple[float, float] | str | None:
+        """Where an own prompt would play now (KRI-1731): ``(start_s, length_s)`` on the take
+        clock, the first free sentence clear of every card and of ``taken`` (the windows the
+        thread's other scenes being made hold); else the failure code (``no_room``, a
+        placement refusal). None when the backend places own scenes itself (a Montage clip).
+        Sync, quick and model-free: the set calls it while it holds the thread lock, so it only
+        reads and never takes that lock."""
         ...
 
     def undo_scene(self, *, owner_id: uuid.UUID, item_id: uuid.UUID, placement_id: str) -> None:

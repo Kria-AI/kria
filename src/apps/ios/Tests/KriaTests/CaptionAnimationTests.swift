@@ -519,7 +519,7 @@ import CoreImage
         for (width, height, orientation) in [(1080, 1920, "portrait"), (1920, 1080, "landscape")] {
             let session = await guideSession(orientation: orientation)
             XCTAssertEqual(session.document.orientation, orientation)
-            for (placement, alignment, guide) in [(NativeTextBlockPlacement.center, "center", 0.5), (.left, "left", 0.16), (.right, "right", 0.84)] {
+            for (placement, alignment, guide) in [(NativeTextBlockPlacement.center, "center", 0.5), (.left, "left", 0.22), (.right, "right", 0.78)] {
                 let undoBefore = session.undoHistoryCount
                 let before = session.document
                 session.placeCaptions(.all, at: placement)
@@ -541,11 +541,11 @@ import CoreImage
                 for cue in Self.guideCues {
                     let block = try XCTUnwrap(drawn.recipe[cue.id])
                     switch alignment {
-                    case "left": XCTAssertEqual(block.left, 0.16, accuracy: 0.0005, "\(label) \(cue.id) left edge")
-                    case "right": XCTAssertEqual(block.right, 0.84, accuracy: 0.0005, "\(label) \(cue.id) right edge")
+                    case "left": XCTAssertEqual(block.left, 0.22, accuracy: 0.0005, "\(label) \(cue.id) left edge")
+                    case "right": XCTAssertEqual(block.right, 0.78, accuracy: 0.0005, "\(label) \(cue.id) right edge")
                     default: XCTAssertEqual((block.left + block.right) / 2, 0.5, accuracy: 0.0005, "\(label) \(cue.id) centre")
                     }
-                    if alignment != "center" { XCTAssertLessThanOrEqual(block.right - block.left, 0.68 + 0.0005, "\(label) \(cue.id) wraps within the side width") }
+                    if alignment != "center" { XCTAssertLessThanOrEqual(block.right - block.left, 0.56 + 0.0005, "\(label) \(cue.id) wraps within the side width") }
                     for (name, mine, wanted) in [("preview", drawn.preview, reference.preview), ("export", drawn.export, reference.export)] {
                         let ink = try XCTUnwrap(mine[cue.id]), expected = try XCTUnwrap(wanted[cue.id])
                         XCTAssertEqual(ink.left * Double(width), expected.left * Double(width), accuracy: 2, "\(label) \(name) \(cue.id) ink left")
@@ -562,7 +562,7 @@ import CoreImage
     func testAlignmentButtonsWriteTheGuideAndClearEveryLinesOwnX() async throws {
         let session = await guideSession(orientation: nil)
         let before = session.document
-        for (alignment, guide) in [("center", 0.5), ("left", 0.16), ("right", 0.84)] {
+        for (alignment, guide) in [("center", 0.5), ("left", 0.22), ("right", 0.78)] {
             session.setCaptionAppearance(key: "alignment", value: .string(alignment))
             XCTAssertEqual(appearance(session)["alignment"]?.stringValue, alignment)
             XCTAssertEqual(try XCTUnwrap(appearance(session)["position_x_frac"]?.numberValue), guide, accuracy: 0.0005, alignment)

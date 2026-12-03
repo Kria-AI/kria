@@ -278,6 +278,32 @@ def test_a_cited_quote_that_is_not_in_her_words_is_refused() -> None:
     assert [issue.code for issue in answer.issues] == ["quote_not_found"]
 
 
+def _cited_to_the_prompt(answer: dict[str, Any]) -> None:
+    answer["facts"] = [{"shown": "52%", "source": "prompt", "quote": "the 52%"}]
+
+
+def test_the_designer_is_told_whose_prompt_it_is() -> None:
+    """KRI-1731 P1/P2: a line Kria wrote is an idea, not her words; the model is told which."""
+    agent = designer.SceneDesignerAgent(None)
+    kria = agent.render_prompt(_input(GOOD, prompt_is_hers=False))
+    hers = agent.render_prompt(_input(GOOD, prompt_is_hers=True))
+    assert _payload(kria)["prompt_by"] == "kria" and _payload(hers)["prompt_by"] == "creator"
+    rules_ = kria.partition("Input:\n")[0]
+    assert "prompt_by" in rules_ and "never cite" in rules_
+
+
+def test_a_figure_cited_to_a_prompt_kria_wrote_still_costs_a_repair_turn() -> None:
+    """KRI-1731 P4, the control: telling the model changes nothing on the server. A figure cited
+    to Kria's line is refused (``quote_not_found``) and repaired once; cited to her own prompt it
+    is accepted on the first turn."""
+    cited = _with(GOOD, _cited_to_the_prompt)
+    kria, client = _design(_input(GOOD, prompt_is_hers=False), cited, _answer(GOOD))
+    assert "quote_not_found" in kria.turns[0] and (kria.outcome, kria.calls) == ("repaired", 2)
+    assert _payload(client.prompts[1])["prompt_by"] == "kria", "the repair is told too"
+    hers, _ = _design(_input(GOOD, prompt_is_hers=True), cited)
+    assert (hers.outcome, hers.calls) == ("designed", 1)
+
+
 def test_an_uncited_invented_name_is_not_caught_by_the_server() -> None:
     """Known gap, kept visible: names carry no digits, so the server sees only cited ones. The
     skill asks for a citation per name. Flip this when a name check lands."""

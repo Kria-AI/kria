@@ -92,7 +92,14 @@ async def make_scene(
     backend = scene_set.admit(user.id, native_client, client_protocol)
     owner_id = user.id
     done, spec, attempt, item_id = await scene_set.begin_make(
-        db, thread_id, owner_id, set_id, scene_id
+        db,
+        thread_id,
+        owner_id,
+        set_id,
+        scene_id,
+        choose_window=lambda item, taken: backend.choose_window(
+            owner_id=owner_id, item_id=item, taken=taken
+        ),
     )
     if done is not None:
         return done

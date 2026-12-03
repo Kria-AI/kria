@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.126.0] - 2026-12-03
+
+### Fixed
+- fix(scenes): scenes in the edit's look, own prompts on their own sentences, Kria's prompt named (KRI-1731) (#2662) <!-- release-pr: 2662 -->
+
+## [0.91.125.0] - 2026-12-03
+
+### Changed
+- fix(captions): preview and saved video agree on caption guides; corner-speaker captions stay centred (KRI-1703) (#2661) <!-- release-pr: 2661 -->
+
 ## [0.91.124.0] - 2026-12-02
 
 ### Changed
