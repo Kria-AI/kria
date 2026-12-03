@@ -626,6 +626,23 @@ def has_separate_narration(variant: dict) -> bool:
     )
 
 
+def _slot_timing(rows: list[dict]) -> list[tuple]:
+    """What decides where a saved word lands: each slot's identity, source window and joins."""
+    return [
+        (
+            row.get("slot_id"),
+            row.get("clip_index"),
+            row.get("in_s", 0.0),
+            row.get("duration_s"),
+            row.get("playback_rate"),
+            bool(row.get("removed")),
+            row.get("transition_after", "cut"),
+            row.get("transition_duration_s"),
+        )
+        for row in rows
+    ]
+
+
 def occupied_intervals(variant: dict, duration_s: float | None = None) -> list[dict]:
     from app.services.kria_editor_ops import is_caption_text_bar
 
@@ -668,6 +685,7 @@ def plan_context(
 ) -> OverlayPlanInput:
     from app.kria.api_schemas import EditorStateIn, EditorStateLanes
     from app.kria.reply_language import resolve_reply_language
+    from app.routes.generative_jobs import editor_deletion_timeline
     from app.services.kria_editor_ops import (
         build_editor_snapshot,
         clip_seen_by_media_id,
@@ -713,21 +731,14 @@ def plan_context(
     if not math.isfinite(duration) or not 0 < duration <= 600:
         raise ValueError("This edit has no supported timeline to plan against")
     saved_snapshot = build_editor_snapshot(job, variant, clip_context=context)
-    timing_keys = (
-        "slot_id",
-        "clip_index",
-        "in_s",
-        "duration_s",
-        "playback_rate",
-        "removed",
-        "transition_after",
-        "transition_duration_s",
-    )
-    current_timing = [tuple(row.get(k) for k in timing_keys) for row in snapshot["slots"]]
-    saved_timing = [tuple(row.get(k) for k in timing_keys) for row in saved_snapshot["slots"]]
     originals = list(variant.get("caption_cues") or [])
     current = list(base.projected.get("caption_cues") or [])
-    speech_timing_holds = current_timing == saved_timing or (
+    # The editor opened on `editor_deletion_timeline`; a never-Saved phone Talking edit's
+    # snapshot slots are instead the copilot's read of the pinned recipe, named `clip-N`.
+    speech_timing_holds = (
+        "timeline_slots" not in base.prior_payload
+        or _slot_timing(snapshot["slots"]) == _slot_timing(editor_deletion_timeline(job, variant))
+    ) or (
         has_separate_narration(variant)
         and abs(clock.output_duration - _edit_length(variant)) <= NARRATION_LENGTH_TOLERANCE_S
     )
