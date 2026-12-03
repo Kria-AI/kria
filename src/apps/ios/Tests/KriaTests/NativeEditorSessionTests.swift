@@ -2294,7 +2294,7 @@ final class NativeEditorSessionTests: XCTestCase {
     func testAnUnsavedChatPictureKeepsItsTransparencyOverTheTake() async throws {
         let picture = "users/u/plan/item/pool/cutout.png"
         let (session, fake) = try await Self.phoneTalkingSession(lanesEditable: true, visualPhotos: [(picture, true)],
-                                                                 cutoutPhotos: true, takeColor: .blue)
+                                                                 cutout: true, takeColor: .blue)
         XCTAssertEqual(session.sourcePreviewState, .ready)
         // The row chat `add_overlay` writes: no `source`.
         let placed: JSONValue = .object(["id": .string("placed"), "kind": .string("image"), "src_gcs_path": .string(picture),
@@ -2307,6 +2307,21 @@ final class NativeEditorSessionTests: XCTestCase {
         }
         XCTAssertTrue(drawn, "the picture is drawn from her Visuals: \(session.sourcePreviewState)")
 
+        try await Self.assertTheTakeShowsThroughTheCutOut(session)
+    }
+
+    /// After the Save the same picture is the saved card, read from the source pool, which says `preserve_alpha`.
+    func testASavedPictureKeepsItsTransparencyOverTheTake() async throws {
+        let (session, _) = try await Self.phoneTalkingSession(lanesEditable: true, card: true, cutout: true, takeColor: .blue)
+        XCTAssertEqual(session.sourcePreviewState, .ready)
+        XCTAssertEqual(Self.overlaySource(session, "card"), "card-media", "the saved card plays its saved file")
+        try await Self.assertTheTakeShowsThroughTheCutOut(session)
+    }
+
+    /// Renders the live preview's own composition under a cut-out card centred at (0.5, 0.3), 0.35 wide, whose left
+    /// half is green and right half fully transparent.
+    private static func assertTheTakeShowsThroughTheCutOut(_ session: NativeEditorSession,
+                                                           file: StaticString = #filePath, line: UInt = #line) async throws {
         let item = try XCTUnwrap(session.player?.currentItem)
         let generator = AVAssetImageGenerator(asset: item.asset)
         generator.videoComposition = item.videoComposition
@@ -2316,10 +2331,11 @@ final class NativeEditorSessionTests: XCTestCase {
         let pictureHalf = Self.rgb(frame, fx: 0.5 - 0.35 / 4, fy: 0.3)
         let clearHalf = Self.rgb(frame, fx: 0.5 + 0.35 / 4, fy: 0.3)
         let take = Self.rgb(frame, fx: 0.9, fy: 0.3)
-        XCTAssertTrue(pictureHalf[1] > 180 && pictureHalf[2] < 80, "the picture itself is on screen: \(pictureHalf)")
-        XCTAssertTrue(take[2] > 180 && take[0] < 80 && take[1] < 80, "the take beside the card: \(take)")
+        XCTAssertTrue(pictureHalf[1] > 180 && pictureHalf[2] < 80, "the picture itself is on screen: \(pictureHalf)", file: file, line: line)
+        XCTAssertTrue(take[2] > 180 && take[0] < 80 && take[1] < 80, "the take beside the card: \(take)", file: file, line: line)
         XCTAssertTrue(zip(clearHalf, take).allSatisfy { abs($0 - $1) <= 12 },
-                      "a transparent pixel shows the take \(take), not \(clearHalf)")
+                      "a transparent pixel shows the take \(take), not \(clearHalf)",
+                      file: file, line: line)
     }
 
     /// `fx`/`fy` are fractions of the frame from its top-left corner.
@@ -2848,7 +2864,7 @@ final class NativeEditorSessionTests: XCTestCase {
                                             visualPhotos: [(path: String, readable: Bool)] = [],
                                             cardPath: String? = nil,
                                             visualScenes: [String] = [],
-                                            cutoutPhotos: Bool = false,
+                                            cutout: Bool = false,
                                             takeColor: UIColor? = nil) async throws -> (NativeEditorSession, EditorCommitSpy) {
         let threadID = UUID(), jobID = UUID()
         let project = BackgroundUploadCoordinator.projectDirectory(threadID)
@@ -2874,9 +2890,9 @@ final class NativeEditorSessionTests: XCTestCase {
                 let cache = NativePreviewAssetCache(project: project, jobID: jobID)
                 let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
                 try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 75, height: 100)).image { context in
-                    (cutoutPhotos ? UIColor.green : UIColor.systemTeal).setFill()
+                    (cutout ? UIColor.green : UIColor.systemTeal).setFill()
                     // A cut-out keeps its left half and leaves the right half fully transparent.
-                    context.fill(CGRect(x: 0, y: 0, width: cutoutPhotos ? 37.5 : 75, height: 100))
+                    context.fill(CGRect(x: 0, y: 0, width: cutout ? 37.5 : 75, height: 100))
                 }.pngData()).write(to: download)
                 var image = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                     response: URLResponse(url: remote, mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
@@ -2905,14 +2921,14 @@ final class NativeEditorSessionTests: XCTestCase {
             let remote = try XCTUnwrap(URL(string: "https://storage.example/card.png"))
             let download = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).png")
             try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 96, height: 160)).image { context in
-                UIColor.orange.setFill()
-                context.fill(CGRect(x: 0, y: 0, width: 96, height: 160))
+                (cutout ? UIColor.green : UIColor.orange).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: cutout ? 48 : 96, height: 160))
             }.pngData()).write(to: download)
             var image = try await NativeDownloadedMedia.importAsset(from: download, sourceURL: remote,
                 response: URLResponse(url: remote, mimeType: "image/png", expectedContentLength: -1, textEncodingName: nil), project: cache.project)
             image.naturalSize = MediaSize(width: 96, height: 160)
             try cache.store(image, for: "media:generation-1:card-media")
-            nativeAssets = [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: "card-media", sourceURL: remote, preserveAlpha: nil)]
+            nativeAssets = [NativeEditorAsset(id: "card", kind: "media_overlay", mediaID: "card-media", sourceURL: remote, preserveAlpha: cutout ? true : nil)]
         }
 
         var variant: [String: JSONValue] = [
