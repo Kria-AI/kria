@@ -309,6 +309,28 @@ BRAND_NOTICE = (
 )
 
 
+# A shipped build refuses a whole plan whose picture prompt is longer (`OverlayProposal.isValid`).
+PICTURE_PROMPT_MAX_CHARS = 1500
+SPOKEN_QUOTE_MAX_CHARS = 200
+
+
+def with_picture_prompt(row: PlannedOverlay) -> PlannedOverlay:
+    """A planned picture whose image request also names its subject and the spoken words it
+    illustrates, exactly as said, so the picture follows the speech rather than a paraphrase."""
+    if row.kind != "image":
+        return row
+    tail = f" Subject: {row.title.strip()}." if row.title.strip() else ""
+    spoken = [
+        " ".join(cite.quote.split())[:SPOKEN_QUOTE_MAX_CHARS]
+        for cite in row.evidence
+        if cite.kind == "speech" and cite.quote
+    ]
+    if spoken:
+        tail += ' It illustrates the spoken words "' + '", "'.join(spoken) + '".'
+    room = max(0, PICTURE_PROMPT_MAX_CHARS - len(tail))
+    return row.model_copy(update={"prompt": row.prompt.strip()[:room] + tail})
+
+
 PICTURE_MIN_HOLD_S = 1.5
 PICTURE_HOLD_S = 2.5
 HOLD_GAP_S = 0.05
@@ -947,7 +969,7 @@ def generate_overlay_plan(
     except ValueError as exc:
         _log_outcome(body, context, raw, [], notices, refused=str(exc))
         return OverlayPlanResponse(**response, message=" ".join((str(exc), *notices)))
-    overlays = _spread(overlays, max_overlays)
+    overlays = [with_picture_prompt(row) for row in _spread(overlays, max_overlays)]
     _log_outcome(body, context, raw, overlays, notices)
     message = raw.message
     if overlays:

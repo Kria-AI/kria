@@ -76,7 +76,7 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.editor.overlay_generation",
         prompt_id="overlay_generation",
-        prompt_version="2026-12-03.1",
+        prompt_version="2026-12-03.2",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -148,8 +148,8 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
             "overlay in time. Give each picture a hold of at least two seconds, not just the "
             "length of the spoken word. "
             "Prompt is only the image provider description, text only the actual native text. "
-            "An image row's prompt and title name its subject exactly as the speech names it "
-            "(the person, team, place or object), never a looser paraphrase. "
+            "An image row's prompt and title name its subject exactly as the speech names it, "
+            "never a looser paraphrase. "
             "When spoken_language is set, write native text rows in that language. "
             "If safe fulfillment is impossible, return overlays=[] with the reason.\nINPUT\n"
             + input.model_dump_json()
