@@ -1,7 +1,7 @@
 """Replay Generate media's planner input for a captured phone Talking edit (KRI-1746).
 
     python scripts/admin.py --prod GET /admin/jobs/<id>/debug > /tmp/<id>.json
-    .venv/bin/python scripts/replay_overlay_plan_context.py /tmp/<id>.json
+    .venv/bin/python scripts/replay_overlay_plan_context.py /tmp/<id>.json [--client-protocol N]
 
 Runs ``plan_context`` offline on the editor snapshot the phone sends for the job's first
 variant. No model, storage or database call. Prints, as JSON, the evidence kinds the
@@ -139,11 +139,15 @@ def _live_lanes(recorded: dict | None, reconstructed: list) -> tuple[dict, list[
     return lanes, seen
 
 
-def replay(capture: dict) -> dict:
+def replay(capture: dict, client_protocol: int | None = None) -> dict:
     from app.kria.drafts import bootstrap_editor_payload
     from app.routes.generative_jobs import variant_render_baseline
     from app.services.kria_editor_ops import build_editor_snapshot
-    from app.services.overlay_generation import OverlayPlanRequest, plan_context
+    from app.services.overlay_generation import (
+        OverlayPlanRequest,
+        overlay_plan_capacity,
+        plan_context,
+    )
     from app.services.phone_sources import PHONE_SOURCES_FIELD
 
     raw = capture["job"]
@@ -209,7 +213,9 @@ def replay(capture: dict) -> dict:
         editor_snapshot={"editor_payload": payload},
     )
     item = SimpleNamespace(clip_assignments=assignments, voiceover_gcs_path=None)
-    context = plan_context(job, variant, item, body, [])
+    context = plan_context(
+        job, variant, item, body, [], max_overlays=overlay_plan_capacity(client_protocol)
+    )
     research = build_editor_snapshot(job, variant)["slots"]
     return dict(
         job_id=raw["id"],
@@ -223,7 +229,8 @@ def replay(capture: dict) -> dict:
         replayed=dict(
             evidence=_kinds(context.evidence),
             language=context.language,
-            spoken_language=getattr(context, "spoken_language", None),
+            spoken_language=context.spoken_language,
+            max_overlays=context.max_overlays,
             existing_overlays=len(context.existing_overlays),
             speech_quotes=[
                 row["quote"][:60] for row in context.evidence if row["kind"] == "speech"
@@ -240,8 +247,10 @@ def replay(capture: dict) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("capture", type=Path, help="admin job debug JSON")
+    parser.add_argument("--client-protocol", type=int, help="the calling build's protocol")
     args = parser.parse_args()
-    print(json.dumps(replay(json.loads(args.capture.read_text())), indent=2, ensure_ascii=False))
+    result = replay(json.loads(args.capture.read_text()), args.client_protocol)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
 
 
 if __name__ == "__main__":

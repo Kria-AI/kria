@@ -15,6 +15,8 @@ from sqlalchemy import select
 
 from app.agents._runtime import TerminalError, TerminalSchemaError
 from app.agents.overlay_generation import (
+    LEGACY_PLANNED_OVERLAYS,
+    MAX_PLANNED_OVERLAYS,
     OverlayGenerationAgent,
     OverlayPlanInput,
     OverlayPlanOutput,
@@ -53,6 +55,22 @@ class OverlayPlanResponse(BaseModel):
     placement_review_required: bool = True
     overlays: list[PlannedOverlay] = Field(default_factory=list)
     message: str = ""
+
+
+def overlay_plan_capacity(client_protocol: int | None) -> int:
+    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
+
+    if client_protocol is not None and client_protocol >= DENSE_OVERLAY_PLAN_PROTOCOL:
+        return MAX_PLANNED_OVERLAYS
+    return LEGACY_PLANNED_OVERLAYS
+
+
+def _spread(rows: list, limit: int) -> list:
+    """At most `limit` rows, taken evenly across the video rather than its first moments."""
+    if len(rows) <= limit:
+        return rows
+    ordered = sorted(rows, key=lambda row: row.start_s)
+    return [ordered[index * len(ordered) // limit] for index in range(limit)]
 
 
 def _tokens(value: str) -> list[str]:
@@ -682,6 +700,7 @@ def plan_context(
     assets: list[dict],
     *,
     locale: str | None = None,
+    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
 ) -> OverlayPlanInput:
     from app.kria.api_schemas import EditorStateIn, EditorStateLanes
     from app.kria.reply_language import resolve_reply_language
@@ -788,8 +807,11 @@ def plan_context(
                     end_s=end,
                 )
             )
+    spoken = variant.get("caption_language")
     return OverlayPlanInput(
         language=resolve_reply_language(body.prompt, locale=locale) or "en",
+        spoken_language=spoken if isinstance(spoken, str) and 0 < len(spoken) <= 16 else None,
+        max_overlays=max_overlays,
         insertion_base=clock.insertion_base if clock.shift > 0 else None,
         mode=body.mode,
         prompt=body.prompt,
@@ -836,7 +858,15 @@ def _log_outcome(body, context, raw, overlays, notices, refused: str = "") -> No
 
 
 def generate_overlay_plan(
-    db, *, owner_id, item_id, body: OverlayPlanRequest, ctx, agent=None, locale: str | None = None
+    db,
+    *,
+    owner_id,
+    item_id,
+    body: OverlayPlanRequest,
+    ctx,
+    agent=None,
+    locale: str | None = None,
+    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
 ):
     from app.agents._model_client import default_client
     from app.models import Job, PlanItemAsset
@@ -882,7 +912,9 @@ def generate_overlay_plan(
         )
         for row in pool
     ]
-    context = plan_context(job, variant, item, body, assets, locale=locale)
+    context = plan_context(
+        job, variant, item, body, assets, locale=locale, max_overlays=max_overlays
+    )
     response = dict(
         document_fingerprint=body.document_fingerprint, base_generation=body.base_generation
     )
@@ -915,6 +947,7 @@ def generate_overlay_plan(
     except ValueError as exc:
         _log_outcome(body, context, raw, [], notices, refused=str(exc))
         return OverlayPlanResponse(**response, message=" ".join((str(exc), *notices)))
+    overlays = _spread(overlays, max_overlays)
     _log_outcome(body, context, raw, overlays, notices)
     message = raw.message
     if overlays:

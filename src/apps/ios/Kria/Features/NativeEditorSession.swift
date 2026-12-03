@@ -7906,7 +7906,7 @@ enum EditorOpenIntent { case warm, open }
         guard !Task.isCancelled, value.documentFingerprint == fingerprint,
               value.baseGeneration == document.revision.baseGeneration,
               try overlayDocumentFingerprint() == fingerprint,
-              value.overlays.count <= 6, Set(value.overlays.map(\.id)).count == value.overlays.count,
+              value.overlays.count <= OverlayPlan.maxOverlays, Set(value.overlays.map(\.id)).count == value.overlays.count,
               value.overlays.allSatisfy({ $0.isValid(duration: overlayBaseDuration) }) else { throw APIError.invalidResponse }
         return value
     }
