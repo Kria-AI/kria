@@ -10184,7 +10184,8 @@ final class NativeEditorSessionTests: XCTestCase {
         }
         session.endTransaction()
         try await Task.sleep(for: .milliseconds(NativeEditorSession.previewCoalesceMilliseconds * 4))
-        _ = await waitUntil { session.sourcePreviewCompileCount != compiles }
+        // The count rises when a rebuild starts; wait for the one it publishes.
+        _ = await waitUntil { session.displayedSourcePreviewRecipe?.textLayers.first?.runs.first?.fontSize == 74 }
 
         XCTAssertEqual(session.sourcePreviewCompileCount, compiles + 1, "Eight samples inside one drag must produce one rebuild")
         let run = try XCTUnwrap(session.displayedSourcePreviewRecipe?.textLayers.first?.runs.first)
