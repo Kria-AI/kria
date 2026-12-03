@@ -8,10 +8,14 @@ poll (``{}``) is the real change route. Nothing calls a model or the network.
 
 Failure list (written before the code; each row names the test that runs it):
 
-  S1  "add a scene about the formation" (EN): the turn replies that ideas are coming, and after
-      its commit ONE set opens with origin ``chat`` and her words as its request; the proposer
-      reads her words; nothing is designed or rendered before her pick.
-  S2  the same ask in Turkish: the reply is Turkish and the request is her Turkish words verbatim.
+  S1  "add a scene about the formation" (EN), the proposer marking the 4-3-3 idea ``asked`` (the
+      scene she named; Emir, 2026-12-03: made at once, as before the first video, KRI-1716):
+      the turn's reply holds whatever the proposer finds, and after its commit the 4-3-3 is a
+      set already answered with its row ``making`` (no pick, no tap) and the other idea is ONE
+      ask that may take only what is left of four; both carry origin ``chat`` and her words;
+      the proposer reads her words; nothing is designed before the phone's make.
+  S2  the same in Turkish ("antrenman günlerini gösteren bir sahne"): the reply is Turkish, the
+      request is her Turkish words verbatim, and the scene she named is the answered one.
   S3  scenes off (switch off, account not listed, no backend, floor 999, the sending build lacks
       ``sceneSets`` or is below the floor): no ``scene`` family and no ``scenes`` section, so the
       copilot prompt is byte-identical to today's; a scene op the model sends anyway is dropped by
@@ -32,12 +36,24 @@ Failure list (written before the code; each row names the test that runs it):
       change stays ``making``; once the turn is done the next poll swaps it (C9).
   S11 a scene that plays as its own part (``segment``) cannot be changed in place: the reply says
       so and nothing is recorded (``placement_refused`` stays the backend's own refusal).
-  S12 the same turn's actions delivered twice (a redelivered task): one set, one change, one
-      design.
+  S12 the same turn's actions delivered twice (a redelivered task): one proposer call, the same
+      sets, one change, and the scene she named designed once.
   S13 the scene changed since the turn read it (a phone change landed in between): the operation
       fence refuses the record, nothing is recorded.
   S14 a turn that ends as another reply (requeued, refused, or a draft that failed) runs no
       action: actions run only after the commit that carries them.
+  S15 the phone's make loop (``SceneSetCoordinator.reconcile`` repeats the make route for every
+      ``making`` row, in a set it never picked too) designs the named scene once at its first
+      poll, and the poll after the render places it over the words that say it: made and placed
+      with no pick and no tap. An offered idea is never designed.
+  S16 an ask whose ideas carry no ``asked`` mark is as before: one ask, nothing made.
+  S17 a named make goes through the make route's own checks: past the daily limit it fails as
+      any make does (``failed``, ``scene_limit_reached``, retryable, shown in its set) before any
+      design; with the full-screen card gate closed the route refuses it (404, which the phone
+      shows as failed) and nothing is designed.
+  S18 a proposer that fails: chat still writes one ask with no ideas, so she can describe her
+      own (the phone's open route now does the same, ``tests/routes/test_scene_thread_events.py``
+      F15); nothing is made.
 """
 
 from __future__ import annotations
@@ -75,33 +91,42 @@ def rig(world, monkeypatch):  # noqa: ANN001, ANN201
     return sc.install(world, monkeypatch)
 
 
-async def test_s1_an_english_ask_opens_one_chat_set_on_her_words(world, rig):
+def _scenes(payload: dict) -> list[tuple[str, str]]:
+    return [(row["title"], row["state"]) for row in payload["scenes"]]
+
+
+async def test_s1_the_scene_she_names_is_made_at_once_and_the_rest_wait_for_her_pick(world, rig):
     await sc.placed(world)
     operations = len(chain.operations(world))
     turn = await sc.chat(world, rig, TURNS["open_en"])
     assert turn["status"] == "completed", turn
-    assert turn["reply"].startswith("I'll find scene ideas for that."), turn
+    assert turn["reply"].startswith("Working on scenes for that."), turn
     assert "MADE SCENES" in sc.copilot_saw(rig) and "SCENES FROM CHAT" in sc.copilot_saw(rig)
     assert turn["scene_actions"] and turn["enqueued"] == 1, turn
-    assert sc.chat_sets(world) == [], "nothing opens before the turn's commit is followed"
+    assert sc.offers(world) == ([], []), "nothing opens before the turn's commit is followed"
     proposer_calls = len(world.replay.proposer_prompts)
     assert await sc.run_enqueued(rig) == [["opened"]]
-    (opened,) = sc.chat_sets(world)
-    assert opened["request"] == "a scene about the formation"
-    assert opened["answer"] is None and all(row["state"] == "idea" for row in opened["scenes"])
+    (named,), (ask,) = sc.offers(world)
+    assert (named["phase"], _scenes(named)) == ("making", [("Our 4-3-3", "making")])
+    assert (ask["phase"], _scenes(ask)) == ("ideas", [("Training days", "idea")])
+    assert ask["max_scenes"] == 3, "the named scene takes one of the four"
+    for payload in (named, ask):
+        assert (payload["origin"], payload["request"]) == ("chat", "a scene about the formation")
     assert len(world.replay.proposer_prompts) == proposer_calls + 1
     assert "a scene about the formation" in world.replay.proposer_prompts[-1]
-    assert len(chain.operations(world)) == operations, "nothing designed before her pick"
+    assert len(chain.operations(world)) == operations, "nothing designed before the phone's make"
 
 
-async def test_s2_a_turkish_ask_answers_in_turkish_on_her_turkish_words(world, rig):
+async def test_s2_a_turkish_ask_answers_in_turkish_and_makes_the_scene_she_named(world, rig):
     await sc.placed(world)
     turn = await sc.chat(world, rig, TURNS["open_tr"])
-    assert turn["reply"].startswith("Bunun için sahne fikirleri buluyorum."), turn
+    assert turn["reply"].startswith("Bunun için sahneler hazırlıyorum."), turn
     assert await sc.run_enqueued(rig) == [["opened"]]
-    (opened,) = sc.chat_sets(world)
-    assert opened["request"] == "formasyonu anlatan bir sahne"
-    assert "formasyonu anlatan bir sahne" in world.replay.proposer_prompts[-1]
+    (named,), (ask,) = sc.offers(world)
+    assert _scenes(named) == [("Training days", "making")]
+    assert _scenes(ask) == [("Our 4-3-3", "idea")]
+    assert named["request"] == ask["request"] == "antrenman günlerini gösteren bir sahne"
+    assert "antrenman günlerini gösteren bir sahne" in world.replay.proposer_prompts[-1]
 
 
 @pytest.mark.parametrize("closed", ["switch", "account", "feature", "protocol", "floor"])
@@ -276,10 +301,16 @@ async def test_s12_a_redelivered_task_starts_nothing_twice(world, rig):
     await sc.chat(world, rig, TURNS["again"], card=card)
     jobs = list(rig.enqueued)
     await sc.run_enqueued(rig)
+    proposer_calls = len(world.replay.proposer_prompts)
+    first = sc.offers(world)
     rig.enqueued.extend(jobs)
     assert await sc.run_enqueued(rig) == [["exists"], ["started"]]
-    assert len(sc.chat_sets(world)) == 1
+    assert len(world.replay.proposer_prompts) == proposer_calls
+    assert sc.offers(world) == first and len(sc.chat_sets(world)) == 2
     assert len(sc.changes(world, card)) == 1
+    await sc.phone_makes(world)
+    await sc.phone_makes(world)
+    assert world.replay.designed_prompts().count("The 4-3-3 drawn on a pitch") == 1
 
 
 async def test_s13_a_scene_changed_since_the_turn_read_it_is_not_changed_again(world, rig):
@@ -322,6 +353,74 @@ async def test_s14_a_turn_thrown_back_to_plan_again_starts_nothing_until_it_comm
     assert (await sc.run_turn(turn_id))["status"] == "completed"
     assert len(rig.enqueued) == 1
     assert await sc.run_enqueued(rig) == [["opened"]]
+
+
+async def test_s15_the_phones_make_loop_makes_and_places_the_named_scene_with_no_tap(world, rig):
+    await sc.placed(world)
+    await sc.chat(world, rig, TURNS["open_en"])
+    await sc.run_enqueued(rig)
+    designed = len(world.replay.designed_prompts())
+    await sc.phone_makes(world)
+    (named,), (ask,) = sc.offers(world)
+    title, window = sc.FIXTURE["expect"]["named"]["open_en"]
+    (row,) = named["scenes"]
+    assert (named["phase"], row["title"], row["state"]) == ("done", title, "ready")
+    card = next(c for c in chain.scene_cards(world) if c["id"] == row["placement_id"])
+    assert sc.card_window(card) == window, "over the words that say it"
+    assert world.replay.designed_prompts()[designed:] == ["The 4-3-3 drawn on a pitch"]
+    assert _scenes(ask) == [("Training days", "idea")] and ask["scenes"][0]["operation_id"] is None
+
+
+async def test_s16_an_ask_that_names_no_scene_only_offers_ideas(world, rig):
+    await sc.placed(world)
+    operations = len(chain.operations(world))
+    await sc.chat(world, rig, TURNS["open_ideas_only"])
+    assert await sc.run_enqueued(rig) == [["opened"]]
+    answered, (ask,) = sc.offers(world)
+    assert answered == []
+    assert ask["max_scenes"] == 4
+    assert _scenes(ask) == [("Our 4-3-3", "idea"), ("Training days", "idea")]
+    await sc.phone_makes(world)
+    assert len(chain.operations(world)) == operations, "nothing made before her pick"
+
+
+async def test_s17_a_named_make_past_the_daily_limit_fails_like_any_make(world, rig, monkeypatch):
+    from app.config import settings
+
+    await sc.placed(world)
+    await sc.chat(world, rig, TURNS["open_en"])
+    await sc.run_enqueued(rig)
+    assert len(chain.operations(world)) == 2, "the two placed scenes were started today"
+    monkeypatch.setattr(settings, "generated_scenes_daily_limit", 2)
+    designs = len(world.replay.designer_payloads)
+    await sc.phone_makes(world)
+    (named,), _asks = sc.offers(world)
+    (row,) = named["scenes"]
+    assert named["phase"] == "done"
+    assert (row["state"], row["error_code"], row["retryable"]) == (
+        "failed",
+        "scene_limit_reached",
+        True,
+    )
+    assert len(world.replay.designer_payloads) == designs
+
+
+async def test_s17_with_the_card_gate_closed_the_named_make_is_refused(world, rig, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.config import settings
+
+    await sc.placed(world)
+    await sc.chat(world, rig, TURNS["open_en"])
+    await sc.run_enqueued(rig)
+    (named,), _asks = sc.offers(world)
+    monkeypatch.setattr(settings, "phone_subtitled_fullscreen_overlays_enabled", False)
+    designs = len(world.replay.designer_payloads)
+    with pytest.raises(HTTPException) as refused:
+        await chain.make(world, uuid.UUID(named["set_id"]), named["scenes"][0]["id"])
+    assert refused.value.status_code == 404
+    assert len(world.replay.designer_payloads) == designs
+    assert sc.offers(world)[0] == [named], "the scene stays as it was"
 
 
 def _edit_card(world, card_id, **values):  # noqa: ANN001, ANN003, ANN202
@@ -400,7 +499,7 @@ async def test_brief_on_an_ask_still_opens_its_set_and_keeps_her_requirement(
     turn = await sc.chat(world, rig, TURNS["open_en"])
     assert extractor.answers == [], "the brief extractor read the message first"
     assert turn["status"] == "completed" and turn["enqueued"] == 1, turn
-    assert turn["reply"].startswith("I'll find scene ideas for that."), turn
+    assert turn["reply"].startswith("Working on scenes for that."), turn
     assert await sc.run_enqueued(rig) == [["opened"]]
     with sync_session() as db:
         brief = load_latest_brief_sync(db, world.thread_id)
@@ -435,7 +534,7 @@ async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
     turn = await sc.chat(world, rig, spec)
     assert turn["status"] == "completed", turn
     assert chain.drafts(world) == drafts + 1, "the caption edit is one draft revision"
-    assert "I'll find scene ideas for that." in turn["reply"], turn
+    assert "Working on scenes for that." in turn["reply"], turn
     assert await sc.run_enqueued(rig) == [["opened"]]
 
 
@@ -454,7 +553,7 @@ async def test_a_chat_change_the_backend_cannot_place_fails_before_any_design(wo
     assert len(world.replay.designer_payloads) == designs
 
 
-async def test_a_proposer_that_fails_still_opens_her_set_with_no_ideas(world, rig):
+async def test_s18_a_proposer_that_fails_still_opens_her_set_with_no_ideas(world, rig):
     await sc.placed(world)
     await sc.chat(world, rig, TURNS["open_en"])
     world.replay.ideas = {"not": "an answer"}
