@@ -21,8 +21,9 @@ MadeState = Literal["ready", "making", "failed", "unknown"]
 
 class ScenesNotOffered(Exception):
     """``propose_ideas`` for an item that cannot take a scene (not a phone Talking edit, or no
-    full-screen video card for the account). A refusal, not a failure: the server open writes
-    nothing and says so, the open route answers like any proposer failure."""
+    full-screen video card for the account). A refusal, not a failure: the server open and a
+    chat ask write nothing and say so, and the open route answers 502. Any other proposer
+    failure still opens a set with no ideas on the open route and on a chat ask."""
 
 
 @dataclass(frozen=True)
