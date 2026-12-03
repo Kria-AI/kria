@@ -5344,9 +5344,9 @@ enum EditorOpenIntent { case warm, open }
                     } else if let visual = visual(at: path(card)), let url = visual.originalMediaURL {
                         var resolved = try await resolver.resolveMedia(id: visual.id, url: url,
                             generation: visual.sourceGeneration ?? document.revision.baseGeneration)
-                        // KRI-1616: the export keeps every intro card picture's alpha, so a sticker is drawn over her
-                        // before the Save as after it (the saved card's pool asset says `preserve_alpha`).
-                        resolved.preserveAlpha = IntroStyleCard.isCardID(card.id)
+                        // The phone export keeps every picture's alpha, so a cut-out looks the same before the Save as
+                        // after it (the saved card's pool asset says `preserve_alpha`).
+                        resolved.preserveAlpha = visual.kind == "image"
                         cardMediaByPath[path(card)] = resolved
                     } else {
                         cardMediaUnreadable.insert(path(card))
