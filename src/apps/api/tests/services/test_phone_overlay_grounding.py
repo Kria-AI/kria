@@ -1271,3 +1271,45 @@ def test_the_card_layout_path_keeps_off_the_marked_object_too(monkeypatch):
 
     assert box(plain).intersection_area(PLATE) > 0, "fixture: the layout covers it unguarded"
     assert guarded.cards and box(guarded).intersection_area(PLATE) == 0.0
+
+
+# --- KRI-1746: no spot clear of the face -> a short pop card over it --------------------------
+
+# A close-up speaker whose head fills the whole frame above the caption band.
+FACE_EVERYWHERE = [
+    ProtectedRegion(0.0, float("inf"), NormalizedBox(0.0, 0.0, 1.0, 0.6), kind="face")
+]
+
+
+def test_a_card_with_no_spot_off_the_face_pops_briefly_over_it(monkeypatch):
+    from app.services.phone_card_layout import WATERMARK_BOX
+
+    dropped = _ground_one_card(monkeypatch, faces=FACE_EVERYWHERE)
+    assert dropped.cards == [], "fixture: no corner clears the face"
+    assert dropped.receipt["unplaced"][0]["reason"] == "no_safe_spot"
+
+    popped = _ground_one_card(monkeypatch, faces=FACE_EVERYWHERE, title_windows=())
+
+    [card] = popped.cards
+    assert card.start_s == 3.0, "it still starts on the spoken mention"
+    assert card.end_s - card.start_s <= 2.5
+    box = _card_box(card)
+    assert box.bottom <= 0.60, "never over the captions"
+    assert box.intersection_area(WATERMARK_BOX) == 0.0
+    assert [row["media_id"] for row in popped.receipt["placed"]] == ["a1"]
+    assert popped.receipt["unplaced"] == []
+
+
+def test_a_pop_card_never_shows_while_the_title_does(monkeypatch):
+    result = _ground_one_card(monkeypatch, faces=FACE_EVERYWHERE, title_windows=[(2.0, 3.5)])
+    assert result.cards == []
+    assert result.receipt["unplaced"][0]["reason"] == "no_safe_spot"
+
+
+def test_a_pop_card_still_never_covers_a_marked_object(monkeypatch):
+    everything = [ProtectedRegion(0.0, 15.0, NormalizedBox(0.0, 0.0, 1.0, 1.0), kind="object")]
+    result = _ground_one_card(
+        monkeypatch, faces=FACE_EVERYWHERE, title_windows=(), protected_regions=everything
+    )
+    assert result.cards == []
+    assert result.receipt["unplaced"][0]["reason"] == "no_safe_spot"
