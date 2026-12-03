@@ -151,5 +151,5 @@
     "source": "hand_written_not_recorded",
     "case": "EN ask for a new scene: request_scenes carries her words. HAND-WRITTEN answer, not recorded model output (KRI-1730): it pins what the parser keeps of a scene ask on a gate-open snapshot, not that a live model picks the op."
   },
-  "prompt_sha": "ff1af97e3ced96f2"
+  "prompt_sha": "41430ac80c4f9887"
 }

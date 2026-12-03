@@ -59,8 +59,8 @@
   },
   "expect": {
     "windows": [[2.6, 5.6], [9.8, 12.8]],
-    "named": {"open_en": ["Our 4-3-3", [6.2, 9.2]], "open_tr": ["Training days", [14.675, 17.0]]},
-    "windows_with_named": [[2.6, 5.6], [6.2, 9.2], [9.8, 12.8], [14.675, 17.0]],
+    "named": {"open_en": ["Our 4-3-3", [6.2, 9.2]], "open_tr": ["Training days", [14.857, 16.857]]},
+    "windows_with_named": [[2.6, 5.6], [6.2, 9.2], [9.8, 12.8], [14.857, 16.857]],
     "again_shows": ["12 goals", "from 40 shots"],
     "prompt_shows": ["Four at the back", "two up front"],
     "too_long_code": "text_overflow",

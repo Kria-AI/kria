@@ -158,5 +158,5 @@
     "source": "hand_written_not_recorded",
     "case": "TR words change on the listed key. HAND-WRITTEN answer, not recorded model output (KRI-1730): it pins what the parser keeps of a scene ask on a gate-open snapshot, not that a live model picks the op."
   },
-  "prompt_sha": "9e0b4d9b1ede34b1"
+  "prompt_sha": "0b8a326bd8031b01"
 }
