@@ -231,7 +231,12 @@ design_scene(
   they sit beside real names). `test_an_uncited_invented_name_is_not_caught_by_the_server`
   keeps the first gap visible. The prompt counts as her words only when she wrote or edited it
   (`prompt_is_hers`, KRI-1723): an idea's line as the proposer wrote it is not a fact source, so a
-  figure the proposer invented cannot ground itself.
+  figure the proposer invented cannot ground itself. The payload says so (`prompt_by`: `creator`
+  or `kria`, KRI-1731), and the prompt and skill tell the model never to cite Kria's line; a
+  model that still does is refused `quote_not_found` and repaired once, as before.
+- **Look** (KRI-1731). The scene set passes the edit's own look (`services/scene_look.py`): her
+  captions' face, ink and lit-word colour as the accent, from the edit as a chat turn sees it now.
+  A face outside `SCENE_FONTS` is set in the menu's face (Inter); the look's colours are kept.
 - **One repair, then the fallback.** A refused answer goes back once with its codes, paths and
   the previous answer; the checker's black-or-white ink flip (`low_contrast`) also earns that
   turn and is accepted on the last one. A second refusal gives `simplified`: her own words, page

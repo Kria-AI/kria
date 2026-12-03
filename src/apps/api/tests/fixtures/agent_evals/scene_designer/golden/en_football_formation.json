@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "b36ef852daddc73d",
+  "prompt_sha": "c7b16afa22d7c6a7",
   "input": {
     "language": "en",
     "prompt": "Show the 4-2-3-1 we switched to",
