@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.126.0] - 2026-12-03
+
+### Fixed
+- fix(scenes): scenes in the edit's look, own prompts on their own sentences, Kria's prompt named (KRI-1731) (#2662) <!-- release-pr: 2662 -->
+
 ## [0.91.125.0] - 2026-12-03
 
 ### Changed
