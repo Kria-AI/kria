@@ -284,7 +284,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
