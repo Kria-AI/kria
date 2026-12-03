@@ -1145,7 +1145,7 @@ def ground_phone_subtitled_overlays(
     protected_regions: Sequence[ProtectedRegion] = (),
     shareable: Iterable[tuple[float, float]] = (),
     creator_request: str = "",
-    title_windows: Sequence[tuple[float, float]] | None = None,
+    pop_card: CardLayoutContext | None = None,
 ) -> GroundedOverlayCards:
     """Match the speaker's transcript against the item's ready Visuals pool
     and resolve face-aware, caption-safe PiP card geometry (KRI-176).
@@ -1171,10 +1171,10 @@ def ground_phone_subtitled_overlays(
     picture-in-picture card allows NO overlap with one while it is on screen; a card with no
     spot clear of it is reported ``no_safe_spot``.
 
-    ``title_windows`` (KRI-1746, default None = unchanged): the source-second windows of the
-    title and listed-text rows. Given, a card with no spot clear of the speaker's face is placed
+    ``pop_card`` (KRI-1746, default None = unchanged): the plan's measured caption band and its
+    title / listed-text windows. Given, a card with no spot clear of the speaker's face is placed
     as a short pop card over it (`_pop_over_the_face`) instead of being reported
-    ``no_safe_spot``; never while one of these windows shows.
+    ``no_safe_spot``: never over that band and never while one of those windows shows.
 
     ``creator_request`` (KRI-1556, read only with ``PASSAGE_PLACEMENT_ENABLED``): the creator's own
     words for this edit. With the flag on, the matcher sees it, candidates reach it in one stable
@@ -1426,14 +1426,14 @@ def ground_phone_subtitled_overlays(
         clear_ids = frozenset()
         geometry_order = list(suggestion_by_id)
 
-    if title_windows is not None:
+    if pop_card is not None:
         _pop_over_the_face(
             overlays_for_arbitration,
             resolved_by_id,
             arbitration_reason_by_id,
             footprints_by_id,
-            title_windows=title_windows,
-            caption_band=card_layout.caption_band if card_layout is not None else None,
+            title_windows=pop_card.text_windows,
+            caption_band=pop_card.caption_band,
             marked=marked_object_regions(protected_regions),
             clip_path=clip_path,
             job_id=job_id,

@@ -10456,16 +10456,6 @@ def _card_layout_context(
         if item.get("kind", "caption") == "caption" and item.get("box")
     ]
     band = (min(b[1] for b in boxes), max(b[3] for b in boxes)) if boxes else None
-    return CardLayoutContext(
-        caption_band=(float(band[0]), float(band[1])) if band else None,
-        text_windows=_text_windows_in_source(text_rows, keep_segments),
-    )
-
-
-def _text_windows_in_source(
-    text_rows: list[dict], keep_segments: list[tuple[float, float]]
-) -> tuple[tuple[float, float], ...]:
-    """The title / listed-text rows' windows, mapped from the cut take to source seconds."""
     windows: list[tuple[float, float]] = []
     for row in text_rows:
         try:
@@ -10476,7 +10466,10 @@ def _text_windows_in_source(
             continue
         if mapped is not None:
             windows.append(mapped)
-    return tuple(windows)
+    return CardLayoutContext(
+        caption_band=(float(band[0]), float(band[1])) if band else None,
+        text_windows=tuple(windows),
+    )
 
 
 @phone_text_generation
@@ -13462,8 +13455,11 @@ def _run_phone_subtitled_job(
                                     else {}
                                 ),
                                 # KRI-1746: no spot off her face -> a short pop card over it.
-                                title_windows=_text_windows_in_source(
-                                    title_rows + spoken_text_rows, speaker_keep_segments
+                                pop_card=_card_layout_context(
+                                    open_=True,
+                                    policy=current_phone_text_policy(),
+                                    text_rows=title_rows + spoken_text_rows,
+                                    keep_segments=speaker_keep_segments,
                                 ),
                             )
                         except OperationalError:
