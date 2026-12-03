@@ -5413,11 +5413,13 @@ def _lease_lost(
     lease_epoch: int,
     database_now: datetime,
 ) -> _Completion:
-    """A commit found its lease gone: say so, and run the turn again now if nothing else will.
+    """A commit found its lease gone: say so, and hand the turn back to run again now if
+    nothing else will.
 
-    Only a lease that lapsed under this run (same epoch, still ``planning``) is republished;
-    the rerun's claim counts it in ``abandoned_claims``, which caps the reruns. A newer epoch
-    or a ``pending`` row already belongs to another run or to the reconciler.
+    Only a lease that lapsed under this run (same epoch, still ``planning``) is handed back;
+    ``run_kria_turn`` republishes it and the rerun's claim counts it in ``abandoned_claims``,
+    which caps the reruns. The intent-review repair flow stands its staged turn down instead.
+    A newer epoch or a ``pending`` row already belongs to another run or to the reconciler.
     """
     if turn is None or turn.status not in {"planning", "pending"}:
         return _Completion(committed=False)
@@ -5434,8 +5436,11 @@ def _lease_lost(
         lease_epoch=lease_epoch,
         current_epoch=int(turn.lease_epoch or 0),
         status=turn.status,
-        expired_s=(database_now - expires).total_seconds() if expires is not None else None,
-        republished=lapsed,
+        lapsed=lapsed,
+        # Otherwise the stamp is the sweep's backoff or another run's live lease.
+        expired_s=(
+            (database_now - expires).total_seconds() if lapsed and expires is not None else None
+        ),
     )
     return _Completion(committed=False, requeue_turn_id=str(turn_id) if lapsed else None)
 

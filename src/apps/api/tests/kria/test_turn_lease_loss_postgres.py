@@ -194,7 +194,9 @@ async def test_a_draft_commit_never_lands_on_a_lease_the_sweep_took(monkeypatch)
     assert _approvals(accepted.turn_id) == 0
     assert published.count([accepted.turn_id]) == 1
     lost = [entry for entry in logs if entry["event"] == "kria_turn_lease_lost"]
-    assert [(entry["status"], entry["republished"]) for entry in lost] == [("pending", False)]
+    assert [(entry["status"], entry["lapsed"], entry["expired_s"]) for entry in lost] == [
+        ("pending", False, None)
+    ]
 
     second = await asyncio.to_thread(rt.run_kria_turn.run, accepted.turn_id)
 
@@ -239,7 +241,7 @@ async def test_a_lease_lost_while_planning_reruns_the_turn_at_once(monkeypatch) 
     assert len(lost) == 1
     assert lost[0]["turn_id"] == accepted.turn_id
     assert (lost[0]["lease_epoch"], lost[0]["current_epoch"]) == (1, 1)
-    assert (lost[0]["status"], lost[0]["republished"]) == ("planning", True)
+    assert (lost[0]["status"], lost[0]["lapsed"]) == ("planning", True)
     assert lost[0]["expired_s"] > 0
     abandoned = [entry for entry in logs if entry["event"] == "kria_turn_lease_abandoned"]
     assert [(entry["turn_id"], entry["abandoned_claims"]) for entry in abandoned] == [
