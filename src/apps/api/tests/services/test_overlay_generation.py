@@ -1487,7 +1487,7 @@ def test_a_trimmed_phone_talking_edit_does_not_reuse_the_saved_word_times():
     assert _speech(job, variant, item, body) == []
 
 
-def _plan_through_route(monkeypatch, protocol):
+def _plan_through_route(monkeypatch, protocol, picture_prompt=None):
     """POST /overlay-plan for a 12-sentence phone Talking edit. The planner stands in for the
     model: it answers one native text row per spoken sentence and records what it was asked."""
     import contextlib
@@ -1520,9 +1520,12 @@ def _plan_through_route(monkeypatch, protocol):
             return OverlayPlanOutput(
                 overlays=[
                     dict(
-                        kind="text",
+                        **(
+                            dict(kind="image", depicts="generic_subject", prompt=picture_prompt)
+                            if picture_prompt
+                            else dict(kind="text", text=row["quote"])
+                        ),
                         title=row["quote"],
-                        text=row["quote"],
                         start_s=row["start_s"],
                         end_s=row["start_s"] + 1.0,
                         evidence=[
@@ -1583,3 +1586,29 @@ def test_a_shipped_build_never_receives_more_than_six_overlays(monkeypatch, buil
     assert len(overlays) == 6
     starts = sorted(row["start_s"] for row in overlays)
     assert starts[0] < 5 and starts[-1] > 20, "the six are spread over the video, not its start"
+
+
+def test_a_picture_asks_for_its_subject_and_the_spoken_words_it_illustrates(monkeypatch):
+    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
+
+    overlays, _ = _plan_through_route(
+        monkeypatch, protocol=DENSE_OVERLAY_PLAN_PROTOCOL, picture_prompt="A clean icon"
+    )
+    assert overlays
+    for row in overlays:
+        spoken = row["evidence"][0]["quote"]
+        assert row["prompt"].startswith("A clean icon")
+        assert f"Subject: {row['title']}." in row["prompt"]
+        assert f'"{spoken}"' in row["prompt"]
+
+
+def test_a_long_picture_prompt_still_fits_what_a_shipped_build_accepts(monkeypatch):
+    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
+
+    overlays, _ = _plan_through_route(
+        monkeypatch, protocol=DENSE_OVERLAY_PLAN_PROTOCOL - 1, picture_prompt="x" * 1500
+    )
+    assert overlays
+    for row in overlays:
+        assert len(row["prompt"]) <= 1500
+        assert row["prompt"].endswith(f'"{row["evidence"][0]["quote"]}".')
