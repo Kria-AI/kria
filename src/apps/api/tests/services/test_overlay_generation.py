@@ -1380,3 +1380,108 @@ def test_cloud_voiceover_montage_uses_the_pinned_narration_not_the_live_recordin
     )
     assert _speech(job, variant, item, body)
     assert asked == ["jobs/pinned-narration.m4a"]
+
+
+TALKING_SPAN_S = 30.0
+
+
+def _talking_cue(index, start):
+    words = [
+        dict(text=f"kelime{index}a", start_s=start, end_s=start + 0.4),
+        dict(text=f"kelime{index}b", start_s=start + 0.4, end_s=start + 0.9),
+    ]
+    return dict(
+        id=f"native-caption-{index}",
+        text=" ".join(w["text"] for w in words),
+        start_s=start,
+        end_s=start + 0.9,
+        words=words,
+    )
+
+
+def _phone_talking_edit(removed, *, trim_last_s=0.0):
+    """A never-Saved phone Talking edit and the timeline the phone builds from its take.
+
+    The phone splits the take at each removed silence and sends one
+    `native-phone-talking-source[-n]` slot per kept span, `end - start` long."""
+    import uuid
+    from types import SimpleNamespace
+
+    from app.kria.device_render import make_device_request
+    from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
+    from app.services.device_render import pin_device_request
+    from app.services.overlay_generation import OverlayPlanRequest
+    from app.services.phone_sources import PHONE_SOURCES_FIELD
+    from tests.pipeline.test_phone_subtitled_plan import _binding
+
+    take = _binding("take-0", duration_s=TALKING_SPAN_S)
+    kept, cursor = [], 0.0
+    for start, end in removed + [(TALKING_SPAN_S, TALKING_SPAN_S)]:
+        if start > cursor:
+            kept.append((cursor, start))
+        cursor = end
+    cues = [_talking_cue(i, 1.0 + 3.0 * i) for i in range(6)]
+    job = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4(), mode="content_plan")
+    job.assembly_plan = {PHONE_SOURCES_FIELD: [take.model_dump(mode="json")]}
+    recipe = compile_phone_subtitled_plan((take,), caption_cues=cues, keep_segments=kept)
+    request = make_device_request(job_id=job.id, variant_id="subtitled", revision=1, recipe=recipe)
+    pin_device_request(job, request, base_generation="g1")
+    variant = dict(
+        variant_id="subtitled",
+        render_generation_id="g1",
+        render_destination="device",
+        resolved_archetype="subtitled",
+        render_status="ready",
+        caption_language="tr",
+        caption_cues=cues,
+        silence_cut=dict(removed=[dict(start_s=s, end_s=e) for s, e in removed]),
+        duration_s=sum(e - s for s, e in kept),
+    )
+    job.assembly_plan["variants"] = [variant]
+    job.all_candidates = {"clip_paths": [take.proxy_path]}
+    phone_slots = [
+        dict(
+            slot_id="native-phone-talking-source" + (f"-{i}" if i else ""),
+            clip_index=0,
+            in_s=start,
+            duration_s=end - start - (trim_last_s if i == len(kept) - 1 else 0.0),
+            removed=False,
+            transition_after="cut",
+            transition_duration_s=None,
+            native_composite_source=True,
+            source_duration_s=TALKING_SPAN_S,
+        )
+        for i, (start, end) in enumerate(kept)
+    ]
+    body = OverlayPlanRequest(
+        job_id=job.id,
+        variant_id="subtitled",
+        base_generation="g1",
+        document_fingerprint="f",
+        mode="automatic",
+        prompt="",
+        editor_snapshot={
+            "editor_payload": {
+                "base_generation": "g1",
+                "sections": {"timeline_slots": phone_slots, "caption_cues": cues},
+            }
+        },
+    )
+    item = SimpleNamespace(clip_assignments=[], voiceover_gcs_path=None)
+    return job, variant, item, body, cues
+
+
+@pytest.mark.parametrize(
+    "removed",
+    [[(0.0, 0.455)], [(0.0, 0.455), (9.461, 9.877), (20.639, 20.959)]],
+    ids=["one-kept-span", "silences-cut-inside-the-take"],
+)
+def test_an_untouched_phone_talking_edit_plans_from_its_spoken_words(removed):
+    job, variant, item, body, cues = _phone_talking_edit(removed)
+    speech = _speech(job, variant, item, body)
+    assert [row["quote"] for row in speech] == [cue["text"] for cue in cues]
+
+
+def test_a_trimmed_phone_talking_edit_does_not_reuse_the_saved_word_times():
+    job, variant, item, body, _ = _phone_talking_edit([(0.0, 0.455)], trim_last_s=4.0)
+    assert _speech(job, variant, item, body) == []
