@@ -1399,7 +1399,7 @@ def _talking_cue(index, start):
     )
 
 
-def _phone_talking_edit(removed, *, trim_last_s=0.0):
+def _phone_talking_edit(removed, *, trim_last_s=0.0, cue_count=6):
     """A never-Saved phone Talking edit and the timeline the phone builds from its take.
 
     The phone splits the take at each removed silence and sends one
@@ -1420,7 +1420,7 @@ def _phone_talking_edit(removed, *, trim_last_s=0.0):
         if start > cursor:
             kept.append((cursor, start))
         cursor = end
-    cues = [_talking_cue(i, 1.0 + 3.0 * i) for i in range(6)]
+    cues = [_talking_cue(i, 1.0 + 2.4 * i) for i in range(cue_count)]
     job = SimpleNamespace(id=uuid.uuid4(), user_id=uuid.uuid4(), mode="content_plan")
     job.assembly_plan = {PHONE_SOURCES_FIELD: [take.model_dump(mode="json")]}
     recipe = compile_phone_subtitled_plan((take,), caption_cues=cues, keep_segments=kept)
@@ -1485,3 +1485,101 @@ def test_an_untouched_phone_talking_edit_plans_from_its_spoken_words(removed):
 def test_a_trimmed_phone_talking_edit_does_not_reuse_the_saved_word_times():
     job, variant, item, body, _ = _phone_talking_edit([(0.0, 0.455)], trim_last_s=4.0)
     assert _speech(job, variant, item, body) == []
+
+
+def _plan_through_route(monkeypatch, protocol):
+    """POST /overlay-plan for a 12-sentence phone Talking edit. The planner stands in for the
+    model: it answers one native text row per spoken sentence and records what it was asked."""
+    import contextlib
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.agents import _model_client
+    from app.agents.overlay_generation import OverlayPlanOutput
+    from app.auth import get_current_user, is_native_client, kria_client_protocol
+    from app.models import User
+    from app.routes import overlay_generation as route
+    from app.services import generated_media
+    from app.services import overlay_generation as service
+
+    job, variant, item, body, _ = _phone_talking_edit([(0.0, 0.455)], cue_count=12)
+    job.status = "ready"
+    asked = []
+
+    class Planner:
+        def __init__(self, client):
+            pass
+
+        def run(self, planner_input, ctx=None):
+            asked.append(planner_input)
+            speech = [row for row in planner_input.evidence if row["kind"] == "speech"]
+            return OverlayPlanOutput(
+                overlays=[
+                    dict(
+                        kind="text",
+                        title=row["quote"],
+                        text=row["quote"],
+                        start_s=row["start_s"],
+                        end_s=row["start_s"] + 1.0,
+                        evidence=[
+                            dict(
+                                kind="speech",
+                                reference_id=row["reference_id"],
+                                quote=row["words"][0]["quote"],
+                            )
+                        ],
+                    )
+                    for row in speech
+                ]
+            )
+
+    db = Mock()
+    db.get.return_value = job
+    db.scalars.return_value.all.return_value = []
+    monkeypatch.setattr(route, "sync_session", lambda: contextlib.nullcontext(db))
+    monkeypatch.setattr(route, "generated_capabilities", lambda *a: {"generated_images": True})
+    monkeypatch.setattr(
+        generated_media,
+        "owned_item",
+        lambda *a, **k: SimpleNamespace(
+            current_job_id=job.id, clip_assignments=[], voiceover_gcs_path=None
+        ),
+    )
+    monkeypatch.setattr(service, "OverlayGenerationAgent", Planner)
+    monkeypatch.setattr(_model_client, "default_client", lambda: None)
+    app = FastAPI()
+    app.include_router(route.router, prefix="/plan-items")
+    app.dependency_overrides[get_current_user] = lambda: User(id=job.user_id, email="a@b.test")
+    app.dependency_overrides[is_native_client] = lambda: True
+    app.dependency_overrides[kria_client_protocol] = lambda: protocol
+    reply = TestClient(app).post(
+        f"/plan-items/{uuid.uuid4()}/overlay-plan", json=body.model_dump(mode="json")
+    )
+    assert reply.status_code == 200, reply.text
+    return reply.json()["overlays"], asked[0]
+
+
+def test_a_build_that_takes_dense_plans_gets_one_overlay_per_spoken_moment(monkeypatch):
+    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
+
+    overlays, asked = _plan_through_route(monkeypatch, protocol=DENSE_OVERLAY_PLAN_PROTOCOL)
+    assert len(overlays) == 12
+    assert asked.max_overlays == 20
+    assert asked.spoken_language == "tr"
+
+
+@pytest.mark.parametrize("builds_back", [1, 8])
+def test_a_shipped_build_never_receives_more_than_six_overlays(monkeypatch, builds_back):
+    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
+
+    overlays, asked = _plan_through_route(
+        monkeypatch, protocol=DENSE_OVERLAY_PLAN_PROTOCOL - builds_back
+    )
+    assert asked.max_overlays == 6
+    assert len(overlays) == 6
+    starts = sorted(row["start_s"] for row in overlays)
+    assert starts[0] < 5 and starts[-1] > 20, "the six are spread over the video, not its start"
