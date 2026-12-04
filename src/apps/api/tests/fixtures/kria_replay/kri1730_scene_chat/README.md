@@ -15,7 +15,8 @@ The chain starts from the KRI-1723 chain's two placed scenes on a phone Talking 
    commit the 4-3-3 is a set already answered, its row `making`, and the other idea is the one
    ask (room for three). Both carry origin `chat` and her words. Nothing is designed yet.
 2. The phone's make loop (the make route for every `making` row, as `SceneSetCoordinator`
-   does) designs the 4-3-3 once and places it over her words (6.2 to 9.2 s), with no pick.
+   does) designs the 4-3-3 once and places it over her words (6.2 to 9.6 s: the window runs
+   to the quote's last word, "formation"), with no pick.
 3. The Turkish ask "antrenman günlerini gösteren bir sahne": a Turkish reply, her Turkish words
    as the request, the training days made and placed (14.857 to 16.857 s: the passage lasts
    1.943 s, so the scene is the 2 s minimum).

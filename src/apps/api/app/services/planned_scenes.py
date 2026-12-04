@@ -149,7 +149,12 @@ def scene_cards(
     for scene in scenes:
         found = (
             scene_window(
-                scene.quote, words, take_s=take_s, length_s=scene.length_s, occupied=claimed
+                scene.quote,
+                words,
+                take_s=take_s,
+                length_s=scene.length_s,
+                occupied=claimed,
+                designed=True,
             )
             if not scene.own
             else "own"
