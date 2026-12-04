@@ -16,8 +16,9 @@ Failure list (written before the code; each row is a test below):
       exactly that card (the other stays) and undoing twice changes the draft once.
   W3  a line Kria wrote never grounds its own figure: the same answer that the creator's edited
       line lets through is refused, repaired once, and the scene falls back to her words.
-  W4  a scene that could not be made costs no design: the daily limit or a closed full-screen
-      card fails the row before the designer is called, and the row can be tried again.
+  W4  a scene that could not be made costs no design: the daily limit fails the row before the
+      designer is called, and a closed full-screen card closes the scene routes (404, KRI-1731);
+      either way the row can be tried again.
   W5  the designer fails (provider error, budget stop, nothing designed): the row fails, can be
       tried again, and no operation is recorded.
   W6  a double make (a relaunch while the paid design runs) waits for the first: one design,
@@ -197,8 +198,9 @@ async def test_w4_a_scene_that_cannot_be_made_costs_no_design(world, monkeypatch
     )
     monkeypatch.setattr(settings, "generated_scenes_daily_limit", 20)
     monkeypatch.setattr(settings, "phone_subtitled_fullscreen_overlays_enabled", False)
-    refused = _row(await chain.make(world, set_id, row.id), row.id)
-    assert refused.error_code == "scenes_unavailable"
+    with pytest.raises(HTTPException) as closed:
+        await chain.make(world, set_id, row.id)
+    assert closed.value.status_code == 404
     assert world.replay.designer_payloads == [] and chain.operations(world) == []
 
     monkeypatch.setattr(settings, "phone_subtitled_fullscreen_overlays_enabled", True)

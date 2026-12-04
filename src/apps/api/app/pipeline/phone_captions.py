@@ -92,12 +92,18 @@ class CaptionGuides:
     ``SIDE_WIDTH`` wide. The iPhone compiler (`CaptionGuides` in NativeEditorRenderCompiler.swift)
     uses the same numbers, so every caption writer and fallback here reads them. Titles, labels,
     pins, lyrics, regular text and the cloud ASS header margins (80 / 1000 of 1080) are not
-    phone captions and do not."""
+    phone captions and do not.
 
-    LEFT_EDGE = 0.16
+    ``LEFT_EDGE`` clears the device watermark's keep-out (to 0.19 of a portrait width) at the
+    widest outline and largest size a caption look takes, so `_make_room_for_watermark` never
+    moves a caption off the left guide: the iPhone preview, which does not run that pass, shows
+    the caption where the saved video draws it (KRI-1703). The mirrored ``RIGHT_EDGE`` keeps a
+    long right-aligned line off the mark too."""
+
+    LEFT_EDGE = 0.22
     CENTER = 0.5
-    RIGHT_EDGE = 0.84
-    SIDE_WIDTH = 0.68
+    RIGHT_EDGE = 0.78
+    SIDE_WIDTH = 0.56
 
     @classmethod
     def x_for(cls, alignment: str | None) -> float:

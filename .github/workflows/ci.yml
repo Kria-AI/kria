@@ -539,6 +539,20 @@ jobs:
       - name: Generate KRI-492 approved-length fixture through server approval and compiler
         if: contains(needs.changes.outputs.journey_ids, 'kri-492-length-ownership')
         run: python3 scripts/ios/kri-492-length-e2e.py test-results/kri-559/kri-492
+      # KRI-1713: the scene renders through the motion runtime (Deno + CanvasKit), offline from
+      # the cache, as `render_scene` runs it.
+      - uses: denoland/setup-deno@v2
+        if: contains(needs.changes.outputs.journey_ids, 'kri-1713-scene-change-export')
+        with:
+          deno-version: v2.7.13
+      - name: Render the KRI-1713 scene change inputs with the server code
+        if: contains(needs.changes.outputs.journey_ids, 'kri-1713-scene-change-export')
+        run: |
+          deno cache --no-config --node-modules-dir=none \
+            npm:canvaskit-wasm@0.40.0 src/packages/motion-runtime/server/render-scene.ts
+          python3 scripts/ios/generated-scene-render-e2e.py prepare --mode change \
+            --scene comparison --words 'nodes.0.text=Rent or buy in Porto?' \
+            --out test-results/kri-559/kri-1713-change
       - name: Verify Gemini thought streaming journey
         if: contains(needs.changes.outputs.journey_ids, 'kri-557-thinking')
         working-directory: src/apps/api
@@ -1459,6 +1473,27 @@ jobs:
           python3 ../../../scripts/ci/journey-gate.py verify-tests \
             --test-results ../../../test-results/kri-559/kri-669/native-test-results.json \
             --xctest GamedayAddClipUITests/testEditedGamedayAddsFifthClipAndReopensCurrentPreview
+      # KRI-1713: needs the inputs journey-offline rendered, so it runs here and in no UI group
+      # (`journey_only` in scripts/ios/ui-test-groups.json). Two scene changes and two exports
+      # take longer than the UI groups' 180 s allowance.
+      - name: Verify a scene changed in the chat is exported from the editor (KRI-1713)
+        if: matrix.leg == 'creation' && needs.changes.outputs.journey_needs_native == 'true' && contains(needs.changes.outputs.journey_ids, 'kri-1713-scene-change-export')
+        working-directory: src/apps/ios
+        env:
+          TEST_RUNNER_KRIA_E2E_DIR: ${{ github.workspace }}/test-results/kri-559/kri-1713-change
+        run: |
+          xcodebuild -project Kria.xcodeproj -scheme Kria -skipPackagePluginValidation \
+            -derivedDataPath .derived-data CODE_SIGNING_ALLOWED=NO \
+            -destination "platform=iOS Simulator,id=$(cat ../../../test-results/kri-559/simulator-id.txt)" \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 900 -maximum-test-execution-time-allowance 1200 \
+            -only-testing:KriaUITests/SceneChangeExportUITests \
+            -resultBundlePath ../../../test-results/kri-559/kri-1713-change/native.xcresult test-without-building
+          xcrun xcresulttool get test-results tests --path ../../../test-results/kri-559/kri-1713-change/native.xcresult \
+            > ../../../test-results/kri-559/kri-1713-change/native-test-results.json
+          python3 ../../../scripts/ci/journey-gate.py verify-tests \
+            --test-results ../../../test-results/kri-559/kri-1713-change/native-test-results.json \
+            --xctest SceneChangeExportUITests/testAChangedSceneIsExportedInItsWindowAndANewPromptReplacesItThere
       - name: Record and validate immutable journey evidence
         if: matrix.leg == 'creation' && needs.changes.outputs.journey_needs_native == 'true' && contains(needs.changes.outputs.journey_ids, 'kri-524-creation')
         env:

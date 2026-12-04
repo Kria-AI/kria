@@ -2,6 +2,71 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.129.0] - 2026-12-04
+
+### Changed
+- feat(overlays): plan up to 20 transcript pictures and place them all (KRI-1746) (#2667) <!-- release-pr: 2667 -->
+
+## [0.91.128.0] - 2026-12-04
+
+### Changed
+- fix(overlays): keep picture transparency on phone edits (KRI-1745) (#2666) <!-- release-pr: 2666 -->
+
+## [0.91.127.0] - 2026-12-03
+
+### Changed
+- feat(scenes): make a named chat scene at once and open an empty set when ideas fail (KRI-1730) (#2665) <!-- release-pr: 2665 -->
+
+## [0.91.126.0] - 2026-12-03
+
+### Fixed
+- fix(scenes): scenes in the edit's look, own prompts on their own sentences, Kria's prompt named (KRI-1731) (#2662) <!-- release-pr: 2662 -->
+
+## [0.91.125.0] - 2026-12-03
+
+### Changed
+- fix(captions): preview and saved video agree on caption guides; corner-speaker captions stay centred (KRI-1703) (#2661) <!-- release-pr: 2661 -->
+
+## [0.91.124.0] - 2026-12-02
+
+### Changed
+- test(scenes): change a made scene from chat to export on the iPhone (KRI-1713) (#2656) <!-- release-pr: 2656 -->
+
+## [0.91.123.0] - 2026-12-02
+
+### Changed
+- feat(scenes): add or change a scene from chat (KRI-1730, KRI-1713) (#2657) <!-- release-pr: 2657 -->
+
+## [0.91.122.0] - 2026-12-02
+
+### Changed
+- test(slides): KRI-1742 reopen check compares the caption; evidence starts clean (#2660) <!-- release-pr: 2660 -->
+
+## [0.91.121.0] - 2026-12-02
+
+### Changed
+- feat(scenes): tell the designer the earlier design on Try again (KRI-1713) (#2654) <!-- release-pr: 2654 -->
+
+## [0.91.120.0] - 2026-12-02
+
+### Fixed
+- fix(scenes): chat and the Save hold a scene to one rule; a closed card gate offers no scene (KRI-1731) (#2659) <!-- release-pr: 2659 -->
+
+## [0.91.119.0] - 2026-12-02
+
+### Fixed
+- fix(slides): second AI chat edit no longer refused after the JSONB round trip (KRI-1742) (#2658) <!-- release-pr: 2658 -->
+
+## [0.91.118.0] - 2026-12-02
+
+### Changed
+- feat(kria): offer an opening title and look before the first Talking render (KRI-1736) (#2645) <!-- release-pr: 2645 -->
+
+## [0.91.117.0] - 2026-12-02
+
+### Changed
+- fix(ios): keep the editor responsive when turning on Highlight spoken word (KRI-1735) (#2644) <!-- release-pr: 2644 -->
+
 ## [0.91.116.0] - 2026-12-02
 
 ### Changed

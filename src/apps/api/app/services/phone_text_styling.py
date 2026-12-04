@@ -810,6 +810,7 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
             position_x_frac=x if alignment == "center" else CaptionGuides.x_for(alignment),
             position_y_frac=y,
             text_anchor=alignment,
+            max_width_frac=CaptionGuides.width_fraction(resolved.max_width_frac, alignment),
         )
     if cues:
         from app.agents._schemas.text_element import TextElement

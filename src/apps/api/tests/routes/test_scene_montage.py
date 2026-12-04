@@ -775,9 +775,16 @@ async def test_m9_an_old_build_or_the_switch_off_is_not_offered_scenes(world, mo
         monkeypatch.setattr(settings, "phone_subtitled_video_overlays_enabled", False)
     with pytest.raises(HTTPException) as refused:
         await chain.open_set(world, uuid.uuid4())
-    assert refused.value.status_code == 502
-    made = next(s for s in (await chain.make(world, set_id, picked[0].id)).scenes)
-    assert (made.state, made.error_code) == ("failed", "scenes_unavailable")
+    if closed == "scenes_off":
+        # KRI-1731: the card gate is the scene gate, so every route is closed, not a 502.
+        assert refused.value.status_code == 404
+        with pytest.raises(HTTPException) as make_closed:
+            await chain.make(world, set_id, picked[0].id)
+        assert make_closed.value.status_code == 404
+    else:
+        assert refused.value.status_code == 502
+        made = next(s for s in (await chain.make(world, set_id, picked[0].id)).scenes)
+        assert (made.state, made.error_code) == ("failed", "scenes_unavailable")
     assert world.replay.designer_payloads == [] and chain.operations(world) == []
 
 

@@ -31,7 +31,6 @@ from typing import Any
 import structlog
 from sqlalchemy import func, select
 
-from app.config import settings
 from app.database import sync_session
 from app.kria import scene_backend, scene_set
 from app.models import (
@@ -44,6 +43,7 @@ from app.models import (
     PlanItem,
 )
 from app.services import scene_pictures
+from app.services.generated_scenes import generated_scenes_available
 from app.services.intent_review_fence import thread_busy
 
 log = structlog.get_logger()
@@ -73,7 +73,7 @@ def _quiet(db, thread: CreationThread | None) -> tuple[str, uuid.UUID, uuid.UUID
         return "thread_changed"
     if thread.active_plan_item_id is None:
         return "no_item"
-    if not settings.generated_scenes_for(thread.creator_id) or scene_backend.backend() is None:
+    if not generated_scenes_available(thread.creator_id) or scene_backend.backend() is None:
         return "off"
     video = newest_video(db, thread.id)
     if video is None:
@@ -223,7 +223,7 @@ def _before_first_video(
         return "thread_changed"
     if thread.active_plan_item_id is None:
         return "no_item"
-    if not settings.generated_scenes_for(thread.creator_id) or scene_backend.backend() is None:
+    if not generated_scenes_available(thread.creator_id) or scene_backend.backend() is None:
         return "off"
     if newest_video(db, thread.id) is not None:
         return "video_made"

@@ -154,3 +154,90 @@ final class OverlayGenerationTests: XCTestCase {
         XCTAssertEqual(restored.overlays.first?.text, "10")
     }
 }
+
+final class OverlayBatchTests: XCTestCase {
+    private static func row(_ kind: OverlayProposal.Kind, title: String, start: Double) -> OverlayProposal {
+        OverlayProposal(id: UUID().uuidString, kind: kind, title: title, prompt: kind == .image ? "A clean icon of " + title : "",
+                        text: kind == .text ? title : "", startS: start, endS: start + 0.4, xFrac: 0.3, yFrac: 0.3, scale: 0.2, reason: "Fixture")
+    }
+
+    /// A made picture as `prepareOverlayPicture` hands it over, without a server: a local PNG as its source.
+    private static func picture(_ row: OverlayProposal, assetID: String) throws -> NativeEditorSession.PreparedOverlayPicture {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(assetID + ".png")
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24), format: format).image { _ in
+            UIColor.magenta.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 2, y: 2, width: 20, height: 20)).fill()
+        }
+        try XCTUnwrap(image.pngData()).write(to: url)
+        let asset = CreationVisual(id: assetID, kind: "image", status: "ready", sourceFilename: assetID + ".png", displayURL: nil, previewURL: nil,
+                                   retryable: nil, gcsPath: "fixture/" + assetID + ".png", sourceURL: nil, durationS: nil, mediaStatus: nil)
+        let block = try XCTUnwrap(NativeVisualAuthoring.plannedOverlay(asset: asset, proposal: row, z: 0))
+        let source = ResolvedEditorSource(clipIndex: -1, mediaID: assetID,
+            asset: MediaAsset(id: assetID, relativePath: url.lastPathComponent, fingerprint: try SHA256Fingerprinter().fingerprint(file: url),
+                              naturalSize: MediaSize(width: 24, height: 24)), url: url)
+        return .init(proposal: row, block: block, source: source)
+    }
+
+    @MainActor func testMakeAndPlaceAllKeepsWhatWasMadeAndUndoesAsOneEdit() async throws {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
+        let before = session.document
+        let made = Self.row(.image, title: "Ball", start: 0.5)
+        let refused = Self.row(.image, title: "Trophy", start: 1.0)
+        let number = Self.row(.text, title: "10", start: 1.5)
+        let plan = OverlayPlan(documentFingerprint: try session.overlayDocumentFingerprint(),
+                               baseGeneration: before.revision.baseGeneration, overlays: [made, refused, number], message: "")
+        let outcome = try await OverlayBatch.makeAndPlace(plan: plan, session: session, makeImage: { row in
+            guard row.id == made.id else { throw APIError.invalidResponse }
+            return "asset-" + row.id
+        }, prepare: { row, assetID in try Self.picture(row, assetID: assetID) })
+
+        XCTAssertEqual(Set(outcome.placed.map(\.id)), [made.id, number.id])
+        XCTAssertEqual(outcome.failed, 1)
+        XCTAssertEqual(session.document.visualBlocks.count, before.visualBlocks.count + 1)
+        XCTAssertEqual(session.document.textElements.first { $0.id == number.id }?.text, "10")
+        XCTAssertFalse(session.containsOverlayProposal(refused.id))
+        session.undo()
+        XCTAssertEqual(session.document, before, "one undo takes the whole set back")
+        session.redo()
+        XCTAssertTrue(session.containsOverlayProposal(made.id) && session.containsOverlayProposal(number.id))
+    }
+
+    @MainActor func testMakeAndPlaceAllMakesOnlyThePicturesTheEditHasRoomFor() async throws {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
+        let filler = try (session.document.visualBlocks.count..<19).map { index in
+            try Self.picture(Self.row(.image, title: "Filler \(index)", start: 0.1), assetID: "filler-\(index)").block
+        }
+        session.transactDocument(section: .visualBlocks) { $0.visualBlocks.append(contentsOf: filler) }
+        let rows = [Self.row(.image, title: "First", start: 0.5), Self.row(.image, title: "Second", start: 1.0)]
+        let plan = OverlayPlan(documentFingerprint: try session.overlayDocumentFingerprint(),
+                               baseGeneration: session.document.revision.baseGeneration, overlays: rows, message: "")
+        let asked = Box()
+        let outcome = try await OverlayBatch.makeAndPlace(plan: plan, session: session, makeImage: { row in
+            asked.ids.append(row.id)
+            return "asset-" + row.id
+        }, prepare: { row, assetID in try Self.picture(row, assetID: assetID) })
+
+        XCTAssertEqual(asked.ids, [rows[0].id], "a picture with no room is never paid for")
+        XCTAssertEqual(outcome.placed.map(\.id), [rows[0].id])
+        XCTAssertEqual(outcome.noRoom, 1)
+        XCTAssertEqual(session.document.visualBlocks.count, 20)
+    }
+
+    @MainActor func testAPlanForAnEarlierEditPlacesNothing() async throws {
+        let session = NativeEditorSession(draft: NativeEditorUITestFixtures.captionVisuals)
+        let number = Self.row(.text, title: "10", start: 1.5)
+        let plan = OverlayPlan(documentFingerprint: try session.overlayDocumentFingerprint(),
+                               baseGeneration: session.document.revision.baseGeneration, overlays: [number], message: "")
+        _ = session.addTextCard(text: "An unsaved change", bold: false)
+        let changed = session.document
+        do {
+            _ = try await OverlayBatch.makeAndPlace(plan: plan, session: session, makeImage: { _ in "unused" })
+            XCTFail("A stale plan changed the edit")
+        } catch { }
+        XCTAssertEqual(session.document, changed)
+    }
+
+    @MainActor private final class Box { var ids: [String] = [] }
+}

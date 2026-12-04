@@ -148,8 +148,15 @@ def manifest(root=ROOT):
     }
 
 
-def discovered(root=ROOT):
-    """One XCTestCase class per file; unfamiliar source shapes force full coverage."""
+def journey_only():
+    """UI test classes that need inputs a journey prepares, each with that journey's id. They run
+    only in the journey's own ci.yml step, never in a group, the smoke fallback or `full`."""
+    return json.loads(MANIFEST.read_text()).get("journey_only", {})
+
+
+def discovered(root=ROOT, include_journeys=False):
+    """One XCTestCase class per file; unfamiliar source shapes force full coverage.
+    Journey-only classes are left out unless `include_journeys`."""
     tests = set()
     for path in (root / "src/apps/ios/Tests/KriaUITests").rglob("*.swift"):
         source = path.read_text()
@@ -162,7 +169,41 @@ def discovered(root=ROOT):
         tests.update(f"KriaUITests/{classes[0]}/{name}" for name in methods)
     if not tests:
         raise ValueError("No UI tests discovered")
-    return tests
+    if include_journeys:
+        return tests
+    skip = set(journey_only())
+    return {test for test in tests if test.split("/")[1] not in skip}
+
+
+def journey_only_problems(root=ROOT, journeys=None, workflow=None):
+    """A journey-only class that is gone, or that no needs_native journey names test by test,
+    or that no ci.yml step runs, would never run."""
+    rows = json.loads(
+        (journeys or ROOT / "scripts/ci/journey-manifest.json").read_text()
+    )["journeys"]
+    workflow = (
+        (ROOT / ".github/workflows/ci.yml").read_text() if workflow is None else workflow
+    )
+    inventory = discovered(root, include_journeys=True)
+    problems = []
+    for name, journey in sorted(journey_only().items()):
+        tests = {test for test in inventory if test.split("/")[1] == name}
+        if not tests:
+            problems.append(f"journey-only UI test class {name!r} no longer exists")
+            continue
+        row = next((row for row in rows if row["id"] == journey), None)
+        named = set(row.get("xctests", [])) if row and row.get("needs_native") else set()
+        if not tests <= named:
+            problems.append(
+                f"journey-only UI tests {sorted(tests - named)} are not xctests of the "
+                f"needs_native journey {journey!r} in scripts/ci/journey-manifest.json"
+            )
+        if f"-only-testing:KriaUITests/{name}" not in workflow:
+            problems.append(
+                f"no ci.yml step runs the journey-only UI tests of {name!r} "
+                f"(-only-testing:KriaUITests/{name})"
+            )
+    return problems
 
 
 def stale_entries(root=ROOT):
@@ -205,6 +246,7 @@ def check(root=ROOT, base=None, journeys=None, after_sync=False):
     ]
     problems += stale_followers(root, base, journeys)
     problems += missing_swift_files(root, journeys)
+    problems += journey_only_problems(root)
     if problems and after_sync:
         problems.append(
             "`make sync-test-registries` followed every rename it could and these "
@@ -243,7 +285,7 @@ def editor_crossers(root=ROOT):
     for path in sorted((root / UI_TEST_ROOT).rglob("*.swift")):
         source = path.read_text()
         classes = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", source)
-        if len(classes) != 1:
+        if len(classes) != 1 or classes[0] in journey_only():
             continue
         for name, body in method_bodies(source).items():
             test = f"KriaUITests/{classes[0]}/{name}"
@@ -584,6 +626,14 @@ def changed_tests(source, lines):
     return tests
 
 
+def journey_file(path, root=ROOT):
+    """Whether `path` is the test file of a journey-only class: its journey selects its step."""
+    if not path.startswith(UI_TEST_ROOT) or not (root / path).is_file():
+        return False
+    classes = re.findall(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b", (root / path).read_text())
+    return len(classes) == 1 and classes[0] in journey_only()
+
+
 def file_group(path, data, root=ROOT):
     """Feature group owning every test of a self-contained UI test file, else None.
 
@@ -627,8 +677,11 @@ def select_groups(paths, root=ROOT, focused=None):
         if not paths:
             return "full", "Shared, deleted, or unmapped UI input changed."
         groups, tests = set(), set()
+        journey_files = {path for path in paths if journey_file(path, root)}
         for path in paths:
             changed = (focused or {}).get(path)
+            if path in journey_files:
+                continue
             if not (root / path).is_file():
                 return "full", "Shared, deleted, or unmapped UI input changed."
             # Method-level focus needs no mapping: it names the tests it changed.
@@ -982,6 +1035,8 @@ def main():
     if command == "args":
         if value == "full" and not shard:
             print("-only-testing:KriaUITests")
+            for name in sorted(journey_only()):
+                print(f"-skip-testing:KriaUITests/{name}")
         else:
             print("\n".join(f"-only-testing:{test}" for test in sorted(expected)))
     elif command == "overruns":

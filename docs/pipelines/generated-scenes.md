@@ -208,7 +208,11 @@ design_scene(
 - **Input.** `SceneDesignInput(language, prompt, passage=[PassageWord(text, start_s, end_s)],
   facts=[str], look=SceneLook(font, ink, accent, background))`. The passage's span is the
   scene's length (60 to 240 frames); the server owns `duration_frames`. The prompt is the idea
-  she picked or wrote, so its figures count as hers.
+  she picked or wrote, so its figures count as hers. `earlier` (Try again only, KRI-1713) is the
+  scene she is replacing, built by `earlier_scene(stored_doc)`. It adds a `try_again` key (a fixed
+  ask for a clearly different scene, with the earlier background type and node kinds) and
+  `untrusted.earlier_words` (its words, never a fact source). Without it the request is
+  byte-identical to before, so the pinned cassettes still replay.
 - **Answer.** `{"scene": SceneDoc, "facts": [{"shown", "source", "quote"}]}`: data only, no
   response schema (the recursive document is checked by `check_scene_doc` instead).
 - **Gates, in order.** Duration set by the server; faces outside `SCENE_FONTS` set to the edit's
@@ -227,7 +231,12 @@ design_scene(
   they sit beside real names). `test_an_uncited_invented_name_is_not_caught_by_the_server`
   keeps the first gap visible. The prompt counts as her words only when she wrote or edited it
   (`prompt_is_hers`, KRI-1723): an idea's line as the proposer wrote it is not a fact source, so a
-  figure the proposer invented cannot ground itself.
+  figure the proposer invented cannot ground itself. The payload says so (`prompt_by`: `creator`
+  or `kria`, KRI-1731), and the prompt and skill tell the model never to cite Kria's line; a
+  model that still does is refused `quote_not_found` and repaired once, as before.
+- **Look** (KRI-1731). The scene set passes the edit's own look (`services/scene_look.py`): her
+  captions' face, ink and lit-word colour as the accent, from the edit as a chat turn sees it now.
+  A face outside `SCENE_FONTS` is set in the menu's face (Inter); the look's colours are kept.
 - **One repair, then the fallback.** A refused answer goes back once with its codes, paths and
   the previous answer; the checker's black-or-white ink flip (`low_contrast`) also earns that
   turn and is accepted on the last one. A second refusal gives `simplified`: her own words, page
@@ -280,7 +289,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and

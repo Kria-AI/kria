@@ -45,6 +45,7 @@ from app.pipeline.render_geometry import (
     MediaFootprint,
     NormalizedBox,
     ProtectedRegion,
+    _box_for_overlay,
     arbitrate_media_overlays,
     sample_face_regions,
 )
@@ -135,6 +136,8 @@ _FS_BEAT_GAP_S = 0.01
 _MAX_LABEL_LEN = 60
 _MAX_REASON_LEN = 160
 _MAX_WISHLIST = 5
+# Emir (2026-11-27): a card may cover the speaker's face, but only briefly.
+POP_CARD_MAX_S = 2.5
 # Qendresa item 15: 12-14 cards per ~80 s video.
 _LAYOUT_CEILING = 14
 _LAYOUT_MAX_ANCHORS = 48
@@ -1042,6 +1045,87 @@ def _lay_out_cards(
     return resolved, reason_by_id, face_sampling, frozenset(clear_ids), order
 
 
+def _pop_over_the_face(
+    overlays: list[dict[str, Any]],
+    resolved_by_id: dict[str, dict[str, Any]],
+    reason_by_id: dict[str, str],
+    footprints_by_id: dict[str, MediaFootprint],
+    *,
+    title_windows: Sequence[tuple[float, float]],
+    caption_band: tuple[float, float] | None,
+    marked: Sequence[ProtectedRegion],
+    clip_path: str | None,
+    job_id: str,
+) -> None:
+    """Place each ``no_safe_spot`` card as a pop card: at most `POP_CARD_MAX_S` from its own
+    start, allowed over the speaker's face, never over the captions, the wordmark, a marked
+    object or another card, and never while a title or listed-text row shows."""
+    others = [
+        ProtectedRegion(
+            float(card["start_s"]),
+            float(card["end_s"]),
+            # A strip card's picture is cut to its band's full width: no pop card beside it.
+            NormalizedBox(0.0, 0.0, 1.0, 1.0)
+            if card.get("strip")
+            else _box_for_overlay(card, footprint=footprints_by_id[oid]),
+            kind=_EXTRA_CARD_KIND,
+        )
+        for oid, card in resolved_by_id.items()
+    ]
+    keep_out = [
+        ProtectedRegion(0.0, float("inf"), WATERMARK_BOX, kind=_EXTRA_CARD_KIND),
+        *(
+            [
+                ProtectedRegion(
+                    0.0,
+                    float("inf"),
+                    NormalizedBox(0.0, caption_band[0], 1.0, caption_band[1]),
+                    kind="captions",
+                )
+            ]
+            if caption_band is not None
+            else []
+        ),
+        *marked,
+    ]
+    for overlay in overlays:
+        oid = str(overlay["id"])
+        if reason_by_id.get(oid) != "no_safe_spot":
+            continue
+        start = float(overlay["start_s"])
+        end = min(float(overlay["end_s"]), start + POP_CARD_MAX_S)
+        if any(start < stop and end > begin for begin, stop in title_windows):
+            continue
+        card = {
+            **overlay,
+            "end_s": round(end, 3),
+            "x_frac": _DEFAULT_CARD_X_FRAC,
+            "y_frac": _DEFAULT_CARD_Y_FRAC,
+            "scale": _DEFAULT_CARD_SCALE,
+        }
+        placed, _reasons, _sampling = resolve_phone_card_geometry(
+            [card],
+            clip_path=clip_path,
+            job_id=job_id,
+            footprints_by_id=footprints_by_id,
+            sampled_faces=([], "ok"),
+            strict_geometry=True,
+            extra_protected=[*keep_out, *others],
+        )
+        if oid not in placed:
+            continue
+        resolved_by_id[oid] = placed[oid]
+        del reason_by_id[oid]
+        others.append(
+            ProtectedRegion(
+                start,
+                end,
+                _box_for_overlay(placed[oid], footprint=footprints_by_id[oid]),
+                kind=_EXTRA_CARD_KIND,
+            )
+        )
+
+
 def ground_phone_subtitled_overlays(
     open_session: Callable[[], AbstractContextManager[Session]],
     *,
@@ -1062,6 +1146,7 @@ def ground_phone_subtitled_overlays(
     shareable: Iterable[tuple[float, float]] = (),
     creator_request: str = "",
     fullscreen_fallback: bool = False,
+    pop_card: CardLayoutContext | None = None,
 ) -> GroundedOverlayCards:
     """Match the speaker's transcript against the item's ready Visuals pool
     and resolve face-aware, caption-safe PiP card geometry (KRI-176).
@@ -1083,12 +1168,18 @@ def ground_phone_subtitled_overlays(
     sequences and a ``fullscreen_fallback`` must stay clear of these windows.
 
     ``fullscreen_fallback``: when a matched image has no safe corner, use a short editable
-    full-screen card instead, if it does not cover a protected object or another full-screen beat.
+    full-screen card after trying the pop card, if it does not overlap a protected object,
+    a title window or another full-screen beat.
 
     ``protected_regions`` (KRI-903, default none = unchanged): objects the creator marked and
     asked to keep text and cards off, as canvas boxes in the speaker clip's own seconds. A
     picture-in-picture card allows NO overlap with one while it is on screen; a card with no
     spot clear of it is reported ``no_safe_spot``.
+
+    ``pop_card`` (KRI-1746, default None = unchanged): the plan's measured caption band and its
+    title / listed-text windows. Given, a card with no spot clear of the speaker's face is placed
+    as a short pop card over it (`_pop_over_the_face`) instead of being reported
+    ``no_safe_spot``: never over that band and never while one of those windows shows.
 
     ``creator_request`` (KRI-1556, read only with ``PASSAGE_PLACEMENT_ENABLED``): the creator's own
     words for this edit. With the flag on, the matcher sees it, candidates reach it in one stable
@@ -1340,8 +1431,23 @@ def ground_phone_subtitled_overlays(
         clear_ids = frozenset()
         geometry_order = list(suggestion_by_id)
 
+    if pop_card is not None:
+        _pop_over_the_face(
+            overlays_for_arbitration,
+            resolved_by_id,
+            arbitration_reason_by_id,
+            footprints_by_id,
+            title_windows=pop_card.text_windows,
+            caption_band=pop_card.caption_band,
+            marked=marked_object_regions(protected_regions),
+            clip_path=clip_path,
+            job_id=job_id,
+        )
+
     cards: list[SubtitledOverlayCard] = []
     fullscreen_windows = [(float(start), float(end)) for start, end in fullscreen_occupied]
+    if pop_card is not None:
+        fullscreen_windows.extend(pop_card.text_windows)
     for oid in geometry_order:
         suggestion = suggestion_by_id[oid]
         asset_id = str(suggestion["asset_id"])

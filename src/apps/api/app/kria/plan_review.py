@@ -185,6 +185,9 @@ NEVER_IN_SCOPE = frozenset(
         "set_video_shape",
         # This explicit conversion changes both the primary timeline and the photo lane.
         "convert_sequential_photos_to_overlays",
+        # KRI-1730: a scene ask starts work outside the draft, never a section edit.
+        "request_scenes",
+        "change_scene",
     }
 )
 # Sections whose lanes include text bars.

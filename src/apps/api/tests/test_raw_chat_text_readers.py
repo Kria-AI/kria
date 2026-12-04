@@ -222,8 +222,10 @@ ALLOWED: dict[str, tuple[str, str, frozenset[str] | None]] = {
         "reads the snapshot's text_design, never the request. KRI-1660: the intro look offer reads "
         "the request only to see whether she asked for a title look (then no look is offered); "
         "her tap is pinned in choice_answers and dispatch reads the pinned policy, never the "
-        "request",
-        frozenset({"ChoiceCapability", "_text_design", "intro_look_offer"}),
+        "request. KRI-1736: `_look_ask_target` is that same read lifted out of intro_look_offer "
+        "so the opening-title offer asks the look's own gates; it only decides whether a "
+        "question is ASKED, never what the plan holds",
+        frozenset({"ChoiceCapability", "_text_design", "intro_look_offer", "_look_ask_target"}),
     ),
     "services/clip_intent_resolution.py": ("plan_time", "clip-intent resolution", None),
     "services/creator_sessions.py": ("plan_time", "compiles the active plan", None),

@@ -33,8 +33,9 @@ and `pause_point` (KRI-1715) for where a `segment` idea pauses the take.
 **Asked scenes (KRI-1716).** The model marks an idea `asked` when the creator's request asks for
 that scene (its own reading of her words, any language; no word list). Asked ideas are checked
 first, so the cap of four never drops one, and the prompt exempts them from its taste rules (not
-from the timing rules). Only the planned open before the first video acts on the flag
-(`scene-sets.md`); a dropped asked idea is logged (`scene_set_planned_asked_dropped`).
+from the timing rules). The planned open before the first video and a chat ask (KRI-1730) act on
+the flag (`scene-sets.md`); a dropped asked idea is logged (`scene_set_planned_asked_dropped`,
+`scene_chat_asked_dropped`).
 
 Returns `SceneIdeas(ideas, dropped, skipped)`. `ideas` is best first, at most `MAX_IDEAS` (4), each
 a `SceneIdea(title, shows, mode, quote, quote_start_s, quote_end_s, start_s, length_s, sentence)`.

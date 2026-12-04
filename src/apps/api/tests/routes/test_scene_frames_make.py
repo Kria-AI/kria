@@ -454,6 +454,27 @@ async def test_k10_a_change_is_remade_and_the_card_keeps_the_scene_until_then(wo
     assert (undone.operation_id, undone.frames) == (first.operation_id, first.frames)
 
 
+async def test_c21_a_try_again_remade_after_its_frame_check_is_still_told_the_earlier_scene(world):
+    """KRI-1713 C21: the remake answers the same Try again, so it must still move away from the
+    scene she asked to replace, besides repairing the render that failed."""
+    _, (first, _) = await cc.placed(world)
+    designs = len(world.replay.designer_payloads)
+    change_id = uuid.uuid4()
+    await cc.change(
+        world, first.placement_id, change_id, kind="again", operation_id=first.operation_id
+    )
+    chain.render_pending(world, render=ink_renderer("blank"))
+    await cc.change(world, first.placement_id, change_id)
+    again, remake = world.replay.designer_payloads[designs:]
+    assert "repair" not in again and "repair" in remake
+    assert again["try_again"]["earlier"] == {"background": "solid", "kinds": ["text"]}
+    assert remake["try_again"] == again["try_again"]
+    assert remake["untrusted"]["earlier_words"] == cc.shown(first.operation_id)
+    chain.render_pending(world, render=ink_renderer())
+    row = cc.by_card(await cc.change(world, first.placement_id, change_id), first.placement_id)
+    assert (row.change.state, row.frames) == ("ready", "remade")
+
+
 async def test_k10_an_edit_words_render_that_fails_its_pixels_fails_the_change(world):
     _, (first, _) = await cc.placed(world)
     before = cc.card(world, first.placement_id)["src_gcs_path"]

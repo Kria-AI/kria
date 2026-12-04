@@ -117,8 +117,8 @@ struct OverlayCard: Identifiable {
 /// them. Each card owns its prompt and its own idempotent request, so "N overlays" is N existing
 /// `generated-media` operations, not a new server contract.
 @MainActor final class GeneratedOverlaySet: ObservableObject, Identifiable {
-    private static let pollRounds = 60
-    private static let pollInterval: Duration = .seconds(3)
+    static let pollRounds = 60
+    static let pollInterval: Duration = .seconds(3)
     private static let concurrentRequests = 3
 
     enum Origin: String, Codable { case describe, decide }

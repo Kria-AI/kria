@@ -15,6 +15,8 @@ from sqlalchemy import select
 
 from app.agents._runtime import TerminalError, TerminalSchemaError
 from app.agents.overlay_generation import (
+    LEGACY_PLANNED_OVERLAYS,
+    MAX_PLANNED_OVERLAYS,
     OverlayGenerationAgent,
     OverlayPlanInput,
     OverlayPlanOutput,
@@ -53,6 +55,22 @@ class OverlayPlanResponse(BaseModel):
     placement_review_required: bool = True
     overlays: list[PlannedOverlay] = Field(default_factory=list)
     message: str = ""
+
+
+def overlay_plan_capacity(client_protocol: int | None) -> int:
+    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
+
+    if client_protocol is not None and client_protocol >= DENSE_OVERLAY_PLAN_PROTOCOL:
+        return MAX_PLANNED_OVERLAYS
+    return LEGACY_PLANNED_OVERLAYS
+
+
+def _spread(rows: list, limit: int) -> list:
+    """At most `limit` rows, taken evenly across the video rather than its first moments."""
+    if len(rows) <= limit:
+        return rows
+    ordered = sorted(rows, key=lambda row: row.start_s)
+    return [ordered[index * len(ordered) // limit] for index in range(limit)]
 
 
 def _tokens(value: str) -> list[str]:
@@ -289,6 +307,29 @@ BRAND_NOTICE = (
     "Generated logos are approximations. Review the image, or add the real logo "
     "to your visual library for an exact match."
 )
+
+
+# A shipped build refuses a whole plan whose picture prompt is longer (`OverlayProposal.isValid`).
+PICTURE_PROMPT_MAX_CHARS = 1500
+SPOKEN_QUOTE_MAX_CHARS = 200
+
+
+def with_picture_prompt(row: PlannedOverlay) -> PlannedOverlay:
+    """A planned picture whose image request also names its subject and the spoken words it
+    illustrates, exactly as said, so the picture follows the speech rather than a paraphrase."""
+    if row.kind != "image":
+        return row
+    tail = f" Subject: {row.title.strip()}." if row.title.strip() else ""
+    spoken = [
+        " ".join(cite.quote.split())[:SPOKEN_QUOTE_MAX_CHARS]
+        for cite in row.evidence
+        if cite.kind == "speech" and cite.quote
+    ]
+    if spoken:
+        # Image models draw quoted strings into the picture unless told not to.
+        tail += ' Context only, never written in the picture: "' + '", "'.join(spoken) + '".'
+    room = max(0, PICTURE_PROMPT_MAX_CHARS - len(tail))
+    return row.model_copy(update={"prompt": row.prompt.strip()[:room] + tail})
 
 
 PICTURE_MIN_HOLD_S = 1.5
@@ -626,6 +667,23 @@ def has_separate_narration(variant: dict) -> bool:
     )
 
 
+def _slot_timing(rows: list[dict]) -> list[tuple]:
+    """What decides where a saved word lands: each slot's identity, source window and joins."""
+    return [
+        (
+            row.get("slot_id"),
+            row.get("clip_index"),
+            row.get("in_s", 0.0),
+            row.get("duration_s"),
+            row.get("playback_rate"),
+            bool(row.get("removed")),
+            row.get("transition_after", "cut"),
+            row.get("transition_duration_s"),
+        )
+        for row in rows
+    ]
+
+
 def occupied_intervals(variant: dict, duration_s: float | None = None) -> list[dict]:
     from app.services.kria_editor_ops import is_caption_text_bar
 
@@ -665,9 +723,11 @@ def plan_context(
     assets: list[dict],
     *,
     locale: str | None = None,
+    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
 ) -> OverlayPlanInput:
     from app.kria.api_schemas import EditorStateIn, EditorStateLanes
     from app.kria.reply_language import resolve_reply_language
+    from app.routes.generative_jobs import editor_deletion_timeline
     from app.services.kria_editor_ops import (
         build_editor_snapshot,
         clip_seen_by_media_id,
@@ -713,21 +773,14 @@ def plan_context(
     if not math.isfinite(duration) or not 0 < duration <= 600:
         raise ValueError("This edit has no supported timeline to plan against")
     saved_snapshot = build_editor_snapshot(job, variant, clip_context=context)
-    timing_keys = (
-        "slot_id",
-        "clip_index",
-        "in_s",
-        "duration_s",
-        "playback_rate",
-        "removed",
-        "transition_after",
-        "transition_duration_s",
-    )
-    current_timing = [tuple(row.get(k) for k in timing_keys) for row in snapshot["slots"]]
-    saved_timing = [tuple(row.get(k) for k in timing_keys) for row in saved_snapshot["slots"]]
     originals = list(variant.get("caption_cues") or [])
     current = list(base.projected.get("caption_cues") or [])
-    speech_timing_holds = current_timing == saved_timing or (
+    # The editor opened on `editor_deletion_timeline`; a never-Saved phone Talking edit's
+    # snapshot slots are instead the copilot's read of the pinned recipe, named `clip-N`.
+    speech_timing_holds = (
+        "timeline_slots" not in base.prior_payload
+        or _slot_timing(snapshot["slots"]) == _slot_timing(editor_deletion_timeline(job, variant))
+    ) or (
         has_separate_narration(variant)
         and abs(clock.output_duration - _edit_length(variant)) <= NARRATION_LENGTH_TOLERANCE_S
     )
@@ -777,8 +830,11 @@ def plan_context(
                     end_s=end,
                 )
             )
+    spoken = variant.get("caption_language")
     return OverlayPlanInput(
         language=resolve_reply_language(body.prompt, locale=locale) or "en",
+        spoken_language=spoken if isinstance(spoken, str) and 0 < len(spoken) <= 16 else None,
+        max_overlays=max_overlays,
         insertion_base=clock.insertion_base if clock.shift > 0 else None,
         mode=body.mode,
         prompt=body.prompt,
@@ -825,7 +881,15 @@ def _log_outcome(body, context, raw, overlays, notices, refused: str = "") -> No
 
 
 def generate_overlay_plan(
-    db, *, owner_id, item_id, body: OverlayPlanRequest, ctx, agent=None, locale: str | None = None
+    db,
+    *,
+    owner_id,
+    item_id,
+    body: OverlayPlanRequest,
+    ctx,
+    agent=None,
+    locale: str | None = None,
+    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
 ):
     from app.agents._model_client import default_client
     from app.models import Job, PlanItemAsset
@@ -871,7 +935,9 @@ def generate_overlay_plan(
         )
         for row in pool
     ]
-    context = plan_context(job, variant, item, body, assets, locale=locale)
+    context = plan_context(
+        job, variant, item, body, assets, locale=locale, max_overlays=max_overlays
+    )
     response = dict(
         document_fingerprint=body.document_fingerprint, base_generation=body.base_generation
     )
@@ -904,6 +970,7 @@ def generate_overlay_plan(
     except ValueError as exc:
         _log_outcome(body, context, raw, [], notices, refused=str(exc))
         return OverlayPlanResponse(**response, message=" ".join((str(exc), *notices)))
+    overlays = [with_picture_prompt(row) for row in _spread(overlays, max_overlays)]
     _log_outcome(body, context, raw, overlays, notices)
     message = raw.message
     if overlays:

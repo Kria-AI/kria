@@ -1299,6 +1299,21 @@
       ]
     },
     {
+      "id": "kri-1730-scene-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_scene_chat_postgres.py tests/agents/test_scene_chat_ops.py tests/routes/test_scene_change.py",
+      "paths": [
+        "scripts/kria/score_kri1730_scene_chat.py",
+        "src/apps/api/app/agents/editor_ops_v2/scene_chat.py",
+        "src/apps/api/app/kria/scene_chat.py",
+        "src/apps/api/prompts/edit_copilot_ops/scene_chat.txt",
+        "src/apps/api/tests/agents/test_scene_chat_ops.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1730_scene_chat/",
+        "src/apps/api/tests/kria/scene_chat_chain.py",
+        "src/apps/api/tests/kria/test_scene_chat_postgres.py"
+      ]
+    },
+    {
       "id": "kri-1717-scene-voiceover",
       "needs_native": false,
       "api_tests": "tests/routes/test_scene_voiceover.py tests/routes/test_scene_set_backend.py tests/tasks/test_phone_subtitled_narrated_dispatch.py",
@@ -4394,7 +4409,7 @@
     {
       "id": "kri-1660-intro-look-ask",
       "needs_native": true,
-      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py tests/kria/test_kri1736_first_render_title_ask_e2e_postgres.py",
       "xctests": [
         "KriaUITests/IntroLookAskUITests/testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey",
         "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey",
@@ -4408,6 +4423,7 @@
         "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+        "src/apps/api/tests/kria/test_kri1736_first_render_title_ask_e2e_postgres.py",
         "src/apps/api/tests/fixtures/kri1660_native_title_state.json",
         "src/apps/ios/Kria/Core/ChoiceQuestion.swift",
         "src/apps/ios/Kria/Features/DesignPreviewStrip.swift",
@@ -4653,6 +4669,25 @@
         "src/apps/ios/Kria/Features/NativeVisualPanel.swift",
         "src/apps/ios/Tests/KriaTests/SceneChangeTests.swift",
         "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
+      ]
+    },
+    {
+      "id": "kri-1713-scene-change-export",
+      "needs_native": true,
+      "fixture_dir": "kri-1713-change",
+      "fixture_generator": "scripts/ios/generated-scene-render-e2e.py",
+      "api_tests": "tests/routes/test_scene_change.py",
+      "xctests": [
+        "KriaUITests/SceneChangeExportUITests/testAChangedSceneIsExportedInItsWindowAndANewPromptReplacesItThere"
+      ],
+      "paths": [
+        "scripts/ios/generated-scene-render-e2e.py",
+        "src/apps/api/app/pipeline/scene_words.py",
+        "src/apps/api/app/services/scene_placement.py",
+        "src/apps/ios/Kria/Features/SceneChangeExportFixture.swift",
+        "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeEditorExport.swift",
+        "src/apps/ios/Tests/KriaUITests/SceneChangeExportUITests.swift"
       ]
     },
     {

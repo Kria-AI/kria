@@ -37,6 +37,7 @@ enum SceneSetUITestFixture {
     /// `KRIA_CHAT_SCENE_SEGMENT_IDEA=1`: the second idea pauses the video (`segment`, KRI-1737); otherwise every idea
     /// plays over it.
     private static var ideas: [(title: String, shows: String, quote: String, start: Double, length: Double, mode: String)] {
+        if let idea = SceneChangeExportFixture.idea { return [idea] }
         let second = environment["KRIA_CHAT_SCENE_SEGMENT_IDEA"] == "1" ? "segment" : "cover"
         if environment["KRIA_CHAT_SCENE_IDEAS"] == "long" {
             return [
@@ -228,7 +229,9 @@ enum SceneSetUITestFixture {
             let pictures = rec["pictures"] as? Int ?? 0
             let note = index == picked.first && pictures > 0 ? environment["KRIA_CHAT_SCENE_PICTURE_NOTE"] : nil
             update {
-                $0["state"] = "ready"; $0["placement_id"] = (pauses ? "scene-segment-" : "placement-") + ($0["id"] as? String ?? "")
+                $0["state"] = "ready"
+                $0["placement_id"] = pauses ? "scene-segment-" + ($0["id"] as? String ?? "")
+                    : SceneChangeExportFixture.cardID ?? "placement-" + ($0["id"] as? String ?? "")
                 $0["pictures_made"] = note == nil ? pictures : pictures - 1
                 $0["pictures_note"] = note ?? NSNull()
             }
@@ -309,7 +312,7 @@ enum SceneSetUITestFixture {
             thread["revision"] = revision
             return value
         }
-        let words = row["words"] as? [[String: Any]] ?? defaultWords
+        let words = row["words"] as? [[String: Any]] ?? SceneChangeExportFixture.words ?? defaultWords
 
         if parts.count == 5, parts[4] == "words", method == "GET" {
             if mode == "outdated" { return refusal("scene_outdated", key: "") }
@@ -356,6 +359,7 @@ enum SceneSetUITestFixture {
             let operation = "scene-op-\(row["id"] as? String ?? "")-change-\(at + 1)"
             changes[at]["state"] = "ready"
             changes[at]["operation_id"] = operation
+            SceneChangeExportFixture.settled(changes[at]["body"] as? [String: Any] ?? [:])
             row["operation_id"] = operation
             row["prompt"] = changes[at]["prompt"] ?? row["prompt"] ?? ""
             if let edits = changes[at]["edits"] as? [[String: Any]] {
@@ -384,6 +388,7 @@ enum SceneSetUITestFixture {
         let kind = body["kind"] as? String ?? ""
         let edits = body["words"] as? [[String: Any]]
         if kind == "words", let refused = wordRefusal(edits ?? [], words: words) { return refused }
+        if let refused = SceneChangeExportFixture.refusal(for: body) { return refused }
         var change: [String: Any] = ["id": changeID, "kind": kind, "state": "making",
                                      "prompt": kind == "prompt" ? body["prompt"] ?? "" : row["prompt"] ?? "", "error_code": NSNull(),
                                      "body": body, "operation_id": NSNull(), "from_operation_id": row["operation_id"] ?? NSNull(),

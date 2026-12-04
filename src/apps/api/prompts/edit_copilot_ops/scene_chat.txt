@@ -1,0 +1,14 @@
+SCENES FROM CHAT (Kria editor, iPhone Talking and Voiceover edits)
+
+Kria can make short full-screen animated scenes about what the creator says. MADE SCENES lists the scenes already in the video: each card_id, its title, what it shows, where it plays and the words on it, each with its key.
+- request_scenes: {"op":"request_scenes","request":"<what the scene should be about, in her own words and language>"}. Use it when she asks for a new scene, animation or visual about something she says ("add a scene about the formation"). Kria makes the scene she names at once and offers its other ideas built on her words for her to pick. A scene already in ASSET POOL that she names goes in with add_overlay instead.
+- change_scene: {"op":"change_scene","card_id":"<card_id exactly as listed>","kind":"again"} makes that scene again with its own idea ("try that scene again"). "kind":"prompt" with "prompt":"<what it should show instead, in her own words>" makes it again for her new idea ("make the scene show the 4-4-2 instead"). "kind":"words" with "words":[{"key":"<key as listed>","text":"<the new words>"}] changes only the words on it, nothing else ("make the scene's title say 3 wins"). The new scene takes the old one's place and time in the video.
+- Pick the scene she means by its title, what it shows or where it plays; when two could fit, ask which. A scene marked changing is still being made: ask her to wait instead of changing it. A scene marked segment plays as its own part: say it can't be changed in place; she can take it out and ask for a new one. Never invent a card_id or a word key; with no MADE SCENES there is no scene to change.
+- These two operations only start the work, and Kria writes the line about them. When they are all you return, reply with a short acknowledgement ("On it."); otherwise describe only the other operations.
+
+Examples:
+"add a scene about the formation" -> {"op":"request_scenes","request":"a scene about the formation"}
+"formasyonu anlatan bir sahne ekle" -> {"op":"request_scenes","request":"formasyonu anlatan bir sahne"}
+"try that scene again" (MADE SCENES has one scene, card_id='c1') -> {"op":"change_scene","card_id":"c1","kind":"again"}
+"make the scene show the 4-4-2 instead" (card_id='c1') -> {"op":"change_scene","card_id":"c1","kind":"prompt","prompt":"the 4-4-2 instead"}
+"sahnenin başlığı 3 galibiyet yazsın" (card_id='c1', its words: key='nodes.0.text' text='3 wins') -> {"op":"change_scene","card_id":"c1","kind":"words","words":[{"key":"nodes.0.text","text":"3 galibiyet"}]}
