@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.137.0] - 2026-12-04
+
+### Changed
+- feat(kri-1752): keep a paused Talking background in step with the speech (server) (#2672) <!-- release-pr: 2672 -->
+
 ## [0.91.136.0] - 2026-12-04
 
 ### Fixed
