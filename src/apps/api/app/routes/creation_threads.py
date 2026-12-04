@@ -129,9 +129,8 @@ from app.services.creation_thread_titles import (
     start_title_generation,
 )
 from app.services.creator_capabilities import (
-    SPEAKER_BACKGROUND_STATE_KEY,
     canonical_pool_media_id,
-    next_speaker_background_state,
+    state_speaker_background,
 )
 from app.services.creator_direction_receipts import project_direction_receipt
 from app.services.creator_execution_contract import requests_guided_voiceover
@@ -4373,7 +4372,7 @@ async def set_speaker_background(
     """Record the background the creator picked in the camera (KRI-1117).
 
     The pick is thread state (``state["speaker_background"] = {"media_id", "kind"}``, plus
-    KRI-1752's ``take_synced`` / ``superseded`` when used, `next_speaker_background_state`), read by
+    KRI-1752's ``take_synced`` when used; `state_speaker_background` writes it), read by
     the Main Creator's manifest and written into the plan by the server repair when the agent
     leaves it out: the creator's explicit pick wins (KRI-129). The id must be a photo or video
     of THIS thread's item pool (S19); setting needs the phone gate open for the caller's build,
@@ -4415,7 +4414,7 @@ async def set_speaker_background(
         raise HTTPException(status_code=409, detail="Creation thread changed")
     state = dict(getattr(thread, "state", None) or {})
     if not setting:
-        state.pop(SPEAKER_BACKGROUND_STATE_KEY, None)
+        state = state_speaker_background(state, media_id=None)
     else:
         if not thread.active_plan_item_id:
             raise RuntimeFailure(409, "speaker_background_needs_item", "Attach your video first.")
@@ -4448,8 +4447,8 @@ async def set_speaker_background(
             raise RuntimeFailure(
                 422, "speaker_background_take_synced_not_video", "Pick a video to pause."
             )
-        state[SPEAKER_BACKGROUND_STATE_KEY] = next_speaker_background_state(
-            state.get(SPEAKER_BACKGROUND_STATE_KEY),
+        state = state_speaker_background(
+            state,
             media_id=f"asset-{row.id}",
             kind=row.kind,
             take_synced=body.take_synced,

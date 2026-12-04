@@ -446,7 +446,9 @@ Closed, every state row, event, manifest, lane, recipe and receipt is what it wa
   or `media_id`. Send it only for a baked file. Errors: 404 `speaker_background_pause_unavailable` (gate closed;
   nothing is stored), 422 `speaker_background_take_synced_not_video`, 422 validation when no background is named. A
   replayed `client_event_id` must carry the same value.
-- State: `state.speaker_background` gains `take_synced: true` and `superseded: ["asset-<id>", ...]`, both only when used.
+- State: `state.speaker_background` gains `take_synced: true`. `state.speaker_background_replaced` lists
+  `{"media_id", "take_synced"?}` for the files a take-synced statement replaced. Both only when used. A clear removes
+  the pick and keeps the list.
 - **State the background again for every take that is used**, including an unpaused take that follows a baked one (the
   original file, without `take_synced`). The pick is per thread, and the last statement is the one rendered.
 - The file must be `ready` when the render starts. A file still uploading or analyzing is dropped with the usual
@@ -457,8 +459,8 @@ Closed, every state row, event, manifest, lane, recipe and receipt is what it wa
 
 | Step | What happens |
 | --- | --- |
-| Store | `next_speaker_background_state` remembers the ids a take-synced re-statement replaced (up to 20). |
-| Manifest | `speaker_background_pick_take_synced` (only while the gate is open) and `speaker_background_superseded`, both omitted when unused. |
+| Store | `state_speaker_background` remembers the files a take-synced statement replaced (up to 20), also across a clear. |
+| Manifest | `speaker_background_pick_take_synced` (only while the gate is open) and `speaker_background_superseded` (every replaced file while there is a pick, only take-synced ones after a clear), both omitted when unused. |
 | Repair | A strategy naming a replaced id is read as naming nothing, so the current pick wins; a different photo or video chosen in chat still wins. `background_media.take_synced` is set only when the kept fill is the take-synced pick. It is server-owned and absent from the model's schema. |
 | Worker | `SubtitledBackground.take_synced`. Windows of the fill's own media are removed (they would restart the movie). A closed gate removes the mark (`strip_unsupported_background`). |
 | Cut | `remap_lanes_for_cut` calls `lay_take_synced_spans`: one video window per kept stretch, `start_s`/`end_s` in cut time and `source_start_s` in take time, between any authored windows. A piece under 0.5 s joins its longer neighbour; over 40 windows the smallest jumps join first; `source_start_s` is held back so a window never runs past the file. Nothing cut means no windows. |

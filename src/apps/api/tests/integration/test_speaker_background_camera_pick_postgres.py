@@ -352,8 +352,8 @@ async def test_a_baked_take_replaces_the_original_and_the_manifest_is_told(seede
         "media_id": f"asset-{baked}",
         "kind": "video",
         "take_synced": True,
-        "superseded": [f"asset-{original}"],
     }
+    assert _state(seeded)["speaker_background_replaced"] == [{"media_id": f"asset-{original}"}]
     seen = {}
     real = sessions.resolve_creator_manifest
 
@@ -372,6 +372,18 @@ async def test_a_baked_take_replaces_the_original_and_the_manifest_is_told(seede
     assert seen["speaker_background_pick_take_synced"] is True
     assert seen["speaker_background_superseded"] == (f"asset-{original}",)
 
+    # Clearing between takes keeps what was replaced, so an earlier plan cannot bring it back.
+    await _put(seeded, None)
+    assert "speaker_background" not in _state(seeded)
+    async with AsyncSessionLocal() as db:
+        item = await db.get(PlanItem, seeded.item_id)
+        persona = (
+            await db.execute(sqlalchemy.select(Persona).where(Persona.user_id == seeded.user_id))
+        ).scalar_one()
+        await sessions.resolve_item_creator_context(db, item, persona=persona)
+    assert seen["speaker_background_pick"] is None
+    assert seen["speaker_background_superseded"] == (f"asset-{baked}",)
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("take_synced", [None, False])
@@ -383,6 +395,7 @@ async def test_an_ordinary_pick_stores_the_same_state_and_event_as_before(
     await _put(seeded, video, take_synced=take_synced)
 
     assert _state(seeded)["speaker_background"] == {"media_id": f"asset-{video}", "kind": "video"}
+    assert "speaker_background_replaced" not in _state(seeded)
     assert _payloads(seeded) == [{"media_id": f"asset-{video}", "client_upload_id": None}]
 
 

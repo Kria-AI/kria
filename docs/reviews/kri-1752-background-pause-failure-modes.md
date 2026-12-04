@@ -38,6 +38,7 @@ the server keeps it in step with the speech when the take is cut.
 |---|---|---|
 | 17 | Retake: an earlier strategy still names the old file, and a named `background_media` beats the pick. The new take renders over another take's pauses. | Server remembers the ids a take-synced re-statement replaced and treats a strategy naming one as having named nothing. |
 | 18 | An unpaused take after a baked one: the baked file stays the pick. | The app states the original again (`take_synced` false). The baked id is then replaced as in 17. |
+| 18b | A clear between takes forgets what was replaced, so an earlier strategy brings a baked file back. | The replaced files are stored beside the pick and survive a clear. With no pick, only take-synced files are refused. |
 | 19 | The model writes `take_synced` itself, or keeps it from an earlier turn. | Server-owned. The repair sets it only when the kept media is the camera pick and the pick is take-synced. Hidden from the model's schema. |
 | 20 | The creator names a different photo or video in chat. | It wins, as today, with no `take_synced`. |
 | 21 | The same event id is sent again, or reused with a different `take_synced`. | Same body is a no-op. A different one is 409. |

@@ -41,14 +41,17 @@ def _gate(monkeypatch, *, pause=True):
     )
 
 
-def _states(*picks: tuple[str, bool]) -> dict:
+CLEAR = (None, False)
+
+
+def _states(*picks: tuple[str | None, bool]) -> dict:
     """The thread state after the app states ``(media_id, take_synced)`` one after another."""
-    entry = None
+    state: dict = {}
     for media_id, take_synced in picks:
-        entry = capabilities.next_speaker_background_state(
-            entry, media_id=media_id, kind="video", take_synced=take_synced
+        state = capabilities.state_speaker_background(
+            state, media_id=media_id, kind="video", take_synced=take_synced
         )
-    return {capabilities.SPEAKER_BACKGROUND_STATE_KEY: entry}
+    return state
 
 
 def _manifest(state: dict):
@@ -59,9 +62,9 @@ def _manifest(state: dict):
         media=VIDEOS,
         phone_source_media_ids=[TAKE],
         phone_rendering_allowed=True,
-        speaker_background_pick=pick.media_id,
-        speaker_background_pick_take_synced=pick.take_synced,
-        speaker_background_superseded=pick.superseded,
+        speaker_background_pick=pick.media_id if pick else None,
+        speaker_background_pick_take_synced=bool(pick and pick.take_synced),
+        speaker_background_superseded=pick.superseded if pick else (),
     )
 
 
@@ -100,6 +103,29 @@ def test_an_unpaused_take_after_a_baked_one_goes_back_to_the_original(monkeypatc
     kept = _repaired(state, _named(BAKED_1, take_synced=True))
 
     assert (kept.media_id, kept.take_synced) == (ORIGINAL, False)
+
+
+def test_clearing_between_takes_does_not_bring_a_replaced_file_back(monkeypatch):
+    _gate(monkeypatch)
+    state = _states((ORIGINAL, False), (BAKED_1, True), CLEAR, (ORIGINAL, False))
+
+    kept = _repaired(state, _named(BAKED_1, take_synced=True))
+
+    assert (kept.media_id, kept.take_synced) == (ORIGINAL, False)
+
+
+def test_a_cleared_baked_file_is_not_rendered_from_an_earlier_strategy(monkeypatch):
+    _gate(monkeypatch)
+    state = _states((ORIGINAL, False), (BAKED_1, True), CLEAR)
+
+    assert capabilities.speaker_background_pick_from_state(state) is None
+    assert _repaired(state, _named(BAKED_1, take_synced=True)) is None
+    # The video the creator uploaded is still theirs to name after a clear.
+    assert _repaired(state, _named(ORIGINAL)).media_id == ORIGINAL
+
+
+def test_clearing_an_ordinary_pick_remembers_nothing(monkeypatch):
+    assert _states((ORIGINAL, False), CLEAR) == {}
 
 
 def test_a_replaced_file_inside_a_sequence_reads_as_the_current_pick(monkeypatch):
@@ -142,7 +168,7 @@ def test_an_ordinary_pick_stores_and_hashes_as_before(monkeypatch):
     _gate(monkeypatch)
     state = _states((ORIGINAL, False), (POOL_OTHER, False))
 
-    assert state["speaker_background"] == {"media_id": POOL_OTHER, "kind": "video"}
+    assert state == {"speaker_background": {"media_id": POOL_OTHER, "kind": "video"}}
     dumped = _manifest(state).model_dump(mode="json")
     assert not {"speaker_background_pick_take_synced", "speaker_background_superseded"} & set(
         dumped

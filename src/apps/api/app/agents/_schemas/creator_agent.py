@@ -287,8 +287,8 @@ class ResolvedCreatorManifest(_CreatorModel):
     speaker_background_pick: str | None = Field(
         default=None, max_length=200, exclude_if=lambda value: value is None
     )
-    # KRI-1752: the pick is a take-synced movie, and the pool ids a take-synced re-statement
-    # replaced (a strategy naming one names a file of another take). Both omitted unless used.
+    # KRI-1752: the pick is a take-synced movie, and the pool ids a strategy may no longer use
+    # (files of another take; kept after a clear too). Both omitted unless used.
     speaker_background_pick_take_synced: bool = Field(
         default=False, exclude_if=lambda value: not value
     )

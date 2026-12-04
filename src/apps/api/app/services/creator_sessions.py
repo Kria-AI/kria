@@ -493,9 +493,9 @@ async def resolve_item_creator_context(
             .scalars()
             .all()
         )
+        found = [pick for state in pick_states if (pick := camera_background_pick(state))]
         camera_pick = next(
-            (pick for state in pick_states if (pick := camera_background_pick(state)) is not None),
-            None,
+            (pick for pick in found if pick.media_id is not None), next(iter(found), None)
         )
     # KRI-189: when/where facts (capture time, place, best-guess landmark, each
     # with provenance) are shown to the chat agent only when the flag is on.
