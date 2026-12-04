@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.142.0] - 2026-12-04
+
+### Changed
+- fix(scenes): a scene's window covers the whole quote it rests on (KRI-1708) (#2673) <!-- release-pr: 2673 -->
+
 ## [0.91.141.0] - 2026-12-04
 
 ### Fixed
