@@ -383,8 +383,10 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         if take.audioCheck?.verdict == .silent { error = Self.silentTakeMessage }
         do {
             try store.save(manifest: take)
-            selectedTake = take
+            // The kept take first: showing it starts its bake, which has to see both copies or a later write puts
+            // the old state back.
             if take.slot == .pending { pendingTake = take }
+            selectedTake = take
             finalizedTake = nil
         } catch {
             // Keep the movie and in-memory candidate. Use stays disabled until
@@ -706,8 +708,10 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         guard let take = finalizedTake else { return }
         do {
             try store.save(manifest: take)
-            selectedTake = take
+            // The kept take first: showing it starts its bake, which has to see both copies or a later write puts
+            // the old state back.
             if take.slot == .pending { pendingTake = take }
+            selectedTake = take
             finalizedTake = nil; error = nil
         } catch { self.error = String(localized: "Couldn’t save the recording details. Your video is still kept. \(error.localizedDescription)") }
     }
