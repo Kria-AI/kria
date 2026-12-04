@@ -96,6 +96,90 @@ final class NativeVP9SourceTests: XCTestCase {
         XCTAssertEqual(again, output)
     }
 
+    /// An iPhone spatial recording carries a second sound track of the same take. Export plays the first one only,
+    /// so the editing copy must too; mixing both is an audible echo in the editor preview.
+    @MainActor func testProxyKeepsOnlyThePrimaryAudioTrack() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try await makeTwoAudioTrackVideo(in: directory, primaryHz: 440, secondaryHz: 1500)
+        let sourceTracks = try await AVURLAsset(url: source).loadTracks(withMediaType: .audio)
+        XCTAssertEqual(sourceTracks.count, 2)
+
+        let output = try await NativeVP9Source.shared.prepare(source, cacheDirectory: directory.appendingPathComponent("cache"))
+
+        let samples = try await monoSamples(of: output)
+        let primary = power(of: samples, atHz: 440), secondary = power(of: samples, atHz: 1500)
+        XCTAssertGreaterThan(primary, 0.01)
+        XCTAssertLessThan(secondary, primary * 0.01, "the second source track was mixed into the editing copy")
+    }
+
+    @MainActor private func makeTwoAudioTrackVideo(in directory: URL, primaryHz: Double, secondaryHz: Double) async throws -> URL {
+        let picture = AVURLAsset(url: try await makeHEVCVideo(in: directory))
+        let composition = AVMutableComposition()
+        let range = CMTimeRange(start: .zero, duration: try await picture.load(.duration))
+        let video = try XCTUnwrap(composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let pictureTracks = try await picture.loadTracks(withMediaType: .video)
+        try video.insertTimeRange(range, of: try XCTUnwrap(pictureTracks.first), at: .zero)
+        for hz in [primaryHz, secondaryHz] {
+            let tone = directory.appendingPathComponent("tone-\(Int(hz)).caf")
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+            let frames = AVAudioFrameCount(range.duration.seconds * 48_000)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+            buffer.frameLength = frames
+            for channel in 0..<2 {
+                for frame in 0..<Int(frames) {
+                    buffer.floatChannelData![channel][frame] = Float(0.3 * sin(2 * Double.pi * hz * Double(frame) / 48_000))
+                }
+            }
+            do { try AVAudioFile(forWriting: tone, settings: format.settings).write(from: buffer) }
+            let audio = AVURLAsset(url: tone)
+            let audioTracks = try await audio.loadTracks(withMediaType: .audio)
+            let sound = try XCTUnwrap(audioTracks.first)
+            let track = try XCTUnwrap(composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+            let available = try await sound.load(.timeRange)
+            try track.insertTimeRange(range.intersection(available), of: sound, at: .zero)
+        }
+        let output = directory.appendingPathComponent("two-tracks.mov")
+        let export = try XCTUnwrap(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough))
+        export.outputURL = output
+        export.outputFileType = .mov
+        await export.export()
+        XCTAssertEqual(export.status, .completed, "\(String(describing: export.error))")
+        return output
+    }
+
+    @MainActor private func monoSamples(of url: URL) async throws -> [Float] {
+        let asset = AVURLAsset(url: url)
+        let tracks = try await asset.loadTracks(withMediaType: .audio)
+        let reader = try AVAssetReader(asset: asset)
+        let output = AVAssetReaderTrackOutput(track: try XCTUnwrap(tracks.first), outputSettings: [
+            AVFormatIDKey: kAudioFormatLinearPCM, AVNumberOfChannelsKey: 1, AVSampleRateKey: 48_000,
+            AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false
+        ])
+        reader.add(output)
+        XCTAssertTrue(reader.startReading())
+        var samples: [Float] = []
+        while let buffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(buffer) else { continue }
+            var chunk = [Float](repeating: 0, count: CMBlockBufferGetDataLength(block) / MemoryLayout<Float>.size)
+            _ = chunk.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
+            samples += chunk
+        }
+        return samples
+    }
+
+    private func power(of samples: [Float], atHz hz: Double) -> Double {
+        var real = 0.0, imaginary = 0.0
+        for (index, sample) in samples.enumerated() {
+            let phase = 2 * Double.pi * hz * Double(index) / 48_000
+            real += Double(sample) * cos(phase); imaginary += Double(sample) * sin(phase)
+        }
+        let scale = 2 / Double(max(samples.count, 1))
+        return (real * scale) * (real * scale) + (imaginary * scale) * (imaginary * scale)
+    }
+
     @MainActor private func makeHEVCVideo(in directory: URL) async throws -> URL {
         let source = directory.appendingPathComponent("phone-hevc.mp4")
         let writer = try AVAssetWriter(outputURL: source, fileType: .mp4)
