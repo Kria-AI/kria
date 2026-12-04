@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.140.0] - 2026-12-04
+
+### Changed
+- feat(ios): tap to pause the background while recording a Talking take (KRI-1752) (#2676) <!-- release-pr: 2676 -->
+
 ## [0.91.139.0] - 2026-12-04
 
 ### Fixed
