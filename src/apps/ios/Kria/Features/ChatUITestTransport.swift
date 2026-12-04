@@ -886,19 +886,20 @@ final class CreationChatFixture: @unchecked Sendable {
                                          "source_filename": "N1_09_visual.jpg", "display_url": photo]], "max_assets": 10])
         }
         // KRIA_CHAT_EDITOR_OVERLAY_PLAN=1: the editor's Generate media panel plans one text overlay (offline; no spend).
-        // KRIA_CHAT_OVERLAY_PLAN_PICTURE=1 adds a planned picture and writes the mode and request number into the plan's
-        // message, so a UI test can read "asked for once, as Let Kria choose" off the screen.
+        // KRIA_CHAT_OVERLAY_PLAN_PICTURE=<nonce> adds a planned picture and writes the mode, request number and nonce into the
+        // plan's message, so a UI test can read "asked for once this launch, as Let Kria choose" off the screen. A plan the
+        // app restored from an earlier launch carries that launch's nonce.
         if parts.count == 3, parts[0] == "plan-items", parts[2] == "overlay-plan", request.httpMethod == "POST",
            ProcessInfo.processInfo.environment["KRIA_CHAT_EDITOR_OVERLAY_PLAN"] == "1" {
             var message = "Synthetic offline overlay plan."
             var overlays: [[String: Any]] = [["id": "DCC14763-5702-4AE3-8510-8C72845E6B15", "kind": "text", "title": "Synthetic graphic",
                                               "prompt": "A synthetic image for native UI testing", "text": "10", "start_s": 0.2, "end_s": 0.8,
                                               "x_frac": 0.2, "y_frac": 0.3, "scale": 0.2, "reason": "Synthetic placement at 0.2 seconds."]]
-            if ProcessInfo.processInfo.environment["KRIA_CHAT_OVERLAY_PLAN_PICTURE"] == "1" {
+            if let nonce = ProcessInfo.processInfo.environment["KRIA_CHAT_OVERLAY_PLAN_PICTURE"] {
                 overlayPlanCount += 1
-                message = "Synthetic \(body["mode"] as? String ?? "") plan \(overlayPlanCount)."
+                message = "Synthetic \(body["mode"] as? String ?? "") plan \(overlayPlanCount) \(nonce)."
                 overlays.append(["id": "5E700000-0000-4000-8000-000000000001", "kind": "image", "title": "Synthetic picture",
-                                 "prompt": "A synthetic image for native UI testing", "start_s": 0.1, "end_s": 0.9,
+                                 "prompt": "A synthetic image for native UI testing", "text": "", "start_s": 0.1, "end_s": 0.9,
                                  "x_frac": 0.6, "y_frac": 0.3, "scale": 0.2, "reason": "Synthetic placement at 0.1 seconds."])
             }
             return response(["document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? "",

@@ -16,6 +16,8 @@ import XCTest
 /// Generate media leaving its in-editor panel (and its "Add to timeline") when the chat flow is on.
 @MainActor
 final class OverlayChatUITests: XCTestCase {
+    private let planNonce = String(UUID().uuidString.prefix(8))
+
     override func setUp() { continueAfterFailure = false }
 
     private func launch(overlaySets: Bool = true, fail: Bool = false, hold: Bool = false, persist: String? = nil, relaunching app: XCUIApplication? = nil,
@@ -99,7 +101,7 @@ final class OverlayChatUITests: XCTestCase {
                                  "KRIA_CHAT_DEVICE_RENDER": "ready", "KRIA_CHAT_PLAN_BLOCKS_DEVICE": "1", "KRIA_GENERATED_MEDIA": "1",
                                  "KRIA_CHAT_DEVICE_SYNC_FAILURE": "1", "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1", "UI_TEST_REDUCE_MOTION": "1"]
         if overlaySets { app.launchEnvironment["KRIA_CHAT_OVERLAY_SETS"] = "1" }
-        if plansPicture { app.launchEnvironment["KRIA_CHAT_OVERLAY_PLAN_PICTURE"] = "1" }
+        if plansPicture { app.launchEnvironment["KRIA_CHAT_OVERLAY_PLAN_PICTURE"] = planNonce }
         if published { app.launchEnvironment["KRIA_CHAT_DEVICE_PUBLISH_READY"] = "1" }
         app.launch()
         let openProjects = app.buttons["Open projects"]
@@ -362,7 +364,7 @@ final class OverlayChatUITests: XCTestCase {
         XCTAssertTrue(choose.isSelected, file: file, line: line)
         let message = app.staticTexts["overlay-generation-message"]
         XCTAssertTrue(message.waitForExistence(timeout: 20), "the plan arrives without tapping Generate preview", file: file, line: line)
-        XCTAssertEqual(message.label, "Synthetic automatic plan \(number).", file: file, line: line)
+        XCTAssertEqual(message.label, "Synthetic automatic plan \(number) \(planNonce).", file: file, line: line)
         XCTAssertTrue(app.buttons["overlay-generation-make-all"].exists, "pictures wait for the creator's tap", file: file, line: line)
         XCTAssertFalse(app.buttons["overlay-generation-place-selected"].exists, "nothing has been made", file: file, line: line)
     }
