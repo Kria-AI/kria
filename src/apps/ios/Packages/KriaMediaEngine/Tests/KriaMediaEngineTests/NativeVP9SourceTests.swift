@@ -106,8 +106,16 @@ final class NativeVP9SourceTests: XCTestCase {
         let sourceTracks = try await AVURLAsset(url: source).loadTracks(withMediaType: .audio)
         XCTAssertEqual(sourceTracks.count, 2)
 
-        let output = try await NativeVP9Source.shared.prepare(source, cacheDirectory: directory.appendingPathComponent("cache"))
+        // Phones that opened this clip before already hold the mixed copy under the old name.
+        let cache = directory.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let stale = cache.appendingPathComponent("source-proxy-v2-\(try SHA256Fingerprinter().fingerprint(file: source).hex).mp4")
+        try Data("mixed".utf8).write(to: stale)
 
+        let output = try await NativeVP9Source.shared.prepare(source, cacheDirectory: cache)
+
+        XCTAssertNotEqual(output.lastPathComponent, stale.lastPathComponent, "the old mixed copy was reused")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
         let samples = try await monoSamples(of: output)
         let primary = power(of: samples, atHz: 440), secondary = power(of: samples, atHz: 1500)
         XCTAssertGreaterThan(primary, 0.01)
