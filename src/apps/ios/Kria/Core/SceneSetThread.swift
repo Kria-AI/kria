@@ -35,6 +35,13 @@ struct SceneSet: Equatable, Identifiable, Sendable {
         /// `picturesNote`.
         var picturesMade: Int = 0
         var picturesNote: PictureNote? = nil
+        /// KRI-1716: a `making` row whose scene is made before the thread's first video. Nothing is left to make: the
+        /// first render takes it and the server places it once the video exists.
+        var waitsForVideo = false
+        /// KRI-1732: what the frame check did to the scene the row shows. A value this build does not know reads as none.
+        var frames: Frames? = nil
+
+        enum Frames: String, Sendable { case pass, remade, fallback, unchecked }
 
         /// Why a picture the design asked for is missing. A value this build does not know reads as none.
         enum PictureNote: String, CaseIterable, Sendable {
@@ -48,6 +55,10 @@ struct SceneSet: Equatable, Identifiable, Sendable {
 
         /// Only a failed scene whose reservation was released. `retryable: false` may already have been paid for.
         var canRetry: Bool { state == .failed && retryable }
+        /// Made, with no video to go into yet: shown as made, and not asked about again until a video exists.
+        var isWaitingForVideo: Bool { state == .making && waitsForVideo }
+        /// Still being made: the phone keeps asking about it.
+        var isBeingMade: Bool { state == .making && !waitsForVideo }
         /// The card a made scene is changed through, from the chat or from the editor.
         var cardID: String? { state == .ready && operationID != nil ? placementID : nil }
     }
@@ -75,7 +86,10 @@ struct SceneSet: Equatable, Identifiable, Sendable {
     }
 
     var picked: [Scene] { scenes.filter { $0.state != .idea && $0.state != .passed } }
-    var readyCount: Int { scenes.filter { $0.state == .ready }.count }
+    /// Made scenes: in the edit, or waiting for the first video.
+    var madeCount: Int { scenes.filter { $0.state == .ready || $0.isWaitingForVideo }.count }
+    /// Some picked scene is still being made. A scene that waits for the video is made, so it does not count.
+    var isMaking: Bool { scenes.contains(where: \.isBeingMade) }
 
     var answerText: String {
         let titles = picked.map(\.title)
@@ -106,7 +120,9 @@ struct SceneSet: Equatable, Identifiable, Sendable {
                 change: SceneChange.parse(row["change"]), undoChangeID: row["undo_change_id"]?.stringValue,
                 mode: row["mode"]?.stringValue.flatMap(Scene.Mode.init(rawValue:)) ?? .cover,
                 picturesMade: number(row["pictures_made"]).map { max(Int($0), 0) } ?? 0,
-                picturesNote: row["pictures_note"]?.stringValue.flatMap(Scene.PictureNote.init(rawValue:))))
+                picturesNote: row["pictures_note"]?.stringValue.flatMap(Scene.PictureNote.init(rawValue:)),
+                waitsForVideo: row["waits_for_video"] == .bool(true),
+                frames: row["frames"]?.stringValue.flatMap(Scene.Frames.init(rawValue:))))
         }
         return SceneSet(id: id, phase: phase, maxScenes: number(payload["max_scenes"]).map(Int.init) ?? 4,
                         skipped: payload["skipped"]?.stringValue, scenes: scenes,

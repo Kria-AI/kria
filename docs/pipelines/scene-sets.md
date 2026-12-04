@@ -168,7 +168,8 @@ object is every route's answer.
   `look_error`, ...). `frames_codes` are the failed looks' codes (`text_missing`,
   `text_low_contrast`, `off_idea`, ...) or why nothing looked. A `failed` row with
   `scene_frames_failed` keeps the codes and `frames: null`. A change that lands sets them for its
-  scene; its Undo puts back the earlier scene's. No iPhone build reads them yet.
+  scene; its Undo puts back the earlier scene's. The iPhone card says `remade` and `fallback` in
+  plain words (see "The iPhone card").
 - `waits_for_video` (KRI-1716, additive: rows written before it read as `false`, a build that does
   not read it ignores it) is true on a `making` row whose scene is made while the thread has no
   video: nothing is left to make, the first render takes it and the render-ready open settles it.
@@ -197,7 +198,8 @@ All under `/creation-threads/{thread_id}`; native, protocol at or above the floo
    other state, a 502 and the scene stays `ready` when the backend cannot). Twice undoes once.
 
 **Resume.** The phone drives the makes: after a relaunch it reads the thread and repeats route 3
-for every scene still `making`.
+for every scene still `making`. A scene that waits for the video (`waits_for_video`) is asked once
+per run, and once more when the thread's newest video changes.
 
 ## Changing a made scene (KRI-1713)
 
@@ -341,12 +343,24 @@ one-at-a-time ask stack (`AskKind.scene`). A typed reply walks away from them, l
 - The phone runs one make or undo of a set at a time, because each one changes the same draft: Undo
   waits until no scene of the set is being made. It repeats a make while the scene is in flight or
   the phone is offline, and shows a make the server refuses (404, 409, 426) as failed. Retry is the
-  creator's tap, and only for a `retryable` row.
+  creator's tap, and only for a `retryable` row. A make whose 60 rounds run out is asked again 30 seconds
+  later, behind the set's other scenes: the server may be waiting out a lease longer than
+  the rounds (KRI-1740).
+- A scene that waits for the video (KRI-1716) is made: the phone stops asking about it, so the set's
+  next scene starts, and an approval that expires or a typed reply leaves nothing asking. Its row
+  says "Ready for your video" with a check, with no Open or Undo (there is no card yet), and the set
+  says "Scenes ready for your video". It does not count as being made, so it holds no other scene's
+  Undo. Build 2188 and older do not read the field and keep drawing a spinner.
+- A row whose `frames` is `remade` or `fallback` says so in plain words ("Redesigned once after a
+  quality check", "Shows your words because the designs failed a quality check"), on a made or
+  waiting row only. `pass`, `unchecked` and an unknown value say nothing.
 - The field counts code points, as the server does, so an emoji with a skin tone counts two.
 - Every request names `sceneSets` in `X-Kria-Client-Features`. Open on a made scene opens the
   editor. It selects nothing yet: the shape of a placement in the draft comes with KRI-1723.
 - UI test fixture: `SceneSetUITestFixture` (`KRIA_CHAT_SCENE_SETS=1`), driven by
-  `SceneChatUITests` and `verify-kria-ios drive scenes`.
+  `SceneChatUITests` and `verify-kria-ios drive scenes`. `KRIA_CHAT_SCENE_PLANNED=1` opens the set
+  beside the render approval and echoes every ask about a waiting scene into its title;
+  `KRIA_CHAT_SCENE_FRAMES=<value>` sets the first picked scene's `frames`.
 
 **Changing a made scene on the iPhone (KRI-1713).** A made scene's row has a pencil menu (Edit prompt,
 Try again, Edit words). The editor shows the same three actions as buttons in the Visuals panel when the

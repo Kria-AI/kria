@@ -24,6 +24,10 @@ import Foundation
 /// more, and a made scene draws all n. With `KRIA_CHAT_SCENE_ECHO=1` and the offer variable set, a picked scene's title
 /// says what the phone sent, `[pictures yes]` or `[pictures no]`, even where the offer is 0.
 /// `KRIA_CHAT_SCENE_PICTURE_NOTE=<code>`: one picture of the first picked scene is missing for that `pictures_note`.
+/// `KRIA_CHAT_SCENE_PLANNED=1` (KRI-1716): the set opens beside the render approval, before the video. A scene made before
+///   the video waits for it (`waits_for_video`); with `KRIA_CHAT_SCENE_ECHO=1` every ask about a waiting scene is written to
+///   the thread with `[asked n]` in its title, so a test sees the phone stop asking. Once the video is ready the server
+///   places every waiting scene. `KRIA_CHAT_SCENE_FRAMES=<value>`: the first picked scene's `frames`.
 /// Words are refused as the server refuses them, in the app's language: an empty word, one over its limit, and one
 /// longer than two thirds of its limit (it does not fit its place).
 enum SceneSetUITestFixture {
@@ -33,6 +37,8 @@ enum SceneSetUITestFixture {
     private static var maxPictures: Int { max(Int(environment["KRIA_CHAT_SCENE_PICTURES"] ?? "") ?? 0, 0) }
 
     static var isEnabled: Bool { environment["KRIA_CHAT_SCENE_SETS"] == "1" }
+    private static var planned: Bool { environment["KRIA_CHAT_SCENE_PLANNED"] == "1" }
+    private static func videoReady(_ thread: [String: Any]) -> Bool { (thread["job"] as? [String: Any])?["status"] as? String == "ready" }
 
     /// `KRIA_CHAT_SCENE_SEGMENT_IDEA=1`: the second idea pauses the video (`segment`, KRI-1737); otherwise every idea
     /// plays over it.
@@ -72,6 +78,7 @@ enum SceneSetUITestFixture {
                     let version = 1 + changes.filter { $0["state"] as? String == "ready" }.count
                     shown["title"] = (shown["title"] as? String ?? "") + " [v\(version)] [sent \(row["sent"] as? Int ?? 0)]"
                 }
+                if let asked = row["asked"] as? Int { shown["title"] = (shown["title"] as? String ?? "") + " [asked \(asked)]" }
             }
             // `scene_set.undoable_change`: the newest change the card shows, while no other change is being made.
             let making = changes.contains { $0["state"] as? String == "making" }
@@ -85,7 +92,7 @@ enum SceneSetUITestFixture {
                row["state"] as? String != "passed" {
                 shown["title"] = (shown["title"] as? String ?? "") + (rec["pictures_sent"] as? Bool == true ? " [pictures yes]" : " [pictures no]")
             }
-            for key in ["paid", "attempt", "polls", "changes", "sent", "words"] { shown.removeValue(forKey: key) }
+            for key in ["paid", "attempt", "polls", "changes", "sent", "words", "asked"] { shown.removeValue(forKey: key) }
             return shown
         }
         return ["v": 1, "set_id": setID, "phase": phase(rec), "origin": "server", "request": "", "max_scenes": maxScenes, "skipped": NSNull(),
@@ -102,15 +109,36 @@ enum SceneSetUITestFixture {
          "retryable": false, "pictures_made": 0, "pictures_note": NSNull(), "attempt": 0, "paid": 0, "polls": 0]
     }
 
-    /// The ideas event the server writes once the chat's video is ready, or nil.
+    /// The ideas event the server writes once the chat's video is ready (planned: once its render approval waits and
+    /// there is no video yet), or nil.
     static func openIfVideoReady(thread: inout [String: Any]) -> [String: Any]? {
-        guard isEnabled, thread["scene_fixture"] == nil, (thread["job"] as? [String: Any])?["status"] as? String == "ready" else { return nil }
+        let approval = (thread["events"] as? [[String: Any]] ?? []).contains { $0["event_type"] as? String == "approval_requested" }
+        let opens = planned ? approval && !videoReady(thread) : videoReady(thread)
+        guard isEnabled, thread["scene_fixture"] == nil, opens else { return nil }
         let setID = UUID().uuidString.lowercased()
         let rec: [String: Any] = ["answer": NSNull(), "scenes": ideas.map {
             row(id: UUID().uuidString.lowercased(), title: $0.title, shows: $0.shows, quote: $0.quote, start: $0.start, length: $0.length, own: false,
                 mode: $0.mode)
         }]
         thread["scene_fixture"] = ["set_id": setID, "rec": rec]
+        return payload(setID, rec)
+    }
+
+    /// `scene_set_open.settle_planned`: once the video is ready, every scene that waited for it is placed, or nil.
+    static func settleIfVideoReady(thread: inout [String: Any]) -> [String: Any]? {
+        guard isEnabled, planned, videoReady(thread), var fixture = thread["scene_fixture"] as? [String: Any],
+              let setID = fixture["set_id"] as? String, var rec = fixture["rec"] as? [String: Any] else { return nil }
+        var scenes = rec["scenes"] as? [[String: Any]] ?? []
+        let waiting = scenes.indices.filter { scenes[$0]["waits_for_video"] as? Bool == true }
+        guard !waiting.isEmpty else { return nil }
+        for index in waiting {
+            scenes[index]["state"] = "ready"
+            scenes[index]["waits_for_video"] = false
+            scenes[index]["placement_id"] = "placement-" + (scenes[index]["id"] as? String ?? "")
+        }
+        rec["scenes"] = scenes
+        fixture["rec"] = rec
+        thread["scene_fixture"] = fixture
         return payload(setID, rec)
     }
 
@@ -210,6 +238,12 @@ enum SceneSetUITestFixture {
         default:
             return (404, ["detail": "Fixture route missing"])
         }
+        if scenes[index]["waits_for_video"] as? Bool == true {
+            // Like `finish_make`, a waiting scene is written again only when something changed: here, each ask is echoed.
+            guard environment["KRIA_CHAT_SCENE_ECHO"] == "1" else { return (200, payload(setID, rec)) }
+            update { $0["asked"] = ($0["asked"] as? Int ?? 0) + 1 }
+            return (200, publish())
+        }
         let attempt = scenes[index]["attempt"] as? Int ?? 0
         let operation = "scene-op-\(scenes[index]["id"] as? String ?? "")-\(attempt)"
         let started = scenes[index]["operation_id"] as? String != operation
@@ -228,10 +262,18 @@ enum SceneSetUITestFixture {
             let pauses = scenes[index]["mode"] as? String == "segment" && (features ?? "").split(separator: ",").contains("sceneSegments")
             let pictures = rec["pictures"] as? Int ?? 0
             let note = index == picked.first && pictures > 0 ? environment["KRIA_CHAT_SCENE_PICTURE_NOTE"] : nil
+            let waits = planned && !videoReady(thread)
+            let frames = index == picked.first ? environment["KRIA_CHAT_SCENE_FRAMES"] : nil
             update {
-                $0["state"] = "ready"
-                $0["placement_id"] = pauses ? "scene-segment-" + ($0["id"] as? String ?? "")
-                    : SceneChangeExportFixture.cardID ?? "placement-" + ($0["id"] as? String ?? "")
+                if waits {
+                    $0["waits_for_video"] = true
+                    $0["asked"] = 1
+                } else {
+                    $0["state"] = "ready"
+                    $0["placement_id"] = pauses ? "scene-segment-" + ($0["id"] as? String ?? "")
+                        : SceneChangeExportFixture.cardID ?? "placement-" + ($0["id"] as? String ?? "")
+                }
+                $0["frames"] = frames ?? NSNull()
                 $0["pictures_made"] = note == nil ? pictures : pictures - 1
                 $0["pictures_note"] = note ?? NSNull()
             }

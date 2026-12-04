@@ -88,6 +88,17 @@ enum SceneCardText {
         return [made, scene.picturesNote.map(pictureNote)].compactMap { $0 }
     }
 
+    /// KRI-1732: what the frame check did, said only when it changed what she sees. A scene that passed, or that nothing
+    /// looked at, says nothing.
+    static func framesLine(_ scene: SceneSet.Scene) -> String? {
+        guard scene.state == .ready || scene.isWaitingForVideo else { return nil }
+        switch scene.frames {
+        case .remade?: return String(localized: "Redesigned once after a quality check")
+        case .fallback?: return String(localized: "Shows your words because the designs failed a quality check")
+        default: return nil
+        }
+    }
+
     static func skipped(_ reason: String?) -> String? {
         switch reason {
         case "no_speech": String(localized: "Kria found no spoken words to build scenes on.")
@@ -396,8 +407,9 @@ private struct SceneStatusCard: View {
 
     private var picked: [SceneSet.Scene] { current.picked }
     private var title: String {
-        if current.phase == .making { return String(localized: "Making your scenes") }
-        return current.readyCount > 0 ? String(localized: "Scenes added") : String(localized: "Your scenes")
+        if current.isMaking { return String(localized: "Making your scenes") }
+        if current.scenes.contains(where: \.isWaitingForVideo) { return String(localized: "Scenes ready for your video") }
+        return current.madeCount > 0 ? String(localized: "Scenes added") : String(localized: "Your scenes")
     }
 
     /// A made scene of this set whose prompt is open: the card becomes its editor, as the ideas card does.
@@ -409,7 +421,7 @@ private struct SceneStatusCard: View {
         if let editing, let card = editing.cardID {
             SceneChangePromptCard(scene: editing, card: card, coordinator: coordinator)
         } else {
-            KriaQuestionCard(title: title, helper: current.phase == .making ? String(localized: "\(current.readyCount) of \(picked.count) ready") : nil) {
+            KriaQuestionCard(title: title, helper: current.isMaking ? String(localized: "\(current.madeCount) of \(picked.count) ready") : nil) {
                 VStack(spacing: 8) {
                     ForEach(Array(picked.enumerated()), id: \.element.id) { index, scene in
                         SceneProgressRow(setID: current.id, scene: scene, index: index, canUndo: coordinator.canUndo(current),
@@ -419,7 +431,7 @@ private struct SceneStatusCard: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("scene-status-card")
-            .onChange(of: current.readyCount) { _, ready in
+            .onChange(of: current.madeCount) { _, ready in
                 KriaAnnouncements.post(String(localized: "\(ready) of \(picked.count) ready"), repeatsAfter: 0)
             }
         }
@@ -536,8 +548,8 @@ private struct SceneProgressRow: View {
     /// The newest change landed and Undo takes it back.
     private var showsNewVersion: Bool { scene.change.map { $0.state == .ready && $0.id == scene.undoChangeID } ?? false }
     /// The server refused the make for good (an older build, the feature turned off): the row stays `making` there.
-    private var refusal: String? { scene.state == .making ? coordinator.makeFailure(set: setID, scene: scene.id) : nil }
-    private var isMaking: Bool { (scene.state == .making && refusal == nil) || isRetrying }
+    private var refusal: String? { scene.isBeingMade ? coordinator.makeFailure(set: setID, scene: scene.id) : nil }
+    private var isMaking: Bool { (scene.isBeingMade && refusal == nil) || isRetrying }
     private var failed: Bool { (scene.state == .failed || refusal != nil) && !isRetrying }
 
     var body: some View {
@@ -571,6 +583,10 @@ private struct SceneProgressRow: View {
                 Text(mode).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                     .accessibilityIdentifier("scene-mode-\(index)")
             }
+            if let frames = SceneCardText.framesLine(scene) {
+                Text(frames).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("scene-frames-\(index)")
+            }
             let pictures = SceneCardText.pictureLines(scene)
             if !pictures.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
@@ -594,6 +610,12 @@ private struct SceneProgressRow: View {
                 }
             } else if let refusal {
                 Text(refusal).kriaType(.label).foregroundStyle(KriaColor.failureText)
+            } else if scene.isWaitingForVideo {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).accessibilityHidden(true)
+                    Text("Ready for your video").kriaType(.label)
+                }
+                .foregroundStyle(KriaColor.success)
             } else {
                 switch scene.state {
                 case .ready:
