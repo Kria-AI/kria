@@ -440,9 +440,11 @@ Failure list and guard: `tests/kria/test_scene_planned_postgres.py` (P1 to P17).
   to be made (`scene_set.next_planned`: the named set first, then in offer order, a waiting row
   never), through the same make route code: its own attempt, lease, daily limit, budget, card
   gate and frame check, so a repeat never designs twice. iPhone build 2188 makes one scene of a
-  set at a time and asks only about the first until it is no longer `making`; this is what
-  starts the others before the video (the 2026-12-04 report: two picked, the second started
-  24 minutes later). A row whose design fails stays failed (a retry is her tap). An approval
+  set at a time and asks about the first for 60 rounds per pass while it is `making`, which held
+  the next scene back; this starts the others before the video while the phone is asking (a
+  suspended app asks nothing). In the 2026-12-04 report the second of two picked scenes was
+  designed 24 minutes after the first was made; how much of that was the app not asking is not
+  known. A row whose design fails stays failed (a retry is her tap). An approval
   that expires, or a typed reply instead of approving, leaves waiting rows as they are: the next
   first render takes them.
 - **The first render.** `_run_phone_subtitled_job` takes every planned row whose operation is
