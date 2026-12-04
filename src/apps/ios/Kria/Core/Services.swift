@@ -1528,7 +1528,8 @@ enum KriaClientProtocolContract {
     /// 68: decodes and reviews Slider chat picture directions without starting generation.
     /// 69 (KRI-1737): previews a Talking take paused for a scene (`media_overlays` row, `display_mode: "segment"`) and locks
     /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
-    static let version = 69
+    /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
+    static let version = 70
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build

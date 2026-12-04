@@ -1768,4 +1768,6 @@ set in every event, `thread.state["scene_sets"]` as bookkeeping, `scene_set.visi
 from decoding it. Differences: the first event already carries the ideas (text only, nothing rendered or spent),
 rows wait in `idea` until the creator's one pick, and the server may open a set itself in a quiet thread. Before
 the first video it also offers one beside the render approval (KRI-1716), enqueued after the draft commit; the
-approval is never held. Gate, event, routes and the backend seam: [`scene-sets`](scene-sets.md).
+approval is never held. A chat ask to add a scene or change a made one (KRI-1730) is two copilot ops that
+are no draft edit: the turn only starts them, after its commit. Gate, event, routes, the backend seam and the
+chat path: [`scene-sets`](scene-sets.md).

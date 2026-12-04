@@ -273,12 +273,13 @@ public struct LivePreviewExportSnapshot: Sendable {
     /// full rebuild. A plan whose layers fail to paint comes back as `.rebuild(.failed)`.
     public func update(recipe next: EditRecipe, assetURLs nextURLs: [String: URL]? = nil,
                        branding nextBranding: KriaBranding.Options? = nil,
+                       prepared: PreparedTextUpdate? = nil,
                        onPlaybackFrame: (@Sendable (Double) -> Void)? = nil) -> PreviewUpdatePlan {
         let plan = PreviewUpdatePlan.make(old: source, new: PreviewSource(recipe: next, assetURLs: nextURLs ?? assetURLs,
                                                                           branding: nextBranding ?? branding),
                                           built: built, observesNextFrame: onPlaybackFrame != nil)
         guard case .instructions(let patch) = plan else { return plan }
-        do { try apply(patch, recipe: next, assetURLs: nextURLs ?? assetURLs, onPlaybackFrame: onPlaybackFrame) }
+        do { try apply(patch, recipe: next, assetURLs: nextURLs ?? assetURLs, prepared: prepared, onPlaybackFrame: onPlaybackFrame) }
         catch { return .rebuild(.failed(error)) }
         return plan
     }
@@ -291,20 +292,75 @@ public struct LivePreviewExportSnapshot: Sendable {
         }
     }
 
+    /// The caption store an in-place update needs, laid out off the main actor (KRI-1735). Laying out every layer
+    /// and painting the caption on screen took about 200 ms on the main actor for 65 karaoke cues, and every cue
+    /// changes when "Highlight spoken word" flips. Nil when the update will not be in place, when no text layer
+    /// changed (the update reuses the store as it is), or when the build fails (the update then fails the same way).
+    public func prepareTextUpdate(recipe next: EditRecipe, assetURLs nextURLs: [String: URL]? = nil,
+                                  branding nextBranding: KriaBranding.Options? = nil) async throws -> PreparedTextUpdate? {
+        let urls = nextURLs ?? assetURLs
+        guard next.textLayers != recipe.textLayers,
+              case .instructions(let patch) = PreviewUpdatePlan.make(
+                  old: source, new: PreviewSource(recipe: next, assetURLs: urls, branding: nextBranding ?? branding), built: built),
+              let first = patch.instructions.first else { return nil }
+        let inputs = TextStoreInputs(first: first, canvas: patch.composition.renderSize)
+        let time = preview.playerItem.currentTime().seconds
+        do {
+            let store = try await EngineSignpost.measureAsync("editor.edit.textStore") {
+                try await NativeTextLayerStore.make(layers: next.textLayers, assetURLs: urls, canvas: inputs.canvas,
+                                                    maxBitmapBytes: inputs.maxBitmapBytes, reusing: inputs.previous, primedAt: time)
+            }
+            return PreparedTextUpdate(store: store, assetURLs: urls, inputs: inputs)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return nil
+        }
+    }
+
+    fileprivate struct TextStoreInputs: @unchecked Sendable {
+        let previous: NativeTextLayerStore?
+        let maxBitmapBytes: Int
+        let canvas: CGSize
+
+        init(first: RecipeVideoInstruction, canvas: CGSize) {
+            previous = first.textStore
+            maxBitmapBytes = 64 * 1024 * 1024 - first.text.filter { $0.portable == nil }.reduce(0) { $0 + $1.bitmapBytes }
+            self.canvas = canvas
+        }
+
+        func matches(_ other: TextStoreInputs) -> Bool {
+            previous === other.previous && maxBitmapBytes == other.maxBitmapBytes && canvas == other.canvas
+        }
+    }
+
+    /// A caption store built by `prepareTextUpdate`. `update` adopts it only if the composition it was built against
+    /// is still the one being updated and it was built for exactly the layers and fonts being applied.
+    public struct PreparedTextUpdate: @unchecked Sendable {
+        fileprivate let store: NativeTextLayerStore
+        fileprivate let assetURLs: [String: URL]
+        fileprivate let inputs: TextStoreInputs
+    }
+
     private func apply(_ patch: PreviewInstructionPatch, recipe next: EditRecipe, assetURLs urls: [String: URL],
-                       onPlaybackFrame: (@Sendable (Double) -> Void)?) throws {
+                       prepared: PreparedTextUpdate?, onPlaybackFrame: (@Sendable (Double) -> Void)?) throws {
         let current = patch.composition
         let replacement = current.mutableCopy() as! AVMutableVideoComposition
         let instructions = patch.instructions
         let first = instructions[0]
         let previous = first.text
         var painted = previous.filter { $0.portable == nil }
-        let remaining = 64 * 1024 * 1024 - painted.reduce(0) { $0 + $1.bitmapBytes }
-        let textStore = try EngineSignpost.measure("editor.edit.textStore") {
-            let store = try NativeTextLayerStore(layers: next.textLayers, assetURLs: urls, canvas: current.renderSize,
-                                                 maxBitmapBytes: remaining, reusing: first.textStore)
-            _ = try store.activeLayers(at: preview.playerItem.currentTime().seconds)
-            return store
+        let inputs = TextStoreInputs(first: first, canvas: current.renderSize)
+        let textStore: NativeTextLayerStore
+        if let prepared, prepared.assetURLs == urls, prepared.inputs.matches(inputs), prepared.store.layers == next.textLayers {
+            textStore = prepared.store
+        } else {
+            textStore = try EngineSignpost.measure("editor.edit.textStore") {
+                let store = try NativeTextLayerStore(layers: next.textLayers, assetURLs: urls, canvas: inputs.canvas,
+                                                     maxBitmapBytes: inputs.maxBitmapBytes, reusing: inputs.previous)
+                _ = try store.activeLayers(at: preview.playerItem.currentTime().seconds)
+                return store
+            }
         }
         painted += next.textLayers.map { layer in
             previous.first(where: { $0.portable == layer }) ?? RecipeTextLayer.deferred(layer)

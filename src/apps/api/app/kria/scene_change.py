@@ -50,6 +50,19 @@ Failure list (written before the code; ``tests/routes/test_scene_change.py`` run
   C16 (KRI-1715) a scene that plays as its own part (a ``segment`` row) is not changed: every kind
       fails as placement_refused before anything is designed, rendered or counted, and the scene
       stays. Changing it would need remove, then add (the pause takes the new scene's length).
+  C17 Try again tells the designer the scene the card shows (its background, node and part
+      kinds, and its words under ``untrusted``) and asks for a clearly different one, for the
+      same prompt, passage, card and window. The designer's own repair turn keeps the ask.
+  C18 Edit prompt, Edit words and a first make tell the designer no earlier scene: their
+      requests are byte-identical to the ones sent before Try again learned it.
+  C19 a scene whose stored document cannot be read (an older schema, or an empty one) is tried
+      again as before: designed with no earlier scene, never refused for it.
+  C20 a second Try again is told about the scene the card shows now (the first Try again's), not
+      the scene first placed.
+  C21 a Try again whose render fails its frame check is remade (KRI-1732) still told the earlier
+      scene, with the failed render as its repair.
+  C22 (KRI-1730) a change a chat turn starts (``record_change``) has no lease: the phone's
+      resume poll designs it at once (``tests/kria/test_scene_chat_postgres.py``).
 """
 
 from __future__ import annotations
@@ -287,6 +300,37 @@ async def begin_change(
         return None, _spec(row, change, rec), item_id
     if body.empty:
         raise HTTPException(404, "Change not found")
+    change = _add_change(row, change_id, body, lease_until=now + MAKE_LEASE)
+    await _save(db, thread, sets, set_id)
+    return None, _spec(row, change, rec), item_id
+
+
+async def record_change(
+    db: AsyncSession,
+    thread_id: str,
+    owner_id: uuid.UUID,
+    card_id: str,
+    change_id: uuid.UUID,
+    body: SceneChangeBody,
+) -> SceneSetEvent:
+    """Start a change that the phone makes (C22, a chat turn's change): the rules of a new change,
+    with no lease, so the phone's resume poll (``{}``) claims it and designs it at once. The same
+    id again changes nothing."""
+    thread, sets = await _locked(db, thread_id, owner_id)
+    set_id, rec, row = _card_row(sets, card_id)
+    if any(c["id"] == str(change_id) for c in row.get("changes") or []):
+        view = _view(set_id, rec)
+        await db.rollback()
+        return view
+    _add_change(row, change_id, body, lease_until=datetime.now(UTC))
+    return await _save(db, thread, sets, set_id)
+
+
+def _add_change(
+    row: dict[str, Any], change_id: uuid.UUID, body: SceneChangeBody, *, lease_until: datetime
+) -> dict[str, Any]:
+    """Record a new change on ``row``, ``making``, after the checks every new change passes."""
+    changes: list[dict[str, Any]] = row.setdefault("changes", [])
     if row["state"] != "ready":
         raise HTTPException(409, "Only a finished scene can be changed")
     if any(c["state"] == "making" for c in changes):
@@ -308,13 +352,12 @@ async def begin_change(
         "from_frames": [row.get("frames"), row.get("frames_codes") or []],
         "operation_id": None,
         "error_code": None,
-        "lease_until": (now + MAKE_LEASE).isoformat(),
+        "lease_until": lease_until.isoformat(),
         "body": body.normal_form(),
     }
     changes.append(change)
     del changes[:-MAX_CHANGES]
-    await _save(db, thread, sets, set_id)
-    return None, _spec(row, change, rec), item_id
+    return change
 
 
 async def finish_change(

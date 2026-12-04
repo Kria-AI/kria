@@ -872,6 +872,15 @@ now reads too). The ask also needs a phone Talking draft and two fitted looks; t
 needs a portrait canvas. The worker's own checks are a subset, so a look she is asked for is a
 look the worker draws, unless her real face leaves no clean spot.
 
+**No title yet (KRI-1736, `KRIA_FIRST_RENDER_TITLE_ASK_ENABLED`, default off).** A Talking draft
+she handed every choice to ("Suggest an edit.") has no title, so the look is never asked. With the
+switch on, the choice gate first offers a title: the gate's own title question (the KRI-1560
+titles card, else "do you have an idea?"), marked `title_offer: true`, only where this gate would
+ask a look for a one-line title (`choice_questions.opening_title_offer_open`). Her approved words
+then get the look question above. The offer opens no copy decision: unanswered or skipped, the
+draft is today's and the thread is never offered one again. Design:
+`docs/reviews/kri-1736-first-render-title-ask.md`.
+
 **Failure list and guards** (`tests/pipeline/test_intro_look_fit.py`,
 `tests/kria/test_kri1660_intro_look_ask.py`, `tests/kria/test_kri1660_intro_look_e2e_postgres.py`,
 `src/apps/ios/Tests/KriaUITests/IntroLookAskUITests.swift`):

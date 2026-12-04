@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "190a9ab0b1961197",
+  "prompt_sha": "e08b2ff5e6aafec6",
   "input": {
     "language": "tr",
     "prompt": "Geçtiğimiz 4-2-3-1'i göster",

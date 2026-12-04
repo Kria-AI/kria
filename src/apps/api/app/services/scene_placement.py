@@ -17,7 +17,6 @@ import copy
 import dataclasses
 import uuid
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any, Literal
 
 from sqlalchemy import func, select
@@ -26,7 +25,6 @@ from sqlalchemy.orm import Session
 from app.db_locks import acquire_locked_rows_sync
 from app.models import CreationThread, CreatorAgentSession, CreatorEditDraft, Job, PlanItem
 from app.pipeline.phone_scene_segments import is_segment_row
-from app.services.overlay_apply import validate_fullscreen_constraints
 from app.services.scene_host import SceneHost, scene_host
 
 BUSY: Literal["busy"] = "busy"
@@ -277,6 +275,9 @@ def _write(
 
 
 def _compile(ed: Editable, base: Any, ops: list[dict], pool: Any = None) -> dict:
+    """The draft after the chat's own ops. The compiler holds every card the ops touch to the
+    Save's own full-screen rule (`overlay_apply.validate_fullscreen_constraints`, KRI-1731), so a
+    draft the Save would refuse is never written."""
     from app.services.kria_editor_ops import (  # noqa: PLC0415
         KriaEditorOpError,
         compile_editor_ops,
@@ -289,23 +290,6 @@ def _compile(ed: Editable, base: Any, ops: list[dict], pool: Any = None) -> dict
     except KriaEditorOpError as exc:
         raise PlacementRefused("placement_refused", str(exc)) from None
     return merge_editor_draft(base.prior_payload, editor_payload_dump(compiled.payload))
-
-
-def _check_save_accepts(ed: Editable, payload: dict) -> None:
-    """The chat compiler checks full-screen cards only against each other; the Save checks them
-    against every card but a segment row (KRI-1715), which it validates apart. A draft the Save
-    would refuse is never written."""
-    try:
-        validate_fullscreen_constraints(
-            [
-                SimpleNamespace(**row)
-                for row in payload.get("media_overlays") or []
-                if not is_segment_row(row)
-            ],
-            ed.variant,
-        )
-    except ValueError as exc:
-        raise PlacementRefused("placement_refused", str(exc)) from None
 
 
 def _card_showing(edit: dict[str, Any], path: str) -> dict[str, Any] | None:
@@ -380,7 +364,6 @@ def place(
     card = _card_showing(payload, asset.gcs_path)
     if card is None:
         raise PlacementRefused("placement_refused", "the editor did not place the scene")
-    _check_save_accepts(ed, payload)
     _write(db, ed, head, payload, _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi"))
     db.commit()
     return str(card["id"])
@@ -569,7 +552,6 @@ def replace(
         return BUSY
     op = {"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}
     payload = _compile(ed, base, [op], pool)
-    _check_save_accepts(ed, payload)
     label = (
         _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
         if undo

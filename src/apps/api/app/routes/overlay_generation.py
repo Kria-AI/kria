@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.agents._runtime import RunContext
+from app.agents.overlay_generation import LEGACY_PLANNED_OVERLAYS
 from app.auth import CurrentUser, KriaClientProtocol, NativeClient
 from app.database import get_db, sync_session
 from app.kria import overlay_set
@@ -19,13 +20,14 @@ from app.services.overlay_generation import (
     OverlayPlanRequest,
     OverlayPlanResponse,
     generate_overlay_plan,
+    overlay_plan_capacity,
 )
 
 router = APIRouter()
 thread_router = APIRouter()
 
 
-def _plan_sync(user_id, item_id, body, locale, attribution):
+def _plan_sync(user_id, item_id, body, locale, attribution, max_overlays=LEGACY_PLANNED_OVERLAYS):
     try:
         with sync_session() as db:
             return generate_overlay_plan(
@@ -34,6 +36,7 @@ def _plan_sync(user_id, item_id, body, locale, attribution):
                 locale=locale,
                 item_id=item_id,
                 body=body,
+                max_overlays=max_overlays,
                 ctx=RunContext(
                     creator_id=str(user_id),
                     plan_item_id=str(item_id),
@@ -63,7 +66,13 @@ async def overlay_plan(
 
     attribution = paid_call_headers(request).as_kwargs()
     return await run_in_threadpool(
-        _plan_sync, user.id, item_id, body, request.headers.get("accept-language"), attribution
+        _plan_sync,
+        user.id,
+        item_id,
+        body,
+        request.headers.get("accept-language"),
+        attribution,
+        overlay_plan_capacity(client_protocol),
     )
 
 

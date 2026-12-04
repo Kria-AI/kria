@@ -88,7 +88,7 @@ class Planner:
         self.entered = threading.Event()
         self.release: threading.Event | None = None
 
-    def __call__(self, db, *, owner_id, item_id, body, ctx, locale=None):  # noqa: ANN001, ANN204
+    def __call__(self, db, *, owner_id, item_id, body, ctx, locale=None, max_overlays):  # noqa: ANN001, ANN204
         self.calls.append({"mode": body.mode, "prompt": body.prompt})
         self.entered.set()
         if self.release is not None:

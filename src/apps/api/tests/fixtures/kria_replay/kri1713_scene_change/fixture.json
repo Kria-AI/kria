@@ -18,6 +18,7 @@
     "edit_prompt_shows": ["3 wins", "in a row"],
     "edit_words_shows": ["3 wins", "this month"],
     "try_again_shows": ["12 goals", "from 40 shots"],
+    "try_again_told": {"earlier": {"background": "solid", "kinds": ["text", "text"]}, "earlier_words": ["12 goals", "40 shots"]},
     "too_long_code": "text_overflow"
   }
 }

@@ -57,11 +57,20 @@ final class NativeTextLayerStore: @unchecked Sendable {
 
     /// A new composition's store, laid out off the main actor so a full
     /// rebuild does not freeze the editor. When the editor cancels a
-    /// superseded rebuild, the layout stops at the next layer.
+    /// superseded rebuild, the layout stops at the next layer. An in-place
+    /// update passes the store it replaces (`previous`, for the layers that
+    /// did not change) and the playhead (`primedAt`, so the caption on screen
+    /// is painted here and not on the main actor).
     @concurrent static func make(layers: [PortableTextLayer], assetURLs: [String: URL], canvas: CGSize,
-                                 maxBitmapBytes: Int) async throws -> NativeTextLayerStore {
-        try NativeTextLayerStore(layers: layers, assetURLs: assetURLs, canvas: canvas,
-                                 maxBitmapBytes: maxBitmapBytes, checksCancellation: true)
+                                 maxBitmapBytes: Int, reusing previous: NativeTextLayerStore? = nil,
+                                 primedAt time: Double? = nil) async throws -> NativeTextLayerStore {
+        let store = try NativeTextLayerStore(layers: layers, assetURLs: assetURLs, canvas: canvas,
+                                             maxBitmapBytes: maxBitmapBytes, reusing: previous, checksCancellation: true)
+        if let time {
+            try Task.checkCancellation()
+            _ = try store.activeLayers(at: time)
+        }
+        return store
     }
 
     /// UI hit testing reads immutable vector geometry; it never enters the

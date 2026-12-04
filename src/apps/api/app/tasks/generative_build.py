@@ -13454,6 +13454,13 @@ def _run_phone_subtitled_job(
                                     if (strip_windows := strip_card_windows(beat_cards))
                                     else {}
                                 ),
+                                # KRI-1746: no spot off her face -> a short pop card over it.
+                                pop_card=_card_layout_context(
+                                    open_=True,
+                                    policy=current_phone_text_policy(),
+                                    text_rows=title_rows + spoken_text_rows,
+                                    keep_segments=speaker_keep_segments,
+                                ),
                             )
                         except OperationalError:
                             raise  # transient DB -> Celery autoretry, never a lane drop

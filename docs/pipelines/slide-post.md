@@ -683,6 +683,13 @@ client stages the returned draft and saves with the normal versioned PUT.
   KRI-300 swaps in `clip_facts.slide_asset_facts(asset)` here. Facts only reach the
   copilot for accounts where `settings.clip_facts_for(user_id)` is true.
 - **Evals:** goldens `tests/fixtures/agent_evals/edit_copilot/golden/slide_*.json`.
+- **Recoverable AI requests (`/slide-post/ai-requests`, KRI-1742):** admission pins the request with
+  `executor_manifest` (code, prompt digest, spec, flags) and stores the captured input in JSONB;
+  delivery re-renders the prompt and refuses the request if the pin differs. PostgreSQL returns
+  JSONB object keys in its own order, so both sides render from `canonical_agent_input` (keys
+  sorted, list order kept), and the model runs on that same input. Before this, a second chat edit
+  on a post with text was refused without reaching the model ("cannot run on this editor
+  version"). Guard: `tests/routes/test_slide_post_ai_key_order_postgres.py`.
 - **Size and Fit ops (KRI-606):** `set_post_aspect` and `set_slide_fit`; see "Post size and photo fit".
 
 ## Verification
@@ -691,6 +698,8 @@ client stages the returned draft and saves with the normal versioned PUT.
 cd src/apps/api && pytest tests/pipeline/test_slide_post_profiles.py tests/pipeline/test_slide_post_build.py tests/tasks/test_slide_post_render.py tests/tasks/test_slide_post_dispatch.py tests/agents/test_slide_post_composer.py -q
 cd src/apps/web && npx jest src/__tests__/plan/items/SlidePostPanel.test.tsx src/__tests__/plan/edit-format.test.ts -q
 cd src/apps/api && pytest tests/services/test_slide_post_chat_edit.py tests/routes/test_slide_post_chat_edit_route.py -q
+# Recoverable AI requests on real Postgres (a *_test database)
+cd src/apps/api && pytest tests/routes/test_slide_post_ai_key_order_postgres.py -q
 # Post size + Fit (KRI-606): real ffmpeg, needs one with drawtext + gblur (e.g. ffmpeg-full)
 cd src/apps/api && pytest tests/pipeline/test_slide_post_sizes.py tests/pipeline/test_slide_post_framing.py tests/routes/test_slide_post_native_routes.py -q
 # Tilt (KRI-1138): real ffmpeg, no drawtext needed

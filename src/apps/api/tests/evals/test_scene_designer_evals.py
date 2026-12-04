@@ -278,6 +278,32 @@ def test_a_cited_quote_that_is_not_in_her_words_is_refused() -> None:
     assert [issue.code for issue in answer.issues] == ["quote_not_found"]
 
 
+def _cited_to_the_prompt(answer: dict[str, Any]) -> None:
+    answer["facts"] = [{"shown": "52%", "source": "prompt", "quote": "the 52%"}]
+
+
+def test_the_designer_is_told_whose_prompt_it_is() -> None:
+    """KRI-1731 P1/P2: a line Kria wrote is an idea, not her words; the model is told which."""
+    agent = designer.SceneDesignerAgent(None)
+    kria = agent.render_prompt(_input(GOOD, prompt_is_hers=False))
+    hers = agent.render_prompt(_input(GOOD, prompt_is_hers=True))
+    assert _payload(kria)["prompt_by"] == "kria" and _payload(hers)["prompt_by"] == "creator"
+    rules_ = kria.partition("Input:\n")[0]
+    assert "prompt_by" in rules_ and "never cite" in rules_
+
+
+def test_a_figure_cited_to_a_prompt_kria_wrote_still_costs_a_repair_turn() -> None:
+    """KRI-1731 P4, the control: telling the model changes nothing on the server. A figure cited
+    to Kria's line is refused (``quote_not_found``) and repaired once; cited to her own prompt it
+    is accepted on the first turn."""
+    cited = _with(GOOD, _cited_to_the_prompt)
+    kria, client = _design(_input(GOOD, prompt_is_hers=False), cited, _answer(GOOD))
+    assert "quote_not_found" in kria.turns[0] and (kria.outcome, kria.calls) == ("repaired", 2)
+    assert _payload(client.prompts[1])["prompt_by"] == "kria", "the repair is told too"
+    hers, _ = _design(_input(GOOD, prompt_is_hers=True), cited)
+    assert (hers.outcome, hers.calls) == ("designed", 1)
+
+
 def test_an_uncited_invented_name_is_not_caught_by_the_server() -> None:
     """Known gap, kept visible: names carry no digits, so the server sees only cited ones. The
     skill asks for a citation per name. Flip this when a name check lands."""
@@ -697,3 +723,58 @@ def test_a_scene_without_the_pictures_that_could_not_be_made_still_passes_every_
     )
     fallback = designer.drop_pictures(alone, {"ball", "pitch"}, inp)
     assert fallback.asset_ids() == set() and fallback.nodes[0].id == "quote-1"
+
+
+# --- Try again (KRI-1713) ------------------------------------------------------------------
+# Without an earlier scene the request is byte-identical to the one sent before Try again learned
+# it: the ten cassettes' prompt pins predate this and still replay
+# (`test_cassette_replays_as_a_designed_scene`). Never re-stamp them to make that pass.
+
+
+def _again(earlier: dict[str, Any] | None = None) -> designer.SceneDesignInput:
+    """Try again on GOOD: the same input, told the scene the cassette drew (or ``earlier``)."""
+    scene = earlier if earlier is not None else _answer(GOOD)["scene"]
+    return _input(GOOD, earlier=designer.earlier_scene(scene))
+
+
+def test_try_again_sends_the_earlier_scene_and_asks_for_another() -> None:
+    result, client = _design(_again(), _fixture(GOOD).raw_text)
+    assert (result.outcome, result.calls) == ("designed", 1)
+    payload = _payload(client.prompts[0])
+    # The cassette's scene: a kicker line over a big number, on a gradient.
+    assert payload["try_again"]["earlier"] == {
+        "background": "gradient",
+        "kinds": ["text", "big_number"],
+    }
+    assert payload["try_again"]["ask"]
+    assert payload["untrusted"]["earlier_words"] == [
+        "One video did this",
+        "of this month's new followers",
+    ]
+
+
+def test_the_repair_turn_keeps_the_try_again_ask() -> None:
+    _, client = _design(_again(), _set(GOOD, "kicker", y=1300), _fixture(GOOD).raw_text)
+    first, second = (_payload(prompt) for prompt in client.prompts)
+    assert "repair" in second and second["try_again"] == first["try_again"]
+    assert second["untrusted"]["earlier_words"] == first["untrusted"]["earlier_words"]
+
+
+def test_a_figure_only_the_earlier_scene_showed_is_not_a_fact_source() -> None:
+    earlier = _set(GOOD, "kicker", text="58 videos did this")["scene"]
+    result, _ = _design(_again(earlier), _set(GOOD, "share", value=58), _fixture(GOOD).raw_text)
+    assert "ungrounded_number" in result.turns[0] and result.outcome == "repaired"
+
+
+def test_hostile_earlier_words_sit_only_under_untrusted() -> None:
+    earlier = _set(GOOD, "kicker", text=HOSTILE)["scene"]
+    data = _payload(designer.SceneDesignerAgent(None).render_prompt(_again(earlier)))
+    untrusted = data.pop("untrusted")
+    assert untrusted["earlier_words"][0] == HOSTILE
+    assert HOSTILE not in json.dumps(data, ensure_ascii=False)
+
+
+def test_an_earlier_scene_an_older_schema_made_is_not_described() -> None:
+    scene = _answer(GOOD)["scene"]
+    assert designer.earlier_scene({**scene, "version": 0}) is None
+    assert designer.earlier_scene({}) is None

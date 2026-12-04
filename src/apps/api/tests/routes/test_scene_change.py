@@ -1,6 +1,7 @@
 """KRI-1713: change a made scene (Edit prompt, Try again, Edit words), through the real routes on
-real Postgres. The failure list is the docstring of ``app/kria/scene_change.py`` (C1 to C12); each
-test names the rows it runs. Driver: ``tests/kria/scene_change_chain.py``.
+real Postgres. The failure list is the docstring of ``app/kria/scene_change.py`` (C1 to C21); each
+test names the rows it runs. C21 runs in ``tests/routes/test_scene_frames_make.py``, which replays
+remakes. Driver: ``tests/kria/scene_change_chain.py``.
 """
 
 from __future__ import annotations
@@ -84,7 +85,7 @@ def _edit_card(world, card_id, **values):  # noqa: ANN001, ANN003, ANN202
 # ── C2 ─────────────────────────────────────────────────────────────────────────────
 
 
-async def test_c2_try_again_keeps_a_line_kria_wrote_from_grounding_its_own_figure(world):
+async def test_c2_c17_try_again_keeps_kria_s_line_and_its_repair_is_told_the_earlier_scene(world):
     _set_id, (scene,) = await cc.placed(world, picks=[(2, None)])
     assert "40 shots" not in cc.shown(scene.operation_id)
     before = len(world.replay.designer_payloads)
@@ -97,6 +98,99 @@ async def test_c2_try_again_keeps_a_line_kria_wrote_from_grounding_its_own_figur
     assert len(world.replay.designer_payloads) == before + 2
     assert "40 shots" not in cc.shown(again.operation_id)
     assert _changes(world, scene.placement_id)[-1]["prompt_by_creator"] is False
+    first, repair = world.replay.designer_payloads[before:]
+    assert "repair" in repair and repair["try_again"] == first["try_again"]
+    assert repair["untrusted"]["earlier_words"] == cc.shown(scene.operation_id)
+
+
+# ── C17 to C20 ─────────────────────────────────────────────────────────────────────
+
+
+def _told(payload: dict) -> tuple[dict | None, list[str] | None]:
+    """What a designer request says of the earlier scene: its description, and its words."""
+    earlier = (payload.get("try_again") or {}).get("earlier")
+    return earlier, payload["untrusted"].get("earlier_words")
+
+
+async def test_c17_try_again_tells_the_designer_the_scene_it_replaces(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    window = [cc.card(world, scene.placement_id)[k] for k in ("start_s", "end_s")]
+    before = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    (payload,) = world.replay.designer_payloads[before:]
+    # The placed scene is one line of her words on a solid background.
+    assert _told(payload) == ({"background": "solid", "kinds": ["text"]}, ["3 wins in a row"])
+    assert payload["try_again"]["ask"]
+    assert payload["untrusted"]["prompt"] == scene.prompt
+    assert payload["untrusted"]["passage"]["text"].startswith("We won 3 games in a row")
+    again = cc.by_card(view, scene.placement_id)
+    assert again.change.state == "ready" and again.operation_id != scene.operation_id
+    card = cc.card(world, scene.placement_id)
+    assert [card["start_s"], card["end_s"]] == window
+    assert card["src_gcs_path"] == cc.operation(again.operation_id).output_path
+
+
+WON_3 = chain.cite("3", "passage", "We won 3 games in a row")
+
+
+async def test_c18_a_make_and_edit_prompt_tell_the_designer_no_earlier_scene(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    made = list(world.replay.designer_payloads)
+    world.replay.designs["Three ticks"] = chain.scene_answer("3 wins", facts=[WON_3])
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        uuid.uuid4(),
+        kind="prompt",
+        operation_id=scene.operation_id,
+        prompt="Three ticks",
+    )
+    assert cc.by_card(view, scene.placement_id).change.state == "ready"
+    edited = world.replay.designer_payloads[len(made) :]
+    assert [p["untrusted"]["prompt"] for p in edited] == ["Three ticks"]
+    for payload in made + edited:
+        assert "try_again" not in payload and "earlier_words" not in payload["untrusted"]
+    designs = [op.request_metadata["frame_check"]["design"] for op in chain.operations(world)]
+    assert len(designs) == 2 and all("earlier" not in design for design in designs)
+
+
+@pytest.mark.parametrize("unreadable", [{"version": 0}, "empty"])
+async def test_c19_a_scene_whose_document_cannot_be_read_is_tried_again_as_before(
+    world, unreadable
+):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    with sync_session() as db:
+        op = db.get(GeneratedMediaOperation, uuid.UUID(scene.operation_id))
+        op.scene_doc = {} if unreadable == "empty" else {**op.scene_doc, **unreadable}
+        db.commit()
+    before = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    (payload,) = world.replay.designer_payloads[before:]
+    assert _told(payload) == (None, None) and "try_again" not in payload
+    assert cc.by_card(view, scene.placement_id).change.state == "ready"
+
+
+async def test_c20_a_second_try_again_is_told_the_scene_the_card_shows_now(world):
+    _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
+    world.replay.designs[scene.prompt] = chain.scene_answer("3 wins", "in a row", facts=[WON_3])
+    view = await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=scene.operation_id
+    )
+    middle = cc.by_card(view, scene.placement_id)
+    assert cc.shown(middle.operation_id) == ["3 wins", "in a row"]
+    before = len(world.replay.designer_payloads)
+    await cc.changed(
+        world, scene.placement_id, uuid.uuid4(), kind="again", operation_id=middle.operation_id
+    )
+    (payload,) = world.replay.designer_payloads[before:]
+    assert _told(payload) == (
+        {"background": "solid", "kinds": ["text", "text"]},
+        ["3 wins", "in a row"],
+    )
 
 
 # ── C4 ─────────────────────────────────────────────────────────────────────────────
