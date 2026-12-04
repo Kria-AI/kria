@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.139.0] - 2026-12-04
+
+### Fixed
+- fix(overlays): return about ten pictures for a long talking video (KRI-1760) (#2677) <!-- release-pr: 2677 -->
+
 ## [0.91.138.0] - 2026-12-04
 
 ### Changed
