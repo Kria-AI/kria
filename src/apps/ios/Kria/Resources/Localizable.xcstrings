@@ -1741,6 +1741,38 @@
         }
       }
     },
+    "%lld couldn’t be added. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld konnten nicht hinzugefügt werden. Versuch es nochmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld tanesi eklenemedi. Tekrar dene."
+          }
+        }
+      }
+    },
+    "%lld couldn’t be made." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld konnten nicht erstellt werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld tanesi hazırlanamadı."
+          }
+        }
+      }
+    },
     "%lld cues; select to expand" : {
       "localizations" : {
         "de" : {
@@ -23374,18 +23406,18 @@
         }
       }
     },
-    "Make and place all" : {
+    "Make all pictures" : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Alle erstellen und platzieren"
+            "value" : "Alle Bilder erstellen"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hepsini oluştur ve yerleştir"
+            "value" : "Tüm görselleri oluştur"
           }
         }
       }
@@ -28908,6 +28940,38 @@
         }
       }
     },
+    "Place" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerleştir"
+          }
+        }
+      }
+    },
+    "Place %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld tanesini yerleştir"
+          }
+        }
+      }
+    },
     "Place text at the bottom" : {
       "localizations" : {
         "de" : {
@@ -28984,38 +29048,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kliplerini şarkıya yerleştir"
-          }
-        }
-      }
-    },
-    "Placed %lld. %lld couldn’t be made. Tap Make and place all to try those again." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$lld platziert. %2$lld konnten nicht erstellt werden. Tippe auf „Alle erstellen und platzieren“, um es noch einmal zu versuchen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$lld yerleştirildi. %2$lld tanesi hazırlanamadı. Yeniden denemek için “Hepsini oluştur ve yerleştir”e dokun."
-          }
-        }
-      }
-    },
-    "Placed %lld. This edit holds 20 visuals, so %lld were left out." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$lld platziert. Diese Bearbeitung fasst 20 Visuals, daher wurden %2$lld ausgelassen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "%1$lld yerleştirildi. Bu düzenleme en fazla 20 görsel alıyor, bu yüzden %2$lld tanesi dışarıda kaldı."
           }
         }
       }
@@ -29097,6 +29129,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu klibi boş yere yerleştirir"
+          }
+        }
+      }
+    },
+    "Placing…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wird platziert …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerleştiriliyor…"
           }
         }
       }
@@ -43338,6 +43386,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu düzenlemede kaydedilemeyecek kadar çok kaldırılmış öğe var. Birkaçını geri getir ya da yeniden ekle ve tekrar dene. Düzenlemelerin hâlâ burada."
+          }
+        }
+      }
+    },
+    "This edit holds 20 visuals, so %lld can’t be added." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Bearbeitung fasst 20 Visuals, daher können %lld nicht hinzugefügt werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu düzenleme en fazla 20 görsel alıyor, bu yüzden %lld tanesi eklenemez."
           }
         }
       }

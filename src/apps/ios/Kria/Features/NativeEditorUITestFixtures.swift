@@ -1481,8 +1481,49 @@ enum NativeEditorUITestCommitTransport {
         }
     }
 
+    /// KRIA_OVERLAY_SET=1: a plan of three pictures and one text, each picture with its own request and asset.
+    private enum OverlaySetFixture {
+        static var isOn: Bool {
+            ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays")
+                && ProcessInfo.processInfo.environment["KRIA_OVERLAY_SET"] == "1"
+        }
+        static var rows: [JSONValue] {
+            (1...4).map { number in
+                let start = 0.1 + Double(number - 1) * 0.5
+                return .object([
+                    "id": .string("5E700000-0000-4000-8000-00000000000\(number)"), "kind": .string(number == 4 ? "text" : "image"),
+                    "title": .string(number == 4 ? "Synthetic words" : "Synthetic picture \(number)"),
+                    "prompt": .string(number == 4 ? "" : "Synthetic picture \(number)"), "text": .string(number == 4 ? "10" : ""),
+                    "start_s": .number(start), "end_s": .number(start + 0.4),
+                    "x_frac": .number(0.2 * Double(number)), "y_frac": .number(0.3), "scale": .number(0.2),
+                    "reason": .string("Synthetic placement.")
+                ])
+            }
+        }
+        static func operation(_ number: Int, refused: Bool) -> Data {
+            let imageURL = "https://generated-media-image.invalid/cover.jpg"
+            var value: [String: JSONValue] = ["id": .string("fixture-set-operation-\(number)"), "capability": .string("image"),
+                "state": .string(refused ? "failed" : "ready"), "retryable": .bool(false)]
+            if !refused {
+                value["asset_id"] = .string("fixture-set-image-\(number)")
+                value["preview_url"] = .string(imageURL)
+                value["source_url"] = .string(imageURL)
+            }
+            return (try? JSONEncoder().encode(value)) ?? Data()
+        }
+        static var library: Data {
+            let assets: [JSONValue] = (1...3).map { number in .object([
+                "id": .string("fixture-set-image-\(number)"), "kind": .string("image"), "status": .string("ready"),
+                "source_filename": .string("Synthetic picture \(number).jpg"), "gcs_path": .string("fixture/set-\(number).jpg"),
+                "source_url": .string("https://generated-media-image.invalid/cover.jpg")
+            ]) }
+            return (try? JSONEncoder().encode(JSONValue.object(["max_assets": .number(20), "assets": .array(assets)]))) ?? Data()
+        }
+    }
+
     private final class CommitURLProtocol: URLProtocol, @unchecked Sendable {
         static let capabilityFailures = FailOnce()
+        static let setPictureFailures = FailOnce()
         static let registrationGate = RegistrationGate()
         private let responseLock = NSRecursiveLock()
         private var cancelled = false
@@ -1557,6 +1598,15 @@ enum NativeEditorUITestCommitTransport {
                     return
                 }
                 status = 200; body = Data(#"{"formats":[],"generated_images":true}"#.utf8)
+            } else if url.path.contains("/generated-media"), OverlaySetFixture.isOn {
+                // The third picture is refused the first time it is asked for, so the retry path runs.
+                let posted = url.path.hasSuffix("/generated-media") && request.httpMethod == "POST"
+                let number = posted ? requestFields()["prompt"]?.stringValue?.last.flatMap { Int(String($0)) }
+                    : url.pathComponents.compactMap { $0.split(separator: "-").last.flatMap { Int($0) } }.last
+                let refused = posted && number == 3 && Self.setPictureFailures.takeFailure()
+                status = 200; body = OverlaySetFixture.operation(number ?? 0, refused: refused)
+            } else if url.path.hasSuffix("/assets"), OverlaySetFixture.isOn {
+                status = 200; body = OverlaySetFixture.library
             } else if url.path.contains("/generated-media"), ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays") {
                 if ProcessInfo.processInfo.environment["KRIA_OVERLAY_REGISTRATION_RECOVERY"] == "1",
                    url.path.hasSuffix("/generated-media"), request.httpMethod == "POST" {
@@ -1588,7 +1638,7 @@ enum NativeEditorUITestCommitTransport {
                     client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
                     return
                 }
-                let response: [String: JSONValue] = [
+                var response: [String: JSONValue] = [
                     "document_fingerprint": fields["document_fingerprint"] ?? .string(""),
                     "base_generation": fields["base_generation"] ?? .string(""),
                     "message": .string(ProcessInfo.processInfo.environment["KRIA_OVERLAY_MIXED"] == "1"
@@ -1602,6 +1652,7 @@ enum NativeEditorUITestCommitTransport {
                         "reason": .string("Synthetic placement at 0.5 seconds.")
                     ])])
                 ]
+                if OverlaySetFixture.isOn { response["overlays"] = .array(OverlaySetFixture.rows) }
                 status = 200; body = (try? JSONEncoder().encode(response)) ?? body
             } else if url.path.hasSuffix("/device-render"), let data = UserDefaults.standard.data(forKey: NativeEditorUITestFixtures.gamedayRecipeKey) {
                 status = 200; body = data
