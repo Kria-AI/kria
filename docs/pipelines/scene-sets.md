@@ -168,7 +168,8 @@ object is every route's answer.
   `look_error`, ...). `frames_codes` are the failed looks' codes (`text_missing`,
   `text_low_contrast`, `off_idea`, ...) or why nothing looked. A `failed` row with
   `scene_frames_failed` keeps the codes and `frames: null`. A change that lands sets them for its
-  scene; its Undo puts back the earlier scene's. No iPhone build reads them yet.
+  scene; its Undo puts back the earlier scene's. The iPhone card says `remade` and `fallback` in
+  plain words (see "The iPhone card").
 - `waits_for_video` (KRI-1716, additive: rows written before it read as `false`, a build that does
   not read it ignores it) is true on a `making` row whose scene is made while the thread has no
   video: nothing is left to make, the first render takes it and the render-ready open settles it.
