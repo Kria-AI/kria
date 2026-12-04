@@ -558,6 +558,67 @@ import KriaMediaEngine
         return try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers
     }
 
+    // A line must stay on one row in the live preview for each chosen font. Long edited lines
+    // are shown in timed pieces at a readable size, with no words dropped.
+    func testTalkingCaptionsFitOneRowWithEachFont() throws {
+        let (source, clip) = talkingSource(duration: 12)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let texts = ["İstanbul'daki yeni oyuncuyla ilgileniyor.", "The extraordinarily complicated football transfer discussion needs a much longer caption to be readable"]
+        for family in ["Montserrat Bold", "Inter"] {
+            for value in texts {
+                let cue = EditorCaptionCue(id: "cue", startS: 0, endS: 8, text: value)
+                let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 12)],
+                    captionMeta: ["style": .string("sentence"), "font": .string(family), "size_px": .number(78),
+                                  "appearance": .object(["max_width_frac": .number(0.68)])], captionCues: [cue])
+                let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0, end: 8)
+                let layers = try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers
+                XCTAssertFalse(layers.isEmpty)
+                XCTAssertTrue(layers.allSatisfy { Set($0.runs.map { Int(($0.baselineY * 100).rounded()) }).count == 1 })
+                XCTAssertEqual(layers.flatMap(\.runs).map(\.text).joined(separator: " ").split(whereSeparator: \.isWhitespace).map(String.init), value.split(whereSeparator: \.isWhitespace).map(String.init))
+                XCTAssertGreaterThanOrEqual(layers.flatMap(\.runs).map(\.fontSize).min() ?? 0, 32)
+                if value == texts[1] { XCTAssertGreaterThan(layers.count, 1) }
+            }
+        }
+    }
+
+    func testOneLineCaptionFittingAppliesOnlyToTalking() throws {
+        let (source, clip) = talkingSource(duration: 8)
+        let cue = EditorCaptionCue(id: "cue", startS: 0, endS: 6, text: "A deliberately long caption uses multiple lines at the size its creator chose")
+        let meta: [String: JSONValue] = ["style": .string("sentence"), "size_px": .number(96),
+            "appearance": .object(["max_width_frac": .number(0.65)])]
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0, end: 6)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        func layers(_ format: String) throws -> [PortableTextLayer] {
+            let video = EditorDocument(editFormat: format, clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 8)], captionMeta: meta, captionCues: [cue])
+            return try compiler.compile(document: video, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers
+        }
+
+        let talking = try layers("subtitled")
+        XCTAssertGreaterThan(talking.count, 1)
+        XCTAssertTrue(talking.allSatisfy { Set($0.runs.map(\.baselineY)).count == 1 })
+        let voiceover = try layers("narrated")
+        XCTAssertEqual(voiceover.count, 1)
+        let voiceoverRuns = try XCTUnwrap(voiceover.first).runs
+        XCTAssertGreaterThan(Set(voiceoverRuns.map(\.baselineY)).count, 1)
+        XCTAssertTrue(voiceoverRuns.allSatisfy { $0.fontSize == 96 })
+    }
+
+    func testVeryLongCaptionWordStaysVisibleOnOneRow() throws {
+        let (source, clip) = talkingSource(duration: 4)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        let word = String(repeating: "extraordinary", count: 12)
+        let cue = EditorCaptionCue(id: "cue", startS: 0, endS: 2, text: word)
+        let document = EditorDocument(editFormat: "subtitled", clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 4)],
+            captionMeta: ["style": .string("sentence"), "font": .string("Montserrat Bold"), "size_px": .number(78),
+                          "appearance": .object(["max_width_frac": .number(0.68)])], captionCues: [cue])
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0, end: 2)
+        let layers = try compiler.compile(document: document, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers
+        XCTAssertGreaterThan(layers.count, 1)
+        XCTAssertTrue(layers.allSatisfy { Set($0.runs.map { Int(($0.baselineY * 100).rounded()) }).count == 1 })
+        XCTAssertEqual(layers.flatMap(\.runs).map(\.text).joined(), word)
+        XCTAssertTrue(layers.flatMap(\.runs).allSatisfy { $0.x >= 0 && $0.x <= 1080 })
+    }
+
     func testCaptionShapeBoxDrawsOneStaticLayerPerCueOnAPaddedRoundedBox() throws {
         let layers = try shapedCaptionLayers(shape: .object(["version": .number(1), "words": .number(2), "box": .string("#E5E5E5")]),
                                              color: "#000000")

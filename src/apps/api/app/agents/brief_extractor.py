@@ -114,6 +114,12 @@ the same. "Center the title" -> {"style_intent": {"set": [{"field": "alignment",
 """)
 _NARROW_BRIEF_SECTION += _STYLE_INTENT_SECTION
 _GENERATED_IMAGE_SECTION = """
+When the creator asks to match their pictures or Visuals to what the speaker says, without
+naming a particular spoken word, record a `style` requirement with facts
+{"visuals_match_speech": true}. This includes "sync the pictures with my voice" and
+"görselleri konuşmaya göre eşleştir". Do not set it for a request to avoid pictures, a sound
+or text-only request, or a picture on a particular named word (use `triggers` below for that).
+
 When the creator asks for an image you generated for them, a photo or sticker they added in
 this chat, or a Visuals video (a short video added as a Visual, not one of their filmed clips) to
 show on a spoken word ("the coffee image when I say kahve", "kahve dediğimde kahve görselini

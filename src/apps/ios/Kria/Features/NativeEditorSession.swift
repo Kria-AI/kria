@@ -367,7 +367,8 @@ enum EditorOpenIntent { case warm, open }
     /// The drawn layer of a caption cue at `time`. A line with hidden parts (KRI-1344) draws each visible part as its own
     /// layer (`caption-<id>`, `caption-<id>-1`, ...).
     private func captionLayerID(_ id: String, at time: Double) -> String {
-        visiblePartLayerID("caption-" + id, at: time)
+        let words = document.captionCues.first { $0.id == id }?.text.split(whereSeparator: \.isWhitespace).count ?? 1
+        return visiblePartLayerID("caption-" + id, at: time, limit: min(500, max(16, words * 17)))
     }
 
     /// KRI-1501: the drawn layer of a cue's translated line (`caption-tr-<id>`, `caption-tr-<id>-1`, ...).
@@ -375,9 +376,9 @@ enum EditorOpenIntent { case warm, open }
         visiblePartLayerID(NativeEditorRenderCompiler.translationLayerBase(cueID: id, in: document) ?? "caption-tr-" + id, at: time)
     }
 
-    private func visiblePartLayerID(_ base: String, at time: Double) -> String {
+    private func visiblePartLayerID(_ base: String, at time: Double, limit: Int = 16) -> String {
         guard let preview = sourcePreview, preview.textSelectionBounds(id: base, time: time) == nil else { return base }
-        return (1...16).lazy.map { base + "-\($0)" }.first { preview.textSelectionBounds(id: $0, time: time) != nil } ?? base
+        return (1...limit).lazy.map { base + "-\($0)" }.first { preview.textSelectionBounds(id: $0, time: time) != nil } ?? base
     }
 
     /// The caption the creator moves or resizes on the preview, in place and size right now.
@@ -4481,7 +4482,13 @@ enum EditorOpenIntent { case warm, open }
                 clips.append(.object(["clip_index": .number(Double(index)), "native_source": .object([
                     "media_id": .string(mediaID), "original": index == 4 ? fifthOriginal : originalValue, "local_required": .bool(true)])]))
             }
-            let pool: [String: JSONValue] = ["base_generation": .string(document.revision.baseGeneration), "clips": .array(clips)]
+            let cardAssets: [JSONValue] = overlays ? document.previewMediaOverlays.map { card in
+                .object(["id": .string(card.id), "kind": .string("media_overlay"),
+                         "media_id": .string("fixture-card-\(card.id)"),
+                         "source_url": .string("https://generated-media-image.invalid/cover.jpg")])
+            } : []
+            let pool: [String: JSONValue] = ["base_generation": .string(document.revision.baseGeneration),
+                                            "clips": .array(clips), "native_assets": .array(cardAssets)]
             UserDefaults.standard.set(try JSONEncoder().encode(pool), forKey: NativeEditorUITestFixtures.gamedayPoolKey)
             let request = DeviceRenderRequest(identity: DeviceRenderIdentity(jobID: projectID, variantID: variantKey ?? "guided_story",
                 recipeRevision: 3, recipeDigest: String(repeating: "a", count: 64)),

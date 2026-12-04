@@ -669,6 +669,7 @@ def compile_caption_layers(
     id_prefix: str = "caption",
     timeline_duration_s: float | None = None,
     look: PhoneCaptionLook | None = None,
+    single_line: bool = False,
 ) -> list[PortableTextLayer]:
     """Compile cloud caption cues into native caption `PortableTextLayer`s.
 
@@ -746,14 +747,24 @@ def compile_caption_layers(
     originals = prepared
     if translation is not None:
         prepared = [{**cue, _TRANSLATION_ORIGIN: index} for index, cue in enumerate(prepared)]
+    from app.services.phone_rollout import caption_row_budget_enabled
+
+    if (
+        single_line
+        and caption_row_budget_enabled()
+        and not (
+            resolved_look.single_word
+            and style == "word"
+            and resolved_look.highlight_spoken_word is not None
+        )
+    ):
+        prepared = _fit_single_line_cues(prepared, resolved_look, canvas=canvas)
     if len(prepared) > MAX_CAPTION_LAYERS:
         raise UnsupportedPhonePlan(
             f"{len(prepared)} caption cues would exceed the phone recipe's "
             f"{MAX_CAPTION_LAYERS}-text-layer cap"
         )
     canvas = PipelineCanvas(width=canvas_width, height=canvas_height)
-    from app.services.phone_rollout import caption_row_budget_enabled
-
     # Switch off (PHONE_CAPTION_ROW_BUDGET_ENABLED): no split round runs, so the compile is the
     # one that shipped before KRI-632 -- one layer per cue, rows gained to clear the mark.
     max_rounds = _MAX_TIME_SPLIT_ROUNDS if caption_row_budget_enabled() else 0
@@ -774,6 +785,10 @@ def compile_caption_layers(
         animate = caption_animation_renderable()
         for index, cue in enumerate(prepared):
             overlay = _base_overlay(cue, resolved_look)
+            if cue.get("_single_line_size") is not None:
+                overlay["text_size_px"] = cue["_single_line_size"]
+                overlay["max_width_frac"] = cue["_single_line_width"]
+                overlay["position_x_frac"] = cue["_single_line_x"]
             phases = cue.get("animation_phases") or resolved_look.default_animation_phases
             phases = phases if animate else None
             if phases is not None:
@@ -825,7 +840,14 @@ def compile_caption_layers(
                     "typewriter" if "typewriter" in (phases["entrance"], phases["exit"]) else "none"
                 )
             else:
-                overlay["effect"] = "fade-in"
+                overlay["effect"] = "none" if cue.get("_single_line_continuation") else "fade-in"
+            if isinstance(overlay.get("animation_phases"), dict):
+                phases = dict(overlay["animation_phases"])
+                if cue.get("_single_line_continuation"):
+                    phases["entrance"] = "none"
+                if cue.get("_single_line_has_next"):
+                    phases["exit"] = "none"
+                overlay["animation_phases"] = phases
             try:
                 layer, _font = compile_text_overlay(overlay, layer_id=layer_id, canvas=canvas)
             except Exception as exc:  # noqa: BLE001 - untrusted transcript/edited cue content
@@ -1946,6 +1968,143 @@ def caption_font_assets(layers: list[PortableTextLayer]) -> dict[str, RenderAsse
             filename = run.font_asset_id.removeprefix("font-")
             assets[run.font_asset_id] = bundled_font_asset(filename, asset_id=run.font_asset_id)
     return assets
+
+
+def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: Any) -> list[dict]:
+    """Fit each spoken cue to one row; split long ones on their word times."""
+    import math
+
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.text_fit import break_wide_run
+
+    result: list[dict] = []
+    for cue in cues:
+        overlay = _base_overlay(cue, look)
+        typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
+        words = str(cue["text"]).split()
+        if not words:
+            result.append(cue)
+            continue
+        requested = float(overlay["text_size_px"])
+        stroke = float(overlay.get("outline_px") or 0)
+        anchor_x = float(overlay.get("position_x_frac", 0.5)) * canvas.width
+        width_limit = cloud._overlay_max_width_px(overlay, canvas)
+        mark = watermark_keepout_rect(canvas.width, canvas.height)
+        anchor_y = float(overlay.get("position_y_frac", 0.5)) * canvas.height
+        if anchor_y + requested >= mark[1] and anchor_y - requested <= mark[3]:
+            left = mark[2] + 2 * stroke
+            minimum_width = canvas.width * 0.2
+            if look.text_anchor == "left":
+                anchor_x = min(max(anchor_x, left), canvas.width * 0.97 - minimum_width)
+                width_limit = min(width_limit, canvas.width * 0.97 - anchor_x)
+            elif look.text_anchor == "right":
+                anchor_x = max(anchor_x, left + minimum_width)
+                width_limit = min(width_limit, anchor_x - left)
+            else:
+                anchor_x = max(anchor_x, left + minimum_width / 2)
+                width_limit = min(width_limit, 2 * (anchor_x - left))
+        width_limit = max(1.0, width_limit - 2 * stroke)
+        floor = min(requested, 44.0)
+        shaped = cloud._auto_shape(typeface, cue["text"], bool(overlay.get("shape_text")))
+        measured: dict[tuple[str, float], float] = {}
+
+        def width(text: str, size: float) -> float:
+            key = (text, size)
+            if key not in measured:
+                font = _caption_font(typeface, size)
+                measured[key] = cloud._measure_line(
+                    font, text, cloud._overlay_letter_spacing_px(overlay, size), shape_text=shaped
+                )
+            return measured[key]
+
+        groups: list[list[str]] = []
+        current: list[str] = []
+        if width(" ".join(words), floor) <= width_limit:
+            groups = [words]
+        else:
+            for word in words:
+                if current and width(" ".join([*current, word]), floor) > width_limit:
+                    groups.append(current)
+                    current = []
+                if width(word, floor) > width_limit:
+                    fragments = break_wide_run(word, lambda part: width(part, floor), width_limit)
+                    groups.extend([[fragment] for fragment in fragments[:-1]])
+                    current = fragments[-1:]
+                else:
+                    current.append(word)
+            if current:
+                groups.append(current)
+        words = [word for group in groups for word in group]
+        word_rows = cue.get("words") or []
+        timed = len(word_rows) == len(words) and all(
+            str(row.get("text") or "").strip() == word
+            for row, word in zip(word_rows, words, strict=True)
+        )
+        start, end = float(cue["start_s"]), float(cue["end_s"])
+        boundaries = []
+        offset = 0
+        for group in groups[:-1]:
+            offset += len(group)
+            if timed:
+                boundaries.append(_finite(word_rows[offset].get("start_s"), start))
+        if timed and any(
+            a >= b for a, b in zip([start, *boundaries], [*boundaries, end], strict=True)
+        ):
+            timed = False
+        # Keep a single size throughout one cue so splitting a line does not make
+        # the captions visibly jump between sizes as the speaker talks.
+        size = requested
+        widest = max(width(" ".join(group), size) for group in groups)
+        while size > 24 and widest > width_limit:
+            size = max(24, min(size - 1, math.floor(size * width_limit / widest)))
+            widest = max(width(" ".join(group), size) for group in groups)
+        cursor = 0
+        for group in groups:
+            next_cursor = cursor + len(group)
+            piece_start = (
+                start
+                if cursor == 0
+                else (
+                    float(word_rows[cursor]["start_s"])
+                    if timed
+                    else start + (end - start) * cursor / len(words)
+                )
+            )
+            piece_end = (
+                end
+                if next_cursor == len(words)
+                else (
+                    float(word_rows[next_cursor]["start_s"])
+                    if timed
+                    else start + (end - start) * next_cursor / len(words)
+                )
+            )
+            text = " ".join(group)
+            piece = {
+                **cue,
+                "text": text,
+                "start_s": piece_start,
+                "end_s": piece_end,
+                "_single_line_size": size,
+                "_single_line_width": (width_limit + 2 * stroke) / canvas.width,
+                "_single_line_x": anchor_x / canvas.width,
+                "_single_line_continuation": cursor > 0,
+                "_single_line_has_next": next_cursor < len(words),
+            }
+            if timed:
+                piece["words"] = word_rows[cursor:next_cursor]
+            elif len(groups) > 1 and word_rows:
+                piece["words"] = [
+                    {
+                        "text": word,
+                        "start_s": piece_start + (piece_end - piece_start) * index / len(group),
+                        "end_s": piece_start + (piece_end - piece_start) * (index + 1) / len(group),
+                    }
+                    for index, word in enumerate(group)
+                ]
+            result.append(piece)
+            cursor = next_cursor
+    return result
 
 
 def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:

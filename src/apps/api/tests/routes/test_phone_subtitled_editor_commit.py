@@ -459,7 +459,8 @@ def test_caption_meta_save_applies_every_field_to_the_compiled_recipe(monkeypatc
     assert layers, "expected caption layers to compile"
     run = layers[0].runs[0]
     assert run.font_asset_id == "font-Montserrat-Bold.ttf"
-    assert run.font_size == pytest.approx(96)
+    assert 44 <= run.font_size <= 96  # The chosen size is fitted to keep this line unwrapped.
+    assert len({r.baseline_y for r in layers[0].runs}) == 1
     assert run.fill.red == pytest.approx(0x11 / 255)
     assert run.fill.green == pytest.approx(0x22 / 255)
     assert run.fill.blue == pytest.approx(0x33 / 255)

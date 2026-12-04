@@ -13426,6 +13426,9 @@ def _run_phone_subtitled_job(
                                 # KRI-1117: nor is the photo behind the speaker a card.
                                 | background_reserved,
                                 video_supported=video_overlays_enabled,
+                                fullscreen_fallback=bool(
+                                    settings.phone_subtitled_fullscreen_overlays_enabled
+                                ),
                                 spoken_language=overlay_spoken_lang,
                                 **(
                                     {"creator_request": _creator_request_text(all_candidates)}

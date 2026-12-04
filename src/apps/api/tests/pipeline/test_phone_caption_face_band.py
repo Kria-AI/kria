@@ -123,9 +123,14 @@ def _crosses(layer, band: tuple[float, float]) -> bool:
     return top < band[1] * 1920 and bottom > band[0] * 1920
 
 
-def _compile(cues, look=None):
+def _compile(cues, look=None, *, single_line=False):
     return compile_caption_layers(
-        cues, canvas_width=1080, canvas_height=1920, style="word", look=look
+        cues,
+        canvas_width=1080,
+        canvas_height=1920,
+        style="word",
+        look=look,
+        single_line=single_line,
     )
 
 
@@ -183,10 +188,10 @@ def test_a_low_face_moves_the_caption_band_off_it_and_a_clear_face_leaves_it(mon
 
     # Negative control: a face sitting where the default band is, captions cross it.
     low_band = (0.70, 0.86)
-    assert any(_crosses(layer, low_band) for layer in _compile(cues))
+    assert any(_crosses(layer, low_band) for layer in _compile(cues, single_line=True))
     look, receipt = _face_band_look(monkeypatch, cues, _sampler(*low_band))
     assert receipt["status"] == "moved" and receipt["face_collision"] is False
-    assert not any(_crosses(layer, low_band) for layer in _compile(cues, look))
+    assert not any(_crosses(layer, low_band) for layer in _compile(cues, look, single_line=True))
 
     # The T1 band is already clear: nothing moves.
     look, receipt = _face_band_look(monkeypatch, cues, _sampler(0.5175, 0.736))

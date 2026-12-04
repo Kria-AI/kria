@@ -923,3 +923,89 @@ def test_wide_caption_fonts_never_ink_the_mark(font):
                 look=_look(y_frac, font_family=font),
             )
             assert _ink_pixels_under_the_mark(layers, font_family=font) == 0, (style, y_frac)
+
+
+# Captions should remain on one row while preserving the spoken text.
+# Turkish glyphs, fit different fonts, preserve every word and its timing, avoid
+# shrinking a long cue below readable size, and keep karaoke timing intact.
+@pytest.mark.parametrize("family", ["Montserrat Bold", "Inter"])
+@pytest.mark.parametrize("style", ["sentence", "word"])
+def test_caption_uses_one_visible_row_for_the_creator_line(family, style):
+    words = ["İstanbul'daki", "yeni", "oyuncuyla", "ilgileniyor."]
+    cues = [
+        {
+            "id": "line",
+            "text": " ".join(words),
+            "start_s": 0.0,
+            "end_s": 2.0,
+            "words": [_word(w, i * 0.4, (i + 1) * 0.4) for i, w in enumerate(words)],
+        }
+    ]
+    look = PhoneCaptionLook(font_family=family, text_size_px=78, max_width_frac=0.68)
+    layers = compile_caption_layers(
+        cues, canvas_width=1080, canvas_height=1920, style=style, look=look, single_line=True
+    )
+    assert layers
+    assert all(len({round(run.baseline_y, 2) for run in layer.runs}) == 1 for layer in layers)
+    assert " ".join(run.text for layer in layers for run in layer.runs).split() == words
+    assert min(run.font_size for layer in layers for run in layer.runs) >= 32
+    assert layers[0].start == pytest.approx(0)
+    assert layers[-1].end == pytest.approx(2)
+
+
+def test_long_caption_is_split_in_time_without_losing_words():
+    words = (
+        "The extraordinarily complicated football transfer discussion "
+        "needs a much longer caption to be readable"
+    ).split()
+    cues = [
+        {
+            "id": "line",
+            "text": " ".join(words),
+            "start_s": 0.0,
+            "end_s": 8.0,
+            "words": [_word(w, i * 0.5, (i + 1) * 0.5) for i, w in enumerate(words)],
+        }
+    ]
+    look = PhoneCaptionLook(font_family="Montserrat Bold", text_size_px=78, max_width_frac=0.68)
+    layers = compile_caption_layers(
+        cues, canvas_width=1080, canvas_height=1920, look=look, single_line=True
+    )
+    assert len(layers) > 1
+    assert all(len({round(run.baseline_y, 2) for run in layer.runs}) == 1 for layer in layers)
+    assert " ".join(run.text for layer in layers for run in layer.runs).split() == words
+    assert min(run.font_size for layer in layers for run in layer.runs) >= 32
+    assert layers[0].start == pytest.approx(0)
+    assert layers[-1].end == pytest.approx(8)
+    assert all(a.end == pytest.approx(b.start) for a, b in zip(layers, layers[1:]))
+
+
+def test_unusually_long_word_stays_on_one_row():
+    word = "extraordinary" * 12
+    layers = compile_caption_layers(
+        [{"text": word, "start_s": 0.0, "end_s": 2.0}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=PhoneCaptionLook(font_family="Montserrat Bold", text_size_px=78, max_width_frac=0.68),
+        single_line=True,
+    )
+    assert len(layers) > 1
+    assert all(len({round(run.baseline_y, 2) for run in layer.runs}) == 1 for layer in layers)
+    assert "".join(run.text for layer in layers for run in layer.runs) == word
+    assert all(0 <= run.x <= 1080 for layer in layers for run in layer.runs)
+
+
+def test_continuations_of_a_split_caption_do_not_fade_out_or_restart_the_entrance():
+    text = (
+        "The extraordinarily complicated football transfer discussion "
+        "needs a much longer caption to be readable"
+    )
+    layers = compile_caption_layers(
+        [{"text": text, "start_s": 0.0, "end_s": 8.0}],
+        canvas_width=1080,
+        canvas_height=1920,
+        look=PhoneCaptionLook(font_family="Montserrat Bold", text_size_px=78, max_width_frac=0.68),
+        single_line=True,
+    )
+    assert len(layers) > 1
+    assert all(layer.effect != "fade-in" for layer in layers[1:])

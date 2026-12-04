@@ -153,6 +153,19 @@ final class NativeEditorSourcesTests: XCTestCase {
         XCTAssertNil(NativeEditorBaseSource(variant: variant, document: document))
     }
 
+    // A Talking source pool may contain generated pictures beside the one speaking video.
+    // Those pictures must not make the editable video disappear, and two videos remain ambiguous.
+    func testPhoneTalkingSourcePoolWithGeneratedPicturesKeepsTheSpeaker() throws {
+        let json = #"{"base_generation":"g","clips":[{"clip_index":0,"kind":"video","native_source":null},{"clip_index":1,"kind":"image","native_source":null},{"clip_index":2,"kind":"image","native_source":null}]}"#
+        let pool = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(json.utf8))
+        let variant: [String: JSONValue] = ["resolved_archetype": .string("subtitled"), "render_destination": .string("device")]
+        let document = EditorDocument(capabilities: ["timeline": .init(editable: false)], revision: .init(baseGeneration: "g"))
+        XCTAssertEqual(NativePhoneTalkingSource.sourceIndices(variant: variant, document: document, pool: pool, lanesEditable: true), [0])
+        let ambiguous = #"{"base_generation":"g","clips":[{"clip_index":0,"kind":"video"},{"clip_index":1,"kind":"video"}]}"#
+        let twoVideos = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(ambiguous.utf8))
+        XCTAssertNil(NativePhoneTalkingSource.sourceIndices(variant: variant, document: document, pool: twoVideos, lanesEditable: true))
+    }
+
     func testPhoneTalkingEditLocksItsOneSourceAsTheVideoClip() throws {
         var variant: [String: JSONValue] = ["resolved_archetype": .string("subtitled"),
             "render_destination": .string("device")]

@@ -165,6 +165,23 @@ import KriaMediaEngine
         return (url, try SHA256Fingerprinter().fingerprint(file: url))
     }
 
+    private func captionPartDefects(_ parts: [PortableTextLayer], cue: EditorCaptionCue) -> [String] {
+        guard let first = parts.first, let last = parts.last else { return ["missing cue"] }
+        var defects: [String] = []
+        if abs(first.start - cue.startS) > 0.001 || abs(last.end - cue.endS) > 0.001 ||
+            zip(parts, parts.dropFirst()).contains(where: { abs($0.0.end - $0.1.start) > 0.001 }) {
+            defects.append("cue timing changed")
+        }
+        if parts.flatMap(\.runs).map(\.text).joined(separator: " ").split(whereSeparator: \.isWhitespace) !=
+            cue.text.split(whereSeparator: \.isWhitespace) {
+            defects.append("cue wording changed")
+        }
+        if parts.contains(where: { Set($0.runs.map(\.baselineY)).count != 1 }) {
+            defects.append("cue wrapped")
+        }
+        return defects
+    }
+
     /// The edit as the phone compiles it: the live preview and its own export.
     private func phoneFrames(_ testCase: Case, fixture: Fixture, directory: URL) async throws -> (live: [Frame], exported: [Frame]) {
         let duration = try XCTUnwrap(fixture.cues.map(\.endS).max()) + 0.1
@@ -181,7 +198,6 @@ import KriaMediaEngine
         let items = fixture.cues.map { NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: $0.id), start: $0.startS, end: $0.endS) }
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
         let program = try compiler.compile(document: document, clips: [clip], items: items, sources: [0: source], deviceCaptions: true)
-        XCTAssertEqual(program.recipe.textLayers.count, fixture.cues.count, testCase.name)
 
         let output = directory.appendingPathComponent("\(testCase.name)-preview-export.mp4")
         _ = try await AVFoundationLocalExporter(
@@ -190,15 +206,29 @@ import KriaMediaEngine
         ).export(recipe: program.recipe, assetURLs: program.assetURLs, outputURL: output)
         let preview = try await AVPlayerPreviewComposer(branding: .none).makePreview(recipe: program.recipe, assetURLs: program.assetURLs)
         var live: [Frame] = [], exported: [Frame] = []
+        var testedDroppedPart = false
         for (index, cue) in fixture.cues.enumerated() {
-            let time = cue.startS + restOffset
-            live.append(try await frame(asset: preview.playerItem.asset, composition: preview.playerItem.videoComposition, at: time,
-                                        cueIndex: index, label: cue.id, text: cue.text, canvas: testCase.canvas,
-                                        jpeg: directory.appendingPathComponent("\(testCase.name)-preview-\(cue.id).jpg")))
-            exported.append(try await frame(asset: AVURLAsset(url: output), composition: nil, at: time,
-                                            cueIndex: index, label: cue.id, text: cue.text, canvas: testCase.canvas,
-                                            jpeg: directory.appendingPathComponent("\(testCase.name)-preview-export-\(cue.id).jpg")))
+            let parts = program.recipe.textLayers.filter { cue.startS <= $0.start && $0.start < cue.endS }
+                .sorted { $0.start < $1.start }
+            XCTAssertEqual(captionPartDefects(parts, cue: cue), [], "\(testCase.name) \(cue.id)")
+            if parts.count > 1 {
+                let missing = captionPartDefects(Array(parts.dropFirst()), cue: cue)
+                XCTAssertTrue(missing.contains("cue timing changed") && missing.contains("cue wording changed"),
+                              "\(testCase.name) accepts a dropped caption part")
+                testedDroppedPart = true
+            }
+            for part in parts {
+                let time = part.start + min(restOffset, (part.end - part.start) * 0.8)
+                let text = part.runs.map(\.text).joined(separator: " ")
+                live.append(try await frame(asset: preview.playerItem.asset, composition: preview.playerItem.videoComposition, at: time,
+                                            cueIndex: index, label: part.id, text: text, canvas: testCase.canvas,
+                                            jpeg: directory.appendingPathComponent("\(testCase.name)-preview-\(part.id).jpg")))
+                exported.append(try await frame(asset: AVURLAsset(url: output), composition: nil, at: time,
+                                                cueIndex: index, label: part.id, text: text, canvas: testCase.canvas,
+                                                jpeg: directory.appendingPathComponent("\(testCase.name)-preview-export-\(part.id).jpg")))
+            }
         }
+        XCTAssertTrue(testedDroppedPart, "\(testCase.name) did not exercise split caption coverage")
         try? FileManager.default.removeItem(at: output)
         return (live, exported)
     }

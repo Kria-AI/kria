@@ -775,6 +775,7 @@ def test_an_editor_save_and_reopen_keeps_her_captions_beside_her(monkeypatch):
         canvas_height=1920,
         style="word",
         look=caption_look_from_variant(variant),
+        single_line=True,
     )
 
     # Flattened: pytest.approx does not compare nested tuples on every pytest version CI runs.
