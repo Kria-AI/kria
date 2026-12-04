@@ -137,6 +137,7 @@ render should use. "Original" is the video the creator picked. "Baked" is the ta
 | I35 | The capability is gone at Use take. | The original is used; `take_synced` is never sent without the capability. |
 | I36 | A project that never paused changes its requests or ids. | Same requests and ids as before. |
 | I37 | The render starts while the take-length file is still being analysed, so the background is dropped. | The upload stays "in progress" until the pool row is ready, failed, or a time limit passes, which holds Create. |
+| I38 | The app is killed while Use take hands the take over; the next opening finishes the intake and states the original, or nothing, for a take that has its own file. | Whichever path finishes the intake records which file that take wants, once. A later call never changes it back after a fallback. |
 
 ## Known limits (iPhone)
 

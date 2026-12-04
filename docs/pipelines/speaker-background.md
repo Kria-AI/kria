@@ -489,7 +489,7 @@ backgrounds.
 | Playback | `BackgroundPlaybackGate` is the one answer (session live and no creator hold), so a camera frame arriving after a gap never undoes a hold. |
 | Log | `TeleprompterTakeManifest.backgroundPause` (absent unless the creator tapped): `{take_s, source_s, state}` events, take time from the movie output's start, the source position read from the player. Saved at every tap. |
 | Bake | After Review opens (after any Cinematic bake, sharing the export slot). `BackgroundPauseTimeline.spans` is the segment math; `LiveBackgroundPauseBaker` writes upright H.264/BT.709 MP4, 30 fps, at most 1080x1920 and 500 MB, exactly as long as the take. Use take waits for it. A failure keeps the original and says so. |
-| Statement | Once a take-length file was used in a project, `background-statement.json` records the file the last used take wants, and every later take states its own (the original without `take_synced`, with an event id that includes the take). A 404 `speaker_background_pause_unavailable` falls back to the original. |
+| Statement | Once a take-length file was used in a project, `background-statement.json` records the file the last used take wants, and every later take states its own (the original without `take_synced`, with an event id that includes the take). It is recorded once per take on whichever path finishes the intake. A 404 `speaker_background_pause_unavailable` falls back to the original. |
 | Upload | The take-length upload stays "in progress" after registration until its pool row is ready, failed or about ten minutes pass, so Create does not start a render that would drop it. |
 
 Tests: `TeleprompterBackgroundPauseTests`, `TeleprompterBackgroundBakeTests` (bakes a frame-counter movie in the

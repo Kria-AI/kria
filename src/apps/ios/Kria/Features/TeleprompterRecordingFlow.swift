@@ -528,8 +528,14 @@ typealias BackgroundIntake = (SpeakerBackgroundReference, URL) async -> Backgrou
     /// Hands the take's background file to the visual upload once, then (re)states which visual it is. Either failing is a
     /// note: the take stays attached.
     func uploadBackgroundIfNeeded() async {
+        // Use take and a later opening that finishes it both come through here, so the take's own file is settled here.
+        var dropped = false
+        if let take = selectedTake ?? pendingTake, take.status == .attaching || take.status == .accepted {
+            dropped = recordBackgroundStatement(for: take)
+        }
         await handOverBackground()
         await stateOwedBackground()
+        if dropped { backgroundNote = backgroundNote ?? Self.pausesDroppedMessage }
     }
 
     /// Finishes what the server has not heard yet, at the opening of the camera: a file that never reached the upload
@@ -608,8 +614,8 @@ typealias BackgroundIntake = (SpeakerBackgroundReference, URL) async -> Backgrou
         try? store.save(backgroundStatement: plain)
     }
 
-    /// At Use take: once a take-length movie is involved, remember which file this take wants stated. Returns whether
-    /// the creator paused and the pauses will not be used.
+    /// Once a take-length movie is involved, remember which file a used take wants stated: once per take, so a later
+    /// call never undoes a fallback. Returns whether the creator paused and the pauses will not be used.
     private func recordBackgroundStatement(for take: TeleprompterTakeManifest) -> Bool {
         guard speakerBackgroundEnabled, let original = take.speakerBackground else { return false }
         var baked: SpeakerBackgroundReference?
@@ -622,7 +628,7 @@ typealias BackgroundIntake = (SpeakerBackgroundReference, URL) async -> Backgrou
         let previous = store.loadBackgroundStatement()
         guard baked != nil || previous != nil else { return dropped }
         let file = baked ?? original
-        guard previous?.takeID != take.id || previous?.file != file else { return dropped }
+        guard previous?.takeID != take.id else { return dropped }
         var next = TeleprompterBackgroundStatement(takeID: take.id, file: file, original: original)
         next.uploaded = baked == nil && originalWasUploaded(original)
         guard (try? store.save(backgroundStatement: next)) != nil else { return dropped }
@@ -983,11 +989,7 @@ typealias BackgroundIntake = (SpeakerBackgroundReference, URL) async -> Backgrou
             // The take is handed over first and never waits on, or fails because of, its background: the background
             // goes up after the spinner, so the creator is not held for a second file.
             if case .failed = result { return }
-            let pausesDropped = recordBackgroundStatement(for: take)
-            backgroundHandover = Task {
-                await Perf.measureAsync("talk.use.backgroundUpload") { await uploadBackgroundIfNeeded() }
-                if pausesDropped { backgroundNote = backgroundNote ?? Self.pausesDroppedMessage }
-            }
+            backgroundHandover = Task { await Perf.measureAsync("talk.use.backgroundUpload") { await uploadBackgroundIfNeeded() } }
         } catch { self.error = String(localized: "Your video is kept, but its details couldn’t be saved. Try again.") }
     }
 

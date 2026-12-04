@@ -436,6 +436,43 @@ import XCTest
         XCTAssertNotEqual(server.sent[0].eventID, server.sent[1].eventID)
         XCTAssertEqual(flow.backgroundNote, TeleprompterRecordingFlow.pausesDroppedMessage)
         XCTAssertEqual(flow.store.loadBackgroundStatement()?.stated, true)
+        await flow.uploadBackgroundIfNeeded()
+        XCTAssertEqual(server.sent.count, 2, "the refused file is not offered again")
+    }
+
+    /// I38: the app was killed while Use take handed the take over; the next opening learns it was attached.
+    private func finishInterruptedIntake(_ take: TeleprompterTakeManifest, in flow: TeleprompterRecordingFlow,
+                                         project: UUID) async throws -> TeleprompterRecordingFlow {
+        var saved = try XCTUnwrap(try flow.store.loadManifests().first { $0.id == take.id })
+        saved.status = .attaching; saved.slot = .pending; saved.intakeAttempted = true
+        try flow.store.save(manifest: saved)
+        let reopened = makeFlow(project: project)
+        await reopened.load()
+        reopened.apply(.attached)
+        await reopened.uploadBackgroundIfNeeded()
+        return reopened
+    }
+
+    func testAnIntakeFinishedAtTheNextOpeningStillStatesTheTakesOwnFile() async throws {
+        let project = UUID()
+        let first = makeFlow(project: project)
+        try await pick(first)
+        let original = try XCTUnwrap(first.background?.reference)
+        let paused = try pausedTake(first)
+        try await wait { first.selectedTake?.backgroundPause?.bake == .baked }
+        let baked = try XCTUnwrap(first.selectedTake?.backgroundPause?.output)
+        _ = try await finishInterruptedIntake(paused, in: first, project: project)
+        XCTAssertEqual(server.uploads, [baked])
+        XCTAssertEqual(server.sent.map(\.takeSynced), [true])
+
+        // The next take has no pause: it must not inherit the pauses already stated.
+        let second = makeFlow(project: project)
+        await second.load()
+        try await wait { second.livePreview != nil }
+        let plain = try plainTake(second)
+        _ = try await finishInterruptedIntake(plain, in: second, project: project)
+        XCTAssertEqual(server.uploads, [baked, original])
+        XCTAssertEqual(server.sent.last?.eventID, "speaker-bg-set-\(original.id.uuidString)-\(plain.id.uuidString)")
     }
 
     func testAnUploadThatDidNotHappenIsFinishedAtTheNextOpening() async throws {
