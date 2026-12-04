@@ -90,7 +90,7 @@ celery_app = Celery(
         "app.tasks.editor_sources",
         # Deliberately NOT in MAINTENANCE_TASK_NAMES: repair_job_poster downloads
         # a full MP4 into the RAM-backed /tmp, which is exactly the workload that
-        # OOM'd the 1GB `light`/Beat machine on 2026-08-02. It is dispatched with
+        # OOM'd the then-1GB `light`/Beat machine on 2026-08-02. It is dispatched with
         # an explicit `queue=settings.poster_repair_queue` instead.
         "app.tasks.poster_repair",
         "app.tasks.scene_render",
