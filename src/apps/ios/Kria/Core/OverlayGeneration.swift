@@ -64,6 +64,8 @@ struct OverlayProposal: Codable, Identifiable, Sendable {
 }
 
 struct OverlayPlan: Codable, Sendable {
+    /// The server plans at most this many for protocol `DENSE_OVERLAY_PLAN_PROTOCOL` and later.
+    static let maxOverlays = 20
     var documentFingerprint: String
     let baseGeneration: String
     var overlays: [OverlayProposal]

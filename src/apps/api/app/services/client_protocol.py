@@ -183,6 +183,10 @@ SLIDE_PICTURE_DIRECTION_PROTOCOL = 68
 # scene's row (it also names sceneSegments).
 SCENE_SEGMENTS_PROTOCOL = 69
 
+# KRI-1746: the first build that accepts an editor overlay plan of up to 20 rows. Older builds
+# refuse a whole plan of more than six, so they are still planned at most six.
+DENSE_OVERLAY_PLAN_PROTOCOL = 70
+
 
 def caption_style_scope_supported() -> bool:
     protocol = current_client_protocol()
