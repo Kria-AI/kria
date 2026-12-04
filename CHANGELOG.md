@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.128.0] - 2026-12-04
+
+### Changed
+- fix(overlays): keep picture transparency on phone edits (KRI-1745) (#2666) <!-- release-pr: 2666 -->
+
 ## [0.91.127.0] - 2026-12-03
 
 ### Changed
