@@ -27,7 +27,7 @@ from app.worker import celery_app
 log = structlog.get_logger()
 
 # A render-worker queue, so publishing wakes the autostopped worker (worker.py's
-# before_task_publish hook) and the render never lands on the 1 GB `light` machine.
+# before_task_publish hook) and the render never lands on the `light` machine.
 SCENE_RENDER_QUEUE = "overlay-jobs"
 
 

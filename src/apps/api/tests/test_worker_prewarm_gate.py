@@ -119,7 +119,7 @@ def test_analysis_queues_are_consumed_only_by_the_unified_worker():
 def test_visuals_queue_has_the_same_consumers_as_autoplace_jobs():
     """Visuals analysis is split out of autoplace-jobs only for fairness; it must
     keep every consumer autoplace-jobs has, and the media download never belongs
-    on the 1GB light machine."""
+    on the light machine."""
     for process in ("worker", "light"):
         queues = _fly_toml_queues(process)
         assert ("visuals-analysis" in queues) == ("autoplace-jobs" in queues), process
