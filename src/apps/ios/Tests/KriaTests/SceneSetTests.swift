@@ -425,6 +425,20 @@ final class SceneSetTests: XCTestCase {
         XCTAssertEqual(client.calls.count, 61, "the scene is asked again after its rounds run out, until it settles")
     }
 
+    func testAMakeThatNeverSettlesStopsAfterItsResumes() async throws {
+        let client = FakeSceneClient()
+        client.makeAnswers["s1/a"] = [.makingForever]
+        let coordinator = coordinator(client)
+        coordinator.reconcile([sceneSet(phase: "making", [row("a", "making")])])
+        var seen = -1
+        for _ in 0..<200 where client.calls.count != seen {
+            seen = client.calls.count
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls.count, 60 * 4, "the first pass and three more, then nothing until the set changes")
+    }
+
     private func waitingRow(_ id: String, frames: String? = nil) -> [String: Any] {
         var waiting = row(id, "making")
         waiting["waits_for_video"] = true
@@ -639,7 +653,7 @@ final class SceneSetTests: XCTestCase {
 }
 
 private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
-    enum Answer { case making, waiting, ready, failed }
+    enum Answer { case making, makingForever, waiting, ready, failed }
     private let lock = NSLock()
     private var recorded: [String] = []
     private var inFlight = 0
@@ -691,13 +705,13 @@ private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
             if makeOffline > 0 { makeOffline -= 1; return (true, .ready) }
             var queue = makeAnswers["\(setID)/\(sceneID)"] ?? [.ready]
             // A scene that waits for the video keeps saying so, as the server does until a video exists.
-            let next = queue.isEmpty ? Answer.ready : queue == [.waiting] ? .waiting : queue.removeFirst()
+            let next = queue.isEmpty ? Answer.ready : [[.waiting], [.makingForever]].contains(queue) ? queue[0] : queue.removeFirst()
             makeAnswers["\(setID)/\(sceneID)"] = queue
             return (false, next)
         }
         if outcome.offline { throw APIError.offline }
         if outcome.answer == .waiting { return waiting(setID, scene: sceneID) }
-        let state: SceneSet.Scene.State = outcome.answer == .making ? .making : (outcome.answer == .ready ? .ready : .failed)
+        let state: SceneSet.Scene.State = [.making, .makingForever].contains(outcome.answer) ? .making : (outcome.answer == .ready ? .ready : .failed)
         return set(setID, phase: state == .making ? .making : .done, scene: sceneID, state: state)
     }
 

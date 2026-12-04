@@ -36,6 +36,9 @@ enum SceneWordsState: Equatable, Sendable {
 /// Each of them writes the same draft, so a set runs one at a time.
 @MainActor final class SceneSetCoordinator: ObservableObject {
     private static let maxRounds = 60
+    /// Passes of `maxRounds` a scene gets after its first, enough to outlast the server's 480 s make lease. A scene still
+    /// being made after them waits for the next set change or relaunch, as before.
+    private static let maxResumes = 3
 
     private enum Work: Equatable {
         case make(scene: String)
@@ -69,6 +72,7 @@ enum SceneWordsState: Equatable, Sendable {
     @Published private(set) var words: [String: SceneWordsState] = [:]
 
     private var started: Set<String> = []
+    private var resumes: [String: Int] = [:]
     private var queues: [String: [Work]] = [:]
     private var tasks: [String: Task<Void, Never>] = [:]
 
@@ -398,7 +402,8 @@ enum SceneWordsState: Equatable, Sendable {
 
     /// Repeats the make while the scene is still being made, and while the phone is offline. A scene that waits for the
     /// video is made: nothing more is asked, so the set's next scene starts. Rounds that run out try again a little later,
-    /// after the set's other scenes: the server may be waiting out a lease longer than the rounds.
+    /// after the set's other scenes, up to `maxResumes` times: the server may be waiting out a lease longer than the
+    /// rounds.
     private func make(_ setID: String, _ sceneID: String) async {
         let key = Self.key(setID, sceneID)
         var settled = false
@@ -415,7 +420,15 @@ enum SceneWordsState: Equatable, Sendable {
             }
             try? await Task.sleep(for: retryDelay)
         }
-        if !settled { started.remove(key); resumeLater() }
+        if settled {
+            resumes[key] = nil
+        } else {
+            started.remove(key)
+            if resumes[key, default: 0] < Self.maxResumes {
+                resumes[key, default: 0] += 1
+                resumeLater()
+            }
+        }
         await refresh()
         retrying.remove(key)
     }
