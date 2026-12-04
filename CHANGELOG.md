@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.136.0] - 2026-12-04
+
+### Fixed
+- fix(kria): rerun a lost chat turn at once and give light 2GB (KRI-1744) (#2674) <!-- release-pr: 2674 -->
+
 ## [0.91.135.0] - 2026-12-04
 
 ### Fixed
