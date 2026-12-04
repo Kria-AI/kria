@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.138.0] - 2026-12-04
+
+### Changed
+- feat(ios): make all pictures, then pick which to place (KRI-1754) (#2675) <!-- release-pr: 2675 -->
+
 ## [0.91.137.0] - 2026-12-04
 
 ### Changed
