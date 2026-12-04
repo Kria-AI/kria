@@ -99,10 +99,13 @@ def _speech_density(input: OverlayPlanInput) -> str:  # noqa: A002
         "its end, each starting on a short quoted phrase from that speech that names or "
         "describes something a viewer could picture or read. That is a person or thing, and "
         "also an action, quality, comparison or plan, shown as a generic object or scene. "
-        "Prefer pictures; use text for stated prices, figures and rankings. Skip greetings and "
-        "sign-offs, never repeat a picture, and plan fewer only when the speech runs out of "
+        "Every moment is a picture row, except that a spoken number may be a text row showing "
+        "just that number. Skip greetings and sign-offs, never repeat a picture, and plan "
+        "fewer only when the speech runs out of "
         "such moments, never filler. Whenever an asset in assets shows the named person or "
         "thing, use it as library_asset instead of generating a picture of them. "
+        "Write each image row's prompt as a full description of what is seen: the subject, "
+        "what it is doing and where. The spoken phrase alone is never a prompt. "
     )
 
 
