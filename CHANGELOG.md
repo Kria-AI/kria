@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.141.0] - 2026-12-04
+
+### Fixed
+- fix(ios): "Let Kria decide" opens the editor's picture planner instead of three fixed prompts (KRI-1759) (#2678) <!-- release-pr: 2678 -->
+
 ## [0.91.140.0] - 2026-12-04
 
 ### Changed
