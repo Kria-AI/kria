@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.133.0] - 2026-12-04
+
+### Changed
+- fix(scenes): make every planned scene before the first video (#2668) <!-- release-pr: 2668 -->
+
 ## [0.91.132.0] - 2026-12-04
 
 ### Changed
