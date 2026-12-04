@@ -189,7 +189,7 @@ import XCTest
 
     func testUseTakeHandsOverTheClipFirstThenTheBackgroundOnce() async throws {
         let calls = Calls()
-        let flow = try finalizedFlow(calls: calls) { [self] _, reference, url in
+        let flow = try finalizedFlow(calls: calls) { [self] reference, url in
             calls.order.append("background:\(FileManager.default.fileExists(atPath: url.path))")
             return .queued(selection(for: reference))
         }
@@ -208,7 +208,7 @@ import XCTest
 
     func testAFailedBackgroundUploadStillAttachesTheTakeAndSaysSo() async throws {
         let calls = Calls()
-        let flow = try finalizedFlow(calls: calls) { _, _, _ in calls.order.append("background"); return .failed("No connection.") }
+        let flow = try finalizedFlow(calls: calls) { _, _ in calls.order.append("background"); return .failed("No connection.") }
         await flow.useTake { _, _ in .attached }
         await flow.finishBackgroundHandover()
         XCTAssertTrue(flow.attachmentFinished, "the take is attached whatever happens to the background")
@@ -223,7 +223,7 @@ import XCTest
 
     func testAFailedClipIntakeNeverTouchesTheBackground() async throws {
         let calls = Calls()
-        let flow = try finalizedFlow(calls: calls) { _, _, _ in calls.order.append("background"); return .failed("x") }
+        let flow = try finalizedFlow(calls: calls) { _, _ in calls.order.append("background"); return .failed("x") }
         await flow.useTake { _, _ in .failed("Couldn’t add this take.") }
         await flow.finishBackgroundHandover()
         XCTAssertEqual(calls.order, [])
@@ -234,7 +234,7 @@ import XCTest
     func testNoBackgroundOrCapabilityOffMeansNoBackgroundUpload() async throws {
         for (enabled, picked) in [(true, false), (false, true)] {
             let calls = Calls()
-            let flow = try finalizedFlow(enabled: enabled, withBackground: picked, calls: calls) { _, _, _ in calls.order.append("background"); return .failed("x") }
+            let flow = try finalizedFlow(enabled: enabled, withBackground: picked, calls: calls) { _, _ in calls.order.append("background"); return .failed("x") }
             await flow.useTake { _, _ in .queued }
             await flow.finishBackgroundHandover()
             XCTAssertEqual(calls.order, [], "enabled \(enabled), picked \(picked)")
@@ -244,7 +244,7 @@ import XCTest
 
     func testAMissingBackgroundFileIsANoteNotAFailure() async throws {
         let calls = Calls()
-        let flow = try finalizedFlow(calls: calls) { _, _, _ in calls.order.append("background"); return .failed("x") }
+        let flow = try finalizedFlow(calls: calls) { _, _ in calls.order.append("background"); return .failed("x") }
         let reference = try XCTUnwrap(flow.selectedTake?.speakerBackground)
         try FileManager.default.removeItem(at: flow.store.backgroundFileURL(for: reference))
         await flow.useTake { _, _ in .attached }
@@ -370,7 +370,7 @@ import XCTest
     private func statedFlow(_ statements: Statements, project: UUID = UUID(), picked: Bool = true) throws -> TeleprompterRecordingFlow {
         let flow = TeleprompterRecordingFlow(accountID: "test", projectID: project, root: root, photoSaver: DiscardingSaver(), prewarmer: idlePrewarmer(),
                                              speakerBackgroundEnabled: true,
-                                             backgroundIntake: { [self] _, reference, _ in .queued(selection(for: reference)) },
+                                             backgroundIntake: { [self] reference, _ in .queued(selection(for: reference)) },
                                              backgroundStatement: { statements.next($0) },
                                              makeBackgroundProvider: { _, _ in FakeProvider() })
         if picked { flow.chooseBackground(from: try pickedFile(), kind: .image) }

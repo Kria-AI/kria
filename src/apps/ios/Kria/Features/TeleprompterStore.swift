@@ -37,6 +37,9 @@ struct TeleprompterTakeManifest: Codable, Equatable, Sendable, Identifiable {
     /// KRI-1160: set when Cinematic was on for this take, and where its bake stands. Until it is settled the movie is
     /// the raw Cinematic one; the bake replaces it in place. Optional so older manifests decode unchanged.
     var cinematic: CinematicBakeState?
+    /// KRI-1752: the creator paused the video background during this take. Optional so older manifests decode
+    /// unchanged, and omitted from the JSON when nil.
+    var backgroundPause: TakeBackgroundPause?
 
     init(id: UUID = UUID(), fileName: String? = nil, status: TeleprompterTakeStatus = .capturing,
          interrupted: Bool = false, capturedAt: Date = .now, script: TeleprompterScriptDraft, intakeID: UUID = UUID(),

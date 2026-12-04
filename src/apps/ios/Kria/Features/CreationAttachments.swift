@@ -344,6 +344,7 @@ struct AttachmentSheet: View {
                         intakeSignals: model.uploads.$records.map { _ in }
                             .merge(with: model.uploads.$failures.map { _ in }).eraseToAnyPublisher(),
                         speakerBackgroundEnabled: speakerBackgroundAvailable,
+                        speakerBackgroundPauseEnabled: speakerBackgroundPauseAvailable,
                         backgroundIntake: useCameraBackground,
                         backgroundStatement: stateSpeakerBackground,
                         startsWithScript: launch.startsWithScript,
@@ -650,9 +651,16 @@ struct AttachmentSheet: View {
         return process.arguments.contains("-ui-testing-chat") && process.arguments.contains("-ui-testing-speaker-background")
     }
 
+    /// KRI-1752: the tap that pauses a video background while recording. UI and hardware tests force it on.
+    private var speakerBackgroundPauseAvailable: Bool {
+        if capabilities?.speakerBackgroundPauseEnabled == true { return true }
+        let process = ProcessInfo.processInfo
+        return process.arguments.contains("-ui-testing-chat") && process.arguments.contains("-ui-testing-speaker-background-pause")
+    }
+
     /// Uploads the background the creator filmed in front of, as a visual, after the take itself was handed to intake.
     /// The recording stays raw; the server decides what the picture is for. A failure never un-attaches the take.
-    private func useCameraBackground(_ take: TeleprompterTakeManifest, _ reference: SpeakerBackgroundReference, _ url: URL) async -> BackgroundIntakeResult {
+    private func useCameraBackground(_ reference: SpeakerBackgroundReference, _ url: URL) async -> BackgroundIntakeResult {
         guard let itemID else { return .failed(String(localized: "This edit isn’t ready for a background yet.")) }
         let selection = CameraBackgroundSelection(projectID: projectID, itemID: itemID, recordID: reference.id,
                                                   kind: reference.kind, fileName: reference.fileName)
@@ -661,6 +669,8 @@ struct AttachmentSheet: View {
             return .queued(selection)
         }
         model.uploads.dismissFailure(id: reference.id)
+        // KRI-1752: a take-length movie takes a while to analyse, and a render that starts first would drop it.
+        if reference.takeSynced == true { model.uploads.holdUntilReady(recordID: reference.id) }
         let accepted = await model.uploads.enqueue(fileURL: url, projectID: projectID, source: .files, consentGiven: true,
             purpose: uploadDestination(for: .visual) == .phone ? .analysisProxy : .cloudRenderSource,
             role: .visual, itemID: itemID, limit: mediaLimit(for: .visual), recordID: reference.id)
@@ -678,6 +688,7 @@ struct AttachmentSheet: View {
             model.uploads.publishUpdatedThread(updated, projectID: projectID)
             return .saved
         case .unavailable: return .unavailable
+        case .pauseUnavailable: return .pauseUnavailable
         case .failed: return .failed
         }
     }

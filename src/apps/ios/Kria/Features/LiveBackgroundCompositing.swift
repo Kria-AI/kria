@@ -222,6 +222,12 @@ protocol LiveBackgroundProviding: Sendable {
     func restart()
     /// Final: releases the player and its observers.
     func stop()
+    /// Where a video is, in seconds. Nil for a still picture.
+    func playbackPosition() -> Double?
+}
+
+extension LiveBackgroundProviding {
+    func playbackPosition() -> Double? { nil }
 }
 
 /// A photo, decoded and downscaled once. HEIC and EXIF orientation are handled by ImageIO.
