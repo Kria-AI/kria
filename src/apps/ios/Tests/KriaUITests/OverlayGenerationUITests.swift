@@ -122,10 +122,22 @@ import XCTest
         func pick(_ number: Int) -> XCUIElement { app.buttons["overlay-generation-pick-" + row(number)] }
         func use(_ number: Int) -> XCUIElement { app.buttons["overlay-generation-use-" + row(number)] }
         func block(_ number: Int) -> XCUIElement { app.buttons["native-editor-timeline-visual_block-" + row(number)] }
+        // The panel shows a few rows at a time, and a swipe jumps past them: drag a short way and hold.
+        func drag(up: Bool) {
+            let low = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let high = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            (up ? low : high).press(forDuration: 0.05, thenDragTo: up ? high : low, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         func reveal(_ element: XCUIElement) {
-            for _ in 0..<6 where !element.isHittable { scroll.swipeUp(velocity: .slow) }
-            for _ in 0..<8 where !element.isHittable { scroll.swipeDown(velocity: .slow) }
-            XCTAssertTrue(element.isHittable, "\(element) can be reached")
+            // A tile scrolled under the pinned bar still reports hittable, and its tap would land on the bar.
+            func clear() -> Bool {
+                let bar = app.buttons["overlay-generation-select-all"]
+                return element.isHittable && (!element.identifier.hasPrefix("overlay-generation-pick-")
+                    || !bar.exists || element.frame.midY > bar.frame.maxY)
+            }
+            for _ in 0..<14 where !clear() { drag(up: !element.exists || element.frame.midY > scroll.frame.midY) }
+            for _ in 0..<14 where !clear() { drag(up: false) }
+            XCTAssertTrue(clear(), "\(element) can be reached")
         }
 
         // Step 1 makes every picture and places nothing.
@@ -138,7 +150,7 @@ import XCTest
         XCTAssertTrue(notice.waitForExistence(timeout: 30), "The picture that could not be made is reported")
         XCTAssertTrue(notice.label.hasPrefix("1 "))
         let place = app.buttons["overlay-generation-place-selected"]
-        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        reveal(place)
         XCTAssertFalse(place.isEnabled, "Nothing is selected by default")
 
         // Retry makes only the one that failed.
@@ -164,6 +176,7 @@ import XCTest
         XCTAssertTrue(pick(3).isSelected)
         XCTAssertFalse(pick(2).isSelected)
         XCTAssertEqual(place.label, "Place 2")
+        drag(up: true)
         let selection = XCTAttachment(screenshot: app.screenshot())
         selection.name = "pick-pictures-selection"
         selection.lifetime = .keepAlways
@@ -194,11 +207,10 @@ import XCTest
         app.buttons["native-editor-generate-media"].tap()
         XCTAssertTrue(use(1).waitForExistence(timeout: 10))
         XCTAssertEqual(use(1).label, "Edit in timeline")
-        XCTAssertTrue(pick(2).waitForExistence(timeout: 10), "The unplaced picture is still there to pick")
-        XCTAssertFalse(pick(1).exists, "A placed picture is no longer a choice")
         XCTAssertFalse(app.buttons["overlay-generation-make-all"].exists, "No made picture is made again")
         XCTAssertFalse(app.staticTexts["overlay-generation-stale"].exists)
         reveal(pick(2))
+        XCTAssertFalse(pick(1).exists, "A placed picture is no longer a choice")
         XCTAssertFalse(pick(2).isSelected)
         pick(2).tap()
         XCTAssertEqual(place.label, "Place 1")
