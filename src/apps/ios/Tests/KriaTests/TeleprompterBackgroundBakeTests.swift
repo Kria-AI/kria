@@ -102,8 +102,12 @@ final class TeleprompterBackgroundBakeTests: XCTestCase {
         XCTAssertEqual(duration, 6, accuracy: 1.0 / 30)
 
         // Play 0-1 s, hold frame 30, play 30...59 across the loop to 0...14, hold frame 15, play on from 15.
-        let expected = Array(0..<30) + Array(repeating: 30, count: 30) + Array(30..<60) + Array(0..<15)
-            + Array(repeating: 15, count: 30) + Array(15..<60)
+        var expected: [Int] = Array(0..<30)
+        expected += [Int](repeating: 30, count: 30)
+        expected += Array(30..<60)
+        expected += Array(0..<15)
+        expected += [Int](repeating: 15, count: 30)
+        expected += Array(15..<60)
         let actual = try await numbers(asset, frames: 0..<180)
         attach(actual: actual, expected: expected)
         try await attachSheet(asset)
