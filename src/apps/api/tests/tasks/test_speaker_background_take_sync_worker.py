@@ -110,6 +110,19 @@ def test_after_speech_cuts_the_movie_still_plays_with_the_words(monkeypatch):
     assert _lane_receipt(job)["dropped"] == []
 
 
+def test_the_alignment_check_rejects_a_movie_left_on_output_time(monkeypatch):
+    """Wrong-content control: same windows, same order and lengths, but the wrong frames."""
+    recipe = _recipe(_render(monkeypatch, _movie(take_synced=True)))
+    layer = recipe.speaker_background
+    drifted = [w.model_copy(update={"source_start": w.start}) for w in layer.windows]
+    wrong = recipe.model_copy(
+        update={"speaker_background": layer.model_copy(update={"windows": drifted})}
+    )
+
+    with pytest.raises(AssertionError):
+        _assert_movie_stays_with_the_speaker(wrong)
+
+
 def test_another_photo_in_a_sequence_wins_and_the_movie_fills_around_it(monkeypatch):
     job = _render(
         monkeypatch,
