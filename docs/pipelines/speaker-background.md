@@ -18,7 +18,8 @@ it. Design and failure modes: `docs/reviews/speaker-background-failure-modes.md`
 | Capability | `editor_capabilities.speaker_background: true` (present only when the gate is open) and the thread capability `speaker_background`. |
 
 The lane is whole-edit: a speech cleanup cut never moves it (`remap_lanes_for_cut`
-leaves it untouched) and a video loops on output time from `source_start_s`.
+leaves it untouched) and a video loops on output time from `source_start_s`. The one
+exception is a take-synced movie (KRI-1752, below).
 
 ## Gates
 
@@ -422,6 +423,64 @@ covers its span with `own`, even over a planner row inside that span.
 Tests: `BackgroundBarsTests` (soundness over random edit sequences, crop round trip), `BackgroundBarsUITests`,
 `BackgroundLaneUITests`; the helpers are pure so a server port can share cases.
 
+## Pausing the background while recording (KRI-1752, `SPEAKER_BACKGROUND_PAUSE_ENABLED`)
+
+The creator taps while recording to freeze the video behind them and taps again to resume. The phone bakes those pauses
+into a take-length movie (time 0 of the movie is time 0 of the take), uploads it as a Visuals video and states it with
+`take_synced`. Pauses therefore live inside the file: no renderer, recipe-wire, editor-document or protocol change.
+The server's job is to keep that movie on the same take time as the speech once the take is cut. Failure modes:
+`docs/reviews/kri-1752-background-pause-failure-modes.md`.
+
+### Gate
+
+`speaker_background_pause_unavailable_reason()` = `SPEAKER_BACKGROUND_PAUSE_ENABLED` (default off), then the windows
+gate (`speakerBackgroundWindows`, protocol >= 32), because a cut is laid as windows. The thread capability
+`speaker_background_pause` is present only while it is open for the calling build (`speaker_background_pause_open_for`).
+Closed, every state row, event, manifest, lane, recipe and receipt is what it was before this existed.
+
+### Client contract
+
+- `GET /creation-threads/capabilities`: offer the tap only when `speaker_background_pause` is `true` (the key is absent
+  otherwise) and the picked background is a video.
+- `PUT /creation-threads/{thread_id}/speaker-background` takes an optional `take_synced: true` beside `client_upload_id`
+  or `media_id`. Send it only for a baked file. Errors: 404 `speaker_background_pause_unavailable` (gate closed;
+  nothing is stored), 422 `speaker_background_take_synced_not_video`, 422 validation when no background is named. A
+  replayed `client_event_id` must carry the same value.
+- State: `state.speaker_background` gains `take_synced: true`. `state.speaker_background_replaced` lists
+  `{"media_id", "take_synced"?}` for the files a take-synced statement replaced. Both only when used. A clear removes
+  the pick and keeps the list.
+- **State the background again for every take that is used**, including an unpaused take that follows a baked one (the
+  original file, without `take_synced`). The pick is per thread, and the last statement is the one rendered.
+- The file must be `ready` when the render starts. A file still uploading or analyzing is dropped with the usual
+  background notice; the worker does not wait.
+- The file should be as long as the take. A file more than 1 s shorter is looped like an ordinary background.
+
+### How it reaches the render
+
+| Step | What happens |
+| --- | --- |
+| Store | `state_speaker_background` remembers the files a take-synced statement replaced (up to 20), also across a clear. |
+| Manifest | `speaker_background_pick_take_synced` (only while the gate is open) and `speaker_background_superseded` (every replaced file while there is a pick, only take-synced ones after a clear), both omitted when unused. |
+| Repair | A strategy naming a replaced id is read as naming nothing, so the current pick wins; a different photo or video chosen in chat still wins. `background_media.take_synced` is set only when the kept fill is the take-synced pick. It is server-owned and absent from the model's schema. |
+| Worker | `SubtitledBackground.take_synced`. Windows of the fill's own media are removed (they would restart the movie). A closed gate removes the mark (`strip_unsupported_background`). |
+| Cut | `remap_lanes_for_cut` calls `lay_take_synced_spans`: one video window per kept stretch, `start_s`/`end_s` in cut time and `source_start_s` in take time, between any authored windows. A piece under 0.5 s joins its longer neighbour; over 40 windows the smallest jumps join first; `source_start_s` is held back so a window never runs past the file. Nothing cut means no windows. |
+| Trace | `speaker_background_take_sync` with `window_count`, `authored_window_count`, `max_drift_s`, `skipped`. |
+
+The finished-video receipt ignores the movie's own stretches (`SubtitledBackground.shown_windows`): to the creator it
+is one background.
+
+### Limits
+
+A later cut made in the editor does not re-lay the windows. An ending clip or closing card shows the looping fill. A
+variant carrying these windows needs protocol 32 or newer to Save. In the editor and in chat the cut pieces are ordinary
+windows: the BACKGROUND lane shows one bar per piece, `set_background` and `remove_background` clear them, and
+`set_background_color` keeps them (as it keeps any windows), so a colour asked for there does not hide the movie. Replaced files stay in the Visuals pool and are not
+reserved from cards. Naming a replaced file in chat gives the current pick instead. The device cost of up to 40
+composition tracks of one movie is not measured.
+
+Rollback: `SPEAKER_BACKGROUND_PAUSE_ENABLED=false`, restart api and worker. Stored picks keep working as ordinary looping
+backgrounds.
+
 ## Rollback
 
 Kill switch, never a code revert: `fly secrets set SPEAKER_BACKGROUND_ENABLED=false
@@ -445,7 +504,11 @@ projection), `tests/services/test_phone_speaker_background_pin.py` and
 `tests/tasks/test_speaker_background_worker.py`. KRI-1558 layout windows: `tests/kria/test_speaker_sections_contract.py`
 (wire, lane, remap, strip, compile, gates), `tests/routes/test_speaker_sections_editor.py` (document, Save round trip, 426,
 422, capability), `tests/tasks/test_speaker_sections_worker.py` (Green 3 through the worker, the cut) and
-`tests/pipeline/test_speaker_sections_text_placement.py`.
+`tests/pipeline/test_speaker_sections_text_placement.py`. KRI-1752 take-synced movie:
+`tests/pipeline/test_speaker_background_take_sync.py` (span math, lane, strip),
+`tests/tasks/test_speaker_background_take_sync_worker.py` (worker, cuts, gate closed),
+`tests/kria/test_speaker_background_take_sync_plan.py` (state, manifest, repair, schema) and the `take_synced`
+cases in `tests/integration/test_speaker_background_camera_pick_postgres.py`.
 
 ## Evidence
 

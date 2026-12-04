@@ -31,6 +31,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from pydantic.json_schema import SkipJsonSchema
 
 from app.text_fold import loose_text
 
@@ -426,6 +427,9 @@ class BackgroundMedia(BaseModel):
     # say it. Omitted from the dump while empty; lenient on junk (a bad model value never fails
     # the turn).
     left_out: tuple[BackgroundLeftOut, ...] = ()
+    # KRI-1752: the fill is a take-length movie the phone baked. Server-owned: the repair sets it
+    # from the camera pick and the model's schema never carries it. Omitted while False.
+    take_synced: SkipJsonSchema[bool] = False
 
     @field_validator("left_out", mode="before")
     @classmethod
@@ -496,6 +500,8 @@ class BackgroundMedia(BaseModel):
             data.pop("focus_zoom", None)
         if not data.get("left_out"):
             data.pop("left_out", None)
+        if not data.get("take_synced"):
+            data.pop("take_synced", None)
         return data
 
 

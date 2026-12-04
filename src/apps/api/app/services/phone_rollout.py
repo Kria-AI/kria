@@ -1085,6 +1085,27 @@ def speaker_background_windows_unavailable_reason(
     return None
 
 
+def speaker_background_pause_unavailable_reason(
+    *, require_client: bool | None = None
+) -> str | None:
+    """Why a take-synced background (KRI-1752) cannot be honoured, or None when it can:
+    ``disabled`` for its own switch, else the windows gate's reason (cuts are laid as windows)."""
+    if not settings.speaker_background_pause_enabled:
+        return "disabled"
+    return speaker_background_windows_unavailable_reason(require_client=require_client)
+
+
+def speaker_background_pause_open_for(client_protocol: int | None) -> bool:
+    """May THIS app build offer the pause and state a ``take_synced`` background? The same
+    answer for the capability and the route that stores the pick."""
+    return (
+        speaker_background_pause_unavailable_reason(require_client=False) is None
+        and client_protocol is not None
+        and client_protocol >= settings.speaker_background_min_client_protocol
+        and client_protocol >= settings.speaker_background_windows_min_client_protocol
+    )
+
+
 def speaker_background_color_client_supported(*, require_client: bool | None = None) -> bool:
     """Does the requesting app build decode a background fill of ``media_kind: "color"``?
 

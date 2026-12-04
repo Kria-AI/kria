@@ -1286,6 +1286,9 @@ class Settings(BaseSettings):
     # `speaker_background_color_phone_fallback`) and the creator keeps their own room.
     # Design: docs/reviews/speaker-background-color-failure-modes.md.
     speaker_background_color_min_client_protocol: int = 34
+    # KRI-1752: tapping to pause the background while recording a Talking take. Needs the
+    # speaker-background windows gate too. Off = no capability, no field, today's renders.
+    speaker_background_pause_enabled: bool = False
     # Qendresa item 17 (follow-up of KRI-1175): a background sequence entry's spoken phrase is
     # also heard when it is said another way -- joined / split words ("TradingAgents" / "trading
     # agents"), a final plural "s" ("studio" / "studios", also with a KRI-961 sound-alike) -- and

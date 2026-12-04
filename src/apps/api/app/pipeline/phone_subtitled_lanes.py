@@ -20,7 +20,8 @@ The subtitled phone recipe is one speaker clip + Whisper captions today
   - ``background``: one Visuals-pool photo or looping video the phone shows
     behind the speaker's person mask for the whole edit (KRI-1117, the
     Talk-to-camera "green screen"). Always muted. The fill (this photo/video) is
-    whole-edit and never retimed by speech cuts. KRI-1162 adds, on the same lane,
+    whole-edit and never retimed by speech cuts, except a take-synced video
+    (KRI-1752), which a cut lays as windows. KRI-1162 adds, on the same lane,
     timed ``windows`` (each its own pool photo or muted looping video, on the ORIGINAL
     take's time, remapped by `remap_lanes_for_cut` like overlay cards) that override
     the fill in their span, and a ``speaker_frame`` (the matted speaker drawn small in
@@ -43,7 +44,8 @@ dropped via ``drop_lane`` -- see `lane_names`/`drop_lane` below.
 
 from __future__ import annotations
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
 from typing import Literal, TypeVar
 
 from pydantic import (
@@ -403,6 +405,10 @@ class SubtitledBackground(_LaneModel):
     so ``media_id`` / ``gcs_path`` / ``generation`` are absent and nothing is pinned or
     bound for it; windows and the speaker frame still apply. A media fill dumps exactly as
     before (``color`` omitted).
+
+    KRI-1752: ``take_synced`` marks a video fill as a take-length movie the phone baked (the
+    creator's pauses are in it; time 0 of the movie is time 0 of the take), so a speech cut
+    lays it as one window per kept stretch (`lay_take_synced_spans`). Omitted while False.
     """
 
     # KRI-1173: required for ``image`` | ``video``; ABSENT (omitted from every dump) for ``color``.
@@ -428,6 +434,7 @@ class SubtitledBackground(_LaneModel):
     layout_windows: tuple[SubtitledLayoutWindow, ...] = Field(
         default=(), max_length=MAX_LAYOUT_WINDOWS
     )
+    take_synced: bool = False
 
     @field_validator("color", mode="before")
     @classmethod
@@ -457,6 +464,20 @@ class SubtitledBackground(_LaneModel):
         if self.kind == "image" and self.source_start_s != 0:
             raise ValueError("a photo background has no source start")
         return self
+
+    @model_validator(mode="after")
+    def _take_synced_is_a_video_from_zero(self) -> SubtitledBackground:
+        if self.take_synced and (self.kind != "video" or self.source_start_s != 0):
+            raise ValueError("only a video from its start can be take-synced")
+        return self
+
+    @property
+    def shown_windows(self) -> tuple[SubtitledBackgroundWindow, ...]:
+        """``windows`` as the creator sees them: a take-synced movie's own stretches are one
+        background, not backgrounds taking turns."""
+        if self.take_synced and all(w.media_id == self.media_id for w in self.windows):
+            return ()
+        return self.windows
 
     @property
     def uses_color(self) -> bool:
@@ -522,6 +543,8 @@ class SubtitledBackground(_LaneModel):
             data.pop("focus", None)
         if not data.get("layout_windows"):
             data.pop("layout_windows", None)
+        if not data.get("take_synced"):
+            data.pop("take_synced", None)
         return data
 
 
@@ -627,6 +650,7 @@ def remap_lanes_for_cut(
     *,
     held_card_ids: Collection[str] = frozenset(),
     hold_stops_s: Collection[float] = (),
+    background_media_s: float | None = None,
 ) -> tuple[PhoneSubtitledLanes | None, frozenset[str]]:
     """Shift every lane's main-timeline placement into a `CutPlan`'s cut time.
 
@@ -657,7 +681,10 @@ def remap_lanes_for_cut(
         time like overlay cards: each ``start_s``/``end_s`` is remapped with
         `remap_range`; a window entirely inside a removal (or left shorter than the
         0.5 s minimum by it) is dropped. ``source_start_s`` and ``speaker_frame`` are
-        untouched.
+        untouched. KRI-1752: a ``take_synced`` fill is the exception to "the FILL is
+        untouched": after the authored windows move, it is laid between them as one window
+        per kept stretch (`lay_take_synced_spans`); ``background_media_s`` is that movie's
+        probed length.
 
     ``held_card_ids`` (KRI-1511): overlay cards held for a set time from their spoken word (a
     sticker on its word). A removal inside such a card's window would shorten its time on
@@ -738,6 +765,9 @@ def remap_lanes_for_cut(
         update["background"] = base.model_copy(
             update={"layout_windows": _remap_layout_windows(lanes.background.layout_windows, plan)}
         )
+    base = update.get("background", lanes.background)
+    if base is not None and base.take_synced:
+        update["background"] = _lay_take_synced_fill(base, plan, background_media_s)
     remapped = lanes.model_copy(update=update)
     return remapped, frozenset(dropped_card_ids)
 
@@ -794,6 +824,172 @@ def _remap_background_windows(
     return tuple(kept), {media_id for media_id in dropped if media_id not in still_shown}
 
 
+# KRI-1752: a baked movie may differ from the probed take by encoding rounding, not by more.
+_TAKE_SYNC_MAX_SHORTFALL_S = 1.0
+
+
+@dataclass(frozen=True)
+class TakeSyncSpan:
+    """One stretch of a take-synced movie: ``start_s``/``end_s`` in cut time,
+    ``source_start_s`` in the movie (which is take time)."""
+
+    start_s: float
+    end_s: float
+    source_start_s: float
+
+
+@dataclass(frozen=True)
+class TakeSyncLayout:
+    spans: tuple[TakeSyncSpan, ...] = ()
+    # How far, at worst, the movie is from the speech it was recorded with.
+    max_drift_s: float = 0.0
+    # Why nothing was laid, else None.
+    skipped: str | None = None
+
+
+@dataclass(frozen=True)
+class _Piece:
+    start: float
+    end: float
+    offset: float  # take time minus cut time
+    low: float  # smallest and largest true offset of what was joined into this piece
+    high: float
+
+    @property
+    def length(self) -> float:
+        return self.end - self.start
+
+    def join(self, later: _Piece) -> _Piece:
+        """Both as one stretch, aligned like the longer of the two."""
+        longer = self if self.length >= later.length else later
+        return _Piece(
+            self.start,
+            later.end,
+            longer.offset,
+            min(self.low, later.low),
+            max(self.high, later.high),
+        )
+
+
+def lay_take_synced_spans(
+    keep_segments: Sequence[tuple[float, float]],
+    *,
+    media_s: float | None,
+    occupied: Sequence[tuple[float, float]] = (),
+    budget: int = MAX_BACKGROUND_WINDOWS,
+) -> TakeSyncLayout:
+    """Where a take-length movie plays on the cut timeline so it stays with the speech.
+
+    Each kept stretch of the take plays the movie from the same take time. ``occupied`` spans
+    (cut time, the authored windows) are left out. A piece under the window minimum joins a
+    touching neighbour, and with none is left to the looping fill. Over ``budget``, the pair
+    with the smallest jump in take time joins first. ``media_s`` is the movie's length: a
+    window never runs past it, because the phone would loop it back to its own start.
+    """
+    if budget <= 0:
+        return TakeSyncLayout(skipped="no_window_budget")
+    if media_s is None or media_s <= 0:
+        return TakeSyncLayout(skipped="media_duration_unknown")
+    if max((end for _start, end in keep_segments), default=0.0) - media_s > (
+        _TAKE_SYNC_MAX_SHORTFALL_S
+    ):
+        return TakeSyncLayout(skipped="media_shorter_than_take")
+
+    runs: list[list[_Piece]] = []  # touching pieces; an occupied span ends a run
+    cursor = 0.0  # the compiler's own running sum over the kept stretches
+    for take_start, take_end in keep_segments:
+        length = take_end - take_start
+        if length <= 0:
+            continue
+        start, cursor = cursor, cursor + length
+        offset = take_start - start
+        free = [(start, cursor)]
+        for low, high in sorted(occupied):
+            free = [
+                (a, b) for s, e in free for a, b in ((s, min(e, low)), (max(s, high), e)) if b > a
+            ]
+        for a, b in free:
+            piece = _Piece(a, b, offset, offset, offset)
+            if runs and runs[-1][-1].end == a:
+                runs[-1].append(piece)
+            else:
+                runs.append([piece])
+
+    for run in runs:
+        while len(run) > 1:
+            short = min(range(len(run)), key=lambda i: run[i].length)
+            if run[short].length >= MIN_BACKGROUND_WINDOW_S:
+                break
+            before = run[short - 1].length if short > 0 else -1.0
+            after = run[short + 1].length if short + 1 < len(run) else -1.0
+            first = short - 1 if before >= after else short
+            run[first : first + 2] = [run[first].join(run[first + 1])]
+    runs = [[p for p in run if p.length >= MIN_BACKGROUND_WINDOW_S] for run in runs]
+
+    while sum(len(run) for run in runs) > budget:
+        joins = [
+            (abs(run[i + 1].offset - run[i].offset), r, i)
+            for r, run in enumerate(runs)
+            for i in range(len(run) - 1)
+        ]
+        if joins:
+            _jump, r, i = min(joins)
+            runs[r][i : i + 2] = [runs[r][i].join(runs[r][i + 1])]
+        else:
+            shortest = min((run for run in runs if run), key=lambda run: run[0].length)
+            shortest.clear()
+
+    spans: list[TakeSyncSpan] = []
+    drift = 0.0
+    for piece in (p for run in runs for p in run):
+        source = max(0.0, min(piece.start + piece.offset, media_s - piece.length))
+        played = source - piece.start
+        drift = max(drift, played - piece.low, piece.high - played)
+        spans.append(TakeSyncSpan(piece.start, piece.end, source))
+    return TakeSyncLayout(spans=tuple(spans), max_drift_s=round(drift, 6))
+
+
+def _lay_take_synced_fill(
+    background: SubtitledBackground, plan: CutPlan, media_s: float | None
+) -> SubtitledBackground:
+    """KRI-1752: the take-synced movie as windows between the authored ones, which are already
+    in cut time here. When it cannot be laid, the mark comes off and the fill just loops."""
+    authored = [w for w in background.windows if w.media_id != background.media_id]
+    layout = lay_take_synced_spans(
+        plan.keep_segments,
+        media_s=media_s,
+        occupied=[(w.start_s, w.end_s) for w in authored],
+        budget=MAX_BACKGROUND_WINDOWS - len(authored),
+    )
+    _trace_background_fallback(
+        BACKGROUND_TAKE_SYNC_EVENT,
+        {
+            "media_id": background.media_id,
+            "window_count": len(layout.spans),
+            "authored_window_count": len(authored),
+            "max_drift_s": layout.max_drift_s,
+            "skipped": layout.skipped,
+        },
+    )
+    if layout.skipped is not None:
+        return background.model_copy(update={"take_synced": False})
+    stretches = [
+        SubtitledBackgroundWindow(
+            media_id=background.media_id,
+            gcs_path=background.gcs_path,
+            generation=background.generation,
+            kind="video",
+            source_start_s=span.source_start_s,
+            start_s=span.start_s,
+            end_s=span.end_s,
+            focus=background.focus,
+        )
+        for span in layout.spans
+    ]
+    windows = sorted([*authored, *stretches], key=lambda w: w.start_s)
+    return background.model_copy(update={"windows": tuple(windows)})
+
+
 def _remap_full_screen_windows(
     windows: tuple[SubtitledFullScreenWindow, ...], plan: CutPlan
 ) -> tuple[SubtitledFullScreenWindow, ...]:
@@ -842,6 +1038,7 @@ SPEAKER_BACKGROUND_COLOR_FALLBACK_EVENT = "speaker_background_color_phone_fallba
 
 
 BACKGROUND_FOCUS_FALLBACK_EVENT = "background_focus_phone_fallback"
+BACKGROUND_TAKE_SYNC_EVENT = "speaker_background_take_sync"
 
 
 def strip_unsupported_background(lanes: _BackgroundCarrier | None) -> _BackgroundCarrier | None:
@@ -851,7 +1048,7 @@ def strip_unsupported_background(lanes: _BackgroundCarrier | None) -> _Backgroun
     and `BACKGROUND_FOCUS_FALLBACK_EVENT` is traced with ``reason``, ``window_count`` (windows that
     carried a focus) and ``had_fill_focus``. Checked after the other gates, so a window the windows
     gate already removed takes its focus with it and a fill focus is still judged on its own."""
-    lanes = _strip_background_gates(lanes)
+    lanes = _strip_take_sync(_strip_background_gates(lanes))
     if lanes is None or lanes.background is None or not lanes.background.uses_focus:
         return lanes
     from app.services import phone_rollout  # noqa: PLC0415
@@ -879,6 +1076,23 @@ def strip_unsupported_background(lanes: _BackgroundCarrier | None) -> _Backgroun
                 }
             )
         }
+    )
+
+
+def _strip_take_sync(lanes: _BackgroundCarrier | None) -> _BackgroundCarrier | None:
+    """KRI-1752: with the pause gate closed the movie is an ordinary looping fill."""
+    if lanes is None or lanes.background is None or not lanes.background.take_synced:
+        return lanes
+    from app.services import phone_rollout  # noqa: PLC0415
+
+    reason = phone_rollout.speaker_background_pause_unavailable_reason()
+    if reason is None:
+        return lanes
+    _trace_background_fallback(
+        BACKGROUND_TAKE_SYNC_EVENT, {"media_id": lanes.background.media_id, "skipped": reason}
+    )
+    return lanes.model_copy(
+        update={"background": lanes.background.model_copy(update={"take_synced": False})}
     )
 
 

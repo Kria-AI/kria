@@ -129,8 +129,8 @@ from app.services.creation_thread_titles import (
     start_title_generation,
 )
 from app.services.creator_capabilities import (
-    SPEAKER_BACKGROUND_STATE_KEY,
     canonical_pool_media_id,
+    state_speaker_background,
 )
 from app.services.creator_direction_receipts import project_direction_receipt
 from app.services.creator_execution_contract import requests_guided_voiceover
@@ -156,6 +156,7 @@ from app.services.phone_destination import (
     item_visuals_only_on_device,
     with_device_intent,
 )
+from app.services.phone_rollout import speaker_background_pause_open_for
 from app.services.song_range import SongRangeError, apply_song_range, normalized_range
 from app.services.source_length_policy import (
     PickRole,
@@ -464,6 +465,9 @@ class CreationCapabilitiesOut(BaseModel):
     # `speaker_background` gate open AND `speakerBackgroundColor` verified AND a build declaring
     # X-Kria-Client-Protocol >= speaker_background_color_min_client_protocol.
     speaker_background_color: bool = False
+    # KRI-1752: the app may offer tap-to-pause while recording and state the baked movie with
+    # `take_synced`. Present only while open (`speaker_background_pause_open_for`).
+    speaker_background_pause: bool = Field(default=False, exclude_if=lambda value: not value)
     # KRI-742: the chat composers show a mic button (VOICE_DICTATION_ENABLED).
     voice_dictation: bool = False
     slide_post_extended_device_export: bool = False
@@ -4329,10 +4333,14 @@ class SpeakerBackgroundBody(StrictBody):
     id: one row from reservation to ready, the manifest's ``asset-<id>`` spelling is accepted
     too) or by the ``client_upload_id`` the app reserved it with. Either works while the upload
     is still in flight (`preparing`); setting takes exactly one of the two.
+
+    ``take_synced`` (KRI-1752) says the file is a take-length video the app baked, with the
+    creator's pauses in it: time 0 of the file is time 0 of the take.
     """
 
     media_id: str | None = Field(default=None, min_length=1, max_length=160)
     client_upload_id: str | None = Field(default=None, min_length=1, max_length=128)
+    take_synced: bool = False
     client_event_id: str = Field(min_length=1, max_length=160)
     expected_revision: int = Field(ge=0)
 
@@ -4345,6 +4353,8 @@ class SpeakerBackgroundBody(StrictBody):
     def _one_reference(self) -> SpeakerBackgroundBody:
         if self.media_id is not None and self.client_upload_id is not None:
             raise ValueError("name the background by media_id or client_upload_id, not both")
+        if self.take_synced and self.media_id is None and self.client_upload_id is None:
+            raise ValueError("take_synced marks a background, so name one")
         return self
 
 
@@ -4361,7 +4371,8 @@ async def set_speaker_background(
 ) -> CreationThreadOut:
     """Record the background the creator picked in the camera (KRI-1117).
 
-    The pick is thread state (``state["speaker_background"] = {"media_id", "kind"}``), read by
+    The pick is thread state (``state["speaker_background"] = {"media_id", "kind"}``, plus
+    KRI-1752's ``take_synced`` when used; `state_speaker_background` writes it), read by
     the Main Creator's manifest and written into the plan by the server repair when the agent
     leaves it out: the creator's explicit pick wins (KRI-129). The id must be a photo or video
     of THIS thread's item pool (S19); setting needs the phone gate open for the caller's build,
@@ -4379,6 +4390,10 @@ async def set_speaker_background(
         and client_protocol >= settings.speaker_background_min_client_protocol
     ):
         raise RuntimeFailure(404, "speaker_background_unavailable", "Backgrounds unavailable")
+    if body.take_synced and not speaker_background_pause_open_for(client_protocol):
+        raise RuntimeFailure(
+            404, "speaker_background_pause_unavailable", "Pausing the background is unavailable"
+        )
     owner_id = user.id
     thread = await _load(thread_id, user, db, lock=True, creator_id=owner_id)
     if thread.status != "active":
@@ -4387,6 +4402,8 @@ async def set_speaker_background(
     if body.media_id is not None and canonical is None:
         raise RuntimeFailure(422, "speaker_background_media_invalid", "Pick a photo or video.")
     wanted = {"media_id": canonical, "client_upload_id": body.client_upload_id}
+    if body.take_synced:
+        wanted["take_synced"] = True
     duplicate = await _duplicate(db, thread.id, body.client_event_id)
     if duplicate:
         if duplicate.event_type != "speaker_background_set" or (duplicate.payload or {}) != wanted:
@@ -4397,7 +4414,7 @@ async def set_speaker_background(
         raise HTTPException(status_code=409, detail="Creation thread changed")
     state = dict(getattr(thread, "state", None) or {})
     if not setting:
-        state.pop(SPEAKER_BACKGROUND_STATE_KEY, None)
+        state = state_speaker_background(state, media_id=None)
     else:
         if not thread.active_plan_item_id:
             raise RuntimeFailure(409, "speaker_background_needs_item", "Attach your video first.")
@@ -4426,7 +4443,16 @@ async def set_speaker_background(
                 "speaker_background_media_not_in_pool",
                 "That photo or video isn't in this video's visuals.",
             )
-        state[SPEAKER_BACKGROUND_STATE_KEY] = {"media_id": f"asset-{row.id}", "kind": row.kind}
+        if body.take_synced and row.kind != "video":
+            raise RuntimeFailure(
+                422, "speaker_background_take_synced_not_video", "Pick a video to pause."
+            )
+        state = state_speaker_background(
+            state,
+            media_id=f"asset-{row.id}",
+            kind=row.kind,
+            take_synced=body.take_synced,
+        )
     thread.state = state
     await _append(
         db,
@@ -4562,6 +4588,7 @@ async def capabilities(
             and client_protocol >= settings.speaker_background_min_client_protocol
             and client_protocol >= settings.speaker_background_color_min_client_protocol
         ),
+        "speaker_background_pause": speaker_background_pause_open_for(client_protocol),
         "voice_dictation": bool(
             settings.voice_dictation_enabled
             and (settings.openai_api_key or settings.whisper_backend != "openai-api")

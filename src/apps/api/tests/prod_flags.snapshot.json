@@ -1623,6 +1623,10 @@
       "source": "default",
       "value": 27
     },
+    "speaker_background_pause_enabled": {
+      "source": "default",
+      "value": false
+    },
     "speaker_background_windows_min_client_protocol": {
       "source": "default",
       "value": 32
