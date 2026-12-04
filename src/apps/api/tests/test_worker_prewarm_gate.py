@@ -14,6 +14,7 @@ consumer shape can't be read.
 from __future__ import annotations
 
 import re
+import tomllib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -168,3 +169,11 @@ def test_scene_renders_wake_the_render_worker_and_never_reach_light():
     assert SCENE_RENDER_QUEUE in RENDER_WORKER_QUEUES
     assert SCENE_RENDER_QUEUE in _fly_toml_queues("worker")
     assert SCENE_RENDER_QUEUE not in _fly_toml_queues("light")
+
+
+def test_light_machine_has_2gb_for_chat_turns():
+    """Chat turns share `light` with Beat and the sweeps. At 1GB it sat at 0MB
+    free while two turns lost their lease and waited minutes (KRI-1744)."""
+    fly = tomllib.loads((Path(__file__).resolve().parents[4] / "fly.toml").read_text())
+    [light] = [vm for vm in fly["vm"] if vm["processes"] == ["light"]]
+    assert light["memory_mb"] == 2048
