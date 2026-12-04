@@ -158,6 +158,12 @@ struct NativeVisualPanel: View {
                 if session.visualLibraryNeedsPolling { await session.pollVisualLibrary() }
             }
         }
+        .onChange(of: session.wantsKriaOverlayChoice, initial: true) { _, wanted in
+            guard wanted else { return }
+            openLibrary()
+            panelDrafts.visualCategory = .media
+            showsGenerator = true
+        }
         .onChange(of: selected, initial: true) { _, _ in
             editingText = false
             panelDrafts.visualTab = .edit

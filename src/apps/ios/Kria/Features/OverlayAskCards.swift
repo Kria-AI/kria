@@ -6,6 +6,7 @@ struct OverlaySetRow: View {
     let current: OverlaySet
     let phase: AskPhase<String>
     @ObservedObject var coordinator: OverlaySetCoordinator
+    let letKriaDecide: (() -> Void)?
     let review: (OverlaySet) -> Void
 
     var body: some View {
@@ -16,7 +17,7 @@ struct OverlaySetRow: View {
                     KriaYouChose(text: String(localized: "Describe them"))
                     OverlayComposeCard(current: current, draft: draft, coordinator: coordinator)
                 } else {
-                    OverlayAskCard(current: current, phase: phase, coordinator: coordinator)
+                    OverlayAskCard(current: current, coordinator: coordinator, letKriaDecide: letKriaDecide)
                 }
             case .answered(let text):
                 KriaYouChose(text: text)
@@ -29,24 +30,21 @@ struct OverlaySetRow: View {
 
 private struct OverlayAskCard: View {
     let current: OverlaySet
-    let phase: AskPhase<String>
     @ObservedObject var coordinator: OverlaySetCoordinator
-
-    private var isSending: Bool { if case .submitting = phase { true } else { false } }
+    let letKriaDecide: (() -> Void)?
 
     var body: some View {
         KriaQuestionCard(title: String(localized: "Overlay images")) {
             VStack(spacing: 8) {
-                Button("Let Kria decide") { coordinator.chooseAutomatic(current.id) }
-                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: isSending))
-                    .accessibilityIdentifier("overlay-ask-decide")
+                if let letKriaDecide {
+                    // The editor takes over from here, so this card is done with.
+                    Button("Let Kria decide") { coordinator.cancel(current.id); letKriaDecide() }
+                        .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
+                        .accessibilityIdentifier("overlay-ask-decide")
+                }
                 Button("Describe them") { coordinator.beginDescribing(current.id, maxRows: current.maxOverlays) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
-                    .disabled(isSending)
                     .accessibilityIdentifier("overlay-ask-describe")
-                if case .failed(let reason) = phase {
-                    KriaInlineFailure(text: reason).accessibilityIdentifier("overlay-ask-failed")
-                }
             }
         }
         .accessibilityElement(children: .contain)

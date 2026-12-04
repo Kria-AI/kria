@@ -61,7 +61,7 @@ struct NativeOverlayGenerationPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Button { persist(); onBack() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                Button { session.wantsKriaOverlayChoice = false; persist(); onBack() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
                     .accessibilityLabel("Back to media").accessibilityIdentifier("overlay-generation-back")
                 Text(generatedDraft == nil ? String(localized: "Generate media") : String(localized: "Preview")).font(KriaFont.body(16).weight(.semibold))
                 Spacer()
@@ -166,9 +166,11 @@ struct NativeOverlayGenerationPanel: View {
             reloadPictures()
         }
         .onChange(of: generatedDraft?.id) { _, draft in if draft == nil { reloadPictures() } }
+        .onChange(of: session.wantsKriaOverlayChoice) { _, _ in answerKriaOverlayChoice() }
         .task {
             restore()
             await checkAvailability()
+            answerKriaOverlayChoice()
         }
     }
 
@@ -376,6 +378,19 @@ struct NativeOverlayGenerationPanel: View {
             OverlayBatch.forgetMissing(known, library: assets, itemID: itemID, accountID: accountID)
             refreshMade()
         }
+    }
+
+    /// KRI-1759: chat's "Let Kria decide" lands here. It asks for the text plan only; pictures still need Make all pictures.
+    private func answerKriaOverlayChoice() {
+        guard session.wantsKriaOverlayChoice, availability != .checking else { return }
+        session.wantsKriaOverlayChoice = false
+        generatedDraft = nil
+        // A plan that still fits this edit is shown again, not paid for twice.
+        let hasPlan = mode == .automatic && !stale && plan?.overlays.contains {
+            !session.containsOverlayProposal($0.id) && $0.isValid(duration: session.overlayBaseDuration)
+        } == true
+        mode = .automatic
+        if availability == .available, !hasPlan { createPlan() }
     }
 
     private func createPlan() {

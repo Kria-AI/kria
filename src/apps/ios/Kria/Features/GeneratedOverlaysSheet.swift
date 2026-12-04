@@ -1,18 +1,19 @@
 import SwiftUI
 
-/// "Make overlays" (Paper S1.02 to S1.08): one idea, several variations, each overlay with its own prompt.
+/// "Make overlays" (Paper S1.02 to S1.08): each overlay the creator describes has its own prompt.
 /// The sheet only renders `GeneratedOverlaySet` and forwards taps to it.
 struct GeneratedOverlaysSheet: View {
     let itemID: String
     @ObservedObject var overlays: GeneratedOverlaySet
-    let ideaTitle: String
+    /// Opens the editor's "Let Kria choose". Nil when there is no video to plan from, and then it is not offered.
+    var letKriaDecide: (() -> Void)? = nil
     let accepted: () async -> Void
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Group {
             switch overlays.screen {
-            case .choose: ChooseScreen(overlays: overlays, ideaTitle: ideaTitle, close: close)
+            case .choose: ChooseScreen(overlays: overlays, letKriaDecide: letKriaDecide, close: close)
             case .compose: ComposeScreen(overlays: overlays, close: close)
             case .making: MakingScreen(overlays: overlays, close: close)
             case .results: ResultsScreen(overlays: overlays, accepted: accepted, close: close, finish: { dismiss() })
@@ -32,26 +33,22 @@ struct GeneratedOverlaysSheet: View {
 
 private struct ChooseScreen: View {
     @ObservedObject var overlays: GeneratedOverlaySet
-    let ideaTitle: String
+    let letKriaDecide: (() -> Void)?
     let close: () -> Void
 
     var body: some View {
-        KriaSheetScaffold(heading: String(localized: "Make overlays"),
-                          message: String(localized: "Start from one idea. Add variations of it, each with its own prompt."),
-                          onClose: close) {
+        KriaSheetScaffold(heading: String(localized: "Make overlays"), onClose: close) {
             VStack(spacing: 12) {
-                ChoiceCard(symbol: "sparkle", title: "Let Kria decide",
-                           detail: "Kria suggests a few variations. You can change any prompt.",
-                           identifier: "overlay-choice-decide") {
-                    overlays.start(.decide, ideas: OverlayIdeaSource.ideas(for: ideaTitle))
+                if let letKriaDecide {
+                    ChoiceCard(symbol: "sparkle", title: "Let Kria decide",
+                               detail: "Kria picks moments from what you say and makes a picture or text for each.",
+                               identifier: "overlay-choice-decide", action: letKriaDecide)
                 }
                 ChoiceCard(symbol: "pencil", title: "I’ll describe it",
                            detail: "Write one prompt. Add more overlays any time, each with its own.",
                            identifier: "overlay-choice-describe") {
-                    overlays.start(.describe)
+                    overlays.startDescribing()
                 }
-                Text("Either way, every overlay keeps its own prompt. You can edit, redo or remove any of them afterwards.")
-                    .kriaType(.body).foregroundStyle(KriaColor.mutedInk).padding(.top, 8)
             }
         }
     }
@@ -99,10 +96,8 @@ private struct ComposeScreen: View {
 
     private var drafts: [OverlayCard] { overlays.drafts }
     private var draftCount: Int { drafts.count }
-    private var heading: String { overlays.origin == .decide ? String(localized: "Kria’s overlay ideas") : String(localized: "Your overlays") }
     private var message: String {
-        if overlays.origin == .decide { return String(localized: "Variations of one look. Change any prompt or remove the ones you don’t want.") }
-        return draftCount > 1 ? String(localized: "Each overlay has its own prompt. Add as many variations as you like.")
+        draftCount > 1 ? String(localized: "Each overlay has its own prompt. Add as many variations as you like.")
             : String(localized: "Describe what you want to see. Add more overlays for variations of it.")
     }
     private var canMake: Bool { drafts.allSatisfy(\.promptIsValid) && draftCount > 0 }
@@ -114,7 +109,7 @@ private struct ComposeScreen: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            KriaSheetScaffold(heading: heading, message: message, onBack: { overlays.backFromCompose() }, onClose: close) {
+            KriaSheetScaffold(heading: String(localized: "Your overlays"), message: message, onBack: { overlays.backFromCompose() }, onClose: close) {
                 VStack(spacing: 8) {
                     ForEach(overlays.cards.filter(\.isDraft)) { card in
                         PromptCard(number: overlays.number(of: card.id), card: card,
@@ -138,14 +133,10 @@ private struct ComposeScreen: View {
                     .disabled(!canMake)
                     .accessibilityIdentifier("generated-media-submit")
                     .kriaDisabledReason(reason)
-                if overlays.origin == .decide, canMake {
-                    Text("You can edit, redo or remove each one afterwards.")
-                        .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                }
             }
         }
         .onAppear {
-            if overlays.origin == .describe, drafts.count == 1, drafts[0].prompt.isEmpty { focus = drafts[0].id }
+            if drafts.count == 1, drafts[0].prompt.isEmpty { focus = drafts[0].id }
         }
     }
 

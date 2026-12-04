@@ -344,6 +344,7 @@ final class CreationChatFixture: @unchecked Sendable {
     private var generatedMediaPostCount = 0
     private var generatedMediaLookupCount = 0
     private var rejectedGeneratedMediaEvent: String?
+    private var overlayPlanCount = 0
     private var loadedGeneratedMediaFixture = false
 
     /// A portrait take and a landscape screen recording, as the removed Footage hint used to read them from the
@@ -885,13 +886,24 @@ final class CreationChatFixture: @unchecked Sendable {
                                          "source_filename": "N1_09_visual.jpg", "display_url": photo]], "max_assets": 10])
         }
         // KRIA_CHAT_EDITOR_OVERLAY_PLAN=1: the editor's Generate media panel plans one text overlay (offline; no spend).
+        // KRIA_CHAT_OVERLAY_PLAN_PICTURE=<nonce> adds a planned picture and writes the mode, request number and nonce into the
+        // plan's message, so a UI test can read "asked for once this launch, as Let Kria choose" off the screen. A plan the
+        // app restored from an earlier launch carries that launch's nonce.
         if parts.count == 3, parts[0] == "plan-items", parts[2] == "overlay-plan", request.httpMethod == "POST",
            ProcessInfo.processInfo.environment["KRIA_CHAT_EDITOR_OVERLAY_PLAN"] == "1" {
+            var message = "Synthetic offline overlay plan."
+            var overlays: [[String: Any]] = [["id": "DCC14763-5702-4AE3-8510-8C72845E6B15", "kind": "text", "title": "Synthetic graphic",
+                                              "prompt": "A synthetic image for native UI testing", "text": "10", "start_s": 0.2, "end_s": 0.8,
+                                              "x_frac": 0.2, "y_frac": 0.3, "scale": 0.2, "reason": "Synthetic placement at 0.2 seconds."]]
+            if let nonce = ProcessInfo.processInfo.environment["KRIA_CHAT_OVERLAY_PLAN_PICTURE"] {
+                overlayPlanCount += 1
+                message = "Synthetic \(body["mode"] as? String ?? "") plan \(overlayPlanCount) \(nonce)."
+                overlays.append(["id": "5E700000-0000-4000-8000-000000000001", "kind": "image", "title": "Synthetic picture",
+                                 "prompt": "A synthetic image for native UI testing", "text": "", "start_s": 0.1, "end_s": 0.9,
+                                 "x_frac": 0.6, "y_frac": 0.3, "scale": 0.2, "reason": "Synthetic placement at 0.1 seconds."])
+            }
             return response(["document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? "",
-                             "message": "Synthetic offline overlay plan.",
-                             "overlays": [["id": "DCC14763-5702-4AE3-8510-8C72845E6B15", "kind": "text", "title": "Synthetic graphic",
-                                           "prompt": "A synthetic image for native UI testing", "text": "10", "start_s": 0.2, "end_s": 0.8,
-                                           "x_frac": 0.2, "y_frac": 0.3, "scale": 0.2, "reason": "Synthetic placement at 0.2 seconds."]]])
+                             "message": message, "overlays": overlays])
         }
         if parts.first == "plan-items", parts.count >= 3, parts[2] == "generated-media",
            ProcessInfo.processInfo.environment["KRIA_GENERATED_MEDIA"] == "1" {
@@ -2695,7 +2707,9 @@ enum DeviceRenderUITestFixture {
     private struct Publisher: DeviceRenderPublishing {
         func isCurrent(_ identity: DeviceRenderIdentity) async throws -> Bool { true }
         func publish(file: URL, identity: DeviceRenderIdentity, attemptID: UUID, brandTail: String) async throws -> DevicePublication {
-            if ProcessInfo.processInfo.environment["KRIA_CHAT_DEVICE_SYNC_FAILURE"] == "1" {
+            // `KRIA_CHAT_DEVICE_PUBLISH_READY` wins, so a chat can reach a ready video that the editor fixtures below can load.
+            if ProcessInfo.processInfo.environment["KRIA_CHAT_DEVICE_SYNC_FAILURE"] == "1",
+               ProcessInfo.processInfo.environment["KRIA_CHAT_DEVICE_PUBLISH_READY"] != "1" {
                 throw APIError.conflict
             }
             DeviceRenderUITestFixture.published.insert(identity.jobID.uuidString)
