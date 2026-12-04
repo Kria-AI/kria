@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.143.0] - 2026-12-04
+
+### Changed
+- fix(ios): show a planned scene as made while it waits for the video (#2670) <!-- release-pr: 2670 -->
+
 ## [0.91.142.0] - 2026-12-04
 
 ### Changed
