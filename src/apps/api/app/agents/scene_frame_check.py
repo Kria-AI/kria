@@ -10,7 +10,8 @@ the admin catalog, and declares that it needs frames so a dispatcher call is ref
 The reply is closed: ids the server issued and codes from `PROBLEM_CODES`, nothing that reaches a
 screen. `parse_reply` refuses a reply that contradicts itself (``readable: true`` beside an
 unreadable-text problem), cites an id that was not issued, or lists a problem twice; the caller
-treats a refused reply as "not checked", never as a pass or a fail.
+treats a refused reply as "not checked", never as a pass or a fail. Of a reply it accepts, only
+the problems `counted` keeps decide the look.
 """
 
 from __future__ import annotations
@@ -88,13 +89,17 @@ class SceneFrameCheckOutput(BaseModel):
     matches_idea: bool
     problems: list[Problem]
 
-    @property
-    def ok(self) -> bool:
-        return self.readable and self.matches_idea and not self.problems
 
-    @property
-    def codes(self) -> tuple[str, ...]:
-        return tuple(sorted({problem.code for problem in self.problems}))
+def counted(reply: SceneFrameCheckOutput, input: SceneFrameCheckInput) -> tuple[Problem, ...]:  # noqa: A002
+    """The problems that answer what was asked. A text is asked about only in the frames it is
+    listed for: in another frame it may still be coming in (fading, sliding, drawing, counting),
+    and the first frame lands mid-entrance by design, so a report about it there is not a fail."""
+    asked = {(text.text_id, frame_id) for text in input.texts for frame_id in text.frame_ids}
+    return tuple(
+        problem
+        for problem in reply.problems
+        if problem.code not in READING_CODES or (problem.text_id, problem.frame_id) in asked
+    )
 
 
 def response_schema(input: SceneFrameCheckInput) -> dict[str, Any]:  # noqa: A002
@@ -216,6 +221,7 @@ __all__ = [
     "SceneFrameCheckAgent",
     "SceneFrameCheckInput",
     "SceneFrameCheckOutput",
+    "counted",
     "parse_reply",
     "render_check_prompt",
     "response_schema",
