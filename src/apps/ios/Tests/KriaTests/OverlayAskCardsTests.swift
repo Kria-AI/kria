@@ -214,24 +214,20 @@ final class OverlayAskCardsTests: XCTestCase {
     private static let stubRequest = OverlayPlanRequest(jobID: UUID().uuidString, variantID: "v", baseGeneration: "g", documentFingerprint: "f",
                                                         mode: .automatic, prompt: "", tasteNotes: "", editorSnapshot: [:])
 
-    func testADoubleTapSendsTheAnswerOnceAndPlansOnce() async {
-        let client = FakeOverlayClient()
-        let coordinator = coordinator(client)
-        coordinator.chooseAutomatic("s1")
-        coordinator.chooseAutomatic("s1")
-        await coordinator.waitForIdle()
-        XCTAssertEqual(client.calls.filter { $0.hasPrefix("compose") }, ["compose s1 automatic []"])
-        XCTAssertEqual(client.calls.filter { $0.hasPrefix("plan") }, ["plan s1"])
-    }
-
     func testAnAnswerTheServerTookIsNotAskedAgainWhileTheThreadCatchesUp() async {
         let coordinator = coordinator(FakeOverlayClient())
         let ask = set(phase: .ask)
         XCTAssertEqual(coordinator.shown(ask).phase, .ask)
-        coordinator.chooseAutomatic("s1")
+        describeOne(coordinator)
+        coordinator.make("s1")
         await coordinator.waitForIdle()
         XCTAssertEqual(coordinator.shown(ask).phase, .compose, "the ask card must not flash back between the answer and the next event")
         XCTAssertEqual(coordinator.shown(set(phase: .done)).phase, .done)
+    }
+
+    private func describeOne(_ coordinator: OverlaySetCoordinator) {
+        coordinator.beginDescribing("s1", maxRows: 6)
+        coordinator.draftChanged("s1") { $0.set(0, "a mountain") }
     }
 
     func testMakingFromTheComposeCardSendsTheFilledRowsOnce() async {
@@ -243,6 +239,7 @@ final class OverlayAskCardsTests: XCTestCase {
         coordinator.make("s1")
         await coordinator.waitForIdle()
         XCTAssertEqual(client.calls.filter { $0.hasPrefix("compose") }, ["compose s1 prompt [a mountain]"])
+        XCTAssertEqual(client.calls.filter { $0.hasPrefix("plan") }, ["plan s1"], "a double tap plans once")
         XCTAssertNil(coordinator.draft(for: "s1"), "the draft is spent once the answer is stored")
     }
 
