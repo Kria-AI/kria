@@ -261,9 +261,9 @@ export default function TermsPage() {
           <p>
             <strong>We do not use Your Content to train our own foundation models</strong>, and we instruct our
             processors not to use it to train theirs outside of the terms they separately publish for API customers.
-            Separately from edit chat, a sample of de-identified system prompts and outputs may be sent to
-            Anthropic for internal quality evaluation. That separate use is off by default and, when enabled,
-            is not used to identify you.
+            The optional quality evaluation feature is separate from edit chat and is currently disabled.
+            If enabled, it may send a sample of de-identified system prompts and outputs to Anthropic for internal
+            quality evaluation, not to identify you.
           </p>
         </Section>
 
