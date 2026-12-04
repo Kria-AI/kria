@@ -10,6 +10,8 @@ struct SpeakerBackgroundReference: Codable, Equatable, Sendable, Identifiable {
     let id: UUID
     var fileName: String
     var kind: SpeakerBackgroundKind
+    /// KRI-1752: a take-length movie with the creator's pauses in it. Absent from every picked file.
+    var takeSynced: Bool? = nil
 }
 
 /// The project-level choice, persisted next to `draft.json` so a retake keeps it.

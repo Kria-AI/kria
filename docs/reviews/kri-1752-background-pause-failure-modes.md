@@ -73,3 +73,74 @@ the server keeps it in step with the speech when the take is cut.
 - Naming a replaced file in chat is ignored in favour of the current pick.
 - Device cost of up to 40 composition tracks of one movie is not measured.
 - Multi-speaker Talking has no background at all, so no pauses either.
+
+---
+
+# KRI-1752 background pause: failure modes (iPhone half)
+
+Written before the code. The phone records the pauses, bakes them into a take-length movie and states which file the
+render should use. "Original" is the video the creator picked. "Baked" is the take-length movie with the pauses in it.
+
+## While recording
+
+| # | How it fails | Required behaviour |
+|---|---|---|
+| I1 | The next camera frame resumes a background the creator paused (today's auto-resume). | One value decides "should it play": session live AND not held by the creator. Frames only set "live". |
+| I2 | A pause lands between "restart at record start" and the end of its seek, and the seek's completion presses play. | The completion plays only while playing is still wanted. |
+| I3 | A tap before the movie starts, during the countdown, or after stop changes the background or the log. | Taps count only while a take is being logged (movie started, not stopped). |
+| I4 | A hold survives into the retake, so the next take starts frozen. | Stop and restart clear the hold. |
+| I5 | The session stops and comes back while held; the background plays again. | The hold outlives the session. |
+| I6 | The session ends as part of stopping and logs a trailing "pause" on a take the creator never paused. | Only a take with a creator pause keeps a log. |
+| I7 | The pause is offered with no capability, on a photo, or with no preview showing. | No tap target in any of those. |
+| I8 | A tap on the script, a close button or the capture button also toggles. | The tap target sits under them. |
+| I9 | Feedback is audible in the take. | No haptic, no sound. A "Background paused" pill only. |
+| I10 | Pause times are measured from the tap on Record, so every freeze is late by the camera start-up. | Take time 0 is the moment the movie output reports it started. |
+| I11 | The background position is derived from the wall clock and drifts with seek and play latency. | The position is read from the player at each change. |
+| I12 | The app is killed mid-recording and the recovered take loses its pauses. | The log is saved on the take at each pause or resume. |
+| I13 | An older manifest no longer decodes. | The pause key is optional and omitted when unused. |
+
+## Turning the log into a movie
+
+| # | How it fails | Required behaviour |
+|---|---|---|
+| I14 | The original is shorter than the take and playback runs past its end. | Playing wraps at the same loop length the preview uses. |
+| I15 | Latency makes the player advance less than the time that passed; the freeze jumps backward. | A play stretch ends on the position read at the pause. The missing time is held before it starts. |
+| I16 | A pause on the loop point reads a position at or past the end, so the held frame is empty or black. | The held position is clamped inside the file. |
+| I17 | A stretched hold changes frame, or play after a hold starts somewhere else. | Held spans are one identical frame; play continues from it. Checked on the written file by time. |
+| I18 | The movie is shorter or longer than the take. | Its duration equals the take movie's. |
+| I19 | The server or phone refuses the file (container, codec, 10-bit, rotation). | MP4, H.264 8-bit 4:2:0 BT.709, upright, video only. HDR is tone-mapped. |
+| I20 | A 10 minute take writes a file over the 512 MB pool limit. | Bitrate comes from the duration. A file still over the cap is a failed bake. |
+| I21 | The baked file is preview-sized and the final video is soft. | Sized from the original, capped at 1080x1920. |
+
+## Bake lifecycle
+
+| # | How it fails | Required behaviour |
+|---|---|---|
+| I22 | Kill or backgrounding leaves a half-written file that is then uploaded. | Write to a temporary file, move into place at the end. State goes back to pending. |
+| I23 | The bake fails (disk, decode, missing original). | State "kept original", the original is used, the creator is told plainly. |
+| I24 | Use take hands over an unfinished bake. | Use take waits, as it does for Cinematic. |
+| I25 | The Cinematic bake and this one run together, or one replaces the take movie while the other reads it. | One bake at a time, Cinematic first. |
+| I26 | Retake or discard leaves the bake running or brings the manifest back. | Removing the take cancels the bake and deletes its output. A late result is ignored. |
+| I27 | Pruning deletes a baked file that has not been uploaded. | Files named by a held take or an unfinished statement are kept. |
+
+## Telling the server
+
+| # | How it fails | Required behaviour |
+|---|---|---|
+| I28 | An unpaused take after a baked one says nothing; the old pauses render over the new take. | Once a baked take was used, every used take states its own file again. |
+| I29 | The re-statement reuses the first event id; the server treats it as a replay and does nothing. | The event id names the file and the take. |
+| I30 | The fallback after a refusal reuses an id with a different body (409). | The plain statement has its own id. |
+| I31 | 404 `speaker_background_pause_unavailable`: nothing stored, nothing said. | State the original without `take_synced`, uploading it first if needed. |
+| I32 | The original was never uploaded because the first used take was baked. | Upload it before naming it. |
+| I33 | The app is closed before the upload or statement finishes; accepted takes are not reloaded. | What is owed is saved per project and finished at the next opening. |
+| I34 | The creator clears the background after only baked takes were used; the server keeps it. | A clear is sent whenever anything was stated. |
+| I35 | The capability is gone at Use take. | The original is used; `take_synced` is never sent without the capability. |
+| I36 | A project that never paused changes its requests or ids. | Same requests and ids as before. |
+| I37 | The render starts while the take-length file is still being analysed, so the background is dropped. | The upload stays "in progress" until the pool row is ready, failed, or a time limit passes, which holds Create. |
+| I38 | The app is killed while Use take hands the take over; the next opening finishes the intake and states the original, or nothing, for a take that has its own file. | Whichever path finishes the intake records which file that take wants, once. A later call never changes it back after a fallback. |
+
+## Known limits (iPhone)
+
+- If the baked file cannot be uploaded at all, the server keeps its previous pick until a retry succeeds.
+- A pick that is still being analysed after the time limit, or after the creator removes the upload, can still be dropped.
+- Offering the pause needs the capability at the time the camera opens.

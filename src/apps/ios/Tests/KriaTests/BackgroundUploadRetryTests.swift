@@ -2010,6 +2010,54 @@ extension BackgroundUploadRetryTests {
         )
     }
 
+    /// KRI-1752 (I37): a take-length background stays "in progress" after it is registered until the server says it is
+    /// ready, so Create cannot start a render that would drop it. Other uploads of the project are not blocked by it.
+    func testAHeldVisualStaysInProgressUntilTheServerSaysItIsReady() async throws {
+        let projectID = UUID()
+        let file = FileManager.default.temporaryDirectory.appending(path: "background-\(UUID().uuidString).mp4")
+        try Data("a baked background".utf8).write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let background = UploadRecoveryRecord(
+            id: UUID(), projectID: projectID, localFilePath: file.path, filename: file.lastPathComponent,
+            source: .files, purpose: .cloudRenderSource, mediaID: "", gcsPath: "users/u/background.mp4",
+            contentType: "video/mp4", uploadCompleted: true, taskIdentifier: 993, retryCount: 0,
+            mediaRole: .visual, itemID: "item", visualReservationID: "visual-1"
+        )
+        let clip = try storedClip(projectID: projectID, mediaID: "clip-after", taskIdentifier: 994)
+        let coordinator = try attachChainCoordinator([background, clip], projectID: projectID)
+        coordinator.readyPollInterval = .milliseconds(20)
+        var status = "queued"
+        var polls = 0
+        UploadRetryProtocol.handler = { transport in
+            let path = transport.request.url?.path ?? ""
+            let visual = #"{"id":"visual-1","kind":"video","status":"\#(status)"}"#
+            if path.hasSuffix("/assets") {
+                if transport.request.httpMethod == "GET" {
+                    polls += 1
+                    transport.finish(200, Data(#"{"assets":[\#(visual)],"max_assets":100}"#.utf8))
+                } else {
+                    transport.finish(200, Data(visual.utf8))
+                }
+            } else {
+                transport.finish(200, Data(#"{"id":"\#(projectID.uuidString)","title":"t","status":"draft","revision":1,"runtime_version":2,"updated_at":"2026-09-09T12:00:00Z","events":[],"state":{"media":[]}}"#.utf8))
+            }
+        }
+        coordinator.holdUntilReady(recordID: background.id)
+
+        await coordinator.retryAttachment(recordID: background.id)
+        XCTAssertTrue(coordinator.records.contains { $0.id == background.id }, "registered but not ready: still in progress")
+        await coordinator.retryAttachment(recordID: clip.id)
+        XCTAssertFalse(coordinator.records.contains { $0.id == clip.id }, "the next upload does not wait for the analysis")
+        status = "analyzing"
+        for _ in 0..<300 where polls < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertGreaterThanOrEqual(polls, 3)
+        XCTAssertTrue(coordinator.records.contains { $0.id == background.id })
+
+        status = "ready"
+        for _ in 0..<300 where !coordinator.records.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(coordinator.records.isEmpty, "released once ready")
+    }
+
     /// `ledger`: Photos picks, as the picker's ledger holds them (a Photos clip in Footage is un-chosen with `deselect`).
     private func attachChainCoordinator(_ records: [UploadRecoveryRecord], projectID: UUID, ledger: [PhotoSelectionEntry] = []) throws -> BackgroundUploadCoordinator {
         let key = "kria.test.attach-chain.\(UUID().uuidString)"

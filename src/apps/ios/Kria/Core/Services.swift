@@ -554,7 +554,7 @@ extension KriaAPIClient {
 
     func renameProject(_ project: ProjectSummary, title: String, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
     func setSongRange(threadID: UUID, range: SongFilmingRange?, expectedRevision: Int, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
-    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, expectedRevision: Int, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
+    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, takeSynced: Bool, expectedRevision: Int, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
     func deleteProject(_ project: ProjectSummary) async throws { throw APIError.unsupported }
 
     func submitTurn(threadID: UUID, request: SubmitTurnRequest) async throws -> TurnAccepted {
@@ -1728,12 +1728,14 @@ struct KriaAPI: KriaAPIClient {
         return try await request(path: "creation-threads/\(threadID.uuidString)/song-range", method: "PUT", bodyData: try JSONEncoder().encode(body), decode: CreationThread.self)
     }
     /// KRI-1119: `PUT creation-threads/{id}/speaker-background`. A nil `clientUploadID` clears it: no reference key at all.
-    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, expectedRevision: Int, clientEventID: String) async throws -> CreationThread {
+    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, takeSynced: Bool = false, expectedRevision: Int, clientEventID: String) async throws -> CreationThread {
         var body: [String: JSONValue] = [
             "client_event_id": .string(clientEventID),
             "expected_revision": .number(Double(expectedRevision)),
         ]
         if let clientUploadID { body["client_upload_id"] = .string(clientUploadID) }
+        // Hand-added: this body is not in openapi.yaml. Sent only when true, so every other request is unchanged.
+        if takeSynced { body["take_synced"] = .bool(true) }
         return try await request(path: "creation-threads/\(threadID.uuidString)/speaker-background", method: "PUT", bodyData: try JSONEncoder().encode(body), decode: CreationThread.self)
     }
     func renameProject(_ project: ProjectSummary, title: String, clientEventID: String) async throws -> CreationThread {

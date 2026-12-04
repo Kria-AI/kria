@@ -6208,6 +6208,70 @@
         }
       }
     },
+    "Adding your pauses (%lld%%)…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen werden hinzugefügt (%lld%%)…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların ekleniyor (%%%lld)…"
+          }
+        }
+      }
+    },
+    "Adding your pauses stopped while Kria was in the background. It continues now. Tap Use take when it’s ready." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Hinzufügen deiner Pausen wurde unterbrochen, während Kria im Hintergrund war. Es läuft jetzt weiter. Tipp auf „Take verwenden“, wenn es fertig ist."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria arka plandayken duraklatmalarının eklenmesi durdu. Şimdi devam ediyor. Hazır olunca “Çekimi kullan”a dokun."
+          }
+        }
+      }
+    },
+    "Adding your pauses to the background." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen werden dem Hintergrund hinzugefügt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların arka plana ekleniyor."
+          }
+        }
+      }
+    },
+    "Adding your pauses…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen werden hinzugefügt…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların ekleniyor…"
+          }
+        }
+      }
+    },
     "Adding…" : {
       "localizations" : {
         "de" : {
@@ -8080,6 +8144,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ hakkında arka plan"
+          }
+        }
+      }
+    },
+    "Background paused" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hintergrund pausiert"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arka plan duraklatıldı"
           }
         }
       }
@@ -28075,6 +28155,22 @@
         }
       }
     },
+    "Pause background" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hintergrund pausieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arka planı duraklat"
+          }
+        }
+      }
+    },
     "Pause format preview" : {
       "localizations" : {
         "de" : {
@@ -33618,6 +33714,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Devam et"
+          }
+        }
+      }
+    },
+    "Resume background" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hintergrund fortsetzen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arka planı sürdür"
           }
         }
       }
@@ -51755,6 +51867,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Katmanların gözden geçirmeye hazır"
+          }
+        }
+      }
+    },
+    "Your pauses couldn’t be saved, so the background plays without them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen konnten nicht gespeichert werden, daher läuft der Hintergrund ohne sie."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların kaydedilemedi, bu yüzden arka plan onlarsız oynuyor."
+          }
+        }
+      }
+    },
+    "Your pauses couldn’t be used, so the background plays without them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen konnten nicht verwendet werden, daher läuft der Hintergrund ohne sie."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların kullanılamadı, bu yüzden arka plan onlarsız oynuyor."
           }
         }
       }

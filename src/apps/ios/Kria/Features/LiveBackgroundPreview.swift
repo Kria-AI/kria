@@ -73,12 +73,7 @@ final class LoopingVideoBackground: LiveBackgroundProviding, @unchecked Sendable
     /// Builds a video-only composition so no audio can ever reach the session, whatever the source holds.
     @MainActor init(url: URL, tuning: LiveBackgroundTuning = .current) async throws {
         let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw VideoError.noVideoTrack }
-        let duration = try await asset.load(.duration)
-        guard duration.seconds.isFinite, duration.seconds > 0 else { throw VideoError.zeroDuration }
-        let composition = AVMutableComposition()
-        let picture = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-        try picture?.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: track, at: .zero)
+        let (composition, track) = try await Self.loopComposition(of: asset)
         let orientation = Self.orientation(of: try await track.load(.preferredTransform))
         picker = LoopedFramePicker(orientation: orientation)
         var attributes: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
@@ -103,9 +98,9 @@ final class LoopingVideoBackground: LiveBackgroundProviding, @unchecked Sendable
             item.add(output)
             player = AVPlayer(playerItem: item)
             player.actionAtItemEnd = .none
-            endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak player] _ in
-                player?.seek(to: .zero)
-                player?.play()
+            endObserver = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+                self?.player.seek(to: .zero)
+                self?.playIfWanted()
             }
         }
         player.isMuted = true
@@ -113,6 +108,17 @@ final class LoopingVideoBackground: LiveBackgroundProviding, @unchecked Sendable
     }
 
     deinit { stop() }
+
+    /// What loops: the original's picture alone. A take-length movie of a paused take wraps at this same length.
+    static func loopComposition(of asset: AVURLAsset) async throws -> (composition: AVMutableComposition, source: AVAssetTrack) {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw VideoError.noVideoTrack }
+        let duration = try await asset.load(.duration)
+        guard duration.seconds.isFinite, duration.seconds > 0 else { throw VideoError.zeroDuration }
+        let composition = AVMutableComposition()
+        let picture = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
+        try picture?.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: track, at: .zero)
+        return (composition, track)
+    }
 
     private func attachOutputs(to items: [AVPlayerItem]) {
         lock.lock(); defer { lock.unlock() }
@@ -149,17 +155,33 @@ final class LoopingVideoBackground: LiveBackgroundProviding, @unchecked Sendable
         return CGSize(width: even(natural.width * scale), height: even(natural.height * scale))
     }
 
+    /// The last thing asked for, so a seek that finishes late never starts a background that was paused meanwhile.
+    private var wantsPlay = true
+
     func setActive(_ active: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        wantsPlay = active
         if active { player.play() } else { player.pause() }
+    }
+
+    private func playIfWanted() {
+        lock.lock(); defer { lock.unlock() }
+        if wantsPlay { player.play() }
     }
 
     /// Seeks to the very first frame and plays on, looping as before. Zero tolerance, so the first frame is frame 0 and not
     /// the nearest keyframe. Until the seek lands the previous frame stays on screen.
     func restart() {
-        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak player] _ in player?.play() }
+        lock.lock(); wantsPlay = true; lock.unlock()
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in self?.playIfWanted() }
     }
 
-    /// Where the loop is, in seconds. For the loop test only.
+    func playbackPosition() -> Double? {
+        let seconds = playbackSeconds
+        return seconds.isFinite ? max(0, seconds) : nil
+    }
+
+    /// Where the loop is, in seconds.
     var playbackSeconds: Double { player.currentTime().seconds }
 
     func stop() {
@@ -209,7 +231,9 @@ final class LiveBackgroundPreview: NSObject, LiveFrameConsumer, @unchecked Senda
     private let context: CIContext
     private let lock = NSLock()
     private var provider: (any LiveBackgroundProviding)?
-    private var providerActive = true
+    private var gate = BackgroundPlaybackGate()
+    private var take: BackgroundTakeLog?
+    private let clock: @Sendable () -> TimeInterval
     private var stats = LiveBackgroundStatistics()
     private let tuning: LiveBackgroundTuning
     private let segmentationQueue = DispatchQueue(label: "app.kria.live-background.segmentation", qos: .userInitiated)
@@ -239,7 +263,9 @@ final class LiveBackgroundPreview: NSObject, LiveFrameConsumer, @unchecked Senda
     /// False where there is no Metal device: the screen then keeps the plain camera preview.
     var isAvailable: Bool { queue != nil }
 
-    init(segmenter: any PersonSegmenting = VisionPersonSegmenter(), tuning: LiveBackgroundTuning = .current) {
+    init(segmenter: any PersonSegmenting = VisionPersonSegmenter(), tuning: LiveBackgroundTuning = .current,
+         clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.clock = clock
         self.segmenter = segmenter
         self.tuning = tuning
         queue = MTLCreateSystemDefaultDevice()?.makeCommandQueue()
@@ -270,28 +296,63 @@ final class LiveBackgroundPreview: NSObject, LiveFrameConsumer, @unchecked Senda
         lock.lock()
         let old = provider
         provider = background
-        providerActive = true
+        gate = BackgroundPlaybackGate()
+        take = nil
         lock.unlock()
         old?.stop()
     }
 
-    /// Matting stops with the session, so a video background stops decoding too. The first frame of the next session
-    /// resumes it.
-    /// The recording just started: a video background begins again from its first frame.
-    func restartBackground() {
-        lock.lock(); let current = provider; providerActive = true; lock.unlock()
-        current?.restart()
+    /// The recording just started: a video background begins again from its first frame, and its pauses are logged
+    /// from `takeStartedAt` (the moment the movie output reported it started).
+    func restartBackground(takeStartedAt: TimeInterval? = nil) {
+        lock.lock(); defer { lock.unlock() }
+        gate = BackgroundPlaybackGate()
+        take = provider == nil ? nil : BackgroundTakeLog(startedAt: takeStartedAt ?? clock())
+        provider?.restart()
     }
 
+    /// The creator's tap. Nil when no take is being recorded; otherwise whether the background is now held.
+    func toggleHold() -> Bool? {
+        lock.lock(); defer { lock.unlock() }
+        guard take?.running == true else { return nil }
+        if !gate.heldByCreator { take?.creatorHeld() }
+        updateGate { $0.toggleHold() }
+        return gate.heldByCreator
+    }
+
+    /// The take stopped: nothing more is logged and the hold ends with it.
+    func endTake() {
+        lock.lock(); defer { lock.unlock() }
+        take?.stop()
+        updateGate { $0.clearHold() }
+    }
+
+    /// The log of the last take, or nil unless the creator paused it.
+    var takePauses: [BackgroundPlaybackEvent]? {
+        lock.lock(); defer { lock.unlock() }
+        return take.flatMap { $0.creatorPaused ? $0.events : nil }
+    }
+
+    /// Every change to "should it play" goes through here, so the player and the log always agree. Called with `lock` held.
+    private func updateGate(_ change: (inout BackgroundPlaybackGate) -> Void) {
+        let played = gate.shouldPlay
+        change(&gate)
+        let plays = gate.shouldPlay
+        guard plays != played else { return }
+        // Pause before reading and read before playing: the position logged is the frame that is frozen.
+        if !plays { provider?.setActive(false) }
+        take?.record(playing: plays, at: clock(), source: provider?.playbackPosition())
+        if plays { provider?.setActive(true) }
+    }
+
+    /// Matting stops with the session, so a video background stops decoding too. The first frame of the next session
+    /// resumes it, unless the creator is holding it.
     func sessionDidStop() {
-        lock.lock()
-        providerActive = false
+        lock.lock(); defer { lock.unlock() }
+        updateGate { $0.sessionStopped() }
         generation += 1
         newestMask = nil
         segmentationFailed = false
-        let current = provider
-        lock.unlock()
-        current?.setActive(false)
     }
 
     func consume(_ frame: CVPixelBuffer, mirrored: Bool) { consume(frame, mirrored: mirrored, capturedAt: nil) }
@@ -302,10 +363,8 @@ final class LiveBackgroundPreview: NSObject, LiveFrameConsumer, @unchecked Senda
             stats.framesConsumed += 1
             frameIndex += 1
             let index = frameIndex
-            let resume = !providerActive ? provider : nil
-            providerActive = true
+            updateGate { $0.sessionRunning() }
             lock.unlock()
-            resume?.setActive(true)
             lock.lock(); let background = provider?.frame(); lock.unlock()
             let matte: Matte
             if background == nil {

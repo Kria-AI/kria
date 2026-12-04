@@ -325,6 +325,10 @@ struct PreparingUpload: Codable, Sendable, Equatable {
     private var intakeRetries: [UUID: @MainActor () async -> Void] = [:]
     private var cancellingRecords: Set<UUID> = []
     private var attachmentTasks: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    /// KRI-1752: held visuals being polled, and how long they are waited for (about ten minutes of foreground time).
+    private var readyWaits: Set<UUID> = []
+    var readyPollInterval: Duration = .seconds(2)
+    var readyPollLimit = 300
     private let backgroundActivity: any BackgroundActivityAssertion
     private static let preparationBackgroundTaskName = "com.kria.app.upload-preparation"
     /// Identifies this process, generated once per coordinator (i.e. once per
@@ -1536,6 +1540,41 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         if record.uploadCompleted == true { await attach(record) } else { await retry(record) }
     }
 
+    /// KRI-1752: this visual stays "in progress" after it is registered until the server says it is ready, so Create
+    /// waits for it. Persisted, so a relaunch keeps waiting.
+    func holdUntilReady(recordID: UUID) { setReadyHold(recordID, true) }
+
+    private var readyHoldKey: String { "\(defaultsKey).ready-hold" }
+    private var readyHolds: Set<String> { Set(UserDefaults.standard.stringArray(forKey: readyHoldKey) ?? []) }
+
+    private func setReadyHold(_ recordID: UUID, _ held: Bool) {
+        var holds = readyHolds
+        if held { holds.insert(recordID.uuidString) } else { holds.remove(recordID.uuidString) }
+        if holds.isEmpty { UserDefaults.standard.removeObject(forKey: readyHoldKey) }
+        else { UserDefaults.standard.set(Array(holds), forKey: readyHoldKey) }
+    }
+
+    /// Ends on ready, failed, a visual that is gone, the creator removing the upload, or the time limit. Not awaited by
+    /// the attach: other uploads of the project attach behind it.
+    private func awaitReadyVisual(_ record: UploadRecoveryRecord, itemID: String, visualID: String) {
+        guard readyWaits.insert(record.id).inserted else { return }
+        Task { [weak self] in
+            for _ in 0..<(self?.readyPollLimit ?? 0) {
+                guard let self, self.records.contains(where: { $0.id == record.id }) else { break }
+                try? await Task.sleep(for: self.readyPollInterval)
+                let visual = try? await self.api.visuals(itemID: itemID)
+                guard let visual else { continue }
+                let status = visual.assets.first { $0.id == visualID }?.status
+                if status == nil || status == "ready" || status == "failed" { break }
+            }
+            guard let self else { return }
+            self.readyWaits.remove(record.id)
+            self.setReadyHold(record.id, false)
+            guard self.records.contains(where: { $0.id == record.id }) else { return }
+            self.remove(record.id, deleteLocalFile: true)
+        }
+    }
+
     /// A recovered camera take resumes this intake instead of reserving a
     /// second copy while preparation/upload still owns the record ID.
     func containsIntake(recordID: UUID) -> Bool {
@@ -1740,7 +1779,12 @@ struct PreparingUpload: Codable, Sendable, Equatable {
                 bindSelection(recordID: record.id, projectID: record.projectID, mediaID: reservationID)
                 CreationMediaPreview.discard(recordID: record.id)   // visuals show the server's own preview
                 ClipCaptureStore.shared.remove(record.id)
-                remove(record.id, deleteLocalFile: true)
+                if readyHolds.contains(record.id.uuidString), visual.status != "ready", visual.status != "failed" {
+                    awaitReadyVisual(record, itemID: itemID, visualID: visual.id)
+                } else {
+                    setReadyHold(record.id, false)
+                    remove(record.id, deleteLocalFile: true)
+                }
             } catch {
                 lastError = error.localizedDescription
                 if record.editorSourceTarget != nil {
