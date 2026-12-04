@@ -364,6 +364,71 @@ import XCTest
         #endif
     }
 
+    /// KRI-1752 on a real iPhone: during a take over a video background, one tap freezes it, the next resumes it, and the
+    /// take-length background is written in Review. What only a person can judge, from the pulled container: that the
+    /// frozen frame in the written movie is the one that was on screen, and how late the movie's start is against the tap.
+    /// Opt-in like `testTalkBenchTake` (`KRIA_TALK_BENCH_BACKGROUND=video`).
+    func testPausingAVideoBackgroundWhileRecording() throws {
+        #if targetEnvironment(simulator)
+        throw XCTSkip("Pausing the background needs a physical iPhone.")
+        #else
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["KRIA_TELEPROMPTER_HARDWARE_TEST"] == "1", environment["KRIA_TALK_BENCH"] == "1",
+              environment["KRIA_TALK_BENCH_BACKGROUND"] == "video" else {
+            throw XCTSkip("Set KRIA_TELEPROMPTER_HARDWARE_TEST=1, KRIA_TALK_BENCH=1 and KRIA_TALK_BENCH_BACKGROUND=video.")
+        }
+        continueAfterFailure = false
+        let removePermissionMonitor = addUIInterruptionMonitor(withDescription: "Kria permission prompt") { [self] alert in
+            guard let allow = alert.buttons.allElementsBoundByIndex.first(where: { isAffirmativePermissionAction($0.label) }) else { return false }
+            allow.tap()
+            return true
+        }
+        let app = launchTalking(bench: ["KRIA_TALK_BENCH": "1", "KRIA_TALK_BENCH_BACKGROUND": "video"],
+                                speakerBackground: true, backgroundPause: true)
+        defer { removeUIInterruptionMonitor(removePermissionMonitor) }
+        openScriptFromTray(app)
+        let script = app.textViews["teleprompter-script-editor"]
+        XCTAssertTrue(script.waitForExistence(timeout: 8))
+        paste("I am recording this on an iPhone. I will pause the background and resume it.", into: script, app: app)
+        app.buttons["teleprompter-use-script"].tap()
+        let record = app.buttons["teleprompter-record"]
+        guard triggerPermissionPrompts(in: app, untilEnabled: record), waitUntilEnabled(record, timeout: 20) else {
+            XCTFail("A physical iPhone with granted camera and microphone permission should enable Record.")
+            return
+        }
+        let live = app.descendants(matching: .any).matching(identifier: "teleprompter-live-background").firstMatch
+        XCTAssertTrue(live.waitForExistence(timeout: Self.backgroundAttachTimeout), "The video background should be drawing.")
+        let tapArea = app.descendants(matching: .any).matching(identifier: "teleprompter-background-tap").firstMatch
+        XCTAssertFalse(tapArea.exists, "nothing to pause before recording")
+
+        record.tap()
+        let stop = app.buttons["teleprompter-stop-recording"]
+        XCTAssertTrue(stop.waitForExistence(timeout: Self.recordStartTimeout))
+        XCTAssertTrue(tapArea.waitForExistence(timeout: 5))
+        // Below the script window and above the controls.
+        let spot = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.68))
+        let paused = app.descendants(matching: .any).matching(identifier: "teleprompter-background-paused").firstMatch
+        wait(seconds: 3)
+        spot.tap()
+        XCTAssertTrue(paused.waitForExistence(timeout: 3), "One tap pauses.")
+        screenshot(app, named: "Background paused")
+        wait(seconds: 3)
+        spot.tap()
+        XCTAssertTrue(paused.waitForNonExistence(timeout: 3), "The next tap resumes.")
+        wait(seconds: 3)
+        stop.tap()
+
+        XCTAssertTrue(app.buttons["teleprompter-use-take"].waitForExistence(timeout: 240))
+        // The note is there while the take-length background is written and gone once it is.
+        let note = app.descendants(matching: .any).matching(identifier: "teleprompter-review-background-pause").firstMatch
+        XCTAssertTrue(note.waitForNonExistence(timeout: 240), "The paused background should be written, not given up on.")
+        screenshot(app, named: "Paused take review")
+        wait(seconds: 3)
+        XCUIDevice.shared.press(.home)
+        wait(seconds: 2)
+        #endif
+    }
+
     /// KRI-1160 robustness of the background Cinematic bake on the phone, driven by `scripts/ios/talk-bake-robustness.sh`. Each
     /// scenario records a Cinematic take first, then interferes with the bake that starts when Review opens. The script pulls the
     /// app container afterwards and checks the take, its manifest and the staging files; this test only drives and asserts what
@@ -575,9 +640,11 @@ import XCTest
         XCTAssertTrue(captureButton.isHittable)
     }
 
-    private func launchTalking(bench: [String: String] = [:], speakerBackground: Bool = false) -> XCUIApplication {
+    private func launchTalking(bench: [String: String] = [:], speakerBackground: Bool = false,
+                               backgroundPause: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-chat"] + (speakerBackground ? ["-ui-testing-speaker-background"] : [])
+            + (backgroundPause ? ["-ui-testing-speaker-background-pause"] : [])
         bench.forEach { app.launchEnvironment[$0.key] = $0.value }
         app.launchEnvironment["KRIA_CHAT_CREATION_FLOW"] = "v1"
         // Advertise the supported offline intake capability only. This neither replaces the real
