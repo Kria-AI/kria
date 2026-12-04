@@ -109,7 +109,7 @@ def _refuse_unless_approved(args: argparse.Namespace) -> None:  # pragma: no cov
 
 
 def run(args: argparse.Namespace) -> dict:
-    from app.agents.scene_frame_check import InvalidReply, parse_reply  # noqa: PLC0415
+    from app.agents.scene_frame_check import InvalidReply, counted, parse_reply  # noqa: PLC0415
     from app.pipeline.scene_frames import read_frames  # noqa: PLC0415
     from app.services.bounded_media_review import (  # noqa: PLC0415
         estimate_media_review_cost,
@@ -139,7 +139,13 @@ def run(args: argparse.Namespace) -> dict:
                 if result.raw_text is not None:
                     try:
                         reply = parse_reply(result.raw_text, check)
-                        row.update(readable=reply.readable, codes=list(reply.codes), ok=reply.ok)
+                        kept = counted(reply, check)
+                        row.update(
+                            readable=reply.readable,
+                            codes=sorted({problem.code for problem in kept}),
+                            ignored=[p.model_dump() for p in reply.problems if p not in kept],
+                            ok=not kept,
+                        )
                     except InvalidReply as exc:
                         row["invalid_reply"] = str(exc)
         rows.append(row)

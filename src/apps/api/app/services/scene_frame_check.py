@@ -39,6 +39,17 @@ Failure list (`tests/evals/test_scene_frame_check_evals.py`):
   schema: ``unchecked`` (``invalid_reply``), never a pass.
 * F8 the budget is 0 or spent, or the ledger is down: ``unchecked``, no remake.
 * F9 a third look: `next_step` never asks for one; a remake that fails falls back.
+
+After the first production run (2026-12-04), failure list in `tests/routes/
+test_scene_frame_findings.py`:
+
+* F10 the reply reports a text in a frame it is not listed for (the first frame lands
+  mid-entrance by design): not counted (`counted`), kept on the record as ``ignored``.
+* F11 a counter still counting at a check frame: each text is told as it reads at its last check
+  frame, and listed only for the frames that draw exactly that.
+* F12 every look is readable by support: the record keeps each finding's frame, the ignored
+  problems and the frames judged; ``GET /admin/creation-threads/{id}/scenes`` returns it with the
+  scene document, and the render task logs it. F13 none of it reaches the creator's row.
 """
 
 from __future__ import annotations
@@ -58,9 +69,11 @@ from app.agents.scene_frame_check import (
     PROMPT_VERSION,
     FrameRef,
     InvalidReply,
+    Problem,
     SceneFrameCheckInput,
     SceneFrameCheckOutput,
     TextRef,
+    counted,
     parse_reply,
     render_check_prompt,
     response_schema,
@@ -119,6 +132,9 @@ class SceneFrameVerdict:
     model: SceneFrameCheckOutput | None = None
     reason: str | None = None
     provenance: dict | None = None
+    # What the model was asked, and the reply's problems that answer it (`counted`).
+    check: SceneFrameCheckInput | None = None
+    problems: tuple[Problem, ...] = ()
 
     def next_step(self, attempt: int) -> Step:
         """What the make path does after look ``attempt`` (1 or 2) of one scene."""
@@ -132,23 +148,27 @@ class SceneFrameVerdict:
 def check_input(
     doc: SceneDoc, *, idea: str, language: str, frames: Sequence[int]
 ) -> SceneFrameCheckInput:
-    """What the model is told: the frames by id, and each text with the frames it is judged on."""
+    """What the model is told: the frames by id, and each text with the frames it is judged on.
+    A text is told as it reads at its last judged frame and listed only for the frames that draw
+    exactly that: a counter still counting draws another number earlier."""
     refs = [
         FrameRef(frame_id=f"f{i}", frame=frame, t_s=frame / SCENE_FPS)
         for i, frame in enumerate(frames)
     ]
-    texts: dict[str, TextRef] = {}
+    shown_at: dict[str, list[tuple[str, str]]] = {}
     for ref in refs:
         for primitive in judged_texts(doc, ref.frame):
-            node = primitive.node
-            shown = primitive.texts[ref.frame] if primitive.texts else node.text
-            entry = texts.setdefault(
-                node.id, TextRef(text_id=node.id, shown=str(shown)[:160], frame_ids=[])
-            )
-            entry.frame_ids.append(ref.frame_id)
-    return SceneFrameCheckInput(
-        language=language, idea=idea, frames=refs, texts=list(texts.values())[:24]
-    )
+            shown = primitive.texts[ref.frame] if primitive.texts else primitive.node.text
+            shown_at.setdefault(primitive.node.id, []).append((ref.frame_id, str(shown)))
+    texts = [
+        TextRef(
+            text_id=text_id,
+            shown=at[-1][1][:160],
+            frame_ids=[frame_id for frame_id, shown in at if shown == at[-1][1]],
+        )
+        for text_id, at in shown_at.items()
+    ]
+    return SceneFrameCheckInput(language=language, idea=idea, frames=refs, texts=texts[:24])
 
 
 def frames_from_video(video_path: str, doc: SceneDoc) -> list[tuple[int, bytes]]:
@@ -226,12 +246,15 @@ def check_scene_frames(
             reason=f"invalid_reply: {exc}",
             provenance=provenance,
         )
+    problems = counted(reply, check)
     return SceneFrameVerdict(
-        status="pass" if reply.ok else "fail",
-        codes=reply.codes,
+        status="fail" if problems else "pass",
+        codes=tuple(sorted({problem.code for problem in problems})),
         pixels=pixels,
         model=reply,
         provenance=provenance,
+        check=check,
+        problems=problems,
     )
 
 
@@ -284,27 +307,36 @@ def look_at_render(
 def verdict_record(
     verdict: SceneFrameVerdict, *, stage: Stage, frames: Sequence[tuple[int, bytes]]
 ) -> dict:
-    """What the operation keeps of a look: codes and ids only, never her words. ``digest`` names
-    the frames it judged."""
-    found = [[f.code, f.text_id] for f in verdict.pixels.findings]
-    if verdict.model is not None:
-        found += [[p.code, p.text_id] for p in verdict.model.problems]
+    """What the operation keeps of a look: codes and ids only, never her words. Each finding and
+    each ignored problem is ``[code, text_id, frame]``; ``frames`` are the frames judged, so the
+    scene document renders them again, and ``digest`` names their bytes."""
+    found = [[f.code, f.text_id, f.frame] for f in verdict.pixels.findings]
+    ignored: list[list] = []
+    if verdict.model is not None and verdict.check is not None:
+        at = {ref.frame_id: ref.frame for ref in verdict.check.frames}
+        for problem in verdict.model.problems:
+            row = [problem.code, problem.text_id, at[problem.frame_id]]
+            (found if problem in verdict.problems else ignored).append(row)
     return {
         "status": verdict.status,
         "codes": list(verdict.codes),
         "findings": found[:16],
+        "ignored": ignored[:16],
         "reason": verdict.reason.split(":")[0] if verdict.reason else None,
         "stage": stage,
         "look": LOOKS.get(stage),
+        "frames": [frame for frame, _ in frames],
         "digest": frames_digest(frames),
         "prompt_version": PROMPT_VERSION if verdict.model is not None else None,
     }
 
 
 def remake_issues(record: dict) -> list[tuple[str, str, str]]:
-    """``(code, path, message)`` for the designer's repair turn, one per finding."""
+    """``(code, path, message)`` for the designer's repair turn, one per finding. A record kept
+    before findings carried their frame holds ``[code, text_id]`` pairs."""
     issues = []
-    for code, text_id in record.get("findings") or [[code, None] for code in record["codes"]]:
+    findings = record.get("findings") or [[code, None] for code in record["codes"]]
+    for code, text_id, *_ in findings:
         reason = _REMAKE_REASONS.get(code, "A rendered frame failed a look.")
         issues.append((code, f"text {text_id}" if text_id else "frames", reason))
     return issues

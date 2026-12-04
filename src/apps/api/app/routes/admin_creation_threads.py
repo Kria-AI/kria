@@ -10,6 +10,10 @@ drift apart. ``/integrity`` never returns a signed URL or event content.
 the creator's message text, payloads, ``KriaTurnPlan`` and tool receipts (that
 is their purpose, and the router is admin-only), but any signed storage URL
 found inside is replaced with a placeholder. Both are strictly read-only.
+
+``/scenes`` lists the thread's generated scenes with the frame check's record and the scene
+document (her words are in it), so support can say why a scene was refused and render it again.
+Read-only; it returns storage paths, never a signed URL.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from app.models import (
     CreatorAgentExecution,
     CreatorAgentSession,
     CreatorAgentTurn,
+    GeneratedMediaOperation,
     Job,
     PlanItem,
 )
@@ -556,4 +561,84 @@ async def creation_thread_turns(
         next_cursor=(
             _encode_turn_cursor(page[-1].created_at, page[-1].id) if has_more and page else None
         ),
+    )
+
+
+SCENES_MAX = 200
+
+
+class SceneOperationOut(BaseModel):
+    """One scene the thread made (KRI-1706): what the frame check saw and the document it saw.
+    ``frames`` is the look's record as the operation keeps it (`scene_frame_check.verdict_record`):
+    codes, findings and ignored problems as ``[code, text_id, frame]``, the frames judged."""
+
+    id: str
+    client_event_id: str | None = None
+    state: str
+    failure_code: str | None = None
+    stage: str | None = None
+    idea: str | None = None
+    asset_id: str | None = None
+    output_path: str | None = None
+    frames: dict[str, Any] | None = None
+    scene_doc: dict[str, Any] | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class ThreadScenesOut(BaseModel):
+    thread_id: str
+    plan_item_id: str | None = None
+    scenes: list[SceneOperationOut]
+
+
+@router.get("/{thread_id}/scenes", response_model=ThreadScenesOut)
+async def creation_thread_scenes(
+    thread_id: str, db: Annotated[AsyncSession, Depends(get_db)]
+) -> ThreadScenesOut:
+    """Every scene operation of the thread's plan item, oldest first, with the frame check's
+    record and the scene document, so a refused scene can be read and rendered again. The
+    creator's own views carry the check's codes only."""
+    thread = await _require_thread(db, _parse_thread_id(thread_id))
+    item_id = thread.active_plan_item_id
+    rows = (
+        (
+            await db.execute(
+                select(GeneratedMediaOperation)
+                .where(
+                    GeneratedMediaOperation.plan_item_id == item_id,
+                    GeneratedMediaOperation.capability == "scene",
+                )
+                .order_by(GeneratedMediaOperation.created_at, GeneratedMediaOperation.id)
+                .limit(SCENES_MAX)
+            )
+        )
+        .scalars()
+        .all()
+        if item_id is not None
+        else []
+    )
+    return ThreadScenesOut(
+        thread_id=str(thread.id),
+        plan_item_id=str(item_id) if item_id is not None else None,
+        scenes=[_scene_out(row) for row in rows],
+    )
+
+
+def _scene_out(row: GeneratedMediaOperation) -> SceneOperationOut:
+    metadata = row.request_metadata or {}
+    ask = metadata.get("frame_check") or {}
+    return SceneOperationOut(
+        id=str(row.id),
+        client_event_id=row.client_event_id,
+        state=row.state,
+        failure_code=row.failure_code,
+        stage=ask.get("stage"),
+        idea=ask.get("idea"),
+        asset_id=str(row.asset_id) if row.asset_id else None,
+        output_path=row.output_path,
+        frames=metadata.get("frames"),
+        scene_doc=row.scene_doc,
+        created_at=_iso(row.created_at),
+        updated_at=_iso(row.updated_at),
     )

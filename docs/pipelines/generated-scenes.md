@@ -666,10 +666,17 @@ before this change) is rendered and admitted unchecked, as before.
 
 1. **Look.** After `render_scene` and `inspect_scene_video`, before the MP4 is stored:
    `frames_from_video`, then `look_at_render`. The look is written to the operation
-   (`request_metadata.frames`: status, codes, finding ids, reason, stage, look, frames digest)
-   before anything else, and a fail fails the operation `scene_frames_failed`: the scene never
-   becomes a Visual. A look that cannot be taken (an exception) is `unchecked` (`look_error`),
-   never a fail.
+   (`request_metadata.frames`: status, codes, findings and ignored problems as
+   `[code, text_id, frame]`, reason, stage, look, the frames judged, frames digest, prompt
+   version) before anything else, and a fail fails the operation `scene_frames_failed`: the scene
+   never becomes a Visual. A look that cannot be taken (an exception) is `unchecked`
+   (`look_error`), never a fail. Each text is told to the model as it reads at its last check
+   frame and is asked about only in the frames that draw exactly that (a counter still counting
+   draws another number earlier). A reply's problem about a text in a frame it was not asked
+   about is not counted (`scene_frame_check.counted`): the first check frame lands mid-entrance by
+   design, so a text fading, sliding, drawing or counting in is visible there. It is kept as
+   `ignored` (2026-12-04 incident; failure list F10-F14 in
+   `tests/routes/test_scene_frame_findings.py`).
 2. **Stages** (`scene_frame_check.LOOKS`, `after_fail`). `first` and `remake` may pay for a look
    (looks 1 and 2); `fallback` and an Edit words render (`words`) are read by the pixels only.
    With `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` at 0 (the default) the ledger is not asked and a
@@ -699,8 +706,15 @@ before this change) is rendered and admitted unchecked, as before.
    scene.
 6. **Admin job-debug.** The render task records `scene_frame_check` with the look's status
    (`pass`, `fail`, `unchecked`) and the backend records `remake` and `fallback` when it starts
-   one, under `pipeline_trace_for(job_id)`, outside any row lock, codes only.
-7. **Row.** The scene set row reports `frames` and `frames_codes` (`docs/pipelines/scene-sets.md`).
+   one, under `pipeline_trace_for(job_id)`, outside any row lock, codes only. A scene made before
+   the thread's first video has no job, so the trace drops it; the render task also logs every
+   look (`scene_frame_look`: operation, stage, status, codes, findings, ignored, frames; codes and
+   the designer's node ids, never the text a scene draws). Support reads every scene of a thread with its look and its document, to
+   render it again: `python scripts/admin.py --prod GET creation-threads/<thread_id>/scenes`.
+7. **Row.** The scene set row reports `frames` and `frames_codes` (`docs/pipelines/scene-sets.md`),
+   codes only: findings, text ids and ignored problems never reach the creator. A row stays
+   `making`, its `frames` null, until the scene is placed: a planned scene made before the first
+   video settles only once that video exists.
 
 Failure list K1 to K14: `app/services/scene_set_backend.py`; tests:
 `tests/routes/test_scene_frames_make.py` (real routes, agents with the provider replayed, render
