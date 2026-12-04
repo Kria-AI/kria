@@ -337,6 +337,8 @@ PICTURE_HOLD_S = 2.5
 HOLD_GAP_S = 0.05
 NUDGE_MAX_S = 0.25
 NUDGE_MIN_REMAINING_S = 0.5
+FIT_MAX_LATE_S = 0.6
+FIT_MIN_HOLD_S = 1.5
 
 
 def _after_leading_overlap(start: float, end: float, occupied: list[tuple[float, float]]) -> float:
@@ -347,6 +349,21 @@ def _after_leading_overlap(start: float, end: float, occupied: list[tuple[float,
         if begin <= shifted < stop and stop - shifted <= NUDGE_MAX_S:
             shifted = stop
     return shifted if end - shifted >= NUDGE_MIN_REMAINING_S else start
+
+
+def _fit_into_gap(
+    start: float, end: float, occupied: list[tuple[float, float]]
+) -> tuple[float, float] | None:
+    """The readable part of a picture's window that nothing else covers: it may arrive a
+    moment after its spoken word and leave early for the next overlay."""
+    begin = start
+    for lead, stop in sorted(occupied):
+        if lead <= begin < stop:
+            begin = stop
+    end = min([end, *(lead for lead, _ in occupied if lead >= begin)])
+    if begin - start > FIT_MAX_LATE_S or end - begin < FIT_MIN_HOLD_S:
+        return None
+    return begin, end
 
 
 CANVAS_HEIGHT_PER_WIDTH = 1920 / 1080
@@ -497,6 +514,14 @@ def materialize_overlays(
             if not any(begin < e and end > b for b, e in blockers):
                 placed = (begin, end)
                 break
+        # A requested moment is never moved; an automatic picture takes what room there is.
+        if placed is None and rect is not None and not prompt:
+            blockers = [(b, e) for b, e, other in occupied if _rects_collide(rect, other)]
+            fitted = _fit_into_gap(start, max(ends), blockers)
+            if fitted and not (
+                insertion_base is not None and fitted[0] < insertion_base <= fitted[1]
+            ):
+                placed = fitted
         if placed is None:
             if notices is None:
                 raise ValueError(OVERLAP_NOTICE)

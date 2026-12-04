@@ -1612,3 +1612,40 @@ def test_a_long_picture_prompt_still_fits_what_a_shipped_build_accepts(monkeypat
     for row in overlays:
         assert len(row["prompt"]) <= 1500
         assert row["prompt"].endswith(f'"{row["evidence"][0]["quote"]}".')
+
+
+def _place_coffee(existing, *, prompt="", **changes):
+    return materialize_overlays(
+        proposal(**changes),
+        evidence(),
+        [],
+        duration_s=8,
+        prompt=prompt,
+        existing_overlays=existing,
+        notices=[],
+    )
+
+
+def test_a_picture_starts_just_after_a_title_that_covers_its_spoken_word():
+    rows = _place_coffee([dict(start_s=0.0, end_s=1.8)], end_s=4.0)
+    assert [(r.start_s, r.end_s) for r in rows] == [(1.8, 4.0)]
+
+
+def test_a_picture_ends_early_instead_of_being_dropped_for_the_next_overlay():
+    rows = _place_coffee([dict(start_s=3.5, end_s=5.0)], end_s=4.0)
+    assert [(r.start_s, r.end_s) for r in rows] == [(1.25, 3.5)]
+
+
+@pytest.mark.parametrize(
+    "existing",
+    [
+        [dict(start_s=0.0, end_s=2.4)],  # the picture would arrive long after its word
+        [dict(start_s=2.0, end_s=5.0)],  # too short a look before the next overlay
+    ],
+)
+def test_a_picture_with_no_readable_gap_is_still_dropped(existing):
+    assert _place_coffee(existing, end_s=4.0) == []
+
+
+def test_a_requested_picture_is_not_moved_off_the_requested_moment():
+    assert _place_coffee([dict(start_s=0.0, end_s=1.8)], prompt="coffee", end_s=4.0) == []

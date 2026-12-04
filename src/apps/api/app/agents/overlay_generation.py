@@ -72,11 +72,48 @@ class OverlayPlanInput(BaseModel):
     spoken_language: str | None = None
 
 
+SECONDS_PER_OVERLAY = 6.5
+# Below this many moments (about half a minute of speech) the short wording already does well,
+# and asking for a count there trades a picture for a price card.
+MIN_COUNTED_OVERLAYS = 5
+
+
+def _speech_density(input: OverlayPlanInput) -> str:  # noqa: A002
+    """How many moments to illustrate. For long speech a rate in words alone is read as
+    "named things only", so the count is worked out here and stated."""
+    spoken = sum(
+        row.get("end_s", 0) - row.get("start_s", 0)
+        for row in input.evidence
+        if row.get("kind") == "speech"
+    )
+    target = min(input.max_overlays, round(spoken / SECONDS_PER_OVERLAY))
+    if input.mode != "automatic" or target < MIN_COUNTED_OVERLAYS:
+        return (
+            "When speech evidence is supplied in automatic mode, plan about one overlay for "
+            "every 5 to 8 seconds of speech, up to max_overlays, each starting on a short "
+            "quoted phrase from that speech that names something a viewer could picture or "
+            "read; plan fewer when the speech names fewer such things, never filler. "
+        )
+    return (
+        f"This speech has room for {target} overlays: plan {target}, spread from its start to "
+        "its end, each starting on a short quoted phrase from that speech that names or "
+        "describes something a viewer could picture or read. That is a person or thing, and "
+        "also an action, quality, comparison or plan, shown as a generic object or scene. "
+        "Every moment is a picture row, except that a spoken number may be a text row showing "
+        "just that number. Skip greetings and sign-offs, never repeat a picture, and plan "
+        "fewer only when the speech runs out of "
+        "such moments, never filler. Whenever an asset in assets shows the named person or "
+        "thing, use it as library_asset instead of generating a picture of them. "
+        "Write each image row's prompt as a full description of what is seen: the subject, "
+        "what it is doing and where. The spoken phrase alone is never a prompt. "
+    )
+
+
 class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.editor.overlay_generation",
         prompt_id="overlay_generation",
-        prompt_version="2026-12-03.2",
+        prompt_version="2026-12-04",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -97,11 +134,8 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
             "Use at most max_overlays overlays. Preserve the user's requested objects "
             "and timing. "
             "Automatic mode chooses moments supported by speech and/or pictured source evidence. "
-            "When speech evidence is supplied in automatic mode, plan about one overlay for "
-            "every 5 to 8 seconds of speech, up to max_overlays, each starting on a short "
-            "quoted phrase from that speech that names something a viewer could picture or "
-            "read; plan fewer when the speech names fewer such things, never filler. "
-            "Prompt mode follows the request exactly; when necessary evidence is absent "
+            + _speech_density(input)
+            + "Prompt mode follows the request exactly; when necessary evidence is absent "
             "return no overlays "
             "and a short clarification in message. Do not substitute a different scene or trigger. "
             "Each row must cite supplied evidence reference_id and kind. Speech quote is an "
