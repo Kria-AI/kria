@@ -150,6 +150,8 @@ enum EditorOpenIntent { case warm, open }
         }
     }
     @Published private(set) var selectionRequest = 0
+    /// KRI-1759: chat's "Let Kria decide" asks the editor for Add visual's "Let Kria choose". The panel clears it.
+    @Published var wantsKriaOverlayChoice = false
     /// KRI-1558: the speaker controls' "This part / Whole video" choice. Read only while the section layouts are editable and
     /// the playhead is inside one: false = a preset, the size or a drag changes that section; true = the whole-video frame
     /// (and every `small` / `full` section goes back to it).

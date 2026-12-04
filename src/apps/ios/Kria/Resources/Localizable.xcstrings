@@ -16414,22 +16414,6 @@
         }
       }
     },
-    "Either way, every overlay keeps its own prompt. You can edit, redo or remove any of them afterwards." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "So oder so behält jede Einblendung ihren eigenen Prompt. Du kannst sie danach bearbeiten, neu machen oder entfernen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nasıl olursa olsun, her katman kendi istemini korur. Sonra istediğini düzenleyebilir, yeniden yapabilir veya kaldırabilirsin."
-          }
-        }
-      }
-    },
     "Email" : {
       "localizations" : {
         "de" : {
@@ -21810,22 +21794,6 @@
         }
       }
     },
-    "Kria suggests a few variations. You can change any prompt." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria schlägt ein paar Varianten vor. Du kannst jeden Prompt ändern."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria birkaç versiyon öneriyor. İstediğin istemi değiştirebilirsin."
-          }
-        }
-      }
-    },
     "Kria uploads a smaller copy of each video to plan your edit. Full-quality originals stay on this iPhone." : {
       "localizations" : {
         "de" : {
@@ -22094,22 +22062,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria’nın yapay zekâsı şimdilik kullanım sınırına ulaştı. Projen kayıtlı; hemen tekrar denemek işe yaramaz."
-          }
-        }
-      }
-    },
-    "Kria’s overlay ideas" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Krias Einblendungs-Ideen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria’nın katman fikirleri"
           }
         }
       }
@@ -38740,22 +38692,6 @@
         }
       }
     },
-    "Start from one idea. Add variations of it, each with its own prompt." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Starte mit einer Idee. Füg Varianten dazu, jede mit eigenem Prompt."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tek bir fikirle başla. Her biri kendi istemiyle versiyonlarını ekle."
-          }
-        }
-      }
-    },
     "Start of script" : {
       "localizations" : {
         "de" : {
@@ -48664,22 +48600,6 @@
         }
       }
     },
-    "Variations of one look. Change any prompt or remove the ones you don’t want." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Varianten eines Looks. Ändere jeden Prompt oder entferne die, die du nicht willst."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tek bir görünümün versiyonları. İstediğin istemi değiştir ya da istemediklerini kaldır."
-          }
-        }
-      }
-    },
     "Vertical" : {
       "localizations" : {
         "de" : {
@@ -50429,22 +50349,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bunu kapatabilirsin. Kria devam eder ve hazır olunca sohbetini açar."
-          }
-        }
-      }
-    },
-    "You can edit, redo or remove each one afterwards." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Du kannst jede danach bearbeiten, neu machen oder entfernen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sonra her birini düzenleyebilir, yeniden yapabilir veya kaldırabilirsin."
           }
         }
       }

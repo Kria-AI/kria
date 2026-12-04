@@ -41,7 +41,7 @@ struct GenerateImagePreviewHost: View {
     }
 
     private var overlaySheet: some View {
-        GeneratedOverlaysSheet(itemID: "preview", overlays: overlays, ideaTitle: "Saturday coffee", accepted: {})
+        GeneratedOverlaysSheet(itemID: "preview", overlays: overlays, accepted: {})
     }
 
     private var voice: some View {
@@ -55,8 +55,6 @@ struct GenerateImagePreviewHost: View {
             overlays.installPreview(screen: .choose, cards: [])
         case "describe":
             overlays.installPreview(screen: .compose, cards: [OverlayCard(prompt: Self.prompts[0])])
-        case "decide":
-            overlays.installPreview(screen: .compose, origin: .decide, cards: (0..<3).map { OverlayCard(prompt: Self.prompts[$0].replacingOccurrences(of: "A flat lay of fresh ingredients on a wooden table", with: "Fresh ingredients flat lay")) })
         case "add":
             var third = OverlayCard(prompt: Self.prompts[1], copiedFrom: 2)
             third.copiedPrompt = Self.prompts[1]

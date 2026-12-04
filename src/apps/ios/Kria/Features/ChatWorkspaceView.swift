@@ -2079,6 +2079,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private func dismissEditor() {
+        editorSession.wantsKriaOverlayChoice = false
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { showsResult = false }
@@ -2098,6 +2099,7 @@ private struct CreationWorkspaceView: View {
             capabilities: capabilities,
             capabilitiesLoaded: capabilitiesAreAuthoritative,
             makeOverlaysInChat: makesOverlaysInChat,
+            letKriaDecideOverlays: letKriaDecideOverlays,
             voiceoverScript: rerecordTarget == nil ? attachmentScript : nil,
             launch: rerecordTarget == nil ? attachmentLaunch : nil,
             origin: rerecordTarget == nil ? attachmentOrigin : .addMedia,
@@ -2431,13 +2433,13 @@ private struct CreationWorkspaceView: View {
             guard let thread = threads[project.id] else { return }
             apply(thread)
         }
-        .sheet(isPresented: $showsAttachments) {
+        .sheet(isPresented: $showsAttachments, onDismiss: openEditorIfKriaWasAsked) {
             attachmentSheet(rerecordTarget: nil)
                 .presentationDetents([.large])
         }
-        .sheet(item: $reviewOverlaySet) { review in
+        .sheet(item: $reviewOverlaySet, onDismiss: openEditorIfKriaWasAsked) { review in
             if let itemID = fullThread?.activePlanItemID {
-                GeneratedOverlaysSheet(itemID: itemID, overlays: review, ideaTitle: fullThread?.title ?? "") { await refreshNow() }
+                GeneratedOverlaysSheet(itemID: itemID, overlays: review, letKriaDecide: letKriaDecideOverlays) { await refreshNow() }
                     .onDisappear { review.stopWork() }
             }
         }
@@ -3028,8 +3030,28 @@ private struct CreationWorkspaceView: View {
         return editorSession.loadState == .loaded && editorSession.canGenerateOverlayPlan
     }
 
-    /// The tray starts the chat flow only when the server offers it and this edit can be planned from.
-    /// Otherwise it opens the six-screen sheet exactly as before. The editor always opens its own Generate media panel.
+    /// Every "Let Kria decide" is the editor's own "Let Kria choose" (KRI-1759). Nil while no edit is loaded that can
+    /// plan from its transcript. The chat-set fixture bypass above does not count: this needs the real editor.
+    private var letKriaDecideOverlays: (() -> Void)? {
+        guard !isSlidePostProject, isFormatKnown, canOpenVideoEditor,
+              editorSession.loadState == .loaded, editorSession.canGenerateOverlayPlan else { return nil }
+        return { openKriaOverlayChoice() }
+    }
+
+    private func openKriaOverlayChoice() {
+        editorSession.wantsKriaOverlayChoice = true
+        // A cover presented while a sheet is leaving is dropped, so an open sheet opens the editor once it is gone.
+        guard showsAttachments || reviewOverlaySet != nil else { return openEditor() }
+        showsAttachments = false
+        reviewOverlaySet = nil
+    }
+
+    private func openEditorIfKriaWasAsked() {
+        if editorSession.wantsKriaOverlayChoice { openEditor() }
+    }
+
+    /// The tray starts the chat card only when the server offers it and this edit can be planned from.
+    /// Otherwise it opens the "Make overlays" sheet. Both send "Let Kria decide" to the editor's Generate media panel.
     private var makesOverlaysInChat: (() -> Void)? {
         guard capabilities?.overlaySetsEnabled == true, canPlanOverlaySet else { return nil }
         return { startOverlaysInChat() }
@@ -3054,7 +3076,7 @@ private struct CreationWorkspaceView: View {
         let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: overlaySets.isSending(set.id),
                                  failed: overlaySets.failure(for: set.id) == .answer, isClosed: overlaySets.closed.contains(set.id))
         if let phase {
-            OverlaySetRow(current: set, phase: phase, coordinator: overlaySets, review: reviewOverlays)
+            OverlaySetRow(current: set, phase: phase, coordinator: overlaySets, letKriaDecide: letKriaDecideOverlays, review: reviewOverlays)
         }
     }
 
