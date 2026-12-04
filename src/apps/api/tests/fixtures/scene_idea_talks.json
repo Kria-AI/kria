@@ -47,9 +47,9 @@
     "ideas": [
      {
       "sentence": 3,
-      "quote": "blackberry jam, cheese, dulce de leche, leche condensada, and whipped cream",
+      "quote": "blackberry jam, cheese, dulce de leche,",
       "title": "What is inside",
-      "shows": "A stacked list of the fillings: blackberry jam, cheese, dulce de leche, leche condensada, whipped cream.",
+      "shows": "A stacked list of the fillings: blackberry jam, cheese, dulce de leche.",
       "mode": "cover",
       "length_s": 4.0
      },
@@ -216,7 +216,7 @@
      },
      {
       "sentence": 8,
-      "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için projeyi tamamlamıştık",
+      "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için",
       "title": "Kadıköy 64.000'e çıkıyor",
       "shows": "Kadıköy stadının 64.000 kişilik planı.",
       "mode": "cover",
@@ -232,7 +232,7 @@
      },
      {
       "sentence": 5,
-      "quote": "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı",
+      "quote": "24 Ekim'de Aziz Yıldırım çıktı",
       "title": "24 Ekim açıklaması",
       "shows": "24 Ekim tarihli bir takvim sayfası.",
       "mode": "cover",
@@ -276,9 +276,9 @@
     "ideas": [
      {
       "sentence": 10,
-      "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
-      "title": "Simetri ve rezonans",
-      "shows": "Simetrik bir yapı sallanıp yıkılırken trapez bir yapı ayakta kalıyor.",
+      "quote": "yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+      "title": "Rezonans ve deprem",
+      "shows": "Rezonansa giren bir yapı depremde sallanıp yıkılıyor.",
       "mode": "segment",
       "length_s": 4.0
      },

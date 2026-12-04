@@ -238,8 +238,11 @@ async def test_k1_a_render_whose_pixels_fail_is_remade_once_and_never_reaches_vi
 
 async def test_k2_k11_a_remake_that_fails_too_falls_back_to_her_words(world, monkeypatch, ledger):
     vision_ = _paid_looks(monkeypatch)
-    world.replay.ideas = {"ideas": [{**idea, "length_s": 1.0} for idea in chain.IDEAS["ideas"]]}
-    # A one-second window makes the shortest scene, 60 frames; the design cites what it says.
+    ideas = [{**idea, "length_s": 1.0} for idea in chain.IDEAS["ideas"]]
+    ideas[0]["quote"] = "We won 3"
+    world.replay.ideas = {"ideas": ideas}
+    # A short quote and a one-second length make the shortest scene, 60 frames; the design
+    # cites what it says.
     prompt = chain.IDEAS["ideas"][0]["shows"]
     answer = chain.scene_answer("3 wins", facts=[chain.cite("3", "passage", "We won 3")])
     world.replay.designs[prompt], world.replay.remakes[prompt] = answer, _redesigned(answer)
