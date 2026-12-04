@@ -26,6 +26,16 @@ Executed 5 tests, with 1 failure
 
 After the fix: `Executed 6 tests, with 0 failures`.
 
+## Wrong-track control
+
+With the converter changed to keep the last audio track instead of the first:
+
+```
+testProxyKeepsOnlyThePrimaryAudioTrack : XCTAssertGreaterThan failed: ("8.266744865214591e-11") is not greater than ("0.01")
+testProxyKeepsOnlyThePrimaryAudioTrack : XCTAssertLessThan failed: ("0.17894034893623684") is not less than ("8.266744865214591e-13")
+Executed 6 tests, with 2 failures
+```
+
 ## Not verified
 
 - The fix has not run on an iPhone.
