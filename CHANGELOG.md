@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.135.0] - 2026-12-04
+
+### Fixed
+- fix(ios): editor preview no longer plays the voice twice (KRI-1753) (#2671) <!-- release-pr: 2671 -->
+
 ## [0.91.134.0] - 2026-12-04
 
 ### Changed
