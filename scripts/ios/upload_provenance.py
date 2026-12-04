@@ -25,7 +25,7 @@ class ProvenanceError(RuntimeError):
 
 
 TRANSIENT = re.compile(
-    r"HTTP 5\d\d|error connecting|timeout|timed out|connection (?:reset|refused)",
+    r"\bHTTP 5\d{2}\b|error connecting to api\.github\.com|timed out|connection (?:reset|refused)",
     re.IGNORECASE,
 )
 ATTEMPTS = 3
@@ -37,7 +37,7 @@ def command(*args):
         result = subprocess.run(args, text=True, capture_output=True)
         if result.returncode == 0:
             return result.stdout
-        transient = TRANSIENT.search(result.stderr or "")
+        transient = args[0] == "gh" and TRANSIENT.search(result.stderr or "")
         if not transient or attempt == ATTEMPTS:
             sys.stderr.write(result.stderr or "")
             raise subprocess.CalledProcessError(
