@@ -36,6 +36,7 @@ struct TeleprompterScreen: View {
          intakeState: @escaping (TeleprompterTakeManifest) async -> TeleprompterIntakeResult?,
          intakeSignals: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher(),
          speakerBackgroundEnabled: Bool = false,
+         speakerBackgroundPauseEnabled: Bool = false,
          backgroundIntake: BackgroundIntake? = nil,
          backgroundStatement: BackgroundStatement? = nil,
          startsWithScript: Bool = false,
@@ -43,6 +44,7 @@ struct TeleprompterScreen: View {
         _flow = StateObject(wrappedValue: {
             let flow = TeleprompterRecordingFlow(
                 accountID: accountID, projectID: projectID, speakerBackgroundEnabled: speakerBackgroundEnabled,
+                speakerBackgroundPauseEnabled: speakerBackgroundPauseEnabled,
                 backgroundIntake: backgroundIntake, backgroundStatement: backgroundStatement,
                 reportDiagnostic: reportDiagnostic)
             flow.useScript = startsWithScript
@@ -122,12 +124,15 @@ struct TeleprompterScreen: View {
                     .frame(width: geometry.size.width, height: geometry.size.width * 16 / 9)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityHidden(true)
+                // Under the script and the controls, so they keep their own touches (KRI-1752).
+                TeleprompterBackgroundTapArea(flow: flow, camera: flow.camera)
                 if flow.useScript {
                     TeleprompterWindowOverlay(script: flow.script, canvas: canvas, persist: { flow.persistDraft() },
                                                openSettings: { showsWindowSettings = true })
                 }
                 VStack(spacing: 8) {
                     topRow
+                    if flow.backgroundHeld { TeleprompterBackgroundPausedPill() }
                     if !flow.captureBusy, showsControls, flow.useScript { textWindowRow }
                     Spacer(minLength: 8)
                     cameraBottom
@@ -354,6 +359,9 @@ struct TeleprompterScreen: View {
             if let cinematic = take.cinematic, take.status != .invalid {
                 reviewNote(cinematicNote(cinematic), id: "teleprompter-review-cinematic")
             }
+            if take.status != .invalid, let message = take.backgroundPause?.bake.creatorMessage {
+                reviewNote(message, id: "teleprompter-review-background-pause")
+            }
             if take.speakerBackground != nil {
                 reviewNote(String(localized: "Your background is added with this take."), id: "teleprompter-review-background")
             }
@@ -380,6 +388,9 @@ struct TeleprompterScreen: View {
 
     private var progressText: String {
         if flow.waitingForBake && !flow.usingTake && !flow.queueAccepted {
+            if flow.selectedTake?.owedBake == .backgroundPause {
+                return flow.bakeProgress.map { String(localized: "Adding your pauses (\(Int($0 * 100))%)…") } ?? String(localized: "Adding your pauses…")
+            }
             return flow.bakeProgress.map { String(localized: "Finishing your Cinematic look (\(Int($0 * 100))%)…") } ?? String(localized: "Finishing your Cinematic look…")
         }
         return replacementNotice == nil ? String(localized: "Adding take to your edit…") : String(localized: "Swapping in your new take…")
@@ -439,6 +450,38 @@ struct TeleprompterScreen: View {
     }
     private func errorText(_ text: String) -> some View {
         Text(text).kriaType(.label).foregroundStyle(Color.white).frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// KRI-1752: during a take with a video behind the creator, a tap on the picture freezes it and the next one resumes.
+private struct TeleprompterBackgroundTapArea: View {
+    @ObservedObject var flow: TeleprompterRecordingFlow
+    @ObservedObject var camera: TeleprompterCamera
+
+    var body: some View {
+        // Only while the background is actually on screen.
+        if flow.canPauseBackground, camera.liveFramesAttached {
+            Color.clear.contentShape(Rectangle())
+                .onTapGesture { flow.toggleBackgroundPause() }
+                .accessibilityElement()
+                .accessibilityLabel(flow.backgroundHeld ? String(localized: "Resume background") : String(localized: "Pause background"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("teleprompter-background-tap")
+        }
+    }
+}
+
+private struct TeleprompterBackgroundPausedPill: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "pause.fill").font(.system(size: 13, weight: .semibold))
+            Text("Background paused").kriaType(.button)
+        }
+        .foregroundStyle(Color.white).padding(.horizontal, 16).frame(minHeight: 44)
+        .kriaCameraGlass(Capsule())
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("teleprompter-background-paused")
     }
 }
 

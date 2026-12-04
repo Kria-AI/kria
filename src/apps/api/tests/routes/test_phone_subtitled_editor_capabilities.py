@@ -385,6 +385,25 @@ def test_native_editor_assets_non_phone_lane_image_card_keeps_flag_gated_alpha(m
         assert asset["preserve_alpha"] is enabled
 
 
+def test_native_editor_assets_device_picture_cards_keep_alpha_without_a_source(monkeypatch):
+    """KRI-1745: chat `add_overlay` cards carry no `source`. The phone draws them, so a
+    picture keeps its cut-out whatever the cloud-only alpha flag says; a video card does not."""
+    variant = _open_lanes(monkeypatch)
+    monkeypatch.setattr(gj.settings, "media_overlay_alpha_enabled", False)
+    variant["sound_effects"] = []
+    variant["media_overlays"] = [
+        {"id": "image", "kind": "image", "src_gcs_path": "users/o/cutout.png"},
+        {"id": "video", "kind": "video", "src_gcs_path": "users/o/clip.mp4"},
+    ]
+    job = SimpleNamespace(id=uuid.uuid4(), assembly_plan={"variants": [variant]})
+
+    assets = gj._native_editor_assets(
+        job, "subtitled", sign_url=lambda path, ttl: f"https://signed/{path}"
+    )
+
+    assert {a["id"]: a["preserve_alpha"] for a in assets} == {"image": True, "video": False}
+
+
 # --------------------------------------------------------------------------
 # Real catalog audio paths for lanes derived from the pinned recipe
 # --------------------------------------------------------------------------

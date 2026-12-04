@@ -4153,8 +4153,8 @@
   ],
   [
    "app/kria/scene_chat.py",
-   "I'll find scene ideas for that. Pick the ones you want when they show up here.",
-   "Bunun için sahne fikirleri buluyorum. Burada görününce istediklerini seç."
+   "Working on scenes for that. They'll show up here.",
+   "Bunun için sahneler hazırlıyorum. Burada görünecekler."
   ],
   [
    "app/kria/scene_chat.py",
@@ -5417,6 +5417,11 @@
    "app/kria/brief_checks.py",
    "That clip is over 5 minutes, the longest a clip in your video can be",
    "Bu klip 5 dakikadan uzun, videodaki bir klip en fazla bu kadar olabilir"
+  ],
+  [
+   "app/kria/scene_chat.py",
+   "I'll find scene ideas for that. Pick the ones you want when they show up here.",
+   "Bunun için sahne fikirleri buluyorum. Burada görününce istediklerini seç."
   ]
  ]
 }

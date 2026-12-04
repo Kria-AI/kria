@@ -31,13 +31,14 @@ typealias BackgroundStatement = (SpeakerBackgroundIntent) async -> SpeakerBackgr
 
 enum BackgroundIntakeResult: Equatable, Sendable { case queued(CameraBackgroundSelection), failed(String) }
 /// Uploads a take's background file as a visual. Called after the take itself was handed to intake, never before.
-typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReference, URL) async -> BackgroundIntakeResult
+typealias BackgroundIntake = (SpeakerBackgroundReference, URL) async -> BackgroundIntakeResult
 
 @MainActor final class TeleprompterRecordingFlow: ObservableObject {
     enum Stage: Equatable { case script, camera, countdown, starting, recording, finalizing, review }
     static let silentTakeMessage = String(localized: "This take has no sound. Your microphone didn’t record anything, so it can’t be used for a talking video.")
     static let quietTakeMessage = String(localized: "We could barely hear you in this take.")
     static let photosNoteMessage = String(localized: "Couldn’t save this take to Photos. Allow access in Settings to keep a copy.")
+    static let pausesDroppedMessage = String(localized: "Your pauses couldn’t be used, so the background plays without them.")
     let store: TeleprompterStore
     let script: TeleprompterScript
     let camera = TeleprompterCamera()
@@ -86,6 +87,11 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     private let backgroundStatement: BackgroundStatement?
     private var uploadingBackground = false
     private var statingBackground = false
+    /// KRI-1752: the server lets a tap pause a video background while recording.
+    let speakerBackgroundPauseEnabled: Bool
+    /// The creator is holding the background in the take being recorded.
+    @Published private(set) var backgroundHeld = false
+    private let backgroundBaker: any BackgroundPauseBaking
     static let statementFailureNote = String(localized: "Couldn’t tell Kria which picture is your background. Your take is saved.")
 
     /// Set when the background reached the visual upload. The seam for the server to learn which visual it is.
@@ -111,6 +117,7 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     /// Bakes run only while the app is in the foreground: Metal refuses GPU work from the background.
     private var sceneActive = true
     static let bakePausedMessage = String(localized: "Your Cinematic look paused while Kria was in the background. It continues now. Tap Use take when it’s ready.")
+    static let backgroundBakePausedMessage = String(localized: "Adding your pauses stopped while Kria was in the background. It continues now. Tap Use take when it’s ready.")
 
     init(accountID: String, projectID: UUID, root: URL? = nil,
          script: TeleprompterScript = TeleprompterScript(),
@@ -118,15 +125,19 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
          photoSaver: PhotoLibrarySaving = PhotoLibrarySaver(),
          prewarmer: SourcePrewarmer = .shared,
          speakerBackgroundEnabled: Bool = false,
+         speakerBackgroundPauseEnabled: Bool = false,
          makeLivePreview: @escaping () -> LiveBackgroundPreview = { LiveBackgroundPreview() },
          backgroundIntake: BackgroundIntake? = nil,
          backgroundStatement: BackgroundStatement? = nil,
          makeBackgroundProvider: @escaping BackgroundProviderFactory = TeleprompterRecordingFlow.liveBackgroundProvider,
+         backgroundBaker: any BackgroundPauseBaking = LiveBackgroundPauseBaker(),
          cinematicAvailability: TeleprompterCinematic.Availability? = nil,
          baker: (any CinematicBaking)? = nil,
          defaults: UserDefaults = .standard,
          reportDiagnostic: @escaping (RecorderDiagnosticReport) -> Void = { _ in }) {
         self.speakerBackgroundEnabled = speakerBackgroundEnabled
+        self.speakerBackgroundPauseEnabled = speakerBackgroundPauseEnabled
+        self.backgroundBaker = backgroundBaker
         self.makeLivePreview = makeLivePreview
         self.backgroundIntake = backgroundIntake
         self.backgroundStatement = backgroundStatement
@@ -179,10 +190,12 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
             var takes = recovery.manifests.filter { $0.status != .accepted }
             for index in takes.indices {
                 // Nobody is baking after a relaunch, whatever the manifest last said.
-                let reread = takes[index].cinematic?.applying(.interrupted)
-                if reread != takes[index].cinematic {
-                    takes[index].cinematic = reread
-                    try? store.save(manifest: takes[index])
+                var reread = takes[index]
+                reread.cinematic = reread.cinematic?.applying(.interrupted)
+                if let bake = reread.backgroundPause?.bake { reread.backgroundPause?.bake = bake.applying(.interrupted) }
+                if reread != takes[index] {
+                    takes[index] = reread
+                    try? store.save(manifest: reread)
                 }
                 guard takes[index].status == .capturing else { continue }
                 let valid = await Self.playable(store.fileURL(for: takes[index]))
@@ -291,9 +304,11 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         } else if phase == .recording, stage == .starting {
             stage = .recording
             // The movie output has really started: a video background plays from its first frame, as the edit will.
-            livePreview?.restartBackground()
+            backgroundHeld = false
+            livePreview?.restartBackground(takeStartedAt: camera.recordingStartedAt)
             if autoScrollAfterStart, useScript { script.resume() }
         } else if phase == .finalizing {
+            endBackgroundTake()
             script.pause(); stage = .finalizing; persistDraft()
         }
     }
@@ -301,8 +316,35 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     func stop(reason: TakeStopReason = .user) {
         if stage == .countdown { cancelCountdown(); return }
         guard stage == .starting || stage == .recording else { return }
+        endBackgroundTake()
         script.pause(); persistDraft(); stage = .finalizing
         camera.stopRecording(reason: reason)
+    }
+
+    // MARK: Pausing the background while recording (KRI-1752)
+
+    /// A tap on the preview pauses or resumes: only during a take, with a video behind the creator.
+    var canPauseBackground: Bool {
+        speakerBackgroundPauseEnabled && stage == .recording && background?.reference.kind == .video && livePreview != nil
+    }
+
+    /// No haptic and no sound: either would be on the take.
+    func toggleBackgroundPause() {
+        guard canPauseBackground, let held = livePreview?.toggleHold() else { return }
+        backgroundHeld = held
+        // Saved as it happens, so a take recovered after a kill keeps the pauses made so far.
+        guard var take = activeTake, let events = livePreview?.takePauses else { return }
+        let id = UUID()
+        let output = take.backgroundPause?.output
+            ?? SpeakerBackgroundReference(id: id, fileName: "\(id.uuidString).mp4", kind: .video, takeSynced: true)
+        take.backgroundPause = TakeBackgroundPause(events: events, output: output)
+        activeTake = take
+        try? store.save(manifest: take)
+    }
+
+    private func endBackgroundTake() {
+        livePreview?.endTake()
+        backgroundHeld = false
     }
 
     func scenePhaseChanged(_ phase: ScenePhase) {
@@ -365,6 +407,7 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     private func finalized(url: URL?, message: String?) {
         guard var take = activeTake else { return }
         activeTake = nil
+        endBackgroundTake()
         take.status = url == nil ? .invalid : .review
         take.interrupted = camera.interrupted
         take.stopReason = camera.stopReason
@@ -372,6 +415,9 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         take.cinematic = url == nil ? nil : camera.finalizedCinematic
         // The choice at the end of filming wins: the picker may change while recording.
         take.speakerBackground = speakerBackgroundEnabled ? background?.reference : nil
+        // Only a take the creator tapped in carries a log; it ends with whatever happened up to the stop.
+        if url == nil { take.backgroundPause = nil }
+        else if take.backgroundPause != nil, let events = livePreview?.takePauses { take.backgroundPause?.events = events }
         finalizedTake = take
         #if DEBUG
         // A take that still owes its bake is kept once baked (`bakeEnded`), so the bench holds the file the creator uses.
@@ -383,8 +429,10 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         if take.audioCheck?.verdict == .silent { error = Self.silentTakeMessage }
         do {
             try store.save(manifest: take)
-            selectedTake = take
+            // The kept take first: showing it starts its bake, which has to see both copies or a later write puts
+            // the old state back.
             if take.slot == .pending { pendingTake = take }
+            selectedTake = take
             finalizedTake = nil
         } catch {
             // Keep the movie and in-memory candidate. Use stays disabled until
@@ -428,7 +476,10 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     func clearBackground() {
         guard let cleared = background, !usingTake, !uploadingBackground, !captureBusy else { return }
         // The server already knows this pick: it must hear about the clear too.
-        if cleared.stated == true { try? store.markServerClearPending(eventID: "speaker-bg-clear-\(UUID().uuidString)") }
+        if cleared.stated == true || store.loadBackgroundStatement() != nil {
+            try? store.markServerClearPending(eventID: "speaker-bg-clear-\(UUID().uuidString)")
+        }
+        store.removeBackgroundStatement()
         background = nil; backgroundNote = nil
         try? store.removeBackgroundChoice()
         pruneBackgroundFiles()
@@ -477,33 +528,59 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     /// Hands the take's background file to the visual upload once, then (re)states which visual it is. Either failing is a
     /// note: the take stays attached.
     func uploadBackgroundIfNeeded() async {
+        // Use take and a later opening that finishes it both come through here, so the take's own file is settled here.
+        var dropped = false
+        if let take = selectedTake ?? pendingTake, take.status == .attaching || take.status == .accepted {
+            dropped = recordBackgroundStatement(for: take)
+        }
         await handOverBackground()
-        await syncBackgroundStatement()
+        await stateOwedBackground()
+        if dropped { backgroundNote = backgroundNote ?? Self.pausesDroppedMessage }
+    }
+
+    /// Finishes what the server has not heard yet, at the opening of the camera: a file that never reached the upload
+    /// queue (KRI-1752: accepted takes are not reloaded, so the project's statement names it), then the statement.
+    func syncBackgroundStatement() async {
+        if speakerBackgroundEnabled, let owed = store.loadBackgroundStatement(), !owed.uploaded { await handOverBackground() }
+        await stateOwedBackground()
     }
 
     /// Tells the server which visual is the background, or that it was cleared. Safe to call at any time: it sends only
     /// what the server has not heard yet, with idempotency keys that are stable across retries and relaunches. A failure
     /// keeps the choice and is tried again at the next opening.
-    func syncBackgroundStatement() async {
+    private func stateOwedBackground() async {
         guard speakerBackgroundEnabled, let backgroundStatement, !statingBackground else { return }
         statingBackground = true; defer { statingBackground = false }
-        let pendingSet = background.flatMap { $0.uploaded == true && $0.stated != true ? $0 : nil }
+        let statement = store.loadBackgroundStatement()
+        var pendingSet: (intent: SpeakerBackgroundIntent, referenceID: UUID)?
+        if let statement {
+            if statement.uploaded, !statement.stated { pendingSet = (statement.intent, statement.file.id) }
+        } else if let choice = background, choice.uploaded == true, choice.stated != true {
+            let id = choice.reference.id
+            pendingSet = (.set(clientUploadID: "ios-\(id.uuidString)", eventID: "speaker-bg-set-\(id.uuidString)"), id)
+        }
         if let clearID = store.pendingServerClearEventID {
             // A new pick replaces the old one on the server, so its set makes the clear unnecessary.
             if pendingSet == nil {
                 switch await backgroundStatement(.clear(eventID: clearID)) {
-                case .saved, .unavailable: store.removeServerClearPending()
+                case .saved, .unavailable, .pauseUnavailable: store.removeServerClearPending()
                 case .failed: backgroundNote = Self.statementFailureNote; return
                 }
             } else { store.removeServerClearPending() }
         }
-        guard let choice = pendingSet else { return }
-        let intent = SpeakerBackgroundIntent.set(clientUploadID: "ios-\(choice.reference.id.uuidString)",
-                                                 eventID: "speaker-bg-set-\(choice.reference.id.uuidString)")
-        switch await backgroundStatement(intent) {
+        guard let pendingSet else { return }
+        switch await backgroundStatement(pendingSet.intent) {
         case .saved, .unavailable:
             // Unavailable means the server turned it off: nothing more to say, and nothing to retry.
-            markBackgroundStated(choice.reference.id)
+            if let statement { markStatementStated(statement) }
+            markBackgroundStated(pendingSet.referenceID)
+        case .pauseUnavailable:
+            // Nothing was stored. Only the pausing is off, so name the video the creator picked instead.
+            guard let statement, statement.takeSynced else { return }
+            fallBackToOriginal(statement)
+            statingBackground = false
+            await syncBackgroundStatement()
+            backgroundNote = backgroundNote ?? Self.pausesDroppedMessage
         case .failed:
             backgroundNote = Self.statementFailureNote
         }
@@ -516,9 +593,56 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         background = choice
     }
 
+    private func originalWasUploaded(_ original: SpeakerBackgroundReference) -> Bool {
+        background?.reference.id == original.id && background?.uploaded == true
+    }
+
+    /// The statement as stored now, if it is still the one an await started from.
+    private func currentStatement(like earlier: TeleprompterBackgroundStatement) -> TeleprompterBackgroundStatement? {
+        store.loadBackgroundStatement().flatMap { $0.takeID == earlier.takeID && $0.file == earlier.file ? $0 : nil }
+    }
+
+    private func markStatementStated(_ statement: TeleprompterBackgroundStatement) {
+        guard var current = currentStatement(like: statement) else { return }
+        current.stated = true
+        try? store.save(backgroundStatement: current)
+    }
+
+    private func fallBackToOriginal(_ statement: TeleprompterBackgroundStatement) {
+        var plain = TeleprompterBackgroundStatement(takeID: statement.takeID, file: statement.original, original: statement.original)
+        plain.uploaded = originalWasUploaded(statement.original)
+        try? store.save(backgroundStatement: plain)
+    }
+
+    /// Once a take-length movie is involved, remember which file a used take wants stated: once per take, so a later
+    /// call never undoes a fallback. Returns whether the creator paused and the pauses will not be used.
+    private func recordBackgroundStatement(for take: TeleprompterTakeManifest) -> Bool {
+        guard speakerBackgroundEnabled, let original = take.speakerBackground else { return false }
+        var baked: SpeakerBackgroundReference?
+        var dropped = false
+        if let pause = take.backgroundPause, pause.bake == .baked {
+            if speakerBackgroundPauseEnabled, FileManager.default.fileExists(atPath: store.backgroundFileURL(for: pause.output).path) {
+                baked = pause.output
+            } else { dropped = true }
+        }
+        let previous = store.loadBackgroundStatement()
+        guard baked != nil || previous != nil else { return dropped }
+        let file = baked ?? original
+        guard previous?.takeID != take.id else { return dropped }
+        var next = TeleprompterBackgroundStatement(takeID: take.id, file: file, original: original)
+        next.uploaded = baked == nil && originalWasUploaded(original)
+        guard (try? store.save(backgroundStatement: next)) != nil else { return dropped }
+        // One take-length movie per project is kept: the upload queue holds its own copy of an earlier one.
+        if let old = previous?.file, old.takeSynced == true, old != file {
+            try? FileManager.default.removeItem(at: store.backgroundFileURL(for: old))
+        }
+        return dropped
+    }
+
     private func handOverBackground() async {
-        guard speakerBackgroundEnabled, let backgroundIntake, !uploadingBackground,
-              let take = selectedTake ?? pendingTake, take.status == .attaching || take.status == .accepted,
+        guard speakerBackgroundEnabled, let backgroundIntake, !uploadingBackground else { return }
+        if let statement = store.loadBackgroundStatement() { return await handOver(statement, to: backgroundIntake) }
+        guard let take = selectedTake ?? pendingTake, take.status == .attaching || take.status == .accepted,
               let reference = take.speakerBackground else { return }
         if background?.reference.id == reference.id, background?.uploaded == true { return }
         let file = store.backgroundFileURL(for: reference)
@@ -527,10 +651,37 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
             return
         }
         uploadingBackground = true; defer { uploadingBackground = false }
-        switch await backgroundIntake(take, reference, file) {
+        switch await backgroundIntake(reference, file) {
         case .queued(let selection):
             queuedBackground = selection; backgroundNote = nil
             markBackgroundUploaded(reference.id)
+        case .failed(let message):
+            backgroundNote = String(localized: "Your take was added, but its background couldn’t be uploaded. \(message)")
+        }
+    }
+
+    private func handOver(_ statement: TeleprompterBackgroundStatement, to intake: BackgroundIntake) async {
+        guard !statement.uploaded else { return }
+        let file = store.backgroundFileURL(for: statement.file)
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            if statement.takeSynced {
+                fallBackToOriginal(statement)
+                if let plain = store.loadBackgroundStatement() { await handOver(plain, to: intake) }
+                backgroundNote = backgroundNote ?? Self.pausesDroppedMessage
+            } else {
+                backgroundNote = String(localized: "Your take was added, but its background file is gone. Add the background again from your edit.")
+            }
+            return
+        }
+        uploadingBackground = true; defer { uploadingBackground = false }
+        switch await intake(statement.file, file) {
+        case .queued(let selection):
+            queuedBackground = selection; backgroundNote = nil
+            if var current = currentStatement(like: statement) {
+                current.uploaded = true
+                try? store.save(backgroundStatement: current)
+            }
+            markBackgroundUploaded(statement.file.id)
         case .failed(let message):
             backgroundNote = String(localized: "Your take was added, but its background couldn’t be uploaded. \(message)")
         }
@@ -549,18 +700,22 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         if let background { names.insert(background.reference.fileName) }
         for take in [selectedTake, pendingTake, activeTake, finalizedTake] {
             if let name = take?.speakerBackground?.fileName { names.insert(name) }
+            if let name = take?.backgroundPause?.output.fileName { names.insert(name) }
+        }
+        if let owed = store.loadBackgroundStatement(), !owed.stated {
+            names.insert(owed.file.fileName); names.insert(owed.original.fileName)
         }
         store.pruneBackgrounds(keeping: names)
     }
 
-    // MARK: Cinematic bake (KRI-1160): after Review opens, never before
+    // MARK: Bakes (Cinematic, KRI-1160; paused background, KRI-1752): after Review opens, never before
 
     /// The one take whose bake should be running now: the take on screen, while Review is open and the app is in the
     /// foreground. Everything else that owes a bake waits as `rawReview`, so there is never more than one GPU bake and
     /// never one beside a new recording.
     private var wantedBake: UUID? {
         guard stage == .review, sceneActive, let take = selectedTake, take.status == .review,
-              let state = take.cinematic, !state.isSettled else { return nil }
+              take.owedBake != nil else { return nil }
         return take.id
     }
 
@@ -575,6 +730,14 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     }
 
     private func startBake(of take: TeleprompterTakeManifest) {
+        switch take.owedBake {
+        case .cinematic: startCinematicBake(of: take)
+        case .backgroundPause: startBackgroundBake(of: take)
+        case nil: return
+        }
+    }
+
+    private func startCinematicBake(of take: TeleprompterTakeManifest) {
         let id = take.id, url = store.fileURL(for: take), baker = baker
         Perf.begin("talk.bake.run", id: id.uuidString)
         bakeProgress = 0
@@ -591,6 +754,44 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         }
         // After the task is registered: this write re-enters `reconcileBake` through `selectedTake`.
         updateTake(id) { $0.cinematic = $0.cinematic?.applying(.started) }
+    }
+
+    /// Takes the shared export slot: a second export beside a prewarm transcode invites an interrupted one.
+    private func startBackgroundBake(of take: TeleprompterTakeManifest) {
+        guard let pause = take.backgroundPause, let original = take.speakerBackground else { return }
+        let id = take.id, movie = store.fileURL(for: take), baker = backgroundBaker
+        let source = store.backgroundFileURL(for: original), output = store.backgroundFileURL(for: pause.output)
+        Perf.begin("talk.bake.background", id: id.uuidString)
+        bakeProgress = 0
+        let report: @MainActor @Sendable (Double) -> Void = { [weak self] fraction in self?.bakeProgressed(fraction, of: id) }
+        bakes.tasks[id] = Task { [weak self] in
+            var event = BackgroundPauseBakeState.Event.interrupted
+            do {
+                try await UploadAdmissionGate.proxyExports.acquire()
+                defer { UploadAdmissionGate.proxyExports.release() }
+                try await baker.bake(background: source, events: pause.events, takeMovie: movie, to: output) { fraction in
+                    Task { @MainActor in report(fraction) }
+                }
+                event = .baked
+            } catch is CancellationError {
+                // Cancelled, or the app left the foreground: nothing was written and the bake starts over.
+            } catch {
+                if !Task.isCancelled { event = .keptOriginal }
+            }
+            self?.backgroundBakeEnded(id, event)
+        }
+        updateTake(id) { take in take.backgroundPause?.bake = pause.bake.applying(.started) }
+    }
+
+    private func backgroundBakeEnded(_ id: UUID, _ event: BackgroundPauseBakeState.Event) {
+        bakes.tasks[id] = nil
+        if selectedTake?.id == id { bakeProgress = nil }
+        updateTake(id) { take in
+            guard let bake = take.backgroundPause?.bake else { return }
+            take.backgroundPause?.bake = bake.applying(event)
+        }
+        Perf.end("talk.bake.background", id: id.uuidString)
+        reconcileBake()
     }
 
     private func bakeProgressed(_ fraction: Double, of id: UUID) {
@@ -631,9 +832,12 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         waitingForBake = true
         defer { waitingForBake = false; Perf.end("talk.use.bakeWait", id: id.uuidString) }
         while let take = selectedTake, take.id == id, take.status == .review {
-            if take.cinematic?.isSettled ?? true { return take }
+            guard let owed = take.owedBake else { return take }
             reconcileBake()
-            guard let task = bakes.tasks[id] else { error = Self.bakePausedMessage; return nil }
+            guard let task = bakes.tasks[id] else {
+                error = owed == .cinematic ? Self.bakePausedMessage : Self.backgroundBakePausedMessage
+                return nil
+            }
             await task.value
         }
         return nil
@@ -696,9 +900,20 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     private func removeTake(_ take: TeleprompterTakeManifest) throws {
         prewarmer.cancel(key: take.id)
         bakes.tasks[take.id]?.cancel()
+        removeBakedBackground(of: take)
         guard !movieUsers(of: take.id).isEmpty else { try store.remove(manifest: take, removingFile: true); return }
         try store.remove(manifest: take, removingFile: false)
         deleteMovie(of: take)
+    }
+
+    /// Deletes a discarded take's take-length movie, after any bake still writing it. One a statement still owes the
+    /// server is kept.
+    private func removeBakedBackground(of take: TeleprompterTakeManifest) {
+        guard let output = take.backgroundPause?.output else { return }
+        if let owed = store.loadBackgroundStatement(), !owed.stated, owed.file == output { return }
+        let url = store.backgroundFileURL(for: output)
+        guard let bake = bakes.tasks[take.id] else { try? FileManager.default.removeItem(at: url); return }
+        Task { await bake.value; try? FileManager.default.removeItem(at: url) }
     }
 
     var needsMetadataRetry: Bool { finalizedTake != nil }
@@ -706,8 +921,10 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
         guard let take = finalizedTake else { return }
         do {
             try store.save(manifest: take)
-            selectedTake = take
+            // The kept take first: showing it starts its bake, which has to see both copies or a later write puts
+            // the old state back.
             if take.slot == .pending { pendingTake = take }
+            selectedTake = take
             finalizedTake = nil; error = nil
         } catch { self.error = String(localized: "Couldn’t save the recording details. Your video is still kept. \(error.localizedDescription)") }
     }
@@ -750,7 +967,7 @@ typealias BackgroundIntake = (TeleprompterTakeManifest, SpeakerBackgroundReferen
     func useTake(_ intake: (TeleprompterTakeManifest, URL) async -> TeleprompterIntakeResult) async {
         guard !usingTake, !waitingForBake, !queueAccepted, var take = selectedTake, take.status == .review,
               take.audioCheck?.verdict != .silent else { return }
-        if !(take.cinematic?.isSettled ?? true) {
+        if take.owedBake != nil {
             // The creator was reviewing while it baked, so this is usually already over. Upload only ever sees the baked movie.
             guard let baked = await waitForBake(of: take.id), !usingTake, !queueAccepted else { return }
             take = baked

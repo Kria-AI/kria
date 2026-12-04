@@ -153,6 +153,19 @@ final class NativeEditorSourcesTests: XCTestCase {
         XCTAssertNil(NativeEditorBaseSource(variant: variant, document: document))
     }
 
+    // A Talking source pool may contain generated pictures beside the one speaking video.
+    // Those pictures must not make the editable video disappear, and two videos remain ambiguous.
+    func testPhoneTalkingSourcePoolWithGeneratedPicturesKeepsTheSpeaker() throws {
+        let json = #"{"base_generation":"g","clips":[{"clip_index":0,"kind":"video","native_source":null},{"clip_index":1,"kind":"image","native_source":null},{"clip_index":2,"kind":"image","native_source":null}]}"#
+        let pool = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(json.utf8))
+        let variant: [String: JSONValue] = ["resolved_archetype": .string("subtitled"), "render_destination": .string("device")]
+        let document = EditorDocument(capabilities: ["timeline": .init(editable: false)], revision: .init(baseGeneration: "g"))
+        XCTAssertEqual(NativePhoneTalkingSource.sourceIndices(variant: variant, document: document, pool: pool, lanesEditable: true), [0])
+        let ambiguous = #"{"base_generation":"g","clips":[{"clip_index":0,"kind":"video"},{"clip_index":1,"kind":"video"}]}"#
+        let twoVideos = try JSONDecoder().decode(NativeEditorSourcePool.self, from: Data(ambiguous.utf8))
+        XCTAssertNil(NativePhoneTalkingSource.sourceIndices(variant: variant, document: document, pool: twoVideos, lanesEditable: true))
+    }
+
     func testPhoneTalkingEditLocksItsOneSourceAsTheVideoClip() throws {
         var variant: [String: JSONValue] = ["resolved_archetype": .string("subtitled"),
             "render_destination": .string("device")]
@@ -421,6 +434,33 @@ final class NativeEditorSourcesTests: XCTestCase {
         // removed everything cannot fall back to the uncut source.
         XCTAssertEqual(try NativePhoneTalkingSource.hydrate(hydrated, clipIndex: 0, duration: 14.8, removed: removed), hydrated)
         XCTAssertThrowsError(try NativePhoneTalkingSource.hydrate(document, clipIndex: 0, duration: 2, removed: [(0, 3)]))
+    }
+
+    // Failure modes: a manual cut, a different recording, a moved segment, or an insert
+    // must never be presented as an automatic cleanup join.
+    func testCleanupJoinsMatchOnlyTheRecordedSourceCuts() throws {
+        let document = EditorDocument(capabilities: ["timeline": .init(editable: false)], revision: .init(baseGeneration: "g"))
+        let slots = try NativePhoneTalkingSource.hydrate(document, clipIndex: 0, duration: 20, removed: [(5, 6), (12, 13)]).clips
+        func clip(_ slot: EditorTimelineSlot, _ start: Double) -> EditorClip {
+            EditorClip(id: UUID(), assetID: UUID(), sourceClipIndex: slot.clipIndex, start: start,
+                       end: start + (slot.durationS ?? 0), trimIn: slot.inS, trimOut: slot.inS + (slot.durationS ?? 0), slotID: slot.id)
+        }
+        let clips = [clip(slots[0], 0), clip(slots[1], 5), clip(slots[2], 11)]
+        let cuts: [(start: Double, end: Double)] = [(5, 6), (12, 13)]
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: clips, slots: slots, removed: cuts), [1, 2])
+        var changed = clips
+        changed[1].trimIn += 0.2
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: changed, slots: slots, removed: cuts), [2])
+        changed = clips; changed[1].start += 1
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: changed, slots: slots, removed: cuts), [2])
+        var other = slots; other[1].clipIndex = 1
+        XCTAssertEqual(NativePhoneTalkingSource.cleanupJoinIndices(clips: clips, slots: other, removed: cuts), [])
+        XCTAssertTrue(NativePhoneTalkingSource.cleanupJoinIndices(clips: clips, slots: slots, removed: []).isEmpty)
+        var otherTakeSlots = slots
+        otherTakeSlots[1].clipIndex = 1; otherTakeSlots[2].clipIndex = 1
+        var otherTakeClips = clips
+        otherTakeClips[1].sourceClipIndex = 1; otherTakeClips[2].sourceClipIndex = 1
+        XCTAssertTrue(NativePhoneTalkingSource.cleanupJoinIndices(clips: otherTakeClips, slots: otherTakeSlots, removed: cuts).isEmpty)
     }
 
     /// Parent KRI-1151: the preview of a Talking edit whose take is paused for another clip. The editor

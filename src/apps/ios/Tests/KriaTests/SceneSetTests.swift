@@ -392,6 +392,105 @@ final class SceneSetTests: XCTestCase {
         XCTAssertEqual(coordinator.makeFailure(set: "s1", scene: "a"), "Update Kria to add scenes.")
     }
 
+    // MARK: Made before the first video (KRI-1716, the 2026-12-04 report)
+    //
+    // Failure modes, written before the code:
+    // - a scene made before the video answers `making` with `waits_for_video`, and asking about it again holds the set's
+    //   next scene back (build 2188 asked about the first one for 24 minutes and the second was made too late);
+    // - a waiting scene asked about forever after the approval expires or she types instead: no video may ever come;
+    // - a waiting scene never asked again once a video exists, so one the server has not placed stays waiting;
+    // - a make whose rounds run out never asked again: the server may be waiting out a lease longer than the rounds;
+    // - a waiting scene drawn as being made (a spinner, "Making your scenes", not counted as ready) or holding Undo of
+    //   the set's other scenes;
+    // - a remade or fallback scene saying nothing, a passed or unchecked one saying something, an unknown value hiding
+    //   the row, or a failed row saying how its frames were checked.
+
+    func testAWaitingSceneIsNotAskedAgainAndTheSetsNextSceneStarts() async {
+        let client = FakeSceneClient()
+        client.makeAnswers["s1/a"] = [.making, .waiting]
+        client.makeAnswers["s1/b"] = [.making, .waiting]
+        let coordinator = coordinator(client)
+        coordinator.reconcile([sceneSet(phase: "making", [row("a", "making"), row("b", "making")])])
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls, ["make s1/a", "make s1/a", "make s1/b", "make s1/b"])
+    }
+
+    func testAMakeWhoseRoundsRunOutIsAskedAgainLater() async throws {
+        let client = FakeSceneClient()
+        client.makeAnswers["s1/a"] = Array(repeating: .making, count: 60) + [.ready]
+        let coordinator = coordinator(client)
+        coordinator.reconcile([sceneSet(phase: "making", [row("a", "making")])])
+        for _ in 0..<500 where client.calls.count < 61 { try await Task.sleep(for: .milliseconds(10)) }
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls.count, 61, "the scene is asked again after its rounds run out, until it settles")
+    }
+
+    func testAMakeThatNeverSettlesStopsAfterItsResumes() async throws {
+        let client = FakeSceneClient()
+        client.makeAnswers["s1/a"] = [.makingForever]
+        let coordinator = coordinator(client)
+        coordinator.reconcile([sceneSet(phase: "making", [row("a", "making")])])
+        var seen = -1
+        for _ in 0..<200 where client.calls.count != seen {
+            seen = client.calls.count
+            try await Task.sleep(for: .milliseconds(300))
+        }
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls.count, 60 * 4, "the first pass and three more, then nothing until the set changes")
+    }
+
+    private func waitingRow(_ id: String, frames: String? = nil) -> [String: Any] {
+        var waiting = row(id, "making")
+        waiting["waits_for_video"] = true
+        waiting["frames"] = frames ?? NSNull()
+        return waiting
+    }
+
+    func testAWaitingSceneReadsAsMadeAndHoldsNoOtherScenesUndo() throws {
+        let waiting = sceneSet(phase: "making", [waitingRow("a"), row("b", "ready")])
+        XCTAssertTrue(waiting.scenes[0].isWaitingForVideo)
+        XCTAssertFalse(waiting.isMaking, "a scene that waits for the video is made")
+        XCTAssertEqual(waiting.madeCount, 2)
+        XCTAssertTrue(coordinator(FakeSceneClient()).canUndo(waiting), "nothing of the set writes the draft")
+        let mixed = sceneSet(phase: "making", [waitingRow("a"), row("b", "making")])
+        XCTAssertTrue(mixed.isMaking)
+        XCTAssertEqual(mixed.madeCount, 1)
+        XCTAssertFalse(sceneSet(phase: "making", [row("a", "making")]).scenes[0].isWaitingForVideo, "a row without the field is being made")
+    }
+
+    func testAWaitingSceneIsAskedOncePerRunAndOnceMoreWhenAVideoIsMade() async {
+        let client = FakeSceneClient()
+        client.makeAnswers["s1/a"] = [.waiting]
+        let coordinator = coordinator(client)
+        let waiting = sceneSet(phase: "making", [waitingRow("a")])
+        coordinator.reconcile([waiting])
+        await coordinator.waitForIdle()
+        coordinator.reconcile([waiting])
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls, ["make s1/a"], "asked once, after the approval expires or she types it waits as it is")
+        client.makeAnswers["s1/a"] = [.ready]
+        coordinator.videoMade()
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls, ["make s1/a", "make s1/a"])
+    }
+
+    func testOnlyARemadeOrFallbackSceneSaysHowItsFramesWereChecked() throws {
+        let set = sceneSet(phase: "making", [waitingRow("a", frames: "remade"), waitingRow("b", frames: "fallback"), waitingRow("c", frames: "pass"),
+                                             waitingRow("d", frames: "unchecked"), waitingRow("e", frames: "sparkles")])
+        XCTAssertEqual(set.scenes.count, 5, "an unknown value reads as none; the row still draws")
+        let lines = set.scenes.map(SceneCardText.framesLine)
+        XCTAssertNotNil(lines[0])
+        XCTAssertNotNil(lines[1])
+        XCTAssertNotEqual(lines[0], lines[1])
+        XCTAssertEqual(Array(lines[2...]), [nil, nil, nil])
+        var failed = row("f", "failed", retryable: true)
+        failed["frames"] = "fallback"
+        XCTAssertNil(SceneCardText.framesLine(sceneSet(phase: "done", [failed]).scenes[0]), "a failed scene does not play")
+        var made = row("g", "ready")
+        made["frames"] = "remade"
+        XCTAssertNotNil(SceneCardText.framesLine(sceneSet(phase: "done", [made]).scenes[0]))
+    }
+
     // MARK: Pictures inside scenes (KRI-1738)
     //
     // Failure modes, written before the code:
@@ -554,7 +653,7 @@ final class SceneSetTests: XCTestCase {
 }
 
 private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
-    enum Answer { case making, ready, failed }
+    enum Answer { case making, makingForever, waiting, ready, failed }
     private let lock = NSLock()
     private var recorded: [String] = []
     private var inFlight = 0
@@ -572,6 +671,15 @@ private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
         let rows = scene.map { [SceneSet.Scene(id: $0, title: "t", shows: "s", quote: "", quoteStart: nil, start: nil, length: nil, own: false,
                                                prompt: "p", state: state, retryable: state == .failed)] } ?? []
         return SceneSet(id: id, phase: phase, maxScenes: 4, skipped: nil, scenes: rows)
+    }
+
+    /// Parsed from the server's shape, so the row carries `waits_for_video` exactly as the route writes it.
+    private func waiting(_ id: String, scene: String) -> SceneSet {
+        let body: [String: Any] = ["v": 1, "set_id": id, "phase": "making", "origin": "server", "request": "", "max_scenes": 4,
+                                   "skipped": NSNull(), "scene_ids": [String](), "scenes": [[
+                                       "id": scene, "title": "t", "shows": "s", "mode": "cover", "quote": "", "own": false, "prompt": "p",
+                                       "state": "making", "retryable": false, "waits_for_video": true, "frames": "unchecked"]]]
+        return SceneSet.parse(try! JSONDecoder().decode([String: JSONValue].self, from: JSONSerialization.data(withJSONObject: body)))!
     }
 
     private var bodies: [ScenePickBody] = []
@@ -596,12 +704,14 @@ private final class FakeSceneClient: SceneSetClient, @unchecked Sendable {
             inFlight -= 1
             if makeOffline > 0 { makeOffline -= 1; return (true, .ready) }
             var queue = makeAnswers["\(setID)/\(sceneID)"] ?? [.ready]
-            let next = queue.isEmpty ? Answer.ready : queue.removeFirst()
+            // A scene that waits for the video keeps saying so, as the server does until a video exists.
+            let next = queue.isEmpty ? Answer.ready : [[.waiting], [.makingForever]].contains(queue) ? queue[0] : queue.removeFirst()
             makeAnswers["\(setID)/\(sceneID)"] = queue
             return (false, next)
         }
         if outcome.offline { throw APIError.offline }
-        let state: SceneSet.Scene.State = outcome.answer == .making ? .making : (outcome.answer == .ready ? .ready : .failed)
+        if outcome.answer == .waiting { return waiting(setID, scene: sceneID) }
+        let state: SceneSet.Scene.State = [.making, .makingForever].contains(outcome.answer) ? .making : (outcome.answer == .ready ? .ready : .failed)
         return set(setID, phase: state == .making ? .making : .done, scene: sceneID, state: state)
     }
 

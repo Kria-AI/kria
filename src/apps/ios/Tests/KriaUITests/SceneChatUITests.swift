@@ -30,6 +30,12 @@ import XCTest
 /// without its price; a pick from that card not agreeing to pictures; a set offering none drawing a notice or sending
 /// a yes; a missing picture hiding the made scene or saying nothing; the notice pushing the actions off the card in
 /// Turkish at the largest text size beside a right-to-left quote.
+///
+/// KRI-1716, scenes picked beside the first video's render approval (`KRIA_CHAT_SCENE_PLANNED`), with every ask about a
+/// scene that waits for the video echoed into its title (`[asked n]`). Failure modes pinned here (the 2026-12-04 report):
+/// the second picked scene not made while the phone keeps asking about the first; a scene that waits for the video drawn
+/// as being made (a spinner, "Making your scenes"); the phone asking about a waiting scene for as long as the approval
+/// waits; a fallback scene saying nothing; the waiting scenes not placed once the video is made.
 @MainActor
 final class SceneChatUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
@@ -57,6 +63,16 @@ final class SceneChatUITests: XCTestCase {
 
     /// A new montage chat whose video the fixture server finishes; the server then offers its scene ideas.
     private func makeVideo(_ app: XCUIApplication, language: String? = nil) {
+        askForVideo(app, language: language).tap()
+        // At the largest text size the scene card pushes the ready card out of the lazy transcript, so either shows readiness.
+        let openEditor = app.buttons[localized("Open editor", language)], make = app.buttons["scene-make"]
+        let deadline = Date().addingTimeInterval(40)
+        while !openEditor.exists, !make.waitForExistence(timeout: 2), Date() < deadline {}
+        XCTAssertTrue(openEditor.exists || make.exists, "the video is ready")
+    }
+
+    /// A new montage chat up to its render approval; returns the approval's button.
+    private func askForVideo(_ app: XCUIApplication, language: String? = nil) -> XCUIElement {
         let openProjects = app.buttons[localized("Open projects", language)]
         XCTAssertTrue(openProjects.waitForExistence(timeout: 20))
         openProjects.tap()
@@ -70,12 +86,7 @@ final class SceneChatUITests: XCTestCase {
         send.tap()
         let create = app.buttons[localized("Create this video", language)]
         XCTAssertTrue(create.waitForExistence(timeout: 10))
-        create.tap()
-        // At the largest text size the scene card pushes the ready card out of the lazy transcript, so either shows readiness.
-        let openEditor = app.buttons[localized("Open editor", language)], make = app.buttons["scene-make"]
-        let deadline = Date().addingTimeInterval(40)
-        while !openEditor.exists, !make.waitForExistence(timeout: 2), Date() < deadline {}
-        XCTAssertTrue(openEditor.exists || make.exists, "the video is ready")
+        return create
     }
 
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
@@ -199,6 +210,41 @@ final class SceneChatUITests: XCTestCase {
         app.buttons["scene-open-0"].tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 30), "Open lands in the editor")
         shot(app, "kri1711-open-editor")
+    }
+
+    func testScenesPickedBeforeTheVideoAreAllMadeShownAsReadyAndPlacedOnceTheVideoIsMade() {
+        let app = launch(["KRIA_CHAT_SCENE_PLANNED": "1", "KRIA_CHAT_SCENE_FRAMES": "fallback"])
+        let create = askForVideo(app)
+        let card = element(app, "scene-ideas-card")
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "Kria offers scenes beside the waiting approval")
+        reveal(app.buttons["scene-make"], in: app)
+        settle(card)
+        app.buttons["scene-idea-0"].tap()
+        app.buttons["scene-idea-1"].tap()
+        XCTAssertEqual(app.buttons["scene-make"].label, "Make 2 scenes")
+        app.buttons["scene-make"].tap()
+
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-0"), contains: "Ready for your video"), "the first scene is made")
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-1"), contains: "Ready for your video"), "the second is made before the video")
+        let first = titled(app, "The 4-3-3 switch [paid 1] [asked 1]"), second = titled(app, "68% of the ball [paid 1] [asked 1]")
+        XCTAssertTrue(first.waitForExistence(timeout: 10) && second.waitForExistence(timeout: 10), "each made once, each asked about once it waits")
+        XCTAssertTrue(app.staticTexts["Scenes ready for your video"].exists)
+        XCTAssertFalse(app.staticTexts["Making your scenes"].exists, "nothing is being made any more")
+        XCTAssertTrue(element(app, "scene-frames-0").label.contains("Shows your words"), "a fallback scene says so")
+        XCTAssertFalse(element(app, "scene-frames-1").exists)
+        XCTAssertFalse(app.buttons["scene-undo-0"].exists, "a scene with no video to go into has nothing to undo yet")
+        reveal(element(app, "scene-state-1"), in: app)
+        shot(app, "kri1716-ready-for-video")
+        Thread.sleep(forTimeInterval: 10)
+        XCTAssertTrue(first.exists && second.exists, "the phone stopped asking while the approval waits")
+
+        for _ in 0..<6 where !create.isHittable { app.swipeDown() }
+        create.tap()
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-0"), contains: "Added", timeout: 60), "placed once the video is made")
+        XCTAssertTrue(waitForLabel(element(app, "scene-state-1"), contains: "Added"))
+        XCTAssertTrue(app.staticTexts["Scenes added"].exists)
+        reveal(element(app, "scene-state-1"), in: app)
+        shot(app, "kri1716-added-after-video")
     }
 
     /// KRI-1737: an idea that pauses the video says the video gets longer by the scene; one that plays over it says

@@ -879,6 +879,12 @@ private struct CreationWorkspaceView: View {
         timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
     }
 
+    /// The newest finished video, as the server reads it (`scene_set_open.newest_video`): scenes that waited for it are
+    /// asked once more when it changes.
+    private var newestVideoEventID: String? {
+        events.last { $0.eventType == "assistant_review" && !($0.payload?["render_generation_id"]?.stringValue ?? "").isEmpty }?.id
+    }
+
     /// The merged, sorted, parsed transcript. Building it parses every event, and one redraw reads it several times
     /// (the body, the scroll token, each question card), so the result is kept until one of its inputs changes.
     private var timeline: [ChatTimelineEntry] {
@@ -2079,6 +2085,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private func dismissEditor() {
+        editorSession.wantsKriaOverlayChoice = false
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { showsResult = false }
@@ -2098,6 +2105,7 @@ private struct CreationWorkspaceView: View {
             capabilities: capabilities,
             capabilitiesLoaded: capabilitiesAreAuthoritative,
             makeOverlaysInChat: makesOverlaysInChat,
+            letKriaDecideOverlays: letKriaDecideOverlays,
             voiceoverScript: rerecordTarget == nil ? attachmentScript : nil,
             launch: rerecordTarget == nil ? attachmentLaunch : nil,
             origin: rerecordTarget == nil ? attachmentOrigin : .addMedia,
@@ -2431,13 +2439,13 @@ private struct CreationWorkspaceView: View {
             guard let thread = threads[project.id] else { return }
             apply(thread)
         }
-        .sheet(isPresented: $showsAttachments) {
+        .sheet(isPresented: $showsAttachments, onDismiss: openEditorIfKriaWasAsked) {
             attachmentSheet(rerecordTarget: nil)
                 .presentationDetents([.large])
         }
-        .sheet(item: $reviewOverlaySet) { review in
+        .sheet(item: $reviewOverlaySet, onDismiss: openEditorIfKriaWasAsked) { review in
             if let itemID = fullThread?.activePlanItemID {
-                GeneratedOverlaysSheet(itemID: itemID, overlays: review, ideaTitle: fullThread?.title ?? "") { await refreshNow() }
+                GeneratedOverlaysSheet(itemID: itemID, overlays: review, letKriaDecide: letKriaDecideOverlays) { await refreshNow() }
                     .onDisappear { review.stopWork() }
             }
         }
@@ -2447,6 +2455,7 @@ private struct CreationWorkspaceView: View {
         .onChange(of: editorSession.loadState) { _, _ in overlaySets.reconcile(overlaySetEntries.map(\.set)) }
         .onAppear { configureSceneSets() }
         .onChange(of: sceneSetEntries) { _, entries in sceneSets.reconcile(entries.map(\.set)) }
+        .onChange(of: newestVideoEventID) { _, _ in sceneSets.videoMade() }
         .fullScreenCover(item: $rerecordCamera, onDismiss: rerecordCameraClosed) { target in
             attachmentSheet(rerecordTarget: target)
         }
@@ -3028,8 +3037,28 @@ private struct CreationWorkspaceView: View {
         return editorSession.loadState == .loaded && editorSession.canGenerateOverlayPlan
     }
 
-    /// The tray starts the chat flow only when the server offers it and this edit can be planned from.
-    /// Otherwise it opens the six-screen sheet exactly as before. The editor always opens its own Generate media panel.
+    /// Every "Let Kria decide" is the editor's own "Let Kria choose" (KRI-1759). Nil while no edit is loaded that can
+    /// plan from its transcript. The chat-set fixture bypass above does not count: this needs the real editor.
+    private var letKriaDecideOverlays: (() -> Void)? {
+        guard !isSlidePostProject, isFormatKnown, canOpenVideoEditor,
+              editorSession.loadState == .loaded, editorSession.canGenerateOverlayPlan else { return nil }
+        return { openKriaOverlayChoice() }
+    }
+
+    private func openKriaOverlayChoice() {
+        editorSession.wantsKriaOverlayChoice = true
+        // A cover presented while a sheet is leaving is dropped, so an open sheet opens the editor once it is gone.
+        guard showsAttachments || reviewOverlaySet != nil else { return openEditor() }
+        showsAttachments = false
+        reviewOverlaySet = nil
+    }
+
+    private func openEditorIfKriaWasAsked() {
+        if editorSession.wantsKriaOverlayChoice { openEditor() }
+    }
+
+    /// The tray starts the chat card only when the server offers it and this edit can be planned from.
+    /// Otherwise it opens the "Make overlays" sheet. Both send "Let Kria decide" to the editor's Generate media panel.
     private var makesOverlaysInChat: (() -> Void)? {
         guard capabilities?.overlaySetsEnabled == true, canPlanOverlaySet else { return nil }
         return { startOverlaysInChat() }
@@ -3054,7 +3083,7 @@ private struct CreationWorkspaceView: View {
         let phase = set.askPhase(standing: askFold.standing(entry.id, set.id), isSending: overlaySets.isSending(set.id),
                                  failed: overlaySets.failure(for: set.id) == .answer, isClosed: overlaySets.closed.contains(set.id))
         if let phase {
-            OverlaySetRow(current: set, phase: phase, coordinator: overlaySets, review: reviewOverlays)
+            OverlaySetRow(current: set, phase: phase, coordinator: overlaySets, letKriaDecide: letKriaDecideOverlays, review: reviewOverlays)
         }
     }
 

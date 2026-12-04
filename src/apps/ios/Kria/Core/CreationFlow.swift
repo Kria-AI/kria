@@ -48,6 +48,8 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// KRI-1119: Talk-to-camera green screen. The camera offers a live background picker only when the server advertises
     /// it (a build that speaks protocol 27 with the feature on for this account). Missing = off (no Background control).
     var speakerBackground: Bool? = nil
+    /// KRI-1752: tapping while recording may pause a video background. Absent while the server gate is closed.
+    var speakerBackgroundPause: Bool? = nil
     /// KRI-742: the chat composers show a mic button (talk instead of type). Missing = off (no mic).
     var voiceDictation: Bool? = nil
     /// KRI-756: the server offers footage-aware suggestion chips to this account. Missing = off (the old fixed chips stay).
@@ -126,6 +128,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     var slidePostTiltZoomEnabled: Bool { slidePostTiltZoom == true }
     var textBendEnabled: Bool { textBend == true }
     var speakerBackgroundEnabled: Bool { speakerBackground == true }
+    var speakerBackgroundPauseEnabled: Bool { speakerBackgroundPause == true }
     var voiceDictationEnabled: Bool { voiceDictation == true }
     var suggestionChipsEnabled: Bool { suggestionChips == true }
     var steerNowEnabled: Bool { steerNow == true }
@@ -184,6 +187,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case slidePostTiltZoom = "slide_post_tilt_zoom"
         case textBend = "text_bend"
         case speakerBackground = "speaker_background"
+        case speakerBackgroundPause = "speaker_background_pause"
         case voiceDictation = "voice_dictation"
         case suggestionChips = "suggestion_chips"
         case steerNow = "steer_now"
@@ -242,6 +246,7 @@ extension CreationCapabilities {
         slidePostTiltZoom = try container.decodeIfPresent(Bool.self, forKey: .slidePostTiltZoom)
         textBend = try container.decodeIfPresent(Bool.self, forKey: .textBend)
         speakerBackground = try container.decodeIfPresent(Bool.self, forKey: .speakerBackground)
+        speakerBackgroundPause = try container.decodeIfPresent(Bool.self, forKey: .speakerBackgroundPause)
         voiceDictation = try container.decodeIfPresent(Bool.self, forKey: .voiceDictation)
         suggestionChips = try container.decodeIfPresent(Bool.self, forKey: .suggestionChips)
         steerNow = try container.decodeIfPresent(Bool.self, forKey: .steerNow)

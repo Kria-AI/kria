@@ -102,6 +102,8 @@ struct GeneratedNarrationScript: Decodable, Sendable {
 struct GeneratedMediaRecovery: Codable, Equatable {
     let clientEventID: String
     var operationID: String?
+    /// The accepted picture, once there is one (`OverlayBatch`).
+    var assetID: String? = nil
 }
 
 enum GeneratedMediaRequestFailure {

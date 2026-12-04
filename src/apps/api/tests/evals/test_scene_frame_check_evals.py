@@ -145,6 +145,8 @@ def test_every_failure_on_the_list_has_a_fixture() -> None:
         "low_contrast_model_says_readable",
         "empty_frames",
         "late_panel_model_says_readable",
+        "healthy_model_flags_entering_text",
+        "entering_text_beside_off_idea",
     }
     assert len(HOSTILE) >= 6
 
@@ -312,6 +314,71 @@ def test_a_fail_remakes_once_then_falls_back_and_never_looks_a_third_time(ledger
     assert len(client.calls) == 2 and len({r.idempotency_key for r in ledger.reserved}) == 2
     assert set(sfc.NEXT_STEP) == {(s, a) for s in ("pass", "fail", "unchecked") for a in (1, 2)}
     assert "off_idea" in verdict.remake_note
+
+
+def test_a_text_reported_where_it_was_not_asked_about_is_kept_but_not_counted(
+    ledger: Ledger,
+) -> None:
+    """F10: f0 lands mid-entrance by design. The look's record keeps what the model said there,
+    with the frame it said it about, and the frames judged, so support can read it back."""
+    fixture = load_fixture(next(p for p in GOLDEN if p.stem == "healthy_model_flags_entering_text"))
+    doc, frames = _case(fixture.meta["frames_dir"])
+    verdict = _check(fixture, ReplayVision(fixture.raw_text))
+    record = sfc.verdict_record(verdict, stage="first", frames=frames)
+    first = scene_frames.check_frames(doc)[0]
+    assert (record["status"], record["codes"], record["findings"]) == ("pass", [], [])
+    assert record["ignored"] == [
+        ["unreadable_text", "stat.value", first],
+        ["missing_text", "stat.label", first],
+    ]
+    assert record["frames"] == list(scene_frames.check_frames(doc))
+    assert verdict.next_step(1) == "keep"
+
+
+def test_a_counted_problem_keeps_its_frame_and_reaches_the_remake(ledger: Ledger) -> None:
+    fixture = load_fixture(next(p for p in GOLDEN if p.stem == "healthy_model_flags_text"))
+    doc, frames = _case(fixture.meta["frames_dir"])
+    verdict = _check(fixture, ReplayVision(fixture.raw_text))
+    record = sfc.verdict_record(verdict, stage="first", frames=frames)
+    settled = scene_frames.check_frames(doc)[-1]
+    assert record["findings"] == [["unreadable_text", "stat.label", settled]]
+    assert record["ignored"] == []
+    issues = [(code, path) for code, path, _ in sfc.remake_issues(record)]
+    assert issues == [("unreadable_text", "text stat.label")]
+
+
+def test_every_text_reads_as_told_in_every_frame_it_is_listed_for() -> None:
+    """F11: the model is told one string per text. A counter still counting at a check frame
+    draws another number there, so a frame listed for it must draw exactly the told string, at
+    every length a scene is made at (2 s is the shortest)."""
+    from app.cli.scene_variety_report import load_corpus  # noqa: PLC0415
+    from app.pipeline.scene_doc import check_scene_doc, compile_primitives  # noqa: PLC0415
+
+    scenes, _ = load_corpus()
+    told_otherwise, checked = [], 0
+    for scene in scenes:
+        for length in sorted({scene.doc.duration_frames, 60, 75, 92, 120}):
+            check = check_scene_doc(
+                {**scene.doc.model_dump(mode="json"), "duration_frames": length}
+            )
+            if not check.ok:
+                continue
+            doc = check.doc
+            frames = scene_frames.check_frames(doc)
+            inp = sfc.check_input(doc, idea="x", language=scene.language, frames=list(frames))
+            drawn = {p.node.id: p for p in compile_primitives(doc)}
+            at = {ref.frame_id: ref.frame for ref in inp.frames}
+            for text in inp.texts:
+                primitive = drawn[text.text_id]
+                for frame_id in text.frame_ids:
+                    checked += 1
+                    shown = (
+                        primitive.texts[at[frame_id]] if primitive.texts else primitive.node.text
+                    )
+                    if shown != text.shown:
+                        told_otherwise.append((scene.scene_id, length, text.text_id, frame_id))
+    assert checked > 200, "the corpus is judged at every length"
+    assert told_otherwise == []
 
 
 def test_every_healthy_frame_set_on_record_passes_the_pixels() -> None:

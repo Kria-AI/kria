@@ -1741,6 +1741,38 @@
         }
       }
     },
+    "%lld couldn’t be added. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld konnten nicht hinzugefügt werden. Versuch es nochmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld tanesi eklenemedi. Tekrar dene."
+          }
+        }
+      }
+    },
+    "%lld couldn’t be made." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld konnten nicht erstellt werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld tanesi hazırlanamadı."
+          }
+        }
+      }
+    },
     "%lld cues; select to expand" : {
       "localizations" : {
         "de" : {
@@ -4000,6 +4032,22 @@
         }
       }
     },
+    "A cleanup cut joins this section to the recording." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Schnitt der Sprachbereinigung verbindet diesen Abschnitt mit der Aufnahme."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Konuşma temizliği kesimi bu bölümü kayda bağlıyor."
+          }
+        }
+      }
+    },
     "A clip didn’t finish uploading. Retry or remove it, then save." : {
       "localizations" : {
         "de" : {
@@ -6160,6 +6208,70 @@
         }
       }
     },
+    "Adding your pauses (%lld%%)…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen werden hinzugefügt (%lld%%)…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların ekleniyor (%%%lld)…"
+          }
+        }
+      }
+    },
+    "Adding your pauses stopped while Kria was in the background. It continues now. Tap Use take when it’s ready." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Hinzufügen deiner Pausen wurde unterbrochen, während Kria im Hintergrund war. Es läuft jetzt weiter. Tipp auf „Take verwenden“, wenn es fertig ist."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria arka plandayken duraklatmalarının eklenmesi durdu. Şimdi devam ediyor. Hazır olunca “Çekimi kullan”a dokun."
+          }
+        }
+      }
+    },
+    "Adding your pauses to the background." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen werden dem Hintergrund hinzugefügt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların arka plana ekleniyor."
+          }
+        }
+      }
+    },
+    "Adding your pauses…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen werden hinzugefügt…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların ekleniyor…"
+          }
+        }
+      }
+    },
     "Adding…" : {
       "localizations" : {
         "de" : {
@@ -8032,6 +8144,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ hakkında arka plan"
+          }
+        }
+      }
+    },
+    "Background paused" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hintergrund pausiert"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arka plan duraklatıldı"
           }
         }
       }
@@ -12892,6 +13020,22 @@
         }
       }
     },
+    "Couldn’t place these overlays. %@" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Die Einblendungen konnten nicht platziert werden. %@"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Katmanlar yerleştirilemedi. %@"
+          }
+        }
+      }
+    },
     "Couldn’t plan overlays. %@" : {
       "localizations" : {
         "de" : {
@@ -16266,22 +16410,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Efektler"
-          }
-        }
-      }
-    },
-    "Either way, every overlay keeps its own prompt. You can edit, redo or remove any of them afterwards." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "So oder so behält jede Einblendung ihren eigenen Prompt. Du kannst sie danach bearbeiten, neu machen oder entfernen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nasıl olursa olsun, her katman kendi istemini korur. Sonra istediğini düzenleyebilir, yeniden yapabilir veya kaldırabilirsin."
           }
         }
       }
@@ -20386,6 +20514,7 @@
       }
     },
     "Kria chooses a few overlays from your video and finds their moments." : {
+      "extractionState" : "stale",
       "localizations" : {
         "de" : {
           "stringUnit" : {
@@ -21569,6 +21698,22 @@
         }
       }
     },
+    "Kria picks moments from what you say and makes a picture or text for each." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria wählt Momente aus dem, was du sagst, und erstellt für jeden ein Bild oder einen Text."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kria söylediklerinden anlar seçer ve her biri için bir görsel ya da yazı hazırlar."
+          }
+        }
+      }
+    },
     "Kria picks the clearest spot" : {
       "localizations" : {
         "de" : {
@@ -21645,22 +21790,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria, bu iPhone’dan bir gün boyunca haber alamayınca beklemeyi bıraktı. Projen kaydedildi. Kria’yı açık tut ve tekrar dene."
-          }
-        }
-      }
-    },
-    "Kria suggests a few variations. You can change any prompt." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria schlägt ein paar Varianten vor. Du kannst jeden Prompt ändern."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria birkaç versiyon öneriyor. İstediğin istemi değiştirebilirsin."
           }
         }
       }
@@ -21933,22 +22062,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kria’nın yapay zekâsı şimdilik kullanım sınırına ulaştı. Projen kayıtlı; hemen tekrar denemek işe yaramaz."
-          }
-        }
-      }
-    },
-    "Kria’s overlay ideas" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Krias Einblendungs-Ideen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Kria’nın katman fikirleri"
           }
         }
       }
@@ -23325,6 +23438,22 @@
         }
       }
     },
+    "Make all pictures" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Alle Bilder erstellen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tüm görselleri oluştur"
+          }
+        }
+      }
+    },
     "Make edit" : {
       "localizations" : {
         "de" : {
@@ -23501,6 +23630,22 @@
         }
       }
     },
+    "Making %lld pictures…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld Bilder werden erstellt …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld görsel hazırlanıyor…"
+          }
+        }
+      }
+    },
     "Making a new version" : {
       "localizations" : {
         "de" : {
@@ -23513,6 +23658,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Yeni sürüm yapılıyor"
+          }
+        }
+      }
+    },
+    "Making the picture…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Bild wird erstellt …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel hazırlanıyor…"
           }
         }
       }
@@ -27946,6 +28107,22 @@
         }
       }
     },
+    "Pause background" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hintergrund pausieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arka planı duraklat"
+          }
+        }
+      }
+    },
     "Pause format preview" : {
       "localizations" : {
         "de" : {
@@ -28811,6 +28988,38 @@
         }
       }
     },
+    "Place" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerleştir"
+          }
+        }
+      }
+    },
+    "Place %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld tanesini yerleştir"
+          }
+        }
+      }
+    },
     "Place text at the bottom" : {
       "localizations" : {
         "de" : {
@@ -28968,6 +29177,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu klibi boş yere yerleştirir"
+          }
+        }
+      }
+    },
+    "Placing…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wird platziert …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerleştiriliyor…"
           }
         }
       }
@@ -31231,6 +31456,22 @@
         }
       }
     },
+    "Ready for your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bereit für dein Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videon için hazır"
+          }
+        }
+      }
+    },
     "Ready in your project receipt." : {
       "localizations" : {
         "de" : {
@@ -31868,6 +32109,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kırmızı"
+          }
+        }
+      }
+    },
+    "Redesigned once after a quality check" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nach einer Qualitätsprüfung einmal neu gestaltet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir kalite kontrolünden sonra bir kez yeniden tasarlandı"
           }
         }
       }
@@ -33441,6 +33698,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Devam et"
+          }
+        }
+      }
+    },
+    "Resume background" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hintergrund fortsetzen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Arka planı sürdür"
           }
         }
       }
@@ -35130,6 +35403,22 @@
         }
       }
     },
+    "Scenes ready for your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szenen bereit für dein Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahneler videon için hazır"
+          }
+        }
+      }
+    },
     "Script" : {
       "comment" : "Font group: cursive fonts",
       "localizations" : {
@@ -36509,6 +36798,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Çekim sırasında görünür"
+          }
+        }
+      }
+    },
+    "Shows your words because the designs failed a quality check" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zeigt deine Worte, weil die Entwürfe eine Qualitätsprüfung nicht bestanden haben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tasarımlar kalite kontrolünden geçemediği için senin sözlerini gösteriyor"
           }
         }
       }
@@ -38447,22 +38752,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yeniden başla"
-          }
-        }
-      }
-    },
-    "Start from one idea. Add variations of it, each with its own prompt." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Starte mit einer Idee. Füg Varianten dazu, jede mit eigenem Prompt."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tek bir fikirle başla. Her biri kendi istemiyle versiyonlarını ekle."
           }
         }
       }
@@ -43209,6 +43498,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu düzenlemede kaydedilemeyecek kadar çok kaldırılmış öğe var. Birkaçını geri getir ya da yeniden ekle ve tekrar dene. Düzenlemelerin hâlâ burada."
+          }
+        }
+      }
+    },
+    "This edit holds 20 visuals, so %lld can’t be added." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diese Bearbeitung fasst 20 Visuals, daher können %lld nicht hinzugefügt werden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu düzenleme en fazla 20 görsel alıyor, bu yüzden %lld tanesi eklenemez."
           }
         }
       }
@@ -48359,22 +48664,6 @@
         }
       }
     },
-    "Variations of one look. Change any prompt or remove the ones you don’t want." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Varianten eines Looks. Ändere jeden Prompt oder entferne die, die du nicht willst."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tek bir görünümün versiyonları. İstediğin istemi değiştir ya da istemediklerini kaldır."
-          }
-        }
-      }
-    },
     "Vertical" : {
       "localizations" : {
         "de" : {
@@ -50128,22 +50417,6 @@
         }
       }
     },
-    "You can edit, redo or remove each one afterwards." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Du kannst jede danach bearbeiten, neu machen oder entfernen."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sonra her birini düzenleyebilir, yeniden yapabilir veya kaldırabilirsin."
-          }
-        }
-      }
-    },
     "You can keep editing the rest of the cut here." : {
       "localizations" : {
         "de" : {
@@ -51562,6 +51835,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Katmanların gözden geçirmeye hazır"
+          }
+        }
+      }
+    },
+    "Your pauses couldn’t be saved, so the background plays without them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen konnten nicht gespeichert werden, daher läuft der Hintergrund ohne sie."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların kaydedilemedi, bu yüzden arka plan onlarsız oynuyor."
+          }
+        }
+      }
+    },
+    "Your pauses couldn’t be used, so the background plays without them." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Pausen konnten nicht verwendet werden, daher läuft der Hintergrund ohne sie."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Duraklatmaların kullanılamadı, bu yüzden arka plan onlarsız oynuyor."
           }
         }
       }

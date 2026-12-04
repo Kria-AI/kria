@@ -9468,6 +9468,8 @@ def _strategy_background_request(all_candidates: dict) -> dict[str, Any] | None:
             if isinstance(start, (int, float)) and not isinstance(start, bool)
             else 0.0,
         }
+        if raw.get("take_synced") is True:
+            request["take_synced"] = True  # KRI-1752: set only by the server repair
     entries: list[dict[str, Any]] = []
     raw_sequence = raw.get("sequence")
     for item in raw_sequence if isinstance(raw_sequence, list) else []:
@@ -9540,7 +9542,7 @@ def _unshown_background_entries(
     windows = tuple(getattr(background, "windows", None) or ())
     shown = {str(window.media_id) for window in windows}
     fill = getattr(background, "media_id", None)
-    if not windows and fill:
+    if fill and (not windows or getattr(background, "take_synced", False)):
         shown.add(str(fill))
     reasons: dict[int, str] = {}
     for note in lane_drops:
@@ -9903,12 +9905,19 @@ def _resolve_strategy_background(
                 layout_windows=layout_windows,
             )
         else:
+            # KRI-1752: the mark belongs to the video the strategy named, never a stand-in fill.
+            take_synced = bool(
+                request.get("take_synced")
+                and fill_kind == "video"
+                and _names_pool_media(str(fill_row["id"]), request["media_id"])
+            )
             background = SubtitledBackground(
                 media_id=str(fill_row["id"]),
                 gcs_path=str(fill_row["gcs_path"]),
                 generation=str(fill_row["gcs_generation"]),
                 kind=fill_kind,
-                source_start_s=fill_start if fill_kind == "video" else 0.0,
+                source_start_s=fill_start if fill_kind == "video" and not take_synced else 0.0,
+                take_synced=take_synced,
                 windows=tuple(windows),
                 speaker_frame=frame,
                 full_screen_windows=full_screen_windows,
@@ -9937,6 +9946,11 @@ def _resolve_strategy_background(
             frozenset()
             if fill_row is None
             else _pool_media_keys(request["media_id"]) | _pool_media_keys(str(fill_row["id"]))
+        )
+    if kept.take_synced:
+        # The fill already plays the movie in step with the take; a window of it would restart it.
+        kept = kept.model_copy(
+            update={"windows": tuple(w for w in kept.windows if w.media_id != kept.media_id)}
         )
     return kept, reserved
 
@@ -13426,6 +13440,9 @@ def _run_phone_subtitled_job(
                                 # KRI-1117: nor is the photo behind the speaker a card.
                                 | background_reserved,
                                 video_supported=video_overlays_enabled,
+                                fullscreen_fallback=bool(
+                                    settings.phone_subtitled_fullscreen_overlays_enabled
+                                ),
                                 spoken_language=overlay_spoken_lang,
                                 **(
                                     {"creator_request": _creator_request_text(all_candidates)}
@@ -13453,6 +13470,13 @@ def _run_phone_subtitled_job(
                                     {"shareable": strip_windows}
                                     if (strip_windows := strip_card_windows(beat_cards))
                                     else {}
+                                ),
+                                # KRI-1746: no spot off her face -> a short pop card over it.
+                                pop_card=_card_layout_context(
+                                    open_=True,
+                                    policy=current_phone_text_policy(),
+                                    text_rows=title_rows + spoken_text_rows,
+                                    keep_segments=speaker_keep_segments,
                                 ),
                             )
                         except OperationalError:
@@ -13781,6 +13805,16 @@ def _run_phone_subtitled_job(
                         ),
                         # A marked object's window the longer sticker must not run into.
                         hold_stops_s=[float(r.start_s) for r in protected_card_regions],
+                        # KRI-1752: a take-synced movie's windows never run past its own end.
+                        background_media_s=next(
+                            (
+                                v.duration_s
+                                for v in visuals
+                                if lanes.background is not None
+                                and v.media_id == lanes.background.media_id
+                            ),
+                            None,
+                        ),
                     )
                     for dropped_media_id in sorted(cut_dropped_card_ids & window_media_ids):
                         lane_drops.append(
@@ -14152,7 +14186,7 @@ def _run_phone_subtitled_job(
                     # render-ready review judges the ask (omitted while the background is plain).
                     _bg = lanes.background
                     if (
-                        _bg.windows
+                        _bg.shown_windows
                         or _bg.speaker_frame is not None
                         or _bg.uses_color
                         or _bg.uses_full_screen
@@ -14162,7 +14196,7 @@ def _run_phone_subtitled_job(
                         lane_receipt["background"] = {
                             # KRI-1173: a plain colour names itself; a media fill adds no key.
                             **({"color": _bg.color} if _bg.uses_color else {}),
-                            "windows": len(_bg.windows),
+                            "windows": len(_bg.shown_windows),
                             "speaker_frame": next(
                                 (
                                     name
@@ -14187,11 +14221,11 @@ def _run_phone_subtitled_job(
                                 ),
                                 None,
                             )
-                        if _bg.windows:
+                        if _bg.shown_windows:
                             # KRI-1177: the windows cycle the sequence, so the review counts the
                             # distinct photos / videos behind the speaker, not the windows.
                             lane_receipt["background"]["media"] = len(
-                                {w.media_id for w in _bg.windows}
+                                {w.media_id for w in _bg.shown_windows}
                             )
                         # Qendresa case 5: an asked recording the compiled windows never show
                         # (its phrase was never heard on the word), so the review names it.
@@ -14201,7 +14235,7 @@ def _run_phone_subtitled_job(
                         # KRI-1304: what the planner left out (no recording / never said).
                         # Çiğdem S2: the asked rhythm against the longest photo, only when one
                         # was named (the 4 s default is not an ask).
-                        if background_rhythm.get("cadence_s") is not None and _bg.windows:
+                        if background_rhythm.get("cadence_s") is not None and _bg.shown_windows:
                             lane_receipt["background"]["cadence_s"] = background_rhythm["cadence_s"]
                             lane_receipt["background"]["longest_s"] = background_rhythm["longest_s"]
                             if background_rhythm.get("pace_kept"):

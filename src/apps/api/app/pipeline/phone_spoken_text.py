@@ -29,6 +29,7 @@ says the picked one wasn't found (``pinned_occurrence_missing``) or was cut out 
 from __future__ import annotations
 
 import dataclasses
+import os
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Protocol
 
@@ -334,15 +335,12 @@ def caption_boxes(
     caption_style: str,
     canvas: _Canvas,
     look: Any = None,
+    single_line: bool = True,
 ) -> list[NormalizedBox]:
     """The ink of every caption line on screen during ``window``, on the canvas.
     ``look`` is the `PhoneCaptionLook` the recipe draws (``None``: the default)."""
     from app.pipeline import text_overlay_skia as cloud  # noqa: PLC0415
-    from app.pipeline.phone_captions import (  # noqa: PLC0415
-        CAPTION_FONT_FAMILY,
-        caption_ink_box,
-        compile_caption_layers,
-    )
+    from app.pipeline.phone_captions import caption_ink_box, compile_caption_layers  # noqa: PLC0415
 
     shown = [dict(cue) for cue in cues if isinstance(cue, Mapping) and _overlaps(cue, window)]
     if not shown:
@@ -353,13 +351,20 @@ def caption_boxes(
         canvas_height=canvas.height,
         style=caption_style,
         look=look,
+        single_line=single_line,
     )
-    typeface = cloud._resolve_typeface_for_overlay({"font_family": CAPTION_FONT_FAMILY}).typeface
     boxes: list[NormalizedBox] = []
     for layer in layers:
         if layer.start >= window[1] or layer.end <= window[0]:
             continue
-        inks = [box for run in layer.runs if (box := caption_ink_box(run, typeface)) is not None]
+        inks = []
+        for run in layer.runs:
+            path = os.path.join(cloud.FONTS_DIR, run.font_asset_id.removeprefix("font-"))
+            typeface = cloud._TYPEFACE_BY_PATH.get(path)
+            if typeface is None:
+                raise ValueError(f"caption font asset is unavailable: {run.font_asset_id}")
+            if box := caption_ink_box(run, typeface):
+                inks.append(box)
         if inks:
             boxes.append(
                 NormalizedBox(

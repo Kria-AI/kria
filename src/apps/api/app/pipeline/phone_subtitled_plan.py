@@ -776,6 +776,7 @@ def compile_phone_subtitled_plan(
             style=caption_style,
             timeline_duration_s=speaker_end,
             look=caption_look,
+            single_line=True,
         )
     except UnsupportedPhonePlan:
         raise

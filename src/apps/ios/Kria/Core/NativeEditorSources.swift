@@ -42,8 +42,9 @@ struct NativeEditorSourcePool: Codable, Sendable {
     struct Clip: Codable, Sendable {
         let clipIndex: Int
         let nativeSource: NativeTimelineSource?
-        init(clipIndex: Int, nativeSource: NativeTimelineSource?) {
-            self.clipIndex = clipIndex; self.nativeSource = nativeSource
+        let kind: String?
+        init(clipIndex: Int, nativeSource: NativeTimelineSource?, kind: String? = nil) {
+            self.clipIndex = clipIndex; self.nativeSource = nativeSource; self.kind = kind
         }
         enum CodingKeys: String, CodingKey {
             case clipIndex = "clip_index", nativeSource = "native_source"
@@ -52,12 +53,12 @@ struct NativeEditorSourcePool: Codable, Sendable {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             clipIndex = try c.decode(Int.self, forKey: .clipIndex)
+            kind = try c.decodeIfPresent(String.self, forKey: .kind)
             if c.contains(.nativeSource) {
                 // Explicit null means the server could not resolve an original.
                 nativeSource = try c.decodeIfPresent(NativeTimelineSource.self, forKey: .nativeSource)
             } else {
                 let url = try c.decodeIfPresent(URL.self, forKey: .signedURL)
-                let kind = try c.decodeIfPresent(String.self, forKey: .kind)
                 // Legacy video URLs point to sources. Image URLs can be browser
                 // derivatives; analysis proxies must never stand in for originals.
                 if let url, url.scheme == "https", kind == nil || kind == "video",
@@ -74,6 +75,7 @@ struct NativeEditorSourcePool: Codable, Sendable {
             var c = encoder.container(keyedBy: CodingKeys.self)
             try c.encode(clipIndex, forKey: .clipIndex)
             try c.encode(nativeSource, forKey: .nativeSource)
+            try c.encodeIfPresent(kind, forKey: .kind)
         }
     }
     let clips: [Clip]
@@ -431,6 +433,34 @@ enum NativePhoneTalkingSource {
         }.sorted { $0.start < $1.start }
     }
 
+    /// Indices of adjacent timeline pieces joined by an unchanged cleanup cut.
+    /// A manual trim, reorder, insert, or different source must not acquire a cleanup marker.
+    static func cleanupJoinIndices(clips: [EditorClip], slots: [EditorTimelineSlot],
+                                   removed: [(start: Double, end: Double)]) -> Set<Int> {
+        guard clips.count > 1, !removed.isEmpty else { return [] }
+        let sourceSlots = slots.filter { isSourceSlot($0) && $0.raw["native_composite_source"] == .bool(true) }
+        guard let firstSpeaker = sourceSlots.first(where: { $0.id == slotID })?.clipIndex else { return [] }
+        func slot(for clip: EditorClip) -> EditorTimelineSlot? {
+            guard let id = clip.slotID else { return nil }
+            let matches = sourceSlots.filter { $0.id == id }
+            return matches.count == 1 ? matches.first : nil
+        }
+        let tolerance = 0.005
+        var joins = Set<Int>()
+        for index in 1..<clips.count {
+            let left = clips[index - 1], right = clips[index]
+            guard let a = slot(for: left), let b = slot(for: right),
+                  a.clipIndex == firstSpeaker, a.clipIndex == b.clipIndex,
+                  left.sourceClipIndex == a.clipIndex, right.sourceClipIndex == b.clipIndex,
+                  abs(left.end - right.start) < tolerance,
+                  a.transitionAfter == "cut",
+                  removed.contains(where: { abs($0.start - left.trimOut) < tolerance && abs($0.end - right.trimIn) < tolerance })
+            else { continue }
+            joins.insert(index)
+        }
+        return joins
+    }
+
     /// Kept source segments: `[0, duration]` minus `removed`.
     static func keptSegments(duration: Double, removed: [(start: Double, end: Double)]) -> [(start: Double, end: Double)] {
         var kept: [(start: Double, end: Double)] = []
@@ -469,7 +499,14 @@ enum NativePhoneTalkingSource {
               document.tombstones.isEmpty,
               document.clips.isEmpty || document.clips.allSatisfy({ $0.raw["native_composite_source"] == .bool(true) }) else { return nil }
         guard let receipt = variant[multiClipReceiptField] else {
-            return pool.clips.count == 1 ? [pool.clips[0].clipIndex] : nil
+            if pool.clips.count == 1 {
+                return pool.clips[0].kind == "image" ? nil : [pool.clips[0].clipIndex]
+            }
+            // A single speaker can share the pool with image Visuals. Unknown kinds or multiple
+            // videos remain ambiguous; never guess which video carries the speech.
+            guard pool.clips.allSatisfy({ $0.kind == "video" || $0.kind == "image" }) else { return nil }
+            let videos = pool.clips.filter { $0.kind == "video" }
+            return videos.count == 1 ? [videos[0].clipIndex] : nil
         }
         guard case .array(let rows)? = receipt.objectValue?["speaker_media_ids"], !rows.isEmpty else { return nil }
         var indices: [Int] = []

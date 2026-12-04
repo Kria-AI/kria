@@ -1014,11 +1014,27 @@ def test_flag_off_the_brief_sections_are_the_bytes_they_were_before_the_opening(
     import hashlib
 
     from app.agents._schemas.brief_extractor import BriefExtractionInput
-    from app.agents.brief_extractor import BriefExtractorAgent, _narrow_brief_section
+    from app.agents.brief_extractor import (
+        _GENERATED_IMAGE_SECTION,
+        BriefExtractorAgent,
+        _narrow_brief_section,
+    )
     from app.agents.main_creator import _BRIEF_PROMPT_SECTION, brief_prompt_section
 
     def digest(text: str) -> str:
         return hashlib.sha256(text.encode()).hexdigest()
+
+    # The speech-matched Visuals fact is independent of speaker-full-opening. Remove only its
+    # new paragraph before comparing the frozen off-state, so the older guard still checks every
+    # other byte of both the section and the rendered prompt.
+    visuals_paragraph = _GENERATED_IMAGE_SECTION.split(
+        "When the creator asks for an image you generated", 1
+    )[0]
+    assert '"visuals_match_speech": true' in visuals_paragraph
+
+    def without_visuals_paragraph(text: str) -> str:
+        assert text.count(visuals_paragraph) == 1
+        return text.replace(visuals_paragraph, "\n", 1)
 
     monkeypatch.setattr(settings, "speaker_full_opening_enabled", False)
     # Frozen from the tree before item 16 (the shared brief section and its extractor narrowing):
@@ -1043,10 +1059,10 @@ def test_flag_off_the_brief_sections_are_the_bytes_they_were_before_the_opening(
     assert digest(brief_prompt_section(True)) == (
         "323f7ad892a5c615a0264173fb522f8fc4a155e65f3c15208450655f2c1e4cab"
     )
-    assert digest(_narrow_brief_section(False)) == (
+    assert digest(without_visuals_paragraph(_narrow_brief_section(False))) == (
         "f30c63c4a607298031c369e3047507331ce615d0c5a16de3893b287c39739490"
     )
-    assert digest(_narrow_brief_section(True)) == (
+    assert digest(without_visuals_paragraph(_narrow_brief_section(True))) == (
         "ebeda749f3a1c594ce23cd939b27bc558a495fb85f4234644961776579ca3b10"
     )
     # and the whole extractor prompt, byte for byte (captured from that same tree)
@@ -1059,7 +1075,7 @@ def test_flag_off_the_brief_sections_are_the_bytes_they_were_before_the_opening(
                 user_message="start with me full screen", insert_clips_open=insert_open
             )
         )
-        assert digest(rendered) == expected
+        assert digest(without_visuals_paragraph(rendered)) == expected
 
 
 def test_the_brief_anchor_exists_exactly_once_in_both_agents_sections():

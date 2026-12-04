@@ -51,8 +51,9 @@ from app.services.clip_understanding import clip_record
 from app.services.creator_capabilities import (
     CAPABILITY_REACTION_BEATS,
     GENERIC_SOUND_EFFECT_NOTICE,
+    CameraBackgroundPick,
+    camera_background_pick,
     resolve_creator_manifest,
-    speaker_background_pick_from_state,
 )
 from app.services.edit_proposal_limits import (
     CREATOR_EXECUTION_RECEIPT_LEASE_S,
@@ -476,7 +477,7 @@ async def resolve_item_creator_context(
         phone_source_media_ids = []
     # KRI-1117: the background the creator picked in the camera lives on the thread. No query
     # while the kill switch is off, so a flag-off turn reads exactly what it always read.
-    speaker_background_pick: str | None = None
+    camera_pick: CameraBackgroundPick | None = None
     if settings.speaker_background_enabled:
         pick_states = (
             (
@@ -492,13 +493,9 @@ async def resolve_item_creator_context(
             .scalars()
             .all()
         )
-        speaker_background_pick = next(
-            (
-                pick
-                for state in pick_states
-                if (pick := speaker_background_pick_from_state(state)) is not None
-            ),
-            None,
+        found = [pick for state in pick_states if (pick := camera_background_pick(state))]
+        camera_pick = next(
+            (pick for pick in found if pick.media_id is not None), next(iter(found), None)
         )
     # KRI-189: when/where facts (capture time, place, best-guess landmark, each
     # with provenance) are shown to the chat agent only when the flag is on.
@@ -762,7 +759,9 @@ async def resolve_item_creator_context(
         ),
         runs_guided_voiceover=runs_guided_voiceover,
         chosen_format=chosen_format,
-        speaker_background_pick=speaker_background_pick,
+        speaker_background_pick=camera_pick.media_id if camera_pick else None,
+        speaker_background_pick_take_synced=bool(camera_pick and camera_pick.take_synced),
+        speaker_background_superseded=camera_pick.superseded if camera_pick else (),
     )
     return manifest, media_context
 

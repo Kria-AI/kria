@@ -839,7 +839,7 @@ def _complete_response_turn(
             lease_epoch=lease_epoch,
             database_now=database_now,
         ):
-            return _Completion(committed=False)
+            return _lease_lost(turn_id, turn, lease_epoch=lease_epoch, database_now=database_now)
         thread = db.execute(
             select(CreationThread).where(CreationThread.id == turn.thread_id).with_for_update()
         ).scalar_one()
@@ -2533,7 +2533,12 @@ def _complete_draft_turn(
         )
         snapshot, snapshot_hash = canonical_snapshot(document)
 
-    with sync_session() as db:
+    # The turn row is locked last, so while this waits on the plan and item locks nothing
+    # else keeps the lease alive, and a sweep or redelivery would take it.
+    with (
+        _lease_heartbeat_thread(turn_id, lease_owner=lease_owner, lease_epoch=lease_epoch),
+        sync_session() as db,
+    ):
         turn_ref = db.get(CreatorAgentTurn, turn_id)
         if turn_ref is None or turn_ref.session_id is None:
             return _Completion(committed=False)
@@ -2582,21 +2587,24 @@ def _complete_draft_turn(
             .where(CreatorAgentSession.id == turn_ref.session_id)
             .with_for_update()
         ).scalar_one_or_none()
+        # populate_existing: `turn_ref` is the same object, read before any lock; without
+        # it the lease check below would pass on a lease a sweep took during the waits.
         turn = db.execute(
-            select(CreatorAgentTurn).where(CreatorAgentTurn.id == turn_id).with_for_update()
+            select(CreatorAgentTurn)
+            .where(CreatorAgentTurn.id == turn_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         ).scalar_one_or_none()
         database_now = db.execute(select(func.now())).scalar_one()
-        if (
-            session is None
-            or turn is None
-            or not _owns_turn_lease(
-                turn,
-                lease_owner=lease_owner,
-                lease_epoch=lease_epoch,
-                database_now=database_now,
-            )
-        ):
+        if session is None:
             return _Completion(committed=False)
+        if turn is None or not _owns_turn_lease(
+            turn,
+            lease_owner=lease_owner,
+            lease_epoch=lease_epoch,
+            database_now=database_now,
+        ):
+            return _lease_lost(turn_id, turn, lease_epoch=lease_epoch, database_now=database_now)
         thread = db.execute(
             select(CreationThread).where(CreationThread.id == turn.thread_id).with_for_update()
         ).scalar_one()
@@ -5398,6 +5406,59 @@ def _owns_turn_lease(
     )
 
 
+def _lease_lost(
+    turn_id: uuid.UUID,
+    turn: CreatorAgentTurn | None,
+    *,
+    lease_epoch: int,
+    database_now: datetime,
+) -> _Completion:
+    """A commit found its lease gone: say so, and hand the turn back to run again now if
+    nothing else will.
+
+    Only a lease that lapsed under this run (same epoch, still ``planning``) is handed back;
+    ``run_kria_turn`` republishes it and the rerun's claim counts it in ``abandoned_claims``,
+    which caps the reruns. The intent-review repair flow stands its staged turn down instead.
+    A newer epoch or a ``pending`` row already belongs to another run or to the reconciler.
+    """
+    if turn is None or turn.status not in {"planning", "pending"}:
+        return _Completion(committed=False)
+    expires = turn.lease_expires_at
+    lapsed = (
+        turn.status == "planning"
+        and int(turn.lease_epoch) == lease_epoch
+        and expires is not None
+        and expires <= database_now
+    )
+    log.warning(
+        "kria_turn_lease_lost",
+        turn_id=str(turn_id),
+        lease_epoch=lease_epoch,
+        current_epoch=int(turn.lease_epoch or 0),
+        status=turn.status,
+        lapsed=lapsed,
+        # Otherwise the stamp is the sweep's backoff or another run's live lease.
+        expired_s=(
+            (database_now - expires).total_seconds() if lapsed and expires is not None else None
+        ),
+    )
+    return _Completion(committed=False, requeue_turn_id=str(turn_id) if lapsed else None)
+
+
+def _log_lease_abandoned(turn: CreatorAgentTurn, *, database_now: datetime, by: str) -> None:
+    """The run holding this lease ended without a result (killed, or its commit found the
+    lease gone): the only trace a killed worker leaves in the turn's own logs."""
+    expires = turn.lease_expires_at
+    log.warning(
+        "kria_turn_lease_abandoned",
+        turn_id=str(turn.id),
+        lease_epoch=int(turn.lease_epoch or 0),
+        abandoned_claims=int(turn.abandoned_claims or 0),
+        expired_s=(database_now - expires).total_seconds() if expires is not None else None,
+        by=by,
+    )
+
+
 def _model_message(source: Any, *, language: str | None = None) -> str:
     """The creator's words as the planner and brief extractor should read them (KRI-575).
 
@@ -5600,6 +5661,7 @@ def _claim(
             # A redelivered task reached the lapsed lease before the reconciler
             # reset it; the run that held it ended without a result.
             turn.abandoned_claims = int(turn.abandoned_claims or 0) + 1
+            _log_lease_abandoned(turn, database_now=database_now, by="claim")
         if int(turn.abandoned_claims or 0) >= _MAX_ABANDONED_CLAIMS:
             return _fail_exhausted_turn(db, turn)
         turn.status = "planning"
@@ -5676,7 +5738,7 @@ def _complete_read_turn(
             lease_epoch=lease_epoch,
             database_now=database_now,
         ):
-            return _Completion(committed=False)
+            return _lease_lost(turn_id, turn, lease_epoch=lease_epoch, database_now=database_now)
         if turn.cancel_requested_at is not None:
             turn.status = "cancelled"
             turn.completed_at = datetime.now(UTC)
@@ -10904,6 +10966,7 @@ def _reconcile_kria_turns_body() -> dict[str, int]:
                 # Its lease lapsed: the run was killed at the task's time limit
                 # or lost its worker. A pending row only waited for delivery.
                 turn.abandoned_claims = int(turn.abandoned_claims or 0) + 1
+                _log_lease_abandoned(turn, database_now=database_now, by="reconciler")
             turn.status = "pending"
             turn.lease_owner = None
             turn.lease_expires_at = database_now + _REPUBLISH_BACKOFF

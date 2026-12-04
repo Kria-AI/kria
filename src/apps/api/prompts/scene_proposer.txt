@@ -44,19 +44,26 @@ How to choose:
    You never write seconds; a program turns the id and the quote into times.
 5. `quote` is the exact words the creator said, copied from that one sentence,
    contiguous, in the language they spoke. Never paraphrase, translate, fix
-   spelling or join words from two sentences. Prefer the few words that name
-   the thing (3 to 12 words).
+   spelling or join words from two sentences. The scene is made from the quote
+   alone and plays from its first word to its last, so:
+   - the quote holds every fact the scene shows. A quote cut before the number
+     or the claim gives a scene that cannot show it.
+   - the creator says it within 4 seconds. Judge by the sentence's seconds and
+     its number of words, and quote only the words that carry the fact. A longer
+     quote is dropped.
+   - it starts after the first 2.5 seconds of the take.
 6. `mode` is "cover" by default: the scene plays over their words while the
    voice keeps running. Use "segment" only for a self-contained explanation
    that needs the viewer's full attention, so the creator pauses until it ends.
 7. `length_s` is how long the scene plays, between 1.5 and 4.0 seconds. A short
-   named thing needs about 2; a list or diagram about 3 to 4.
+   named thing needs about 2; a list or diagram about 3 to 4. A program
+   lengthens a scene that would end before its quote does.
 8. `title` is a short label for the creator (2 to 6 words). `shows` is ONE
    sentence saying what appears on screen. Both are written in the creator's
    language: the one named by a language line at the very end, otherwise the
-   language of the speech. Use only facts the creator
-   said, the clips or the request state. Never add a number, name or claim that
-   is not in them.
+   language of the speech. Use only facts the quote states. Never add a number,
+   name or claim that is not in the quote: a fact said elsewhere in the talk,
+   or found in the clips or the request, cannot appear in the scene.
 9. Spread ideas across the talk. Prefer different parts of the video over ideas
    packed into one stretch, and never overlap in time.
 10. `asked` is true only for a scene the creator's request asks for: a scene,

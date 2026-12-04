@@ -517,14 +517,14 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     # image before it accepts the card (`generated_overlay_pool`).
     "generated_overlay_approval": _g(
         "agent_ops",
-        "applyOverlayProposal",
+        "applyOverlayProposal placeOverlayProposals",
         ("add_overlay",),
         fields=("asset_id",),
     ),
     "overlay_planning_and_queries": _g(
         "not_an_edit",
         "requestOverlayPlan overlaySetPlanRequest containsOverlayProposal overlayBaseTime "
-        "overlayOutputTime overlayDocumentFingerprint mediaOverlayXRange",
+        "overlayOutputTime overlayDocumentFingerprint mediaOverlayXRange prepareOverlayPicture",
         reason="Read-only proposal planning, identity checks and editor clock conversion.",
     ),
     # ----------------------------------------------------------- not an edit

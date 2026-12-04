@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 ARCHIVE = "Archive signed Release IPA"
 UPLOAD = "Upload and distribute to external TestFlight"
@@ -23,8 +24,26 @@ class ProvenanceError(RuntimeError):
     pass
 
 
+TRANSIENT = re.compile(
+    r"\bHTTP 5\d{2}\b|error connecting to api\.github\.com|timed out|connection (?:reset|refused)",
+    re.IGNORECASE,
+)
+ATTEMPTS = 3
+
+
 def command(*args):
-    return subprocess.check_output(args, text=True)
+    # One GitHub API blip must not fail a release; only 5xx/network errors retry.
+    for attempt in range(1, ATTEMPTS + 1):
+        result = subprocess.run(args, text=True, capture_output=True)
+        if result.returncode == 0:
+            return result.stdout
+        transient = args[0] == "gh" and TRANSIENT.search(result.stderr or "")
+        if not transient or attempt == ATTEMPTS:
+            sys.stderr.write(result.stderr or "")
+            raise subprocess.CalledProcessError(
+                result.returncode, args, result.stdout, result.stderr
+            )
+        time.sleep(5 * attempt)
 
 
 def uploaded_source(attempt, log):

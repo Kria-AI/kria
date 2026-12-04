@@ -1737,6 +1737,8 @@ route's answer.
   response, not in `overlays`.
 - `failed` with `retryable: true` released its reservation. `retryable: false` (`provider_outcome_unknown`) may have
   been paid and is never made again.
+- Since KRI-1759 the iPhone composes only `prompt`. Its "Let Kria decide" closes the card on the phone, leaves the
+  set in `ask`, and opens the editor's "Let Kria choose". `automatic` stays for older builds.
 - The creator's next turn is not rejected for these events (`conversation_revision_matches`), and the suggestion
   chips treat them as bookkeeping.
 

@@ -167,7 +167,7 @@ import XCTest
         let gate = AsyncGate()
         let transcodes = Transcodes(); transcodes.holds = false
         let uploads = Counter()
-        let (flow, _) = makeFlow(transcodes, background: { _, reference, _ in
+        let (flow, _) = makeFlow(transcodes, background: { reference, _ in
             uploads.bump()
             await gate.wait()
             return .queued(CameraBackgroundSelection(projectID: UUID(), itemID: "item", recordID: reference.id, kind: reference.kind, fileName: reference.fileName))
@@ -261,7 +261,7 @@ import XCTest
         let gate = AsyncGate()
         let transcodes = Transcodes(); transcodes.holds = false
         let uploads = Counter()
-        let (flow, _) = makeFlow(transcodes, background: { _, reference, _ in
+        let (flow, _) = makeFlow(transcodes, background: { reference, _ in
             uploads.bump()
             await gate.wait()
             return .queued(CameraBackgroundSelection(projectID: UUID(), itemID: "item", recordID: reference.id, kind: reference.kind, fileName: reference.fileName))

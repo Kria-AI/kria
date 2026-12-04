@@ -773,9 +773,25 @@ def test_a_reject_that_names_no_known_row_is_left_to_fail():
 
 # --- a word-timed text on a Voiceover edit ------------------------------------------------------
 
-# A two-line text at its fitted size runs into the captions below the face; one line fits.
+# The same text is used in both the clear-space and constrained-space cases.
 SPOKEN = "Twenty minutes of total darkness on the water"
 SPOKEN_WORDS = "yirmi dakika boyunca tam karanlık ve sessizlik içinde bekledik".split()
+
+
+def _constrain_spoken_space(monkeypatch):
+    """Represent another protected text area below the face, in addition to real captions."""
+    from app.pipeline import phone_narrated_spoken_text
+    from app.pipeline.render_geometry import NormalizedBox
+
+    caption_boxes = phone_narrated_spoken_text.caption_boxes
+    monkeypatch.setattr(
+        phone_narrated_spoken_text,
+        "caption_boxes",
+        lambda *args, **kwargs: [
+            *caption_boxes(*args, **kwargs),
+            NormalizedBox(0, 0.6, 1, 0.93),
+        ],
+    )
 
 
 def _spoken_job(monkeypatch, *, literal: str = SPOKEN, language: str | None = None):
@@ -813,6 +829,7 @@ def _spoken_job(monkeypatch, *, literal: str = SPOKEN, language: str | None = No
 
 def test_a_spoken_text_with_no_room_shrinks_instead_of_asking(monkeypatch):
     """Failure modes 19-21, through the real Voiceover worker task."""
+    _constrain_spoken_space(monkeypatch)
     job, snapshot = _spoken_job(monkeypatch)
     events = _captured_events(monkeypatch)
 
@@ -845,6 +862,7 @@ def test_a_spoken_text_with_no_room_shrinks_instead_of_asking(monkeypatch):
 
 def test_without_the_shrink_the_spoken_text_still_asks(monkeypatch):
     """Failure mode 8 for this gate: at its own size the text really has no clear spot."""
+    _constrain_spoken_space(monkeypatch)
     job, snapshot = _spoken_job(monkeypatch)
     monkeypatch.setattr(phone_plan_degrade, "shrink_sizes", lambda size, **_kw: [size])
 
@@ -856,6 +874,7 @@ def test_without_the_shrink_the_spoken_text_still_asks(monkeypatch):
 
 
 def test_a_turkish_voiceover_chat_gets_the_shrink_note_in_turkish(monkeypatch):
+    _constrain_spoken_space(monkeypatch)
     job, snapshot = _spoken_job(monkeypatch, language="tr")
 
     gb._run_phone_narrated_job(str(job.id), snapshot, job.all_candidates, ownership_epoch=3)
@@ -948,6 +967,7 @@ def test_a_guided_render_the_job_no_longer_owns_records_no_recovery(harness, mon
 
 def test_a_voiceover_render_the_job_no_longer_owns_records_no_recovery(monkeypatch):
     """Failure mode 25, on the Voiceover worker's word-timed text shrink."""
+    _constrain_spoken_space(monkeypatch)
     job, snapshot = _spoken_job(monkeypatch)
     events = _captured_events(monkeypatch)
     sizes = phone_plan_degrade.shrink_sizes

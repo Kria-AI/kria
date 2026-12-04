@@ -231,7 +231,12 @@ design_scene(
   they sit beside real names). `test_an_uncited_invented_name_is_not_caught_by_the_server`
   keeps the first gap visible. The prompt counts as her words only when she wrote or edited it
   (`prompt_is_hers`, KRI-1723): an idea's line as the proposer wrote it is not a fact source, so a
-  figure the proposer invented cannot ground itself.
+  figure the proposer invented cannot ground itself. The payload says so (`prompt_by`: `creator`
+  or `kria`, KRI-1731), and the prompt and skill tell the model never to cite Kria's line; a
+  model that still does is refused `quote_not_found` and repaired once, as before.
+- **Look** (KRI-1731). The scene set passes the edit's own look (`services/scene_look.py`): her
+  captions' face, ink and lit-word colour as the accent, from the edit as a chat turn sees it now.
+  A face outside `SCENE_FONTS` is set in the menu's face (Inter); the look's colours are kept.
 - **One repair, then the fallback.** A refused answer goes back once with its codes, paths and
   the previous answer; the checker's black-or-white ink flip (`low_contrast`) also earns that
   turn and is accepted on the last one. A second refusal gives `simplified`: her own words, page
@@ -284,7 +289,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
@@ -661,10 +666,17 @@ before this change) is rendered and admitted unchecked, as before.
 
 1. **Look.** After `render_scene` and `inspect_scene_video`, before the MP4 is stored:
    `frames_from_video`, then `look_at_render`. The look is written to the operation
-   (`request_metadata.frames`: status, codes, finding ids, reason, stage, look, frames digest)
-   before anything else, and a fail fails the operation `scene_frames_failed`: the scene never
-   becomes a Visual. A look that cannot be taken (an exception) is `unchecked` (`look_error`),
-   never a fail.
+   (`request_metadata.frames`: status, codes, findings and ignored problems as
+   `[code, text_id, frame]`, reason, stage, look, the frames judged, frames digest, prompt
+   version) before anything else, and a fail fails the operation `scene_frames_failed`: the scene
+   never becomes a Visual. A look that cannot be taken (an exception) is `unchecked`
+   (`look_error`), never a fail. Each text is told to the model as it reads at its last check
+   frame and is asked about only in the frames that draw exactly that (a counter still counting
+   draws another number earlier). A reply's problem about a text in a frame it was not asked
+   about is not counted (`scene_frame_check.counted`): the first check frame lands mid-entrance by
+   design, so a text fading, sliding, drawing or counting in is visible there. It is kept as
+   `ignored` (2026-12-04 incident; failure list F10-F14 in
+   `tests/routes/test_scene_frame_findings.py`).
 2. **Stages** (`scene_frame_check.LOOKS`, `after_fail`). `first` and `remake` may pay for a look
    (looks 1 and 2); `fallback` and an Edit words render (`words`) are read by the pixels only.
    With `AI_OPENAI_SCENE_FRAME_CHECK_BUDGET_USD` at 0 (the default) the ledger is not asked and a
@@ -694,8 +706,15 @@ before this change) is rendered and admitted unchecked, as before.
    scene.
 6. **Admin job-debug.** The render task records `scene_frame_check` with the look's status
    (`pass`, `fail`, `unchecked`) and the backend records `remake` and `fallback` when it starts
-   one, under `pipeline_trace_for(job_id)`, outside any row lock, codes only.
-7. **Row.** The scene set row reports `frames` and `frames_codes` (`docs/pipelines/scene-sets.md`).
+   one, under `pipeline_trace_for(job_id)`, outside any row lock, codes only. A scene made before
+   the thread's first video has no job, so the trace drops it; the render task also logs every
+   look (`scene_frame_look`: operation, stage, status, codes, findings, ignored, frames; codes and
+   the designer's node ids, never the text a scene draws). Support reads every scene of a thread with its look and its document, to
+   render it again: `python scripts/admin.py --prod GET creation-threads/<thread_id>/scenes`.
+7. **Row.** The scene set row reports `frames` and `frames_codes` (`docs/pipelines/scene-sets.md`),
+   codes only: findings, text ids and ignored problems never reach the creator. A row stays
+   `making`, its `frames` null, until the scene is placed: a planned scene made before the first
+   video settles only once that video exists.
 
 Failure list K1 to K14: `app/services/scene_set_backend.py`; tests:
 `tests/routes/test_scene_frames_make.py` (real routes, agents with the provider replayed, render

@@ -117,16 +117,14 @@ struct OverlayCard: Identifiable {
 /// them. Each card owns its prompt and its own idempotent request, so "N overlays" is N existing
 /// `generated-media` operations, not a new server contract.
 @MainActor final class GeneratedOverlaySet: ObservableObject, Identifiable {
-    private static let pollRounds = 60
-    private static let pollInterval: Duration = .seconds(3)
+    static let pollRounds = 60
+    static let pollInterval: Duration = .seconds(3)
     private static let concurrentRequests = 3
 
-    enum Origin: String, Codable { case describe, decide }
     enum Screen: Equatable { case choose, compose, making, results, edit(UUID), remade(UUID) }
 
     let id = UUID()
     @Published var screen: Screen = .choose
-    @Published private(set) var origin: Origin = .describe
     @Published private(set) var cards: [OverlayCard] = []
     @Published private(set) var setProblem: OverlayProblem?
     @Published private(set) var isAdding = false
@@ -196,7 +194,7 @@ struct OverlayCard: Identifiable {
     static func stage(prompt: String, eventID: String, operationID: String, accountID: String, itemID: String) {
         guard let key = storageKey(accountID: accountID, itemID: itemID) else { return }
         var saved = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
-            ?? Saved(origin: .describe, cards: [])
+            ?? Saved(cards: [])
         guard !saved.cards.contains(where: { $0.main?.recovery.clientEventID == eventID }) else { return }
         let recovery = GeneratedMediaRecovery(clientEventID: eventID, operationID: operationID)
         saved.cards.append(.init(id: UUID(), prompt: prompt, copiedFrom: nil, copiedPrompt: nil,
@@ -234,7 +232,8 @@ struct OverlayCard: Identifiable {
             var accepted: Bool
         }
         struct SavedGeneration: Codable { var prompt: String; var recovery: GeneratedMediaRecovery }
-        var origin: Origin
+        /// Written by older builds only. "decide" marked the fixed prompts "Let Kria decide" used to fill in.
+        var origin: String? = nil
         var cards: [SavedCard]
     }
 
@@ -242,7 +241,7 @@ struct OverlayCard: Identifiable {
         guard let storageKey else { return }
         let keep = cards.contains { $0.generation != nil || $0.remake != nil || !$0.prompt.isEmpty }
         guard keep, !cards.allSatisfy(\.accepted) else { UserDefaults.standard.removeObject(forKey: storageKey); return }
-        let saved = Saved(origin: origin, cards: cards.map { card in
+        let saved = Saved(cards: cards.map { card in
             .init(id: card.id, prompt: card.prompt, copiedFrom: card.copiedFrom, copiedPrompt: card.copiedPrompt,
                   main: card.generation.map { .init(prompt: $0.prompt, recovery: $0.recovery) },
                   remake: card.remake.map { .init(prompt: $0.prompt, recovery: $0.recovery) }, accepted: card.accepted)
@@ -252,9 +251,11 @@ struct OverlayCard: Identifiable {
 
     private func restoreSaved() {
         guard let storageKey, cards.isEmpty, let data = UserDefaults.standard.data(forKey: storageKey),
-              let saved = try? JSONDecoder().decode(Saved.self, from: data), !saved.cards.isEmpty else { return }
-        origin = saved.origin
-        cards = saved.cards.map { value in
+              let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+        // KRI-1759: a saved "decide" set keeps only what was paid for. Its unmade prompts never came from the video.
+        let values = saved.origin == "decide" ? saved.cards.filter { $0.main != nil } : saved.cards
+        guard !values.isEmpty else { UserDefaults.standard.removeObject(forKey: storageKey); return }
+        cards = values.map { value in
             var card = OverlayCard(id: value.id, prompt: value.prompt, copiedFrom: value.copiedFrom)
             card.copiedPrompt = value.copiedPrompt
             card.accepted = value.accepted
@@ -291,9 +292,8 @@ struct OverlayCard: Identifiable {
 
     // MARK: Composing
 
-    func start(_ origin: Origin, ideas: [String] = []) {
-        self.origin = origin
-        cards = origin == .decide && !ideas.isEmpty ? ideas.map { OverlayCard(prompt: $0) } : [OverlayCard()]
+    func startDescribing() {
+        cards = [OverlayCard()]
         screen = .compose
         persist()
     }
@@ -607,27 +607,10 @@ actor RequestGate {
     }
 }
 
-/// Where "Let Kria decide" gets its variations. Nothing is sent until the creator taps Make, so a proposal is
-/// only text they can read, edit and remove.
-enum OverlayIdeaSource {
-    /// The server has no endpoint that proposes image prompts outside the editor, so ideas are three
-    /// lighting and framing variations of the edit's own title.
-    static func ideas(for title: String) -> [String] {
-        let subject = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = subject.isEmpty ? "A simple, bright image for my video" : subject
-        return [
-            "\(base), soft morning light",
-            "\(base), close detail, warm window light",
-            "\(base), golden hour, long shadows",
-        ]
-    }
-}
-
 #if DEBUG
 extension GeneratedOverlaySet {
     /// Fixed states for screenshot review (`GenerateImagePreviewHost`). Nothing here talks to the server.
-    func installPreview(screen: Screen, origin: Origin = .describe, cards: [OverlayCard], setProblem: OverlayProblem? = nil) {
-        self.origin = origin
+    func installPreview(screen: Screen, cards: [OverlayCard], setProblem: OverlayProblem? = nil) {
         self.cards = cards
         self.screen = screen
         self.setProblem = setProblem

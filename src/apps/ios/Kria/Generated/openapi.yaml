@@ -2169,6 +2169,11 @@
             "title": "Speaker Background Color",
             "type": "boolean"
           },
+          "speaker_background_pause": {
+            "default": false,
+            "title": "Speaker Background Pause",
+            "type": "boolean"
+          },
           "steer_now": {
             "default": false,
             "title": "Steer Now",

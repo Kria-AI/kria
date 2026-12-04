@@ -47,6 +47,19 @@ final class SpeakerBackgroundWireTests: XCTestCase {
         XCTAssertEqual(Set(body.keys), ["client_event_id", "expected_revision"], "no client_upload_id key, and not null either")
     }
 
+    /// KRI-1752: `take_synced` rides only on a baked file. The tests above pin that every other body is unchanged.
+    func testATakeSyncedStatementAddsOnlyThatKey() async throws {
+        var body: [String: Any] = [:]
+        NativeEditorURLProtocol.handler = { request in
+            body = try XCTUnwrap(try JSONSerialization.jsonObject(with: NativeEditorTestSupport.bodyData(request)) as? [String: Any])
+            return (200, self.thread())
+        }
+        _ = try await NativeEditorTestSupport.api().setSpeakerBackground(
+            threadID: PreviewFixtures.projectID, clientUploadID: "ios-ABC", takeSynced: true, expectedRevision: 5, clientEventID: "evt-1")
+        XCTAssertEqual(body["take_synced"] as? Bool, true)
+        XCTAssertEqual(Set(body.keys), ["client_upload_id", "client_event_id", "expected_revision", "take_synced"])
+    }
+
     func testTheSameStatementSendsTheSameBodyTwiceSoTheServerCanReplayIt() async throws {
         var bodies: [Data] = []
         NativeEditorURLProtocol.handler = { request in bodies.append(NativeEditorTestSupport.bodyData(request)); return (200, self.thread()) }
@@ -71,7 +84,9 @@ final class SpeakerBackgroundPolicyTests: XCTestCase {
             defer { reads += 1 }
             return try Self.decode(revision: revisions[min(reads, revisions.count - 1)])
         }
-        func setSpeakerBackground(threadID: UUID, clientUploadID: String?, expectedRevision: Int, clientEventID: String) async throws -> CreationThread {
+        private(set) var takeSynced: [Bool] = []
+        func setSpeakerBackground(threadID: UUID, clientUploadID: String?, takeSynced: Bool, expectedRevision: Int, clientEventID: String) async throws -> CreationThread {
+            self.takeSynced.append(takeSynced)
             sent.append((expectedRevision, clientEventID, clientUploadID))
             if !failures.isEmpty { throw failures.removeFirst() }
             return try Self.decode(revision: expectedRevision + 1)
@@ -116,6 +131,15 @@ final class SpeakerBackgroundPolicyTests: XCTestCase {
         guard case .unavailable = off else { return XCTFail("\(off)") }
         let missing = await SpeakerBackgroundSubmission.submit(client: FakeClient(failures: [failed(404, "thread_not_found")]), threadID: UUID(), intent: intent)
         guard case .failed = missing else { return XCTFail("\(missing)") }
+    }
+
+    func testAClosedPauseGateIsItsOwnAnswerAndTheMarkIsSentWithTheStatement() async {
+        let client = FakeClient(failures: [failed(404, "speaker_background_pause_unavailable")])
+        let result = await SpeakerBackgroundSubmission.submit(client: client, threadID: UUID(),
+                                                              intent: .set(clientUploadID: "ios-X", eventID: "evt", takeSynced: true))
+        guard case .pauseUnavailable = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(client.takeSynced, [true])
+        XCTAssertEqual(client.sent.count, 1, "nothing was stored, so there is nothing to retry")
     }
 
     func testValidationAndOfflineFailuresAreFailures() async {

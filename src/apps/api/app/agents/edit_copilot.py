@@ -184,10 +184,12 @@ log = structlog.get_logger()
 # change_scene {card_id, kind, prompt?, words?} makes a made scene again (SCENES FROM CHAT,
 # prompts/edit_copilot_ops/scene_chat.txt, and the MADE SCENES block), printed only where the
 # snapshot offers the `scene` family, so every other prompt is byte-identical.
-# v141 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
+# v141 (KRI-1730): SCENES FROM CHAT says the scene she names is made at once and the other ideas
+# wait for her pick (Emir, 2026-12-03), instead of "nothing is made before she picks".
+# v142 (KRI-1658): BACKGROUND prints "fill_hidden: yes" for a lane made of bars (KRI-1656: windows,
 # `own` gaps, a media fill nothing shows) and speaker_sections.txt says what the ops do on one,
 # including the colour question. Both only where the sections gate is open.
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-02-v141"
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-04-v142"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).

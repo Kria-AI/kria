@@ -194,13 +194,22 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
+        .onChange(of: session.wantsKriaOverlayChoice && session.loadState == .loaded, initial: true) { _, wanted in
+            guard wanted else { return }
+            changePanel(to: .visuals)
+            session.select(nil)
+        }
         // A tall panel is a per-session choice: opening a tool later must
         // never start out covering the preview.
         .onChange(of: panel == nil) { _, closed in
             if closed { panelExpansion = 0 }
         }
         // A drag on an outgoing panel can't end on it.
-        .onChange(of: panel) { _, _ in panelDismissPull = 0 }
+        .onChange(of: panel) { old, new in
+            panelDismissPull = 0
+            // KRI-1759: leaving Visuals before the request was answered drops it, so it cannot plan later unasked.
+            if old == .visuals, new != .visuals { session.wantsKriaOverlayChoice = false }
+        }
         .onChange(of: session.pendingText == nil) { _, finished in
             if finished {
                 resignKeyboard()

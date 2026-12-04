@@ -150,6 +150,8 @@ enum EditorOpenIntent { case warm, open }
         }
     }
     @Published private(set) var selectionRequest = 0
+    /// KRI-1759: chat's "Let Kria decide" asks the editor for Add visual's "Let Kria choose". The panel clears it.
+    @Published var wantsKriaOverlayChoice = false
     /// KRI-1558: the speaker controls' "This part / Whole video" choice. Read only while the section layouts are editable and
     /// the playhead is inside one: false = a preset, the size or a drag changes that section; true = the whole-video frame
     /// (and every `small` / `full` section goes back to it).
@@ -367,7 +369,8 @@ enum EditorOpenIntent { case warm, open }
     /// The drawn layer of a caption cue at `time`. A line with hidden parts (KRI-1344) draws each visible part as its own
     /// layer (`caption-<id>`, `caption-<id>-1`, ...).
     private func captionLayerID(_ id: String, at time: Double) -> String {
-        visiblePartLayerID("caption-" + id, at: time)
+        let words = document.captionCues.first { $0.id == id }?.text.split(whereSeparator: \.isWhitespace).count ?? 1
+        return visiblePartLayerID("caption-" + id, at: time, limit: min(500, max(16, words * 17)))
     }
 
     /// KRI-1501: the drawn layer of a cue's translated line (`caption-tr-<id>`, `caption-tr-<id>-1`, ...).
@@ -375,9 +378,9 @@ enum EditorOpenIntent { case warm, open }
         visiblePartLayerID(NativeEditorRenderCompiler.translationLayerBase(cueID: id, in: document) ?? "caption-tr-" + id, at: time)
     }
 
-    private func visiblePartLayerID(_ base: String, at time: Double) -> String {
+    private func visiblePartLayerID(_ base: String, at time: Double, limit: Int = 16) -> String {
         guard let preview = sourcePreview, preview.textSelectionBounds(id: base, time: time) == nil else { return base }
-        return (1...16).lazy.map { base + "-\($0)" }.first { preview.textSelectionBounds(id: $0, time: time) != nil } ?? base
+        return (1...limit).lazy.map { base + "-\($0)" }.first { preview.textSelectionBounds(id: $0, time: time) != nil } ?? base
     }
 
     /// The caption the creator moves or resizes on the preview, in place and size right now.
@@ -777,6 +780,10 @@ enum EditorOpenIntent { case warm, open }
     }
     /// Narrated footage slows to fill its voiceover step (`timelineClips`).
     private var usesNarratedSourceFit: Bool { previewVariant["resolved_archetype"] == .string("narrated") }
+    var speechCleanupRemovedSpans: [(start: Double, end: Double)] {
+        NativePhoneTalkingSource.removedSpans(variant: previewVariant)
+    }
+
     var musicPlaybackMode: NativeMusicPlaybackMode { .init(variant: previewVariant) }
     /// The creator's own song, for the Sounds tab. The server's `user_song` wins; an
     /// older server falls back to the recipe's `song` clip.
@@ -2501,6 +2508,15 @@ enum EditorOpenIntent { case warm, open }
                     document.clips[index].durationS = row.durationS
                 }
                 if saved["caption_cues"]?.arrayValue != nil { document.captionCues = savedLanes.captionCues }
+            }
+            if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-cleanup-group") {
+                for index in document.clips.indices {
+                    document.clips[index].raw["native_composite_source"] = .bool(true)
+                }
+                previewVariant["silence_cut"] = .object(["removed": .array([
+                    .object(["start_s": .number(1), "end_s": .number(1.5)]),
+                    .object(["start_s": .number(2.5), "end_s": .number(3)]),
+                ])])
             }
             cleanDocument = document
         }
@@ -4468,7 +4484,13 @@ enum EditorOpenIntent { case warm, open }
                 clips.append(.object(["clip_index": .number(Double(index)), "native_source": .object([
                     "media_id": .string(mediaID), "original": index == 4 ? fifthOriginal : originalValue, "local_required": .bool(true)])]))
             }
-            let pool: [String: JSONValue] = ["base_generation": .string(document.revision.baseGeneration), "clips": .array(clips)]
+            let cardAssets: [JSONValue] = overlays ? document.previewMediaOverlays.map { card in
+                .object(["id": .string(card.id), "kind": .string("media_overlay"),
+                         "media_id": .string("fixture-card-\(card.id)"),
+                         "source_url": .string("https://generated-media-image.invalid/cover.jpg")])
+            } : []
+            let pool: [String: JSONValue] = ["base_generation": .string(document.revision.baseGeneration),
+                                            "clips": .array(clips), "native_assets": .array(cardAssets)]
             UserDefaults.standard.set(try JSONEncoder().encode(pool), forKey: NativeEditorUITestFixtures.gamedayPoolKey)
             let request = DeviceRenderRequest(identity: DeviceRenderIdentity(jobID: projectID, variantID: variantKey ?? "guided_story",
                 recipeRevision: 3, recipeDigest: String(repeating: "a", count: 64)),
@@ -5344,9 +5366,9 @@ enum EditorOpenIntent { case warm, open }
                     } else if let visual = visual(at: path(card)), let url = visual.originalMediaURL {
                         var resolved = try await resolver.resolveMedia(id: visual.id, url: url,
                             generation: visual.sourceGeneration ?? document.revision.baseGeneration)
-                        // KRI-1616: the export keeps every intro card picture's alpha, so a sticker is drawn over her
-                        // before the Save as after it (the saved card's pool asset says `preserve_alpha`).
-                        resolved.preserveAlpha = IntroStyleCard.isCardID(card.id)
+                        // The phone export keeps every picture's alpha, so a cut-out looks the same before the Save as
+                        // after it (the saved card's pool asset says `preserve_alpha`).
+                        resolved.preserveAlpha = visual.kind == "image"
                         cardMediaByPath[path(card)] = resolved
                     } else {
                         cardMediaUnreadable.insert(path(card))
@@ -7906,13 +7928,20 @@ enum EditorOpenIntent { case warm, open }
         guard !Task.isCancelled, value.documentFingerprint == fingerprint,
               value.baseGeneration == document.revision.baseGeneration,
               try overlayDocumentFingerprint() == fingerprint,
-              value.overlays.count <= 6, Set(value.overlays.map(\.id)).count == value.overlays.count,
+              value.overlays.count <= OverlayPlan.maxOverlays, Set(value.overlays.map(\.id)).count == value.overlays.count,
               value.overlays.allSatisfy({ $0.isValid(duration: overlayBaseDuration) }) else { throw APIError.invalidResponse }
         return value
     }
 
     func containsOverlayProposal(_ id: String) -> Bool {
         document.visualBlocks.contains { $0.id == id } || document.textElements.contains { $0.id == id }
+    }
+
+    /// A planned picture made, admitted and downloaded, ready to place with the rest of its plan.
+    struct PreparedOverlayPicture: Sendable {
+        let proposal: OverlayProposal
+        let block: EditorVisualBlock
+        let source: ResolvedEditorSource
     }
 
     func applyOverlayProposal(_ proposal: OverlayProposal, assetID: String?, plan: OverlayPlan) async throws {
@@ -7922,17 +7951,21 @@ enum EditorOpenIntent { case warm, open }
               try overlayDocumentFingerprint() == plan.documentFingerprint else { throw APIError.invalidResponse }
         if proposal.kind == .text {
             guard canEdit(.text) else { throw APIError.unsupported }
-            let element = EditorTextElement(id: proposal.id, text: proposal.text, startS: proposal.startS, endS: proposal.endS,
-                raw: ["font_family": .string("Inter"), "size_px": .number(540 * proposal.scale), "color": .string("#FFFFFF"),
-                      "x_frac": .number(proposal.xFrac), "y_frac": .number(proposal.yFrac), "position": .string("custom"),
-                      "max_width_frac": .number(proposal.scale), "wrap_lines": .bool(false), "stroke_width": .number(3), "effect": .string("none")])
-            transactDocument(section: .text) { $0.textElements.append(element) }
+            _ = try placeOverlayProposals(texts: [proposal], pictures: [], plan: plan)
             return
         }
-        guard canImportVisuals, document.visualBlocks.count < 20, let api, let itemID, let assetID,
-              let sourceResolver else { throw APIError.unsupported }
+        guard canImportVisuals, document.visualBlocks.count < 20 else { throw APIError.unsupported }
         isAddingVisual = true
         defer { isAddingVisual = false }
+        let picture = try await prepareOverlayPicture(proposal, assetID: assetID, plan: plan)
+        guard !containsOverlayProposal(proposal.id) else { return }
+        guard try placeOverlayProposals(texts: [], pictures: [picture], plan: plan) == 1 else { throw APIError.invalidResponse }
+        await prepareSourcePreview()
+    }
+
+    /// Admits `assetID` as this edit's source for `proposal` and downloads it. Changes nothing in the edit.
+    func prepareOverlayPicture(_ proposal: OverlayProposal, assetID: String?, plan: OverlayPlan) async throws -> PreparedOverlayPicture {
+        guard canImportVisuals, let api, let itemID, let assetID, let sourceResolver else { throw APIError.unsupported }
         let library = try await api.visuals(itemID: itemID)
         guard let asset = library.assets.first(where: { $0.id == assetID && $0.status == "ready" && $0.kind == "image" }),
               let originalURL = asset.originalMediaURL else { throw APIError.invalidResponse }
@@ -7955,16 +7988,46 @@ enum EditorOpenIntent { case warm, open }
         guard let admittedPath, !admittedPath.isEmpty else { throw APIError.invalidResponse }
         let source = try await sourceResolver.resolveMedia(id: asset.id, url: originalURL, generation: plan.baseGeneration)
         try Task.checkCancellation()
-        guard plan.baseGeneration == document.revision.baseGeneration,
-              try overlayDocumentFingerprint() == plan.documentFingerprint, canImportVisuals,
-              document.visualBlocks.count < 20 else { throw APIError.invalidResponse }
-        guard !containsOverlayProposal(proposal.id) else { return }
-        guard var block = NativeVisualAuthoring.plannedOverlay(asset: asset, proposal: proposal,
-            z: Int(document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0) + 1) else { throw APIError.invalidResponse }
+        guard var block = NativeVisualAuthoring.plannedOverlay(asset: asset, proposal: proposal, z: 0) else { throw APIError.invalidResponse }
         block.raw["src_gcs_path"] = .string(admittedPath)
-        authoredVisualSources["visual:" + proposal.id + ":" + proposal.id] = source
-        transactDocument(section: .visualBlocks) { $0.visualBlocks.append(block) }
-        await prepareSourcePreview()
+        return PreparedOverlayPicture(proposal: proposal, block: block, source: source)
+    }
+
+    /// Adds `texts` and `pictures` as ONE undoable edit, while the edit is still the one `plan` was made for.
+    /// Rows already placed are skipped and pictures past the 20-visual limit are left out. Returns how many were added.
+    @discardableResult
+    func placeOverlayProposals(texts: [OverlayProposal], pictures: [PreparedOverlayPicture], plan: OverlayPlan) throws -> Int {
+        guard !isSaving, plan.baseGeneration == document.revision.baseGeneration,
+              try overlayDocumentFingerprint() == plan.documentFingerprint else { throw APIError.invalidResponse }
+        let duration = overlayBaseDuration
+        let elements = (canEdit(.text) ? texts : []).filter {
+            $0.kind == .text && $0.isValid(duration: duration) && !containsOverlayProposal($0.id)
+        }.map { proposal in
+            EditorTextElement(id: proposal.id, text: proposal.text, startS: proposal.startS, endS: proposal.endS,
+                raw: ["font_family": .string("Inter"), "size_px": .number(540 * proposal.scale), "color": .string("#FFFFFF"),
+                      "x_frac": .number(proposal.xFrac), "y_frac": .number(proposal.yFrac), "position": .string("custom"),
+                      "max_width_frac": .number(proposal.scale), "wrap_lines": .bool(false), "stroke_width": .number(3), "effect": .string("none")])
+        }
+        let room = canAuthorVisuals ? max(0, 20 - document.visualBlocks.count) : 0
+        let placed = pictures.filter { $0.proposal.isValid(duration: duration) && !containsOverlayProposal($0.proposal.id) }.prefix(room)
+        var z = Int(document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
+        var blocks: [EditorVisualBlock] = []
+        for picture in placed {
+            z += 1
+            var block = picture.block
+            block.raw["z"] = .number(Double(z))
+            blocks.append(block)
+            authoredVisualSources["visual:" + picture.proposal.id + ":" + picture.proposal.id] = picture.source
+        }
+        guard !elements.isEmpty || !blocks.isEmpty else { return 0 }
+        var sections: Set<EditorSection> = []
+        if !elements.isEmpty { sections.insert(.text) }
+        if !blocks.isEmpty { sections.insert(.visualBlocks) }
+        transactDocument(sections: sections) {
+            $0.textElements.append(contentsOf: elements)
+            $0.visualBlocks.append(contentsOf: blocks)
+        }
+        return elements.count + blocks.count
     }
 
     func addLibraryVisual(_ asset: CreationVisual) async {

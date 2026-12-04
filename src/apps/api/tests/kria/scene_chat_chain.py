@@ -121,6 +121,15 @@ def answer_for(spec: dict[str, Any], card: str | None = None) -> dict[str, Any]:
     return json.loads(raw.replace("{card}", card or ""))
 
 
+def proposer_answer(asked: list[int]) -> dict[str, Any]:
+    """The KRI-1723 proposer answer with the ideas on ``asked`` sentences marked as the scene her
+    request asks for (hand-written, as the rest of the answer)."""
+    answer = copy.deepcopy(chain.IDEAS)
+    for idea in answer["ideas"]:
+        idea["asked"] = idea["sentence"] in asked
+    return answer
+
+
 async def submit(world: chain.World, message: str, *, protocol: int | None) -> str:
     """The creator's message from a build at ``protocol`` naming the features the world set."""
     with sync_session() as db:
@@ -171,6 +180,8 @@ async def chat(
 ) -> dict[str, Any]:
     """One chat turn with the copilot's hand-written answer: the reply and what it carried."""
     rig.copilot.answers.append(answer_for(spec, card))
+    if "asked" in spec:
+        world.replay.ideas = proposer_answer(spec["asked"])
     speak(world, spec.get("language"))
     turn_id = await submit(world, spec["message"], protocol=protocol)
     status = await run_turn(turn_id)
@@ -208,6 +219,44 @@ def chat_sets(world: chain.World) -> list[dict[str, Any]]:
     return [rec for rec in scene_sets(world).values() if rec["origin"] == "chat"]
 
 
+def offers(world: chain.World) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The chat's scene sets as the phone reads them, each set's newest ``scene_set`` event:
+    ``(answered, asks)``. An answered set no one picked holds the scenes she named."""
+    with sync_session() as db:
+        rows = db.scalars(
+            select(CreationThreadEvent)
+            .where(
+                CreationThreadEvent.thread_id == world.thread_id,
+                CreationThreadEvent.event_type == scene_set.EVENT_TYPE,
+            )
+            .order_by(CreationThreadEvent.sequence)
+        ).all()
+        newest = {row.payload["set_id"]: row.payload for row in rows}
+    chat = [payload for payload in newest.values() if payload["origin"] == "chat"]
+    return (
+        [payload for payload in chat if payload["phase"] != "ideas"],
+        [payload for payload in chat if payload["phase"] == "ideas"],
+    )
+
+
+async def phone_makes(world: chain.World, rounds: int = 3) -> None:
+    """The phone's make loop (``SceneSetCoordinator.reconcile``): the make route for every scene
+    still ``making`` in any set, one it never picked included, and the render worker between
+    polls, until none is ``making``."""
+    for _ in range(rounds):
+        making = [
+            (key, row["id"])
+            for key, rec in scene_sets(world).items()
+            for row in rec["scenes"]
+            if row["state"] == "making"
+        ]
+        if not making:
+            return
+        for key, scene_id in making:
+            await chain.make(world, uuid.UUID(key), scene_id)
+        chain.render_pending(world)
+
+
 def shown(world: chain.World, operation_id: str) -> list[str]:
     op = next(op for op in chain.operations(world) if str(op.id) == operation_id)
     return [node.get("text") for node in op.scene_doc["nodes"]]
@@ -217,6 +266,10 @@ async def placed(world: chain.World) -> list[Any]:
     """The KRI-1723 chain's two placed scenes, as their rows (picked order)."""
     _set_id, rows = await scene_change_chain.placed(world)
     return rows
+
+
+def card_window(card: dict[str, Any]) -> list[float]:
+    return [round(card["start_s"], 3), round(card["end_s"], 3)]
 
 
 def row_of(world: chain.World, card_id: str) -> dict[str, Any]:
@@ -257,31 +310,64 @@ async def run_done_when(world: chain.World, rig: SimpleNamespace) -> dict[str, A
     def check(name: str, ok: bool, evidence: Any) -> None:
         checks.append({"check": name, "ok": bool(ok), "evidence": evidence})
 
+    def rows(sets: list[dict[str, Any]]) -> list[list[tuple[str, str]]]:
+        return [[(row["title"], row["state"]) for row in s["scenes"]] for s in sets]
+
+    def named_card(request: str) -> dict[str, Any]:
+        answered, _asks = offers(world)
+        (named,) = [s for s in answered if s["request"] == request]
+        (row,) = named["scenes"]
+        card = next((c for c in chain.scene_cards(world) if c["id"] == row["placement_id"]), {})
+        return {"title": row["title"], "state": row["state"], "window": card and card_window(card)}
+
     first, second = await placed(world)
     operations = len(chain.operations(world))
+    designed = len(world.replay.designed_prompts())
     turn = await chat(world, rig, turns["open_en"])
     outcomes = await run_enqueued(rig)
-    requests = [rec["request"] for rec in chat_sets(world)]
+    answered, asks = offers(world)
+    title, window = expect["named"]["open_en"]
     check(
-        "EN ask: the reply says ideas are coming and one chat set opens on her words",
-        turn["reply"].startswith("I'll find scene ideas for that.")
+        "EN ask: the scene she named is made without a pick, the other idea waits for her pick",
+        turn["reply"].startswith("Working on scenes for that.")
         and outcomes == [["opened"]]
-        and requests == ["a scene about the formation"],
-        {"reply": turn["reply"], "outcomes": outcomes, "requests": requests},
+        and rows(answered) == [[(title, "making")]]
+        and rows(asks) == [[("Training days", "idea")]]
+        and [s["max_scenes"] for s in asks] == [3]
+        and {s["request"] for s in answered + asks} == {"a scene about the formation"},
+        {"reply": turn["reply"], "outcomes": outcomes, "named": rows(answered), "asks": rows(asks)},
+    )
+    check(
+        "nothing designed or rendered before the phone's make",
+        len(chain.operations(world)) == operations,
+        len(chain.operations(world)) - operations,
+    )
+    await phone_makes(world)
+    made = named_card("a scene about the formation")
+    check(
+        "the phone's make loop makes the named scene and places it over her words, no tap",
+        made == {"title": title, "state": "ready", "window": window},
+        made,
     )
     turn = await chat(world, rig, turns["open_tr"])
     outcomes = await run_enqueued(rig)
-    requests = [rec["request"] for rec in chat_sets(world)]
+    await phone_makes(world)
+    title, window = expect["named"]["open_tr"]
+    made = named_card("antrenman günlerini gösteren bir sahne")
     check(
-        "TR ask: the reply is Turkish and the set's request is her Turkish words",
-        turn["reply"].startswith("Bunun için sahne fikirleri buluyorum.")
-        and sorted(requests) == ["a scene about the formation", "formasyonu anlatan bir sahne"],
-        {"reply": turn["reply"], "outcomes": outcomes, "requests": requests},
+        "TR ask: a Turkish reply, her Turkish words as the request, the scene she named made",
+        turn["reply"].startswith("Bunun için sahneler hazırlıyorum.")
+        and outcomes == [["opened"]]
+        and made == {"title": title, "state": "ready", "window": window},
+        {"reply": turn["reply"], "outcomes": outcomes, "made": made},
     )
+    _answered, asks = offers(world)
     check(
-        "nothing designed or rendered before her pick",
-        len(chain.operations(world)) == operations,
-        len(chain.operations(world)) - operations,
+        "only the named scenes are designed, each once; an offered idea waits for her pick",
+        world.replay.designed_prompts()[designed:]
+        == ["The 4-3-3 drawn on a pitch", "The three training days as a list"]
+        and all(row["operation_id"] is None for s in asks for row in s["scenes"]),
+        world.replay.designed_prompts()[designed:],
     )
 
     world.replay.designs[second.prompt] = scene_change_chain.answer(turns["again"]["answer"])
@@ -322,8 +408,12 @@ async def run_done_when(world: chain.World, rig: SimpleNamespace) -> dict[str, A
         not turn["scene_actions"] and turn["enqueued"] == 0,
         turn["reply"],
     )
-    windows = sorted([card["start_s"], card["end_s"]] for card in chain.scene_cards(world))
-    check("every changed scene keeps its window", windows == expect["windows"], windows)
+    windows = sorted(card_window(card) for card in chain.scene_cards(world))
+    check(
+        "every changed scene keeps its window beside the named ones",
+        windows == expect["windows_with_named"],
+        windows,
+    )
     return {
         "fixture_id": FIXTURE["fixture_id"],
         "verdict": "VERIFIED" if all(c["ok"] for c in checks) else "NOT VERIFIED",

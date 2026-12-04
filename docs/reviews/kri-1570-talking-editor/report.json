@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "tested_code_commit": "67ba655e45",
+  "scope": "Synthetic caption fixture on the iPhone 17 simulator; the creator's media was not used.",
+  "test": "KriaTests/CaptionAnimationTests/testCenterLeftRightAlignEveryCaptionToTheFrameGuidesInPreviewAndExport",
+  "result": "passed",
+  "expected": "Caption ink stays on the chosen video-frame alignment guide and preview and export have matching ink bounds on portrait and landscape.",
+  "selected_frames": "The third synthetic caption at 2.5 seconds in the portrait left-aligned preview and exported video.",
+  "limits": "This validates caption placement and continuity for a synthetic fixture, not the reported production job, generated picture meaning, or an actual iPhone.",
+  "files": {
+    "caption-preview.png": "87977103cdc28a606d560feaa06a0d6b89bb33495d314449895b01bd30ddf992",
+    "caption-export.png": "4b86b18dabaa04514a3c1f8d599ea9d867531c6a9d87082ea641644d2dab52fd"
+  }
+}

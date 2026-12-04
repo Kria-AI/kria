@@ -1017,3 +1017,32 @@ def test_a_card_she_removed_in_the_editor_is_said_but_is_not_a_miss() -> None:
     dropped = GroundedCardFact(label="Screen Recording 5", status="unplaced", reason="overlap")
     both = dataclasses.replace(cards_only, grounded_cards=(*cards_only.grounded_cards, dropped))
     assert _receipt(CARDS, both).status == "partial"
+
+
+# The creator asked for matching overlays, rather than the older "when I talk" wording.
+# The draft must promise only when Talking card grounding is actually available.
+def test_match_overlays_with_speech_is_approvable_when_talking_cards_are_available():
+    req = CARDS.model_copy(
+        update={
+            "kind": "style",
+            "scope": "global",
+            "description": "Match the overlays with the speech.",
+            "facts": {"visuals_match_speech": True},
+        }
+    )
+    receipt = _receipt(req, _draft_facts())
+    assert (receipt.status, receipt.reason) == ("partial", PROMISE_EN)
+    assert not needs_creator_choice(receipt)
+
+
+def test_matching_overlays_does_not_promise_unsupported_talking_cards():
+    req = CARDS.model_copy(
+        update={
+            "kind": "style",
+            "scope": "global",
+            "description": "Match the overlays with the speech.",
+            "facts": {"visuals_match_speech": True},
+        }
+    )
+    receipt = _receipt(req, dataclasses.replace(_draft_facts(), talking_cards_at_render=False))
+    assert receipt.reason != PROMISE_EN

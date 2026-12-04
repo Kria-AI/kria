@@ -27,7 +27,7 @@ from app.worker import celery_app
 log = structlog.get_logger()
 
 # A render-worker queue, so publishing wakes the autostopped worker (worker.py's
-# before_task_publish hook) and the render never lands on the 1 GB `light` machine.
+# before_task_publish hook) and the render never lands on the `light` machine.
 SCENE_RENDER_QUEUE = "overlay-jobs"
 
 
@@ -154,9 +154,22 @@ def _look(claim: scenes.Claim, local: Path) -> dict:
 
 
 def _trace_look(claim: scenes.Claim, record: dict) -> None:
-    """Codes only into the job's admin debug trace; her words never enter it."""
-    from app.services.pipeline_trace import pipeline_trace_for, record_pipeline_event  # noqa: PLC0415
+    """Codes only into the job's admin debug trace; her words never enter it. A scene made before
+    the thread's first video has no job, so the look is also logged: codes and node ids, never
+    the text the scene draws."""
+    from app.services.pipeline_trace import (  # noqa: PLC0415
+        pipeline_trace_for,
+        record_pipeline_event,
+    )
 
+    log.info(
+        "scene_frame_look",
+        operation_id=str(claim.operation_id),
+        **{
+            k: record.get(k)
+            for k in ("stage", "look", "status", "codes", "findings", "ignored", "reason", "frames")
+        },
+    )
     with pipeline_trace_for((claim.frame_check or {}).get("job_id")):
         record_pipeline_event(
             "scene_frame_check",

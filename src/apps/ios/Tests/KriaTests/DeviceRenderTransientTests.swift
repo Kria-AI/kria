@@ -721,7 +721,7 @@ private final class Phone: @unchecked Sendable {
             if kind == "published" { XCTAssertEqual(sessions.presentations[key]?.phase, .synced) }
             else if kind == "update" { XCTAssertTrue(DeviceRenderAttentionCopy.needsUpdate(sessions.presentations[key])) }
             else if kind == "unreadable" { XCTAssertTrue(DeviceRenderAttentionCopy.needsChange(sessions.presentations[key])) }
-            else { let rearmed = await clock.pending; XCTAssertEqual(rearmed, 1) }
+            else { let rearmed = await eventually { await clock.pending == 1 }; XCTAssertTrue(rearmed) }
             let codes = await declines.codes, exports = await exporter.calls, uploads = await publisher.uploads
             XCTAssertEqual(codes, []); XCTAssertEqual(exports, 1); XCTAssertEqual(uploads, 1)
             await sessions.stopAll()
