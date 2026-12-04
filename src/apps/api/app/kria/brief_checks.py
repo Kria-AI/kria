@@ -5661,6 +5661,9 @@ def _wants_beats(req: BriefRequirement) -> bool:
     ):
         return False
     text = _req_text(req)
+    # The extractor records an unnamed speech-matched Visuals ask as a typed fact.
+    if _fact_flag(req, "visuals_match_speech") is True:
+        return True
     if _fact_triggers(req):
         return True
     spoken = _SPOKEN_CUE_RE.search(text)

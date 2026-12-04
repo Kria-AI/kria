@@ -197,7 +197,11 @@ def narrated_spoken_text_rows(
             if cues:
                 try:
                     avoid += caption_boxes(
-                        cues, window=window, caption_style=caption_style, canvas=canvas
+                        cues,
+                        window=window,
+                        caption_style=caption_style,
+                        canvas=canvas,
+                        single_line=False,
                     )
                 except Exception as exc:  # noqa: BLE001 - never place across unmeasured captions
                     # The captions are at fault, not this ask: the caller leaves them out.

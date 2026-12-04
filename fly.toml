@@ -23,7 +23,7 @@ kill_timeout = 300
   # Enable POSTER_ONDEMAND_REPAIR_ENABLED only after all workers are upgraded.
   POSTER_REPAIR_QUEUE = "autoplace-jobs"
   # Intent-review evidence downloads the published MP4 and runs ffmpeg: it belongs on the
-  # worker machine, never the 1GB light machine that hosts Beat. Set before enabling
+  # worker machine, never the light machine that hosts Beat. Set before enabling
   # KRIA_INTENT_REVIEW_ENABLED.
   KRIA_INTENT_REVIEW_EVIDENCE_QUEUE = "autoplace-jobs"
   # Deploy the dedicated worker before switching POOL_ASSET_ANALYSIS_QUEUE via
@@ -195,7 +195,10 @@ kill_timeout = 300
   processes = ["light"]
   cpu_kind = "shared"
   cpus = 1
-  memory_mb = 1024
+  # 2026-12-04 (KRI-1744): 1024 -> 2048. Chat turns (`agent-control`) share this
+  # machine with Beat and the sweeps, and it sat at 0MB free while two turns
+  # lost their lease. Memory only: the two slots are still shared.
+  memory_mb = 2048
 
 [[vm]]
   processes = ["worker"]

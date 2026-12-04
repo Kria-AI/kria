@@ -5,6 +5,11 @@ stored and later written into the plan; a closed gate or an old build can set on
 path is gated too (a creator could never take a pick back); a replay of the same event stores
 a second pick or bumps the revision twice; a stale revision overwrites a newer thread; the
 manager's manifest never sees the stored pick.
+
+KRI-1752 (`take_synced`), rules 15, 21, 23, 24 and 26 of
+`docs/reviews/kri-1752-background-pause-failure-modes.md`: a closed gate stores the mark or
+advertises the capability; an ordinary pick's state or event payload changes; a photo is marked;
+one event id flips the mark.
 """
 
 from __future__ import annotations
@@ -13,14 +18,25 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 import app.routes.creation_threads as routes
+from app.auth import get_current_user, is_native_client, kria_client_protocol
 from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
 from app.kria.runtime import RuntimeFailure
-from app.models import CreationThread, PlanItem, PlanItemAsset, User
+from app.main import app
+from app.models import (
+    CreationThread,
+    CreationThreadEvent,
+    Persona,
+    PlanItem,
+    PlanItemAsset,
+    User,
+)
 from app.services.creator_capabilities import speaker_background_pick_from_state
 from tests.kria.test_runtime_postgres_integration import _seed_runtime_project
 
@@ -76,7 +92,16 @@ def seeded():
     return SimpleNamespace(user_id=user_id, thread_id=thread_id, item_id=item_id)
 
 
-async def _put(seeded, media_id, *, protocol=27, event=None, revision=None, client_upload_id=None):
+async def _put(
+    seeded,
+    media_id,
+    *,
+    protocol=27,
+    event=None,
+    revision=None,
+    client_upload_id=None,
+    take_synced=None,
+):
     async with AsyncSessionLocal() as db:
         user = await db.get(User, seeded.user_id)
         thread = await db.get(CreationThread, seeded.thread_id)
@@ -85,6 +110,7 @@ async def _put(seeded, media_id, *, protocol=27, event=None, revision=None, clie
             client_upload_id=client_upload_id,
             client_event_id=event or f"evt-{uuid.uuid4()}",
             expected_revision=thread.revision if revision is None else revision,
+            **({} if take_synced is None else {"take_synced": take_synced}),
         )
         return await routes.set_speaker_background(
             _request(),
@@ -126,10 +152,7 @@ async def test_the_manifests_spelling_is_accepted_and_a_video_keeps_its_kind(see
 
 @pytest.mark.asyncio
 async def test_the_stored_pick_is_handed_to_the_creator_manifest(seeded, monkeypatch):
-    import sqlalchemy
-
     import app.services.creator_sessions as sessions
-    from app.models import Persona
 
     asset_id = _seed_asset(seeded.item_id, seeded.user_id)
     await _put(seeded, str(asset_id))
@@ -286,3 +309,177 @@ def test_both_references_at_once_are_refused_at_validation():
             client_event_id="e",
             expected_revision=0,
         )
+
+
+# ------------------------------------------------------------------ KRI-1752: take_synced
+
+
+def _open_pause_gate(monkeypatch, closed=None) -> int | None:
+    """Open the pause gate, then close one part of it; returns the calling build's protocol."""
+    monkeypatch.setattr(settings, "speaker_background_pause_enabled", closed != "pause_flag")
+    features = [*settings.phone_render_verified_features, "speakerBackgroundWindows"]
+    if closed == "windows_token":
+        features.remove("speakerBackgroundWindows")
+    monkeypatch.setattr(settings, "phone_render_verified_features", features)
+    return {"old_build": 31, "no_header": None}.get(closed, 32)
+
+
+def _video(seeded) -> str:
+    return str(_seed_asset(seeded.item_id, seeded.user_id, kind="video"))
+
+
+def _payloads(seeded) -> list[dict]:
+    with sync_session() as db:
+        return list(
+            db.execute(
+                sqlalchemy.select(CreationThreadEvent.payload)
+                .where(
+                    CreationThreadEvent.thread_id == seeded.thread_id,
+                    CreationThreadEvent.event_type == "speaker_background_set",
+                )
+                .order_by(CreationThreadEvent.sequence)
+            ).scalars()
+        )
+
+
+@pytest.mark.asyncio
+async def test_a_baked_take_replaces_the_original_and_the_manifest_is_told(seeded, monkeypatch):
+    import app.services.creator_sessions as sessions
+
+    protocol = _open_pause_gate(monkeypatch)
+    original, baked = _video(seeded), _video(seeded)
+    await _put(seeded, original)
+    await _put(seeded, baked, take_synced=True, protocol=protocol)
+
+    assert _state(seeded)["speaker_background"] == {
+        "media_id": f"asset-{baked}",
+        "kind": "video",
+        "take_synced": True,
+    }
+    assert _state(seeded)["speaker_background_replaced"] == [{"media_id": f"asset-{original}"}]
+    seen = {}
+    real = sessions.resolve_creator_manifest
+
+    def spy(**kwargs):
+        seen.update(kwargs)
+        return real(**kwargs)
+
+    monkeypatch.setattr(sessions, "resolve_creator_manifest", spy)
+    async with AsyncSessionLocal() as db:
+        item = await db.get(PlanItem, seeded.item_id)
+        persona = (
+            await db.execute(sqlalchemy.select(Persona).where(Persona.user_id == seeded.user_id))
+        ).scalar_one()
+        await sessions.resolve_item_creator_context(db, item, persona=persona)
+    assert seen["speaker_background_pick"] == f"asset-{baked}"
+    assert seen["speaker_background_pick_take_synced"] is True
+    assert seen["speaker_background_superseded"] == (f"asset-{original}",)
+
+    # Clearing between takes keeps what was replaced, so an earlier plan cannot bring it back.
+    await _put(seeded, None)
+    assert "speaker_background" not in _state(seeded)
+    async with AsyncSessionLocal() as db:
+        item = await db.get(PlanItem, seeded.item_id)
+        persona = (
+            await db.execute(sqlalchemy.select(Persona).where(Persona.user_id == seeded.user_id))
+        ).scalar_one()
+        await sessions.resolve_item_creator_context(db, item, persona=persona)
+    assert seen["speaker_background_pick"] is None
+    assert seen["speaker_background_superseded"] == (f"asset-{baked}",)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("take_synced", [None, False])
+async def test_an_ordinary_pick_stores_the_same_state_and_event_as_before(
+    seeded, monkeypatch, take_synced
+):
+    _open_pause_gate(monkeypatch)
+    video = _video(seeded)
+    await _put(seeded, video, take_synced=take_synced)
+
+    assert _state(seeded)["speaker_background"] == {"media_id": f"asset-{video}", "kind": "video"}
+    assert "speaker_background_replaced" not in _state(seeded)
+    assert _payloads(seeded) == [{"media_id": f"asset-{video}", "client_upload_id": None}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("closed", ["pause_flag", "windows_token", "old_build"])
+async def test_a_closed_gate_refuses_a_take_synced_statement_and_stores_nothing(
+    seeded, monkeypatch, closed
+):
+    video = _video(seeded)
+    protocol = _open_pause_gate(monkeypatch, closed)
+
+    with pytest.raises(RuntimeFailure) as refused:
+        await _put(seeded, video, take_synced=True, protocol=protocol)
+
+    assert (refused.value.status_code, refused.value.code) == (
+        404,
+        "speaker_background_pause_unavailable",
+    )
+    assert "speaker_background" not in _state(seeded)
+    # The same build can still state the ordinary background.
+    await _put(seeded, video, protocol=protocol)
+    assert _state(seeded)["speaker_background"]["media_id"] == f"asset-{video}"
+
+
+@pytest.mark.asyncio
+async def test_a_photo_cannot_be_take_synced(seeded, monkeypatch):
+    protocol = _open_pause_gate(monkeypatch)
+    photo = str(_seed_asset(seeded.item_id, seeded.user_id, kind="image"))
+
+    with pytest.raises(RuntimeFailure) as refused:
+        await _put(seeded, photo, take_synced=True, protocol=protocol)
+
+    assert (refused.value.status_code, refused.value.code) == (
+        422,
+        "speaker_background_take_synced_not_video",
+    )
+    assert "speaker_background" not in _state(seeded)
+
+
+@pytest.mark.asyncio
+async def test_one_event_id_cannot_flip_the_mark(seeded, monkeypatch):
+    protocol = _open_pause_gate(monkeypatch)
+    video = _video(seeded)
+    first = await _put(seeded, video, take_synced=True, event="evt-pause", protocol=protocol)
+    again = await _put(seeded, video, take_synced=True, event="evt-pause", protocol=protocol)
+    assert again.revision == first.revision
+
+    with pytest.raises(HTTPException) as reused:
+        await _put(seeded, video, event="evt-pause", protocol=protocol)
+    assert reused.value.status_code == 409
+
+
+def test_the_mark_needs_a_file_to_mark():
+    with pytest.raises(ValueError):
+        routes.SpeakerBackgroundBody(take_synced=True, client_event_id="e", expected_revision=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("closed", [None, "pause_flag", "windows_token", "old_build", "no_header"])
+async def test_the_capability_is_present_only_while_open(seeded, monkeypatch, closed):
+    protocol = _open_pause_gate(monkeypatch, closed)
+    async with AsyncSessionLocal() as db:
+        user = await db.get(User, seeded.user_id)
+
+    # Over HTTP: only the response model leaves the closed key out of the body.
+    app.dependency_overrides.update(
+        {
+            get_current_user: lambda: user,
+            is_native_client: lambda: True,
+            kria_client_protocol: lambda: protocol,
+        }
+    )
+    try:
+        response = TestClient(app).get("/creation-threads/capabilities")
+    finally:
+        for dependency in (get_current_user, is_native_client, kria_client_protocol):
+            app.dependency_overrides.pop(dependency, None)
+    assert response.status_code == 200
+    served = response.json()
+
+    if closed is None:
+        assert served["speaker_background_pause"] is True
+    else:
+        assert "speaker_background_pause" not in served

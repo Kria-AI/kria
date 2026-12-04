@@ -554,7 +554,7 @@ extension KriaAPIClient {
 
     func renameProject(_ project: ProjectSummary, title: String, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
     func setSongRange(threadID: UUID, range: SongFilmingRange?, expectedRevision: Int, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
-    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, expectedRevision: Int, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
+    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, takeSynced: Bool, expectedRevision: Int, clientEventID: String) async throws -> CreationThread { throw APIError.unsupported }
     func deleteProject(_ project: ProjectSummary) async throws { throw APIError.unsupported }
 
     func submitTurn(threadID: UUID, request: SubmitTurnRequest) async throws -> TurnAccepted {
@@ -1528,7 +1528,8 @@ enum KriaClientProtocolContract {
     /// 68: decodes and reviews Slider chat picture directions without starting generation.
     /// 69 (KRI-1737): previews a Talking take paused for a scene (`media_overlays` row, `display_mode: "segment"`) and locks
     /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
-    static let version = 69
+    /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
+    static let version = 70
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1727,12 +1728,14 @@ struct KriaAPI: KriaAPIClient {
         return try await request(path: "creation-threads/\(threadID.uuidString)/song-range", method: "PUT", bodyData: try JSONEncoder().encode(body), decode: CreationThread.self)
     }
     /// KRI-1119: `PUT creation-threads/{id}/speaker-background`. A nil `clientUploadID` clears it: no reference key at all.
-    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, expectedRevision: Int, clientEventID: String) async throws -> CreationThread {
+    func setSpeakerBackground(threadID: UUID, clientUploadID: String?, takeSynced: Bool = false, expectedRevision: Int, clientEventID: String) async throws -> CreationThread {
         var body: [String: JSONValue] = [
             "client_event_id": .string(clientEventID),
             "expected_revision": .number(Double(expectedRevision)),
         ]
         if let clientUploadID { body["client_upload_id"] = .string(clientUploadID) }
+        // Hand-added: this body is not in openapi.yaml. Sent only when true, so every other request is unchanged.
+        if takeSynced { body["take_synced"] = .bool(true) }
         return try await request(path: "creation-threads/\(threadID.uuidString)/speaker-background", method: "PUT", bodyData: try JSONEncoder().encode(body), decode: CreationThread.self)
     }
     func renameProject(_ project: ProjectSummary, title: String, clientEventID: String) async throws -> CreationThread {

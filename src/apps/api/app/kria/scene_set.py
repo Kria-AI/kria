@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import copy
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -29,6 +30,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
 from app.config import settings
 from app.kria import scene_backend
@@ -64,6 +66,13 @@ Origin = Literal["server", "creator", "chat"]
 Planned = Literal["named", "ideas"]
 SceneState = Literal["idea", "passed", "making", "ready", "failed", "undone"]
 ChangeState = Literal["making", "ready", "failed", "undone"]
+# KRI-1731: the attempt an own prompt's window was booked for (``begin_make``), kept on the row.
+BOOKED_KEY = "window_attempt"
+# ``(item_id, windows held by the other scenes being made)`` -> the window an own prompt takes,
+# a failure code, or None when the backend places it itself (a Montage clip).
+ChooseWindow = Callable[
+    [uuid.UUID, tuple[tuple[float, float], ...]], tuple[float, float] | str | None
+]
 
 
 class SceneChangeView(BaseModel):
@@ -107,6 +116,9 @@ class SceneRow(BaseModel):
     # are the failed looks' codes, or why nothing looked. A failed row keeps the codes too.
     frames: Literal["pass", "remade", "fallback", "unchecked"] | None = None
     frames_codes: list[str] = Field(default_factory=list)
+    # KRI-1716: a ``making`` row whose scene is made while the thread has no video yet. Nothing is
+    # left to make: the first render takes it, and the render-ready open settles it.
+    waits_for_video: bool = False
 
 
 # Rows written before a field existed lack it; those are read with their default.
@@ -117,6 +129,7 @@ _DEFAULTED_ROW_KEYS = (
     "pictures_note",
     "frames",
     "frames_codes",
+    "waits_for_video",
 )
 _STORED_ROW_KEYS = tuple(k for k in SceneRow.model_fields if k not in _DEFAULTED_ROW_KEYS)
 
@@ -286,6 +299,7 @@ def _row_view(row: dict[str, Any]) -> SceneRow:
         pictures_note=row.get("pictures_note"),
         frames=row.get("frames"),
         frames_codes=row.get("frames_codes") or [],
+        waits_for_video=row.get("waits_for_video", False),
     )
 
 
@@ -318,24 +332,35 @@ def planned_set_id(thread_id: uuid.UUID, planned: Planned) -> uuid.UUID:
     return uuid.uuid5(PLANNED_SET_NAMESPACE, f"{thread_id}:{planned}")
 
 
-def planned_records(ideas: SceneIdeas, *, max_pictures: int) -> dict[Planned, dict[str, Any]]:
-    """The sets for the ideas found before the first video: the asked ones already picked, the
-    rest as the ask, which may take only what the asked ones left of ``MAX_SCENES`` (the
-    proposer keeps at most that many ideas in all, asked ones first)."""
-    asked = SceneIdeas(ideas=tuple(i for i in ideas.ideas if i.asked))
-    offered = SceneIdeas(ideas=tuple(i for i in ideas.ideas if not i.asked))
+def asked_records(
+    ideas: SceneIdeas, *, origin: Origin, request: str, max_pictures: int
+) -> dict[Planned, dict[str, Any]]:
+    """The sets a request opens: the ideas the proposer marks ``asked`` (the scenes her request
+    names) as ``named``, already picked so they are made without asking, and the rest as the
+    one ask, which may take only what the asked ones left of ``MAX_SCENES`` (the proposer keeps
+    at most that many ideas in all, asked ones first). With nothing asked the ask is written even
+    with no ideas, so she can describe her own. Before the first video (KRI-1716) and from chat
+    (KRI-1730)."""
+    asked = tuple(i for i in ideas.ideas if i.asked)
+    offered = SceneIdeas(ideas=tuple(i for i in ideas.ideas if not i.asked), skipped=ideas.skipped)
     records: dict[Planned, dict[str, Any]] = {}
-    if asked.ideas:
-        named = new_record(asked, origin="server", request="")
+    if asked:
+        named = new_record(SceneIdeas(ideas=asked), origin=origin, request=request)
         for row in named["scenes"]:
             row["state"] = "making"
         named["answer"] = {"picks": sorted([row["id"], None] for row in named["scenes"]), "own": []}
-        records["named"] = {**named, "planned": "named", "video": None}
-    if offered.ideas:
-        rec = new_record(offered, origin="server", request="", max_pictures=max_pictures)
-        room = MAX_SCENES - len(asked.ideas)
-        records["ideas"] = {**rec, "planned": "ideas", "video": None, "max_scenes": room}
+        records["named"] = named
+    if offered.ideas or not asked:
+        rec = new_record(offered, origin=origin, request=request, max_pictures=max_pictures)
+        records["ideas"] = {**rec, "max_scenes": MAX_SCENES - len(asked)}
     return records
+
+
+def planned_records(ideas: SceneIdeas, *, max_pictures: int) -> dict[Planned, dict[str, Any]]:
+    """The sets for the ideas found before the first video, kept apart as ``planned`` and bound
+    to no video yet."""
+    records = asked_records(ideas, origin="server", request="", max_pictures=max_pictures)
+    return {planned: {**rec, "planned": planned, "video": None} for planned, rec in records.items()}
 
 
 def new_record(
@@ -423,27 +448,30 @@ async def _save(
     thread: CreationThread,
     sets: dict[str, Any],
     set_id: str,
-    *,
+    *more: str,
     role: Literal["assistant", "user"] = "assistant",
 ) -> SceneSetEvent:
+    """One event per changed set, in order, and one commit; the answer is ``set_id``'s."""
     from app.kria.runtime import _append_event  # noqa: PLC0415
 
-    rec = sets[set_id]
-    rec["n"] += 1
-    payload = event_payload(set_id, rec)
-    await _append_event(
-        db,
-        thread,
-        role=role,
-        event_type=EVENT_TYPE,
-        content=None,
-        payload=payload,
-        client_event_id=f"{EVENT_TYPE}:{set_id}:{rec['n']}",
-    )
+    payloads = []
+    for key in (set_id, *more):
+        rec = sets[key]
+        rec["n"] += 1
+        payloads.append(event_payload(key, rec))
+        await _append_event(
+            db,
+            thread,
+            role=role,
+            event_type=EVENT_TYPE,
+            content=None,
+            payload=payloads[-1],
+            client_event_id=f"{EVENT_TYPE}:{key}:{rec['n']}",
+        )
     trim(sets)
     thread.state = {**(thread.state or {}), STATE_KEY: sets}
     await db.commit()
-    return SceneSetEvent.model_validate(payload)
+    return SceneSetEvent.model_validate(payloads[0])
 
 
 def _view(set_id: str, rec: dict[str, Any]) -> SceneSetEvent:
@@ -451,17 +479,18 @@ def _view(set_id: str, rec: dict[str, Any]) -> SceneSetEvent:
 
 
 async def begin_open(
-    db: AsyncSession, thread_id: str, owner_id: uuid.UUID, set_id: uuid.UUID
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID, *set_ids: uuid.UUID
 ) -> tuple[SceneSetEvent | None, uuid.UUID]:
-    """``(existing set, item id)``: a set that is already open is returned and proposes nothing.
+    """``(existing set, item id)``: when any of ``set_ids`` is already open it is returned and
+    nothing is proposed.
 
     The row lock is released before the caller's model call; a racing duplicate that also
-    proposed is settled by ``record_ideas``, which keeps the first set.
+    proposed is settled by ``record_sets``, which keeps the first sets.
     """
     thread, sets = await _locked(db, thread_id, owner_id)
     item_id = thread.active_plan_item_id
-    key = str(set_id)
-    existing = _view(key, sets[key]) if key in sets else None
+    key = next((str(set_id) for set_id in set_ids if str(set_id) in sets), None)
+    existing = _view(key, sets[key]) if key is not None else None
     await db.rollback()
     return existing, item_id
 
@@ -476,16 +505,26 @@ async def record_ideas(
     origin: Origin,
     request: str,
 ) -> SceneSetEvent:
-    thread, sets = await _locked(db, thread_id, owner_id)
-    key = str(set_id)
-    if key in sets:
-        return _view(key, sets[key])
     from app.services import scene_pictures  # noqa: PLC0415
 
-    sets[key] = new_record(
+    rec = new_record(
         ideas, origin=origin, request=request, max_pictures=scene_pictures.offer(owner_id)
     )
-    return await _save(db, thread, sets, key)
+    return await record_sets(db, thread_id, owner_id, {str(set_id): rec})
+
+
+async def record_sets(
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID, records: dict[str, dict[str, Any]]
+) -> SceneSetEvent:
+    """Write new sets together, one event each, in order; the first one's view. When any of them
+    is already there (a racing duplicate that also proposed), nothing is written and it is
+    returned."""
+    thread, sets = await _locked(db, thread_id, owner_id)
+    key = next((key for key in records if key in sets), None)
+    if key is not None:
+        return _view(key, sets[key])
+    sets.update(records)
+    return await _save(db, thread, sets, *records)
 
 
 async def answer_pick(
@@ -553,7 +592,48 @@ def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
         own=row["own"],
         prompt_by_creator=row["own"] or row["prompt"] != row["shows"],
         pictures=rec.get("pictures", 0),
+        window_booked=bool(row["own"]) and row.get(BOOKED_KEY) == row["attempt"],
     )
+
+
+def windows_held(
+    sets: dict[str, Any], set_id: str, scene_id: str
+) -> tuple[tuple[float, float], ...]:
+    """The windows the thread's other scenes being made hold now, on the take clock (KRI-1731):
+    an idea its proposed window, an own prompt the window booked for its attempt (or recorded
+    with its operation). A ready scene is a card in the draft, which the backend reads itself; a
+    failed or undone one holds nothing."""
+    held: list[tuple[float, float]] = []
+    for key, rec in sets.items():
+        for row in rec["scenes"]:
+            if row["state"] != "making" or (key == set_id and row["id"] == scene_id):
+                continue
+            start, length = row.get("start_s"), row.get("length_s")
+            current = not row["own"] or row.get(BOOKED_KEY) == row["attempt"] or row["operation_id"]
+            if current and start is not None and length:
+                held.append((float(start), float(start) + float(length)))
+    return tuple(sorted(held))
+
+
+async def _book(
+    row: dict[str, Any],
+    sets: dict[str, Any],
+    set_id: str,
+    item_id: uuid.UUID,
+    choose_window: ChooseWindow | None,
+) -> str | None:
+    """Book an own prompt's window for its attempt, under the thread lock and before anything is
+    paid for (KRI-1731). Returns the failure code when no sentence is free."""
+    if not row["own"] or choose_window is None or row.get(BOOKED_KEY) == row["attempt"]:
+        return None
+    taken = windows_held(sets, set_id, row["id"])
+    chosen = await run_in_threadpool(choose_window, item_id, taken)
+    if chosen is None:
+        return None
+    if isinstance(chosen, str):
+        return chosen
+    row.update(start_s=chosen[0], length_s=chosen[1], **{BOOKED_KEY: row["attempt"]})
+    return None
 
 
 async def begin_make(
@@ -562,12 +642,22 @@ async def begin_make(
     owner_id: uuid.UUID,
     set_id: uuid.UUID,
     scene_id: uuid.UUID,
+    *,
+    choose_window: ChooseWindow | None = None,
 ) -> tuple[SceneSetEvent | None, SceneSpec, int, uuid.UUID]:
     """``(receipt, spec, attempt, item_id)``: a scene that needs no making returns its set.
 
     A ``failed`` scene whose attempt released its reservation starts the next attempt and shows
     ``making``. A scene already ``making`` repeats its own attempt, which finds its operation.
     A scene the creator did not pick is refused: nothing is spent before the pick.
+
+    An own prompt names no passage (KRI-1731). Before its attempt pays for a design, its window
+    is chosen here (``choose_window``: the backend's quick, model-free read of the take, the
+    first free sentence clear of every card and of ``windows_held``) and booked on the row for
+    that attempt, under the thread lock. Two own prompts made at once are booked one after the
+    other, whatever their order, so the second never takes the first's sentence; a repeat after
+    a lost request keeps the window its design was made for. No sentence free: the row fails
+    (``no_room``, retryable) and nothing is designed.
     """
     thread, sets = await _locked(db, thread_id, owner_id)
     rec = _rec(sets, set_id)
@@ -578,6 +668,7 @@ async def begin_make(
     if row["state"] in ("ready", "undone"):
         return _view(str(set_id), rec), row_spec(row, rec), row["attempt"], item_id
     now = datetime.now(UTC)
+    refused: str | None = None
     if row["state"] == "failed":
         if not row["retryable"]:
             raise HTTPException(409, "This scene cannot be made again")
@@ -594,7 +685,12 @@ async def begin_make(
             frames_codes=[],
         )
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
-        await _save(db, thread, sets, str(set_id))
+        refused = await _book(row, sets, str(set_id), item_id, choose_window)
+        if refused is not None:
+            row.update(state="failed", error_code=refused, retryable=True)
+        view = await _save(db, thread, sets, str(set_id))
+        if refused is not None:
+            return view, row_spec(row, rec), row["attempt"], item_id
     elif row["operation_id"] is None:
         # Until the first request records an operation, a repeat (a relaunch while the paid
         # design runs) waits instead of paying for a second design of the same attempt.
@@ -603,6 +699,11 @@ async def begin_make(
             await db.rollback()
             return view, row_spec(row, rec), row["attempt"], item_id
         row["lease_until"] = (now + MAKE_LEASE).isoformat()
+        refused = await _book(row, sets, str(set_id), item_id, choose_window)
+        if refused is not None:
+            row.update(state="failed", error_code=refused, retryable=True)
+            view = await _save(db, thread, sets, str(set_id))
+            return view, row_spec(row, rec), row["attempt"], item_id
         thread.state = {**(thread.state or {}), STATE_KEY: sets}
         await db.commit()
     spec, attempt = row_spec(row, rec), row["attempt"]
@@ -641,15 +742,22 @@ def settle_row(row: dict[str, Any], made: scene_backend.SceneMade) -> bool:
     pictures = {"pictures_made": made.pictures_made, "pictures_note": made.pictures_note}
     frames = {"frames": made.frames, "frames_codes": list(made.frames_codes)}
     if made.state == "making":
-        seen = {**window, **pictures}
-        if operation == row["operation_id"] and all(row.get(k) == v for k, v in seen.items()):
+        # A scene made before the video says so, with what its frame check did: the phone stops
+        # asking about a row only when an event tells it nothing is left to make.
+        seen = {**window, **pictures, **(frames if made.waits_for_video else {})}
+        if (
+            operation == row["operation_id"]
+            and row.get("waits_for_video", False) == made.waits_for_video
+            and all(row.get(k) == v for k, v in seen.items())
+        ):
             return False
-        row.update(operation_id=operation, **window, **pictures)
+        row.update(operation_id=operation, waits_for_video=made.waits_for_video, **seen)
     elif made.state == "ready":
         row.update(
             **window,
             **pictures,
             **frames,
+            waits_for_video=False,
             state="ready",
             operation_id=operation,
             placement_id=made.placement_id,
@@ -660,12 +768,29 @@ def settle_row(row: dict[str, Any], made: scene_backend.SceneMade) -> bool:
         row.update(
             **pictures,
             **frames,
+            waits_for_video=False,
             state="failed",
             operation_id=operation,
             error_code=made.failure_code or "generation_failed",
             retryable=made.state == "failed",
         )
     return True
+
+
+async def next_planned(
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID
+) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """``(set id, scene id)`` of the first planned row still to be made before the thread's first
+    video, the named set first as the first render takes them (KRI-1716), or None."""
+    _thread, sets = await _locked(db, thread_id, owner_id)
+    await db.rollback()
+    for key, rec in sorted(sets.items(), key=lambda kv: kv[1].get("planned") != "named"):
+        if not rec.get("planned") or rec.get("video") is not None:
+            continue
+        for row in rec["scenes"]:
+            if row["state"] == "making" and not row.get("waits_for_video", False):
+                return uuid.UUID(key), uuid.UUID(row["id"])
+    return None
 
 
 async def begin_undo(

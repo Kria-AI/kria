@@ -276,6 +276,7 @@ def test_an_opening_scene_plays_first_and_her_take_starts_at_its_first_second(mo
 
 def test_a_scene_between_two_sentences_loses_no_word_and_splits_the_card_across_it(monkeypatch):
     job = segment_job(monkeypatch)
+    before = _caption_starts(job)
     _draft_and_save(job, [{"op": "add_scene_segment", "asset_id": BETWEEN, "at_s": GAP_S}])
 
     assert _main(job) == [
@@ -288,7 +289,7 @@ def test_a_scene_between_two_sentences_loses_no_word_and_splits_the_card_across_
     assert sorted(round(c.timeline_start, 3) for c in sfx.clips) == [1.0, 3.5]
     # Every word: before the pause where it was, after it later by the scene.
     starts = _caption_starts(job)
-    assert starts == [0.5, 4.0 + SCENE_S, 7.0 + SCENE_S]
+    assert starts == [round(t + (SCENE_S if t >= GAP_S else 0), 3) for t in before]
     cards = [
         r
         for r in job.assembly_plan["variants"][0]["media_overlays"]
@@ -509,6 +510,7 @@ def test_one_bundle_with_an_opening_and_a_between_scene_reads_both_seconds_on_he
     monkeypatch,
 ):
     job = segment_job(monkeypatch)
+    before = _caption_starts(job)
     _draft_and_save(
         job,
         [
@@ -522,7 +524,9 @@ def test_one_bundle_with_an_opening_and_a_between_scene_reads_both_seconds_on_he
         ("insert-1", f"visual-{BETWEEN}", GAP_S + SCENE_S, 0.0, SCENE_S, 0),
         ("clip-1", "clip-0", GAP_S + 2 * SCENE_S, GAP_S, TAKE_S - GAP_S, 1),
     ]
-    assert _caption_starts(job) == [0.5 + SCENE_S, 4.0 + 2 * SCENE_S, 7.0 + 2 * SCENE_S]
+    assert _caption_starts(job) == [
+        round(t + SCENE_S + (SCENE_S if t >= GAP_S else 0), 3) for t in before
+    ]
 
 
 def test_text_rows_move_with_the_scenes_and_keep_their_order(monkeypatch):

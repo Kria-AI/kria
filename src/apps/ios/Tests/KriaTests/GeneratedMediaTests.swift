@@ -75,4 +75,31 @@ final class GeneratedMediaTests: XCTestCase {
         }
     }
 
+    /// KRI-1759. A set saved by the old "Let Kria decide" holds its fixed prompts. Ways this restore can fail:
+    /// the unmade fixed prompts come back; a card with a paid picture is dropped with them; or prompts the
+    /// creator wrote ("I'll describe it") are dropped too.
+    @MainActor func testASavedOldLetKriaDecideSetDropsItsFixedPromptsAndKeepsPaidPictures() throws {
+        func restore(origin: String, cards: [[String: Any]]) throws -> [String] {
+            let account = UUID().uuidString, item = UUID().uuidString
+            let key = "generated-overlays." + (try JSONEncoder().encode([account, item])).base64EncodedString()
+            defer { UserDefaults.standard.removeObject(forKey: key) }
+            UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: ["origin": origin, "cards": cards]), forKey: key)
+            let overlays = GeneratedOverlaySet()
+            overlays.configure(api: NativeEditorTestSupport.api(),
+                               itemID: item, accountID: account)
+            defer { overlays.stopWork() }
+            return overlays.cards.map(\.prompt)
+        }
+        func draft(_ prompt: String) -> [String: Any] { ["id": UUID().uuidString, "prompt": prompt, "accepted": false] }
+        func paid(_ prompt: String) -> [String: Any] {
+            var card = draft(prompt)
+            card["main"] = ["prompt": prompt, "recovery": ["clientEventID": UUID().uuidString, "operationID": "op"]]
+            return card
+        }
+
+        XCTAssertEqual(try restore(origin: "decide", cards: [draft("Trip, soft morning light"), draft("Trip, golden hour, long shadows")]), [])
+        XCTAssertEqual(try restore(origin: "decide", cards: [paid("Trip, soft morning light"), draft("Trip, golden hour, long shadows")]),
+                       ["Trip, soft morning light"])
+        XCTAssertEqual(try restore(origin: "describe", cards: [draft("A hand-drawn compass")]), ["A hand-drawn compass"])
+    }
 }

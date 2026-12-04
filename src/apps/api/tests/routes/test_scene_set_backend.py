@@ -577,7 +577,7 @@ async def test_w16_a_build_that_does_not_show_a_paused_take_gets_a_cover(world, 
     placed = _row(await _made(world, set_id, row.id), row.id)
     assert placed.state == "ready"
     card = next(c for c in chain.scene_cards(world) if c["id"] == placed.placement_id)
-    assert (card["start_s"], card["end_s"]) == (6.2, 9.2)
+    assert (card["start_s"], card["end_s"]) == (6.2, 9.6), "the cover runs to 'formation'"
     assert not [
         c for c in _head_payload(world)["media_overlays"] if c.get("display_mode") == "segment"
     ]

@@ -22,6 +22,7 @@ from app.kria.scene_set import ScenePickBody, SceneSetEvent, SceneSetOpen
 from app.pipeline.scene_doc import SceneIssue
 from app.pipeline.scene_words import parse_stored, reword
 from app.pipeline.scene_words import scene_words as words_of
+from app.services.scene_ideas import SceneIdeas
 
 log = structlog.get_logger()
 
@@ -38,7 +39,9 @@ async def open_scene_set(
     client_protocol: KriaClientProtocol = None,
 ):
     """Propose ideas (text only, nothing rendered) and write the set. A repeat of the same
-    ``set_id`` returns the set and proposes nothing."""
+    ``set_id`` returns the set and proposes nothing. A proposer that fails still writes the set,
+    with no ideas, so she can describe her own (as a chat ask does); an item that cannot take a
+    scene is a 502 and nothing is written."""
     backend = scene_set.admit(user.id, native_client, client_protocol)
     owner_id = user.id
     existing, item_id = await scene_set.begin_open(db, thread_id, owner_id, body.set_id)
@@ -48,9 +51,11 @@ async def open_scene_set(
         ideas = await run_in_threadpool(
             lambda: backend.propose_ideas(owner_id=owner_id, item_id=item_id, request=body.request)
         )
-    except Exception:
+    except Exception as exc:
         log.warning("scene_set_propose_failed", thread_id=thread_id, exc_info=True)
-        raise HTTPException(502, "Could not find scene ideas right now") from None
+        if isinstance(exc, scene_backend.ScenesNotOffered):
+            raise HTTPException(502, "Could not find scene ideas right now") from None
+        ideas = SceneIdeas()
     return await scene_set.record_ideas(
         db, thread_id, owner_id, body.set_id, ideas, origin="creator", request=body.request
     )
@@ -83,14 +88,48 @@ async def make_scene(
     client_protocol: KriaClientProtocol = None,
 ):
     """Make one picked scene, repeat a request that was cut off or poll one still in flight, or
-    retry a failed one. A relaunch repeats it for every scene still ``making``."""
+    retry a failed one. A relaunch repeats it for every scene still ``making``.
+
+    A scene made before the thread's first video answers ``waits_for_video``, and that answer
+    also takes one step of the next planned row (KRI-1716): a build that makes one scene of a
+    set at a time keeps asking about the waiting one, and would never start the next."""
     backend = scene_set.admit(user.id, native_client, client_protocol)
     owner_id = user.id
+    view, made = await _make(db, backend, owner_id, thread_id, set_id, scene_id)
+    if made is None or not made.waits_for_video:
+        return view
+    try:
+        following = await scene_set.next_planned(db, thread_id, owner_id)
+        if following is None:
+            return view
+        after, _ = await _make(db, backend, owner_id, thread_id, *following)
+    except Exception:
+        log.warning("scene_set_next_planned_failed", thread_id=thread_id, exc_info=True)
+        return view
+    return after if after.set_id == view.set_id else view
+
+
+async def _make(
+    db: AsyncSession,
+    backend: scene_backend.SceneBackend,
+    owner_id: uuid.UUID,
+    thread_id: str,
+    set_id: uuid.UUID,
+    scene_id: uuid.UUID,
+) -> tuple[SceneSetEvent, scene_backend.SceneMade | None]:
+    """One step of one row's make; no outcome when the row needs none (or waits on a lease)."""
     done, spec, attempt, item_id = await scene_set.begin_make(
-        db, thread_id, owner_id, set_id, scene_id
+        db,
+        thread_id,
+        owner_id,
+        set_id,
+        scene_id,
+        choose_window=lambda item, taken: backend.choose_window(
+            owner_id=owner_id, item_id=item, taken=taken
+        ),
     )
     if done is not None:
-        return done
+        return done, None
     made = await run_in_threadpool(
         lambda: backend.make_scene(
             owner_id=owner_id,
@@ -99,9 +138,10 @@ async def make_scene(
             event_id=scene_set.attempt_event_id(str(set_id), str(scene_id), attempt),
         )
     )
-    return await scene_set.finish_make(
+    view = await scene_set.finish_make(
         db, thread_id, owner_id, set_id, scene_id, attempt, made=made
     )
+    return view, made
 
 
 @thread_router.post(

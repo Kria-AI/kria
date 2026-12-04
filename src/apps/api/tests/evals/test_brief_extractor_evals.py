@@ -48,6 +48,14 @@ def test_brief_extractor_eval(fixture_path: Path, eval_mode: str, live_model_cli
         assert rows[0]["facts"] == {"audio_intent": "sound_effects"}
         assert rows[0]["description"] == sound_effects["description"]
 
+    if fixture.meta.get("speech_visuals_brief"):
+        assert result.output is not None
+        rows = result.output.get("brief_updates") or []
+        assert any(
+            row.get("kind") == "style" and row.get("facts", {}).get("visuals_match_speech") is True
+            for row in rows
+        ), rows
+
     caption_cleanup = fixture.meta.get("caption_cleanup_brief")
     if caption_cleanup:
         # Qendresa says-done cases 6-8 on a follow-up turn (the extractor shares the section).

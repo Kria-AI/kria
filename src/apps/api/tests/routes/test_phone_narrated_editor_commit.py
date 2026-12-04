@@ -361,7 +361,7 @@ def test_caption_meta_save_applies_every_field_to_the_compiled_recipe(monkeypatc
     assert run.fill.blue == pytest.approx(0x33 / 255)
     assert run.stroke_width == pytest.approx(14)  # outline_px(7) * 2
     assert run.blur_layers == []  # shadow_enabled False
-    assert layer.anchor_x == pytest.approx(0.16 * 1080)  # left guide
+    assert layer.anchor_x == pytest.approx(0.22 * 1080)  # left guide
     # The old caption font is no longer shipped to the phone.
     assert _fonts(new.recipe) == ["font-Montserrat-Bold.ttf"]
     _assert_only_captions_moved(old.recipe, new.recipe)

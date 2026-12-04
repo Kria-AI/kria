@@ -62,7 +62,7 @@ class ProposedScene(BaseModel):
     mode: SceneMode = "cover"
     length_s: float = Field(default=3.0, ge=0)
     # The creator's request names this scene (KRI-1716): the model's reading of her words, so a
-    # scene she asked for is made without a pick. Only the planned open acts on it.
+    # scene she asked for is made without a pick. The planned open and a chat ask act on it.
     asked: bool = False
 
 
@@ -78,7 +78,7 @@ class SceneProposerAgent(Agent[SceneProposerInput, SceneProposerOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.plan.scene_proposer",
         prompt_id="scene_proposer",
-        prompt_version="2026-12-02-scenes-v2",
+        prompt_version="2026-12-04-scenes-v3",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,

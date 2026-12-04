@@ -45,6 +45,12 @@ import AVKit
         persistRecovery()
     }
 
+    /// Not gated on cancellation: the picture was already accepted.
+    func rememberAsset(_ assetID: String) {
+        recovery?.assetID = assetID
+        persistRecovery()
+    }
+
     private func persistRecovery() {
         guard let recoveryKey, let recovery, let data = try? JSONEncoder().encode(recovery) else { return }
         UserDefaults.standard.set(data, forKey: recoveryKey)

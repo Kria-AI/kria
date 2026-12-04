@@ -78,8 +78,6 @@ import Foundation
         }
     }
 
-    func chooseAutomatic(_ setID: String) { answer(setID, mode: .automatic, prompts: []) }
-
     func beginDescribing(_ setID: String, maxRows: Int) {
         if drafts[setID] == nil { drafts[setID] = OverlayComposeDraft(maxRows: maxRows) }
     }
@@ -92,7 +90,7 @@ import Foundation
 
     func make(_ setID: String) {
         guard let draft = drafts[setID], draft.canMake else { return }
-        answer(setID, mode: .prompt, prompts: draft.filled)
+        answer(setID, prompts: draft.filled)
     }
 
     func cancel(_ setID: String) {
@@ -154,14 +152,14 @@ import Foundation
         }
     }
 
-    private func answer(_ setID: String, mode: OverlaySet.Mode, prompts: [String]) {
+    private func answer(_ setID: String, prompts: [String]) {
         guard !sending.contains(setID) else { return }
         sending.insert(setID)
         failures[setID] = nil
         run("answer/\(setID)") { [self] in
             defer { sending.remove(setID) }
             do {
-                let stored = try await requireAPI().composeOverlaySet(threadID: requireThread(), setID: setID, mode: mode, prompts: prompts)
+                let stored = try await requireAPI().composeOverlaySet(threadID: requireThread(), setID: setID, mode: .prompt, prompts: prompts)
                 answered[setID] = stored
                 drafts[setID] = nil
                 adopt(stored)

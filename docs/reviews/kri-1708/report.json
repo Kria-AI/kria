@@ -1,7 +1,7 @@
 {
  "evidence_level": "offline replay: hand-authored model answers over real transcripts",
  "agent": "nova.plan.scene_proposer",
- "prompt_version": "2026-12-01-scenes-v1",
+ "prompt_version": "2026-12-04-scenes-v3",
  "talks": [
   {
    "id": "en_cigdem_food_marketing",
@@ -24,7 +24,8 @@
      "quote_end_s": 13.94,
      "start_s": 12.24,
      "length_s": 3.0,
-     "sentence": 3
+     "sentence": 3,
+     "asked": false
     }
    ],
    "dropped": []
@@ -46,14 +47,15 @@
    "ideas": [
     {
      "title": "What is inside",
-     "shows": "A stacked list of the fillings: blackberry jam, cheese, dulce de leche, leche condensada, whipped cream.",
+     "shows": "A stacked list of the fillings: blackberry jam, cheese, dulce de leche.",
      "mode": "cover",
-     "quote": "blackberry jam, cheese, dulce de leche, leche condensada, and whipped cream.",
+     "quote": "blackberry jam, cheese, dulce de leche,",
      "quote_start_s": 13.96,
-     "quote_end_s": 22.88,
+     "quote_end_s": 17.62,
      "start_s": 13.96,
      "length_s": 4.0,
-     "sentence": 3
+     "sentence": 3,
+     "asked": false
     },
     {
      "title": "A Colombian dessert",
@@ -63,8 +65,9 @@
      "quote_start_s": 5.85,
      "quote_end_s": 9.04,
      "start_s": 5.85,
-     "length_s": 2.5,
-     "sentence": 2
+     "length_s": 3.19,
+     "sentence": 2,
+     "asked": false
     }
    ],
    "dropped": []
@@ -91,8 +94,9 @@
      "quote_start_s": 12.64,
      "quote_end_s": 16.28,
      "start_s": 12.64,
-     "length_s": 3.5,
-     "sentence": 5
+     "length_s": 3.64,
+     "sentence": 5,
+     "asked": false
     },
     {
      "title": "1 + 1 = 3",
@@ -103,7 +107,8 @@
      "quote_end_s": 28.08,
      "start_s": 26.5,
      "length_s": 2.5,
-     "sentence": 9
+     "sentence": 9,
+     "asked": false
     },
     {
      "title": "Show at Pamukkale",
@@ -114,7 +119,8 @@
      "quote_end_s": 5.46,
      "start_s": 3.56,
      "length_s": 3.0,
-     "sentence": 2
+     "sentence": 2,
+     "asked": false
     }
    ],
    "dropped": []
@@ -142,7 +148,8 @@
      "quote_end_s": 12.54,
      "start_s": 10.48,
      "length_s": 3.0,
-     "sentence": 4
+     "sentence": 4,
+     "asked": false
     },
     {
      "title": "Gen Z vs corporate",
@@ -153,7 +160,8 @@
      "quote_end_s": 37.14,
      "start_s": 34.26,
      "length_s": 3.0,
-     "sentence": 14
+     "sentence": 14,
+     "asked": false
     },
     {
      "title": "The second post",
@@ -164,7 +172,8 @@
      "quote_end_s": 15.96,
      "start_s": 14.58,
      "length_s": 2.5,
-     "sentence": 6
+     "sentence": 6,
+     "asked": false
     }
    ],
    "dropped": []
@@ -211,18 +220,20 @@
      "quote_end_s": 5.0,
      "start_s": 3.52,
      "length_s": 3.0,
-     "sentence": 2
+     "sentence": 2,
+     "asked": false
     },
     {
      "title": "Kadıköy 64.000'e çıkıyor",
      "shows": "Kadıköy stadının 64.000 kişilik planı.",
      "mode": "cover",
-     "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için projeyi tamamlamıştık.",
+     "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için",
      "quote_start_s": 25.66,
-     "quote_end_s": 30.42,
+     "quote_end_s": 29.16,
      "start_s": 25.66,
      "length_s": 3.5,
-     "sentence": 8
+     "sentence": 8,
+     "asked": false
     },
     {
      "title": "Alkol satış yasağı",
@@ -232,19 +243,21 @@
      "quote_start_s": 46.92,
      "quote_end_s": 49.96,
      "start_s": 46.92,
-     "length_s": 3.0,
-     "sentence": 12
+     "length_s": 3.04,
+     "sentence": 12,
+     "asked": false
     },
     {
      "title": "24 Ekim açıklaması",
      "shows": "24 Ekim tarihli bir takvim sayfası.",
      "mode": "cover",
-     "quote": "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı.",
+     "quote": "24 Ekim'de Aziz Yıldırım çıktı",
      "quote_start_s": 10.82,
-     "quote_end_s": 15.2,
+     "quote_end_s": 12.9,
      "start_s": 10.82,
      "length_s": 3.0,
-     "sentence": 5
+     "sentence": 5,
+     "asked": false
     }
    ],
    "dropped": [
@@ -252,7 +265,8 @@
      "reason": "over_limit",
      "sentence": 17,
      "quote": "Fenerbahçe'nin evi, tarihi, kimliği ve mirası",
-     "title": "Ev, tarih, kimlik, miras"
+     "title": "Ev, tarih, kimlik, miras",
+     "asked": false
     }
    ]
   },
@@ -271,15 +285,16 @@
    "problems": [],
    "ideas": [
     {
-     "title": "Simetri ve rezonans",
-     "shows": "Simetrik bir yapı sallanıp yıkılırken trapez bir yapı ayakta kalıyor.",
+     "title": "Rezonans ve deprem",
+     "shows": "Rezonansa giren bir yapı depremde sallanıp yıkılıyor.",
      "mode": "segment",
-     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor.",
-     "quote_start_s": 20.88,
+     "quote": "yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor.",
+     "quote_start_s": 21.14,
      "quote_end_s": 24.9,
      "start_s": 24.9,
      "length_s": 4.0,
-     "sentence": 10
+     "sentence": 10,
+     "asked": false
     },
     {
      "title": "Kilitli taşlar",
@@ -290,7 +305,8 @@
      "quote_end_s": 16.22,
      "start_s": 13.96,
      "length_s": 3.0,
-     "sentence": 6
+     "sentence": 6,
+     "asked": false
     },
     {
      "title": "Esnek yapılar",
@@ -301,7 +317,8 @@
      "quote_end_s": 44.14,
      "start_s": 41.96,
      "length_s": 3.0,
-     "sentence": 16
+     "sentence": 16,
+     "asked": false
     }
    ],
    "dropped": [
@@ -309,7 +326,8 @@
      "reason": "overlaps_idea",
      "sentence": 17,
      "quote": "Bugün Japonların en çok İNKA'lardan etkilendiği söyleniyor",
-     "title": "Japonlar ve İnkalar"
+     "title": "Japonlar ve İnkalar",
+     "asked": false
     }
    ]
   },
@@ -336,7 +354,8 @@
      "quote_end_s": 14.12,
      "start_s": 12.26,
      "length_s": 3.0,
-     "sentence": 6
+     "sentence": 6,
+     "asked": false
     },
     {
      "title": "Yeraltı: yılan",
@@ -347,7 +366,8 @@
      "quote_end_s": 17.42,
      "start_s": 15.6,
      "length_s": 3.0,
-     "sentence": 7
+     "sentence": 7,
+     "asked": false
     },
     {
      "title": "Gökyüzü: kondor",
@@ -358,7 +378,8 @@
      "quote_end_s": 22.98,
      "start_s": 21.04,
      "length_s": 3.0,
-     "sentence": 9
+     "sentence": 9,
+     "asked": false
     },
     {
      "title": "Üç katmanlı dünya",
@@ -369,7 +390,8 @@
      "quote_end_s": 7.0,
      "start_s": 4.86,
      "length_s": 3.0,
-     "sentence": 3
+     "sentence": 3,
+     "asked": false
     }
    ],
    "dropped": []
@@ -411,7 +433,8 @@
      "quote_end_s": 12.74,
      "start_s": 9.92,
      "length_s": 3.0,
-     "sentence": 2
+     "sentence": 2,
+     "asked": false
     }
    ],
    "dropped": []
@@ -430,7 +453,8 @@
      "reason": "not_said",
      "sentence": 5,
      "quote": "the drones carried a camera crew and a catering van",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -448,7 +472,8 @@
      "reason": "not_said",
      "sentence": 9,
      "quote": "1 plus 1 makes 3",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -466,7 +491,8 @@
      "reason": "wrong_sentence",
      "sentence": 2,
      "quote": "1 plus 1 equals 3",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -483,12 +509,13 @@
      "title": "t",
      "shows": "s",
      "mode": "cover",
-     "quote": "Modern Mühendislik İNKA'lardan",
-     "quote_start_s": 2.16,
-     "quote_end_s": 3.88,
-     "start_s": 2.5,
+     "quote": "İNKA'lardan hani birçok bir şey öğrendi.",
+     "quote_start_s": 3.12,
+     "quote_end_s": 5.16,
+     "start_s": 3.12,
      "length_s": 3.0,
-     "sentence": 2
+     "sentence": 2,
+     "asked": false
     }
    ],
    "dropped": [],
@@ -511,7 +538,8 @@
      "quote_end_s": 14.12,
      "start_s": 12.26,
      "length_s": 3.0,
-     "sentence": 6
+     "sentence": 6,
+     "asked": false
     }
    ],
    "dropped": [],
@@ -534,7 +562,8 @@
      "quote_end_s": 7.0,
      "start_s": 4.86,
      "length_s": 3.0,
-     "sentence": 3
+     "sentence": 3,
+     "asked": false
     }
    ],
    "dropped": [],
@@ -553,7 +582,8 @@
      "reason": "not_said",
      "sentence": 3,
      "quote": "Inkalar dunyayi 3 sekilde goruyor",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -571,14 +601,15 @@
      "reason": "overlaps_card",
      "sentence": 2,
      "quote": "70.000 kişilik Maltepe'de",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
    "note": ""
   },
   {
-   "id": "card_after_the_quote_shortens_the_cover",
+   "id": "card_after_the_quote_ends_the_cover_there",
    "failure": "F4",
    "talk": "tr_fener_stat_teklifi",
    "passed": true,
@@ -592,13 +623,14 @@
      "quote_start_s": 25.66,
      "quote_end_s": 29.16,
      "start_s": 25.66,
-     "length_s": 2.34,
-     "sentence": 8
+     "length_s": 3.84,
+     "sentence": 8,
+     "asked": false
     }
    ],
    "dropped": [],
    "skipped": null,
-   "note": "the cover stops where the next card starts"
+   "note": "said 25.66-29.16 s: the cover stops where the next card starts, after the quote"
   },
   {
    "id": "pause_inside_a_card",
@@ -611,8 +643,9 @@
     {
      "reason": "overlaps_card",
      "sentence": 10,
-     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
-     "title": "t"
+     "quote": "yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -652,7 +685,8 @@
      "reason": "quote_spans_sentences",
      "sentence": 4,
      "quote": "Lumo was the show's technology partner. The patterns were drawn",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -670,34 +704,31 @@
      "reason": "in_hook",
      "sentence": 1,
      "quote": "Okay, starting",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
    "note": ""
   },
   {
-   "id": "quote_running_into_the_hook_starts_at_2_5",
+   "id": "quote_starting_in_the_hook",
    "failure": "F8",
    "talk": "tr_fener_stat_teklifi",
    "passed": true,
    "problems": [],
-   "ideas": [
+   "ideas": [],
+   "dropped": [
     {
+     "reason": "in_hook",
+     "sentence": 1,
+     "quote": "Fenerbahçe'ye yeni bir stat teklif edildi",
      "title": "t",
-     "shows": "s",
-     "mode": "cover",
-     "quote": "Fenerbahçe'ye yeni bir stat teklif edildi.",
-     "quote_start_s": 1.0,
-     "quote_end_s": 3.2,
-     "start_s": 2.5,
-     "length_s": 3.0,
-     "sentence": 1
+     "asked": false
     }
    ],
-   "dropped": [],
    "skipped": null,
-   "note": "said 1.0-3.2 s: the scene starts at 2.5 s, the speaker keeps the first 2.5 s"
+   "note": "said 1.0-3.2 s: no scene starts before 2.5 s, so its window would lose the first words"
   },
   {
    "id": "cover_in_the_last_second",
@@ -711,7 +742,8 @@
      "reason": "in_tail",
      "sentence": 4,
      "quote": "Mira's perfume on a stack of pancakes",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -729,7 +761,8 @@
      "reason": "in_tail",
      "sentence": 10,
      "quote": "So what did you think of this collaboration",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -751,7 +784,8 @@
      "quote_end_s": 27.38,
      "start_s": 26.5,
      "length_s": 3.0,
-     "sentence": 9
+     "sentence": 9,
+     "asked": false
     }
    ],
    "dropped": [
@@ -759,7 +793,8 @@
      "reason": "sentence_taken",
      "sentence": 9,
      "quote": "equals 3 story",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -781,7 +816,8 @@
      "quote_end_s": 14.12,
      "start_s": 12.26,
      "length_s": 4.0,
-     "sentence": 6
+     "sentence": 6,
+     "asked": false
     }
    ],
    "dropped": [
@@ -789,7 +825,8 @@
      "reason": "overlaps_idea",
      "sentence": 7,
      "quote": "Yeraltını yılanla temsil ediyorlar",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -811,7 +848,8 @@
      "quote_end_s": 8.0,
      "start_s": 6.28,
      "length_s": 4.0,
-     "sentence": 3
+     "sentence": 3,
+     "asked": false
     }
    ],
    "dropped": [
@@ -819,7 +857,8 @@
      "reason": "overlaps_idea",
      "sentence": 4,
      "quote": "Kadıköy'den vazgeçmemiz",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -841,7 +880,8 @@
      "quote_end_s": 9.96,
      "start_s": 9.96,
      "length_s": 3.0,
-     "sentence": 4
+     "sentence": 4,
+     "asked": false
     }
    ],
    "dropped": [
@@ -849,7 +889,8 @@
      "reason": "overlaps_idea",
      "sentence": 3,
      "quote": "Kulağa güzel gelse de bunun bir şartı var",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -866,12 +907,13 @@
      "title": "t",
      "shows": "s",
      "mode": "segment",
-     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor.",
-     "quote_start_s": 20.88,
+     "quote": "yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor.",
+     "quote_start_s": 21.14,
      "quote_end_s": 24.9,
      "start_s": 24.9,
-     "length_s": 3.0,
-     "sentence": 10
+     "length_s": 3.76,
+     "sentence": 10,
+     "asked": false
     },
     {
      "title": "t",
@@ -882,12 +924,180 @@
      "quote_end_s": 26.96,
      "start_s": 26.0,
      "length_s": 4.0,
-     "sentence": 11
+     "sentence": 11,
+     "asked": false
     }
    ],
    "dropped": [],
    "skipped": null,
    "note": "the pause is at 24.9 s; the next cover starts at 26.0 s, clear of it"
+  },
+  {
+   "id": "quote_longer_than_its_length_runs_to_its_last_word",
+   "failure": "F14",
+   "talk": "en_carolina_cafe_dessert",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "traditional Colombian dessert.",
+     "quote_start_s": 5.85,
+     "quote_end_s": 9.04,
+     "start_s": 5.85,
+     "length_s": 3.19,
+     "sentence": 2,
+     "asked": false
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "said 5.85-9.04 s for a 1.5 s scene: the window runs to 'dessert'"
+  },
+  {
+   "id": "turkish_quote_longer_than_its_length",
+   "failure": "F14",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için",
+     "quote_start_s": 25.66,
+     "quote_end_s": 29.16,
+     "start_s": 25.66,
+     "length_s": 3.5,
+     "sentence": 8,
+     "asked": false
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "said 25.66-29.16 s for a 2 s scene: the window runs to 'için'"
+  },
+  {
+   "id": "segment_lasts_its_quote",
+   "failure": "F14",
+   "talk": "tr_cusco_t2_depremde_inkalar",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "segment",
+     "quote": "Doğaya esnek, hareket edebilen esnek yapılar yaptı.",
+     "quote_start_s": 41.96,
+     "quote_end_s": 44.14,
+     "start_s": 44.14,
+     "length_s": 2.18,
+     "sentence": 16,
+     "asked": false
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "the make designs a segment from the window over its quote: 2.18 s, not 1.5 s"
+  },
+  {
+   "id": "quote_over_four_seconds",
+   "failure": "F15",
+   "talk": "en_carolina_cafe_dessert",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "quote_too_long",
+     "sentence": 3,
+     "quote": "blackberry jam, cheese, dulce de leche, leche condensada, and whipped cream",
+     "title": "t",
+     "asked": false
+    }
+   ],
+   "skipped": null,
+   "note": "said 13.96-22.88 s: a 4 s scene would cut the list after 'leche'"
+  },
+  {
+   "id": "turkish_quote_over_four_seconds",
+   "failure": "F15",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "quote_too_long",
+     "sentence": 5,
+     "quote": "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı",
+     "title": "t",
+     "asked": false
+    }
+   ],
+   "skipped": null,
+   "note": "said 10.82-15.20 s"
+  },
+  {
+   "id": "segment_quote_over_four_seconds",
+   "failure": "F15",
+   "talk": "tr_cusco_t2_depremde_inkalar",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "quote_too_long",
+     "sentence": 10,
+     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+     "title": "t",
+     "asked": false
+    }
+   ],
+   "skipped": null,
+   "note": "said 20.88-24.90 s, 4.02 s"
+  },
+  {
+   "id": "card_before_the_quote_ends",
+   "failure": "F16",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "overlaps_card",
+     "sentence": 8,
+     "quote": "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için",
+     "title": "t",
+     "asked": false
+    }
+   ],
+   "skipped": null,
+   "note": "said 25.66-29.16 s: a cover stopped by the card at 28 s would end before 'için'"
+  },
+  {
+   "id": "last_second_before_the_quote_ends",
+   "failure": "F16",
+   "talk": "en_carolina_cafe_dessert",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "in_tail",
+     "sentence": 2,
+     "quote": "traditional Colombian dessert",
+     "title": "t",
+     "asked": false
+    }
+   ],
+   "skipped": null,
+   "note": "said 5.85-9.04 s in a take cut at 9.6 s: the scene must end by 8.6 s"
   },
   {
    "id": "quote_key_missing",
@@ -905,7 +1115,8 @@
      "quote_end_s": 14.98,
      "start_s": 12.64,
      "length_s": 3.0,
-     "sentence": 5
+     "sentence": 5,
+     "asked": false
     }
    ],
    "dropped": [
@@ -913,7 +1124,8 @@
      "reason": "no_quote",
      "sentence": 9,
      "quote": "",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -935,7 +1147,8 @@
      "quote_end_s": 14.98,
      "start_s": 12.64,
      "length_s": 3.0,
-     "sentence": 5
+     "sentence": 5,
+     "asked": false
     }
    ],
    "dropped": [
@@ -943,7 +1156,8 @@
      "reason": "no_quote",
      "sentence": 9,
      "quote": "",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -965,7 +1179,8 @@
      "quote_end_s": 14.98,
      "start_s": 12.64,
      "length_s": 3.0,
-     "sentence": 5
+     "sentence": 5,
+     "asked": false
     }
    ],
    "dropped": [
@@ -973,7 +1188,8 @@
      "reason": "no_quote",
      "sentence": 9,
      "quote": "... — ...",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -995,7 +1211,8 @@
      "quote_end_s": 14.98,
      "start_s": 12.64,
      "length_s": 3.0,
-     "sentence": 5
+     "sentence": 5,
+     "asked": false
     }
    ],
    "dropped": [
@@ -1003,7 +1220,8 @@
      "reason": "incomplete",
      "sentence": 9,
      "quote": "1 plus 1 equals 3",
-     "title": ""
+     "title": "",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -1025,7 +1243,8 @@
      "quote_end_s": 14.98,
      "start_s": 12.64,
      "length_s": 3.0,
-     "sentence": 5
+     "sentence": 5,
+     "asked": false
     }
    ],
    "dropped": [
@@ -1033,7 +1252,8 @@
      "reason": "unknown_sentence",
      "sentence": 0,
      "quote": "1 plus 1 equals 3",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -1051,7 +1271,8 @@
      "reason": "unknown_sentence",
      "sentence": 99,
      "quote": "1 plus 1 equals 3",
-     "title": "t"
+     "title": "t",
+     "asked": false
     }
    ],
    "skipped": null,
@@ -1072,8 +1293,9 @@
      "quote_start_s": 25.06,
      "quote_end_s": 28.58,
      "start_s": 25.06,
-     "length_s": 3.0,
-     "sentence": 9
+     "length_s": 3.52,
+     "sentence": 9,
+     "asked": false
     }
    ],
    "dropped": [],

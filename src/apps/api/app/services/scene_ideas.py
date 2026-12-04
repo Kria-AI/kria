@@ -16,9 +16,13 @@ Checks, in order, per idea (the model's order is its ranking):
    a different sentence are ``wrong_sentence``, a run that straddles a boundary is
    ``quote_spans_sentences``, anything else ``not_said``;
 3. one idea per sentence;
-4. the scene stays out of the first ``HOOK_FREE_S`` and last ``TAIL_FREE_S`` seconds and out of
+4. the window holds the whole quote: the designer is given the words under it, so it opens on
+   the quote's first word and runs at least to its last. A quote said over more than
+   ``MAX_SCENE_S`` is ``quote_too_long``; one a cover cannot hold whole (it starts in the hook,
+   or the next card or the last second comes before it ends) is refused, never shortened;
+5. the scene stays out of the first ``HOOK_FREE_S`` and last ``TAIL_FREE_S`` seconds and out of
    ``occupied`` (existing full-screen cards), and out of the windows of ideas already kept;
-5. at most ``MAX_IDEAS`` are kept.
+6. at most ``MAX_IDEAS`` are kept.
 
 The quote handed back is the transcript's own text for the matched words, never the model's string.
 The match uses ``app.text_fold.word_key`` on both sides, not ``overlay_generation._tokens``
@@ -70,6 +74,7 @@ DropReason = Literal[
     "wrong_sentence",
     "quote_spans_sentences",
     "sentence_taken",
+    "quote_too_long",
     "in_hook",
     "in_tail",
     "overlaps_card",
@@ -226,6 +231,27 @@ def _room_cover(
     return round(begin, 3), round(length, 3)
 
 
+def _room_quote(
+    start: float,
+    end: float,
+    requested: float,
+    take_s: float,
+    occupied: Sequence[tuple[float, float]],
+) -> tuple[float, float] | DropReason:
+    """The window over a quote said ``start``..``end``, for at least as long as it is said. The
+    designer is given the words under the window, so a window that opens late or ends early cuts
+    the sentence before the fact its idea shows: refused, never shortened."""
+    if start < HOOK_FREE_S - _EPS:
+        return "in_hook"
+    said = end - start
+    if said > MAX_SCENE_S + _EPS:
+        return "quote_too_long"
+    placed = _room_cover(start, end, max(requested, said), take_s, occupied)
+    if isinstance(placed, str) or placed[1] >= said - _EPS:
+        return placed
+    return "in_tail" if end > take_s - TAIL_FREE_S + _EPS else "overlaps_card"
+
+
 def _room_segment(
     point: float, requested: float, take_s: float, occupied: Sequence[tuple[float, float]]
 ) -> tuple[float, float] | DropReason:
@@ -267,10 +293,13 @@ def scene_window(
     take_s: float,
     length_s: float,
     occupied: Sequence[tuple[float, float]] = (),
+    designed: bool = False,
 ) -> tuple[float, float] | DropReason:
     """``(start_s, length_s)`` of a cover over the words that say ``quote`` in the take as it is
-    now, by the rules that proposed it. The take may have changed since the idea (a new render, a
-    card placed since): a quote no longer said inside one sentence is ``not_said``."""
+    now, by the rules that proposed it: it holds the whole quote, or is refused. The take may have
+    changed since the idea (a new render, a card placed since): a quote no longer said inside one
+    sentence is ``not_said``. A ``designed`` scene already has its length: it is placed where the
+    quote starts, for ``length_s``, even when the words now take longer to say it."""
     keys = _quote_keys(quote)
     _, stream = _timeline(words, take_s)
     spans = [
@@ -279,9 +308,8 @@ def scene_window(
     if not keys or not spans:
         return "not_said"
     first, last = spans[0]
-    return _room_cover(
-        stream[first].start_s, stream[last].end_s, length_s, take_s, sorted(occupied)
-    )
+    room = _room_cover if designed else _room_quote
+    return room(stream[first].start_s, stream[last].end_s, length_s, take_s, sorted(occupied))
 
 
 def pause_point(quote: str, words: Sequence[Any], *, take_s: float) -> float | None:
@@ -467,10 +495,11 @@ def _check(
             continue
         first, last = stream[found[0]], stream[found[1]]
         mode = idea.mode if segments else "cover"
-        if mode == "segment":
-            placed = _room_segment(sentence.end_s, idea.length_s, take_s, occupied)
-        else:
-            placed = _room_cover(first.start_s, last.end_s, idea.length_s, take_s, occupied)
+        # A segment is designed from this window too (the make's `scene_window`), and pauses
+        # the take for as long.
+        placed = _room_quote(first.start_s, last.end_s, idea.length_s, take_s, occupied)
+        if mode == "segment" and not isinstance(placed, str):
+            placed = _room_segment(sentence.end_s, placed[1], take_s, occupied)
         if isinstance(placed, str):
             drop(placed, idea)
             continue

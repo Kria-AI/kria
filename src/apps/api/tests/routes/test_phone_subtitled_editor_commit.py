@@ -459,13 +459,14 @@ def test_caption_meta_save_applies_every_field_to_the_compiled_recipe(monkeypatc
     assert layers, "expected caption layers to compile"
     run = layers[0].runs[0]
     assert run.font_asset_id == "font-Montserrat-Bold.ttf"
-    assert run.font_size == pytest.approx(96)
+    assert 44 <= run.font_size <= 96  # The chosen size is fitted to keep this line unwrapped.
+    assert len({r.baseline_y for r in layers[0].runs}) == 1
     assert run.fill.red == pytest.approx(0x11 / 255)
     assert run.fill.green == pytest.approx(0x22 / 255)
     assert run.fill.blue == pytest.approx(0x33 / 255)
     assert run.stroke_width == pytest.approx(14)  # outline_px(7) * 2
     assert run.blur_layers == []  # shadow_enabled False, no competing override
-    assert layers[0].anchor_x == pytest.approx(0.16 * 1080)  # left guide
+    assert layers[0].anchor_x == pytest.approx(0.22 * 1080)  # left guide
 
 
 def test_caption_meta_enabled_false_compiles_no_caption_layers(monkeypatch):

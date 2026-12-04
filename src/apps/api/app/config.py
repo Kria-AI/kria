@@ -1042,7 +1042,7 @@ class Settings(BaseSettings):
         description="Celery queue for `tasks.prepare_generation_review`, which downloads the "
         "published MP4 (up to 256MB, RAM-backed /tmp) and runs ffmpeg. The code default keeps "
         "local `dev-auto.sh` working. Production pins an `autoplace-jobs` queue in fly.toml, "
-        "never `agent-control`/`maintenance`, which the 1GB `light`/Beat machine consumes.",
+        "never `agent-control`/`maintenance`, which the `light`/Beat machine consumes.",
     )
     # Paid frame review (KRI-1171). A no-op without ENABLED; repair staging is a no-op without
     # PAID. `[]` admits nobody, `["*"]` everyone. Tier, ceiling and legacy interlock:
@@ -1286,6 +1286,9 @@ class Settings(BaseSettings):
     # `speaker_background_color_phone_fallback`) and the creator keeps their own room.
     # Design: docs/reviews/speaker-background-color-failure-modes.md.
     speaker_background_color_min_client_protocol: int = 34
+    # KRI-1752: tapping to pause the background while recording a Talking take. Needs the
+    # speaker-background windows gate too. Off = no capability, no field, today's renders.
+    speaker_background_pause_enabled: bool = False
     # Qendresa item 17 (follow-up of KRI-1175): a background sequence entry's spoken phrase is
     # also heard when it is said another way -- joined / split words ("TradingAgents" / "trading
     # agents"), a final plural "s" ("studio" / "studios", also with a KRI-961 sound-alike) -- and
@@ -3863,7 +3866,7 @@ class Settings(BaseSettings):
         "keeps local `dev-auto.sh` working (it consumes no autoplace queue). In "
         "production set POSTER_REPAIR_QUEUE=autoplace-jobs BEFORE flipping "
         "POSTER_ONDEMAND_REPAIR_ENABLED so full-MP4 downloads land on the 2GB "
-        "autoplace machine — never on the 1GB `light`/Beat machine (the "
+        "autoplace machine — never on the `light`/Beat machine (the "
         "2026-08-02 OOM class) and never head-of-line-blocking the concurrency=1 "
         "render worker. Roll back with `fly secrets set POSTER_REPAIR_QUEUE=celery "
         "--app nova-video` + machine restart (api + worker).",

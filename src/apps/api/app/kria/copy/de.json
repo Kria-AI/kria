@@ -2322,7 +2322,7 @@
     "This scene was made by an older version of Kria, so its words can't be edited. Edit its prompt or try again instead.": "Diese Szene wurde mit einer älteren Kria-Version erstellt, daher lässt sich ihr Text nicht bearbeiten. Bearbeite stattdessen den Prompt oder versuche es erneut.",
     "“{text}” doesn't fit in its place. Use shorter words.": "„{text}“ passt nicht an diese Stelle. Verwende kürzere Wörter.",
     "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen.",
-    "I'll find scene ideas for that. Pick the ones you want when they show up here.": "Ich suche dafür Szenenideen. Wähle die gewünschten aus, sobald sie hier erscheinen.",
+    "Working on scenes for that. They'll show up here.": "Ich arbeite an Szenen dafür. Sie erscheinen hier.",
     "Making “{title}” again. The new version takes its place when it's ready.": "Ich erstelle „{title}“ neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "Making “{title}” again with your idea. The new version takes its place when it's ready.": "Ich erstelle „{title}“ mit deiner Idee neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "Changing the words on “{title}”. The new version takes its place when it's ready.": "Ich ändere den Text von „{title}“. Die neue Version ersetzt sie, sobald sie fertig ist.",

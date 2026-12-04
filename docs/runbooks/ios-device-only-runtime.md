@@ -51,13 +51,16 @@ reduce the topology. The eventual end state has exactly three managed
 - `api`: one shared CPU/1 GB Machine, Fly autostop enabled, warm floor zero;
 - `worker`: one shared 2 CPU/4 GB Machine consuming every media queue, stopped
   by the app-managed lifecycle after five continuously idle minutes; and
-- `light`: one shared CPU/1 GB Machine, always started, running Beat and the
+- `light`: one shared CPU/2 GB Machine, always started, running Beat and the
   worker wake/idle backstop.
 
 `nova-db` and Upstash Redis remain. The estimated provisioned maximum is
 approximately $42.64/month. With API and worker asleep, the fixed Fly baseline
 is approximately $10.54/month, excluding Redis, bandwidth, external APIs, and
 stopped-Machine rootfs storage.
+
+Those figures predate `light` moving to 2 GB (2026-12, KRI-1744), about
+$5/month more (list-price estimate).
 
 ## Non-negotiable release boundary
 

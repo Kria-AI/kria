@@ -2,6 +2,101 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.143.0] - 2026-12-04
+
+### Changed
+- fix(ios): show a planned scene as made while it waits for the video (#2670) <!-- release-pr: 2670 -->
+
+## [0.91.142.0] - 2026-12-04
+
+### Changed
+- fix(scenes): a scene's window covers the whole quote it rests on (KRI-1708) (#2673) <!-- release-pr: 2673 -->
+
+## [0.91.141.0] - 2026-12-04
+
+### Fixed
+- fix(ios): "Let Kria decide" opens the editor's picture planner instead of three fixed prompts (KRI-1759) (#2678) <!-- release-pr: 2678 -->
+
+## [0.91.140.0] - 2026-12-04
+
+### Changed
+- feat(ios): tap to pause the background while recording a Talking take (KRI-1752) (#2676) <!-- release-pr: 2676 -->
+
+## [0.91.139.0] - 2026-12-04
+
+### Fixed
+- fix(overlays): return about ten pictures for a long talking video (KRI-1760) (#2677) <!-- release-pr: 2677 -->
+
+## [0.91.138.0] - 2026-12-04
+
+### Changed
+- feat(ios): make all pictures, then pick which to place (KRI-1754) (#2675) <!-- release-pr: 2675 -->
+
+## [0.91.137.0] - 2026-12-04
+
+### Changed
+- feat(kri-1752): keep a paused Talking background in step with the speech (server) (#2672) <!-- release-pr: 2672 -->
+
+## [0.91.136.0] - 2026-12-04
+
+### Fixed
+- fix(kria): rerun a lost chat turn at once and give light 2GB (KRI-1744) (#2674) <!-- release-pr: 2674 -->
+
+## [0.91.135.0] - 2026-12-04
+
+### Fixed
+- fix(ios): editor preview no longer plays the voice twice (KRI-1753) (#2671) <!-- release-pr: 2671 -->
+
+## [0.91.134.0] - 2026-12-04
+
+### Changed
+- Fix Talking editor preview and generated overlays (KRI-1570) (#2647) <!-- release-pr: 2647 -->
+
+## [0.91.133.0] - 2026-12-04
+
+### Changed
+- fix(scenes): make every planned scene before the first video (#2668) <!-- release-pr: 2668 -->
+
+## [0.91.132.0] - 2026-12-04
+
+### Changed
+- fix(scenes): judge the frame check only on what it asked (KRI-1732) (#2669) <!-- release-pr: 2669 -->
+
+## [0.91.131.0] - 2026-12-04
+
+### Changed
+- fix(ios): explain speech cleanup cuts in the timeline (#2655) <!-- release-pr: 2655 -->
+
+## [0.91.130.0] - 2026-12-04
+
+### Changed
+- ci(ios): retry transient GitHub reads for TestFlight provenance (KRI-1748) (#2640) <!-- release-pr: 2640 -->
+
+## [0.91.129.0] - 2026-12-04
+
+### Changed
+- feat(overlays): plan up to 20 transcript pictures and place them all (KRI-1746) (#2667) <!-- release-pr: 2667 -->
+
+## [0.91.128.0] - 2026-12-04
+
+### Changed
+- fix(overlays): keep picture transparency on phone edits (KRI-1745) (#2666) <!-- release-pr: 2666 -->
+
+## [0.91.127.0] - 2026-12-03
+
+### Changed
+- feat(scenes): make a named chat scene at once and open an empty set when ideas fail (KRI-1730) (#2665) <!-- release-pr: 2665 -->
+
+## [0.91.126.0] - 2026-12-03
+
+### Fixed
+- fix(scenes): scenes in the edit's look, own prompts on their own sentences, Kria's prompt named (KRI-1731) (#2662) <!-- release-pr: 2662 -->
+
+## [0.91.125.0] - 2026-12-03
+
+### Changed
+- fix(captions): preview and saved video agree on caption guides; corner-speaker captions stay centred (KRI-1703) (#2661) <!-- release-pr: 2661 -->
+
 ## [0.91.124.0] - 2026-12-02
 
 ### Changed

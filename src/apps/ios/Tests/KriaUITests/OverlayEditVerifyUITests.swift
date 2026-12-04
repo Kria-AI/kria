@@ -31,9 +31,8 @@ final class OverlayEditVerifyUITests: XCTestCase {
 
     func testText() { run(Self.text) }
     func testCaption() { run(Self.caption) }
-    /// The pip card draft goes through the `-ui-testing-editor-overlays` bridge (it installs the source resolver, so a card with no
-    /// source in the UI-test pool is skipped instead of failing the whole preview; the card has no picture but is a real, movable
-    /// preview object). That bridge also marks the variant device-rendered, so the y<=62% clamp is in force.
+    /// The bridge supplies synthetic image sources for the real, movable cards and marks the variant device-rendered,
+    /// so the y<=62% clamp is in force.
     func testPipCard() { run(Self.pip, pipFixture: true) }
 
     func testVisualBlock() { run(Self.visual, visualFixture: true) }

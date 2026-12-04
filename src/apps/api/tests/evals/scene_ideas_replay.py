@@ -132,6 +132,16 @@ def check_independently(
             failures.append(f"{label}: length {idea.length_s}")
         if idea.start_s < HOOK_FREE_S - _EPS:
             failures.append(f"{label}: starts at {idea.start_s}, inside the hook")
+        # The designer gets the words under the window over the quote (a segment's too: the make
+        # designs it from that window), so the window must hold every quoted word.
+        opens = idea.start_s if idea.mode == "cover" else idea.quote_start_s
+        if not HOOK_FREE_S - _EPS <= opens <= idea.quote_start_s + _EPS:
+            failures.append(f"{label}: the window opens at {opens}, not with its quote")
+        if opens + idea.length_s < idea.quote_end_s - _EPS:
+            failures.append(
+                f"{label}: the window ends at {opens + idea.length_s}, "
+                f"before its quote does at {idea.quote_end_s}"
+            )
         end = idea.start_s + (idea.length_s if idea.mode == "cover" else 0.0)
         if end > take_s - TAIL_FREE_S + _EPS:
             failures.append(f"{label}: ends at {end}, inside the last second")
@@ -207,7 +217,7 @@ CONTROLS: list[Control] = [
         "turkish_uppercase_dotted_i",
         "F3",
         "tr_cusco_t2_depremde_inkalar",
-        [_i(2, "MODERN MÜHENDİSLİK İNKA'LARDAN")],
+        [_i(2, "İNKA'LARDAN HANİ BİRÇOK BİR ŞEY ÖĞRENDİ")],
         kept=[2],
         note="İ in the quote, İNKA'lardan in the words",
     ),
@@ -244,13 +254,13 @@ CONTROLS: list[Control] = [
         dropped=[(2, "overlaps_card")],
     ),
     Control(
-        "card_after_the_quote_shortens_the_cover",
+        "card_after_the_quote_ends_the_cover_there",
         "F4",
         "tr_fener_stat_teklifi",
         [_i(8, "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için", length_s=4.0)],
-        occupied=[(28.0, 30.0)],
+        occupied=[(29.5, 31.0)],
         kept=[8],
-        note="the cover stops where the next card starts",
+        note="said 25.66-29.16 s: the cover stops where the next card starts, after the quote",
     ),
     Control(
         "pause_inside_a_card",
@@ -259,7 +269,7 @@ CONTROLS: list[Control] = [
         [
             _i(
                 10,
-                "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+                "yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
                 mode="segment",
             )
         ],
@@ -291,12 +301,13 @@ CONTROLS: list[Control] = [
         dropped=[(1, "in_hook")],
     ),
     Control(
-        "quote_running_into_the_hook_starts_at_2_5",
+        "quote_starting_in_the_hook",
         "F8",
         "tr_fener_stat_teklifi",
         [_i(1, "Fenerbahçe'ye yeni bir stat teklif edildi")],
-        kept=[1],
-        note="said 1.0-3.2 s: the scene starts at 2.5 s, the speaker keeps the first 2.5 s",
+        dropped=[(1, "in_hook")],
+        note="said 1.0-3.2 s: no scene starts before 2.5 s, so its window would lose the first "
+        "words",
     ),
     Control(
         "cover_in_the_last_second",
@@ -362,13 +373,92 @@ CONTROLS: list[Control] = [
         [
             _i(
                 10,
-                "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+                "yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
                 mode="segment",
             ),
             _i(11, "Simetri olması bir sıkıntı", length_s=4.0),
         ],
         kept=[10, 11],
         note="the pause is at 24.9 s; the next cover starts at 26.0 s, clear of it",
+    ),
+    Control(
+        "quote_longer_than_its_length_runs_to_its_last_word",
+        "F14",
+        "en_carolina_cafe_dessert",
+        [_i(2, "traditional Colombian dessert", length_s=1.5)],
+        kept=[2],
+        note="said 5.85-9.04 s for a 1.5 s scene: the window runs to 'dessert'",
+    ),
+    Control(
+        "turkish_quote_longer_than_its_length",
+        "F14",
+        "tr_fener_stat_teklifi",
+        [_i(8, "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için", length_s=2.0)],
+        kept=[8],
+        note="said 25.66-29.16 s for a 2 s scene: the window runs to 'için'",
+    ),
+    Control(
+        "segment_lasts_its_quote",
+        "F14",
+        "tr_cusco_t2_depremde_inkalar",
+        [_i(16, "Doğaya esnek, hareket edebilen esnek yapılar yaptı", "segment", length_s=1.5)],
+        kept=[16],
+        note="the make designs a segment from the window over its quote: 2.18 s, not 1.5 s",
+    ),
+    Control(
+        "quote_over_four_seconds",
+        "F15",
+        "en_carolina_cafe_dessert",
+        [
+            _i(
+                3,
+                "blackberry jam, cheese, dulce de leche, leche condensada, and whipped cream",
+                length_s=4.0,
+            )
+        ],
+        dropped=[(3, "quote_too_long")],
+        note="said 13.96-22.88 s: a 4 s scene would cut the list after 'leche'",
+    ),
+    Control(
+        "turkish_quote_over_four_seconds",
+        "F15",
+        "tr_fener_stat_teklifi",
+        [_i(5, "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı")],
+        dropped=[(5, "quote_too_long")],
+        note="said 10.82-15.20 s",
+    ),
+    Control(
+        "segment_quote_over_four_seconds",
+        "F15",
+        "tr_cusco_t2_depremde_inkalar",
+        [
+            _i(
+                10,
+                "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
+                mode="segment",
+                length_s=4.0,
+            )
+        ],
+        dropped=[(10, "quote_too_long")],
+        note="said 20.88-24.90 s, 4.02 s",
+    ),
+    Control(
+        "card_before_the_quote_ends",
+        "F16",
+        "tr_fener_stat_teklifi",
+        [_i(8, "Kadıköy'deki sahamızı 64.000 kişiye çıkarmak için", length_s=4.0)],
+        occupied=[(28.0, 30.0)],
+        dropped=[(8, "overlaps_card")],
+        note="said 25.66-29.16 s: a cover stopped by the card at 28 s would end before 'için'",
+    ),
+    Control(
+        "last_second_before_the_quote_ends",
+        "F16",
+        "en_carolina_cafe_dessert",
+        [_i(2, "traditional Colombian dessert")],
+        take_s=9.6,
+        dropped=[(2, "in_tail")],
+        note="said 5.85-9.04 s in a take cut at 9.6 s: the scene must end by 8.6 s",
     ),
     Control(
         "quote_key_missing",

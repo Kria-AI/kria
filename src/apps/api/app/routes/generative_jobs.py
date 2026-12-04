@@ -9427,6 +9427,11 @@ def _native_editor_assets(
         )
     from app.agents._schemas.media_overlay import validate_overlay_gcs_path  # noqa: PLC0415
 
+    # The phone compositor draws a picture's alpha itself. `media_overlay_alpha_enabled`
+    # guards only the cloud renderer's PNG-normalize + rgba composite path.
+    keeps_alpha = (
+        variant.get("render_destination") == "device" or settings.media_overlay_alpha_enabled
+    )
     for card in rows(variant.get("media_overlays")):
         if not isinstance(card, dict):
             continue
@@ -9445,14 +9450,7 @@ def _native_editor_assets(
                 "kind": "media_overlay",
                 "media_id": "overlay-" + hashlib.sha256(path.encode()).hexdigest(),
                 "source_url": url,
-                # A phone-lane card (derived from the pinned subtitled recipe,
-                # or persisted from a phone Save) keeps alpha the way the
-                # native compositor already renders it — no server flatten
-                # step is involved, so this doesn't need the cloud-only
-                # `media_overlay_alpha_enabled` flag (that flag guards the
-                # CLOUD renderer's PNG-normalize + rgba composite path).
-                "preserve_alpha": card.get("kind") == "image"
-                and (card.get("source") == "phone_lane" or settings.media_overlay_alpha_enabled),
+                "preserve_alpha": card.get("kind") == "image" and keeps_alpha,
             }
         )
     from app.services.phone_editor_sources import editor_visual_bindings  # noqa: PLC0415

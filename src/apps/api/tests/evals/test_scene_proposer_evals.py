@@ -61,7 +61,7 @@ def test_failure_list_control(control) -> None:
 
 def test_every_failure_row_has_a_control() -> None:
     covered = {c.failure for c in CONTROLS}
-    assert covered >= {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F12", "F13"}
+    assert covered >= {f"F{row}" for row in (*range(1, 10), *range(12, 17))}
 
 
 @pytest.mark.parametrize("talk", TALKS, ids=lambda t: t["id"])

@@ -95,6 +95,7 @@ from app.services.phone_rollout import (
     phone_voiceover_montage_sound_cues_supported,
     phone_voiceover_reaction_beats_supported,
     speaker_background_color_supported,
+    speaker_background_pause_unavailable_reason,
     speaker_background_supported,
     speaker_background_windows_supported,
     speaker_full_opening_planned_for,
@@ -425,6 +426,8 @@ def resolve_creator_manifest(
     runs_guided_voiceover: bool = True,
     chosen_format: str | None = None,
     speaker_background_pick: str | None = None,
+    speaker_background_pick_take_synced: bool = False,
+    speaker_background_superseded: Sequence[str] = (),
 ) -> ResolvedCreatorManifest:
     """Resolve a descriptive v1 manifest from server state and policy.
 
@@ -441,7 +444,9 @@ def resolve_creator_manifest(
     ``speaker_background_pick`` (KRI-1117) is the creator's explicit background chosen in the
     camera (``thread.state["speaker_background"]["media_id"]``). It is kept on the manifest
     only while the ``speaker_background`` capability is advertised, so every other manifest
-    stays byte-identical.
+    stays byte-identical. KRI-1752: ``speaker_background_pick_take_synced`` is kept only while
+    the pause gate is open too; ``speaker_background_superseded`` may travel without a pick
+    (the creator cleared a take-synced movie).
 
     ``render_program_for_intent`` and ``guided_edit_applicable`` are the same
     policy used by the existing plan-item/generative routes.  In particular,
@@ -1088,6 +1093,8 @@ def resolve_creator_manifest(
     ):
         capabilities["split_screen"] = _available()
     background_pick: str | None = None
+    background_take_synced = False
+    background_superseded: tuple[str, ...] = ()
     if is_phone_subtitled and not has_voiceover:
         # Advertised only when open (like `timed_cards`): a closed gate leaves the dict, both
         # hashes and the creator prompt exactly as they were before this lane existed.
@@ -1104,6 +1111,13 @@ def resolve_creator_manifest(
             if speaker_background_color_supported():
                 capabilities[CAPABILITY_SPEAKER_BACKGROUND_COLOR] = _available()
             background_pick = speaker_background_pick or None
+            background_take_synced = bool(
+                background_pick is not None
+                and speaker_background_pick_take_synced
+                and speaker_background_pause_unavailable_reason() is None
+            )
+            # Also without a pick: a cleared movie must not come back from an earlier strategy.
+            background_superseded = tuple(speaker_background_superseded)
     if has_voiceover and not runs_guided_voiceover:
         # KRI-598: runtime v2 downgraded every guided_voiceover_v1 strategy to the native
         # edit, losing what the contract carried (prod thread f77a5c16 lost a photo beat).
@@ -1172,6 +1186,10 @@ def resolve_creator_manifest(
         context_payload["chosen_format"] = song_default_format
     if background_pick is not None:
         context_payload["speaker_background_pick"] = background_pick
+    if background_take_synced:
+        context_payload["speaker_background_pick_take_synced"] = True
+    if background_superseded:
+        context_payload["speaker_background_superseded"] = list(background_superseded)
     context_hash = canonical_context_hash(context_payload)
     manifest = ResolvedCreatorManifest(
         item_id=item_id,
@@ -1182,6 +1200,8 @@ def resolve_creator_manifest(
         user_song=user_song_facts,
         chosen_format=song_default_format,
         speaker_background_pick=background_pick,
+        speaker_background_pick_take_synced=background_take_synced,
+        speaker_background_superseded=background_superseded,
         narration=resolved_narration,
         current_edit=resolved_edit,
         media=resolved_media,
@@ -1981,12 +2001,104 @@ def canonical_pool_media_id(value: object) -> str | None:
         return None
 
 
-def speaker_background_pick_from_state(state: object) -> str | None:
+# KRI-1752: the files a take-synced statement replaced, beside the pick so a clear keeps them.
+SPEAKER_BACKGROUND_REPLACED_STATE_KEY = "speaker_background_replaced"
+_MAX_REPLACED_BACKGROUNDS = 20
+
+
+@dataclass(frozen=True)
+class CameraBackgroundPick:
+    """What a thread's ``state`` says about the camera's background.
+
+    ``media_id`` is None after a clear that still has files to remember. ``superseded`` names
+    the files a strategy may no longer use (KRI-1752): every replaced one while there is a
+    pick, and only the take-synced ones after a clear.
+    """
+
+    media_id: str | None
+    take_synced: bool = False
+    superseded: tuple[str, ...] = ()
+
+
+def _replaced_backgrounds(state: Mapping[str, Any]) -> dict[str, bool]:
+    """``{media_id: was take-synced}``, oldest first."""
+
+    return {
+        media_id: row.get("take_synced") is True
+        for row in state.get(SPEAKER_BACKGROUND_REPLACED_STATE_KEY) or ()
+        if isinstance(row, Mapping)
+        and (media_id := canonical_pool_media_id(row.get("media_id"))) is not None
+    }
+
+
+def camera_background_pick(state: object) -> CameraBackgroundPick | None:
     """The background the creator picked in the camera, from a thread's ``state``, else None."""
 
-    pick = state.get(SPEAKER_BACKGROUND_STATE_KEY) if isinstance(state, Mapping) else None
-    media_id = pick.get("media_id") if isinstance(pick, Mapping) else None
-    return canonical_pool_media_id(media_id)
+    if not isinstance(state, Mapping):
+        return None
+    pick = state.get(SPEAKER_BACKGROUND_STATE_KEY)
+    pick = pick if isinstance(pick, Mapping) else {}
+    media_id = canonical_pool_media_id(pick.get("media_id"))
+    superseded = tuple(
+        replaced
+        for replaced, take_synced in _replaced_backgrounds(state).items()
+        if replaced != media_id and (media_id is not None or take_synced)
+    )
+    if media_id is None and not superseded:
+        return None
+    return CameraBackgroundPick(
+        media_id=media_id,
+        take_synced=media_id is not None and pick.get("take_synced") is True,
+        superseded=superseded,
+    )
+
+
+def speaker_background_pick_from_state(state: object) -> str | None:
+    """The picked media id alone (see `camera_background_pick`)."""
+
+    pick = camera_background_pick(state)
+    return pick.media_id if pick is not None else None
+
+
+def state_speaker_background(
+    state: Mapping[str, Any],
+    *,
+    media_id: str | None,
+    kind: str | None = None,
+    take_synced: bool = False,
+) -> dict[str, Any]:
+    """The thread ``state`` after the app states ``media_id`` (None clears).
+
+    A take-synced movie belongs to one take, so when either side of a statement is one, the
+    replaced file is remembered and a strategy still naming it is read as naming nothing.
+    A thread that never used a take-synced movie gets no new key.
+    """
+
+    after = dict(state)
+    before = camera_background_pick(state)
+    replaced = _replaced_backgrounds(state)
+    if (
+        before is not None
+        and before.media_id is not None
+        and (before.take_synced or (media_id is not None and take_synced))
+    ):
+        replaced.pop(before.media_id, None)
+        replaced[before.media_id] = before.take_synced
+    after.pop(SPEAKER_BACKGROUND_STATE_KEY, None)
+    after.pop(SPEAKER_BACKGROUND_REPLACED_STATE_KEY, None)
+    if media_id is not None:
+        replaced.pop(media_id, None)
+        after[SPEAKER_BACKGROUND_STATE_KEY] = {
+            "media_id": media_id,
+            "kind": kind,
+            **({"take_synced": True} if take_synced else {}),
+        }
+    if replaced:
+        after[SPEAKER_BACKGROUND_REPLACED_STATE_KEY] = [
+            {"media_id": old, **({"take_synced": True} if marked else {})}
+            for old, marked in list(replaced.items())[-_MAX_REPLACED_BACKGROUNDS:]
+        ]
+    return after
 
 
 SPEAKER_BACKGROUND_NOT_ALSO_A_POP_IN_NOTICE = (
@@ -2078,6 +2190,10 @@ def _repair_creator_speaker_background(
     ``speaker_frame`` other than ``full`` are kept only while the manifest advertises
     ``speaker_background_windows`` and otherwise stripped with ONE notice, the fill kept (S37).
     Every kept sequence entry is also taken out of the pop-ins like the fill (S43).
+
+    KRI-1752: an id the camera has since replaced (``speaker_background_superseded``) names no
+    choice, so the current pick takes its place; ``take_synced`` is set here and nowhere else,
+    when the kept fill is the take-synced pick itself.
     """
 
     wanted = strategy.background_media
@@ -2107,7 +2223,12 @@ def _repair_creator_speaker_background(
     notices: list[str] = []
     media: CreatorMediaRef | None = None
     start = 0.0
-    if wanted is not None and color is None:
+    replaced = frozenset(manifest.speaker_background_superseded)
+    if (
+        wanted is not None
+        and color is None
+        and canonical_pool_media_id(wanted.media_id) not in replaced
+    ):
         media = _speaker_background_media(manifest, wanted.media_id)
         start = wanted.source_start_s
         if media is None:
@@ -2133,7 +2254,12 @@ def _repair_creator_speaker_background(
             frame = wanted.speaker_frame
             lost = False
             for entry in wanted.sequence:
-                found = _speaker_background_media(manifest, entry.media_id)
+                entry_id: str | None = entry.media_id
+                if canonical_pool_media_id(entry_id) in replaced:
+                    if pick is None:
+                        continue
+                    entry_id = pick
+                found = _speaker_background_media(manifest, entry_id)
                 if found is None or found.kind not in phone_drawable_visual_kinds():
                     lost = True
                     continue
@@ -2202,9 +2328,15 @@ def _repair_creator_speaker_background(
             **opening_fields,
         )
     else:
+        take_synced = (
+            manifest.speaker_background_pick_take_synced
+            and media.kind == "video"
+            and canonical_pool_media_id(media.media_id) == canonical_pool_media_id(pick)
+        )
         fill = BackgroundMedia(
             media_id=media.media_id,
-            source_start_s=start if media.kind == "video" else 0.0,
+            source_start_s=start if media.kind == "video" and not take_synced else 0.0,
+            take_synced=take_synced,
             sequence=tuple(entries),
             cadence_s=cadence_s,
             speaker_frame=frame,
@@ -2808,6 +2940,10 @@ __all__ = [
     "CAPABILITY_BACKGROUND_FOCUS",
     "background_focus_open",
     "speaker_background_pick_from_state",
+    "CameraBackgroundPick",
+    "camera_background_pick",
+    "state_speaker_background",
+    "SPEAKER_BACKGROUND_REPLACED_STATE_KEY",
     "canonical_pool_media_id",
     "SPEAKER_BACKGROUND_STATE_KEY",
     "repair_creator_reaction_beats",

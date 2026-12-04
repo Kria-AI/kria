@@ -17,8 +17,12 @@ a design and a render), so a turn only starts them:
    (enqueue-only, never raises; no turn status, lease or promotion changes). ``run`` reads the asks
    from the plan the turn committed, so a turn that ended as another reply starts none:
 
-   * ``open``: the phone's open route with origin ``chat`` and her words as the request. One
-     proposer call, text only; the set waits for her pick like any other.
+   * ``open``: one proposer call (text only) on her words, with origin ``chat``. The ideas it
+     marks ``asked`` (the scene she named) are made at once, as before the first video
+     (KRI-1716, ``scene_set.asked_records``): their set is written already answered, rows
+     ``making``, and the phone's make loop makes and places them through the make route (the
+     daily limit, the budget and the frame check of any make). The rest is the one ask, for her
+     pick. A proposer that fails still writes the ask with no ideas, so she can write her own.
    * ``change``: records the change ``making`` with no lease (``scene_change.record_change``),
      fenced on the scene ``check`` saw. The phone's resume (``SceneSetCoordinator.reconcile``
      polls every ``making`` change with ``{}``) claims it on its next thread read, and the
@@ -30,7 +34,7 @@ Gate (``view``): the account's scene switch and the full-screen video card gate
 ``sceneSets`` at ``scene_set_min_client_protocol``). Closed: no ``scene`` family and no
 ``scenes`` section, so the copilot's prompt and tools are what they were.
 
-Failure list and guard: ``tests/kria/test_scene_chat_postgres.py`` (S1 to S14).
+Failure list and guard: ``tests/kria/test_scene_chat_postgres.py`` (S1 to S18).
 """
 
 from __future__ import annotations
@@ -59,12 +63,16 @@ CHAT_NAMESPACE = uuid.UUID("4f9c2e61-8a3d-5b17-9e40-6d1f8b2c7a95")
 
 
 class OpenScenes(BaseModel):
-    """Scene ideas built on her words, for her to pick."""
+    """Scenes built on her words: the ones she names made at once, the rest for her to pick."""
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["open"] = "open"
     set_id: uuid.UUID
     request: str = Field(min_length=1, max_length=scene_set.MAX_REQUEST_CHARS)
+
+    def set_ids(self) -> dict[scene_set.Planned, uuid.UUID]:
+        """The ask keeps the turn's set id; the scenes she names get one derived from it."""
+        return {"named": uuid.uuid5(CHAT_NAMESPACE, f"{self.set_id}:named"), "ideas": self.set_id}
 
 
 class ChangeScene(BaseModel):
@@ -330,11 +338,12 @@ async def check(
                     set_id=uuid.uuid5(CHAT_NAMESPACE, f"{turn_id}:open"), request=ask["request"]
                 )
             )
+            # Said before the proposer runs, so it holds for every outcome: the scene she named
+            # made at once, ideas for her pick, or a set she describes her own scene in.
             sentences.append(
                 say(
-                    en="I'll find scene ideas for that. Pick the ones you want when they show up "
-                    "here.",
-                    tr="Bunun için sahne fikirleri buluyorum. Burada görününce istediklerini seç.",
+                    en="Working on scenes for that. They'll show up here.",
+                    tr="Bunun için sahneler hazırlıyorum. Burada görünecekler.",
                 )
             )
             continue
@@ -414,7 +423,11 @@ async def run(db: AsyncSession, *, turn_id: uuid.UUID) -> list[str]:
 async def _open(
     db: AsyncSession, thread_id: uuid.UUID, owner_id: uuid.UUID, action: OpenScenes
 ) -> str:
-    existing, item_id = await scene_set.begin_open(db, str(thread_id), owner_id, action.set_id)
+    from app.services import scene_pictures  # noqa: PLC0415
+    from app.services.scene_ideas import SceneIdeas  # noqa: PLC0415
+
+    set_ids = action.set_ids()
+    existing, item_id = await scene_set.begin_open(db, str(thread_id), owner_id, *set_ids.values())
     if existing is not None:
         return "exists"
     backend = scene_backend.backend()
@@ -429,17 +442,21 @@ async def _open(
     except Exception:
         # She asked: the set still opens, with no ideas, so she can write her own.
         log.warning("scene_chat_propose_failed", thread_id=str(thread_id), exc_info=True)
-        from app.services.scene_ideas import SceneIdeas  # noqa: PLC0415
-
         ideas = SceneIdeas()
-    await scene_set.record_ideas(
-        db,
-        str(thread_id),
-        owner_id,
-        action.set_id,
+    asked_dropped = [dropped.reason for dropped in ideas.dropped if dropped.asked]
+    if asked_dropped:
+        log.info("scene_chat_asked_dropped", thread_id=str(thread_id), reasons=asked_dropped)
+    records = scene_set.asked_records(
         ideas,
         origin="chat",
         request=action.request,
+        max_pictures=scene_pictures.offer(owner_id),
+    )
+    await scene_set.record_sets(
+        db,
+        str(thread_id),
+        owner_id,
+        {str(set_ids[planned]): rec for planned, rec in records.items()},
     )
     return "opened"
 

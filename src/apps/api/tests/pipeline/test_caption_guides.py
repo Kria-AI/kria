@@ -1,7 +1,7 @@
 """Mirrored caption guides on the server (KRI-1703).
 
-The iPhone app draws a left-aligned caption with its LEFT edge at x 0.16, a right-aligned one
-with its RIGHT edge at x 0.84, a centred one at 0.5, and wraps side captions at most 0.68 wide.
+The iPhone app draws a left-aligned caption with its LEFT edge at x 0.22, a right-aligned one
+with its RIGHT edge at x 0.78, a centred one at 0.5, and wraps side captions at most 0.56 wide.
 Every place the server writes or defaults a CAPTION's horizontal anchor must say the same, or the
 preview and the export disagree. Titles, labels and pins keep their own anchors.
 """
@@ -15,7 +15,7 @@ from app.pipeline.phone_captions import caption_look_from_variant
 from app.pipeline.phone_text_style import _place
 from app.services import phone_text_styling as styling
 
-LEFT_X, CENTER_X, RIGHT_X, SIDE_WIDTH = 0.16, 0.5, 0.84, 0.68
+LEFT_X, CENTER_X, RIGHT_X, SIDE_WIDTH = 0.22, 0.5, 0.78, 0.56
 
 CUES = [
     {"text": "two words", "start_s": 0.0, "end_s": 2.0},
@@ -138,7 +138,7 @@ def test_the_asked_spot_zones_follow_the_guides():
 
 
 # The shared fit slides a corner row in by the animation sweep, so the anchor is a band rather
-# than a point: 0.06 and 0.82 before the slide, never the caption guides 0.16 / 0.84.
+# than a point: 0.06 and 0.82 before the slide, never the caption guides 0.22 / 0.78.
 @pytest.mark.parametrize("role", ["title", "label", "pinned"])
 @pytest.mark.parametrize(
     ("position", "alignment", "x_low", "x_high"),

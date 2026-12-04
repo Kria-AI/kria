@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PATH = Path(__file__).resolve().parents[1] / "upload_provenance.py"
 spec = importlib.util.spec_from_file_location("upload_provenance", PATH)
@@ -42,6 +43,33 @@ def attempt(id, end, upload="success", archive="success"):
             {"name": p.UPLOAD, "conclusion": upload},
         ],
     }
+
+
+class ProvenanceReadRetryTests(unittest.TestCase):
+    def test_transient_read_recovers_without_losing_stdout(self):
+        args = ("gh", "api", "fixture")
+        failures = [subprocess.CompletedProcess(args, 1, "", "gh: HTTP 502") for _ in range(2)]
+        with patch.object(p.subprocess, "run", side_effect=[*failures, subprocess.CompletedProcess(args, 0, "receipt", "")]) as run, patch.object(p.time, "sleep"):
+            self.assertEqual(p.command(*args), "receipt")
+        self.assertEqual(run.call_count, 3)
+
+    def test_not_found_and_non_github_failures_do_not_retry(self):
+        for args, message in [
+            (("gh", "api", "fixture"), "gh: HTTP 404"),
+            (("git", "merge-base", "fixture"), "connection reset"),
+        ]:
+            with self.subTest(args=args), patch.object(p.subprocess, "run", return_value=subprocess.CompletedProcess(args, 1, "", message)) as run, patch.object(p.sys, "stderr"):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    p.command(*args)
+                run.assert_called_once()
+
+    def test_persistent_502_fails_closed_after_three_reads(self):
+        args = ("gh", "api", "fixture")
+        failure = subprocess.CompletedProcess(args, 1, "", "gh: HTTP 502")
+        with patch.object(p.subprocess, "run", return_value=failure) as run, patch.object(p.time, "sleep"), patch.object(p.sys, "stderr"):
+            with self.assertRaises(subprocess.CalledProcessError):
+                p.command(*args)
+        self.assertEqual(run.call_count, 3)
 
 
 class ProvenanceTests(unittest.TestCase):

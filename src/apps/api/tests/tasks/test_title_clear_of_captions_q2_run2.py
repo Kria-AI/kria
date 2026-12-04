@@ -319,3 +319,45 @@ def test_nothing_changes_when_nothing_overlaps():
         canvas=CANVAS,
     )
     assert out == (rows, receipt, cues)
+
+
+@pytest.mark.parametrize(
+    "family,text",
+    [("Inter", "An example line with punctuation"), ("Satisfy", "İstanbul güzel bir şehir")],
+)
+def test_intro_avoids_caption_ink_in_the_font_actually_drawn(family, text):
+    import skia
+
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.phone_captions import (
+        PhoneCaptionLook,
+        caption_ink_box,
+        compile_caption_layers,
+    )
+
+    cues = [{"text": text, "start_s": 0.0, "end_s": 2.0}]
+    look = PhoneCaptionLook(font_family=family, text_size_px=78, max_width_frac=0.68)
+    layers = compile_caption_layers(
+        cues, canvas_width=1080, canvas_height=1920, look=look, single_line=True
+    )
+    expected = []
+    for layer in layers:
+        inks = []
+        for run in layer.runs:
+            filename = run.font_asset_id.removeprefix("font-")
+            face = skia.Typeface.MakeFromFile(str(Path(cloud.FONTS_DIR) / filename))
+            assert face is not None
+            if box := caption_ink_box(run, face):
+                inks.append(box)
+        expected.append(
+            NormalizedBox(
+                min(b[0] for b in inks) / 1080,
+                min(b[1] for b in inks) / 1920,
+                max(b[2] for b in inks) / 1080,
+                max(b[3] for b in inks) / 1920,
+            )
+        )
+    assert (
+        caption_boxes(cues, window=(0, 2), caption_style="sentence", canvas=CANVAS, look=look)
+        == expected
+    )

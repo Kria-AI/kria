@@ -1,7 +1,7 @@
 {
   "agent": "nova.compose.scene_designer",
   "prompt_version": "",
-  "prompt_sha": "d195c2688caa8953",
+  "prompt_sha": "45d675e7e154d2ec",
   "input": {
     "language": "tr",
     "prompt": "Uçakla treni karşılaştır",

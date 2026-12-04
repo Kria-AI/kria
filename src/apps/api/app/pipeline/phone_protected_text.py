@@ -397,6 +397,7 @@ def choose_caption_look(
             canvas_height=canvas.height,
             style=caption_style,
             look=look,
+            single_line=True,
         )
         worst_object = worst_face = 0.0
         colliding = object_lines = face_lines = 0
