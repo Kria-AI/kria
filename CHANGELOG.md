@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.129.0] - 2026-12-04
+
+### Changed
+- feat(overlays): plan up to 20 transcript pictures and place them all (KRI-1746) (#2667) <!-- release-pr: 2667 -->
+
 ## [0.91.128.0] - 2026-12-04
 
 ### Changed
