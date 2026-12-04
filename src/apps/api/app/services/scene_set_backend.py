@@ -47,12 +47,13 @@ under the card as the draft holds it now; Edit words renders the stored document
 and calls no model. ``undo_change`` swaps the earlier scene back.
 
 Outcomes (``SceneMade``): ``making`` while the operation renders or while a chat turn holds the
-draft; ``ready`` once the card is in the draft; ``failed`` (the creator may try again, a new
-attempt that designs again) for a refusal, a lost design, a failed render or a card the editor
-refused. Failure codes: ``scenes_unavailable``, ``scene_limit_reached``, ``not_editable``,
-``passage_gone`` (the video changed and no longer says the idea's words), ``no_room``,
-``budget_reached``, ``design_failed``, ``scene_not_designed``, the ``SceneRefused`` codes of
-``request_scene``, the render's own failure codes, ``scene_frames_failed`` and
+draft, and before the thread's first video once the scene is made (``waits_for_video``, with
+what its frame check did); ``ready`` once the card is in the draft; ``failed`` (the creator may
+try again, a new attempt that designs again) for a refusal, a lost design, a failed render or a
+card the editor refused. Failure codes: ``scenes_unavailable``, ``scene_limit_reached``,
+``not_editable``, ``passage_gone`` (the video changed and no longer says the idea's words),
+``no_room``, ``budget_reached``, ``design_failed``, ``scene_not_designed``, the ``SceneRefused``
+codes of ``request_scene``, the render's own failure codes, ``scene_frames_failed`` and
 ``placement_refused``.
 
 Failure list for the frames (KRI-1732, written before the code; ``tests/routes/
@@ -842,8 +843,10 @@ class SceneSetBackend:
         }
         if operation.state == "failed":
             return SceneMade("failed", failure_code=operation.failure_code, **made)
-        if before_video or operation.state != "ready" or operation.asset_id is None:
+        if operation.state != "ready" or operation.asset_id is None:
             return SceneMade("making", **made)
+        if before_video:
+            return SceneMade("making", waits_for_video=True, **made, **frames_outcome(renders))
         with sync_session() as db:
             try:
                 placed = (

@@ -11,14 +11,14 @@
       "check": "one ask, and the scene her request named is already picked",
       "ok": true,
       "evidence": {
-        "ff3d11b3-30ee-5575-9ca1-74a460f9be35": [
+        "88946b16-063c-5429-8dca-48e6167f9066": [
           "making",
           [
             "Our 4-3-3"
           ],
           4
         ],
-        "8096f54c-6410-50f9-a869-1cef3927f99b": [
+        "d509294c-97b6-55de-b55f-6421c4c91bf2": [
           "ideas",
           [
             "Three in a row",
@@ -69,6 +69,15 @@
       ]
     },
     {
+      "check": "a scene made before the video says it waits for the video",
+      "ok": true,
+      "evidence": {
+        "state": "making",
+        "waits_for_video": true,
+        "frames": "unchecked"
+      }
+    },
+    {
       "check": "each scene designed once",
       "ok": true,
       "evidence": [
@@ -85,6 +94,22 @@
       ]
     },
     {
+      "check": "asking only about the first scene made the picked one too, and both wait for the video",
+      "ok": true,
+      "evidence": [
+        [
+          "Our 4-3-3",
+          "making",
+          true
+        ],
+        [
+          "12 goals",
+          "making",
+          true
+        ]
+      ]
+    },
+    {
       "check": "no draft written before the video",
       "ok": true,
       "evidence": 0
@@ -94,7 +119,7 @@
       "ok": true,
       "evidence": [
         {
-          "asset_id": "b9213a63-7970-4ebb-8ef3-725140b4c675",
+          "asset_id": "2fd54b66-1370-4c91-8aba-0bb4f3f32e48",
           "window": [
             6.5,
             9.5
@@ -102,7 +127,7 @@
           "muted": true
         },
         {
-          "asset_id": "0c6d9f2e-4c44-4f17-b07e-97e2305852c2",
+          "asset_id": "85cf7b02-7d99-42d3-9d22-fc6c78136097",
           "window": [
             10.1,
             13.1
@@ -143,15 +168,15 @@
       "evidence": {
         "placed": [
           {
-            "scene_id": "0fe82960-f7d5-4a9e-8cad-de66f25fe272",
-            "card_id": "scene-082975c6-ed4a-451d-b1e9-4e94a98d9a19",
+            "scene_id": "72a77c9c-53b4-4097-8ebc-c3cd3c3eccd9",
+            "card_id": "scene-daa415ac-7227-4802-9551-1f065c0e49c4",
             "start_s": 6.5,
             "end_s": 9.5,
             "regrounded": true
           },
           {
-            "scene_id": "8dc3b08b-1ce2-4986-99fa-b90ef2e03b17",
-            "card_id": "scene-f33c57e3-9170-4e6a-8c37-08b5b711f377",
+            "scene_id": "73a4ad18-f99b-4742-964a-e86a23e425a9",
+            "card_id": "scene-05b2d824-95bd-40ff-b3d1-d0faea25c4ac",
             "start_s": 10.1,
             "end_s": 13.1,
             "regrounded": true
@@ -169,7 +194,7 @@
           [
             "Our 4-3-3",
             "ready",
-            "scene-082975c6-ed4a-451d-b1e9-4e94a98d9a19"
+            "scene-daa415ac-7227-4802-9551-1f065c0e49c4"
           ],
           [
             "Three in a row",
@@ -179,7 +204,7 @@
           [
             "12 goals",
             "ready",
-            "scene-f33c57e3-9170-4e6a-8c37-08b5b711f377"
+            "scene-05b2d824-95bd-40ff-b3d1-d0faea25c4ac"
           ],
           [
             "Training days",
@@ -193,14 +218,14 @@
       "check": "no second set is offered for the first video",
       "ok": true,
       "evidence": [
-        "8096f54c-6410-50f9-a869-1cef3927f99b",
-        "ff3d11b3-30ee-5575-9ca1-74a460f9be35"
+        "88946b16-063c-5429-8dca-48e6167f9066",
+        "d509294c-97b6-55de-b55f-6421c4c91bf2"
       ]
     }
   ],
   "first_video_scenes": [
     {
-      "asset_id": "b9213a63-7970-4ebb-8ef3-725140b4c675",
+      "asset_id": "2fd54b66-1370-4c91-8aba-0bb4f3f32e48",
       "window": [
         6.5,
         9.5
@@ -208,7 +233,7 @@
       "muted": true
     },
     {
-      "asset_id": "0c6d9f2e-4c44-4f17-b07e-97e2305852c2",
+      "asset_id": "85cf7b02-7d99-42d3-9d22-fc6c78136097",
       "window": [
         10.1,
         13.1
@@ -218,12 +243,12 @@
   ],
   "operations": [
     {
-      "id": "082975c6-ed4a-451d-b1e9-4e94a98d9a19",
+      "id": "daa415ac-7227-4802-9551-1f065c0e49c4",
       "state": "ready",
       "prompt": "The 4-3-3 drawn on a pitch"
     },
     {
-      "id": "f33c57e3-9170-4e6a-8c37-08b5b711f377",
+      "id": "05b2d824-95bd-40ff-b3d1-d0faea25c4ac",
       "state": "ready",
       "prompt": "A big 12 on a scoreboard"
     }

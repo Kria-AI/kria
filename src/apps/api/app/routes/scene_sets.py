@@ -88,9 +88,36 @@ async def make_scene(
     client_protocol: KriaClientProtocol = None,
 ):
     """Make one picked scene, repeat a request that was cut off or poll one still in flight, or
-    retry a failed one. A relaunch repeats it for every scene still ``making``."""
+    retry a failed one. A relaunch repeats it for every scene still ``making``.
+
+    A scene made before the thread's first video answers ``waits_for_video``, and that answer
+    also takes one step of the next planned row (KRI-1716): a build that makes one scene of a
+    set at a time keeps asking about the waiting one, and would never start the next."""
     backend = scene_set.admit(user.id, native_client, client_protocol)
     owner_id = user.id
+    view, made = await _make(db, backend, owner_id, thread_id, set_id, scene_id)
+    if made is None or not made.waits_for_video:
+        return view
+    try:
+        following = await scene_set.next_planned(db, thread_id, owner_id)
+        if following is None:
+            return view
+        after, _ = await _make(db, backend, owner_id, thread_id, *following)
+    except Exception:
+        log.warning("scene_set_next_planned_failed", thread_id=thread_id, exc_info=True)
+        return view
+    return after if after.set_id == view.set_id else view
+
+
+async def _make(
+    db: AsyncSession,
+    backend: scene_backend.SceneBackend,
+    owner_id: uuid.UUID,
+    thread_id: str,
+    set_id: uuid.UUID,
+    scene_id: uuid.UUID,
+) -> tuple[SceneSetEvent, scene_backend.SceneMade | None]:
+    """One step of one row's make; no outcome when the row needs none (or waits on a lease)."""
     done, spec, attempt, item_id = await scene_set.begin_make(
         db,
         thread_id,
@@ -102,7 +129,7 @@ async def make_scene(
         ),
     )
     if done is not None:
-        return done
+        return done, None
     made = await run_in_threadpool(
         lambda: backend.make_scene(
             owner_id=owner_id,
@@ -111,9 +138,10 @@ async def make_scene(
             event_id=scene_set.attempt_event_id(str(set_id), str(scene_id), attempt),
         )
     )
-    return await scene_set.finish_make(
+    view = await scene_set.finish_make(
         db, thread_id, owner_id, set_id, scene_id, attempt, made=made
     )
+    return view, made
 
 
 @thread_router.post(
