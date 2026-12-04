@@ -16,8 +16,9 @@ Failure list (written before the code; each row is a test below):
       exactly that card (the other stays) and undoing twice changes the draft once.
   W3  a line Kria wrote never grounds its own figure: the same answer that the creator's edited
       line lets through is refused, repaired once, and the scene falls back to her words.
-  W4  a scene that could not be made costs no design: the daily limit or a closed full-screen
-      card fails the row before the designer is called, and the row can be tried again.
+  W4  a scene that could not be made costs no design: the daily limit fails the row before the
+      designer is called, and a closed full-screen card closes the scene routes (404, KRI-1731);
+      either way the row can be tried again.
   W5  the designer fails (provider error, budget stop, nothing designed): the row fails, can be
       tried again, and no operation is recorded.
   W6  a double make (a relaunch while the paid design runs) waits for the first: one design,
@@ -35,6 +36,10 @@ Failure list (written before the code; each row is a test below):
   W14 the backend is registered only while the scene switch is on.
   W15 a card on top of the video is taken too: a Save refuses a full-screen card over any card,
       so no idea is offered over it and no scene is placed over it.
+  W16 (KRI-1715) a ``segment`` idea pauses the take at the end of its sentence for a build that
+      shows a paused take: the draft moves her captions and cards after it by the scene, the
+      Save plays the scene on the main track, silent, and Undo closes the gap. A build that does
+      not name ``sceneSegments`` gets the scene as a cover over its quote, as before.
 """
 
 from __future__ import annotations
@@ -193,8 +198,9 @@ async def test_w4_a_scene_that_cannot_be_made_costs_no_design(world, monkeypatch
     )
     monkeypatch.setattr(settings, "generated_scenes_daily_limit", 20)
     monkeypatch.setattr(settings, "phone_subtitled_fullscreen_overlays_enabled", False)
-    refused = _row(await chain.make(world, set_id, row.id), row.id)
-    assert refused.error_code == "scenes_unavailable"
+    with pytest.raises(HTTPException) as closed:
+        await chain.make(world, set_id, row.id)
+    assert closed.value.status_code == 404
     assert world.replay.designer_payloads == [] and chain.operations(world) == []
 
     monkeypatch.setattr(settings, "phone_subtitled_fullscreen_overlays_enabled", True)
@@ -263,7 +269,7 @@ async def test_w6_a_repeat_while_a_retry_designs_waits_too(world):
     (row,) = (s for s in view.scenes if s.state == "making")
     await chain.make(world, set_id, row.id)
 
-    def broken(doc, out_path):  # noqa: ANN001, ANN202
+    def broken(doc, out_path, **_):  # noqa: ANN001, ANN003, ANN202
         raise RuntimeError("renderer crashed")
 
     chain.render_pending(world, render=broken)
@@ -401,7 +407,7 @@ async def test_w11_a_failed_render_retries_as_a_new_attempt(world):
     (row,) = (s for s in view.scenes if s.state == "making")
     await chain.make(world, set_id, row.id)
 
-    def broken(doc, out_path):  # noqa: ANN001, ANN202
+    def broken(doc, out_path, **_):  # noqa: ANN001, ANN003, ANN202
         raise RuntimeError("renderer crashed")
 
     chain.render_pending(world, render=broken)
@@ -480,3 +486,98 @@ async def test_w15_a_card_on_top_of_the_video_is_taken_too(world):
     set_id = scene_set.server_set_id(world.thread_id, chain.GENERATION)
     ideas = (await chain.open_set(world, set_id)).scenes
     assert "Three in a row" not in [i.title for i in ideas]
+
+
+# ── W16 ────────────────────────────────────────────────────────────────────────────
+
+
+def _segment_ideas(world) -> None:  # noqa: ANN001
+    ideas = [dict(idea) for idea in chain.IDEAS["ideas"]]
+    ideas[1]["mode"] = "segment"  # "Our coach moved us to a 4-3-3 formation." 6.2-9.6
+    world.replay.ideas = {"ideas": ideas}
+
+
+def _segment_build(monkeypatch, *, names_it: bool) -> None:  # noqa: ANN001
+    from app.services.client_protocol import (  # noqa: PLC0415
+        SCENE_SEGMENTS_FEATURE,
+        SCENE_SETS_FEATURE,
+        set_client_features,
+        set_client_protocol,
+    )
+
+    set_client_protocol(settings.scene_segments_min_client_protocol)
+    set_client_features([SCENE_SETS_FEATURE, *([SCENE_SEGMENTS_FEATURE] if names_it else [])])
+
+
+def _head_payload(world) -> dict:  # noqa: ANN001
+    return (chain.head(world).snapshot_json or {}).get("editor_payload") or {}
+
+
+async def test_w16_a_segment_idea_pauses_the_take_and_undo_closes_the_gap(world, monkeypatch):
+    from app.services.device_render import device_status  # noqa: PLC0415
+    from tests.e2e_suggestions.test_r9_place_generated_image import (  # noqa: PLC0415
+        commit,
+        load_job,
+    )
+
+    _segment_ideas(world)
+    _segment_build(monkeypatch, names_it=True)
+    # This edit has no cleanup cut, so its captions are on the take's own seconds.
+    _replace_variant(world, caption_cues=chain.cues())
+    set_id, view = await _opened(world, picks=[(1, None)])
+    (row,) = (s for s in view.scenes if s.state == "making")
+    assert row.mode == "segment"
+    placed = _row(await _made(world, set_id, row.id), row.id)
+    assert placed.state == "ready"
+    (operation,) = chain.operations(world)
+    length = operation.scene_doc["duration_frames"] / 30
+
+    payload = _head_payload(world)
+    (segment,) = [c for c in payload["media_overlays"] if c.get("display_mode") == "segment"]
+    # The end of her sentence (9.6), held half the 0.2 s silence after it.
+    assert segment["start_s"] == 9.7
+    assert segment["end_s"] == pytest.approx(9.7 + length)
+    assert segment["id"] == placed.placement_id
+    full = next(c for c in payload["media_overlays"] if c["id"] == "card-fullscreen")
+    assert (full["start_s"], full["end_s"]) == pytest.approx((17.0 + length, 18.5 + length))
+    cue_starts = [c["start_s"] for c in payload["caption_cues"]]
+    assert cue_starts[:3] == [0.0, 2.6, 6.2], "captions before the pause stay"
+    assert cue_starts[3:] == pytest.approx([9.8 + length, 13.4 + length, 17.0 + length])
+
+    job = load_job(world)
+    commit(
+        job,
+        world,
+        media_overlays=payload["media_overlays"],
+        caption_cues=payload["caption_cues"],
+    )
+    main = next(
+        t for t in device_status(job, "subtitled").request.recipe.tracks if t.id == "subtitled"
+    )
+    scene = next(c for c in main.clips if c.id.startswith("insert-"))
+    assert (round(scene.timeline_start, 3), scene.volume) == (9.7, 0)
+    assert scene.source_duration == pytest.approx(length)
+    assert device_status(job, "subtitled").request.recipe.duration == pytest.approx(
+        chain.TAKE_S + length
+    )
+
+    await chain.undo(world, set_id, row.id)
+    payload = _head_payload(world)
+    assert not [c for c in payload["media_overlays"] if c.get("display_mode") == "segment"]
+    full = next(c for c in payload["media_overlays"] if c["id"] == "card-fullscreen")
+    assert (full["start_s"], full["end_s"]) == pytest.approx((17.0, 18.5))
+    assert payload["caption_cues"][3]["start_s"] == pytest.approx(9.8)
+
+
+async def test_w16_a_build_that_does_not_show_a_paused_take_gets_a_cover(world, monkeypatch):
+    _segment_ideas(world)
+    _segment_build(monkeypatch, names_it=False)
+    set_id, view = await _opened(world, picks=[(1, None)])
+    (row,) = (s for s in view.scenes if s.state == "making")
+    placed = _row(await _made(world, set_id, row.id), row.id)
+    assert placed.state == "ready"
+    card = next(c for c in chain.scene_cards(world) if c["id"] == placed.placement_id)
+    assert (card["start_s"], card["end_s"]) == (6.2, 9.2)
+    assert not [
+        c for c in _head_payload(world)["media_overlays"] if c.get("display_mode") == "segment"
+    ]

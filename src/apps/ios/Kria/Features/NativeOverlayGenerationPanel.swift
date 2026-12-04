@@ -22,6 +22,8 @@ struct NativeOverlayGenerationPanel: View {
     @State private var generationRowID: String?
     @State private var work: Task<Void, Never>?
     @State private var availabilityTask: Task<Void, Never>?
+    @State private var makingAll = 0
+    @State private var batchNotice: String?
 
     private var generationAvailable: Bool { availability == .available }
 
@@ -111,7 +113,7 @@ struct NativeOverlayGenerationPanel: View {
                         .background(KriaColor.line.opacity(0.25), in: RoundedRectangle(cornerRadius: 14))
                         .focused($editingPrompt).disabled(busy).accessibilityIdentifier("overlay-generation-prompt")
                 } else {
-                    Text("Kria chooses a few overlays from your video and finds their moments.")
+                    Text("Kria picks moments from what you say and makes a picture or text for each.")
                         .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
                 }
                 Button(action: onReference) { Label("Add reference", systemImage: "plus") }
@@ -125,11 +127,20 @@ struct NativeOverlayGenerationPanel: View {
                     .disabled(busy || !generationAvailable || (mode == .prompt && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || prompt.count > 1500 || tasteNotes.count > 800)
                     .accessibilityIdentifier("overlay-generation-plan")
                 if busy {
-                    ProgressView("Finding the right moment…")
+                    ProgressView(makingAll > 1 ? String(localized: "Making \(makingAll) pictures…")
+                        : makingAll == 1 ? String(localized: "Making the picture…") : String(localized: "Finding the right moment…"))
                     Button("Stop waiting") { work?.cancel(); persist() }
                 }
                 if let plan {
                     if !plan.message.isEmpty { Text(plan.message).font(KriaFont.body(13)).accessibilityIdentifier("overlay-generation-message") }
+                    if mode == .automatic, !unplaced(plan).isEmpty {
+                        Button { makeAndPlaceAll() } label: { Text("Make and place all").frame(maxWidth: .infinity) }
+                            .buttonStyle(KriaPrimaryButtonStyle())
+                            .disabled(busy || stale || (!generationAvailable && unplaced(plan).contains { $0.kind == .image }))
+                            .accessibilityIdentifier("overlay-generation-place-all")
+                    }
+                    if let batchNotice { Text(batchNotice).font(KriaFont.body(12)).foregroundStyle(KriaColor.failureText)
+                        .accessibilityIdentifier("overlay-generation-place-all-notice") }
                     ForEach(plan.overlays) { row in
                         proposalView(row)
                     }
@@ -224,8 +235,9 @@ struct NativeOverlayGenerationPanel: View {
                 try Task.checkCancellation()
                 if let plan { previousPlans.append(plan) }
                 plan = value
+                batchNotice = nil
                 persist()
-                if let first = value.overlays.first, first.kind == .image, generationAvailable { busy = false; use(first) }
+                if mode == .prompt, let first = value.overlays.first, first.kind == .image, generationAvailable { busy = false; use(first) }
             } catch is CancellationError { }
             catch { self.error = String(localized: "Couldn’t plan overlays. \(error.localizedDescription)") }
         }
@@ -254,6 +266,38 @@ struct NativeOverlayGenerationPanel: View {
                 onAdded(row)
             } catch is CancellationError { }
             catch { self.error = String(localized: "Couldn’t add this overlay. Your preview is preserved. \(error.localizedDescription)") }
+        }
+    }
+
+    private func unplaced(_ plan: OverlayPlan) -> [OverlayProposal] {
+        plan.overlays.filter { !session.containsOverlayProposal($0.id) }
+    }
+
+    private func makeAndPlaceAll() {
+        guard let plan, !busy, !stale, let accountID = recoveryAccountID, let itemID = session.visualItemID else { return }
+        let api = session.overlayGenerationAPI ?? model.api
+        busy = true
+        error = nil
+        batchNotice = nil
+        makingAll = unplaced(plan).filter { $0.kind == .image }.count
+        work = Task { @MainActor in
+            defer { busy = false; makingAll = 0 }
+            do {
+                let outcome = try await OverlayBatch.makeAndPlace(plan: plan, session: session) { row in
+                    try await OverlayBatch.makeImage(row, api: api, itemID: itemID, accountID: accountID)
+                }
+                OverlayBatch.forgetRequests(of: outcome.placed, itemID: itemID, accountID: accountID)
+                if !outcome.placed.isEmpty { try? recordApplied() }
+                await session.prepareSourcePreview()
+                if outcome.failed == 0, outcome.noRoom == 0, let first = outcome.placed.min(by: { $0.startS < $1.startS }) {
+                    onAdded(first)
+                } else if outcome.noRoom > 0 {
+                    batchNotice = String(localized: "Placed \(outcome.placed.count). This edit holds 20 visuals, so \(outcome.noRoom) were left out.")
+                } else {
+                    batchNotice = String(localized: "Placed \(outcome.placed.count). \(outcome.failed) couldn’t be made. Tap Make and place all to try those again.")
+                }
+            } catch is CancellationError { }
+            catch { self.error = String(localized: "Couldn’t place these overlays. \(error.localizedDescription)") }
         }
     }
 

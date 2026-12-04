@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from app.services.scene_ideas import SceneIdeas
 
@@ -21,8 +21,9 @@ MadeState = Literal["ready", "making", "failed", "unknown"]
 
 class ScenesNotOffered(Exception):
     """``propose_ideas`` for an item that cannot take a scene (not a phone Talking edit, or no
-    full-screen video card for the account). A refusal, not a failure: the server open writes
-    nothing and says so, the open route answers like any proposer failure."""
+    full-screen video card for the account). A refusal, not a failure: the server open and a
+    chat ask write nothing and say so, and the open route answers 502. Any other proposer
+    failure still opens a set with no ideas on the open route and on a chat ask."""
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,11 @@ class SceneSpec:
     length_s: float | None
     own: bool
     prompt_by_creator: bool
+    # Generated pictures she agreed to on the card (KRI-1714); 0: none may be made.
+    pictures: int = 0
+    # KRI-1731: an own row's ``start_s``/``length_s`` were booked for this attempt by the set
+    # (``choose_window``, under its lock, before the design): the make designs and places there.
+    window_booked: bool = False
 
 
 @dataclass(frozen=True)
@@ -49,7 +55,10 @@ class SceneMade:
     have been paid and is never made again. ``placement_id`` names the reversible draft change
     that ``undo_scene`` takes back. ``start_s``/``length_s`` is where the scene plays on the take
     clock once the maker chose it (an own row has no window until then); the set keeps it, so
-    every later poll places the scene over the passage it was designed for."""
+    every later poll places the scene over the passage it was designed for. ``pictures_made``
+    and ``pictures_note`` say how many generated pictures the scene draws and, when one it asked
+    for is missing, why (KRI-1714). ``frames`` and ``frames_codes`` say what the frame check did
+    (KRI-1732)."""
 
     state: MadeState
     operation_id: uuid.UUID | None = None
@@ -57,6 +66,41 @@ class SceneMade:
     failure_code: str | None = None
     start_s: float | None = None
     length_s: float | None = None
+    pictures_made: int = 0
+    pictures_note: str | None = None
+    # KRI-1732: what the frame check did to the scene that is shown (``pass``, ``remade``,
+    # ``fallback``, ``unchecked``), and the codes behind it; None for a scene made without one.
+    frames: str | None = None
+    frames_codes: tuple[str, ...] = ()
+
+
+ChangeKind = Literal["prompt", "again", "words"]
+
+
+@dataclass(frozen=True)
+class SceneChange:
+    """A new scene for a placed one (KRI-1713). ``prompt`` and ``again`` design it again for the
+    words under the card's window as it is now; ``words`` renders the stored document with
+    ``words`` (key, text) set, with no model. The card ``card_id`` keeps its window and shows the
+    new scene once it is ready."""
+
+    kind: ChangeKind
+    card_id: str
+    from_operation_id: uuid.UUID
+    prompt: str
+    prompt_by_creator: bool
+    title: str
+    words: tuple[tuple[str, str], ...] = ()
+    pictures: int = 0
+
+
+class ChangeRefused(Exception):
+    """Undo of a change cannot be done: ``scene_gone`` (the card was taken out or shows
+    something else) or ``placement_refused``."""
+
+    def __init__(self, code: str) -> None:
+        self.code = code
+        super().__init__(code)
 
 
 class SceneBackend(Protocol):
@@ -73,8 +117,49 @@ class SceneBackend(Protocol):
         again. Never raises: a refusal is a ``failed`` result."""
         ...
 
+    def choose_window(
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        taken: tuple[tuple[float, float], ...],
+    ) -> tuple[float, float] | str | None:
+        """Where an own prompt would play now (KRI-1731): ``(start_s, length_s)`` on the take
+        clock, the first free sentence clear of every card and of ``taken`` (the windows the
+        thread's other scenes being made hold); else the failure code (``no_room``, a
+        placement refusal). None when the backend places own scenes itself (a Montage clip).
+        Sync, quick and model-free: the set calls it while it holds the thread lock, so it only
+        reads and never takes that lock."""
+        ...
+
     def undo_scene(self, *, owner_id: uuid.UUID, item_id: uuid.UUID, placement_id: str) -> None:
         """Take the placed scene back out of the draft. Idempotent. Raises when it cannot."""
+        ...
+
+    def scene_doc(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, operation_id: uuid.UUID
+    ) -> dict[str, Any]:
+        """The checked document a made scene was rendered from. Raises ``LookupError``."""
+        ...
+
+    def change_scene(
+        self, *, owner_id: uuid.UUID, item_id: uuid.UUID, change: SceneChange, event_id: uuid.UUID
+    ) -> SceneMade:
+        """Make the new scene and show it in the card. Polls like ``make_scene``: ``event_id``
+        is derived from the change, so a repeat follows its operation. Never raises."""
+        ...
+
+    def undo_change(
+        self,
+        *,
+        owner_id: uuid.UUID,
+        item_id: uuid.UUID,
+        card_id: str,
+        from_operation_id: uuid.UUID,
+        to_operation_id: uuid.UUID,
+    ) -> None:
+        """The card shows the earlier scene again. Idempotent. Raises ``ChangeRefused``, or
+        anything else when it cannot right now."""
         ...
 
 

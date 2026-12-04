@@ -457,6 +457,10 @@
       "source": "default",
       "value": false
     },
+    "generated_scene_pictures_enabled": {
+      "source": "default",
+      "value": false
+    },
     "generated_scenes_enabled": {
       "source": "default",
       "value": false
@@ -640,6 +644,10 @@
     "kria_error_honesty_enabled": {
       "source": "default",
       "value": true
+    },
+    "kria_first_render_title_ask_enabled": {
+      "source": "default",
+      "value": false
     },
     "kria_german_replies_enabled": {
       "source": "default",
@@ -1438,6 +1446,14 @@
     "route_registry_enabled": {
       "source": "default",
       "value": true
+    },
+    "scene_clips_min_client_protocol": {
+      "source": "default",
+      "value": 999
+    },
+    "scene_segments_min_client_protocol": {
+      "source": "default",
+      "value": 69
     },
     "scene_set_min_client_protocol": {
       "source": "default",

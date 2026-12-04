@@ -85,6 +85,8 @@ _PORTABLE_FAMILIES = {
     # KRI-1562: the library song under a phone Talking edit (`talking_song_open`).
     "music_library",
     "overlay",
+    # KRI-1715: a made scene as its own part of a phone Talking video (`scene_segments_open`).
+    "scene_segment",
     "sfx",
     "speaker_sections",
     "text",
@@ -1147,6 +1149,10 @@ def _allowed_families(job: Any, variant: dict[str, Any]) -> list[str]:
         and isinstance(variant.get("media_overlays"), list)
     ):
         families.append("overlay")
+        from app.agents.editor_ops_v2.scene_segments import scene_segments_open  # noqa: PLC0415
+
+        if scene_segments_open(job, variant):
+            families.append("scene_segment")
     if timed_overlay_repair_available(job, variant):
         families.append("timed_overlay")
     if caps.get("camera_effects") is True and not on_device:
@@ -1356,7 +1362,11 @@ def _overlay_snapshot(
             "id": row.get("id"),
             "kind": "video" if row.get("kind") == "video" else "image",
             "position": "custom",
-            "display_mode": "fullscreen" if row.get("display_mode") == "fullscreen" else "pip",
+            "display_mode": (
+                row["display_mode"]
+                if row.get("display_mode") in ("fullscreen", "segment")
+                else "pip"
+            ),
         }
         card.update({key: row.get(key) for key in _OVERLAY_SNAPSHOT_FIELDS})
         if tilt:
@@ -1711,6 +1721,39 @@ def derived_phone_overlays(job: Any, variant: dict[str, Any]) -> list[dict[str, 
         getattr(job, "assembly_plan", None) or {}, variant
     )
     rows = (projected or {}).get("media_overlays")
+    return [dict(row) for row in rows if isinstance(row, dict)] if rows is not None else None
+
+
+def derived_phone_sound_effects(job: Any, variant: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """A phone Talking or Voiceover edit's sound effects as the editor shows them before a Save.
+
+    Until a Save persists ``sound_effects`` the effects live only in the pinned device recipe
+    (the HTTP read paths project them the same way,
+    `_augment_variant_with_phone_subtitled_editor_sections`); the chat base must index the same
+    rows, or ``sfx`` stays withheld (`_sfx_base_missing`). None when the variant is neither
+    lane's or its lanes are closed.
+    """
+    from app.config import settings as app_settings  # noqa: PLC0415
+    from app.services.phone_rollout import (  # noqa: PLC0415
+        phone_subtitled_editor_lanes_supported,
+        phone_voiceover_editor_lanes_supported,
+    )
+    from app.services.phone_subtitled_editor import (  # noqa: PLC0415
+        project_phone_subtitled_editor_sections,
+    )
+
+    if is_phone_subtitled_editor_variant(variant):
+        lanes_open = phone_subtitled_editor_lanes_supported()
+    elif is_phone_voiceover_lane_variant(variant):
+        lanes_open = phone_voiceover_editor_lanes_supported()
+    else:
+        return None
+    if not (app_settings.sound_effects_enabled and lanes_open):
+        return None
+    projected = project_phone_subtitled_editor_sections(
+        getattr(job, "assembly_plan", None) or {}, variant
+    )
+    rows = (projected or {}).get("sound_effects")
     return [dict(row) for row in rows if isinstance(row, dict)] if rows is not None else None
 
 
@@ -2432,6 +2475,12 @@ def build_editor_snapshot(
             marks = _beat_marks(variant, duration, music_beats.get("beats"))
             if marks:
                 snapshot["beat_marks"] = marks
+    scenes = clip_context.get("chat_scenes")
+    if isinstance(scenes, dict):
+        # KRI-1730: ask for scenes and change a made one, only where the planner found chat
+        # scenes open for this account, its build and this edit (`app.kria.scene_chat.view`).
+        snapshot["allowed_op_families"] = [*snapshot["allowed_op_families"], "scene"]
+        snapshot["scenes"] = scenes
     # KRI-219: server-built snapshots ONLY (the web drawer builds its own in
     # snapshot.ts and never carries this). Unlocks v2 ops + their prompt
     # fragments in EditCopilot; see app/agents/editor_ops_v2.
@@ -2718,6 +2767,12 @@ def project_editor_draft(
     for key in ("sound_effects", "camera_effects", "drawings"):
         if payload.get(key) is not None:
             projected[key] = copy.deepcopy(payload[key])
+    # A never-Saved phone edit has no `sound_effects` key. Derive it from the pinned recipe so an
+    # add or patch indexes the effects already playing (`_sfx_base_missing` withholds `sfx`).
+    if job is not None and "sound_effects" not in projected:
+        derived_sfx = derived_phone_sound_effects(job, projected)
+        if derived_sfx is not None:
+            projected["sound_effects"] = derived_sfx
     # KRI-661: a Talking edit's picture cards. The client's unsaved lane wins; otherwise a
     # never-Saved edit derives them from its pinned recipe so chat indexes what Save sees.
     if isinstance(payload.get("media_overlays"), list):
@@ -4236,6 +4291,13 @@ def compile_editor_ops(
             from app.agents.editor_ops_v2.split_screen import validate_state
 
             validate_state(state)
+        from app.services.scene_clips import changed_scene_slot, scene_sources  # noqa: PLC0415
+
+        # KRI-1717: a scene clip of a Montage plays whole; the Save would refuse the draft.
+        if scene_sources(variant) and changed_scene_slot(
+            variant, state.slots, (_guided_v2_revision(job, variant) or {}).get("sources") or []
+        ):
+            raise KriaEditorOpError("A scene plays its whole length -- take it out to change it")
 
     if sequence_ops:
         from app.services.authored_text_fit import _segments

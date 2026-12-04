@@ -2244,6 +2244,68 @@ class IntroLookOffer:
     canvas: Canvas = PORTRAIT
 
 
+def _look_ask_target(
+    strategy: Mapping[str, Any],
+    media_snapshot: Mapping[str, Any] | None,
+    cap: ChoiceCapability,
+    brief: Any,
+) -> tuple[Any, dict[str, Any] | None] | None:
+    """The route that draws the draft's title with an asked look (`intro_look_fit.LookTarget`)
+    and the text policy it is styled under, or ``None`` where no look is asked. The switches are
+    read first, so a closed feature never resolves a route."""
+    from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
+    from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
+    from app.services.phone_text_styling import asked_text_policy  # noqa: PLC0415
+
+    if (
+        cap.creator_id is None
+        or cap.thread_id is None
+        or not pick.intro_look_open(cap.creator_id, cap.client_protocol)
+    ):
+        return None
+    target = fit.look_target(
+        creator_id=cap.creator_id, strategy=strategy, brief=brief, media=media_snapshot
+    )
+    if target is None:
+        return None
+    policy = asked_text_policy(
+        dict(strategy), cap.creator_request, client_protocol=cap.client_protocol
+    )
+    if not pick.intro_look_applies(
+        route=target.family,
+        user_id=cap.creator_id,
+        title=target.title,
+        policy=policy,
+        strategy=strategy,
+        client_protocol=cap.client_protocol,
+    ):
+        return None
+    return target, policy
+
+
+# KRI-1736: one plain line, the title the offer asks the look's gates about before she has one.
+_TITLE_OFFER_PROBE = "Your title"
+
+
+def opening_title_offer_open(
+    strategy: Mapping[str, Any],
+    media_snapshot: Mapping[str, Any] | None,
+    cap: ChoiceCapability,
+    brief: Any = None,
+) -> bool:
+    """KRI-1736: would this untitled draft's title be asked its intro look on Talking? The look
+    question's own gates, read for a one-line title, so a title is offered only where its look
+    question follows. Never raises."""
+    try:
+        asked = _look_ask_target(
+            {**strategy, "opening_title": _TITLE_OFFER_PROBE}, media_snapshot, cap, brief
+        )
+    except Exception:  # noqa: BLE001 - an offer never holds up the turn
+        log.exception("kria_title_offer_check_failed")
+        return False
+    return asked is not None and asked[0].family == "talking"
+
+
 def intro_look_offer(
     strategy: Mapping[str, Any],
     media_snapshot: Mapping[str, Any] | None,
@@ -2257,37 +2319,13 @@ def intro_look_offer(
 
     from app.pipeline import intro_look_fit as fit  # noqa: PLC0415
     from app.pipeline import intro_scene_pick as pick  # noqa: PLC0415
-    from app.services.phone_text_styling import asked_text_policy  # noqa: PLC0415
-
-    if (
-        cap.creator_id is None
-        or cap.thread_id is None
-        or not pick.intro_look_open(cap.creator_id, cap.client_protocol)
-    ):
-        return None
 
     try:
-        target = fit.look_target(
-            creator_id=cap.creator_id,
-            strategy=strategy,
-            brief=brief,
-            media=media_snapshot,
-        )
-        if target is None:
+        asked = _look_ask_target(strategy, media_snapshot, cap, brief)
+        if asked is None:
             return None
+        target, policy = asked
         title = target.title
-        policy = asked_text_policy(
-            dict(strategy), cap.creator_request, client_protocol=cap.client_protocol
-        )
-        if not pick.intro_look_applies(
-            route=target.family,
-            user_id=cap.creator_id,
-            title=title,
-            policy=policy,
-            strategy=strategy,
-            client_protocol=cap.client_protocol,
-        ):
-            return None
         seed = fit.look_seed(cap.thread_id, cap.creator_id, title)
         language = pick.language_of(title, current_reply_language())
         looks = fit.fitted_intro_looks(
@@ -6535,6 +6573,7 @@ __all__ = [
     "normalize_reply",
     "one_clip_edit",
     "open_conflicts",
+    "opening_title_offer_open",
     "resolve_choices",
     "CONFLICT_ORDER_VS_GROUP",
     "OPT_CHRONOLOGICAL",

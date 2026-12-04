@@ -35,6 +35,15 @@ enum SceneCardText {
         return scene.quoteStart.map { "\(quote) · \(clock($0))" } ?? quote
     }
 
+    /// KRI-1737: a scene that pauses her video says so and how much longer the video gets. A cover, the usual case,
+    /// says nothing.
+    static func modeLine(_ mode: SceneSet.Scene.Mode, length: Double?) -> String? {
+        guard mode == .segment else { return nil }
+        guard let length else { return String(localized: "Plays on its own · video gets longer") }
+        let added = Duration.seconds(length.rounded()).formatted(.units(allowed: [.seconds], width: .abbreviated))
+        return String(localized: "Plays on its own · video gets \(added) longer")
+    }
+
     static func timeLine(_ scene: SceneSet.Scene) -> String {
         guard let start = scene.start else { return String(localized: "Your scene") }
         guard let length = scene.length else { return clock(start) }
@@ -43,6 +52,40 @@ enum SceneCardText {
 
     static func clock(_ seconds: Double) -> String {
         Duration.seconds(max(seconds, 0).rounded(.down)).formatted(.time(pattern: .minuteSecond))
+    }
+
+    /// One picture's price, in dollars, written the locale's way (`$0.04`, Turkish `$0,04`).
+    static func price(_ usd: Double, locale: Locale = .current) -> String {
+        usd.formatted(.currency(code: "USD").locale(locale))
+    }
+
+    /// KRI-1714: the set's picture notice, drawn above the confirm. It says "may": the designer decides a scene's
+    /// pictures only when it makes the scene.
+    static func pictureNotice(_ offer: SceneSet.PictureOffer, locale: Locale = .current) -> String {
+        let price = price(offer.priceUSD, locale: locale)
+        if offer.maxPictures == 1 { return String(localized: "Kria may make a picture for each scene, about \(price).") }
+        return String(localized: "Kria may make up to \(offer.maxPictures) pictures for each scene, about \(price) each.")
+    }
+
+    static func pictureNote(_ note: SceneSet.Scene.PictureNote) -> String {
+        switch note {
+        case .refused: String(localized: "The image service turned down a picture, so the scene plays without it.")
+        case .budget: String(localized: "Pictures are paused for now, so the scene plays without one.")
+        case .failed: String(localized: "A picture couldn’t be made, so the scene plays without it.")
+        case .off: String(localized: "Pictures were turned off, so the scene plays without them.")
+        }
+    }
+
+    /// What a made scene says about its pictures: how many it draws, and why one it asked for is missing. The fields
+    /// describe the first make, so nothing is said while a later version is shown (Undo would take one back) or made.
+    static func pictureLines(_ scene: SceneSet.Scene) -> [String] {
+        guard scene.state == .ready, scene.undoChangeID == nil, scene.change?.state != .making else { return [] }
+        let made: String? = switch scene.picturesMade {
+        case 0: nil
+        case 1: String(localized: "1 generated picture")
+        default: String(localized: "\(scene.picturesMade) generated pictures")
+        }
+        return [made, scene.picturesNote.map(pictureNote)].compactMap { $0 }
     }
 
     static func skipped(_ reason: String?) -> String? {
@@ -92,7 +135,8 @@ private struct SceneIdeasCard: View {
         KriaQuestionCard(title: String(localized: "Add scenes"), helper: ideas.isEmpty ? SceneCardText.skipped(current.skipped) : nil) {
             VStack(spacing: 8) {
                 ForEach(Array(ideas.enumerated()), id: \.element.id) { index, scene in
-                    SceneChoiceRow(title: scene.title, quote: SceneCardText.quoteLine(scene), prompt: draft.prompt(for: scene),
+                    SceneChoiceRow(title: scene.title, quote: SceneCardText.quoteLine(scene),
+                                   mode: SceneCardText.modeLine(scene.mode, length: scene.length), prompt: draft.prompt(for: scene),
                                    isEdited: draft.isEdited(scene.id), isPicked: draft.isPicked(scene.id),
                                    isLocked: isSending || (draft.isFull && !draft.isPicked(scene.id)), identifier: "scene-idea-\(index)",
                                    toggle: { change { $0.toggle(idea: scene.id) } }, edit: { change { $0.beginEdit(scene) } })
@@ -111,6 +155,10 @@ private struct SceneIdeasCard: View {
                 }
             }
             VStack(spacing: 8) {
+                if let offer = current.pictures {
+                    // Her yes is recorded only once the notice is drawn above the confirm.
+                    ScenePictureNotice(offer: offer).task(id: offer) { coordinator.showedPictures(current) }
+                }
                 if let failure {
                     KriaInlineFailure(text: failure).accessibilityIdentifier("scene-pick-failed")
                 }
@@ -159,10 +207,32 @@ private struct SceneIdeasCard: View {
     }
 }
 
+/// The set's picture notice: each picked scene may make generated pictures, at a price each.
+private struct ScenePictureNotice: View {
+    let offer: SceneSet.PictureOffer
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "photo").font(.system(size: 14, weight: .semibold)).foregroundStyle(KriaColor.mutedInk)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+            Text(SceneCardText.pictureNotice(offer)).kriaType(.label).foregroundStyle(KriaColor.ink)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("scene-pictures-notice")
+    }
+}
+
 /// An idea or an own prompt: the tick (the research-facts tick), its words, and the pencil that opens its prompt.
 private struct SceneChoiceRow: View {
     let title: String
     let quote: String?
+    var mode: String? = nil
     let prompt: String
     let isEdited: Bool
     let isPicked: Bool
@@ -182,6 +252,9 @@ private struct SceneChoiceRow: View {
                             Text(quote).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                         }
                         Text(prompt).kriaType(.label).foregroundStyle(KriaColor.ink)
+                        if let mode {
+                            Text(mode).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        }
                         if isEdited {
                             Text("Edited").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
                         }
@@ -222,24 +295,61 @@ private struct SceneChoiceRow: View {
     }
 }
 
-/// The prompt of one idea, one own prompt, or a new own prompt, edited inside the card.
-private struct SceneEditorCard: View {
+/// A scene's prompt field: it stops at the server's 500 characters and shows a count from 400. The field owns its text:
+/// a binding whose setter shortens the value leaves the field showing what was typed, so the limit is applied here,
+/// where the field sees it. `kept` is the draft's capped text: the count reads it, and its change redraws the field,
+/// which brings a field that ran past the limit back to it.
+private struct ScenePromptField: View {
     private static let counterFrom = 400
 
+    let kept: String
+    /// `scene-editor` for a pick, `scene-change` for a made scene.
+    let identifier: String
+    let changed: (String) -> Void
+    @FocusState private var focused: Bool
+    @State private var text: String
+
+    init(kept: String, identifier: String, changed: @escaping (String) -> Void) {
+        self.kept = kept
+        self.identifier = identifier
+        self.changed = changed
+        _text = State(initialValue: kept)
+    }
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            TextField(String(localized: "What should the scene show?"), text: $text, axis: .vertical)
+                .kriaType(.button).foregroundStyle(KriaColor.ink).tint(KriaColor.sky)
+                .lineLimit(3...8)
+                .focused($focused)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityIdentifier("\(identifier)-field")
+            if length >= Self.counterFrom {
+                Text(verbatim: "\(length)/\(ScenePickDraft.maxPromptLength)")
+                    .kriaType(.caption).monospacedDigit()
+                    .foregroundStyle(length >= ScenePickDraft.maxPromptLength ? KriaColor.failureText : KriaColor.mutedInk)
+                    .accessibilityLabel(Text("\(length) of \(ScenePickDraft.maxPromptLength) characters"))
+                    .accessibilityIdentifier("\(identifier)-count")
+            }
+        }
+        .onAppear { focused = true }
+        .onChange(of: text) { _, value in
+            let capped = ScenePickDraft.capped(value)
+            if capped != value { text = capped }
+            changed(capped)
+        }
+    }
+
+    private var length: Int { ScenePickDraft.length(kept) }
+}
+
+/// The prompt of one idea, one own prompt, or a new own prompt, edited inside the card.
+private struct SceneEditorCard: View {
     let current: SceneSet
     let editor: ScenePickDraft.Editor
     @ObservedObject var coordinator: SceneSetCoordinator
-    @FocusState private var focused: Bool
-    /// The field's own text: a binding whose setter shortens the value leaves the field showing what was typed, so the
-    /// limit is applied here, where the field sees it.
-    @State private var text: String
-
-    init(current: SceneSet, editor: ScenePickDraft.Editor, coordinator: SceneSetCoordinator) {
-        self.current = current
-        self.editor = editor
-        self.coordinator = coordinator
-        _text = State(initialValue: editor.text)
-    }
 
     private var scene: SceneSet.Scene? {
         if case .idea(let id) = editor.target { current.scenes.first { $0.id == id } } else { nil }
@@ -255,23 +365,7 @@ private struct SceneEditorCard: View {
 
     var body: some View {
         KriaQuestionCard(title: title, helper: scene.flatMap(SceneCardText.quoteLine)) {
-            VStack(alignment: .trailing, spacing: 6) {
-                TextField(String(localized: "What should the scene show?"), text: $text, axis: .vertical)
-                    .kriaType(.button).foregroundStyle(KriaColor.ink).tint(KriaColor.sky)
-                    .lineLimit(3...8)
-                    .focused($focused)
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .accessibilityIdentifier("scene-editor-field")
-                if length >= Self.counterFrom {
-                    Text(verbatim: "\(length)/\(ScenePickDraft.maxPromptLength)")
-                        .kriaType(.caption).monospacedDigit()
-                        .foregroundStyle(length >= ScenePickDraft.maxPromptLength ? KriaColor.failureText : KriaColor.mutedInk)
-                        .accessibilityLabel(Text("\(length) of \(ScenePickDraft.maxPromptLength) characters"))
-                        .accessibilityIdentifier("scene-editor-count")
-                }
-            }
+            ScenePromptField(kept: editor.text, identifier: "scene-editor") { text in coordinator.changeDraft(current) { $0.setText(text) } }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { cancel; save }
                 VStack(spacing: 8) { save; cancel }
@@ -279,15 +373,7 @@ private struct SceneEditorCard: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scene-editor-card")
-        .onAppear { focused = true }
-        .onChange(of: text) { _, value in
-            let capped = ScenePickDraft.capped(value)
-            if capped != value { text = capped }
-            coordinator.changeDraft(current) { $0.setText(capped) }
-        }
     }
-
-    private var length: Int { ScenePickDraft.length(editor.text) }
 
     private var cancel: some View {
         Button("Cancel") { coordinator.changeDraft(current) { $0.cancelEdit() } }
@@ -314,19 +400,123 @@ private struct SceneStatusCard: View {
         return current.readyCount > 0 ? String(localized: "Scenes added") : String(localized: "Your scenes")
     }
 
+    /// A made scene of this set whose prompt is open: the card becomes its editor, as the ideas card does.
+    private var editing: SceneSet.Scene? {
+        picked.first { scene in scene.cardID.map { coordinator.promptEdits[$0] != nil } ?? false }
+    }
+
     var body: some View {
-        KriaQuestionCard(title: title, helper: current.phase == .making ? String(localized: "\(current.readyCount) of \(picked.count) ready") : nil) {
-            VStack(spacing: 8) {
-                ForEach(Array(picked.enumerated()), id: \.element.id) { index, scene in
-                    SceneProgressRow(setID: current.id, scene: scene, index: index, canUndo: coordinator.canUndo(current),
-                                     coordinator: coordinator, open: open)
+        if let editing, let card = editing.cardID {
+            SceneChangePromptCard(scene: editing, card: card, coordinator: coordinator)
+        } else {
+            KriaQuestionCard(title: title, helper: current.phase == .making ? String(localized: "\(current.readyCount) of \(picked.count) ready") : nil) {
+                VStack(spacing: 8) {
+                    ForEach(Array(picked.enumerated()), id: \.element.id) { index, scene in
+                        SceneProgressRow(setID: current.id, scene: scene, index: index, canUndo: coordinator.canUndo(current),
+                                         coordinator: coordinator, open: open)
+                    }
                 }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("scene-status-card")
+            .onChange(of: current.readyCount) { _, ready in
+                KriaAnnouncements.post(String(localized: "\(ready) of \(picked.count) ready"), repeatsAfter: 0)
+            }
+        }
+    }
+}
+
+/// A made scene's prompt, edited inside the card. Save makes a new version of the scene in the same card.
+private struct SceneChangePromptCard: View {
+    let scene: SceneSet.Scene
+    let card: String
+    @ObservedObject var coordinator: SceneSetCoordinator
+
+    var body: some View {
+        KriaQuestionCard(title: scene.title, helper: SceneCardText.quoteLine(scene)) {
+            ScenePromptField(kept: coordinator.promptEdits[card] ?? scene.prompt, identifier: "scene-change") { text in
+                coordinator.setPrompt(card: card, text)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { cancel; save }
+                VStack(spacing: 8) { save; cancel }
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("scene-status-card")
-        .onChange(of: current.readyCount) { _, ready in
-            KriaAnnouncements.post(String(localized: "\(ready) of \(picked.count) ready"), repeatsAfter: 0)
+        .accessibilityIdentifier("scene-change-editor")
+    }
+
+    private var cancel: some View {
+        Button("Cancel") { coordinator.cancelPromptEdit(card: card) }
+            .buttonStyle(KriaButtonStyle(role: .secondary, onFill: true))
+            .accessibilityIdentifier("scene-change-cancel")
+    }
+
+    private var save: some View {
+        Button("Save") { coordinator.savePrompt(card: card) }
+            .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true))
+            .disabled(!coordinator.canSavePrompt(card: card))
+            .accessibilityIdentifier("scene-change-save")
+    }
+}
+
+/// The pencil on a made scene: Edit prompt, Try again, Edit words. Closed while anything of its set writes the draft.
+private struct SceneChangeMenu: View {
+    let title: String
+    let card: String
+    let identifier: String
+    @ObservedObject var coordinator: SceneSetCoordinator
+    @Binding var showsWords: Bool
+
+    var body: some View {
+        Menu {
+            Button { coordinator.beginPromptEdit(card: card) } label: { Label("Edit prompt", systemImage: "pencil") }
+            Button { coordinator.tryAgain(card: card) } label: { Label("Try again", systemImage: "arrow.clockwise") }
+            Button { showsWords = true } label: { Label("Edit words", systemImage: "textformat") }
+        } label: {
+            Image(systemName: "pencil").font(.system(size: 15, weight: .semibold)).foregroundStyle(KriaColor.ink)
+                .frame(width: 44, height: 44)
+                .background(KriaColor.fill, in: Circle())
+                .contentShape(Circle())
+        }
+        .disabled(!coordinator.canChange(card: card))
+        .accessibilityLabel(Text("Change “\(title)”"))
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+/// What a made scene's change is doing: being made, or why the last one did not land. Nil when there is nothing to say.
+private struct SceneChangeNote: View {
+    let scene: SceneSet.Scene
+    let card: String
+    let identifier: String
+    @ObservedObject var coordinator: SceneSetCoordinator
+
+    var body: some View {
+        if coordinator.isChanging(card: card) {
+            HStack(spacing: 6) {
+                KriaSpinner(size: 14)
+                Text("Making a new version").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("\(identifier)-making")
+            if coordinator.refusal(card: card) == .conflict {
+                KriaInlineFailure(text: String(localized: "Kria is already making a new version of this scene."))
+                    .accessibilityIdentifier("\(identifier)-failed")
+            }
+        } else if let reason {
+            KriaInlineFailure(text: reason).accessibilityIdentifier("\(identifier)-failed")
+        }
+    }
+
+    /// A request the server refused, else a change that failed after it was accepted. A refused word is shown at its
+    /// field in the Edit words sheet, not here.
+    private var reason: String? {
+        switch coordinator.refusal(card: card) {
+        case .conflict?: return String(localized: "This scene changed since you opened it. Try again.")
+        case .words?: return nil
+        case let refusal?: return refusal.message
+        case nil: return scene.change?.state == .failed ? SceneChange.reason(scene.change?.errorCode) : nil
         }
     }
 }
@@ -338,8 +528,13 @@ private struct SceneProgressRow: View {
     let canUndo: Bool
     @ObservedObject var coordinator: SceneSetCoordinator
     let open: () -> Void
+    @State private var showsWords = false
 
     private var isRetrying: Bool { coordinator.isRetrying(set: setID, scene: scene.id) }
+    private var card: String? { scene.cardID }
+    private var isChanging: Bool { card.map { coordinator.isChanging(card: $0) } ?? false }
+    /// The newest change landed and Undo takes it back.
+    private var showsNewVersion: Bool { scene.change.map { $0.state == .ready && $0.id == scene.undoChangeID } ?? false }
     /// The server refused the make for good (an older build, the feature turned off): the row stays `making` there.
     private var refusal: String? { scene.state == .making ? coordinator.makeFailure(set: setID, scene: scene.id) : nil }
     private var isMaking: Bool { (scene.state == .making && refusal == nil) || isRetrying }
@@ -351,8 +546,11 @@ private struct SceneProgressRow: View {
                 HStack(alignment: .center, spacing: 12) { words; Spacer(minLength: 0); actions }
                 VStack(alignment: .leading, spacing: 8) { words; actions }
             }
-            if coordinator.undoFailed(set: setID, scene: scene.id) {
-                KriaInlineFailure(text: String(localized: "Couldn’t take this scene out.")).accessibilityIdentifier("scene-undo-failed-\(index)")
+            if let card {
+                SceneChangeNote(scene: scene, card: card, identifier: "scene-change-\(index)", coordinator: coordinator)
+            }
+            if let failure = coordinator.undoFailure(set: setID, scene: scene.id) {
+                KriaInlineFailure(text: failure).accessibilityIdentifier("scene-undo-failed-\(index)")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
@@ -360,12 +558,27 @@ private struct SceneProgressRow: View {
         .background(failed ? KriaColor.failureSoft : KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("scene-row-\(index)")
+        .sheet(isPresented: $showsWords) {
+            if let card { SceneWordsSheet(coordinator: coordinator, card: card) }
+        }
     }
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(scene.title).kriaType(.button).foregroundStyle(scene.state == .undone ? KriaColor.mutedInk : KriaColor.ink)
             Text(SceneCardText.timeLine(scene)).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+            if scene.state == .making || scene.state == .ready, let mode = SceneCardText.modeLine(scene.placedMode, length: scene.length) {
+                Text(mode).kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                    .accessibilityIdentifier("scene-mode-\(index)")
+            }
+            let pictures = SceneCardText.pictureLines(scene)
+            if !pictures.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(pictures, id: \.self) { Text($0).kriaType(.caption).foregroundStyle(KriaColor.mutedInk) }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("scene-pictures-\(index)")
+            }
             state
         }
         .multilineTextAlignment(.leading)
@@ -386,7 +599,7 @@ private struct SceneProgressRow: View {
                 case .ready:
                     HStack(spacing: 4) {
                         Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).accessibilityHidden(true)
-                        Text("Added").kriaType(.label)
+                        Text(showsNewVersion ? String(localized: "New version added") : String(localized: "Added")).kriaType(.label)
                     }
                     .foregroundStyle(KriaColor.success)
                 case .failed:
@@ -405,12 +618,17 @@ private struct SceneProgressRow: View {
     @ViewBuilder private var actions: some View {
         if scene.state == .ready {
             HStack(spacing: 8) {
+                if let card {
+                    SceneChangeMenu(title: scene.title, card: card, identifier: "scene-change-\(index)", coordinator: coordinator,
+                                    showsWords: $showsWords)
+                }
                 Button("Open", action: open)
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
                     .accessibilityIdentifier("scene-open-\(index)")
+                // After a change, Undo brings the earlier scene back; with none to take back it takes the scene out.
                 Button("Undo") { coordinator.undo(set: setID, scene: scene.id) }
                     .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, isLoading: coordinator.isUndoing(set: setID, scene: scene.id)))
-                    .disabled(!canUndo)
+                    .disabled(!canUndo || isChanging)
                     .accessibilityIdentifier("scene-undo-\(index)")
             }
         } else if failed, refusal == nil, scene.canRetry {
@@ -418,5 +636,186 @@ private struct SceneProgressRow: View {
                 .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
                 .accessibilityIdentifier("scene-retry-\(index)")
         }
+    }
+}
+
+/// Edit words: one field per word the scene shows, each stopping at its word's limit, with a count near it. Save sends
+/// only the words that changed. A word the server refuses keeps its text, and its reason shows under it.
+private struct SceneWordsSheet: View {
+    @ObservedObject var coordinator: SceneSetCoordinator
+    let card: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: SceneWordsDraft?
+    /// Save was tapped: the sheet closes on the change's first answer unless a word was refused.
+    @State private var saving = false
+
+    private var refusal: (key: String, message: String)? {
+        if case .words(let key, let message)? = coordinator.refusal(card: card) { (key, message) } else { nil }
+    }
+    private var submitting: Bool { coordinator.isSubmitting(card: card) }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { content }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .background(KriaColor.paper)
+            .navigationTitle(Text("Edit words"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.accessibilityIdentifier("scene-words-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if submitting {
+                        KriaSpinner(size: 16).accessibilityIdentifier("scene-words-saving")
+                    } else {
+                        Button("Save") {
+                            guard let draft else { return }
+                            saving = true
+                            coordinator.saveWords(card: card, draft)
+                        }
+                        .disabled(draft?.changed.isEmpty ?? true || !coordinator.canChange(card: card))
+                        .accessibilityIdentifier("scene-words-save")
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .accessibilityIdentifier("scene-words-sheet")
+        .onAppear { coordinator.loadWords(card: card) }
+        .onChange(of: coordinator.words[card], initial: true) { _, state in
+            if case .loaded(let words)? = state, draft?.words != words { draft = SceneWordsDraft(words) }
+        }
+        .onChange(of: submitting) { _, now in
+            guard saving, !now else { return }
+            saving = false
+            if refusal == nil { dismiss() }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch coordinator.words[card] {
+        case .loaded?:
+            if let draft {
+                if let refusal, !draft.words.words.contains(where: { $0.key == refusal.key }) {
+                    KriaInlineFailure(text: refusal.message).accessibilityIdentifier("scene-words-refused")
+                }
+                ForEach(Array(draft.words.words.enumerated()), id: \.element.id) { index, word in
+                    SceneWordField(word: word, initial: draft.text(word.key), index: index,
+                                   refusal: refusal?.key == word.key ? refusal?.message : nil) { text in
+                        self.draft?.set(word.key, text)
+                        coordinator.clearRefusal(card: card)
+                    }
+                }
+            }
+        case .outdated(let message)?:
+            Text(message).kriaType(.body).foregroundStyle(KriaColor.ink)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("scene-words-outdated")
+        case .failed?:
+            KriaInlineFailure(text: String(localized: "Couldn’t load this scene’s words.")).accessibilityIdentifier("scene-words-failed")
+            Button("Try again") { coordinator.loadWords(card: card) }
+                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+        case .loading?, nil:
+            KriaSpinner(size: 20).frame(maxWidth: .infinity, minHeight: 88)
+        }
+    }
+}
+
+/// One word of a scene. The field holds its own text so the limit applies where the field sees it.
+private struct SceneWordField: View {
+    let word: SceneWords.Word
+    let index: Int
+    let refusal: String?
+    let changed: (String) -> Void
+    @State private var text: String
+
+    init(word: SceneWords.Word, initial: String, index: Int, refusal: String?, changed: @escaping (String) -> Void) {
+        self.word = word
+        self.index = index
+        self.refusal = refusal
+        self.changed = changed
+        _text = State(initialValue: initial)
+    }
+
+    private var length: Int { ScenePickDraft.length(text) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            TextField(word.text, text: $text, axis: .vertical)
+                .kriaType(.button).foregroundStyle(KriaColor.ink).tint(KriaColor.sky)
+                .lineLimit(1...4)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(refusal == nil ? KriaColor.fill : KriaColor.failureSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityIdentifier("scene-word-\(index)")
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let refusal {
+                    Text(refusal).kriaType(.label).foregroundStyle(KriaColor.failureText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("scene-word-refusal-\(index)")
+                }
+                Spacer(minLength: 0)
+                if length * 5 >= word.maxChars * 4 {
+                    Text(verbatim: "\(length)/\(word.maxChars)")
+                        .kriaType(.caption).monospacedDigit()
+                        .foregroundStyle(length >= word.maxChars ? KriaColor.failureText : KriaColor.mutedInk)
+                        .accessibilityLabel(Text("\(length) of \(word.maxChars) characters"))
+                        .accessibilityIdentifier("scene-word-count-\(index)")
+                }
+            }
+        }
+        .onChange(of: text) { _, value in
+            let capped = ScenePickDraft.capped(value, to: word.maxChars)
+            if capped != value { text = capped }
+            changed(capped)
+        }
+    }
+}
+
+/// The editor's controls for a selected card that is a made scene (KRI-1713): the same three changes as the chat card,
+/// run through the chat's coordinator, so the new scene reaches this editor as the chat's draft does.
+struct SceneCardChanges: View {
+    @ObservedObject var coordinator: SceneSetCoordinator
+    let card: String
+    @State private var showsWords = false
+
+    var body: some View {
+        if let made = coordinator.madeScene(card: card) {
+            if coordinator.promptEdits[card] != nil {
+                SceneChangePromptCard(scene: made.scene, card: card, coordinator: coordinator)
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Scene").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
+                        Text(made.scene.title).kriaType(.button).foregroundStyle(KriaColor.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    // Plain buttons, not the chat's menu: under XCUITest a menu item inside the Visuals panel did not fire (cause unknown).
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { actions }
+                        VStack(alignment: .leading, spacing: 8) { actions }
+                    }
+                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, onFill: true))
+                    .disabled(!coordinator.canChange(card: card))
+                    SceneChangeNote(scene: made.scene, card: card, identifier: "native-editor-scene-change", coordinator: coordinator)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("native-editor-scene-changes")
+                .sheet(isPresented: $showsWords) { SceneWordsSheet(coordinator: coordinator, card: card) }
+            }
+        }
+    }
+
+    @ViewBuilder private var actions: some View {
+        Button("Edit prompt") { coordinator.beginPromptEdit(card: card) }.accessibilityIdentifier("native-editor-scene-edit-prompt")
+        Button("Try again") { coordinator.tryAgain(card: card) }.accessibilityIdentifier("native-editor-scene-try-again")
+        Button("Edit words") { showsWords = true }.accessibilityIdentifier("native-editor-scene-edit-words")
     }
 }

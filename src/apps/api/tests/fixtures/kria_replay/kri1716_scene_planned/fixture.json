@@ -1,0 +1,48 @@
+{
+  "fixture_id": "kri1716_scene_planned",
+  "issue": "KRI-1716",
+  "source": "Authored for KRI-1716: no creator has planned a scene yet (the feature is dark). The take, the request, the proposer's answer and the designer's answers are written by hand. Every other step runs the real code: the planned open, the scene set routes, the proposer and designer agents with the provider replayed, the scene operation and render task (FFmpeg stand-in), the real dispatch and the real Talking worker (transcript, footage binding and face sampling replaced).",
+  "request": "Make a talking video from my take. Add a scene of our 4-3-3 formation when I talk about it.",
+  "take": {
+    "take_s": 20.0,
+    "understanding": [
+      [0.0, 2.4, "Hey everyone, today it is football."],
+      [2.6, 6.0, "We won 3 games in a row this month."],
+      [6.2, 9.6, "Our coach moved us to a 4-3-3 formation."],
+      [9.8, 13.2, "I scored 12 goals across the season."],
+      [13.4, 16.8, "We train on Monday, Wednesday and Friday."],
+      [17.0, 19.0, "See you next week."]
+    ],
+    "whisper": [
+      [0.3, 2.7, "Hey everyone, today it is football."],
+      [2.9, 6.3, "We won 3 games in a row this month."],
+      [6.5, 9.9, "Our coach moved us to a 4-3-3 formation."],
+      [10.1, 13.5, "I scored 12 goals across the season."],
+      [13.7, 17.1, "We train on Monday, Wednesday and Friday."],
+      [17.3, 19.3, "See you next week."]
+    ]
+  },
+  "proposer_answer": {
+    "ideas": [
+      {"sentence": 3, "quote": "Our coach moved us to a 4-3-3 formation", "title": "Our 4-3-3", "shows": "The 4-3-3 drawn on a pitch", "mode": "cover", "length_s": 3.0, "asked": true},
+      {"sentence": 2, "quote": "We won 3 games in a row", "title": "Three in a row", "shows": "A counter that climbs to 3 wins", "mode": "cover", "length_s": 3.0, "asked": false},
+      {"sentence": 4, "quote": "I scored 12 goals", "title": "12 goals", "shows": "A big 12 on a scoreboard", "mode": "cover", "length_s": 3.0, "asked": false},
+      {"sentence": 5, "quote": "Monday, Wednesday and Friday", "title": "Training days", "shows": "The three training days as a list", "mode": "cover", "length_s": 3.0, "asked": false}
+    ]
+  },
+  "designer_answers": {
+    "The 4-3-3 drawn on a pitch": {"lines": ["4-3-3"], "facts": [["4-3-3", "passage", "4-3-3 formation"]]},
+    "A counter that climbs to 3 wins": {"lines": ["3 wins in a row"], "facts": [["3", "passage", "We won 3 games in a row"]]},
+    "A big 12 on a scoreboard": {"lines": ["12 goals"], "facts": [["12", "passage", "I scored 12 goals"]]},
+    "The three training days as a list": {"lines": ["Monday, Wednesday, Friday"], "facts": []}
+  },
+  "pick": "12 goals",
+  "expect": {
+    "named": ["Our 4-3-3"],
+    "offered": ["Three in a row", "12 goals", "Training days"],
+    "ask_cap": 3,
+    "designed_prompts": ["The 4-3-3 drawn on a pitch", "A big 12 on a scoreboard"],
+    "first_video_windows": {"The 4-3-3 drawn on a pitch": [6.5, 9.5], "A big 12 on a scoreboard": [10.1, 13.1]},
+    "estimate_windows": [[6.2, 9.2], [9.8, 12.8]]
+  }
+}

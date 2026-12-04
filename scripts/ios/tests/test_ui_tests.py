@@ -984,6 +984,69 @@ class OverrunRerunTests(unittest.TestCase):
         self.assertEqual(ui.flaky_tests(OVERRUN_FIXTURE, rerun=overran_again), [])
 
 
+class JourneyOnlyUITests(unittest.TestCase):
+    """A UI test that needs inputs a journey prepares (`journey_only`) runs only in that journey's
+    ci.yml step. Failure modes: it lands in a group, the smoke fallback or `full`, runs there
+    without its inputs, skips, and the coverage check turns the leg red; an unsharded `full`
+    runs the whole bundle and so runs it anyway; a change to its file selects `full`; a class
+    listed there that no needs_native journey names, or no ci.yml step runs, never runs at all."""
+
+    def journey_only_tests(self):
+        names = ui.journey_only()
+        self.assertTrue(names, "no journey-only UI test to check against")
+        return {
+            test
+            for test in ui.discovered(include_journeys=True)
+            if test.split("/")[1] in names
+        }
+
+    def test_it_is_in_no_group_and_not_in_full(self):
+        tests = self.journey_only_tests()
+        data = ui.manifest()
+        for group, members in {**data["groups"], **data["also"]}.items():
+            with self.subTest(group=group):
+                self.assertFalse(tests & set(members))
+        self.assertFalse(tests & ui.expected_tests("full"))
+        self.assertFalse(tests & ui.discovered())
+
+    def test_an_unsharded_full_run_skips_it(self):
+        with patch.object(sys, "argv", ["ui_tests.py", "args", "full"]), patch.dict(
+            os.environ, {"KRIA_IOS_UI_SHARD": ""}
+        ):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ui.main()
+        lines = out.getvalue().split()
+        self.assertIn("-only-testing:KriaUITests", lines)
+        for name in ui.journey_only():
+            self.assertIn(f"-skip-testing:KriaUITests/{name}", lines)
+
+    def test_a_change_to_its_file_selects_no_group(self):
+        for name in ui.journey_only():
+            path = ui_fixture.file_of(ui, name).relative_to(ui.ROOT).as_posix()
+            with self.subTest(path=path):
+                self.assertEqual(ui.select_groups([path])[0], "smoke")
+                self.assertEqual(
+                    ui.select_groups([path, PROJECTS[0].path])[0], "smoke,projects"
+                )
+
+    def test_check_names_a_class_no_journey_or_step_runs(self):
+        name = next(iter(ui.journey_only()))
+        journeys = json.loads((ui.ROOT / "scripts/ci/journey-manifest.json").read_text())
+        for row in journeys["journeys"]:
+            row["xctests"] = [
+                test for test in row.get("xctests", []) if f"/{name}/" not in test
+            ]
+        with tempfile.TemporaryDirectory() as directory:
+            unnamed = Path(directory) / "journey-manifest.json"
+            unnamed.write_text(json.dumps(journeys))
+            problems = ui.journey_only_problems(journeys=unnamed)
+        self.assertTrue(any(name in problem for problem in problems), problems)
+        self.assertEqual(ui.journey_only_problems(), [])
+        problems = ui.journey_only_problems(workflow="")
+        self.assertTrue(any("ci.yml" in problem for problem in problems), problems)
+
+
 class FixturesNameNoRealTestTests(unittest.TestCase):
     """`make sync-test-registries` rewrites the self-test .py files but not their
     recorded fixtures, so a fixture quoting a real UI test would go stale on a

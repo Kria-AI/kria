@@ -13,9 +13,10 @@ once the card is gone. While a turn or an approval is in flight the draft is lef
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import uuid
 from dataclasses import dataclass
-from types import SimpleNamespace
 from typing import Any, Literal
 
 from sqlalchemy import func, select
@@ -23,14 +24,16 @@ from sqlalchemy.orm import Session
 
 from app.db_locks import acquire_locked_rows_sync
 from app.models import CreationThread, CreatorAgentSession, CreatorEditDraft, Job, PlanItem
-from app.services.overlay_apply import validate_fullscreen_constraints
+from app.pipeline.phone_scene_segments import is_segment_row
+from app.services.scene_host import SceneHost, scene_host
 
 BUSY: Literal["busy"] = "busy"
 
 
 class PlacementRefused(Exception):
     """``code``: ``not_editable`` (no phone Talking edit to place on) or ``placement_refused``
-    (the editor refused the card, for example a full-screen card already holds that window)."""
+    (the editor refused the card, for example a full-screen card already holds that window) or
+    ``scene_gone`` (the card a change replaces was taken out or shows something else)."""
 
     def __init__(self, code: str, message: str = "") -> None:
         self.code = code
@@ -43,6 +46,7 @@ class Editable:
     item: PlanItem
     job: Job
     variant: dict[str, Any]
+    host: SceneHost = "talking"
 
     @property
     def variant_key(self) -> str:
@@ -68,11 +72,8 @@ def _variant(db: Session, thread: CreationThread, job: Job) -> dict[str, Any] | 
 
 
 def editable(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, lock: bool) -> Editable:
-    """The creator's open Talking edit of ``item_id``. ``lock`` takes the item and job rows."""
-    from app.services.phone_subtitled_editor import (
-        is_phone_subtitled_editor_variant,  # noqa: PLC0415
-    )
-
+    """The creator's open Talking or Voiceover edit of ``item_id`` (`scene_host`). ``lock``
+    takes the item and job rows."""
     thread = db.scalar(
         select(CreationThread)
         .where(
@@ -99,9 +100,10 @@ def editable(db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, lock: bool
     if job is None or job.user_id != owner_id or job.content_plan_item_id != item.id:
         raise PlacementRefused("not_editable")
     variant = _variant(db, thread, job)
-    if variant is None or not is_phone_subtitled_editor_variant(variant):
+    host = scene_host(variant, job)
+    if variant is None or host is None:
         raise PlacementRefused("not_editable")
-    return Editable(thread, item, job, variant)
+    return Editable(thread, item, job, variant, host)
 
 
 def _head(db: Session, ed: Editable, *, lock: bool) -> CreatorEditDraft | None:
@@ -115,12 +117,33 @@ def _head(db: Session, ed: Editable, *, lock: bool) -> CreatorEditDraft | None:
 
 def projected(db: Session, ed: Editable, head: CreatorEditDraft | None = None) -> Any:
     """The edit as a chat turn would see it now: the saved variant with the fresh head over it."""
-    from app.services.kria_editor_ops import resolve_editor_base  # noqa: PLC0415
-
     head = head if head is not None else _head(db, ed, lock=False)
-    return resolve_editor_base(
-        ed.job, ed.variant, head if head is not None and head.base_job_id == ed.job.id else None
+    return edit_base(
+        ed.job,
+        ed.variant,
+        head if head is not None and head.base_job_id == ed.job.id else None,
+        ed.host,
     )
+
+
+def edit_base(job: Any, variant: dict[str, Any], head: Any, host: SceneHost) -> Any:
+    """`resolve_editor_base` with the cards the editor shows. A never-Saved Voiceover edit keeps
+    its cards in the pinned recipe only, and the editor read derives them from it, so a scene
+    draft keeps them and is placed around them."""
+    from app.services.kria_editor_ops import resolve_editor_base  # noqa: PLC0415
+    from app.services.phone_subtitled_editor import (  # noqa: PLC0415
+        project_phone_subtitled_editor_sections,
+    )
+
+    base = resolve_editor_base(job, variant, head)
+    if host == "voiceover" and "media_overlays" not in base.projected:
+        rows = (
+            project_phone_subtitled_editor_sections(job.assembly_plan or {}, variant) or {}
+        ).get("media_overlays")
+        base.projected["media_overlays"] = [
+            dict(row) for row in rows or [] if isinstance(row, dict)
+        ]
+    return base
 
 
 def card_windows(edit: dict[str, Any]) -> list[tuple[float, float]]:
@@ -133,6 +156,76 @@ def card_windows(edit: dict[str, Any]) -> list[tuple[float, float]]:
         for row in occupied_intervals(edit)
         if row["kind"] == "media_overlays"
     ]
+
+
+@dataclass(frozen=True)
+class Clock:
+    """The original take (the words a scene idea quotes) against the video the editor shows: the
+    speaker's cleanup cut and every pause (KRI-1715) moved the cards off the take's seconds."""
+
+    keep: tuple[tuple[float, float], ...]
+    pauses: tuple[Any, ...]
+
+    def to_video(self, original_s: float) -> float:
+        from app.pipeline.phone_scene_segments import cut_time, video_time  # noqa: PLC0415
+
+        cut = cut_time(original_s, self.keep) if self.keep else original_s
+        return video_time(cut, self.pauses)
+
+    def to_original(self, video_s: float) -> float:
+        from app.pipeline.phone_scene_segments import original_time, take_time  # noqa: PLC0415
+
+        cut = take_time(video_s, self.pauses)
+        return original_time(cut, self.keep) if self.keep else cut
+
+    def taken_on_take(self, windows: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        """``windows`` (video seconds) on the original take, and each pause as a sliver there:
+        no cover may run across a pause."""
+        from app.agents.editor_ops_v2.scene_segments import pause_windows  # noqa: PLC0415
+
+        taken = [(self.to_original(a), self.to_original(b)) for a, b in windows]
+        taken += [
+            (self.to_original(a) - 0.05, self.to_original(a) + 0.05)
+            for a, _ in pause_windows(list(self.pauses))
+        ]
+        return sorted((max(0.0, a), b) for a, b in taken if b > a)
+
+
+def clock(ed: Editable, edit: dict[str, Any]) -> Clock:
+    from app.agents.editor_ops_v2.scene_segments import edit_pauses  # noqa: PLC0415
+    from app.pipeline.phone_subtitled_plan import (  # noqa: PLC0415
+        additional_speakers_from_recipe,
+        speaker_binding_from_recipe,
+    )
+    from app.services.phone_editor import _previous_keep_segments  # noqa: PLC0415
+    from app.services.phone_sources import (  # noqa: PLC0415
+        PHONE_SOURCES_FIELD,
+        PhoneSourceBinding,
+    )
+    from app.services.phone_subtitled_editor import _pinned_recipe  # noqa: PLC0415
+
+    if ed.host != "talking":
+        # A Voiceover edit's words are already on the video's clock (`scene_host.voiceover_take`)
+        # and nothing pauses it; a Montage has no words and its scenes are clips.
+        return Clock(keep=(), pauses=())
+    plan = ed.job.assembly_plan or {}
+    recipe = _pinned_recipe(plan, ed.variant_key)
+    keep: tuple[tuple[float, float], ...] = ()
+    if recipe is not None:
+        bindings = tuple(
+            PhoneSourceBinding.model_validate(row) for row in plan.get(PHONE_SOURCES_FIELD) or []
+        )
+        try:
+            speaker = speaker_binding_from_recipe(recipe, bindings)
+        except ValueError:
+            speaker = None
+        # With more than one take the words run on past the first take's kept seconds, which a
+        # cut map would clamp: such an edit keeps the take's seconds as they are (no scene pauses
+        # it, `blocked_lanes`).
+        if speaker is not None and not additional_speakers_from_recipe(recipe, bindings):
+            keep = tuple(_previous_keep_segments(recipe, speaker.render_asset().id) or ())
+    rows = [r for r in edit.get("media_overlays") or [] if isinstance(r, dict)]
+    return Clock(keep=keep, pauses=tuple(edit_pauses(edit, rows)))
 
 
 def _write(
@@ -182,6 +275,9 @@ def _write(
 
 
 def _compile(ed: Editable, base: Any, ops: list[dict], pool: Any = None) -> dict:
+    """The draft after the chat's own ops. The compiler holds every card the ops touch to the
+    Save's own full-screen rule (`overlay_apply.validate_fullscreen_constraints`, KRI-1731), so a
+    draft the Save would refuse is never written."""
     from app.services.kria_editor_ops import (  # noqa: PLC0415
         KriaEditorOpError,
         compile_editor_ops,
@@ -207,6 +303,10 @@ def _card_showing(edit: dict[str, Any], path: str) -> dict[str, Any] | None:
     )
 
 
+class SegmentNotPossible(Exception):
+    """The take cannot pause for this scene here; place it as a cover instead."""
+
+
 def place(
     db: Session,
     owner_id: uuid.UUID,
@@ -215,8 +315,12 @@ def place(
     asset_id: uuid.UUID,
     start_s: float,
     end_s: float,
+    segment: bool = False,
 ) -> str | Literal["busy"]:
-    """The id of the full-screen card that shows ``asset_id`` over ``start_s``..``end_s``."""
+    """The id of the card that shows ``asset_id``: full screen over ``start_s``..``end_s``, or,
+    with ``segment``, as its own part of the video with the take paused at ``start_s``
+    (KRI-1715; `SegmentNotPossible` when the edit cannot pause for it). Both are seconds on the
+    original take, the clock the scene's words were quoted on."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
     from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
@@ -237,46 +341,260 @@ def place(
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
-    op = {"op": "add_overlay", "asset_id": str(asset_id), "start_s": start_s, "end_s": end_s}
-    payload = _compile(ed, base, [op], pool)
+    on_video = clock(ed, base.projected)
+    if segment:
+        op = {
+            "op": "add_scene_segment",
+            "asset_id": str(asset_id),
+            "at_s": on_video.to_video(start_s),
+        }
+        try:
+            payload = _compile(ed, base, [op], pool)
+        except PlacementRefused as exc:
+            db.rollback()
+            raise SegmentNotPossible(str(exc)) from None
+    else:
+        op = {
+            "op": "add_overlay",
+            "asset_id": str(asset_id),
+            "start_s": on_video.to_video(start_s),
+            "end_s": on_video.to_video(end_s),
+        }
+        payload = _compile(ed, base, [op], pool)
     card = _card_showing(payload, asset.gcs_path)
     if card is None:
         raise PlacementRefused("placement_refused", "the editor did not place the scene")
-    try:
-        # The chat compiler checks full-screen cards only against each other; the Save checks
-        # them against every card. A draft the Save would refuse is never written.
-        validate_fullscreen_constraints(
-            [SimpleNamespace(**row) for row in payload.get("media_overlays") or []], ed.variant
-        )
-    except ValueError as exc:
-        raise PlacementRefused("placement_refused", str(exc)) from None
     _write(db, ed, head, payload, _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi"))
     db.commit()
     return str(card["id"])
 
 
-def remove(
-    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
-) -> None | Literal["busy"]:
-    """Take the card out of the draft. A card that is already gone changes nothing."""
+def _placed_clip(ed: Editable, edit: dict[str, Any], key: str) -> bool:
+    from app.services.kria_editor_ops import _variant_slots  # noqa: PLC0415
+
+    return any(
+        row.get("slot_id") == key and not row.get("removed") for row in _variant_slots(edit, ed.job)
+    )
+
+
+def _scene_binding(db: Session, ed: Editable, asset_id: uuid.UUID) -> Any:
+    """The scene's Visuals receipt, made the way the editor's own admission makes one (the
+    bytes read back and probed). Slow storage I/O: never under the row locks."""
+    from app.database import sync_session  # noqa: PLC0415
+    from app.models import PlanItemAsset  # noqa: PLC0415
+    from app.services.phone_visuals import bind_phone_visual_assets  # noqa: PLC0415
+
+    asset = db.get(PlanItemAsset, asset_id)
+    if (
+        asset is None
+        or asset.plan_item_id != ed.item.id
+        or asset.user_id != ed.job.user_id
+        or asset.kind != "video"
+    ):
+        raise PlacementRefused("placement_refused", "the scene is not in the creator's Visuals")
+    pins = {str(asset.id): ("video", asset.gcs_path, str(asset.gcs_generation or ""))}
+    try:
+        return bind_phone_visual_assets(sync_session, job_id=str(ed.job.id), pins=pins)[0]
+    except ValueError as exc:
+        raise PlacementRefused("placement_refused", str(exc)) from None
+
+
+def _admitted(ed: Editable, binding: Any, receipt: dict[str, Any]) -> Editable:
+    """The edit with the scene admitted as a scene clip source, written on the locked job."""
+    from sqlalchemy.orm.attributes import flag_modified  # noqa: PLC0415
+
+    from app.services.scene_clips import admit  # noqa: PLC0415
+
+    plan = copy.deepcopy(ed.job.assembly_plan or {})
+    try:
+        variant = admit(ed.job, plan, ed.variant_key, binding, receipt)
+    except ValueError as exc:
+        raise PlacementRefused("placement_refused", str(exc)) from None
+    ed.job.assembly_plan = plan
+    flag_modified(ed.job, "assembly_plan")
+    return dataclasses.replace(ed, variant=variant)
+
+
+def place_clip(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, asset_id: uuid.UUID
+) -> str | Literal["busy"]:
+    """The id of the clip that plays ``asset_id`` in the creator's Montage (KRI-1717): admitted
+    as an editor source and inserted whole, in one new draft revision, at the next room
+    (`scene_clips.next_index`). A clip that already plays it IS the placement, so a repeated poll
+    writes nothing. ``no_room``: every boundary is taken or beside a scene."""
     from app.kria.runtime import _thread_say  # noqa: PLC0415
+    from app.services import generated_overlay_pool  # noqa: PLC0415
+    from app.services import scene_clips as clips  # noqa: PLC0415
+    from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    key = clips.slot_id(asset_id)
+    ed = editable(db, owner_id, item_id, lock=False)
+    if _placed_clip(ed, projected(db, ed).projected, key):
+        db.rollback()
+        return key
+    admitted = str(asset_id) in clips.scene_sources(ed.variant)
+    binding = None if admitted else _scene_binding(db, ed, asset_id)
+    db.rollback()
+
+    ed = editable(db, owner_id, item_id, lock=True)
+    head = _head(db, ed, lock=True)
+    base = projected(db, ed, head)
+    if _placed_clip(ed, base.projected, key):
+        db.rollback()
+        return key
+    pool = generated_overlay_pool.pool_by_asset_id(
+        generated_overlay_pool.load_pool_sync(db, ed.item.id, owner_id, ids=(asset_id,))
+    )
+    if (asset := pool.get(str(asset_id))) is None or asset.kind != "scene":
+        raise PlacementRefused("placement_refused", "the scene is not in the creator's Visuals")
+    if thread_busy(db, ed.thread.id):
+        db.rollback()
+        return BUSY
+    if blocked := clips.blocked_lanes(ed.job, base.projected):
+        raise PlacementRefused("placement_refused", f"the video has {', '.join(blocked)}")
+    try:
+        slots = clips.timeline(ed.job, base.projected)
+    except KriaEditorOpError as exc:
+        raise PlacementRefused("placement_refused", str(exc)) from None
+    scenes = clips.scene_sources(base.projected)
+    at = clips.next_index([slot.media_id in scenes for slot in slots])
+    if at is None:
+        raise PlacementRefused("no_room", "every place for a scene is taken")
+    if str(asset_id) not in scenes:
+        # Admission rows are append-only, so a scene seen admitted stays admitted.
+        at_s = 0.0 if at == 0 else slots[at - 1].end_s
+        ed = _admitted(ed, binding, clips.length_receipt(ed, base.projected, at_s, binding))
+        base = projected(db, ed, head)
+    op = {"op": "add_scene_clip", "asset_id": str(asset_id), "at_index": at}
+    payload = _compile(ed, base, [op], pool)
+    _write(db, ed, head, payload, _thread_say(ed.thread, en="Added a scene", tr="Sahne eklendi"))
+    db.commit()
+    return key
+
+
+def _card_index(edit: dict[str, Any], card_id: str) -> int | None:
+    rows = edit.get("media_overlays") or []
+    return next(
+        (i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("id") == card_id),
+        None,
+    )
+
+
+def card_window(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
+) -> tuple[float, float, str]:
+    """Where the card plays now, on the original take (the clock of the words it shows), and the
+    file it shows, as the creator last left it in the draft (KRI-1713). A scene that plays as its
+    own part (KRI-1715) cannot be changed in place, so it is refused before anything is paid for:
+    the swap would desync the pause from the new scene's length. A scene clip of a Montage
+    (KRI-1717) is refused the same way: every later clip and the song would move with a new
+    length."""
+    ed = editable(db, owner_id, item_id, lock=False)
+    if ed.host == "montage":
+        raise PlacementRefused(
+            "placement_refused", "a scene that is a clip of the video is not changed"
+        )
+    edit = projected(db, ed).projected
+    index = _card_index(edit, card_id)
+    if index is None:
+        raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
+    card = edit["media_overlays"][index]
+    if is_segment_row(card):
+        raise PlacementRefused("placement_refused", "a scene that pauses the take is not changed")
+    on_take = clock(ed, edit)
+    return (
+        on_take.to_original(float(card["start_s"])),
+        on_take.to_original(float(card["end_s"])),
+        str(card.get("src_gcs_path") or ""),
+    )
+
+
+def replace(
+    db: Session,
+    owner_id: uuid.UUID,
+    item_id: uuid.UUID,
+    *,
+    card_id: str,
+    from_asset_id: uuid.UUID,
+    to_asset_id: uuid.UUID,
+    undo: bool = False,
+) -> str | Literal["busy"]:
+    """The card ``card_id`` shows ``to_asset_id`` instead of ``from_asset_id`` in its own window
+    (KRI-1713). A card that already shows it is the replacement, so a repeated poll writes
+    nothing; a card gone or showing anything else is refused (``scene_gone``)."""
+    from app.kria.runtime import _thread_say  # noqa: PLC0415
+    from app.services import generated_overlay_pool  # noqa: PLC0415
     from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
 
     ed = editable(db, owner_id, item_id, lock=True)
     head = _head(db, ed, lock=True)
     base = projected(db, ed, head)
-    rows = base.projected.get("media_overlays") or []
-    index = next(
-        (i for i, row in enumerate(rows) if isinstance(row, dict) and row.get("id") == card_id),
-        None,
+    pool = generated_overlay_pool.pool_by_asset_id(
+        generated_overlay_pool.load_pool_sync(
+            db, ed.item.id, owner_id, ids=(from_asset_id, to_asset_id)
+        )
     )
+    before, after = pool.get(str(from_asset_id)), pool.get(str(to_asset_id))
+    if after is None:
+        raise PlacementRefused("placement_refused", "the scene is not in the creator's Visuals")
+    index = _card_index(base.projected, card_id)
+    shown = (
+        base.projected["media_overlays"][index].get("src_gcs_path") if index is not None else None
+    )
+    if shown == after.gcs_path:
+        db.rollback()
+        return card_id
+    if index is None or before is None or shown != before.gcs_path:
+        raise PlacementRefused("scene_gone", "the scene is no longer in the edit")
+    if thread_busy(db, ed.thread.id):
+        db.rollback()
+        return BUSY
+    op = {"op": "replace_overlay_media", "overlay_index": index, "asset_id": str(to_asset_id)}
+    payload = _compile(ed, base, [op], pool)
+    label = (
+        _thread_say(ed.thread, en="Brought back the earlier scene", tr="Önceki sahne geri geldi")
+        if undo
+        else _thread_say(ed.thread, en="Changed the scene", tr="Sahne değiştirildi")
+    )
+    _write(db, ed, head, payload, label)
+    db.commit()
+    return card_id
+
+
+def remove(
+    db: Session, owner_id: uuid.UUID, item_id: uuid.UUID, *, card_id: str
+) -> None | Literal["busy"]:
+    """Take the card (on a Montage, the scene's clip) out of the draft. A card that is already
+    gone changes nothing."""
+    from app.kria.runtime import _thread_say  # noqa: PLC0415
+    from app.services.intent_review_fence import thread_busy  # noqa: PLC0415
+    from app.services.kria_editor_ops import _variant_slots  # noqa: PLC0415
+
+    ed = editable(db, owner_id, item_id, lock=True)
+    head = _head(db, ed, lock=True)
+    base = projected(db, ed, head)
+    if ed.host == "montage":
+        slots = _variant_slots(base.projected, ed.job)
+        index = next(
+            (
+                i
+                for i, row in enumerate(slots)
+                if row.get("slot_id") == card_id and not row.get("removed")
+            ),
+            None,
+        )
+        op = {"op": "remove_clip", "slot_index": index}
+    else:
+        index = _card_index(base.projected, card_id)
+        op = {"op": "remove_overlay", "overlay_index": index}
     if index is None:
         db.rollback()
         return None
     if thread_busy(db, ed.thread.id):
         db.rollback()
         return BUSY
-    payload = _compile(ed, base, [{"op": "remove_overlay", "overlay_index": index}])
+    payload = _compile(ed, base, [op])
     _write(
         db, ed, head, payload, _thread_say(ed.thread, en="Took the scene out", tr="Sahne çıkarıldı")
     )

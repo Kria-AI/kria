@@ -60,6 +60,11 @@ def words_from_variant(variant: dict) -> list[dict] | None:
     raw = variant.get("transcript")
     if not (isinstance(raw, list) and raw):
         raw = variant.get("overlay_transcript")
+    return validated_words(raw)
+
+
+def validated_words(raw: object) -> list[dict] | None:
+    """Compact ``{word, start_s, end_s}`` records, or None when any record is malformed."""
     if not isinstance(raw, list) or not raw:
         return None
     words: list[dict] = []

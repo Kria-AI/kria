@@ -23,12 +23,18 @@ enum NativeEditorRenderError: Error, Equatable {
 /// editor viewport). Left-aligned captions start at `leftEdge`, right-aligned ones end at `rightEdge`, centred
 /// ones are centred on the frame. Every caption fallback and writer reads these, so alignment, Position and the
 /// renderer agree. Regular text, titles and the cloud ASS renderer do not use them.
+///
+/// The saved video is drawn from the server's compile, which moves every left caption right of the Kria mark
+/// (bottom-left, to 0.19 of a portrait width) once any cue's ink meets it; this preview never does. The left
+/// guide therefore clears the mark at the widest outline (12 px) and largest size (160 px) a caption takes, so
+/// that move never happens and both show the caption on the guide (KRI-1703). The server's `CaptionGuides` in
+/// `phone_captions.py` holds the same numbers; `CaptionAlignmentParityTests` checks both.
 enum CaptionGuides {
-    static let leftEdge = 0.16
+    static let leftEdge = 0.22
     static let center = 0.5
-    static let rightEdge = 0.84
+    static let rightEdge = 0.78
     /// The most a left- or right-aligned caption wraps across.
-    static let sideWidthFraction = 0.68
+    static let sideWidthFraction = 0.56
     static let centerWidthFraction = 920.0 / 1080
 
     static func isSide(_ alignment: String) -> Bool { alignment == "left" || alignment == "right" }
@@ -584,12 +590,26 @@ enum CaptionGuides {
         // `_compile_fullscreen_track`). The preview follows it so what the creator sees is what exports.
         // Cloud variants keep the legacy ffmpeg order: cards above text, in z order.
         let cardsFollowDeviceRecipe = deviceCaptions
-        func isFullscreenCard(_ card: EditorTimedEffect) -> Bool { card.raw["display_mode"]?.stringValue == "fullscreen" }
+        // KRI-1737: a scene the take pauses for plays on the recipe's main track, under every card, while the take holds
+        // one muted frame (`NativePhoneTalkingSource`). The preview draws its row full screen over exactly that gap.
+        func isFullscreenCard(_ card: EditorTimedEffect) -> Bool { card.raw["display_mode"]?.stringValue == "fullscreen" || card.isSceneSegment }
+        // Within a frame: the take's length is rebuilt from millisecond-rounded cleanup cuts, so a scene after her last
+        // word can sit a few milliseconds from its row. A gap missing or a scene away from it is a stale document.
+        let frame = 1.0 / Double(EditorLimits.outputFPS)
+        for scene in document.mediaOverlays where scene.isSceneSegment {
+            let gap = clips.first { clip in
+                document.clips.first { $0.id == clip.slotID }?.raw[NativePhoneTalkingSource.sceneSegmentField] == .string(scene.id)
+            }
+            guard let gap, let item = items.first(where: { $0.kind == .mediaOverlay && $0.id == scene.id }),
+                  abs(gap.start - item.start) < frame, abs(gap.end - item.end) < frame else {
+                throw NativeEditorRenderError.unsupportedLane("scene segment")
+            }
+        }
         let orderedCards: [EditorTimedEffect]
         if cardsFollowDeviceRecipe {
             func z(_ card: EditorTimedEffect) -> Double { card.raw["z"]?.numberValue ?? 0 }
             let fullscreenCards = document.previewMediaOverlays.filter(isFullscreenCard)
-                .sorted { ($0.startS, $0.endS, $0.id) < ($1.startS, $1.endS, $1.id) }
+                .sorted { ($0.isSceneSegment ? 0 : 1, $0.startS, $0.endS, $0.id) < ($1.isSceneSegment ? 0 : 1, $1.startS, $1.endS, $1.id) }
             let pipCards = document.previewMediaOverlays.filter { !isFullscreenCard($0) }
                 .sorted { (z($0), $0.startS, $0.id) < (z($1), $1.startS, $1.id) }
             orderedCards = fullscreenCards + pipCards
@@ -601,7 +621,11 @@ enum CaptionGuides {
             // A card whose photo or video could not be loaded stays in the document (and the saved edit) but
             // is not drawn: one bad file must not take the whole live preview down. Only a card the session
             // explicitly gave up on is skipped; a card that was never offered still throws.
-            if skippedMediaOverlayIDs.contains(id), mediaSources[id] == nil { continue }
+            if skippedMediaOverlayIDs.contains(id), mediaSources[id] == nil {
+                // A scene is the whole picture while the take pauses: without its file the preview is not the video.
+                if overlay.isSceneSegment { throw MediaEngineError.missingAsset(id) }
+                continue
+            }
             guard let source = mediaSources[id], let fingerprint = source.asset.fingerprint, let size = source.asset.naturalSize,
                   let item = items.first(where: { $0.kind == .mediaOverlay && $0.id == overlay.id }), item.end > item.start else {
                 throw MediaEngineError.missingAsset(id)
@@ -624,7 +648,7 @@ enum CaptionGuides {
             let timedFade = document.phoneTimedCards.contains { $0.id == overlay.id } && overlay.raw["fade"]?.boolValue == true
             let fadeIn = timedFade || overlay.raw["entrance_token"] == .string("fade")
             let fadeOut = timedFade || overlay.raw["exit_token"] == .string("fade")
-            let fullscreen = overlay.raw["display_mode"]?.stringValue == "fullscreen"
+            let fullscreen = isFullscreenCard(overlay)
             let width = Double(canvas.width), height = Double(canvas.height)
             let coverWidth = size.width * max(width / size.width, height / size.height)
             let cardWidth = (width * (overlay.raw["scale"]?.numberValue ?? 0.35)).rounded(.toNearestOrEven)

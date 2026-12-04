@@ -47,7 +47,7 @@ import XCTest
         addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
 
         let speaker = directory.appendingPathComponent("speaker.mp4")
-        try await writeSolidVideo(speaker, color: room, seconds: seconds)
+        try await Self.writeSolidVideo(speaker, color: room, seconds: seconds)
         let picture = directory.appendingPathComponent("background.png")
         try writeSolidPicture(backdrop, to: picture)
 
@@ -403,7 +403,7 @@ import XCTest
         return zip(pixel, [r, g, b]).allSatisfy { abs($0 - Int($1 * 255)) <= tolerance }
     }
 
-    private func writeSolidVideo(_ url: URL, color: UIColor, seconds: Double) async throws {
+    static func writeSolidVideo(_ url: URL, color: UIColor, seconds: Double) async throws {
         let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 90, AVVideoHeightKey: 160])

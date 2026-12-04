@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
   "prompt_version": "2026-11-02.4",
-  "prompt_sha": "da914969299b144a",
+  "prompt_sha": "321b8ce5cb594b47",
   "input": {
     "language": "en",
     "mode": "automatic",

@@ -136,6 +136,7 @@ extension NativeEditorExportSource {
 #if DEBUG
             let montageEvidence = NativeEditorUITestFixtures.montageEvidenceFile("native-preview.mp4")
             if montageEvidence != nil, route != .sourcePreview { throw NativeEditorVideoDownloadError.unavailable }
+            try SceneChangeExportFixture.admit(route)
 #endif
             switch route {
             case .sourcePreview, .savedRecipe:
@@ -158,12 +159,19 @@ extension NativeEditorExportSource {
                     try? FileManager.default.removeItem(at: capture)
                     try FileManager.default.copyItem(at: exported.fileURL, to: capture)
                 }
+                try SceneChangeExportFixture.keep(exported.fileURL, route: route)
 #endif
                 return ResolvedExportFile(fileURL: exported.fileURL, cleanupURL: exported.cleanupURL)
             case let .localFile(file):
+#if DEBUG
+                try SceneChangeExportFixture.keep(file, route: route)
+#endif
                 return ResolvedExportFile(fileURL: file, cleanupURL: nil)
             case let .server(target):
                 let file = try await downloader.download(api: api, target: target)
+#if DEBUG
+                try SceneChangeExportFixture.keep(file, route: route)
+#endif
                 return ResolvedExportFile(fileURL: file, cleanupURL: file)
             }
         } catch {

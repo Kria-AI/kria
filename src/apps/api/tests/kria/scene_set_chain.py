@@ -36,7 +36,7 @@ from app.services.client_protocol import SCENE_SETS_FEATURE, set_client_features
 from app.services.phone_sources import PHONE_SOURCES_FIELD, PHONE_VISUALS_FIELD
 from app.services.scene_set_backend import SceneSetBackend
 from app.tasks.scene_render import run_scene_render
-from tests.services.scene_harness import enable_scenes, encoder, install_bucket
+from tests.services.scene_harness import enable_scenes, ink_renderer, install_bucket
 
 PROTOCOL = settings.scene_set_min_client_protocol
 GENERATION = "first"
@@ -128,6 +128,9 @@ class Replay(ModelClient):
     def __init__(self) -> None:
         self.ideas: dict[str, Any] = IDEAS
         self.designs = dict(DESIGNS)
+        # KRI-1732: the answer to a remake after a failed frame check, by prompt; a prompt not
+        # here gets its first answer again.
+        self.remakes: dict[str, Any] = {}
         self.proposer_prompts: list[str] = []
         self.designer_payloads: list[dict[str, Any]] = []
         self.on_design: Any = None
@@ -141,7 +144,9 @@ class Replay(ModelClient):
                 self.on_design(payload)
             if self.design_error is not None:
                 raise self.design_error
-            answer = self.designs[payload["untrusted"]["prompt"]]
+            prompt_ = payload["untrusted"]["prompt"]
+            remake = "repair" in payload and prompt_ in self.remakes
+            answer = self.remakes[prompt_] if remake else self.designs[prompt_]
             return ModelInvocation(raw_text=json.dumps(answer))
         self.proposer_prompts.append(prompt)
         return ModelInvocation(raw_text=json.dumps(self.ideas))
@@ -193,7 +198,12 @@ def talking_variant(sentences: list[tuple[float, float, str]] = SENTENCES) -> di
     }
 
 
-def _pinned_plan(job_id: uuid.UUID, user_id: uuid.UUID, item_id: uuid.UUID) -> dict[str, Any]:
+def _pinned_plan(
+    job_id: uuid.UUID,
+    user_id: uuid.UUID,
+    item_id: uuid.UUID,
+    keep_segments: list[tuple[float, float]] | None = None,
+) -> dict[str, Any]:
     from app.pipeline.phone_subtitled_lanes import PhoneSubtitledLanes
     from app.pipeline.phone_subtitled_plan import compile_phone_subtitled_plan
     from app.services.device_render import make_device_request, pin_device_request
@@ -219,6 +229,7 @@ def _pinned_plan(job_id: uuid.UUID, user_id: uuid.UUID, item_id: uuid.UUID) -> d
         caption_cues=[{k: c[k] for k in ("text", "start_s", "end_s")} for c in cues(cut_clock())],
         visuals=(photo,),
         lanes=PhoneSubtitledLanes(overlays=cards),
+        keep_segments=keep_segments,
     )
     job = SimpleNamespace(
         id=job_id,
@@ -289,6 +300,15 @@ def _append(world: World, *, role: str, event_type: str, content: str, payload: 
         db.commit()
 
 
+def pin_cut(world: World, keep_segments: list[tuple[float, float]]) -> None:
+    """The finished video after a cleanup cut kept only ``keep_segments`` of the take: the pinned
+    recipe plays them back to back, so every card on it is on the cut video's clock."""
+    with sync_session() as db:
+        job = db.get(Job, world.job_id, with_for_update=True)
+        job.assembly_plan = _pinned_plan(world.job_id, world.user_id, world.item_id, keep_segments)
+        db.commit()
+
+
 def video_made(world: World, generation: str = GENERATION) -> None:
     """The finished-video review the server opens a set after."""
     _append(
@@ -351,9 +371,10 @@ def operations(world: World) -> list[GeneratedMediaOperation]:
 
 
 def render_pending(world: World, render: Any = None) -> list[str]:
-    """Run the real render task for every pending scene (the worker's part)."""
+    """Run the real render task for every pending scene (the worker's part). The default
+    stand-in draws each scene's texts, so its frame check passes."""
     return [
-        run_scene_render(op.id, render=render or encoder())
+        run_scene_render(op.id, render=render or ink_renderer())
         for op in operations(world)
         if op.state == "pending"
     ]

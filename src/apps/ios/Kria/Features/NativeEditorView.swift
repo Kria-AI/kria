@@ -10,6 +10,9 @@ struct NativeEditorView: View {
     /// Changes when the conversation asks to close its sheet (its "Open editor" while this editor is open).
     private let conversationCloseID: UUID?
     private let conversationActivity: NativeEditorAIActivity?
+    /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
+    /// editor was opened without its chat.
+    private let sceneSets: SceneSetCoordinator?
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -86,10 +89,12 @@ struct NativeEditorView: View {
         conversationCloseID: UUID? = nil,
         conversationActivity: NativeEditorAIActivity? = nil,
         conversation: (() -> AnyView)? = nil,
+        sceneSets: SceneSetCoordinator? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
+        self.sceneSets = sceneSets
         self.onBack = onBack
         self.conversation = conversation
         self.conversationAcceptedID = conversationAcceptedID
@@ -817,7 +822,7 @@ struct NativeEditorView: View {
         case .translation:
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
-            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: panelDrafts) { changePanel(to: nil) }
+            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: panelDrafts, sceneSets: sceneSets) { changePanel(to: nil) }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
         case .speaker:
@@ -1152,10 +1157,12 @@ struct NativeEditorView: View {
             let url = forcedFailure != nil
                 ? URL(fileURLWithPath: "/tmp/kria-missing-source-preview.mp4")
                 : Bundle.main.url(forResource: "montage", withExtension: "mp4")!
+            let scenes = arguments.contains("-ui-testing-editor-scene-segments")
             await session.prepareFixtureSourcePreview(
-                url: url, delayedLoad: delayed, forceFailure: forcedFailure != nil,
-                failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
+                url: url, delayedLoad: delayed, mediaSources: scenes ? Self.sceneSegmentFixtureMedia() : [:],
+                forceFailure: forcedFailure != nil, failure: forcedFailure ?? NativeEditorRenderError.missingVideoTrack
             )
+            if scenes { session.stageSceneSegmentFixtureDrafts() }
             return
         }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor") || ProcessInfo.processInfo.arguments.contains("-ui-testing-brand") { return }
@@ -1163,6 +1170,20 @@ struct NativeEditorView: View {
         await session.openOrWarm(project: project, libraryJobID: libraryJobID, api: model.api,
                                  deviceRenders: model.deviceRenders, uploads: model.uploads)
     }
+
+    #if DEBUG
+    /// KRI-1737: the fixture scenes are two bundled portrait clips that look nothing like the landscape take.
+    private static func sceneSegmentFixtureMedia() -> [String: ResolvedEditorSource] {
+        var media: [String: ResolvedEditorSource] = [:]
+        for (scene, file) in [("opening", "featured-bosphorus"), ("between", "featured-talking")] {
+            guard let url = Bundle.main.url(forResource: file, withExtension: "mp4"),
+                  let fingerprint = try? SHA256Fingerprinter().fingerprint(file: url) else { continue }
+            media["overlay:scene-segment-" + scene] = ResolvedEditorSource(clipIndex: -1, mediaID: file, asset: MediaAsset(id: file,
+                relativePath: url.lastPathComponent, fingerprint: fingerprint, duration: 10, naturalSize: MediaSize(width: 640, height: 1138)), url: url)
+        }
+        return media
+    }
+    #endif
 
     private func blockedReason(_ deletion: NativeEditorSession.TextDeletion) -> String? {
         if case let .blocked(reason) = deletion { return reason }

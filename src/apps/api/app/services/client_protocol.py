@@ -30,6 +30,12 @@ SPEAKER_SECTIONS_FEATURE = "speakerSections"
 # KRI-1709: a build at `scene_set_min_client_protocol` that has no scene card would show nothing
 # for a `scene_set` event, so scene routes and events are for a build that names the card here.
 SCENE_SETS_FEATURE = "sceneSets"
+# KRI-1715: a build that locks a scene playing as its own part of the video (a `segment` row) and
+# previews the take paused for it.
+SCENE_SEGMENTS_FEATURE = "sceneSegments"
+# KRI-1717: a build that shows a generated scene as a clip of a Montage at its own length, muted
+# and locked like a segment row.
+SCENE_CLIPS_FEATURE = "sceneClips"
 _MAX_CLIENT_FEATURES = 32
 CAPTION_STYLE_SCOPE_PROTOCOL = 25
 RENDERED_TIMELINE_CLOCK_PROTOCOL = 26
@@ -172,6 +178,14 @@ LANDSCAPE_INTRO_PREVIEW_PROTOCOL = 66
 
 SCENE_SET_PROTOCOL = 67
 SLIDE_PICTURE_DIRECTION_PROTOCOL = 68
+
+# KRI-1737: the first build whose editor previews a take paused for a scene and locks the
+# scene's row (it also names sceneSegments).
+SCENE_SEGMENTS_PROTOCOL = 69
+
+# KRI-1746: the first build that accepts an editor overlay plan of up to 20 rows. Older builds
+# refuse a whole plan of more than six, so they are still planned at most six.
+DENSE_OVERLAY_PLAN_PROTOCOL = 70
 
 
 def caption_style_scope_supported() -> bool:

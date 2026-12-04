@@ -62,7 +62,7 @@ private func nativeVisualZoom(_ raw: [String: JSONValue]) -> CGFloat {
 private func nativeIsFullscreen(_ raw: [String: JSONValue]) -> Bool {
     [raw["display_mode"]?.stringValue, raw["mode"]?.stringValue, nativeRawString(raw, "display_mode")]
         .compactMap { $0 }
-        .contains { $0 == "fullscreen" || $0 == "full" }
+        .contains { $0 == "fullscreen" || $0 == "full" || $0 == "segment" }
 }
 
 @MainActor
@@ -3147,6 +3147,7 @@ struct NativeMiniStrip: View {
     }
 
     private func canEditTimedOperation(_ item: NativeEditorTimelineItem, operation: String) -> Bool {
+        if session.isSceneSegment(item.selection) { return false }
         if item.kind == .mediaOverlay, session.mediaOverlaySection(id: item.id) == .phoneTimedCards {
             return session.canEdit(.phoneTimedCards)
         }

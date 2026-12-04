@@ -111,6 +111,8 @@ SECTION_OPS: dict[str, frozenset[str]] = {
             "add_motion_block",
             "patch_motion_block",
             "remove_motion_block",
+            # KRI-1715: a made scene as its own part of the video.
+            "add_scene_segment",
         }
     ),
     "look": frozenset(
@@ -183,6 +185,9 @@ NEVER_IN_SCOPE = frozenset(
         "set_video_shape",
         # This explicit conversion changes both the primary timeline and the photo lane.
         "convert_sequential_photos_to_overlays",
+        # KRI-1730: a scene ask starts work outside the draft, never a section edit.
+        "request_scenes",
+        "change_scene",
     }
 )
 # Sections whose lanes include text bars.
@@ -199,7 +204,7 @@ SECTION_FAMILIES: dict[str, frozenset[str]] = {
     "captions": frozenset({"caption", "text"}),
     "music": frozenset({"music", "user_song"}),
     "sfx": frozenset({"sfx"}),
-    "overlays": frozenset({"overlay", "visual_media", "text", "motion", "visual"}),
+    "overlays": frozenset({"overlay", "visual_media", "text", "motion", "visual", "scene_segment"}),
     "look": frozenset(
         {
             "style",

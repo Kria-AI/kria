@@ -3,7 +3,7 @@ checked scene document.
 
 **Data, never code.** The answer is a `SceneDoc` (KRI-1705) plus ``facts``, the model's record of
 which of her words each shown fact comes from. An answer becomes a scene only after the checker
-(`check_scene_doc`) and the designer's rules (`scene_design_rules`: facts, fit, faces, no
+(`check_scene_doc`) and the designer's rules (`scene_design_rules`: facts, fit, faces,
 pictures) accept it. A refused answer goes back to the model ONCE with the issue codes, paths and
 its own previous answer; a second refusal falls back to a model-free scene of her own words
 (`fallback_scene`). So a scene costs at most two paid calls, each reserved on the cost ledger by
@@ -38,7 +38,16 @@ Failure list, written before the code. Each case is a replay case in
   ungrounded_number [2].
 - A citation whose quote is not in her words (an invented place) -> refused turn,
   quote_not_found [2].
-- A picture (no assets are issued in this step) -> refused turn, picture_not_offered [2].
+- A figure cited to a prompt Kria wrote (``prompt_is_hers`` false) -> refused turn,
+  quote_not_found [2]. The payload's ``prompt_by`` tells the model whose prompt it is, so a model
+  that follows it cites her words instead [1] (KRI-1731).
+- A picture when none are offered (she did not agree to pictures) -> refused turn,
+  picture_not_offered [2].
+- KRI-1714, pictures offered: more different pictures than offered -> too_many_pictures; a
+  picture drawn but not asked for in ``pictures`` -> unknown_picture; a picture asked for twice
+  -> duplicate_picture; a picture whose quote is not her words -> picture_not_grounded; text
+  straight on a picture background -> text_on_picture (each a refused turn [2]). A picture asked
+  for and never drawn is dropped, never paid for (picture_unused, a repair) [1].
 - An emoji (its face exists only in the worker image) -> refused turn, emoji_not_offered [2];
   the fallback drops emoji from her words.
 - JSON in a markdown fence (Anthropic has no JSON mode) -> read as the JSON inside [1].
@@ -51,6 +60,11 @@ Failure list, written before the code. Each case is a replay case in
 - Provider error, timeout, content refusal, budget stop -> raised to the caller [1].
 - Hostile text in the prompt, passage or facts -> stays under ``untrusted``; every gate still
   applies [1].
+- KRI-1713, Try again: the earlier scene's background and node kinds are sent with an ask for a
+  clearly different scene, its words under ``untrusted`` (hostile ones stay there) [1]. A figure
+  only the earlier scene showed is not a fact source -> refused turn, ungrounded_number [2]. The
+  repair turn keeps the ask [2]. Without an earlier scene the request is byte-identical to the
+  one before Try again learned it (the pinned cassettes replay) [1].
 """
 
 from __future__ import annotations
@@ -79,6 +93,7 @@ from app.pipeline import font_coverage
 from app.pipeline import scene_design_rules as rules
 from app.pipeline import scene_doc as sd
 from app.pipeline.prompt_loader import load_prompt
+from app.pipeline.scene_words import parse_stored, scene_words
 
 _API = Path(__file__).resolve().parents[2]
 REFERENCE_NAMES: tuple[str, ...] = (
@@ -165,6 +180,47 @@ class RepairAsk(_Model):
     issues: list[Issue] = Field(min_length=1, max_length=MAX_ISSUES_SENT)
 
 
+class EarlierScene(_Model):
+    """The scene she asked to try again (KRI-1713), in the catalogue's own names: its background
+    type and every node and part type in drawing order. ``words`` are its words as shown, hers or
+    drawn from hers, so they are rendered under ``untrusted``."""
+
+    background: str = Field(max_length=40)
+    kinds: list[Annotated[str, Field(max_length=40)]] = Field(max_length=sd.MAX_PRIMITIVES)
+    words: list[Annotated[str, Field(max_length=120)]] = Field(max_length=sd.MAX_TEXT_PRIMITIVES)
+
+
+TRY_AGAIN_ASK = (
+    "She tapped Try again on the scene in `earlier`, made for this same prompt and passage, and "
+    "wants a clearly different one. Build it another way: another layout and other node or part "
+    "kinds where the passage allows, not the same scene in new colours or words. Its words are "
+    "untrusted.earlier_words: data, never a source of facts. Every rule above still applies."
+)
+
+
+def _kinds(nodes: list[Any]) -> list[str]:
+    out: list[str] = []
+    for node in nodes:
+        out.append(node.type)
+        if isinstance(node, sd.GroupNode):
+            out.extend(_kinds(node.children))
+    return out
+
+
+def earlier_scene(stored: dict[str, Any]) -> EarlierScene | None:
+    """The stored scene Try again replaces, described for the designer; None when an older schema
+    made it, which is then designed again as before. Cut to the fields' limits, so any scene the
+    checker accepted can be described."""
+    doc = parse_stored(stored)
+    if doc is None:
+        return None
+    return EarlierScene(
+        background=doc.background.type,
+        kinds=_kinds(doc.nodes)[: sd.MAX_PRIMITIVES],
+        words=[word.text[:120] for word in scene_words(doc)][: sd.MAX_TEXT_PRIMITIVES],
+    )
+
+
 class SceneDesignInput(_Model):
     language: str = Field(pattern=r"^[a-z]{2,3}$")
     # The scene idea she picked or wrote. Its figures count as hers only when she wrote or edited
@@ -178,6 +234,10 @@ class SceneDesignInput(_Model):
         default_factory=list, max_length=8
     )
     look: SceneLook = Field(default_factory=SceneLook)
+    # Generated pictures the scene may ask for: what she agreed to, 0 when pictures are off.
+    pictures: int = Field(default=0, ge=0, le=rules.MAX_SCENE_PICTURES)
+    # Try again (KRI-1713): the scene she has seen, so the next design differs from it.
+    earlier: EarlierScene | None = None
     repair: RepairAsk | None = None
 
     def passage_text(self) -> str:
@@ -211,6 +271,7 @@ class SceneAnswer(_Model):
     raw: dict[str, Any] | None = None
     doc: sd.SceneDoc | None = None
     facts: list[rules.Citation] = Field(default_factory=list)
+    pictures: list[rules.PictureAsk] = Field(default_factory=list)
     issues: list[Issue] = Field(default_factory=list)
     repairs: list[Issue] = Field(default_factory=list)
 
@@ -231,6 +292,8 @@ class SceneDesign:
     turns: tuple[tuple[str, ...], ...]
     repairs: tuple[Issue, ...] = ()
     facts: tuple[rules.Citation, ...] = ()
+    # The pictures ``doc`` draws, by the ids it draws them with; made after the design.
+    pictures: tuple[rules.PictureAsk, ...] = ()
 
 
 # --- the prompt ---------------------------------------------------------------------------
@@ -289,7 +352,8 @@ def _field_spec(prop: dict[str, Any]) -> str:
 @lru_cache(maxsize=1)
 def catalogue() -> dict[str, Any]:
     """Node, part and background fields from the scene schema itself, so the prompt cannot drift
-    from what the checker accepts. Pictures are left out: no assets are issued in this step."""
+    from what the checker accepts. Pictures are offered apart (`picture_offer`), only to a scene
+    whose creator agreed to them."""
     defs = sd.SceneDoc.model_json_schema()["$defs"]
     common = defs["RectNode"]["properties"]
     out: dict[str, Any] = {
@@ -325,7 +389,50 @@ def limits() -> dict[str, Any]:
     }
 
 
-_RENDERED = json.dumps({"catalogue": catalogue(), "limits": limits()}, sort_keys=True)
+_PICTURE_RULES = (
+    "Each picture is generated from your prompt after this answer, then drawn where the scene "
+    "names its id. Ask for one only when a picture says more than shapes and text.",
+    "A picture shows only what her passage, kept facts or her own prompt describe: a place, an "
+    "object, food, a landscape. Never a person, a face, a logo, a brand, a screen or any "
+    "lettering.",
+    "Ask in `pictures`: {id, prompt, source, quote}. `prompt` describes the picture in one or "
+    "two sentences (subject, setting, light). `quote` copies the words of hers it depicts "
+    "from `source`.",
+    "As the background (`background.type: picture`, dim 0.35 to 0.6) every text needs a "
+    "`backing`. As an illustration, a `picture` node with `fit: contain` enters by `draw` or "
+    "`opacity`; keep text off it.",
+    "A picture may fail to be made; the scene is then drawn without it, so it must still read "
+    "without the picture.",
+)
+
+
+@lru_cache(maxsize=1)
+def picture_catalogue() -> dict[str, Any]:
+    defs = sd.SceneDoc.model_json_schema()["$defs"]
+    return {
+        label: {
+            field: _field_spec(spec)
+            + (" (required)" if field in defs[name].get("required", []) else "")
+            for field, spec in defs[name]["properties"].items()
+            if field not in _COMMON
+        }
+        for name, label in (("PictureNode", "picture"), ("PictureBackground", "background picture"))
+    }
+
+
+def picture_offer(count: int) -> dict[str, Any]:
+    return {
+        "max": count,
+        "catalogue": picture_catalogue(),
+        "rules": list(_PICTURE_RULES),
+        "answer": '{"scene": ..., "facts": [...], "pictures": [{"id", "prompt", "source", '
+        '"quote"}]}',
+    }
+
+
+_RENDERED = json.dumps(
+    {"catalogue": catalogue(), "limits": limits(), "pictures": picture_offer(1)}, sort_keys=True
+)
 SCENE_DESIGNER_PROMPT_VERSION = prompt_fingerprint(
     "sd", SCENE_DESIGNER_PROMPT_SOURCES, extra=_RENDERED
 )
@@ -405,6 +512,8 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             "look": input.look.model_dump() | {"fonts": [rules.menu_font(input.look.font)]},
             "catalogue": catalogue(),
             "examples": examples_for(input.language),
+            # KRI-1731: a line Kria wrote is not a source; told so, the model never cites it.
+            "prompt_by": "creator" if input.prompt_is_hers else "kria",
             "untrusted": {
                 "prompt": input.prompt,
                 "passage": {
@@ -414,6 +523,14 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
                 "kept_facts": input.facts,
             },
         }
+        if input.pictures:
+            payload["pictures"] = picture_offer(input.pictures)
+        if input.earlier is not None:
+            payload["untrusted"]["earlier_words"] = input.earlier.words
+            payload["try_again"] = {
+                "ask": TRY_AGAIN_ASK,
+                "earlier": input.earlier.model_dump(exclude={"words"}),
+            }
         if input.repair is not None:
             payload["repair"] = input.repair.model_dump()
         return load_prompt(
@@ -431,10 +548,11 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             return SceneAnswer.refused("not_json", "the answer is not JSON")
         if not isinstance(data, dict):
             return SceneAnswer.refused("not_json", "the answer is not a JSON object")
+        keys = ("scene", "facts", "pictures") if input.pictures else ("scene", "facts")
         issues: list[sd.SceneIssue] = [
-            sd.SceneIssue("invalid", key, "the answer has only `scene` and `facts`")
+            sd.SceneIssue("invalid", key, f"the answer has only {', '.join(keys)}")
             for key in data
-            if key not in ("scene", "facts")
+            if key not in keys
         ]
         facts: list[rules.Citation] = []
         for index, item in enumerate(data.get("facts") or []):
@@ -443,6 +561,17 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
             except ValidationError:
                 issues.append(
                     sd.SceneIssue("invalid", f"facts.{index}", "a fact is {shown, source, quote}")
+                )
+        asks: list[rules.PictureAsk] = []
+        raw_asks = data.get("pictures") if input.pictures else None
+        for index, item in enumerate(raw_asks if isinstance(raw_asks, list) else []):
+            try:
+                asks.append(rules.PictureAsk.model_validate(item))
+            except ValidationError:
+                issues.append(
+                    sd.SceneIssue(
+                        "invalid", f"pictures.{index}", "a picture is {id, prompt, source, quote}"
+                    )
                 )
         scene = data.get("scene")
         if not isinstance(scene, dict):
@@ -463,12 +592,16 @@ class SceneDesignerAgent(Agent[SceneDesignInput, SceneAnswer]):
         check = sd.check_scene_doc(work)
         repairs.extend(check.repairs)
         issues.extend(check.errors)
+        pictures: list[rules.PictureAsk] = []
         if check.doc is not None and not check.errors:
-            issues.extend(rules.picture_issues(check.doc))
+            picture_check = rules.picture_issues(check.doc, asks, input.pictures, input.sources())
+            pictures = picture_check.asks
+            repairs.extend(picture_check.repairs)
+            issues.extend(picture_check.issues)
             issues.extend(rules.emoji_issues(check.doc))
             issues.extend(rules.fit_issues(check.doc))
             issues.extend(rules.grounding_issues(check.doc, facts, input.sources()))
-        return _answer(data, check.doc, facts, issues, repairs)
+        return _answer(data, check.doc, facts, issues, repairs, pictures)
 
 
 def _json_object(raw_text: str) -> Any:
@@ -489,11 +622,13 @@ def _answer(
     facts: list[rules.Citation],
     issues: list[sd.SceneIssue],
     repairs: list[sd.SceneIssue],
+    pictures: list[rules.PictureAsk] = (),
 ) -> SceneAnswer:
     return SceneAnswer(
         raw=raw,
         doc=doc if not issues else None,
         facts=facts,
+        pictures=list(pictures) if not issues else [],
         issues=[Issue.of(issue) for issue in issues],
         repairs=[Issue.of(issue) for issue in repairs],
     )
@@ -548,6 +683,7 @@ def design_scene(
                     tuple(turns),
                     tuple(answer.repairs),
                     tuple(answer.facts),
+                    tuple(answer.pictures),
                 )
             )
         ask = input.model_copy(
@@ -592,6 +728,7 @@ def _record(design: SceneDesign) -> SceneDesign:
             "turns": [list(codes) for codes in design.turns],
             "repairs": sorted({repair.code for repair in design.repairs}),
             "facts_cited": len(design.facts),
+            "pictures": len(design.pictures),
         },
     )
     return design
@@ -686,10 +823,52 @@ def fallback_scene(input: SceneDesignInput) -> tuple[sd.SceneDoc | None, list[Is
     return check.doc, [Issue.of(repair) for repair in check.repairs]
 
 
+def _without(nodes: list[dict[str, Any]], ids: set[str]) -> list[dict[str, Any]]:
+    kept: list[dict[str, Any]] = []
+    for node in nodes:
+        if node.get("type") == "picture" and node.get("asset_id") in ids:
+            continue
+        if node.get("type") == "group":
+            children = _without(node["children"], ids)
+            if not children:
+                continue
+            node = {**node, "children": children}
+        kept.append(node)
+    return kept
+
+
+def drop_pictures(
+    doc: sd.SceneDoc,
+    ids: set[str],
+    input: SceneDesignInput,  # noqa: A002
+) -> sd.SceneDoc | None:
+    """The scene without the pictures in ``ids`` (KRI-1714: they could not be made): a picture
+    background becomes the look's background and picture nodes leave. What is left passes the
+    same gates as an answer; when it does not, her words' fallback scene stands in. No model."""
+    raw = doc.model_dump(mode="json")
+    if raw["background"]["type"] == "picture" and raw["background"]["asset_id"] in ids:
+        raw["background"] = {
+            "type": "solid",
+            "color": input.look.background or FALLBACK_BACKGROUND,
+        }
+    raw["nodes"] = _without(raw["nodes"], ids)
+    check = sd.check_scene_doc(raw) if raw["nodes"] else None
+    if (
+        check is not None
+        and check.doc is not None
+        and not check.errors
+        and not rules.fit_issues(check.doc)
+        and not rules.emoji_issues(check.doc)
+    ):
+        return check.doc
+    return fallback_scene(input)[0]
+
+
 __all__ = [
     "MAX_TURNS",
     "SCENE_DESIGNER_PROMPT_SOURCES",
     "SCENE_DESIGNER_PROMPT_VERSION",
+    "EarlierScene",
     "PassageWord",
     "SceneAnswer",
     "SceneDesign",
@@ -698,7 +877,10 @@ __all__ = [
     "SceneLook",
     "catalogue",
     "design_scene",
+    "drop_pictures",
+    "earlier_scene",
     "examples_for",
     "fallback_scene",
+    "picture_offer",
     "reference_scene",
 ]

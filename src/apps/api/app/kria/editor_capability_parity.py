@@ -514,14 +514,14 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     # image before it accepts the card (`generated_overlay_pool`).
     "generated_overlay_approval": _g(
         "agent_ops",
-        "applyOverlayProposal",
+        "applyOverlayProposal placeOverlayProposals",
         ("add_overlay",),
         fields=("asset_id",),
     ),
     "overlay_planning_and_queries": _g(
         "not_an_edit",
         "requestOverlayPlan overlaySetPlanRequest containsOverlayProposal overlayBaseTime "
-        "overlayOutputTime overlayDocumentFingerprint mediaOverlayXRange",
+        "overlayOutputTime overlayDocumentFingerprint mediaOverlayXRange prepareOverlayPicture",
         reason="Read-only proposal planning, identity checks and editor clock conversion.",
     ),
     # ----------------------------------------------------------- not an edit
@@ -542,7 +542,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "useMediaUploads deviceRenderPresentationChanged installFinishedRenderPlayer "
         "handleMediaServicesReset handlePlayerItemFailure prepareSourcePreview "
         "prepareFixtureSourcePreview prepareGamedayFixture addGamedayFixtureClip "
-        "saveGamedayFixture replaceDocumentForTesting originalsNeedingRelink relinkOriginal "
+        "saveGamedayFixture stageSceneSegmentFixtureDrafts replaceDocumentForTesting "
+        "originalsNeedingRelink relinkOriginal "
         "suspendEditorImports resumeEditorImports resumePendingEditorPlacements "
         "dismissPendingEditorImport retryPendingEditorImport refreshVisualLibrary "
         "pollVisualLibrary retryLibraryVisual loadSoundEffectCatalog end set "
@@ -569,7 +570,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
         "effectiveSourceRate "
         "canAdjustMotionSpeed "
-        "motionRuntimeMismatchReason isMotionSceneReadOnly isClipAudioOn clipVolume "
+        "motionRuntimeMismatchReason isMotionSceneReadOnly isSceneSegment isClipAudioOn clipVolume "
         "isCaptionUnitEdited "
         "captionAnimationPhases captionParkTime captionTimelineRange captionTimelineRanges "
         "cameraEffectEasing clipSlotClearValue drawing drawingCapMessage pasteUnavailableMessage "

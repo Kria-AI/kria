@@ -1,0 +1,202 @@
+{
+  "mode": "montage",
+  "beat_s": 0.5333333333333333,
+  "song_start_s": 5.333333,
+  "clip_durations_s": [
+    2.133,
+    2.667,
+    2.133
+  ],
+  "clip_colours": {
+    "clip-0": "0x2a9d8f",
+    "clip-1": "0xe76f51",
+    "clip-2": "0xe9c46a"
+  },
+  "scenes": [
+    {
+      "name": "big_number",
+      "asset_id": "48bfb77c-62bd-48fd-ad16-cba116bf0381",
+      "at_index": 0,
+      "at_s": 0.0,
+      "length_s": 3.2,
+      "on_beats": true,
+      "file": "scene-big_number.mp4",
+      "duration_s": 3.2,
+      "codec": "h264"
+    },
+    {
+      "name": "comparison",
+      "asset_id": "67d8704d-8617-4f4c-815f-287a8b5be8d2",
+      "at_index": 2,
+      "at_s": 5.3333,
+      "length_s": 3.2,
+      "on_beats": true,
+      "file": "scene-comparison.mp4",
+      "duration_s": 3.2,
+      "codec": "h264"
+    }
+  ],
+  "wrong_scene": "route_map",
+  "segments": [
+    {
+      "asset": "visual-48bfb77c-62bd-48fd-ad16-cba116bf0381",
+      "start_s": 0.0,
+      "end_s": 3.2,
+      "source_start_s": 0.0,
+      "volume": 0.0,
+      "kind": "scene",
+      "name": "big_number"
+    },
+    {
+      "asset": "clip-0",
+      "start_s": 3.2,
+      "end_s": 5.3333,
+      "source_start_s": 1.0,
+      "volume": 1.0,
+      "kind": "clip",
+      "name": "clip-0"
+    },
+    {
+      "asset": "visual-67d8704d-8617-4f4c-815f-287a8b5be8d2",
+      "start_s": 5.3333,
+      "end_s": 8.5333,
+      "source_start_s": 0.0,
+      "volume": 0.0,
+      "kind": "scene",
+      "name": "comparison"
+    },
+    {
+      "asset": "clip-1",
+      "start_s": 8.5333,
+      "end_s": 11.2,
+      "source_start_s": 1.0,
+      "volume": 1.0,
+      "kind": "clip",
+      "name": "clip-1"
+    },
+    {
+      "asset": "clip-2",
+      "start_s": 11.2,
+      "end_s": 13.3333,
+      "source_start_s": 1.0,
+      "volume": 1.0,
+      "kind": "clip",
+      "name": "clip-2"
+    }
+  ],
+  "song_bed": {
+    "asset": "song-item",
+    "timeline_start": 0.0,
+    "source_start": 5.333333,
+    "source_duration": 13.332667,
+    "volume": 1.0
+  },
+  "recipe_duration_s": 13.333333,
+  "recipe_duration_before_s": 6.933,
+  "draft_slots": [
+    {
+      "slot_id": "scene-48bfb77c-62bd-48fd-ad16-cba116bf0381",
+      "clip_index": 3,
+      "in_s": 0.0,
+      "duration_s": 3.2,
+      "muted": true,
+      "transition_after": "cut"
+    },
+    {
+      "slot_id": "cut-0",
+      "clip_index": 0,
+      "in_s": 1.0,
+      "duration_s": 2.133333,
+      "muted": null,
+      "transition_after": "cut"
+    },
+    {
+      "slot_id": "scene-67d8704d-8617-4f4c-815f-287a8b5be8d2",
+      "clip_index": 4,
+      "in_s": 0.0,
+      "duration_s": 3.2,
+      "muted": true,
+      "transition_after": "cut"
+    },
+    {
+      "slot_id": "cut-1",
+      "clip_index": 1,
+      "in_s": 1.0,
+      "duration_s": 2.666667,
+      "muted": null,
+      "transition_after": "cut"
+    },
+    {
+      "slot_id": "cut-2",
+      "clip_index": 2,
+      "in_s": 1.0,
+      "duration_s": 2.133333,
+      "muted": null,
+      "transition_after": "cut"
+    }
+  ],
+  "required_capabilities": [
+    "audioMix",
+    "basicComposition",
+    "local1080Export",
+    "musicBed",
+    "visualVideos"
+  ],
+  "samples": [
+    {
+      "name": "big_number",
+      "t": 1.6,
+      "x": 90,
+      "y": 330,
+      "rgb": [
+        13,
+        23,
+        38
+      ]
+    },
+    {
+      "name": "clip-0",
+      "t": 4.267,
+      "x": 540,
+      "y": 330,
+      "rgb": [
+        42,
+        157,
+        143
+      ]
+    },
+    {
+      "name": "comparison",
+      "t": 6.933,
+      "x": 90,
+      "y": 330,
+      "rgb": [
+        16,
+        16,
+        16
+      ]
+    },
+    {
+      "name": "clip-1",
+      "t": 9.867,
+      "x": 540,
+      "y": 330,
+      "rgb": [
+        231,
+        111,
+        81
+      ]
+    },
+    {
+      "name": "clip-2",
+      "t": 12.267,
+      "x": 540,
+      "y": 330,
+      "rgb": [
+        233,
+        196,
+        106
+      ]
+    }
+  ]
+}

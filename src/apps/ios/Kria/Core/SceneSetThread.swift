@@ -7,6 +7,8 @@ struct SceneSet: Equatable, Identifiable, Sendable {
 
     struct Scene: Equatable, Identifiable, Sendable {
         enum State: String, Sendable { case idea, passed, making, ready, failed, undone }
+        /// KRI-1737: `cover` plays over her video; `segment` pauses it, so the video grows by the scene's length.
+        enum Mode: String, Sendable { case cover, segment }
         let id: String
         let title: String
         /// What Kria proposed the scene shows; an unedited pick is made from these words.
@@ -20,9 +22,34 @@ struct SceneSet: Equatable, Identifiable, Sendable {
         let prompt: String
         let state: State
         let retryable: Bool
+        /// The scene the row shows now. A change is fenced on it: one made since the phone read the row is a 409.
+        var operationID: String? = nil
+        /// The id of the scene's full-screen card in the draft once it is placed, the same card after every change.
+        var placementID: String? = nil
+        var change: SceneChange? = nil
+        /// The change Undo takes back. Nil: Undo takes the scene out.
+        var undoChangeID: String? = nil
+        /// What Kria proposed. A made scene says how it was placed: a build or edit that cannot pause gets a cover.
+        var mode: Mode = .cover
+        /// KRI-1714: generated pictures the scene draws as it was first made; a later change does not update this or
+        /// `picturesNote`.
+        var picturesMade: Int = 0
+        var picturesNote: PictureNote? = nil
+
+        /// Why a picture the design asked for is missing. A value this build does not know reads as none.
+        enum PictureNote: String, CaseIterable, Sendable {
+            case refused = "picture_refused", budget = "picture_budget", failed = "picture_failed", off = "pictures_off"
+        }
+
+        var placedMode: Mode {
+            guard let placementID else { return mode }
+            return placementID.hasPrefix("scene-segment-") ? .segment : .cover
+        }
 
         /// Only a failed scene whose reservation was released. `retryable: false` may already have been paid for.
         var canRetry: Bool { state == .failed && retryable }
+        /// The card a made scene is changed through, from the chat or from the editor.
+        var cardID: String? { state == .ready && operationID != nil ? placementID : nil }
     }
 
     let id: String
@@ -30,6 +57,22 @@ struct SceneSet: Equatable, Identifiable, Sendable {
     let maxScenes: Int
     let skipped: String?
     let scenes: [Scene]
+    /// KRI-1714: nil when the set offers none (`max_pictures: 0`, an older server) or names no price.
+    var pictures: PictureOffer? = nil
+    /// The pick agreed to `pictures`.
+    var picturesAgreed = false
+
+    /// Each picked scene may make up to `maxPictures` generated pictures at `priceUSD` each. The designer decides a
+    /// scene's pictures only when it is made, so the card says "may".
+    struct PictureOffer: Equatable, Sendable {
+        let maxPictures: Int
+        let priceUSD: Double
+
+        static func parse(max: Double?, price: Double?) -> PictureOffer? {
+            guard let max, max >= 1, let price, price >= 0 else { return nil }
+            return PictureOffer(maxPictures: Int(max), priceUSD: price)
+        }
+    }
 
     var picked: [Scene] { scenes.filter { $0.state != .idea && $0.state != .passed } }
     var readyCount: Int { scenes.filter { $0.state == .ready }.count }
@@ -58,13 +101,140 @@ struct SceneSet: Equatable, Identifiable, Sendable {
                 id: rowID, title: row["title"]?.stringValue ?? "", shows: row["shows"]?.stringValue ?? "",
                 quote: row["quote"]?.stringValue ?? "", quoteStart: number(row["quote_start_s"]), start: number(row["start_s"]),
                 length: number(row["length_s"]), own: row["own"] == .bool(true), prompt: row["prompt"]?.stringValue ?? "",
-                state: state, retryable: row["retryable"] == .bool(true)))
+                state: state, retryable: row["retryable"] == .bool(true),
+                operationID: row["operation_id"]?.stringValue, placementID: row["placement_id"]?.stringValue,
+                change: SceneChange.parse(row["change"]), undoChangeID: row["undo_change_id"]?.stringValue,
+                mode: row["mode"]?.stringValue.flatMap(Scene.Mode.init(rawValue:)) ?? .cover,
+                picturesMade: number(row["pictures_made"]).map { max(Int($0), 0) } ?? 0,
+                picturesNote: row["pictures_note"]?.stringValue.flatMap(Scene.PictureNote.init(rawValue:))))
         }
         return SceneSet(id: id, phase: phase, maxScenes: number(payload["max_scenes"]).map(Int.init) ?? 4,
-                        skipped: payload["skipped"]?.stringValue, scenes: scenes)
+                        skipped: payload["skipped"]?.stringValue, scenes: scenes,
+                        pictures: PictureOffer.parse(max: number(payload["max_pictures"]), price: number(payload["picture_price_usd"])),
+                        picturesAgreed: payload["pictures_agreed"] == .bool(true))
     }
 
+    /// The made scene shown in `cardID`.
+    func scene(card cardID: String) -> Scene? { scenes.first { $0.cardID == cardID } }
+
     private static func number(_ value: JSONValue?) -> Double? { if case .number(let number)? = value { number } else { nil } }
+}
+
+/// The newest change of a made scene (KRI-1713): Edit prompt, Try again or Edit words. The row stays `ready` while it is
+/// made, because the earlier scene is in the draft until the new one replaces it.
+struct SceneChange: Equatable, Sendable {
+    enum Kind: String, Sendable { case prompt, again, words }
+    enum State: String, Sendable { case making, ready, failed, undone }
+    let id: String
+    let kind: Kind
+    let state: State
+    let prompt: String
+    let errorCode: String?
+
+    /// Nil for no change, or for one this build cannot read in full; the row itself still draws.
+    static func parse(_ value: JSONValue?) -> SceneChange? {
+        guard case .object(let change)? = value, let id = change["id"]?.stringValue, !id.isEmpty,
+              let kind = change["kind"]?.stringValue.flatMap(Kind.init(rawValue:)),
+              let state = change["state"]?.stringValue.flatMap(State.init(rawValue:)) else { return nil }
+        return SceneChange(id: id, kind: kind, state: state, prompt: change["prompt"]?.stringValue ?? "",
+                           errorCode: change["error_code"]?.stringValue)
+    }
+
+    /// Why a change did not land, for the code the server wrote on it.
+    static func reason(_ code: String?) -> String {
+        switch code {
+        case "scene_limit_reached": String(localized: "You’ve made all the scenes you can today.")
+        case "budget_reached": String(localized: "Scenes are paused for now. Try again later.")
+        case "scenes_unavailable": String(localized: "Scenes aren’t available right now.")
+        case "scene_gone": String(localized: "This scene is no longer in your video.")
+        case "passage_gone": String(localized: "Nothing is said under this scene anymore.")
+        case "placement_refused": String(localized: "The new version didn’t fit in your video.")
+        default: String(localized: "Couldn’t make a new version.")
+        }
+    }
+}
+
+/// `POST .../scene-cards/{card_id}/changes/{change_id}`. The first request names the change in full, and sending it
+/// again polls it; a relaunch that only knows the change id polls with `{}` instead (a nil body).
+struct SceneChangeBody: Equatable, Encodable, Sendable {
+    struct Word: Equatable, Encodable, Sendable {
+        let key: String
+        let text: String
+    }
+
+    enum Request: Equatable, Sendable {
+        case prompt(String)
+        case again
+        /// Only the words the creator changed.
+        case words([Word])
+    }
+
+    /// The scene the creator read: a scene changed since is a 409.
+    let operationID: String
+    let request: Request
+
+    enum CodingKeys: String, CodingKey { case kind, operationID = "operation_id", prompt, words }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(operationID, forKey: .operationID)
+        switch request {
+        case .prompt(let prompt):
+            try container.encode(SceneChange.Kind.prompt.rawValue, forKey: .kind)
+            try container.encode(prompt, forKey: .prompt)
+        case .again:
+            try container.encode(SceneChange.Kind.again.rawValue, forKey: .kind)
+        case .words(let words):
+            try container.encode(SceneChange.Kind.words.rawValue, forKey: .kind)
+            try container.encode(words, forKey: .words)
+        }
+    }
+}
+
+/// `GET .../scene-cards/{card_id}/words`: the words the card's scene shows, each with the key a words change names and
+/// the most characters it may hold.
+struct SceneWords: Equatable, Decodable, Sendable {
+    struct Word: Equatable, Decodable, Sendable, Identifiable {
+        let key: String
+        let text: String
+        let maxChars: Int
+        var id: String { key }
+
+        enum CodingKeys: String, CodingKey { case key, text, maxChars = "max_chars" }
+    }
+
+    let cardID: String
+    /// The scene these words belong to; a words change is fenced on it.
+    let operationID: String
+    let words: [Word]
+
+    enum CodingKeys: String, CodingKey { case cardID = "card_id", operationID = "operation_id", words }
+}
+
+/// The words being edited in the Edit words sheet. Each field stops at its word's limit, counted in code points as the
+/// server counts them, and Save sends only the words that changed.
+struct SceneWordsDraft: Equatable {
+    let words: SceneWords
+    private(set) var texts: [String: String]
+
+    init(_ words: SceneWords) {
+        self.words = words
+        texts = Dictionary(uniqueKeysWithValues: words.words.map { ($0.key, $0.text) })
+    }
+
+    func text(_ key: String) -> String { texts[key] ?? "" }
+
+    mutating func set(_ key: String, _ text: String) {
+        guard let word = words.words.first(where: { $0.key == key }) else { return }
+        texts[key] = ScenePickDraft.capped(text, to: word.maxChars)
+    }
+
+    var changed: [SceneChangeBody.Word] {
+        words.words.compactMap { word in
+            let text = texts[word.key] ?? word.text
+            return text == word.text ? nil : SceneChangeBody.Word(key: word.key, text: text)
+        }
+    }
 }
 
 /// A set drawn in the thread: where it was first offered, and what it last looked like.
@@ -102,7 +272,8 @@ enum SceneSetThread {
     }
 }
 
-/// The creator's one answer (`POST .../scene-sets/{set_id}/pick`). Both lists empty is "not now".
+/// The creator's one answer (`POST .../scene-sets/{set_id}/pick`). Both lists empty is "not now". `pictures` is her yes to
+/// the set's pictures; like the server's stored answer it is written only when true, so every other pick keeps its shape.
 struct ScenePickBody: Equatable, Encodable, Sendable {
     struct Pick: Equatable, Encodable, Sendable {
         let sceneID: String
@@ -120,11 +291,22 @@ struct ScenePickBody: Equatable, Encodable, Sendable {
 
     let picks: [Pick]
     let own: [String]
+    var pictures = false
+
+    enum CodingKeys: String, CodingKey { case picks, own, pictures }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(picks, forKey: .picks)
+        try container.encode(own, forKey: .own)
+        if pictures { try container.encode(true, forKey: .pictures) }
+    }
 }
 
 /// The pick being made on an open ideas card: which ideas are ticked, the edited words of any, the creator's own
-/// prompts, and the one prompt open in the editor. The server takes at most `max_scenes` in all and a prompt of at
-/// most 500 code points (after runs of whitespace become one space), so the field stops there rather than send more.
+/// prompts, the one prompt open in the editor, and the picture offer the card drew. The server takes at most
+/// `max_scenes` in all and a prompt of at most 500 code points (after runs of whitespace become one space), so the
+/// field stops there rather than send more.
 struct ScenePickDraft: Equatable {
     static let maxPromptLength = 500
 
@@ -146,6 +328,9 @@ struct ScenePickDraft: Equatable {
     private(set) var edits: [String: String] = [:]
     private(set) var own: [Own] = []
     private(set) var editor: Editor?
+    /// The picture notice this card drew before the pick. Only a pick whose set still offers exactly this agrees to
+    /// pictures: a card that never drew it (a relaunch, a draft picked before it appeared) says no.
+    private(set) var shownPictures: SceneSet.PictureOffer?
 
     init(maxScenes: Int) { self.maxScenes = max(maxScenes, 1) }
 
@@ -187,16 +372,21 @@ struct ScenePickDraft: Equatable {
     static func length(_ text: String) -> Int { text.unicodeScalars.count }
 
     /// The longest start of `text` within the limit, cut between characters, never inside one.
-    static func capped(_ text: String) -> String {
+    static func capped(_ text: String, to limit: Int = maxPromptLength) -> String {
         var used = 0
         for index in text.indices {
             used += text[index].unicodeScalars.count
-            if used > maxPromptLength { return String(text[..<index]) }
+            if used > limit { return String(text[..<index]) }
         }
         return text
     }
 
+    /// The prompt as the server stores it: every run of whitespace one space.
+    static func clean(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+
     mutating func cancelEdit() { editor = nil }
+
+    mutating func showedPictures(_ offer: SceneSet.PictureOffer) { shownPictures = offer }
 
     /// An edit back to the idea's own words, or a blank one, is no edit. Editing an idea also ticks it when there is room.
     mutating func save(in set: SceneSet) {
@@ -217,10 +407,8 @@ struct ScenePickDraft: Equatable {
 
     func body(for set: SceneSet) -> ScenePickBody {
         ScenePickBody(picks: set.scenes.filter { picked.contains($0.id) }.map { .init(sceneID: $0.id, prompt: edits[$0.id]) },
-                      own: own.filter(\.isPicked).map(\.prompt))
+                      own: own.filter(\.isPicked).map(\.prompt), pictures: set.pictures != nil && shownPictures == set.pictures)
     }
-
-    private static func clean(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 }
 
 protocol SceneSetClient: Sendable {
@@ -229,4 +417,9 @@ protocol SceneSetClient: Sendable {
     /// failed, retryable scene.
     func makeScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet
     func undoScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet
+    /// A made scene is named by its card (KRI-1713), from the chat or from the editor.
+    func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords
+    /// Starts the change, and every repeat of it polls it. A nil body polls a change this run did not start.
+    func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet
+    func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet
 }

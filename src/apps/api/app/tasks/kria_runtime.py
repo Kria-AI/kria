@@ -6527,6 +6527,19 @@ def run_kria_turn(self, turn_id: str) -> dict[str, str]:  # noqa: ANN001
                 refresh_for_thread(
                     snapshot["thread_id"], trigger="draft_commit", creator_id=snapshot["creator_id"]
                 )
+                # KRI-1716: a first Talking video waiting on its approval is offered scenes beside
+                # it (flag-checked, enqueue-only, never raises; the task re-checks everything).
+                from app.tasks.scene_sets import enqueue_planned_scene_set  # noqa: PLC0415
+
+                enqueue_planned_scene_set(snapshot["thread_id"], creator_id=snapshot["creator_id"])
+            if planned.plan.scene_actions:
+                # KRI-1730: the scene asks start after the commit; the task reads them from the plan
+                # this turn committed, so a turn that ended as another reply starts none
+                # (flag-checked, enqueue-only, never raises; no turn status, lease or promotion
+                # changes).
+                from app.tasks.scene_sets import enqueue_chat_scene_actions  # noqa: PLC0415
+
+                enqueue_chat_scene_actions(identifier, creator_id=snapshot["creator_id"])
             if planned.defer_brief:
                 try:
                     extract_kria_brief.apply_async(

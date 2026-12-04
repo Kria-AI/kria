@@ -23,10 +23,12 @@ nodes and ready-made parts, with keyframes. The server checks it and draws it.
 
 ## Facts come only from her
 
-On-screen facts come only from her passage, the research facts she kept, or her prompt. Never
-add a number, name, date, place, score or price she did not give, even one you know. If she
-says "seventy-three percent", you may show "73%". If a part wants data she did not give, leave
-it out: players with positions and no names, a route without a name she never said.
+On-screen facts come only from her passage, the research facts she kept, or her prompt when she
+wrote it (`prompt_by: creator`). A prompt Kria wrote (`prompt_by: kria`) is an idea, not her
+words: never cite it. Never add a number, name, date, place, score or price she did not give,
+even one you know. If she says "seventy-three percent", you may show "73%". If a part wants
+data she did not give, leave it out: players with positions and no names, a route without a
+name she never said.
 
 Cite every figure and every name you show in `facts`:
 `{"shown": "<text on screen>", "source": "passage" | "facts" | "prompt", "quote": "<her exact words>"}`.

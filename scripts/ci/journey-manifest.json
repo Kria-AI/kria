@@ -1251,6 +1251,87 @@
       ]
     },
     {
+      "id": "kri-1713-scene-change",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_change.py",
+      "paths": [
+        "scripts/kria/score_kri1713_scene_change.py",
+        "src/apps/api/app/kria/scene_change.py",
+        "src/apps/api/app/pipeline/scene_words.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1713_scene_change/",
+        "src/apps/api/tests/kria/scene_change_chain.py",
+        "src/apps/api/tests/routes/test_scene_change.py"
+      ]
+    },
+    {
+      "id": "kri-1732-scene-frames-make",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_frames_make.py",
+      "paths": [
+        "scripts/kria/score_kri1732_scene_frames.py",
+        "src/apps/api/app/cli/scene_frame_look.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1732_scene_frames/",
+        "src/apps/api/tests/kria/scene_frames_chain.py",
+        "src/apps/api/tests/routes/test_scene_frames_make.py"
+      ]
+    },
+    {
+      "id": "kri-1715-scene-segments",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_segment_commit.py tests/pipeline/test_phone_scene_segments.py tests/routes/test_scene_set_backend.py",
+      "paths": [
+        "src/apps/api/app/pipeline/phone_scene_segments.py",
+        "src/apps/api/prompts/edit_copilot_ops/scene_segments.txt",
+        "src/apps/api/tests/routes/test_scene_segment_commit.py",
+        "src/apps/api/tests/pipeline/test_phone_scene_segments.py"
+      ]
+    },
+    {
+      "id": "kri-1716-scene-planned",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_scene_planned_postgres.py tests/routes/test_scene_set_backend.py tests/routes/test_scene_thread_events.py",
+      "paths": [
+        "scripts/kria/score_kri1716_scene_planned.py",
+        "src/apps/api/app/services/planned_scenes.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1716_scene_planned/",
+        "src/apps/api/tests/kria/scene_planned_chain.py",
+        "src/apps/api/tests/kria/test_scene_planned_postgres.py"
+      ]
+    },
+    {
+      "id": "kri-1730-scene-chat",
+      "needs_native": false,
+      "api_tests": "tests/kria/test_scene_chat_postgres.py tests/agents/test_scene_chat_ops.py tests/routes/test_scene_change.py",
+      "paths": [
+        "scripts/kria/score_kri1730_scene_chat.py",
+        "src/apps/api/app/agents/editor_ops_v2/scene_chat.py",
+        "src/apps/api/app/kria/scene_chat.py",
+        "src/apps/api/prompts/edit_copilot_ops/scene_chat.txt",
+        "src/apps/api/tests/agents/test_scene_chat_ops.py",
+        "src/apps/api/tests/fixtures/kria_replay/kri1730_scene_chat/",
+        "src/apps/api/tests/kria/scene_chat_chain.py",
+        "src/apps/api/tests/kria/test_scene_chat_postgres.py"
+      ]
+    },
+    {
+      "id": "kri-1717-scene-voiceover",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_voiceover.py tests/routes/test_scene_set_backend.py tests/tasks/test_phone_subtitled_narrated_dispatch.py",
+      "paths": [
+        "src/apps/api/app/services/scene_host.py",
+        "src/apps/api/tests/routes/test_scene_voiceover.py"
+      ]
+    },
+    {
+      "id": "kri-1717-scene-montage",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_scene_montage.py tests/routes/test_scene_set_backend.py tests/routes/test_phone_guided_timeline_commit.py",
+      "paths": [
+        "src/apps/api/app/services/scene_clips.py",
+        "src/apps/api/tests/routes/test_scene_montage.py"
+      ]
+    },
+    {
       "id": "kri-1446-unstated-length-never-blocks",
       "needs_native": false,
       "api_tests": "tests/kria/test_kri_tadic_length_tolerance.py",
@@ -4328,7 +4409,7 @@
     {
       "id": "kri-1660-intro-look-ask",
       "needs_native": true,
-      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+      "api_tests": "tests/pipeline/test_intro_look_fit.py tests/kria/test_kri1660_intro_look_ask.py tests/kria/test_kri1660_intro_look_e2e_postgres.py tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py tests/kria/test_kri1736_first_render_title_ask_e2e_postgres.py",
       "xctests": [
         "KriaUITests/IntroLookAskUITests/testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey",
         "KriaUITests/IntroLookAskUITests/testAMontageLookIsDrawnOverHerClipAndSendsItsKey",
@@ -4342,6 +4423,7 @@
         "src/apps/api/tests/kria/test_kri1660_intro_look_ask.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_e2e_postgres.py",
         "src/apps/api/tests/kria/test_kri1660_intro_look_routes_e2e_postgres.py",
+        "src/apps/api/tests/kria/test_kri1736_first_render_title_ask_e2e_postgres.py",
         "src/apps/api/tests/fixtures/kri1660_native_title_state.json",
         "src/apps/ios/Kria/Core/ChoiceQuestion.swift",
         "src/apps/ios/Kria/Features/DesignPreviewStrip.swift",
@@ -4548,6 +4630,86 @@
         "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
         "src/apps/ios/Tests/KriaTests/SceneSetTests.swift",
         "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
+      ]
+    },
+    {
+      "id": "kri-1713-scene-change-iphone",
+      "needs_native": true,
+      "api_tests": "tests/kria/test_editor_capability_parity.py",
+      "xctests": [
+        "KriaTests/SceneChangeTests/testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn",
+        "KriaTests/SceneChangeTests/testOnlyAPlacedReadySceneIsACard",
+        "KriaTests/SceneChangeTests/testTheChangeBodyEncodesTheRoutesShape",
+        "KriaTests/SceneChangeTests/testADoubleTapSendsOneChangeAndItsRepeatsSendTheSameIdAndBody",
+        "KriaTests/SceneChangeTests/testAnOfflineChangeKeepsTryingWithTheSameId",
+        "KriaTests/SceneChangeTests/testNoChangeStartsWhileAnythingOfTheSetWritesTheDraft",
+        "KriaTests/SceneChangeTests/testARelaunchPollsTheChangeInFlightWithAnEmptyBodyOnce",
+        "KriaTests/SceneChangeTests/testEditPromptIsFencedOnTheRowsSceneAndEditWordsOnTheScenesWordsWereReadFrom",
+        "KriaTests/SceneChangeTests/testAPromptSavedWhileAnotherSceneOfTheSetChangesStaysOpenAndSendsNothing",
+        "KriaTests/SceneChangeTests/testA409IsAConflictAndA422KeepsTheWordAndItsReason",
+        "KriaTests/SceneChangeTests/testOutdatedWordsSayWhyAndLeaveEditPromptAndTryAgain",
+        "KriaTests/SceneChangeTests/testUndoBringsTheEarlierSceneBackOnlyWhenTheRowNamesAChange",
+        "KriaTests/SceneChangeTests/testAnUndoOfAChangeTheCardNoLongerHoldsSaysSo",
+        "KriaTests/SceneChangeTests/testAWordsFieldStopsAtItsLimitAndSaveSendsOnlyChangedWords",
+        "KriaTests/NativeEditorSessionTests/testAChangedSceneOnTheSameCardPlaysItsNewFileAndUndoPlaysTheEarlierOne",
+        "KriaTests/NativeEditorSessionTests/testANewlyPlacedSceneCardPlaysFromHerVisuals",
+        "KriaUITests/SceneChatUITests/testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack",
+        "KriaUITests/SceneChatUITests/testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst",
+        "KriaUITests/SceneChatUITests/testEditWordsShowsATurkishRefusalAtItsWordAndAnEmptyWordIsRefusedToo",
+        "KriaUITests/SceneChatUITests/testWordsAnOlderSceneCannotEditSayWhyAndTryAgainStillWorks",
+        "KriaUITests/SceneChatUITests/testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart",
+        "KriaUITests/SceneChatUITests/testRelaunchingMidChangeFinishesThatChangeWithoutSendingAnother",
+        "KriaUITests/SceneChatUITests/testTheEditorChangesASelectedSceneCardThroughTheSameRoutes"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/SceneSetThread.swift",
+        "src/apps/ios/Kria/Core/SceneSetCoordinator.swift",
+        "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeVisualPanel.swift",
+        "src/apps/ios/Tests/KriaTests/SceneChangeTests.swift",
+        "src/apps/ios/Tests/KriaUITests/SceneChatUITests.swift"
+      ]
+    },
+    {
+      "id": "kri-1713-scene-change-export",
+      "needs_native": true,
+      "fixture_dir": "kri-1713-change",
+      "fixture_generator": "scripts/ios/generated-scene-render-e2e.py",
+      "api_tests": "tests/routes/test_scene_change.py",
+      "xctests": [
+        "KriaUITests/SceneChangeExportUITests/testAChangedSceneIsExportedInItsWindowAndANewPromptReplacesItThere"
+      ],
+      "paths": [
+        "scripts/ios/generated-scene-render-e2e.py",
+        "src/apps/api/app/pipeline/scene_words.py",
+        "src/apps/api/app/services/scene_placement.py",
+        "src/apps/ios/Kria/Features/SceneChangeExportFixture.swift",
+        "src/apps/ios/Kria/Features/SceneSetUITestFixture.swift",
+        "src/apps/ios/Kria/Features/NativeEditorExport.swift",
+        "src/apps/ios/Tests/KriaUITests/SceneChangeExportUITests.swift"
+      ]
+    },
+    {
+      "id": "kri-1737-scene-segments-iphone",
+      "needs_native": true,
+      "api_tests": "tests/routes/test_scene_segment_commit.py tests/kria/test_editor_capability_parity.py tests/test_client_protocol_single_source.py",
+      "xctests": [
+        "KriaTests/NativeEditorSourcesTests/testSceneSegmentRowsPauseTheTakeWhereTheyStart",
+        "KriaTests/NativeEditorSourcesTests/testSceneSegmentOnACutTakeBesideHerFootageOrSomewhereItCannotPlay",
+        "KriaTests/NativeEditorSourcesTests/testReceiptSceneRowsAreTheDocumentsRowsNotClipsFromThePool",
+        "KriaTests/NativeEditorRenderCompilerTests/testSceneSegmentPlaysFullScreenOverAMutedPauseOfTheTake",
+        "KriaUITests/NativeSceneSegmentUITests/testScenesPreviewAsTheirOwnPartsCannotBeDraggedAndUndoClosesTheirGaps",
+        "KriaUITests/SceneChatUITests/testASceneThatPausesTheVideoSaysItGetsLongerBeforeAndAfterItIsMade"
+      ],
+      "paths": [
+        "src/apps/ios/Kria/Core/NativeEditorSources.swift",
+        "src/apps/ios/Kria/Core/NativeEditorRenderCompiler.swift",
+        "src/apps/ios/Kria/Core/SceneSetThread.swift",
+        "src/apps/ios/Kria/Features/SceneSetCards.swift",
+        "src/apps/ios/Tests/KriaTests/SceneSegmentPreviewE2ETests.swift",
+        "src/apps/ios/Tests/KriaUITests/NativeSceneSegmentUITests.swift",
+        "scripts/ios/generated-scene-render-e2e.py"
       ]
     }
   ]

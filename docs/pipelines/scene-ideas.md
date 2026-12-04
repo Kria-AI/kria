@@ -20,13 +20,22 @@ ideas = propose_scene_ideas(
     clips=[SceneClip(media_id, analysis_dict, kind="video")],  # read through clip_record
     include_facts=False,    # clip facts in the clip view (settings.clip_facts_for(...))
     occupied=[(12.0, 15.5)],  # existing full-screen card windows, (start_s, end_s) on the take clock
+    segments=True,          # False on a Voiceover edit (KRI-1717): no pause offered, a segment answer is a cover
     run_agent=None,         # SceneRunner for replay; None runs nova.plan.scene_proposer
     ctx=None,               # RunContext for the real run
 )
 ```
 
 Called by the scene set's backend (`app/services/scene_set_backend.py`, KRI-1723), which also
-uses `scene_window` and `free_window` to place a picked idea or an own prompt by the same rules.
+uses `scene_window` and `free_window` to place a picked idea or an own prompt by the same rules,
+and `pause_point` (KRI-1715) for where a `segment` idea pauses the take.
+
+**Asked scenes (KRI-1716).** The model marks an idea `asked` when the creator's request asks for
+that scene (its own reading of her words, any language; no word list). Asked ideas are checked
+first, so the cap of four never drops one, and the prompt exempts them from its taste rules (not
+from the timing rules). The planned open before the first video and a chat ask (KRI-1730) act on
+the flag (`scene-sets.md`); a dropped asked idea is logged (`scene_set_planned_asked_dropped`,
+`scene_chat_asked_dropped`).
 
 Returns `SceneIdeas(ideas, dropped, skipped)`. `ideas` is best first, at most `MAX_IDEAS` (4), each
 a `SceneIdea(title, shows, mode, quote, quote_start_s, quote_end_s, start_s, length_s, sentence)`.

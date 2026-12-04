@@ -24,6 +24,7 @@ here is a no-op, so a chat turn and a Save are what they were.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -63,7 +64,25 @@ def enabled_for(variant: dict[str, Any] | None, user_id: object) -> bool:
     )
 
 
-def _statement(item_id: uuid.UUID, user_id: uuid.UUID):  # noqa: ANN202
+def pins_for(variant: dict[str, Any] | None, user_id: object) -> bool:
+    """May a Save of ``variant`` pin the generated media its cards show: a Talking edit's
+    pool as above, and a Voiceover edit's scenes (KRI-1717). Chat's own pool stays Talking."""
+    from app.services.scene_host import scene_host  # noqa: PLC0415
+
+    return enabled_for(variant, user_id) or bool(
+        scene_host(variant) == "voiceover" and generated_scenes_available(user_id)
+    )
+
+
+def _statement(  # noqa: ANN202
+    item_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    ids: Collection[uuid.UUID] = (),
+    paths: Collection[str] = (),
+):
+    """The newest ``MAX_POOL_ROWS`` rows chat may place; with ``ids`` or ``paths``, exactly those
+    rows however old, for a card that already shows one (a Save, a changed scene's Undo)."""
     kinds = []
     if settings.kria_suggestion_generated_overlay_enabled:
         kinds.append(
@@ -79,7 +98,7 @@ def _statement(item_id: uuid.UUID, user_id: uuid.UUID):  # noqa: ANN202
         )
     if not kinds:
         return None
-    return (
+    statement = (
         select(PlanItemAsset)
         .join(GeneratedMediaOperation, GeneratedMediaOperation.asset_id == PlanItemAsset.id)
         .where(
@@ -93,8 +112,12 @@ def _statement(item_id: uuid.UUID, user_id: uuid.UUID):  # noqa: ANN202
             PlanItemAsset.deduplicated_to_asset_id.is_(None),
         )
         .order_by(PlanItemAsset.created_at.desc(), PlanItemAsset.id.desc())
-        .limit(MAX_POOL_ROWS)
     )
+    if ids:
+        return statement.where(PlanItemAsset.id.in_(list(ids)))
+    if paths:
+        return statement.where(PlanItemAsset.gcs_path.in_(list(paths)))
+    return statement.limit(MAX_POOL_ROWS)
 
 
 def _rows(assets: Any) -> list[dict[str, Any]]:
@@ -114,8 +137,10 @@ def _rows(assets: Any) -> list[dict[str, Any]]:
     return rows
 
 
-async def load_pool(db: AsyncSession, item_id: uuid.UUID, user_id: uuid.UUID) -> list[dict]:
-    statement = _statement(item_id, user_id)
+async def load_pool(
+    db: AsyncSession, item_id: uuid.UUID, user_id: uuid.UUID, *, paths: Collection[str] = ()
+) -> list[dict]:
+    statement = _statement(item_id, user_id, paths=paths)
     if statement is None:
         return []
     async with db.begin_nested():
@@ -123,8 +148,15 @@ async def load_pool(db: AsyncSession, item_id: uuid.UUID, user_id: uuid.UUID) ->
     return _rows(assets)
 
 
-def load_pool_sync(db: Session, item_id: uuid.UUID, user_id: uuid.UUID) -> list[dict]:
-    statement = _statement(item_id, user_id)
+def load_pool_sync(
+    db: Session,
+    item_id: uuid.UUID,
+    user_id: uuid.UUID,
+    *,
+    ids: Collection[uuid.UUID] = (),
+    paths: Collection[str] = (),
+) -> list[dict]:
+    statement = _statement(item_id, user_id, ids=ids, paths=paths)
     return [] if statement is None else _rows(db.execute(statement).scalars().all())
 
 
@@ -144,7 +176,7 @@ def _unpinned_posted_paths(job: Any, variant_id: str, payload: Any) -> set[str]:
     from app.routes.generative_jobs import _find_variant  # noqa: PLC0415
     from app.services.phone_sources import PHONE_VISUALS_FIELD  # noqa: PLC0415
 
-    if not enabled_for(_find_variant(job, variant_id), job.user_id):
+    if not pins_for(_find_variant(job, variant_id), job.user_id):
         return set()
     plan = job.assembly_plan or {}
     pinned = {row.get("gcs_path") for row in plan.get(PHONE_VISUALS_FIELD) or []}
@@ -166,7 +198,7 @@ async def pin_generated_overlays_for_commit(
     paths = _unpinned_posted_paths(job, variant_id, payload)
     if not paths:
         return
-    for row in await load_pool(db, plan_item_id, job.user_id):
+    for row in await load_pool(db, plan_item_id, job.user_id, paths=paths):
         if row["gcs_path"] in paths and pinned_visual(job.assembly_plan or {}, row["id"]) is None:
             await pin_pool_visual_for_background(
                 db,
@@ -189,7 +221,7 @@ def pin_generated_overlays_for_commit_sync(
     paths = _unpinned_posted_paths(job, variant_id, payload)
     if not paths:
         return
-    for row in load_pool_sync(db, plan_item_id, job.user_id):
+    for row in load_pool_sync(db, plan_item_id, job.user_id, paths=paths):
         if row["gcs_path"] in paths and pinned_visual(job.assembly_plan or {}, row["id"]) is None:
             pin_pool_visual_for_background_sync(
                 db,

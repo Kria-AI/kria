@@ -59,7 +59,14 @@ How to choose:
    is not in them.
 9. Spread ideas across the talk. Prefer different parts of the video over ideas
    packed into one stretch, and never overlap in time.
+10. `asked` is true only for a scene the creator's request asks for: a scene,
+    diagram, animation, graphic or visual of something they talk about, in any
+    language. Always include every scene the request asks for, first, with
+    "asked": true, on the sentence that names what it shows, even when you would
+    not have proposed it yourself; rules 1 to 3 do not apply to it, every other
+    rule does. Never invent an ask: a request that asks for no scene has no idea
+    with "asked": true. Every other idea has "asked": false.
 
 Return ONLY this JSON object, no prose, no code fence:
 {"ideas": [{"sentence": 4, "quote": "...", "title": "...", "shows": "...",
- "mode": "cover", "length_s": 3.0}]}
+ "mode": "cover", "length_s": 3.0, "asked": false}]}

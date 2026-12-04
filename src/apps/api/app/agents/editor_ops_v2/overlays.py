@@ -12,11 +12,14 @@ family was never offered for a phone edit and no handler compiled the legacy
   ``add_overlay`` places one accepted generated image (KRI-1253) or one generated scene, always
   full screen (KRI-1706): the snapshot's ``overlays.asset_pool`` lists only those, and the
   card's path comes from the server's rows (``state.pool_assets``), never from the model.
+* ``replace_overlay_media`` (KRI-1713), compile-only: one card shows another pool asset in the
+  same window. A changed scene and its Undo use it (``scene_placement.replace``).
 
 Cards are addressed by ``overlay_index`` into ``snapshot.overlays.cards``. The Save
 (`phone_subtitled_editor._overlays_from_sections`) is the authority on what a card
-may become; the handlers here only keep the draft honest (valid ranges, no two
-full-screen cards on screen at once) so a bad ask fails as a plain sentence in chat
+may become; the handlers here only keep the draft honest (valid ranges, and the Save's
+own full-screen rule, `overlay_apply.validate_fullscreen_constraints`: nothing shares
+a moment with a full-screen card) so a bad ask fails as a plain sentence in chat
 instead of a 422 on Save.
 
 Do not import app.agents.edit_copilot / app.services.kria_editor_ops at module top
@@ -35,6 +38,7 @@ from app.agents._schemas.visual_editor import VisualEditorStyle
 from app.agents.editor_ops_v2 import OpSpec
 from app.kria.clip_tilt import wrap_degrees
 from app.kria.reply_language import say
+from app.pipeline.phone_scene_segments import is_segment_row
 
 DISPLAY_MODES = ("pip", "fullscreen")
 KINDS = ("image", "video", "all")
@@ -159,54 +163,35 @@ def _fullscreen_allowed() -> bool:
 
 
 def _check_fullscreen(state: Any, touched: list[dict[str, Any]]) -> None:
-    """Refuse, in plain words, a full-screen card the render would drop or stack.
+    """Refuse, in plain words, a card the render would drop or the Save would refuse.
 
-    Mirrors `_compile_fullscreen_track` (phone_subtitled_plan): windows are clamped to the
-    speaker's length, a window under the minimum is silently skipped, and two cutaways may
-    not overlap. Only the cards this op touched can raise, so an edit that already carried
-    an odd (but compilable) pair is never refused for something the creator did not change.
+    A full-screen card this op touched needs `_MIN_FULLSCREEN_S` inside the video (the phone's
+    `_compile_fullscreen_track` silently skips a shorter window). Then the Save's own rule, the
+    one function the Save calls (`overlay_apply.validate_fullscreen_constraints`, KRI-1731): no
+    card may share a moment with a full-screen card, whether that card is full screen or on top
+    of the video. Only the cards this op touched can raise, so an edit that already carried a
+    refused pair is never refused for something the creator did not change.
     """
     from app.pipeline.phone_subtitled_plan import _MIN_FULLSCREEN_S  # noqa: PLC0415
     from app.routes.generative_jobs import visual_block_variant_duration  # noqa: PLC0415
     from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+    from app.services.overlay_apply import validate_fullscreen_constraints  # noqa: PLC0415
 
     total = visual_block_variant_duration(state.variant) or 0.0
-
-    def window(card: dict[str, Any]) -> tuple[float, float]:
+    for card in touched:
+        if card.get("display_mode") != "fullscreen":
+            continue
         start = max(float(card.get("start_s") or 0.0), 0.0)
         end = float(card.get("end_s") or 0.0)
-        return start, min(end, total) if total > 0 else end
-
-    touched_ids = {id(c) for c in touched if c.get("display_mode") == "fullscreen"}
-    for card in state.media_overlays:
-        if id(card) in touched_ids:
-            start, end = window(card)
-            if end - start < _MIN_FULLSCREEN_S:
-                raise KriaEditorOpError(
-                    "A full-screen picture needs at least a third of a second on screen, "
-                    "inside the video -- lengthen it or keep it on top of the video"
-                )
-    spans = [
-        (start, end, card)
-        for card in state.media_overlays
-        if card.get("display_mode") == "fullscreen"
-        for start, end in [window(card)]
-        if end - start >= _MIN_FULLSCREEN_S
-    ]
-    holder: dict[str, Any] | None = None  # the earlier card whose window reaches furthest
-    reach = 0.0
-    for start, end, card in sorted(spans, key=lambda row: (row[0], row[1])):
-        if (
-            holder is not None
-            and start < reach - 1e-6
-            and (id(card) in touched_ids or id(holder) in touched_ids)
-        ):
+        if (min(end, total) if total > 0 else end) - start < _MIN_FULLSCREEN_S:
             raise KriaEditorOpError(
-                "Two full-screen pictures would be on screen at the same time -- keep one "
-                "of them on top of the video or move one"
+                "A full-screen picture needs at least a third of a second on screen, "
+                "inside the video -- lengthen it or keep it on top of the video"
             )
-        if end > reach:
-            holder, reach = card, end
+    try:
+        validate_fullscreen_constraints(state.media_overlays, state.variant, touched=touched)
+    except ValueError as exc:
+        raise KriaEditorOpError(str(exc)) from None
 
 
 def _to_pip(card: dict[str, Any]) -> None:
@@ -234,13 +219,14 @@ def _op_set_overlay_display(state: Any, op: dict[str, Any]) -> None:
         raise KriaEditorOpError("Overlay display must be on top or full screen")
     if op.get("overlay_index") is not None:
         index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
-        targets = [state.media_overlays[index]]
+        targets = [_card_not_segment(state.media_overlays[index])]
     else:
         kind = op.get("kind", "all")
         targets = [
             card
             for card in state.media_overlays
-            if kind == "all" or (card.get("kind") == "video") == (kind == "video")
+            if (kind == "all" or (card.get("kind") == "video") == (kind == "video"))
+            and not is_segment_row(card)
         ]
     if not targets:
         raise KriaEditorOpError("There are no pictures to change")
@@ -341,7 +327,7 @@ def _op_patch_overlay(state: Any, op: dict[str, Any]) -> None:
     from app.services.kria_editor_ops import KriaEditorOpError, _require_index  # noqa: PLC0415
 
     index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
-    card = state.media_overlays[index]
+    card = _card_not_segment(state.media_overlays[index])
     raw = op.get("patch") if isinstance(op.get("patch"), dict) else {}
     patch = {k: v for k, v in raw.items() if k in PATCHABLE}
     tilt = {k: raw[k] for k in TILT_KEYS if k in raw}
@@ -381,12 +367,51 @@ def _op_patch_overlay(state: Any, op: dict[str, Any]) -> None:
     state.changed.add("media_overlays")
 
 
+def _op_replace_overlay_media(state: Any, op: dict[str, Any]) -> None:
+    """One card shows another pool asset (KRI-1713: a changed scene, or Undo back to the
+    earlier one). The card keeps its id, window, layer and display, so a placement found by
+    card id stays found; a scene shorter than the window gives the speaker back at its end."""
+    from app.services.kria_editor_ops import KriaEditorOpError, _require_index  # noqa: PLC0415
+
+    index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
+    card = _card_not_segment(state.media_overlays[index])
+    asset = state.pool_assets.get(str(op.get("asset_id")))
+    if asset is None:
+        raise KriaEditorOpError(
+            "That picture isn't ready to place -- accept it in the editor first"
+        )
+    if card.get("src_gcs_path") == asset.gcs_path:
+        raise KriaEditorOpError("That card already shows it")
+    if asset.kind == "scene":
+        if (card.get("display_mode") or "pip") != "fullscreen":
+            raise KriaEditorOpError("A scene always plays full screen -- it can't sit on top")
+        card.update(kind="video", src_gcs_path=asset.gcs_path, clip_trim_start_s=0.0)
+    else:
+        card.update(kind="image", src_gcs_path=asset.gcs_path)
+        card.pop("clip_trim_start_s", None)
+    _check_fullscreen(state, [card])
+    state.changed.add("media_overlays")
+
+
+def _card_not_segment(card: dict[str, Any]) -> dict[str, Any]:
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    if is_segment_row(card):
+        raise KriaEditorOpError(
+            "That scene plays as its own part of the video -- it can be taken out, not moved"
+        )
+    return card
+
+
 def _op_remove_overlay(state: Any, op: dict[str, Any]) -> None:
+    from app.agents.editor_ops_v2.scene_segments import remove_segment  # noqa: PLC0415
     from app.services.kria_editor_ops import _require_index  # noqa: PLC0415
 
-    state.media_overlays.pop(
-        _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
-    )
+    index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
+    if is_segment_row(state.media_overlays[index]):
+        remove_segment(state, state.media_overlays[index])
+        return
+    state.media_overlays.pop(index)
     state.changed.add("media_overlays")
 
 
@@ -397,3 +422,6 @@ def register_handlers() -> None:
     kria_editor_ops.register_handler("add_overlay", _op_add_overlay)
     kria_editor_ops.register_handler("patch_overlay", _op_patch_overlay)
     kria_editor_ops.register_handler("remove_overlay", _op_remove_overlay)
+    # Compile-only, so it has no spec: chat asks for a change with `change_scene`
+    # (`app.kria.scene_chat`), and the change writes this swap once its new scene is ready.
+    kria_editor_ops.register_handler("replace_overlay_media", _op_replace_overlay_media)

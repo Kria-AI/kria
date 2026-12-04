@@ -443,6 +443,9 @@ extension KriaAPIClient {
     func pickScenes(threadID: UUID, setID: String, body: ScenePickBody) async throws -> SceneSet { throw APIError.unsupported }
     func makeScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet { throw APIError.unsupported }
     func undoScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet { throw APIError.unsupported }
+    func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords { throw APIError.unsupported }
+    func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet { throw APIError.unsupported }
+    func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet { throw APIError.unsupported }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation { throw APIError.unsupported }
 
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript { throw APIError.unsupported }
@@ -1523,13 +1526,19 @@ enum KriaClientProtocolContract {
     /// 66: intro-look previews draw the landscape output canvas.
     /// 67: scene_set chat events and the scene routes (a build that also names `sceneSets` in client features).
     /// 68: decodes and reviews Slider chat picture directions without starting generation.
-    static let version = 68
+    /// 69 (KRI-1737): previews a Talking take paused for a scene (`media_overlays` row, `display_mode: "segment"`) and locks
+    /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
+    /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
+    static let version = 70
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
     /// that names them, on top of the protocol number.
     /// `sceneSets` (KRI-1711) is the chat card, not a renderer: the server sends `scene_set` events only to a build naming it.
-    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets"]
+    /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
+    /// may place a scene as its own part of the video.
+    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
+                                     "sceneSegments"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1777,9 +1786,23 @@ struct KriaAPI: KriaAPIClient {
         try await sceneSetRequest(threadID: threadID, path: "/\(setID)/scenes/\(sceneID)/undo", body: nil)
     }
     private func sceneSetRequest(threadID: UUID, path: String, body: Data?, timeout: TimeInterval = 60) async throws -> SceneSet {
-        let payload: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/scene-sets" + path, method: "POST", bodyData: body ?? Data("{}".utf8), decode: [String: JSONValue].self, timeoutInterval: timeout)
+        try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-sets" + path, body: body, timeout: timeout)
+    }
+    private func sceneRequest(path: String, body: Data?, timeout: TimeInterval = 60) async throws -> SceneSet {
+        let payload: [String: JSONValue] = try await request(path: path, method: "POST", bodyData: body ?? Data("{}".utf8), decode: [String: JSONValue].self, timeoutInterval: timeout)
         guard let set = SceneSet.parse(payload) else { throw APIError.invalidResponse }
         return set
+    }
+    func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords {
+        try await request(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/words", method: "GET", bodyData: nil, decode: SceneWords.self)
+    }
+    /// The server designs the new scene inside this request, so it waits as long as a make does.
+    func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet {
+        try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/changes/\(changeID)",
+                               body: try body.map { try JSONEncoder().encode($0) }, timeout: 180)
+    }
+    func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet {
+        try await sceneRequest(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/changes/\(changeID)/undo", body: nil)
     }
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation {
         try await request(path: "plan-items/\(itemID)/generated-media/by-event/\(clientEventID)", method: "GET", bodyData: nil, decode: GeneratedMediaOperation.self)

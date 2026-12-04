@@ -1,0 +1,24 @@
+{
+  "fixture_id": "kri1713_scene_change",
+  "issue": "KRI-1713",
+  "source": "Builds on kri1723_scene_set: the same take, the same set and its two placed scenes.",
+  "edit_prompt": {
+    "scene": 0,
+    "prompt": "Three ticks, one for each win",
+    "answer": {"lines": ["3 wins", "in a row"], "facts": [["3", "passage", "We won 3 games in a row"]]}
+  },
+  "try_again": {
+    "scene": 1,
+    "answer": {"lines": ["12 goals", "from 40 shots"], "facts": [["12", "passage", "I scored 12 goals"], ["40", "prompt", "40 shots"]]}
+  },
+  "edit_words": {"scene": 0, "words": {"nodes.1.text": "this month"}},
+  "too_long_tr": {"scene": 0, "language": "tr", "words": {"nodes.1.text": "Çekoslovakyalılaştıramadıklarımızdanmışsınızcasına"}},
+  "expect": {
+    "windows": [[2.6, 5.6], [9.8, 12.8]],
+    "edit_prompt_shows": ["3 wins", "in a row"],
+    "edit_words_shows": ["3 wins", "this month"],
+    "try_again_shows": ["12 goals", "from 40 shots"],
+    "try_again_told": {"earlier": {"background": "solid", "kinds": ["text", "text"]}, "earlier_words": ["12 goals", "40 shots"]},
+    "too_long_code": "text_overflow"
+  }
+}

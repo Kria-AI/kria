@@ -1,0 +1,69 @@
+{
+  "fixture_id": "kri1730_scene_chat",
+  "issue": "KRI-1730, KRI-1713",
+  "source": "Builds on kri1723_scene_set and kri1713_scene_change: the same take, the same set and its two placed scenes. Every copilot answer below is HAND-WRITTEN, not recorded model output: the chain proves the gate, the parser, the planner, the commit and the scene-set machinery behind the ops, not that a live model picks them. A turn's `asked` lists the sentences the proposer marks as the scene she asked for: its answer is kri1723's proposer answer with those ideas marked `asked`, also hand-written.",
+  "turns": {
+    "open_en": {
+      "message": "add a scene about the formation",
+      "asked": [3],
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "request_scenes", "request": "a scene about the formation"}]}
+    },
+    "open_tr": {
+      "message": "antrenman günlerini gösteren bir sahne ekle",
+      "language": "tr",
+      "asked": [5],
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "request_scenes", "request": "antrenman günlerini gösteren bir sahne"}]}
+    },
+    "open_ideas_only": {
+      "message": "show me some scene ideas",
+      "asked": [],
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "request_scenes", "request": "scene ideas for this video"}]}
+    },
+    "again": {
+      "message": "try that scene again",
+      "scene": 1,
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "change_scene", "card_id": "{card}", "kind": "again"}]},
+      "answer": {"lines": ["12 goals", "from 40 shots"], "facts": [["12", "passage", "I scored 12 goals"], ["40", "prompt", "40 shots"]]}
+    },
+    "prompt": {
+      "message": "make the scene show the 4-4-2 instead",
+      "scene": 0,
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "change_scene", "card_id": "{card}", "kind": "prompt", "prompt": "the 4-4-2 formation instead"}]},
+      "answer": {"lines": ["Four at the back", "two up front"], "facts": []}
+    },
+    "words_too_long_tr": {
+      "message": "sahnenin yazısı çok uzun bir kelime olsun",
+      "language": "tr",
+      "scene": 0,
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "change_scene", "card_id": "{card}", "kind": "words",
+                           "words": [{"key": "nodes.0.text", "text": "Çekoslovakyalılaştıramadıklarımızdanmışsınızcasına"}]}]}
+    },
+    "words": {
+      "message": "make the scene's title say three in a row",
+      "scene": 0,
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "change_scene", "card_id": "{card}", "kind": "words",
+                           "words": [{"key": "nodes.0.text", "text": "Three in a row"}]}]}
+    },
+    "unknown_card": {
+      "message": "try the third scene again",
+      "copilot": {"intent": "edit", "confidence": 0.9, "reply": "On it.", "claimed_ops": [],
+                  "ops": [{"op": "change_scene", "card_id": "card-that-is-not-listed", "kind": "again"}]}
+    }
+  },
+  "expect": {
+    "windows": [[2.6, 5.6], [9.8, 12.8]],
+    "named": {"open_en": ["Our 4-3-3", [6.2, 9.2]], "open_tr": ["Training days", [14.857, 16.857]]},
+    "windows_with_named": [[2.6, 5.6], [6.2, 9.2], [9.8, 12.8], [14.857, 16.857]],
+    "again_shows": ["12 goals", "from 40 shots"],
+    "prompt_shows": ["Four at the back", "two up front"],
+    "too_long_code": "text_overflow",
+    "words_shows": ["Three in a row"]
+  }
+}
