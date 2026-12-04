@@ -20,12 +20,15 @@ from types import SimpleNamespace
 import pytest
 import sqlalchemy
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 import app.routes.creation_threads as routes
+from app.auth import get_current_user, is_native_client, kria_client_protocol
 from app.config import settings
 from app.database import AsyncSessionLocal, sync_session
 from app.kria.runtime import RuntimeFailure
+from app.main import app
 from app.models import (
     CreationThread,
     CreationThreadEvent,
@@ -460,8 +463,21 @@ async def test_the_capability_is_present_only_while_open(seeded, monkeypatch, cl
     async with AsyncSessionLocal() as db:
         user = await db.get(User, seeded.user_id)
 
-    raw = await routes.capabilities(user, native_client=True, client_protocol=protocol)
-    served = routes.CreationCapabilitiesOut.model_validate(raw).model_dump(mode="json")
+    # Over HTTP: only the response model leaves the closed key out of the body.
+    app.dependency_overrides.update(
+        {
+            get_current_user: lambda: user,
+            is_native_client: lambda: True,
+            kria_client_protocol: lambda: protocol,
+        }
+    )
+    try:
+        response = TestClient(app).get("/creation-threads/capabilities")
+    finally:
+        for dependency in (get_current_user, is_native_client, kria_client_protocol):
+            app.dependency_overrides.pop(dependency, None)
+    assert response.status_code == 200
+    served = response.json()
 
     if closed is None:
         assert served["speaker_background_pause"] is True
