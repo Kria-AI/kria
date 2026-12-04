@@ -155,15 +155,21 @@ final class TeleprompterBackgroundBakeTests: XCTestCase {
     func testAMissingSourceFailsAndLeavesNothingBehind() async throws {
         let take = root.appendingPathComponent("take.mov"), output = root.appendingPathComponent("baked.mp4")
         try await writeCounter(take, frames: 30, size: CGSize(width: 64, height: 64))
-        do {
-            try await LiveBackgroundPauseBaker().bake(background: root.appendingPathComponent("gone.mov"),
-                                                      events: [event(0, 0, .playing), event(0.5, 0.5, .held)],
-                                                      takeMovie: take, to: output) { _ in }
-            XCTFail("expected a failure")
-        } catch is CancellationError {
-            XCTFail("a failed bake must not read as an interruption")
-        } catch {}
-        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        // In the foreground it is a failed bake; away from it, the bake is still owed.
+        for foreground in [true, false] {
+            var interrupted: Bool?
+            do {
+                try await LiveBackgroundPauseBaker(appActive: { foreground }).bake(
+                    background: root.appendingPathComponent("gone.mov"),
+                    events: [event(0, 0, .playing), event(0.5, 0.5, .held)], takeMovie: take, to: output) { _ in }
+            } catch is CancellationError {
+                interrupted = true
+            } catch {
+                interrupted = false
+            }
+            XCTAssertEqual(interrupted, !foreground, "foreground: \(foreground)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: output.path))
+        }
     }
 
     func testTheOutputSizeAndBitrateStayInsideTheRenderCanvasAndThePoolLimit() {

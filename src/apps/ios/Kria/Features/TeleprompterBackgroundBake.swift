@@ -20,6 +20,9 @@ struct LiveBackgroundPauseBaker: BackgroundPauseBaking {
     /// The pool refuses videos over 512 MB.
     private static let maximumBytes = 500_000_000
 
+    /// A failure while the app is not in the foreground is an interruption, not a failed bake.
+    var appActive: @Sendable () async -> Bool = { await MainActor.run { UIApplication.shared.applicationState == .active } }
+
     /// The original's upright size, scaled down (never up) to fit the 1080x1920 render canvas, in even pixels.
     static func outputSize(upright: CGSize) -> CGSize {
         let short = min(upright.width, upright.height), long = max(upright.width, upright.height)
@@ -45,7 +48,7 @@ struct LiveBackgroundPauseBaker: BackgroundPauseBaking {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+            let active = await appActive()
             if CinematicBakeInterruption.shouldPause(after: error, taskCancelled: Task.isCancelled, appActive: active) {
                 throw CancellationError()
             }
