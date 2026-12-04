@@ -41,8 +41,17 @@ public actor NativeVP9Source {
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         // A corrective decode never trusts an existing derivative. Its fresh
         // URL also forces a new AVFoundation reader for the original bytes.
-        let name = forceNormalization ? "repair-\(UUID().uuidString).mp4" : "source-proxy-v2-\(fingerprint.hex).mp4"
+        let name = forceNormalization ? "repair-\(UUID().uuidString).mp4" : "source-proxy-v3-\(fingerprint.hex).mp4"
         let output = cacheDirectory.appendingPathComponent(name)
+        // v2 mixed every source sound track, so only its copies of multi-track clips carry an echo.
+        let earlier = cacheDirectory.appendingPathComponent("source-proxy-v2-\(fingerprint.hex).mp4")
+        if !forceNormalization, FileManager.default.fileExists(atPath: earlier.path) {
+            if try await asset.loadTracks(withMediaType: .audio).count > 1 {
+                try? FileManager.default.removeItem(at: earlier)
+            } else {
+                try? FileManager.default.moveItem(at: earlier, to: output)
+            }
+        }
         if FileManager.default.fileExists(atPath: output.path) { return output }
         let temporary = cacheDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -84,6 +93,12 @@ public actor NativeVP9Source {
                 transfer != (kCVImageBufferTransferFunction_SMPTE_ST_2084_PQ as String)
         }
     }
+}
+
+/// The one sound track the composition plays and export writes. An iPhone spatial recording carries a second
+/// track of the same take, and mixing the two is an echo.
+private func primaryAudioTracks(of asset: AVURLAsset) async throws -> [AVAssetTrack] {
+    Array(try await asset.loadTracks(withMediaType: .audio).prefix(1))
 }
 
 private protocol SourceConversion: Sendable {
@@ -134,7 +149,7 @@ private final class AVFoundationSourceConversion: SourceConversion, @unchecked S
             ]
         ])
         videoInput.transform = try await track.load(.preferredTransform)
-        let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+        let audioTracks = try await primaryAudioTracks(of: asset)
         if audioTracks.isEmpty {
             audio = nil; audioInput = nil
         } else {
@@ -239,7 +254,7 @@ private final class VP9Conversion: SourceConversion, @unchecked Sendable {
                 sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                     kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
                     kCVPixelBufferIOSurfacePropertiesKey as String: [:]])
-            let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+            let audioTracks = try await primaryAudioTracks(of: asset)
             if audioTracks.isEmpty { audio = nil; audioInput = nil }
             else {
                 audio = AVAssetReaderAudioMixOutput(audioTracks: audioTracks, audioSettings: [
