@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.134.0] - 2026-12-04
+
+### Changed
+- Fix Talking editor preview and generated overlays (KRI-1570) (#2647) <!-- release-pr: 2647 -->
+
 ## [0.91.133.0] - 2026-12-04
 
 ### Changed
