@@ -628,11 +628,33 @@ async def run_done_when(world: World) -> dict[str, Any]:
         == [(t, "making" if t == FIXTURE["pick"] else "passed") for t in expect["offered"]],
         [(s.title, s.state) for s in view.scenes],
     )
-    await make(world, ids["ideas"], chosen["id"])
+    # The phone that reported the bug makes one scene of a set at a time and asks only about the
+    # first until it is no longer `making`: the next scene starts from those answers.
+    rendered = render_pending(world)
+    view = await make(world, ids["named"], asked["id"])
+    first = next(s for s in view.scenes if s.id == asked["id"])
+    check(
+        "a scene made before the video says it waits for the video",
+        first.state == "making" and first.waits_for_video and first.frames is not None,
+        {"state": first.state, "waits_for_video": first.waits_for_video, "frames": first.frames},
+    )
+    rendered += render_pending(world)
+    await make(world, ids["named"], asked["id"])
     designed = world.replay.designed_prompts()
     check("each scene designed once", designed == expect["designed_prompts"], designed)
-    rendered = render_pending(world)
     check("both scenes rendered into Visuals", rendered == ["ready", "ready"], rendered)
+    sets = newest(world)
+    waiting = [
+        (r["title"], r["state"], r["waits_for_video"])
+        for key in (ids["named"], ids["ideas"])
+        for r in sets[str(key)]["scenes"]
+        if r["state"] != "passed"
+    ]
+    check(
+        "asking only about the first scene made the picked one too, and both wait for the video",
+        waiting == [(t, "making", True) for t in (*expect["named"], FIXTURE["pick"])],
+        waiting,
+    )
     check("no draft written before the video", drafts(world) == 0, drafts(world))
 
     job_id = dispatch(world)

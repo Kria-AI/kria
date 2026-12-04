@@ -58,7 +58,9 @@ class SceneMade:
     every later poll places the scene over the passage it was designed for. ``pictures_made``
     and ``pictures_note`` say how many generated pictures the scene draws and, when one it asked
     for is missing, why (KRI-1714). ``frames`` and ``frames_codes`` say what the frame check did
-    (KRI-1732)."""
+    (KRI-1732). ``waits_for_video`` (with ``making``): the scene is made and the thread has no
+    video to place it on yet; polling cannot move it on, the first render or the render-ready
+    open does (KRI-1716)."""
 
     state: MadeState
     operation_id: uuid.UUID | None = None
@@ -72,6 +74,7 @@ class SceneMade:
     # ``fallback``, ``unchecked``), and the codes behind it; None for a scene made without one.
     frames: str | None = None
     frames_codes: tuple[str, ...] = ()
+    waits_for_video: bool = False
 
 
 ChangeKind = Literal["prompt", "again", "words"]

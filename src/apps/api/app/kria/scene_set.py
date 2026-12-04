@@ -116,6 +116,9 @@ class SceneRow(BaseModel):
     # are the failed looks' codes, or why nothing looked. A failed row keeps the codes too.
     frames: Literal["pass", "remade", "fallback", "unchecked"] | None = None
     frames_codes: list[str] = Field(default_factory=list)
+    # KRI-1716: a ``making`` row whose scene is made while the thread has no video yet. Nothing is
+    # left to make: the first render takes it, and the render-ready open settles it.
+    waits_for_video: bool = False
 
 
 # Rows written before a field existed lack it; those are read with their default.
@@ -126,6 +129,7 @@ _DEFAULTED_ROW_KEYS = (
     "pictures_note",
     "frames",
     "frames_codes",
+    "waits_for_video",
 )
 _STORED_ROW_KEYS = tuple(k for k in SceneRow.model_fields if k not in _DEFAULTED_ROW_KEYS)
 
@@ -295,6 +299,7 @@ def _row_view(row: dict[str, Any]) -> SceneRow:
         pictures_note=row.get("pictures_note"),
         frames=row.get("frames"),
         frames_codes=row.get("frames_codes") or [],
+        waits_for_video=row.get("waits_for_video", False),
     )
 
 
@@ -737,15 +742,22 @@ def settle_row(row: dict[str, Any], made: scene_backend.SceneMade) -> bool:
     pictures = {"pictures_made": made.pictures_made, "pictures_note": made.pictures_note}
     frames = {"frames": made.frames, "frames_codes": list(made.frames_codes)}
     if made.state == "making":
-        seen = {**window, **pictures}
-        if operation == row["operation_id"] and all(row.get(k) == v for k, v in seen.items()):
+        # A scene made before the video says so, with what its frame check did: the phone stops
+        # asking about a row only when an event tells it nothing is left to make.
+        seen = {**window, **pictures, **(frames if made.waits_for_video else {})}
+        if (
+            operation == row["operation_id"]
+            and row.get("waits_for_video", False) == made.waits_for_video
+            and all(row.get(k) == v for k, v in seen.items())
+        ):
             return False
-        row.update(operation_id=operation, **window, **pictures)
+        row.update(operation_id=operation, waits_for_video=made.waits_for_video, **seen)
     elif made.state == "ready":
         row.update(
             **window,
             **pictures,
             **frames,
+            waits_for_video=False,
             state="ready",
             operation_id=operation,
             placement_id=made.placement_id,
@@ -756,12 +768,29 @@ def settle_row(row: dict[str, Any], made: scene_backend.SceneMade) -> bool:
         row.update(
             **pictures,
             **frames,
+            waits_for_video=False,
             state="failed",
             operation_id=operation,
             error_code=made.failure_code or "generation_failed",
             retryable=made.state == "failed",
         )
     return True
+
+
+async def next_planned(
+    db: AsyncSession, thread_id: str, owner_id: uuid.UUID
+) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """``(set id, scene id)`` of the first planned row still to be made before the thread's first
+    video, the named set first as the first render takes them (KRI-1716), or None."""
+    _thread, sets = await _locked(db, thread_id, owner_id)
+    await db.rollback()
+    for key, rec in sorted(sets.items(), key=lambda kv: kv[1].get("planned") != "named"):
+        if not rec.get("planned") or rec.get("video") is not None:
+            continue
+        for row in rec["scenes"]:
+            if row["state"] == "making" and not row.get("waits_for_video", False):
+                return uuid.UUID(key), uuid.UUID(row["id"])
+    return None
 
 
 async def begin_undo(

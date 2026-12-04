@@ -147,7 +147,8 @@ object is every route's answer.
              "state": "idea|passed|making|ready|failed|undone", "operation_id": "<uuid>|null",
              "placement_id": "...|null", "error_code": "provider_rejected|null", "retryable": false,
              "pictures_made": 0, "pictures_note": "picture_refused|null",
-             "frames": "pass|remade|fallback|unchecked|null", "frames_codes": ["text_missing"]}],
+             "frames": "pass|remade|fallback|unchecked|null", "frames_codes": ["text_missing"],
+             "waits_for_video": false}],
  "scene_ids": ["<ready ids>"]}
 ```
 
@@ -168,6 +169,10 @@ object is every route's answer.
   `text_low_contrast`, `off_idea`, ...) or why nothing looked. A `failed` row with
   `scene_frames_failed` keeps the codes and `frames: null`. A change that lands sets them for its
   scene; its Undo puts back the earlier scene's. No iPhone build reads them yet.
+- `waits_for_video` (KRI-1716, additive: rows written before it read as `false`, a build that does
+  not read it ignores it) is true on a `making` row whose scene is made while the thread has no
+  video: nothing is left to make, the first render takes it and the render-ready open settles it.
+  The row carries `frames` from then on. Every other outcome clears it.
 
 ## Routes
 
@@ -429,7 +434,17 @@ Failure list and guard: `tests/kria/test_scene_planned_postgres.py` (P1 to P17).
   Both ids derive from the thread (`planned_set_id`), so a second trigger finds them. The record
   keeps `planned` (`named` / `ideas`) and `video` (the generation it was bound to), never sent.
 - **Before the video.** A make designs from the take's understanding (no Job: the run context is
-  owned by the item) and answers `making` until a video exists. No draft is written.
+  owned by the item) and answers `making` until a video exists. No draft is written. Once the
+  scene is made (its render passed the frame check, or was remade or fell back), the row says
+  `waits_for_video`, in an event. That answer also takes one step of the next planned row still
+  to be made (`scene_set.next_planned`: the named set first, then in offer order, a waiting row
+  never), through the same make route code: its own attempt, lease, daily limit, budget, card
+  gate and frame check, so a repeat never designs twice. iPhone build 2188 makes one scene of a
+  set at a time and asks only about the first until it is no longer `making`; this is what
+  starts the others before the video (the 2026-12-04 report: two picked, the second started
+  24 minutes later). A row whose design fails stays failed (a retry is her tap). An approval
+  that expires, or a typed reply instead of approving, leaves waiting rows as they are: the next
+  first render takes them.
 - **The first render.** `_run_phone_subtitled_job` takes every planned row whose operation is
   `ready` when it compiles (`planned_scenes.ready_for_job`), after her reaction beats and before the
   generic pass, which keeps clear of them. Each is a muted full-screen video card where the real
