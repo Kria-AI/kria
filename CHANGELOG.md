@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.132.0] - 2026-12-04
+
+### Changed
+- fix(scenes): judge the frame check only on what it asked (KRI-1732) (#2669) <!-- release-pr: 2669 -->
+
 ## [0.91.131.0] - 2026-12-04
 
 ### Changed
