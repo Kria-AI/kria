@@ -41,10 +41,17 @@ public actor NativeVP9Source {
         try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
         // A corrective decode never trusts an existing derivative. Its fresh
         // URL also forces a new AVFoundation reader for the original bytes.
-        // v2 mixed every source sound track, so its cached copies of spatial-audio clips carry an echo.
-        try? FileManager.default.removeItem(at: cacheDirectory.appendingPathComponent("source-proxy-v2-\(fingerprint.hex).mp4"))
         let name = forceNormalization ? "repair-\(UUID().uuidString).mp4" : "source-proxy-v3-\(fingerprint.hex).mp4"
         let output = cacheDirectory.appendingPathComponent(name)
+        // v2 mixed every source sound track, so only its copies of multi-track clips carry an echo.
+        let earlier = cacheDirectory.appendingPathComponent("source-proxy-v2-\(fingerprint.hex).mp4")
+        if !forceNormalization, FileManager.default.fileExists(atPath: earlier.path) {
+            if try await asset.loadTracks(withMediaType: .audio).count > 1 {
+                try? FileManager.default.removeItem(at: earlier)
+            } else {
+                try? FileManager.default.moveItem(at: earlier, to: output)
+            }
+        }
         if FileManager.default.fileExists(atPath: output.path) { return output }
         let temporary = cacheDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
         defer { try? FileManager.default.removeItem(at: temporary) }
