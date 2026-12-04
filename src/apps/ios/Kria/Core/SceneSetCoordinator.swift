@@ -161,8 +161,8 @@ enum SceneWordsState: Equatable, Sendable {
     }
 
     /// A scene still `making` is asked for again: the first make, or the repeat after a relaunch that polls the one in
-    /// flight. A change still `making` is polled the same way. A failed scene is never made from here; retrying one is
-    /// the creator's tap.
+    /// flight. A scene that waits for the video is asked once per run, and then only when a video is made. A change
+    /// still `making` is polled the same way. A failed scene is never made from here; retrying one is the creator's tap.
     func reconcile(_ sets: [SceneSet]) {
         for set in sets {
             if latest[set.id] != set { latest[set.id] = set }
@@ -176,6 +176,15 @@ enum SceneWordsState: Equatable, Sendable {
                 enqueue(set.id, .change(card: card, id: change.id, body: nil))
             }
         }
+    }
+
+    /// The thread's newest video changed: each scene that waited for a video is asked once more, so one the server has
+    /// not placed yet is placed now.
+    func videoMade() {
+        for set in latest.values {
+            for scene in set.scenes where scene.isWaitingForVideo { started.remove(Self.key(set.id, scene.id)) }
+        }
+        reconcile(Array(latest.values))
     }
 
     // MARK: Changing a made scene (KRI-1713)
@@ -316,7 +325,7 @@ enum SceneWordsState: Equatable, Sendable {
 
     /// Something of this set is writing its draft: a make, a change, an undo or a retry, on this phone or shown in flight.
     private func isBusy(_ set: SceneSet) -> Bool {
-        set.phase == .making || queues[set.id] != nil || inSet(retrying, set.id) || inSet(undoing, set.id)
+        set.isMaking || queues[set.id] != nil || inSet(retrying, set.id) || inSet(undoing, set.id)
             || set.scenes.contains { $0.change?.state == .making || $0.placementID.map(changing.contains) == true }
     }
 
@@ -387,15 +396,16 @@ enum SceneWordsState: Equatable, Sendable {
         }
     }
 
-    /// Repeats the make while the scene is still in flight, and while the phone is offline. Rounds that run out leave the
-    /// scene to the next reconcile (a later thread read, or a relaunch).
+    /// Repeats the make while the scene is still being made, and while the phone is offline. A scene that waits for the
+    /// video is made: nothing more is asked, so the set's next scene starts. Rounds that run out try again a little later,
+    /// after the set's other scenes: the server may be waiting out a lease longer than the rounds.
     private func make(_ setID: String, _ sceneID: String) async {
         let key = Self.key(setID, sceneID)
         var settled = false
         for _ in 0..<Self.maxRounds {
             do {
                 let result = try await requireAPI().makeScene(threadID: requireThread(), setID: setID, sceneID: sceneID)
-                if result.scenes.first(where: { $0.id == sceneID })?.state != .making { settled = true; break }
+                if result.scenes.first(where: { $0.id == sceneID })?.isBeingMade != true { settled = true; break }
             } catch {
                 if !Self.isTransient(error) {
                     settled = true
@@ -405,9 +415,18 @@ enum SceneWordsState: Equatable, Sendable {
             }
             try? await Task.sleep(for: retryDelay)
         }
-        if !settled { started.remove(key) }
+        if !settled { started.remove(key); resumeLater() }
         await refresh()
         retrying.remove(key)
+    }
+
+    /// A chat closed meanwhile has let its coordinator go, and nothing resumes.
+    private func resumeLater() {
+        Task { @MainActor [weak self, retryDelay] in
+            try? await Task.sleep(for: retryDelay * 10)
+            guard let self else { return }
+            reconcile(Array(latest.values))
+        }
     }
 
     private static func isUpdateRequired(_ error: Error) -> Bool {

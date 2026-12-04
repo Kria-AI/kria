@@ -425,6 +425,58 @@ final class SceneSetTests: XCTestCase {
         XCTAssertEqual(client.calls.count, 61, "the scene is asked again after its rounds run out, until it settles")
     }
 
+    private func waitingRow(_ id: String, frames: String? = nil) -> [String: Any] {
+        var waiting = row(id, "making")
+        waiting["waits_for_video"] = true
+        waiting["frames"] = frames ?? NSNull()
+        return waiting
+    }
+
+    func testAWaitingSceneReadsAsMadeAndHoldsNoOtherScenesUndo() throws {
+        let waiting = sceneSet(phase: "making", [waitingRow("a"), row("b", "ready")])
+        XCTAssertTrue(waiting.scenes[0].isWaitingForVideo)
+        XCTAssertFalse(waiting.isMaking, "a scene that waits for the video is made")
+        XCTAssertEqual(waiting.madeCount, 2)
+        XCTAssertTrue(coordinator(FakeSceneClient()).canUndo(waiting), "nothing of the set writes the draft")
+        let mixed = sceneSet(phase: "making", [waitingRow("a"), row("b", "making")])
+        XCTAssertTrue(mixed.isMaking)
+        XCTAssertEqual(mixed.madeCount, 1)
+        XCTAssertFalse(sceneSet(phase: "making", [row("a", "making")]).scenes[0].isWaitingForVideo, "a row without the field is being made")
+    }
+
+    func testAWaitingSceneIsAskedOncePerRunAndOnceMoreWhenAVideoIsMade() async {
+        let client = FakeSceneClient()
+        client.makeAnswers["s1/a"] = [.waiting]
+        let coordinator = coordinator(client)
+        let waiting = sceneSet(phase: "making", [waitingRow("a")])
+        coordinator.reconcile([waiting])
+        await coordinator.waitForIdle()
+        coordinator.reconcile([waiting])
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls, ["make s1/a"], "asked once, after the approval expires or she types it waits as it is")
+        client.makeAnswers["s1/a"] = [.ready]
+        coordinator.videoMade()
+        await coordinator.waitForIdle()
+        XCTAssertEqual(client.calls, ["make s1/a", "make s1/a"])
+    }
+
+    func testOnlyARemadeOrFallbackSceneSaysHowItsFramesWereChecked() throws {
+        let set = sceneSet(phase: "making", [waitingRow("a", frames: "remade"), waitingRow("b", frames: "fallback"), waitingRow("c", frames: "pass"),
+                                             waitingRow("d", frames: "unchecked"), waitingRow("e", frames: "sparkles")])
+        XCTAssertEqual(set.scenes.count, 5, "an unknown value reads as none; the row still draws")
+        let lines = set.scenes.map(SceneCardText.framesLine)
+        XCTAssertNotNil(lines[0])
+        XCTAssertNotNil(lines[1])
+        XCTAssertNotEqual(lines[0], lines[1])
+        XCTAssertEqual(Array(lines[2...]), [nil, nil, nil])
+        var failed = row("f", "failed", retryable: true)
+        failed["frames"] = "fallback"
+        XCTAssertNil(SceneCardText.framesLine(sceneSet(phase: "done", [failed]).scenes[0]), "a failed scene does not play")
+        var made = row("g", "ready")
+        made["frames"] = "remade"
+        XCTAssertNotNil(SceneCardText.framesLine(sceneSet(phase: "done", [made]).scenes[0]))
+    }
+
     // MARK: Pictures inside scenes (KRI-1738)
     //
     // Failure modes, written before the code:

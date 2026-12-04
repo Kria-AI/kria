@@ -31456,6 +31456,22 @@
         }
       }
     },
+    "Ready for your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bereit für dein Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videon için hazır"
+          }
+        }
+      }
+    },
     "Ready in your project receipt." : {
       "localizations" : {
         "de" : {
@@ -32093,6 +32109,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kırmızı"
+          }
+        }
+      }
+    },
+    "Redesigned once after a quality check" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nach einer Qualitätsprüfung einmal neu gestaltet"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bir kalite kontrolünden sonra bir kez yeniden tasarlandı"
           }
         }
       }
@@ -35371,6 +35403,22 @@
         }
       }
     },
+    "Scenes ready for your video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Szenen bereit für dein Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Sahneler videon için hazır"
+          }
+        }
+      }
+    },
     "Script" : {
       "comment" : "Font group: cursive fonts",
       "localizations" : {
@@ -36750,6 +36798,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Çekim sırasında görünür"
+          }
+        }
+      }
+    },
+    "Shows your words because the designs failed a quality check" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zeigt deine Worte, weil die Entwürfe eine Qualitätsprüfung nicht bestanden haben"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tasarımlar kalite kontrolünden geçemediği için senin sözlerini gösteriyor"
           }
         }
       }

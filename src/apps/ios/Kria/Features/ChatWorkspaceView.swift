@@ -879,6 +879,12 @@ private struct CreationWorkspaceView: View {
         timeline.compactMap { entry in if case .sceneSet(let set) = entry.content { set } else { nil } }
     }
 
+    /// The newest finished video, as the server reads it (`scene_set_open.newest_video`): scenes that waited for it are
+    /// asked once more when it changes.
+    private var newestVideoEventID: String? {
+        events.last { $0.eventType == "assistant_review" && !($0.payload?["render_generation_id"]?.stringValue ?? "").isEmpty }?.id
+    }
+
     /// The merged, sorted, parsed transcript. Building it parses every event, and one redraw reads it several times
     /// (the body, the scroll token, each question card), so the result is kept until one of its inputs changes.
     private var timeline: [ChatTimelineEntry] {
@@ -2449,6 +2455,7 @@ private struct CreationWorkspaceView: View {
         .onChange(of: editorSession.loadState) { _, _ in overlaySets.reconcile(overlaySetEntries.map(\.set)) }
         .onAppear { configureSceneSets() }
         .onChange(of: sceneSetEntries) { _, entries in sceneSets.reconcile(entries.map(\.set)) }
+        .onChange(of: newestVideoEventID) { _, _ in sceneSets.videoMade() }
         .fullScreenCover(item: $rerecordCamera, onDismiss: rerecordCameraClosed) { target in
             attachmentSheet(rerecordTarget: target)
         }

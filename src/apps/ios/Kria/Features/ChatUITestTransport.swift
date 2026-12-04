@@ -2074,6 +2074,7 @@ final class CreationChatFixture: @unchecked Sendable {
             } else { steerPromotion[id] = tick + 1 }
         }
         if let ideas = SceneSetUITestFixture.openIfVideoReady(thread: &thread) { append("scene_set", payload: ideas) }
+        if let placed = SceneSetUITestFixture.settleIfVideoReady(thread: &thread) { append("scene_set", payload: placed) }
         thread["state"] = state; thread["events"] = events; thread["revision"] = revision; threads[id] = thread
         if reviewEnabled, parts.count == 3, parts[2] == "plan" {
             // First render still deciding = planning; once the staged feed has finished, the plan is ready to review.
