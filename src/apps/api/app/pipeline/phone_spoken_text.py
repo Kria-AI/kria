@@ -335,6 +335,7 @@ def caption_boxes(
     caption_style: str,
     canvas: _Canvas,
     look: Any = None,
+    single_line: bool = True,
 ) -> list[NormalizedBox]:
     """The ink of every caption line on screen during ``window``, on the canvas.
     ``look`` is the `PhoneCaptionLook` the recipe draws (``None``: the default)."""
@@ -350,7 +351,7 @@ def caption_boxes(
         canvas_height=canvas.height,
         style=caption_style,
         look=look,
-        single_line=True,
+        single_line=single_line,
     )
     boxes: list[NormalizedBox] = []
     for layer in layers:

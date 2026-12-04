@@ -433,6 +433,34 @@ enum NativePhoneTalkingSource {
         }.sorted { $0.start < $1.start }
     }
 
+    /// Indices of adjacent timeline pieces joined by an unchanged cleanup cut.
+    /// A manual trim, reorder, insert, or different source must not acquire a cleanup marker.
+    static func cleanupJoinIndices(clips: [EditorClip], slots: [EditorTimelineSlot],
+                                   removed: [(start: Double, end: Double)]) -> Set<Int> {
+        guard clips.count > 1, !removed.isEmpty else { return [] }
+        let sourceSlots = slots.filter { isSourceSlot($0) && $0.raw["native_composite_source"] == .bool(true) }
+        guard let firstSpeaker = sourceSlots.first(where: { $0.id == slotID })?.clipIndex else { return [] }
+        func slot(for clip: EditorClip) -> EditorTimelineSlot? {
+            guard let id = clip.slotID else { return nil }
+            let matches = sourceSlots.filter { $0.id == id }
+            return matches.count == 1 ? matches.first : nil
+        }
+        let tolerance = 0.005
+        var joins = Set<Int>()
+        for index in 1..<clips.count {
+            let left = clips[index - 1], right = clips[index]
+            guard let a = slot(for: left), let b = slot(for: right),
+                  a.clipIndex == firstSpeaker, a.clipIndex == b.clipIndex,
+                  left.sourceClipIndex == a.clipIndex, right.sourceClipIndex == b.clipIndex,
+                  abs(left.end - right.start) < tolerance,
+                  a.transitionAfter == "cut",
+                  removed.contains(where: { abs($0.start - left.trimOut) < tolerance && abs($0.end - right.trimIn) < tolerance })
+            else { continue }
+            joins.insert(index)
+        }
+        return joins
+    }
+
     /// Kept source segments: `[0, duration]` minus `removed`.
     static func keptSegments(duration: Double, removed: [(start: Double, end: Double)]) -> [(start: Double, end: Double)] {
         var kept: [(start: Double, end: Double)] = []

@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.131.0] - 2026-12-04
+
+### Changed
+- fix(ios): explain speech cleanup cuts in the timeline (#2655) <!-- release-pr: 2655 -->
+
+## [0.91.130.0] - 2026-12-04
+
+### Changed
+- ci(ios): retry transient GitHub reads for TestFlight provenance (KRI-1748) (#2640) <!-- release-pr: 2640 -->
+
 ## [0.91.129.0] - 2026-12-04
 
 ### Changed

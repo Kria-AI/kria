@@ -953,7 +953,7 @@ enum CaptionGuides {
                 let spanCut = captionSpans.count != 1 || captionSpans.first.map { $0.0 != item.start || $0.1 != fullCueEnd } ?? true
                 let cueWordFloor = previousWordEnd
                 let spokenLayerStart = text.count
-                let parts = wordStyle && explicitHighlight != nil
+                let parts = document.editFormat != "subtitled" || (wordStyle && explicitHighlight != nil)
                     ? [CaptionPart(cue: cue, start: item.start, end: fullCueEnd, style: captionStyle)]
                     : try Self.captionParts(cue, start: item.start, end: fullCueEnd, style: captionStyle, font: font, canvas: canvas)
                 for (spanIndex, captionSpan) in captionSpans.enumerated() {

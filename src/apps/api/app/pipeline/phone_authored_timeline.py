@@ -51,7 +51,11 @@ from app.services.phone_sources import (
     PhoneSourceBinding,
     PhoneVisualBinding,
 )
-from app.services.phone_subtitled_editor import lanes_from_editor_sections, lanes_from_recipe
+from app.services.phone_subtitled_editor import (
+    is_phone_subtitled_editor_variant,
+    lanes_from_editor_sections,
+    lanes_from_recipe,
+)
 
 
 def compile_phone_authored_timeline(
@@ -305,7 +309,7 @@ def compile_phone_authored_timeline(
             style=variant.get("voiceover_caption_style") or "sentence",
             timeline_duration_s=cursor,
             look=caption_look_from_variant(variant),
-            single_line=True,
+            single_line=is_phone_subtitled_editor_variant(variant),
         )
     )
     # KRI-736: `render_presentation` clamps every text to the cut's total, but the burn

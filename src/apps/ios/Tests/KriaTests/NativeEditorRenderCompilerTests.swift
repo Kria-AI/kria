@@ -581,6 +581,28 @@ import KriaMediaEngine
         }
     }
 
+    func testOneLineCaptionFittingAppliesOnlyToTalking() throws {
+        let (source, clip) = talkingSource(duration: 8)
+        let cue = EditorCaptionCue(id: "cue", startS: 0, endS: 6, text: "A deliberately long caption uses multiple lines at the size its creator chose")
+        let meta: [String: JSONValue] = ["style": .string("sentence"), "size_px": .number(96),
+            "appearance": .object(["max_width_frac": .number(0.65)])]
+        let item = NativeEditorTimelineItem(selection: .init(kind: .captionCue, id: "cue"), start: 0, end: 6)
+        let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
+        func layers(_ format: String) throws -> [PortableTextLayer] {
+            let video = EditorDocument(editFormat: format, clips: [.init(id: "slot", clipIndex: 0, inS: 0, durationS: 8)], captionMeta: meta, captionCues: [cue])
+            return try compiler.compile(document: video, clips: [clip], items: [item], sources: [0: source], deviceCaptions: true).recipe.textLayers
+        }
+
+        let talking = try layers("subtitled")
+        XCTAssertGreaterThan(talking.count, 1)
+        XCTAssertTrue(talking.allSatisfy { Set($0.runs.map(\.baselineY)).count == 1 })
+        let voiceover = try layers("narrated")
+        XCTAssertEqual(voiceover.count, 1)
+        let voiceoverRuns = try XCTUnwrap(voiceover.first).runs
+        XCTAssertGreaterThan(Set(voiceoverRuns.map(\.baselineY)).count, 1)
+        XCTAssertTrue(voiceoverRuns.allSatisfy { $0.fontSize == 96 })
+    }
+
     func testVeryLongCaptionWordStaysVisibleOnOneRow() throws {
         let (source, clip) = talkingSource(duration: 4)
         let compiler = try NativeEditorRenderCompiler(fontDirectory: XCTUnwrap(Bundle.main.url(forResource: "fonts", withExtension: nil)))
