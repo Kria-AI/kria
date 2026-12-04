@@ -28,6 +28,25 @@ P16 She types a follow-up before answering: the phone closes the ask, so the mad
     offered scenes again instead of getting none.
 P17 A scene whose render failed its frame look when the video is made: the render-ready open
     pays for no remake; the phone's make owns it.
+
+Made before the video (the 2026-12-04 report: two picked ideas, the first made at once, the
+second never started while the phone asked about the first for 20 minutes):
+
+P18 A row whose scene is made while no video exists answers ``making`` like a row still being
+    made, and writes no event when its render turns ready, so the phone cannot tell it apart
+    and keeps asking. It must say it waits for the video (``waits_for_video``, with its
+    ``frames``), in an event.
+P19 A phone that asks only about the first picked row (build 2188 runs one make per set at a
+    time): each answer for a row that waits starts the next planned row through the same make
+    (its own attempt, lease, daily limit, budget and frame check), so both are made before the
+    video, the second is designed once however often the first is asked, and the first render
+    takes both. After the video the render-ready open settles both and clears the mark.
+P20 The daily limit reached by the first: the next row fails ``scene_limit_reached``
+    (retryable) and nothing more is designed.
+P21 The next row's design fails: that row fails (retryable), the waiting row still waits, and
+    asking about the waiting row again designs nothing (a retry is her tap).
+P22 The approval expires, or she types instead of approving: asking about a waiting row designs
+    nothing more, and the next first render still takes every waiting row.
 """
 
 from __future__ import annotations
@@ -487,3 +506,145 @@ def test_p16_an_ask_she_typed_past_is_offered_again_for_the_video(monkeypatch):
     chain.approved(control)
     chain.video_made(control, "first")
     assert open_server_set(control.thread_id) == "planned"
+
+
+def _two_ideas(world) -> tuple[uuid.UUID, str, str]:  # noqa: ANN001
+    """The report's shape: one ask of ideas, nothing named, and she picks two."""
+    world.replay.ideas = {
+        "ideas": [{**idea, "asked": False} for idea in chain.FIXTURE["proposer_answer"]["ideas"]]
+    }
+    assert open_planned_set(world.thread_id) == "opened"
+    _named, ideas = _offer(world)
+    by_title = {row["title"]: row["id"] for row in ideas["scenes"]}
+    return chain.set_ids(world)["ideas"], by_title["Our 4-3-3"], by_title["12 goals"]
+
+
+def _rows(world, set_id: uuid.UUID) -> dict[str, dict]:  # noqa: ANN001
+    return {row["id"]: row for row in chain.newest(world)[str(set_id)]["scenes"]}
+
+
+async def _first_waits(world, set_id: uuid.UUID, first: str, second: str) -> None:  # noqa: ANN001
+    await chain.pick(world, set_id, picks=[(uuid.UUID(first), None), (uuid.UUID(second), None)])
+    await chain.make(world, set_id, first)
+    assert chain.render_pending(world) == ["ready"]
+
+
+def test_p18_p19_asking_only_about_the_first_makes_both_before_the_video(monkeypatch):
+    world = chain.seed(monkeypatch)
+    set_id, first, second = _two_ideas(world)
+
+    async def go() -> None:
+        await _first_waits(world, set_id, first, second)
+        events = len(chain.scene_events(world))
+        view = await chain.make(world, set_id, first)
+        shown = next(s for s in view.scenes if s.id == first)
+        assert shown.state == "making" and shown.waits_for_video, shown
+        assert shown.frames is not None
+        assert len(chain.scene_events(world)) > events, "the phone reads the change in the thread"
+        assert _rows(world, set_id)[first]["waits_for_video"] is True
+        for _ in range(4):
+            await chain.make(world, set_id, first)
+        assert world.replay.designed_prompts() == [
+            "The 4-3-3 drawn on a pitch",
+            "A big 12 on a scoreboard",
+        ], "the second row is started by the first one's answers, and designed once"
+        assert chain.render_pending(world) == ["ready"]
+        await chain.make(world, set_id, first)
+        rows = _rows(world, set_id)
+        assert [(rows[r]["state"], rows[r]["waits_for_video"]) for r in (first, second)] == [
+            ("making", True),
+            ("making", True),
+        ]
+        assert chain.drafts(world) == 0
+        job = chain.render_first_video(world, chain.dispatch(world))
+        assets = chain.scene_assets(world)
+        played = {p["asset_id"] for p in chain.first_video_scenes(job)}
+        assert set(assets.values()) <= played, (assets, played)
+        chain.video_made(world, str(job.assembly_plan["variants"][0]["render_generation_id"]))
+        assert open_server_set(world.thread_id) == "planned"
+        rows = _rows(world, set_id)
+        assert [(rows[r]["state"], rows[r]["waits_for_video"]) for r in (first, second)] == [
+            ("ready", False),
+            ("ready", False),
+        ]
+        assert len(world.replay.designed_prompts()) == 2
+
+    _run(go())
+
+
+def test_p20_the_daily_limit_stops_the_next_row_before_its_design(monkeypatch):
+    from app.config import settings
+
+    world = chain.seed(monkeypatch)
+    set_id, first, second = _two_ideas(world)
+
+    async def go() -> None:
+        await _first_waits(world, set_id, first, second)
+        monkeypatch.setattr(settings, "generated_scenes_daily_limit", 1)
+        await chain.make(world, set_id, first)
+        rows = _rows(world, set_id)
+        assert (rows[second]["state"], rows[second]["error_code"], rows[second]["retryable"]) == (
+            "failed",
+            "scene_limit_reached",
+            True,
+        )
+        assert rows[first]["waits_for_video"] is True
+        assert len(world.replay.designed_prompts()) == 1
+
+    _run(go())
+
+
+def test_p21_a_failed_design_of_the_next_row_is_not_retried_by_asking_again(monkeypatch):
+    world = chain.seed(monkeypatch)
+    set_id, first, second = _two_ideas(world)
+
+    async def go() -> None:
+        await _first_waits(world, set_id, first, second)
+        world.replay.design_error = RuntimeError("provider down")
+        await chain.make(world, set_id, first)
+        designed = len(world.replay.designer_payloads)
+        await chain.make(world, set_id, first)
+        rows = _rows(world, set_id)
+        assert (rows[second]["state"], rows[second]["error_code"], rows[second]["retryable"]) == (
+            "failed",
+            "design_failed",
+            True,
+        )
+        assert rows[first]["state"] == "making" and rows[first]["waits_for_video"] is True
+        assert len(world.replay.designer_payloads) == designed
+
+    _run(go())
+
+
+@pytest.mark.parametrize("ending", ["expired", "typed"])
+def test_p22_waiting_rows_outlive_the_approval_and_the_next_first_render_takes_them(
+    monkeypatch, ending
+):
+    from app.database import sync_session
+    from app.models import CreatorAgentApproval
+
+    world = chain.seed(monkeypatch)
+    set_id, first, second = _two_ideas(world)
+
+    async def go() -> None:
+        await _first_waits(world, set_id, first, second)
+        await chain.make(world, set_id, first)
+        assert chain.render_pending(world) == ["ready"]
+        await chain.make(world, set_id, first)
+        if ending == "expired":
+            with sync_session() as db:
+                for row in db.query(CreatorAgentApproval).filter_by(thread_id=world.thread_id):
+                    row.status = "expired"
+                db.commit()
+        else:
+            chain.creator_says(world, "Actually make the captions bigger")
+        designed = len(world.replay.designer_payloads)
+        for row in (first, second):
+            view = await chain.make(world, set_id, row)
+            assert next(s for s in view.scenes if s.id == row).waits_for_video
+        assert len(world.replay.designer_payloads) == designed
+        job = chain.render_first_video(world, chain.dispatch(world))
+        played = {p["asset_id"] for p in chain.first_video_scenes(job)}
+        assert set(chain.scene_assets(world).values()) <= played
+
+    _run(go())
