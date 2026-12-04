@@ -122,6 +122,23 @@ final class NativeVP9SourceTests: XCTestCase {
         XCTAssertLessThan(secondary, primary * 0.01, "the second source track was mixed into the editing copy")
     }
 
+    /// Converting is slow, and a single-track clip's old copy never had the echo, so it is kept.
+    @MainActor func testSingleTrackSourceKeepsItsEarlierCopy() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let source = try await makeHEVCVideo(in: directory)
+        let cache = directory.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let earlier = cache.appendingPathComponent("source-proxy-v2-\(try SHA256Fingerprinter().fingerprint(file: source).hex).mp4")
+        try Data("earlier copy".utf8).write(to: earlier)
+
+        let output = try await NativeVP9Source.shared.prepare(source, cacheDirectory: cache)
+
+        XCTAssertEqual(try Data(contentsOf: output), Data("earlier copy".utf8))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: earlier.path))
+    }
+
     @MainActor private func makeTwoAudioTrackVideo(in directory: URL, primaryHz: Double, secondaryHz: Double) async throws -> URL {
         let picture = AVURLAsset(url: try await makeHEVCVideo(in: directory))
         let composition = AVMutableComposition()
