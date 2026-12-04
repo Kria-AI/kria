@@ -1,6 +1,6 @@
 # KRI-1752 background pause: failure modes (server half)
 
-Written before the code. The feature: the phone bakes the creator's taps into a take-length
+Written before the code, except row 18b and the editor and chat limit, which review added. The feature: the phone bakes the creator's taps into a take-length
 background movie (time 0 of the movie is time 0 of the take), states it with `take_synced`, and
 the server keeps it in step with the speech when the take is cut.
 
