@@ -488,7 +488,7 @@ def test_approval_accepts_her_slashless_title_drawn_as_a_scene():
             {**ev[1], "anchor_y": ev[0]["anchor_y"]},
             *ev[2:],
         ],  # first two lines swap places
-        lambda ev: [{**ev[0], "start_s": 2.0}, *ev[1:]],  # not shown together
+        lambda ev: [{**ev[0], "start_s": ev[0]["end_s"]}, *ev[1:]],  # not shown together
         lambda ev: [{**ev[0], "anchor_y": ev[1]["anchor_y"]}, *ev[1:]],  # not top to bottom
         lambda ev: ev[:1],  # a line missing
     ],

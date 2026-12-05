@@ -1164,6 +1164,31 @@ def prepare_phone_editor_commit(
                     variant_id=variant_id,
                     **relaxed[-1],
                 )
+            except RenderWindowUnavailable:
+                raise
+            except (
+                KeyError,
+                IndexError,
+                StopIteration,
+                TypeError,
+                ValueError,
+                UnsupportedPhonePlan,
+            ):
+                if not prep.get("preserve_editor_intent"):
+                    raise
+                log.exception(
+                    "phone_editor_commit_render_preparation_failed",
+                    job_id=str(job.id),
+                    variant_id=variant_id,
+                )
+                staged.assembly_plan = staged_before_compile
+                job.assembly_plan = staged.assembly_plan
+                job.status = staged.status
+                return {
+                    **prep,
+                    "render_destination": "device",
+                    "render_recovery": "Your edit is saved. Try preparing the video again.",
+                }
         if relaxed:
             prep["requirements_relaxed"] = relaxed
     except RenderWindowUnavailable as exc:

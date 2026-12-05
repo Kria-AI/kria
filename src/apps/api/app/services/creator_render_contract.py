@@ -158,6 +158,10 @@ class TextPlacementError(CreatorRenderContractError):
         self.requirement = requirement
 
 
+class HiddenVoicePictureError(CreatorRenderContractError):
+    """A source meant to be heard without its picture is visible."""
+
+
 class AudioChoiceError(CreatorRenderContractError):
     """The camera-sound requirement no longer matches what the edit plays.
 
@@ -2690,15 +2694,6 @@ def _verify_composition(
     """
 
     voice_ids = set(contract.audio_source_ids)
-    if composition.voice_picture == "hidden" and any(
-        isinstance(manifest.get(clip.source_asset_id), OriginalRenderAsset)
-        and manifest[clip.source_asset_id].media_id in voice_ids
-        for clip in picture
-    ):
-        raise _phone_decline(
-            "order_required",
-            "This edit shows the picture of the clip that is only meant to be heard.",
-        )
 
     picture_end = max((c.timeline_start + c.source_duration / c.rate for c in picture), default=0.0)
     if any(layer.end > picture_end + frame for layer in recipe.text_layers):
@@ -3042,11 +3037,32 @@ def verify_phone_recipe(
     the duration tolerance from 10 % to ``max(0.1 s, 1 frame)`` (the composer sums exact
     shots, so a looser bound only hides drift). ``None`` leaves every legacy lane unchanged.
     """
-    if contract.unresolved:
-        raise unresolved_decline(contract.unresolved[0])
     manifest = {asset.id: asset for asset in recipe.asset_manifest.assets}
     if contract.hidden_parts:
         _verify_hidden_parts(contract, recipe, manifest)
+    if (
+        composition is not None
+        and composition.voice_picture == "hidden"
+        and any(
+            isinstance(manifest.get(clip.source_asset_id), OriginalRenderAsset)
+            and manifest[clip.source_asset_id].media_id in contract.audio_source_ids
+            for track in recipe.tracks
+            if track.kind == "video"
+            for clip in track.clips
+        )
+    ):
+        decline = _phone_decline(
+            "order_required",
+            "This edit shows the picture of the clip that is only meant to be heard.",
+        )
+        raise HiddenVoicePictureError(
+            str(decline),
+            decline_reason=decline.decline_reason,
+            field_path=decline.field_path,
+            alternative=decline.alternative,
+        )
+    if contract.unresolved:
+        raise unresolved_decline(contract.unresolved[0])
     receipts: list[dict[str, Any]] = []
     observation = check_recipe_duration(
         contract,
@@ -3381,3 +3397,29 @@ def verify_phone_recipe(
             )
     receipts.append({"duration_s": recipe.duration, "verified": True})
     return receipts
+
+
+def verify_phone_recipe_with_advisories(
+    contract: CreatorRenderContract, recipe: EditRecipeV2, **kwargs: Any
+) -> list[dict[str, Any]]:
+    """Record uncertain creative requirements without withholding a render."""
+    try:
+        return verify_phone_recipe(contract, recipe, **kwargs)
+    except CreatorRenderContractError as exc:
+        if isinstance(exc, HiddenVoicePictureError):
+            raise
+        quality_fields = {
+            "opening_title",
+            "opening_title_duration_s",
+            "closing_title",
+            "shot_labels[]",
+            "brief:text",
+            "ordering_choice",
+            "target_duration_s",
+            "audio_strategy",
+            "montage_audio.source_media_ids[]",
+            "montage_audio.preserve_source_audio",
+        }
+        if exc.field_path not in quality_fields:
+            raise
+        return [{"kind": "creator_requirement", "status": "advisory", "field_path": exc.field_path}]
