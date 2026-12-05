@@ -227,19 +227,28 @@ def test_moving_code_changes_neither_catalog_file() -> None:
 
 
 def _defined_names(path: Path) -> set[str]:
-    """Dotted names a place may give: functions and classes at any depth, module-level names."""
-    names: set[str] = set()
+    """Dotted names a place may give: functions and classes at any depth (also inside a
+    module-level ``if``/``try``), module-level names, and the ``<module>`` fallback."""
+    names: set[str] = {"<module>"}
 
     def visit(node: ast.AST, prefix: str) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
                 names.add(prefix + child.name)
                 visit(child, f"{prefix}{child.name}.")
-            elif not prefix and isinstance(child, ast.Assign | ast.AnnAssign | ast.AugAssign):
+                continue
+            if not prefix and isinstance(child, ast.Assign | ast.AnnAssign | ast.AugAssign):
                 targets = child.targets if isinstance(child, ast.Assign) else [child.target]
-                names.update(t.id for t in targets if isinstance(t, ast.Name))
-            elif prefix:
-                visit(child, prefix)
+                for target in targets:
+                    while isinstance(target, ast.Subscript | ast.Attribute):
+                        target = target.value
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+            elif not prefix and isinstance(child, ast.Expr):
+                func = getattr(child.value, "func", None)
+                if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                    names.add(func.value.id)  # ``T.update({...})``
+            visit(child, prefix)
 
     visit(ast.parse(path.read_text(encoding="utf-8")), "")
     return names
