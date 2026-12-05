@@ -16,6 +16,8 @@
 #   8. fix-chain gate: a 3rd fix PR on one KRI ticket is blocked without a
 #      failure-mode list or a [skip-fix-chain] reason (KRI-751, KRI-1383;
 #      docs/runbooks/linear-workflow.md)
+#   9. copy catalog: tr.json + conflicts.json still match the code's
+#      say(en=, tr=) texts when app code changed (KRI-1728)
 #
 # Usage: bash scripts/preship-check.sh [--pr-body /path/to/pr-body.md]
 # Default body: PR_EVIDENCE_BODY or .dev/pr-body.md (from the feature worktree).
@@ -57,7 +59,7 @@ CHANGED="$( { git diff --name-only "$MB" HEAD; git diff --name-only HEAD; git di
 echo "preship-check vs origin/main ($(git rev-parse --short origin/main)), branch point $(git rev-parse --short "$MB")"
 
 # ── 1. Scoped ruff on changed API .py files ───────────────────────────────────
-echo "[1/8] scoped ruff"
+echo "[1/9] scoped ruff"
 PY_CHANGED="$(echo "$CHANGED" | grep -E '^src/apps/api/.*\.py$' || true)"
 if [ -z "$PY_CHANGED" ]; then
   info "no API .py changes — skipped"
@@ -79,7 +81,7 @@ else
 fi
 
 # ── 2. Drift: my files that also changed on origin/main since branch point ───
-echo "[2/8] file drift vs origin/main"
+echo "[2/9] file drift vs origin/main"
 MAIN_CHANGED="$(git diff --name-only "$MB" origin/main | sort -u)"
 DRIFT="$(comm -12 <(echo "$CHANGED") <(echo "$MAIN_CHANGED") | grep -vE '^(VERSION|CHANGELOG\.md)$' || true)"
 if [ -n "$DRIFT" ]; then
@@ -90,7 +92,7 @@ else
 fi
 
 # ── 3. Release metadata ownership ─────────────────────────────────────────────
-echo "[3/8] release metadata ownership"
+echo "[3/9] release metadata ownership"
 if OUT="$(python3 scripts/release_metadata.py guard --base "$MB" --head HEAD 2>&1)" \
   && OUT_WORKING="$(python3 scripts/release_metadata.py guard --base HEAD --working 2>&1)"; then
   pass "feature PR leaves release metadata to post-merge automation"
@@ -99,7 +101,7 @@ else
 fi
 
 # ── 4. CI skip-markers relevant to this diff ──────────────────────────────────
-echo "[4/8] CI [skip-*] markers"
+echo "[4/9] CI [skip-*] markers"
 MARKERS="$(grep -rhoE '\[skip-[a-z0-9-]+\]' .github/workflows/ 2>/dev/null | sort -u)"
 if [ -n "$MARKERS" ]; then
   info "markers honored by CI (add to PR body ONLY with a reason):"
@@ -109,7 +111,7 @@ else
 fi
 
 # ── 5. Reliability gates for changed incident paths (KRI-577) ────────────────
-echo "[5/8] reliability gates"
+echo "[5/9] reliability gates"
 if [ -f "$REPO/.dev/test-db-url" ] && [ -z "${DATABASE_URL:-}" ]; then
   DATABASE_URL="$(cat "$REPO/.dev/test-db-url")"; export DATABASE_URL
 fi
@@ -131,7 +133,7 @@ fi
 # Runs the CI selector's journey logic locally. It diffs COMMITTED history from
 # the merge-base (exactly like CI), so commit before trusting this step. It
 # checks the mapping only; journey api tests / xctests still run in CI.
-echo "[6/8] journey mapping"
+echo "[6/9] journey mapping"
 SELECT="scripts/ci/select-tests.py"
 if [ ! -f "$SELECT" ]; then
   info "no $SELECT — skipped"
@@ -184,7 +186,7 @@ else
 fi
 
 # ── 7. Request-to-output evidence (KRI-577 / KRI-559) ───────────────────────
-echo "[7/8] request-to-output evidence"
+echo "[7/9] request-to-output evidence"
 if OUT="$(python3 scripts/ci/pr-evidence.py --repo "$REPO" --base "$MB" \
   --head HEAD --working --body-file "$PR_BODY_FILE" 2>&1)"; then
   pass "$OUT"
@@ -201,7 +203,7 @@ fi
 # a reason). Same script CI runs (.github/workflows/fix-chain.yml). The PR title
 # is PR_TITLE, else the open PR's title from gh; before a PR exists, "is a fix"
 # comes from this branch's commit subjects.
-echo "[8/8] fix-chain check"
+echo "[8/9] fix-chain check"
 BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
 PR_INDEX_FILE=""
 if command -v gh >/dev/null 2>&1; then
@@ -230,6 +232,23 @@ else
   echo "$OUT" | sed 's/^/         /'
 fi
 [ -z "$PR_INDEX_FILE" ] || rm -f "$PR_INDEX_FILE"
+
+# ── 9. Copy catalog (KRI-1728) ────────────────────────────────────────────────
+# tr.json and conflicts.json are generated from every say(en=, tr=) text under
+# src/apps/api/app. CI's api shard fails when they are stale
+# (tests/kria/test_copy_catalog.py::test_tr_json_matches_the_code); this is the
+# same check, run whenever app code, the catalog or its builder changed.
+echo "[9/9] copy catalog"
+COPY_CATALOG_PATHS='^(src/apps/api/app/.*\.py|src/apps/api/app/kria/copy/.*|scripts/kria/build_copy_catalog\.py)$'
+if ! grep -qE "$COPY_CATALOG_PATHS" <<< "$CHANGED"; then
+  info "no app code or catalog changes — skipped"
+elif OUT="$(python3 scripts/kria/build_copy_catalog.py --check 2>&1)"; then
+  pass "copy catalog matches the code ($OUT)"
+else
+  fail "copy catalog is stale (CI's api shard fails the same way):"
+  echo "$OUT" | sed 's/^/         /'
+  info "fix: python3 scripts/kria/build_copy_catalog.py, then commit tr.json and conflicts.json"
+fi
 
 echo
 if [ "$FAILS" -gt 0 ]; then
