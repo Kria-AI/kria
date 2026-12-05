@@ -125,6 +125,8 @@ struct KriaSourceWindowStrip: View {
     let rate: Double
     let sourceDuration: Double
     let url: URL
+    /// False draws no edge handles: the window only slides (a placed visual, whose Timing owns the length).
+    var resizable = true
     /// Called with the new window on every change; `final` is true once the finger lifts.
     var onChange: (Window, _ final: Bool) -> Void
 
@@ -163,13 +165,15 @@ struct KriaSourceWindowStrip: View {
                         let step = direction == .increment ? 0.1 : -0.1
                         onChange(KriaSourceWindowGeometry.slid(window, by: step, rate: rate, sourceDuration: sourceDuration), true)
                     }
-                handle(systemImage: "chevron.compact.left", x: span.x - handleWidth + 14, id: "kria-source-window-leading",
-                       label: String(localized: "Window start"), perPoint: perPoint) { base, delta in
-                    KriaSourceWindowGeometry.resizedLeading(base, by: delta, rate: rate)
-                }
-                handle(systemImage: "chevron.compact.right", x: span.x + span.width - 14, id: "kria-source-window-trailing",
-                       label: String(localized: "Window end"), perPoint: perPoint) { base, delta in
-                    KriaSourceWindowGeometry.resizedTrailing(base, by: delta, rate: rate, sourceDuration: sourceDuration)
+                if resizable {
+                    handle(systemImage: "chevron.compact.left", x: span.x - handleWidth + 14, id: "kria-source-window-leading",
+                           label: String(localized: "Window start"), perPoint: perPoint) { base, delta in
+                        KriaSourceWindowGeometry.resizedLeading(base, by: delta, rate: rate)
+                    }
+                    handle(systemImage: "chevron.compact.right", x: span.x + span.width - 14, id: "kria-source-window-trailing",
+                           label: String(localized: "Window end"), perPoint: perPoint) { base, delta in
+                        KriaSourceWindowGeometry.resizedTrailing(base, by: delta, rate: rate, sourceDuration: sourceDuration)
+                    }
                 }
             }
             .frame(width: width, height: Self.tileHeight)
@@ -254,6 +258,8 @@ struct KriaSourceWindowEditor: View {
     let sourceDuration: Double
     /// The window the session holds (follows undo and AI edits).
     let committed: Window
+    /// False: the window only slides (see `KriaSourceWindowStrip.resizable`).
+    var resizable = true
     /// Commits a window; `final` is true when a gesture ends.
     var onCommit: (Window, _ final: Bool) -> Void
     var onEditingChanged: (Bool) -> Void = { _ in }
@@ -275,7 +281,7 @@ struct KriaSourceWindowEditor: View {
                 .font(KriaFont.body(17).monospacedDigit())
                 .foregroundStyle(KriaColor.ink)
                 .accessibilityIdentifier("kria-source-window-label")
-            KriaSourceWindowStrip(window: shown, rate: rate, sourceDuration: sourceDuration, url: url) { next, final in
+            KriaSourceWindowStrip(window: shown, rate: rate, sourceDuration: sourceDuration, url: url, resizable: resizable) { next, final in
                 if !dragging { dragging = true; onEditingChanged(true) }
                 working = next
                 player.show(start: next.start, end: KriaSourceWindowGeometry.sourceEnd(next, rate: rate), rate: rate, scrubbing: !final)
@@ -286,7 +292,9 @@ struct KriaSourceWindowEditor: View {
                     onEditingChanged(false)
                 }
             }
-            Text("Drag the box to slide it. Drag an edge to make it longer or shorter.")
+            Text(resizable
+                 ? String(localized: "Drag the box to slide it. Drag an edge to make it longer or shorter.")
+                 : String(localized: "Drag the box to choose which part plays. Timing sets how long it shows."))
                 .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk).multilineTextAlignment(.center)
         }
         .onAppear {
@@ -308,12 +316,13 @@ struct KriaSourceWindowEditor: View {
 
 // MARK: - Sheet
 
-/// Range for one clip, writing through `NativeEditorSession.setSourceWindow`. `embedded` = already inside the
-/// editor inspector's navigation stack (and its Done button).
+/// Range for one clip, or Trim for a placed visual (KRI-1769), writing through `NativeEditorSession.setSourceWindow`.
+/// `embedded` = already inside the editor inspector's navigation stack (and its Done button).
 struct NativeSourceWindowSheet: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
     var embedded = false
+    var title: LocalizedStringKey = "Range"
     @Environment(\.dismiss) private var dismiss
     @State private var loadedDuration: Double?
     @State private var triedLoading = false
@@ -326,6 +335,7 @@ struct NativeSourceWindowSheet: View {
                 if let duration = context.sourceDuration ?? loadedDuration {
                     KriaSourceWindowEditor(
                         url: context.url, rate: context.rate, sourceDuration: duration, committed: context.window,
+                        resizable: context.resizable,
                         onCommit: { window, _ in
                             session.setSourceWindow(for: selection, window, rate: context.rate, sourceDuration: duration)
                         },
@@ -370,7 +380,7 @@ struct NativeSourceWindowSheet: View {
         } else {
             NavigationStack {
                 content
-                    .navigationTitle("Range")
+                    .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {

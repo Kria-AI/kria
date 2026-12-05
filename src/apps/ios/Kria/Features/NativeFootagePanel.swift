@@ -5,6 +5,7 @@ struct NativeFootagePanel: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
     @State private var showCrop = false
+    @State private var showTrim = false
 
     var body: some View {
         visualControls
@@ -25,6 +26,24 @@ struct NativeFootagePanel: View {
         .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
     }
 
+    /// KRI-1769: Trim opens the clip's Range editor for a placed uploaded video; its length stays the visual's Timing.
+    @ViewBuilder private var trimRow: some View {
+        if session.isTrimmableFootage(selection) {
+            Button { showTrim = true } label: {
+                HStack {
+                    Label("Trim…", systemImage: "arrow.left.and.right.square")
+                    Spacer()
+                    if session.isFootageTrimmed(selection) { Text("Trimmed").foregroundStyle(.secondary) }
+                }
+            }
+            .disabled(session.footageTrimBlockedReason(for: selection) != nil)
+            .frame(minHeight: 44)
+            .accessibilityHint(Text("Choose which part of this video plays"))
+            .accessibilityIdentifier("native-editor-footage-trim")
+            .sheet(isPresented: $showTrim) { NativeSourceWindowSheet(session: session, selection: selection, title: "Trim video") }
+        }
+    }
+
     /// An overlay or visual in the Visuals panel. The phone has no playback-speed path for it, so Speed appears
     /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
     @ViewBuilder private var visualControls: some View {
@@ -39,6 +58,7 @@ struct NativeFootagePanel: View {
                     accessibilityValue: String(localized: "\(rate, format: .number.precision(.fractionLength(2)))x", comment: "Playback speed multiplier read by VoiceOver"),
                     identifier: "native-editor-visual-playback-rate"
                 )
+                trimRow
                 cropRow.frame(minHeight: 44)
             } else {
                 if session.footageCrop(for: selection) != nil {
