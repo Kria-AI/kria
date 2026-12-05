@@ -2223,3 +2223,27 @@ def test_a_rejected_text_check_leaves_an_honest_note_and_only_a_note(monkeypatch
 
     monkeypatch.setattr(settings, "export_text_note_enabled", False)
     assert routes._export_text_notes(job, report) == []
+
+
+def test_recipe_quality_advisory_leaves_a_creator_note():
+    job = SimpleNamespace(assembly_plan={})
+    receipt = [{"kind": "creator_requirement", "status": "advisory", "field_path": "opening_title"}]
+    assert "couldn't confirm" in routes._recipe_quality_notes(job, receipt)[0]
+    job.assembly_plan = {"creator_reply_language": "tr"}
+    assert "doğrulayamadım" in routes._recipe_quality_notes(job, receipt)[0]
+    assert routes._recipe_quality_notes(job, []) == []
+
+
+def test_finished_reply_includes_recipe_quality_note(monkeypatch):
+    from app.tasks import kria_runtime
+
+    monkeypatch.setattr(
+        kria_runtime, "_approved_generation_requirements_review", lambda *a: ("Ready.", [])
+    )
+    monkeypatch.setattr(kria_runtime, "_plan_record_generations", lambda *a: [])
+    note = "I couldn't confirm every requested detail."
+    job = SimpleNamespace(assembly_plan={})
+    reply, _ = kria_runtime._approved_generation_review(
+        None, None, job, {"export_check_notes": [note]}, None, "Ready."
+    )
+    assert note in reply

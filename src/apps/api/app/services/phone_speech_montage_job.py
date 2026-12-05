@@ -43,7 +43,7 @@ from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     job_requires_camera_speech,
     read_render_contract,
-    verify_phone_recipe,
+    verify_phone_recipe_with_advisories,
 )
 from app.services.phone_sfx_choice import RECEIPT_FIELD as SFX_CHOICE_FIELD
 from app.services.phone_text_styling import (
@@ -372,7 +372,7 @@ def run_phone_speech_montage_job(
         from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
         from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
-        verify_phone_recipe(
+        verify_phone_recipe_with_advisories(
             contract,
             recipe,
             source_audio={b.media_id: b.original.has_audio for b in bindings},
