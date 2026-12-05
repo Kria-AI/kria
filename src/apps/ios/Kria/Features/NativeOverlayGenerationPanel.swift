@@ -485,11 +485,18 @@ struct NativeOverlayGenerationPanel: View {
     private func loadPhotos() {
         guard let plan, let itemID = session.visualItemID else { return }
         let api = session.overlayGenerationAPI ?? model.api
-        for row in plan.overlays where row.offersPhotos && photoOptions[row.id] == nil {
-            guard let subject = row.photoSubject else { continue }
-            Task { @MainActor in
-                let found = try? await api.photoOptions(itemID: itemID, name: subject.name, kind: subject.kind)
-                photoOptions[row.id] = found?.options ?? []
+        let wanted = plan.overlays.filter { $0.offersPhotos && photoOptions[$0.id] == nil }
+        guard !wanted.isEmpty else { return }
+        // One name at a time, each asked once: a lookup is several Wikimedia requests, and a burst is refused.
+        Task { @MainActor in
+            var asked: [String: [OverlayPhoto]] = [:]
+            for row in wanted {
+                guard let subject = row.photoSubject else { continue }
+                let key = subject.kind.rawValue + "/" + subject.name
+                if asked[key] == nil {
+                    asked[key] = (try? await api.photoOptions(itemID: itemID, name: subject.name, kind: subject.kind))?.options ?? []
+                }
+                photoOptions[row.id] = asked[key]
             }
         }
     }
