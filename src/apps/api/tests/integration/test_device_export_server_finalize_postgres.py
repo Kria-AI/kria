@@ -239,3 +239,22 @@ def test_policy_export_goes_to_the_same_background_check_the_phone_would_start(
     # The verification outbox now owns it; the sweep does not dispatch it again.
     dispatched.finalize.clear()
     assert finalizer.finalize_uploaded_device_exports.run()["dispatched"] == 0
+
+
+def test_a_fresh_upload_is_found_even_behind_older_waiting_projects(
+    client, storage_root, dispatched, monkeypatch
+):
+    """Review finding: the sweep read only the oldest `awaiting_device` jobs. A project
+    that waits for a phone for hours (never reopened) filled that page, and a phone
+    suspended right after its upload was never reached until the reaper's 24 h."""
+    stale = _seed_uploaded(storage_root, land=False)
+    with sync_session() as db:
+        db.get(Job, stale.case.job_id).updated_at = datetime.now(UTC) - timedelta(hours=6)
+        db.commit()
+    fresh = _seed_uploaded(storage_root)
+    monkeypatch.setattr(finalizer, "_BATCH_LIMIT", 1)
+
+    summary = finalizer.finalize_uploaded_device_exports.run()
+
+    assert summary["dispatched"] == 1
+    assert dispatched.finalize == [(str(fresh.case.job_id), str(fresh.case.user_id), fresh.body)]

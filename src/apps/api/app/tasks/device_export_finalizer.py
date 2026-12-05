@@ -165,7 +165,10 @@ def finalize_uploaded_device_exports() -> dict[str, int]:
             db.execute(
                 select(Job.id, Job.assembly_plan)
                 .where(Job.status == "awaiting_device")
-                .order_by(Job.updated_at.asc())
+                # Newest first: a phone suspended right after its upload touched its job
+                # moments ago, while projects nobody reopened can wait for hours and
+                # would otherwise fill the page (older ones are the reaper's).
+                .order_by(Job.updated_at.desc())
                 .limit(_BATCH_LIMIT)
             )
         ).all()
