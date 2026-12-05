@@ -26,6 +26,7 @@ from app.models import (
 )
 from app.schemas.research import stable_source_url
 from app.services.editorial_taste import MAX_CONTEXT_CHARS, TasteStore, digest, word_tokens
+from app.services.generated_scenes import not_a_scene
 from app.services.library_variant_selection import selected_variant_id
 from app.services.private_text import normalize_private_text
 
@@ -278,7 +279,11 @@ async def capture_project(db, owner, project):
         (
             await db.scalars(
                 select(PlanItemAsset)
-                .where(PlanItemAsset.plan_item_id == project, PlanItemAsset.user_id == owner)
+                .where(
+                    PlanItemAsset.plan_item_id == project,
+                    PlanItemAsset.user_id == owner,
+                    not_a_scene(),  # KRI-1727: Kria's scene titles are not her taste
+                )
                 .order_by(PlanItemAsset.id)
                 .limit(50)
             )

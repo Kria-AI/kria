@@ -67,6 +67,7 @@ from app.services.edit_proposals import (
     renders_on_phone,
     save_proposal_draft,
 )
+from app.services.generated_scenes import not_a_scene, without_scenes
 from app.services.guided_speech_cleanup import (
     GuidedSpeechCleanupError,
     build_cleaned_narration,
@@ -775,7 +776,8 @@ def _pool_refs(db, item: PlanItem, owner_id: uuid.UUID) -> list[MediaRef]:  # no
     )
     if any(row.user_id != owner_id for row in all_rows):
         raise PermissionError("plan-item asset owner mismatch")
-    rows = [row for row in all_rows if row.status == "ready"]
+    # KRI-1727: a scene is no story beat; `_current_direction_media_refs` skips it too.
+    rows = without_scenes(row for row in all_rows if row.status == "ready")
     for row in rows:
         if not row.gcs_generation:
             row.gcs_generation = storage.object_metadata(row.gcs_path).generation
@@ -1332,7 +1334,8 @@ def _dispatch_after_auto_design(
             pool_count = db.execute(
                 select(func.count())
                 .select_from(PlanItemAsset)
-                .where(PlanItemAsset.plan_item_id == item.id)
+                # KRI-1727: a scene is no Visual a clip-only montage would drop.
+                .where(PlanItemAsset.plan_item_id == item.id, not_a_scene())
             ).scalar_one()
             if pool_count > 0 or not (item.clip_gcs_paths or []):
                 return

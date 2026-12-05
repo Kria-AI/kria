@@ -368,6 +368,8 @@ async def pool_db():
         sa.Column("status", sa.Text),
         sa.Column("kind", sa.Text),
         sa.Column("deduplicated_to_asset_id", sa.Uuid, nullable=True),
+        # Read by the scene filter (KRI-1727); its JSON semantics are tested on Postgres.
+        sa.Column("analysis", sa.JSON, nullable=True),
     )
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:

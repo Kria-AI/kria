@@ -220,6 +220,8 @@ def _op_set_overlay_display(state: Any, op: dict[str, Any]) -> None:
     if op.get("overlay_index") is not None:
         index = _require_index(state.media_overlays, op.get("overlay_index"), "Overlay")
         targets = [_card_not_segment(state.media_overlays[index])]
+        if mode == "pip":
+            _not_a_scene_on_top(targets[0])
     else:
         kind = op.get("kind", "all")
         targets = [
@@ -227,6 +229,8 @@ def _op_set_overlay_display(state: Any, op: dict[str, Any]) -> None:
             for card in state.media_overlays
             if (kind == "all" or (card.get("kind") == "video") == (kind == "video"))
             and not is_segment_row(card)
+            # "Put my videos on top" moves her pictures; a scene stays full screen (KRI-1727).
+            and not (mode == "pip" and _is_scene_card(card))
         ]
     if not targets:
         raise KriaEditorOpError("There are no pictures to change")
@@ -337,7 +341,10 @@ def _op_patch_overlay(state: Any, op: dict[str, Any]) -> None:
     end = float(patch.get("end_s", card.get("end_s") or 0.0))
     if end <= start:
         raise KriaEditorOpError("A picture needs to stay on screen for some time")
-    target = patch.pop("display_mode", None) or (card.get("display_mode") or "pip")
+    asked = patch.pop("display_mode", None)
+    if asked == "pip":
+        _not_a_scene_on_top(card)
+    target = asked or (card.get("display_mode") or "pip")
     geometry = {k: patch[k] for k in ("x_frac", "y_frac", "scale") if k in patch}
     if target == "fullscreen" and geometry and set(patch) <= set(geometry):
         raise KriaEditorOpError(
@@ -391,6 +398,21 @@ def _op_replace_overlay_media(state: Any, op: dict[str, Any]) -> None:
         card.pop("clip_trim_start_s", None)
     _check_fullscreen(state, [card])
     state.changed.add("media_overlays")
+
+
+def _is_scene_card(card: dict[str, Any]) -> bool:
+    from app.services.generated_scenes import is_scene_video_path  # noqa: PLC0415
+
+    return is_scene_video_path(card.get("src_gcs_path"))
+
+
+def _not_a_scene_on_top(card: dict[str, Any]) -> None:
+    """A placed scene card stays full screen: it is drawn for the whole frame (KRI-1727), the
+    same rule ``add_overlay`` and ``replace_overlay_media`` hold when it is placed."""
+    from app.services.kria_editor_ops import KriaEditorOpError  # noqa: PLC0415
+
+    if _is_scene_card(card):
+        raise KriaEditorOpError("A scene always plays full screen -- it can't sit on top")
 
 
 def _card_not_segment(card: dict[str, Any]) -> dict[str, Any]:
