@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.145.0] - 2026-12-05
+
+### Changed
+- Fix saving Talking edits with retimed title lines (#2683) <!-- release-pr: 2683 -->
+
 ## [0.91.144.0] - 2026-12-05
 
 ### Changed
