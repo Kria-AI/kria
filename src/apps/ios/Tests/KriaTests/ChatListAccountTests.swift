@@ -147,7 +147,10 @@ import XCTest
         }
         let (auth, model) = try launch(tokens: NativeEditorMemoryTokenStore(Self.session("creator-a")))
         let loading = Task { await model.loadProjects() }
-        let sent = await Task.detached { started.wait(timeout: .now() + 10) }.value
+        // Waited for off the main actor, which `loadProjects` needs to send the request.
+        let sent = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: started.wait(timeout: .now() + 10)) }
+        }
         XCTAssertEqual(sent, .success, "A's list request must be in flight before the switch")
 
         auth.signOut()
