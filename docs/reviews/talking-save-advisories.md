@@ -8,6 +8,17 @@ A separate database-backed Save test injected a phone compiler failure after adm
 
 The iPhone recipe and spoken-montage checks now record supported creative mismatches as advisories. The finished reply can disclose the uncertainty. Hidden-footage, source-identity, and revision checks remain enforced. Device responses omit the requested duration limit so the phone does not stop an export for that quality constraint. Other creation and preparation failures remain outside this change.
 
+## Remaining audit
+
+- Initial phone dispatch still refuses unresolved requirements, a required recording that is missing, or soundtrack combinations that the selected renderer cannot combine. These are separate from the recipe-quality checks changed here. A fallback and clear disclosure need to be designed and verified before claiming that all creative refusals are gone.
+- The advisory wrapper handles the identified field paths, not every contract error. For example, a doubled soundtrack or missing required voice can still stop recipe verification. Sound-toggle candidate selection also uses the strict verifier to choose a compatible sound plan. It is not itself the final render gate.
+- A newly returned phone request no longer carries a quality duration limit. An older request already cached on a phone can still have that limit, and the native coordinator can treat an over-limit cached output as needing attention. This change does not migrate those cached requests.
+- A Save admitted to the version-2 editor keeps its draft when the compiler raises a handled preparation error. Validation, ownership, revision, capability, and failures outside that compiler boundary may still block earlier; this is not a guarantee that every failed operation has a recoverable draft.
+- A phone export can still need attention if media is missing, the recipe is unsupported, or local rendering fails. Network and background interruptions have resumable paths. A file cannot be reported as saved until it exists and has been published; retaining the edit and making retry reliable are separate requirements.
+- Advisory messages are included in the finished generation reply. This audit did not establish an equivalent visible notice for every editor Save flow.
+
+The source and footage-visibility checks protect which media may appear, and revision checks prevent an old render from replacing a newer edit. They remain enforced. No end-to-end production or physical-device test has verified the remaining cases above.
+
 Local checks:
 
 - `bash scripts/check-api.sh test tests/integration/test_durable_editor_save.py tests/pipeline/test_editor_render_window_intent.py tests/pipeline/test_editor_frame_padding.py tests/routes/test_phone_editor_commit.py tests/routes/test_phone_subtitled_editor_commit.py tests/routes/test_phone_narrated_editor_commit.py tests/services/test_device_render_contract.py tests/services/test_phone_speech_montage_job.py tests/services/test_phone_voice_behind_footage_job.py tests/services/test_creator_composition_verifier.py tests/kria/test_m2_hidden_part_replay.py tests/integration/test_actual_export_completion.py tests/routes/test_device_render.py tests/services/test_intro_styles_contract.py tests/routes/test_intro_styles_e2e.py -q --tb=short`: 537 passed against an isolated PostgreSQL database, before the device-response duration change.
