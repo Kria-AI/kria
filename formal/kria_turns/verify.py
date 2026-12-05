@@ -60,10 +60,12 @@ def tlc_jar() -> Path:
         urllib.request.urlretrieve(TLC_URL, jar)  # noqa: S310 - pinned URL + sha256 below
     digest = hashlib.sha256(jar.read_bytes()).hexdigest()
     if digest != TLC_SHA256:
-        sys.exit(
-            f"FAIL: {jar} sha256 {digest} is not TLC {TLC_VERSION} ({TLC_SHA256}); "
-            f"delete it to download {TLC_URL}, or point TLA2TOOLS at that jar"
+        fix = (  # never suggest deleting a jar the caller supplied: another script may pin it
+            f"point TLA2TOOLS at the jar from {TLC_URL}"
+            if os.environ.get("TLA2TOOLS")
+            else f"delete it to download {TLC_URL}"
         )
+        sys.exit(f"FAIL: {jar} sha256 {digest} is not TLC {TLC_VERSION} ({TLC_SHA256}); {fix}")
     return jar
 
 

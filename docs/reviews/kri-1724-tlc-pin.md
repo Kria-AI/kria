@@ -76,4 +76,7 @@ Runs that stop at a violation report the same violated rule in both; only the nu
 states seen before the first violation differs, as it does between any two multi-worker runs.
 
 A stale jar is still refused: with `TLA2TOOLS` pointing at the v1.8.0 jar the script exits 1
-with `sha256 05d74114… is not TLC v1.7.4 (936a2620…); delete it to download …`.
+with `sha256 05d74114… is not TLC v1.7.4 (936a2620…); point TLA2TOOLS at the jar from …`.
+A stale jar in the default `.dev/formal-kria-turns` cache gets `delete it to download …`
+instead; a `TLA2TOOLS` jar is never suggested for deletion, since the `ios_edit_flow`
+scripts may still pin it.
