@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05.4",
-  "prompt_sha": "bdf836c05390cd0d",
+  "prompt_version": "2026-12-05.5",
+  "prompt_sha": "85cfcc0508167e45",
   "input": {
     "language": "en",
     "mode": "prompt",
@@ -63,13 +63,13 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Nike logo\",\n      \"prompt\": \"Official Nike swoosh logo mark\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 5.2,\n      \"end_s\": 7.2,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Show the Nike logo when the speaker says just do it\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"just\"\n        }\n      ],\n      \"depicts\": \"brand_or_logo\"\n    }\n  ],\n  \"message\": \"\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Nike logo\",\n      \"prompt\": \"Nike logo\",\n      \"start_s\": 5.2,\n      \"end_s\": 7.2,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"User requested Nike logo when saying just do it\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"just do it\"\n        }\n      ],\n      \"depicts\": \"brand_or_logo\"\n    }\n  ],\n  \"message\": \"\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
         "title": "Nike logo",
-        "prompt": "Official Nike swoosh logo mark",
+        "prompt": "Nike logo",
         "text": "",
         "asset_id": null,
         "start_s": 5.2,
@@ -77,12 +77,12 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Show the Nike logo when the speaker says just do it",
+        "reason": "User requested Nike logo when saying just do it",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "just"
+            "quote": "just do it"
           }
         ],
         "depicts": "brand_or_logo"
@@ -95,6 +95,6 @@
     "expect_overlays": "some",
     "kri": "KRI-1428",
     "expect_depicts": "brand_or_logo",
-    "test_run_id": "kri1761-rec4"
+    "test_run_id": "kri1761-rec5"
   }
 }

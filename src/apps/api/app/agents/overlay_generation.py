@@ -113,11 +113,36 @@ def _speech_density(input: OverlayPlanInput) -> str:  # noqa: A002
     )
 
 
+def _house_direction(input: OverlayPlanInput) -> str:  # noqa: A002
+    """How Kria illustrates moments it chooses itself. A creator's own request is followed as
+    asked, so a chart or a scene they ask for is never refused by these rules."""
+    if input.mode != "automatic":
+        return "Prefer transparent supporting icons or objects, not replacement scenes. "
+    return (
+        "Draw each moment the way an expert on the video's topic would explain it to that "
+        "audience: a diagram, board, tool or object from that field that shows the idea "
+        "itself, for example a team move drawn with players and arrows on a tactics board, "
+        "never a generic photo of someone doing it. A moment about a public figure the speech "
+        "names is a realistic photo of that person, shown neutrally in their professional "
+        "role, with depicts real_person; never invent a face for an unnamed or private "
+        "person. Boards are for ideas and moves, not for people. "
+        "Never draw a chart, graph, ranking, scoreboard or statistics graphic. A price, age, "
+        "rank, score or statistic that is shown is a text row giving the figure and what "
+        "it measures. "
+        "A number that only counts things, such as six tomatoes, is a picture of them. "
+        "The picture is one cut-out object on a "
+        "transparent background, so a board is the object, never a full-frame "
+        "scene. Name every real person, team and brand the moment is about by full name in "
+        "the image prompt, with the club, role or product from the speech that identifies "
+        "them, also when the quoted words only say 'he' or 'the player'. "
+    )
+
+
 class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.editor.overlay_generation",
         prompt_id="overlay_generation",
-        prompt_version="2026-12-05.4",
+        prompt_version="2026-12-05.5",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -171,23 +196,8 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
             "brand, company, product line, team or organisation; brand_or_logo for any official "
             "mark, logo, emblem, wordmark or imitation of one, in any language. Negation such as "
             "'no logo' in a description does not make the picture brand_or_logo. "
-            "Draw each moment the way an expert on the video's topic would explain it to that "
-            "audience: a diagram, board, tool or object from that field that shows the idea "
-            "itself, for example a team move drawn with players and arrows on a tactics board, "
-            "never a generic photo of someone doing it. A moment about a public figure the speech "
-            "names is a realistic photo of that person, shown neutrally in their professional "
-            "role, with depicts real_person; never invent a face for an unnamed or private "
-            "person. Boards are for ideas and moves, not for people. "
-            "Never draw a chart, graph, ranking, scoreboard or statistics graphic. A price, age, "
-            "rank, score or statistic that is shown is a text row giving the figure and what "
-            "it measures. "
-            "A number that only counts things, such as six tomatoes, is a picture of them. "
-            "The picture is one cut-out object on a "
-            "transparent background, so a board is the object, never a full-frame "
-            "scene. Name every real person, team and brand the moment is about by full name in "
-            "the image prompt, with the club, role or product from the speech that identifies "
-            "them, also when the quoted words only say 'he' or 'the player'. "
-            "library_asset must name an ID in assets. All rows are proposals for review, not "
+            + _house_direction(input)
+            + "library_asset must name an ID in assets. All rows are proposals for review, not "
             "applied edits. "
             "Avoid covering faces, captions, and visible_text from actual OCR. A text_safe_zone "
             "is an analyzed source recommendation, not a guarantee for the current crop. "

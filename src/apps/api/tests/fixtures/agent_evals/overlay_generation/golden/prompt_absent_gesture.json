@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05.4",
-  "prompt_sha": "5925490cb4fcbc8d",
+  "prompt_version": "2026-12-05.5",
+  "prompt_sha": "ee64c2df400e7d7e",
   "input": {
     "language": "en",
     "mode": "prompt",
@@ -73,15 +73,15 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [],\n  \"message\": \"Necessary evidence for waving at the camera is absent from the video speech and visual source.\"\n}",
+  "raw_text": "{\n  \"overlays\": [],\n  \"message\": \"Requested event (fireworks when I wave) is not supported by the available speech evidence.\"\n}",
   "output": {
     "overlays": [],
-    "message": "Necessary evidence for waving at the camera is absent from the video speech and visual source."
+    "message": "Requested event (fireworks when I wave) is not supported by the available speech evidence."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "none",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec4"
+    "test_run_id": "kri1761-rec5"
   }
 }

@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05.4",
-  "prompt_sha": "3c87f5802102bdbe",
+  "prompt_version": "2026-12-05.5",
+  "prompt_sha": "bec35d894b545f94",
   "input": {
     "language": "tr",
     "mode": "prompt",
@@ -22,21 +22,21 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Yıldız\",\n      \"prompt\": \"Parlak sarı yıldız, tek nesne, şeffaf arka plan\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 3.0,\n      \"end_s\": 8.0,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Kullanıcı 3. saniyede bir yıldız eklenmesini istedi.\",\n      \"evidence\": [\n        {\n          \"kind\": \"explicit_time\",\n          \"reference_id\": \"time-0\",\n          \"quote\": \"3. saniyede\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"İstediğiniz yıldız görseli 3. saniyeye eklendi.\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Yıldız\",\n      \"prompt\": \"Yıldız\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 3.0,\n      \"end_s\": 6.0,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"3. saniyede bir yıldız ekleme talebi\",\n      \"evidence\": [\n        {\n          \"kind\": \"explicit_time\",\n          \"reference_id\": \"time-0\",\n          \"quote\": \"3. saniyede\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"İstediğiniz yıldız 3. saniyeye eklendi.\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
         "title": "Yıldız",
-        "prompt": "Parlak sarı yıldız, tek nesne, şeffaf arka plan",
+        "prompt": "Yıldız",
         "text": "",
         "asset_id": null,
         "start_s": 3.0,
-        "end_s": 8.0,
+        "end_s": 6.0,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Kullanıcı 3. saniyede bir yıldız eklenmesini istedi.",
+        "reason": "3. saniyede bir yıldız ekleme talebi",
         "evidence": [
           {
             "kind": "explicit_time",
@@ -47,12 +47,12 @@
         "depicts": "generic_subject"
       }
     ],
-    "message": "İstediğiniz yıldız görseli 3. saniyeye eklendi."
+    "message": "İstediğiniz yıldız 3. saniyeye eklendi."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec4"
+    "test_run_id": "kri1761-rec5"
   }
 }
