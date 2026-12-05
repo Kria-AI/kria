@@ -671,6 +671,9 @@ public actor DeviceRenderCoordinator {
         .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotConnectToHost,
         .cannotFindHost, .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff, .callIsActive,
         .secureConnectionFailed, .badServerResponse,
+        // KRI-1693: the export PUT runs in a background session; iOS dropping that
+        // session's daemon connection is a retry, not a failed export.
+        .backgroundSessionWasDisconnected,
     ]
     /// AVFoundation reports an export the system interrupted (the app went to the
     /// background) as an error, not a cancellation. It is a suspension, not a failure.
