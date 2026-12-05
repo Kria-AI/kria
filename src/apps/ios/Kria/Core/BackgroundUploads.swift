@@ -2161,6 +2161,7 @@ struct PreparingUpload: Codable, Sendable, Equatable {
         guard let record = records.first(where: { $0.id == id }) else { return }
         records.removeAll { $0.id == id }
         progress[id] = nil
+        drawnPreviewIDs.remove(id)
         // An attach/PUT failure keyed to this record's own id (KRI-194) must not outlive the
         // record: otherwise a successful retry, or an explicit Remove, leaves a stale failure
         // line for a clip the picker no longer shows.
