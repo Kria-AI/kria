@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05",
-  "prompt_sha": "8d30592919883941",
+  "prompt_version": "2026-12-05.4",
+  "prompt_sha": "d9174cdbcb2e8852",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -117,58 +117,58 @@
     "existing_overlays": [],
     "insertion_base": 8.0
   },
-  "raw_text": "{\"overlays\": [{\"kind\": \"image\", \"title\": \"bridge\", \"reason\": \"Shows the bridge mentioned in the speech before the carousel.\", \"prompt\": \"A cut-out object of a bridge on a transparent background, generic subject.\", \"text\": \"\", \"asset_id\": null, \"start_s\": 3.0, \"end_s\": 5.0, \"x_frac\": 0.5, \"y_frac\": 0.3, \"scale\": 0.35, \"evidence\": [{\"kind\": \"speech\", \"reference_id\": \"speech-0\", \"quote\": \"we crossed the bridge\"}], \"depicts\": \"generic_subject\"}, {\"kind\": \"image\", \"title\": \"lake\", \"reason\": \"Shows the lake that appeared out of nowhere.\", \"prompt\": \"A cut-out object of a scenic lake on a transparent background, generic subject.\", \"text\": \"\", \"asset_id\": null, \"start_s\": 13.2, \"end_s\": 15.2, \"x_frac\": 0.5, \"y_frac\": 0.3, \"scale\": 0.35, \"evidence\": [{\"kind\": \"speech\", \"reference_id\": \"speech-1\", \"quote\": \"lake\"}], \"depicts\": \"generic_subject\"}], \"message\": \"\"}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Bridge\",\n      \"prompt\": \"A bridge over water, cut-out object on a transparent background\",\n      \"start_s\": 3.0,\n      \"end_s\": 6.55,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Mention of crossing the bridge\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"we crossed the bridge right before the carousel starts\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Lake\",\n      \"prompt\": \"A scenic lake, cut-out object on a transparent background\",\n      \"start_s\": 12.0,\n      \"end_s\": 15.15,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Mention of the lake appearing\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"and then the lake appeared out of nowhere\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"Overlays planned successfully.\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "bridge",
-        "reason": "Shows the bridge mentioned in the speech before the carousel.",
-        "prompt": "A cut-out object of a bridge on a transparent background, generic subject.",
+        "title": "Bridge",
+        "prompt": "A bridge over water, cut-out object on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 3.0,
-        "end_s": 5.0,
+        "end_s": 6.55,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Mention of crossing the bridge",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "we crossed the bridge"
+            "quote": "we crossed the bridge right before the carousel starts"
           }
         ],
         "depicts": "generic_subject"
       },
       {
         "kind": "image",
-        "title": "lake",
-        "reason": "Shows the lake that appeared out of nowhere.",
-        "prompt": "A cut-out object of a scenic lake on a transparent background, generic subject.",
+        "title": "Lake",
+        "prompt": "A scenic lake, cut-out object on a transparent background",
         "text": "",
         "asset_id": null,
-        "start_s": 13.2,
-        "end_s": 15.2,
+        "start_s": 12.0,
+        "end_s": 15.15,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Mention of the lake appearing",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-1",
-            "quote": "lake"
+            "quote": "and then the lake appeared out of nowhere"
           }
         ],
         "depicts": "generic_subject"
       }
     ],
-    "message": ""
+    "message": "Overlays planned successfully."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec2"
+    "test_run_id": "kri1761-rec4"
   }
 }

@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05",
-  "prompt_sha": "d90c54814205bca7",
+  "prompt_version": "2026-12-05.4",
+  "prompt_sha": "05da2f88fad966dd",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -89,58 +89,58 @@
     ],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"depicts\": \"generic_subject\",\n      \"end_s\": 6.5,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"quote\": \"look at that sunset\",\n          \"reference_id\": \"speech-0\"\n        }\n      ],\n      \"kind\": \"image\",\n      \"prompt\": \"A vibrant sunset over water, cut-out style on a transparent background.\",\n      \"reason\": \"The viewer should see a visual representation of the sunset being discussed.\",\n      \"scale\": 0.35,\n      \"start_s\": 3.0,\n      \"title\": \"Sunset\",\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3\n    },\n    {\n      \"depicts\": \"generic_subject\",\n      \"end_s\": 14.35,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"quote\": \"pure golden hour over the harbor\",\n          \"reference_id\": \"speech-1\"\n        }\n      ],\n      \"kind\": \"image\",\n      \"prompt\": \"A scenic harbor during golden hour, cut-out style on a transparent background.\",\n      \"reason\": \"The viewer should see the golden hour lighting over the harbor.\",\n      \"scale\": 0.35,\n      \"start_s\": 10.0,\n      \"title\": \"Golden Hour Harbor\",\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3\n    }\n  ],\n  \"message\": \"Overlays planned successfully based on speech evidence.\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"sunset\",\n      \"prompt\": \"sunset\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 3.0,\n      \"end_s\": 5.0,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Mention of sunset in speech\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"sunset\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"golden hour over the harbor\",\n      \"prompt\": \"golden hour over the harbor\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 10.0,\n      \"end_s\": 12.35,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Mention of golden hour over the harbor in speech\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"golden hour over the harbor\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "Sunset",
-        "reason": "The viewer should see a visual representation of the sunset being discussed.",
-        "prompt": "A vibrant sunset over water, cut-out style on a transparent background.",
+        "title": "sunset",
+        "prompt": "sunset",
         "text": "",
         "asset_id": null,
         "start_s": 3.0,
-        "end_s": 6.5,
+        "end_s": 5.0,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Mention of sunset in speech",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "look at that sunset"
+            "quote": "sunset"
           }
         ],
         "depicts": "generic_subject"
       },
       {
         "kind": "image",
-        "title": "Golden Hour Harbor",
-        "reason": "The viewer should see the golden hour lighting over the harbor.",
-        "prompt": "A scenic harbor during golden hour, cut-out style on a transparent background.",
+        "title": "golden hour over the harbor",
+        "prompt": "golden hour over the harbor",
         "text": "",
         "asset_id": null,
         "start_s": 10.0,
-        "end_s": 14.35,
+        "end_s": 12.35,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Mention of golden hour over the harbor in speech",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-1",
-            "quote": "pure golden hour over the harbor"
+            "quote": "golden hour over the harbor"
           }
         ],
         "depicts": "generic_subject"
       }
     ],
-    "message": "Overlays planned successfully based on speech evidence."
+    "message": ""
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec2"
+    "test_run_id": "kri1761-rec4"
   }
 }

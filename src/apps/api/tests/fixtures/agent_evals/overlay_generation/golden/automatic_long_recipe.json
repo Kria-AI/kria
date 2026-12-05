@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05",
-  "prompt_sha": "0c5b64a0aaa78043",
+  "prompt_version": "2026-12-05.4",
+  "prompt_sha": "451e273f78341642",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -740,14 +740,13 @@
     "insertion_base": null,
     "max_overlays": 20
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"weeknight tomato soup\",\n      \"reason\": \"Shows the weeknight tomato soup being made.\",\n      \"prompt\": \"A close-up of a fresh bowl of weeknight tomato soup garnished with herbs.\",\n      \"start_s\": 1.0,\n      \"end_s\": 3.68,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"today I am making a weeknight tomato soup\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"two onions\",\n      \"reason\": \"Illustrates chopping the onions.\",\n      \"prompt\": \"Two fresh whole onions on a cutting board.\",\n      \"start_s\": 4.02,\n      \"end_s\": 6.36,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"first you chop two onions really finely\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"heavy pot with olive oil\",\n      \"reason\": \"Shows the heavy pot with olive oil.\",\n      \"prompt\": \"A heavy metal cooking pot with olive oil inside.\",\n      \"start_s\": 6.7,\n      \"end_s\": 9.04,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-2\",\n          \"quote\": \"then they go into a heavy pot with olive oil\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"spoon of garlic\",\n      \"reason\": \"Shows a spoon of garlic being added.\",\n      \"prompt\": \"A wooden spoon filled with minced garlic.\",\n      \"start_s\": 13.42,\n      \"end_s\": 16.1,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-4\",\n          \"quote\": \"now add a spoon of garlic and stir it\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"six ripe tomatoes\",\n      \"reason\": \"Shows six ripe tomatoes from the market.\",\n      \"prompt\": \"Six fresh ripe red tomatoes.\",\n      \"start_s\": 16.78,\n      \"end_s\": 19.46,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-5\",\n          \"quote\": \"I use six ripe tomatoes from the market\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"text\",\n      \"title\": \"twenty minutes\",\n      \"reason\": \"Displays the simmering time statistic.\",\n      \"text\": \"20 minutes simmer time\",\n      \"start_s\": 25.84,\n      \"end_s\": 28.18,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-8\",\n          \"quote\": \"after twenty minutes blend it until smooth\"\n        }\n      ]\n    }\n  ],\n  \"message\": \"\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"weeknight tomato soup\",\n      \"prompt\": \"A warm bowl of weeknight tomato soup, cut-out object on a transparent background\",\n      \"start_s\": 1.0,\n      \"end_s\": 3.68,\n      \"reason\": \"Introduction of the recipe topic\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"today I am making a weeknight tomato soup\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"two onions\",\n      \"prompt\": \"Two fresh whole onions, cut-out object on a transparent background\",\n      \"start_s\": 4.02,\n      \"end_s\": 6.36,\n      \"reason\": \"First step ingredient: chopping onions\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"first you chop two onions really finely\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"six ripe tomatoes\",\n      \"prompt\": \"Six ripe fresh red tomatoes, cut-out object on a transparent background\",\n      \"start_s\": 16.78,\n      \"end_s\": 19.46,\n      \"reason\": \"Main ingredient quantity mentioned\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-5\",\n          \"quote\": \"I use six ripe tomatoes from the market\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"text\",\n      \"title\": \"twenty minutes\",\n      \"text\": \"20 minutes simmer\",\n      \"start_s\": 25.84,\n      \"end_s\": 28.18,\n      \"reason\": \"Cooking duration figure\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-8\",\n          \"quote\": \"after twenty minutes blend it until smooth\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"toasted sourdough bread\",\n      \"prompt\": \"A slice of toasted sourdough bread, cut-out object on a transparent background\",\n      \"start_s\": 31.88,\n      \"end_s\": 34.22,\n      \"reason\": \"Serving accompaniment\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-10\",\n          \"quote\": \"I serve it with toasted sourdough bread\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"text\",\n      \"title\": \"four dollars\",\n      \"text\": \"$4 total cost\",\n      \"start_s\": 37.58,\n      \"end_s\": 39.92,\n      \"reason\": \"Total cost figure\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-12\",\n          \"quote\": \"the whole pot costs about four dollars\"\n        }\n      ]\n    }\n  ],\n  \"message\": \"Planned 6 overlays matching speech moments and constraints.\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
         "title": "weeknight tomato soup",
-        "reason": "Shows the weeknight tomato soup being made.",
-        "prompt": "A close-up of a fresh bowl of weeknight tomato soup garnished with herbs.",
+        "prompt": "A warm bowl of weeknight tomato soup, cut-out object on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 1.0,
@@ -755,6 +754,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Introduction of the recipe topic",
         "evidence": [
           {
             "kind": "speech",
@@ -767,8 +767,7 @@
       {
         "kind": "image",
         "title": "two onions",
-        "reason": "Illustrates chopping the onions.",
-        "prompt": "Two fresh whole onions on a cutting board.",
+        "prompt": "Two fresh whole onions, cut-out object on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 4.02,
@@ -776,6 +775,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "First step ingredient: chopping onions",
         "evidence": [
           {
             "kind": "speech",
@@ -787,51 +787,8 @@
       },
       {
         "kind": "image",
-        "title": "heavy pot with olive oil",
-        "reason": "Shows the heavy pot with olive oil.",
-        "prompt": "A heavy metal cooking pot with olive oil inside.",
-        "text": "",
-        "asset_id": null,
-        "start_s": 6.7,
-        "end_s": 9.04,
-        "x_frac": 0.5,
-        "y_frac": 0.3,
-        "scale": 0.35,
-        "evidence": [
-          {
-            "kind": "speech",
-            "reference_id": "speech-2",
-            "quote": "then they go into a heavy pot with olive oil"
-          }
-        ],
-        "depicts": "generic_subject"
-      },
-      {
-        "kind": "image",
-        "title": "spoon of garlic",
-        "reason": "Shows a spoon of garlic being added.",
-        "prompt": "A wooden spoon filled with minced garlic.",
-        "text": "",
-        "asset_id": null,
-        "start_s": 13.42,
-        "end_s": 16.1,
-        "x_frac": 0.5,
-        "y_frac": 0.3,
-        "scale": 0.35,
-        "evidence": [
-          {
-            "kind": "speech",
-            "reference_id": "speech-4",
-            "quote": "now add a spoon of garlic and stir it"
-          }
-        ],
-        "depicts": "generic_subject"
-      },
-      {
-        "kind": "image",
         "title": "six ripe tomatoes",
-        "reason": "Shows six ripe tomatoes from the market.",
-        "prompt": "Six fresh ripe red tomatoes.",
+        "prompt": "Six ripe fresh red tomatoes, cut-out object on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 16.78,
@@ -839,6 +796,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Main ingredient quantity mentioned",
         "evidence": [
           {
             "kind": "speech",
@@ -851,15 +809,15 @@
       {
         "kind": "text",
         "title": "twenty minutes",
-        "reason": "Displays the simmering time statistic.",
         "prompt": "",
-        "text": "20 minutes simmer time",
+        "text": "20 minutes simmer",
         "asset_id": null,
         "start_s": 25.84,
         "end_s": 28.18,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Cooking duration figure",
         "evidence": [
           {
             "kind": "speech",
@@ -868,14 +826,56 @@
           }
         ],
         "depicts": null
+      },
+      {
+        "kind": "image",
+        "title": "toasted sourdough bread",
+        "prompt": "A slice of toasted sourdough bread, cut-out object on a transparent background",
+        "text": "",
+        "asset_id": null,
+        "start_s": 31.88,
+        "end_s": 34.22,
+        "x_frac": 0.5,
+        "y_frac": 0.3,
+        "scale": 0.35,
+        "reason": "Serving accompaniment",
+        "evidence": [
+          {
+            "kind": "speech",
+            "reference_id": "speech-10",
+            "quote": "I serve it with toasted sourdough bread"
+          }
+        ],
+        "depicts": "generic_subject"
+      },
+      {
+        "kind": "text",
+        "title": "four dollars",
+        "prompt": "",
+        "text": "$4 total cost",
+        "asset_id": null,
+        "start_s": 37.58,
+        "end_s": 39.92,
+        "x_frac": 0.5,
+        "y_frac": 0.3,
+        "scale": 0.35,
+        "reason": "Total cost figure",
+        "evidence": [
+          {
+            "kind": "speech",
+            "reference_id": "speech-12",
+            "quote": "the whole pot costs about four dollars"
+          }
+        ],
+        "depicts": null
       }
     ],
-    "message": ""
+    "message": "Planned 6 overlays matching speech moments and constraints."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec2"
+    "test_run_id": "kri1761-rec4"
   }
 }

@@ -25,8 +25,6 @@ class OverlayProposal(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     kind: Literal["image", "text", "library_asset"]
     title: str = Field(min_length=1, max_length=100)
-    # Written before the picture description so the model decides what to show first.
-    reason: str = Field(default="", max_length=300)
     prompt: str = Field(default="", max_length=1500)
     text: str = Field(default="", max_length=200)
     asset_id: str | None = None
@@ -35,6 +33,7 @@ class OverlayProposal(BaseModel):
     x_frac: float = Field(default=0.5, ge=0.1, le=0.9)
     y_frac: float = Field(default=0.3, ge=0.1, le=0.8)
     scale: float = Field(default=0.35, ge=0.1, le=0.5)
+    reason: str = Field(default="", max_length=300)
     evidence: list[OverlayEvidence] = Field(min_length=1, max_length=4)
 
 
@@ -95,22 +94,22 @@ def _speech_density(input: OverlayPlanInput) -> str:  # noqa: A002
             "quoted phrase from that speech that names something a viewer could picture or "
             "read; plan fewer when the speech names fewer such things, never filler. "
         )
+    cards = max(2, target // 4)
     return (
         f"This speech has room for {target} overlays: plan {target}, spread from its start to "
         "its end, each starting on a short quoted phrase from that speech that names or "
         "describes something a viewer could picture or read. That is a person or thing, and "
-        "also an action, quality, comparison or plan. "
-        "Every moment is a picture row, except that each spoken price, age, rank or statistic "
-        "is a text row giving the figure and what it measures in at most five words of the spoken "
-        "language. "
-        "Skip greetings and sign-offs, never repeat a picture, and plan "
-        "fewer only when the speech runs out of "
-        "such moments, never filler. Whenever an asset in assets shows the named person or "
-        "thing, use it as library_asset instead of generating a picture of them. "
+        "also an action, quality, skill, weakness, comparison or plan. "
+        f"At most {cards} of them are text rows, for the figures that matter most; figures "
+        "said close together share one row, giving each figure and what it measures in a few "
+        "words of the spoken language. Every other row is a picture. "
+        "Skip greetings and sign-offs and moments an existing overlay already covers, never "
+        "repeat a picture, and plan fewer pictures only when the speech runs out of such "
+        "moments, never filler. Whenever an asset in assets shows the named person or thing, "
+        "use it as library_asset instead of generating a picture of them. "
         "Write each image row's prompt as a full description of the object and what it shows. "
         "The spoken phrase alone is never a prompt, and no two pictures look alike. "
-        "Pictures come first: text rows are only for figures, each action or skill the speech "
-        "names gets a picture, and each row lasts two to three seconds. "
+        "Each row lasts two to three seconds. "
     )
 
 
@@ -118,7 +117,7 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.editor.overlay_generation",
         prompt_id="overlay_generation",
-        prompt_version="2026-12-05",
+        prompt_version="2026-12-05.4",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -180,15 +179,14 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
             "role, with depicts real_person; never invent a face for an unnamed or private "
             "person. Boards are for ideas and moves, not for people. "
             "Never draw a chart, graph, ranking, scoreboard or statistics graphic. A price, age, "
-            "rank, score or statistic is a text row giving the figure and what it measures. "
+            "rank, score or statistic that is shown is a text row giving the figure and what "
+            "it measures. "
             "A number that only counts things, such as six tomatoes, is a picture of them. "
             "The picture is one cut-out object on a "
             "transparent background, so a board is the object, never a full-frame "
             "scene. Name every real person, team and brand the moment is about by full name in "
             "the image prompt, with the club, role or product from the speech that identifies "
             "them, also when the quoted words only say 'he' or 'the player'. "
-            "Each row's reason says in one sentence what the viewer should understand from "
-            "this picture, not that a word was mentioned. "
             "library_asset must name an ID in assets. All rows are proposals for review, not "
             "applied edits. "
             "Avoid covering faces, captions, and visible_text from actual OCR. A text_safe_zone "

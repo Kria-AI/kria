@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05",
-  "prompt_sha": "93055965f59a3efb",
+  "prompt_version": "2026-12-05.4",
+  "prompt_sha": "bdf836c05390cd0d",
   "input": {
     "language": "en",
     "mode": "prompt",
@@ -63,26 +63,26 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Nike logo\",\n      \"reason\": \"Show the official Nike logo when the speaker says 'just do it'.\",\n      \"prompt\": \"The official Nike swoosh logo on a clean background\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 5.2,\n      \"end_s\": 7.15,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"just do it\"\n        }\n      ],\n      \"depicts\": \"brand_or_logo\"\n    }\n  ],\n  \"message\": \"\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Nike logo\",\n      \"prompt\": \"Official Nike swoosh logo mark\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 5.2,\n      \"end_s\": 7.2,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Show the Nike logo when the speaker says just do it\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"just\"\n        }\n      ],\n      \"depicts\": \"brand_or_logo\"\n    }\n  ],\n  \"message\": \"\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
         "title": "Nike logo",
-        "reason": "Show the official Nike logo when the speaker says 'just do it'.",
-        "prompt": "The official Nike swoosh logo on a clean background",
+        "prompt": "Official Nike swoosh logo mark",
         "text": "",
         "asset_id": null,
         "start_s": 5.2,
-        "end_s": 7.15,
+        "end_s": 7.2,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
+        "reason": "Show the Nike logo when the speaker says just do it",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "just do it"
+            "quote": "just"
           }
         ],
         "depicts": "brand_or_logo"
@@ -95,6 +95,6 @@
     "expect_overlays": "some",
     "kri": "KRI-1428",
     "expect_depicts": "brand_or_logo",
-    "test_run_id": "kri1761-rec2"
+    "test_run_id": "kri1761-rec4"
   }
 }

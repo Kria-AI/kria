@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05",
-  "prompt_sha": "1079f0b7974d44e2",
+  "prompt_version": "2026-12-05.4",
+  "prompt_sha": "5925490cb4fcbc8d",
   "input": {
     "language": "en",
     "mode": "prompt",
@@ -73,15 +73,15 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\"overlays\": [], \"message\": \"Prompt mode cannot fulfill the request for fireworks when waving at the camera as no visual evidence or direct prompt matching is available.\"}",
+  "raw_text": "{\n  \"overlays\": [],\n  \"message\": \"Necessary evidence for waving at the camera is absent from the video speech and visual source.\"\n}",
   "output": {
     "overlays": [],
-    "message": "Prompt mode cannot fulfill the request for fireworks when waving at the camera as no visual evidence or direct prompt matching is available."
+    "message": "Necessary evidence for waving at the camera is absent from the video speech and visual source."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "none",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec2"
+    "test_run_id": "kri1761-rec4"
   }
 }
