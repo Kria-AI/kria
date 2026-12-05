@@ -91,8 +91,9 @@ Phone render lifecycle (killer-screens train):
 - At device-recipe pin, an unconfirmed text, ordering, duration or audio requirement is
   recorded as an advisory and the recipe can render. The finished video carries a note
   that its requested details could not all be confirmed. Source identity, approved
-  revision and hidden footage checks still guard the recipe. Other preparation and
-  compiler failures are not covered by this advisory path.
+  revision and hidden footage checks still guard the recipe. If an admitted version-2
+  editor save cannot compile, its draft is saved and render preparation can be retried.
+  Other creation and preparation failures are not covered by these recovery paths.
 - The phone waits on a running check with 2-30 s backoff for 15 min, then parks
   the finished MP4 without re-uploading; parked renders resume on foreground.
 - A failure on an edit whose variant has an accepted output never relabels the
