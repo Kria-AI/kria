@@ -54,7 +54,9 @@ BEFORE = HERE / "PhoneRenderBefore.tla"
 # and re-uploaded under the same URL, so no checksum of it lasts (KRI-1724). The v1.7.4 jar is
 # unchanged since 2024-08-08 and matches the sha1 its release notes publish (bee4a54f...).
 TLC_VERSION = "v1.7.4"
-TLC_URL = f"https://github.com/tlaplus/tlaplus/releases/download/{TLC_VERSION}/tla2tools.jar"
+TLC_URL = (
+    f"https://github.com/tlaplus/tlaplus/releases/download/{TLC_VERSION}/tla2tools.jar"
+)
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 LOCAL_TOOLS = Path("/private/tmp/nova-formal-tools")
 # Per TLC run. A run past it is a FAIL line; split a slow run's events instead of raising it.
@@ -825,7 +827,9 @@ def tlc_jar() -> Path:
             if jar == OUT / "tla2tools.jar"
             else f"set TLA2TOOLS to the jar from {TLC_URL}"
         )
-        sys.exit(f"FAIL: {jar} sha256 {digest} is not TLC {TLC_VERSION} ({TLC_SHA256}); {fix}")
+        sys.exit(
+            f"FAIL: {jar} sha256 {digest} is not TLC {TLC_VERSION} ({TLC_SHA256}); {fix}"
+        )
     return jar
 
 
