@@ -30,7 +30,9 @@ Anything else (a concatenation, a call, an f-string, a name that does not resolv
 ``skipped`` with file:line and the reason; nothing is dropped silently. The same English key with
 different Turkish texts in different places is a conflict: the first in sorted file:line order
 wins in ``tr.json``, and every place is written to ``conflicts.json`` for the reviewer (German
-needs one translation per key).
+needs one translation per key). A place there is its file and the function, class or module-level
+name around it (``"where": "Turn.reply"``), never a line number, so code that moves without a text
+change leaves both files as they are (KRI-1728).
 
     python3 scripts/kria/build_copy_catalog.py            # write tr.json + conflicts.json
     python3 scripts/kria/build_copy_catalog.py --check    # exit 1 when either file is stale
@@ -43,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import dataclasses
 import json
 import re
 import sys
@@ -89,6 +92,9 @@ class Pair:
     # ("table", module, table, key) / ("parallel", module, en_table, tr_table, key) /
     # ("pairs", module, table, key), ("names", (module, name) | None, (module, name) | None).
     origin: tuple = ()
+    # The stable name of the place for conflicts.json: the innermost function or class
+    # (``Class.method``), else the module-level name assigned there, else ``<module>``.
+    where: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,7 +115,9 @@ class Harvest:
     unpaired_tables: list[dict] = field(default_factory=list)
 
     def messages(self) -> tuple[dict[str, str], dict[str, list[dict]]]:
-        """``english -> turkish`` (first place in file:line order wins) and the conflicts."""
+        """``english -> turkish`` (first place in file:line order wins) and the conflicts.
+
+        A conflict place is ``file`` + ``where``, not the line: the line only orders the places."""
         places: dict[str, list[Pair]] = defaultdict(list)
         # stable: places on one line keep harvest (source) order
         for pair in sorted(self.pairs, key=lambda p: (p.file, p.line)):
@@ -123,10 +131,10 @@ class Harvest:
                 seen: set[tuple] = set()
                 rows = []
                 for p in found:
-                    row = (p.file, p.line, p.tr)
+                    row = (p.file, p.where, p.tr)
                     if row not in seen:
                         seen.add(row)
-                        rows.append({"file": p.file, "line": p.line, "tr": p.tr})
+                        rows.append({"file": p.file, "where": p.where, "tr": p.tr})
                 conflicts[en] = rows
         return messages, conflicts
 
@@ -176,6 +184,8 @@ class Module:
     added: dict[str, list[tuple[ast.AST | None, ast.AST | None, int]]] = field(
         default_factory=dict
     )
+    # (first line, last line, dotted name) of every function and class, for place_name()
+    spans: list[tuple[int, int, str]] | None = field(default=None, repr=False)
 
     @classmethod
     def parse(cls, rel: str, text: str) -> Module:
@@ -1126,7 +1136,10 @@ class Harvester:
     # bookkeeping ----------------------------------------------------
 
     def _add(self, pair: Pair) -> None:
-        self.out.pairs.append(pair)
+        mod = self.index.modules[module_name(pair.file)]
+        self.out.pairs.append(
+            dataclasses.replace(pair, where=place_name(mod, pair.line))
+        )
 
     def _skip(self, mod: Module, line: int, reason: str, detail: str = "") -> None:
         self.out.skipped.append(Skip(mod.rel, line, reason, detail))
@@ -1179,6 +1192,67 @@ def _calls(tree: ast.Module) -> Iterable[tuple[list[Scope], ast.Call]]:
 
     visit(tree, [])
     return out
+
+
+# ---------------------------------------------------------------- place names
+
+
+def _spans(mod: Module) -> list[tuple[int, int, str]]:
+    """``(first line, last line, dotted name)`` of every function and class, decorators
+    included (worked out once per module)."""
+    if mod.spans is None:
+        spans: list[tuple[int, int, str]] = []
+
+        def visit(node: ast.AST, prefix: str) -> None:
+            for child in ast.iter_child_nodes(node):
+                if isinstance(
+                    child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+                ):
+                    name = prefix + child.name
+                    first = min(
+                        [child.lineno, *(d.lineno for d in child.decorator_list)]
+                    )
+                    spans.append((first, child.end_lineno or child.lineno, name))
+                    visit(child, f"{name}.")
+                else:
+                    visit(child, prefix)
+
+        visit(mod.tree, "")
+        mod.spans = spans
+    return mod.spans
+
+
+def _statement_name(node: ast.stmt) -> str | None:
+    """The module-level name a statement binds or fills: ``T = {...}``, ``T: dict = ...``,
+    ``T[K] = V``, ``T += ...``, ``T.update({...})``."""
+    targets: list[ast.AST] = []
+    if isinstance(node, ast.Assign):
+        targets = list(node.targets)
+    elif isinstance(node, ast.AnnAssign | ast.AugAssign):
+        targets = [node.target]
+    elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call):
+        func = node.value.func
+        if isinstance(func, ast.Attribute):
+            targets = [func.value]
+    for target in targets:
+        while isinstance(target, ast.Subscript | ast.Attribute):
+            target = target.value
+        if isinstance(target, ast.Name):
+            return target.id
+    return None
+
+
+def place_name(mod: Module, line: int) -> str:
+    """A name for the code at ``line`` that does not change when lines are added above it
+    (KRI-1728): the innermost function or class around it (``Class.method``), else the
+    module-level name its statement assigns, else ``<module>``."""
+    around = [s for s in _spans(mod) if s[0] <= line <= s[1]]
+    if around:
+        return max(around, key=lambda s: (s[0], -s[1]))[2]
+    for node in mod.tree.body:
+        if node.lineno <= line <= (node.end_lineno or node.lineno):
+            return _statement_name(node) or "<module>"
+    return "<module>"
 
 
 # ---------------------------------------------------------------- Turkish outside say()
@@ -1255,7 +1329,9 @@ def render_conflicts(conflicts: Mapping[str, list[dict]]) -> str:
         "source": SOURCE_NOTE,
         "note": (
             "Same English key, different Turkish text in different places. tr.json keeps the "
-            "first in file:line order; a catalog language gets one translation per key."
+            "first one listed (files in path order, places in code order); a catalog language "
+            "gets one translation per key. 'where' is the function, class or module-level name "
+            "around the text, never a line number, so moving code does not change this file."
         ),
         "conflicts": dict(sorted(conflicts.items())),
     }
