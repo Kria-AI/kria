@@ -203,6 +203,16 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         ("patch_slots",),
         fields=("source_crop",),
     ),
+    # KRI-1769: Trim slides which source seconds a placed uploaded video plays (`clip_trim_start_s`
+    # on a picture card, `trim_start_s` on a media visual block); its Timing stays put.
+    "visual_trim": _g(
+        "agent_unsupported",
+        "setFootageTrim",
+        reason="No op writes a placed video's source window: patch_overlay patches only timing, "
+        "position, scale and display (PATCHABLE), and picture blocks are placed, timed and "
+        "styled by hand (visual_blocks_and_motion). The editor offers Trim only on a "
+        "cloud-rendered edit for now.",
+    ),
     "clip_duplicate": _g(
         "agent_ops", "duplicateSelectedClip", ("duplicate_clip",), fields=("slot_index",)
     ),
@@ -568,7 +578,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "operationCapability operationCapabilityReason readOnlyReason cropBlockedReason "
         "cropSourceFrame clipOrderThumbnail speedBlockedReason sourceWindowBlockedReason "
         "sourceWindowContext sourceWindowLength sourceWindowSlot sourceWindowExplainsOnTap "
-        "effectiveSourceRate "
+        "effectiveSourceRate footageSourceURL footageTrimBlockedReason footageTrimContext "
+        "isFootageTrimmed isTrimmableFootage "
         "canAdjustMotionSpeed "
         "motionRuntimeMismatchReason isMotionSceneReadOnly isSceneSegment isClipAudioOn clipVolume "
         "isCaptionUnitEdited "
