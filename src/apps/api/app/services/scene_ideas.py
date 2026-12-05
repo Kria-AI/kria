@@ -5,8 +5,9 @@ answers with a sentence id and a quote; it never writes seconds. This module own
 every check, so an idea that survives is one whose quote is a contiguous run of the creator's own
 words inside the sentence it names, placed where the speaker stays on screen.
 
-All times are seconds on the take clock: the clock of ``words`` (the take as recorded, before any
-cut). ``occupied`` windows must be on that same clock.
+All times are seconds on the clock of ``words``: the scene set gives the video's speech clock
+(KRI-1773, `scene_placement.Clock`), or the clip's own seconds before the first video.
+``occupied`` windows must be on that same clock.
 
 Checks, in order, per idea (the model's order is its ranking):
 
