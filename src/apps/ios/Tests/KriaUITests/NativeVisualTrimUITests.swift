@@ -76,6 +76,8 @@ final class NativeVisualTrimUITests: XCTestCase {
         XCTAssertEqual(saved["display_mode"] as? String, "fullscreen")
         XCTAssertEqual(number(saved["trim_start_s"]) ?? -1, trimStart, accuracy: 0.000_001, "switching to Fullscreen keeps the trim")
 
+        // Close the panel so it cannot cover the Undo button.
+        app.buttons["native-editor-visuals-done"].tap()
         let undo = app.buttons["native-editor-undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5))
         undo.tap()
