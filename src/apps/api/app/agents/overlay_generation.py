@@ -38,11 +38,10 @@ class OverlayProposal(BaseModel):
 
 
 class AgentOverlay(OverlayProposal):
-    """A model-authored row. The typed `depicts` declaration, not a word list, decides whether
-    a generated picture may stand in for an official mark; it never reaches the client. A missing
-    or unrecognised declaration is not a schema error: materialize_overlays refuses that one row
-    unless it is exactly "generic_subject" (fail safe, no lost plan or extra paid retry). Any
-    length or non-string value is therefore accepted here and refused there, never raised."""
+    """A model-authored row. The typed `depicts` declaration, not a word list, says whether a
+    picture is of a real person, a real place or an official mark; it never reaches the client.
+    A missing or unrecognised declaration is not a schema error (no lost plan, no extra paid
+    retry): the row is treated as none of those."""
 
     depicts: str | None = None
 
@@ -113,6 +112,23 @@ def _speech_density(input: OverlayPlanInput) -> str:  # noqa: A002
     )
 
 
+# The two modes word real places differently on purpose: each wording is the one that kept that
+# mode's replay behaviour when measured. A shorter one made a logo request return nothing; a longer
+# one cost automatic plans pictures. Change either only with live evals.
+def _real_place(input: OverlayPlanInput) -> str:  # noqa: A002
+    if input.mode == "automatic":
+        return "real_place only for a place the speech names by its proper name; "
+    return "real_place for a picture of one specific named real place or building; "
+
+
+def _full_name_title(input: OverlayPlanInput) -> str:  # noqa: A002
+    if input.mode == "automatic":
+        return ""
+    return (
+        "The title of a real_person or real_place row is only that person's or place's full name. "
+    )
+
+
 def _house_direction(input: OverlayPlanInput) -> str:  # noqa: A002
     """How Kria illustrates moments it chooses itself. A creator's own request is followed as
     asked, so a chart or a scene they ask for is never refused by these rules."""
@@ -142,7 +158,7 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.editor.overlay_generation",
         prompt_id="overlay_generation",
-        prompt_version="2026-12-05.5",
+        prompt_version="2026-12-05.7",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -192,10 +208,12 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
             "names the entity exactly as the creator said it, never a different entity, and the "
             "creator reviews the result before it is used. Every image row must set "
             "depicts: real_person for a picture showing a real person's face or body; "
-            "generic_subject for a generic object, scene or icon that names no "
+            + _real_place(input)
+            + "generic_subject for a generic object, scene or icon that names no "
             "brand, company, product line, team or organisation; brand_or_logo for any official "
             "mark, logo, emblem, wordmark or imitation of one, in any language. Negation such as "
             "'no logo' in a description does not make the picture brand_or_logo. "
+            + _full_name_title(input)
             + _house_direction(input)
             + "library_asset must name an ID in assets. All rows are proposals for review, not "
             "applied edits. "

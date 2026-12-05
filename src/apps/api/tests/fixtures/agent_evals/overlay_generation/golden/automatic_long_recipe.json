@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05.4",
-  "prompt_sha": "451e273f78341642",
+  "prompt_version": "2026-12-05.7",
+  "prompt_sha": "ce23bf1cc636283a",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -740,13 +740,13 @@
     "insertion_base": null,
     "max_overlays": 20
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"weeknight tomato soup\",\n      \"prompt\": \"A warm bowl of weeknight tomato soup, cut-out object on a transparent background\",\n      \"start_s\": 1.0,\n      \"end_s\": 3.68,\n      \"reason\": \"Introduction of the recipe topic\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"today I am making a weeknight tomato soup\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"two onions\",\n      \"prompt\": \"Two fresh whole onions, cut-out object on a transparent background\",\n      \"start_s\": 4.02,\n      \"end_s\": 6.36,\n      \"reason\": \"First step ingredient: chopping onions\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"first you chop two onions really finely\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"six ripe tomatoes\",\n      \"prompt\": \"Six ripe fresh red tomatoes, cut-out object on a transparent background\",\n      \"start_s\": 16.78,\n      \"end_s\": 19.46,\n      \"reason\": \"Main ingredient quantity mentioned\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-5\",\n          \"quote\": \"I use six ripe tomatoes from the market\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"text\",\n      \"title\": \"twenty minutes\",\n      \"text\": \"20 minutes simmer\",\n      \"start_s\": 25.84,\n      \"end_s\": 28.18,\n      \"reason\": \"Cooking duration figure\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-8\",\n          \"quote\": \"after twenty minutes blend it until smooth\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"toasted sourdough bread\",\n      \"prompt\": \"A slice of toasted sourdough bread, cut-out object on a transparent background\",\n      \"start_s\": 31.88,\n      \"end_s\": 34.22,\n      \"reason\": \"Serving accompaniment\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-10\",\n          \"quote\": \"I serve it with toasted sourdough bread\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"text\",\n      \"title\": \"four dollars\",\n      \"text\": \"$4 total cost\",\n      \"start_s\": 37.58,\n      \"end_s\": 39.92,\n      \"reason\": \"Total cost figure\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-12\",\n          \"quote\": \"the whole pot costs about four dollars\"\n        }\n      ]\n    }\n  ],\n  \"message\": \"Planned 6 overlays matching speech moments and constraints.\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Weeknight tomato soup\",\n      \"prompt\": \"A warm bowl of fresh weeknight tomato soup garnished with herbs, isolated on a transparent background\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 1.0,\n      \"end_s\": 3.68,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Intro of tomato soup recipe\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"today I am making a weeknight tomato soup\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Two onions\",\n      \"prompt\": \"Two fresh whole onions cut in half, isolated on a transparent background\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 4.02,\n      \"end_s\": 6.36,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"First step chopping onions\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"first you chop two onions really finely\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Six ripe tomatoes\",\n      \"prompt\": \"Six fresh ripe red tomatoes from the market, isolated on a transparent background\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 16.78,\n      \"end_s\": 19.46,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Using six ripe tomatoes\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-5\",\n          \"quote\": \"I use six ripe tomatoes from the market\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Toasted sourdough bread\",\n      \"prompt\": \"A slice of golden toasted sourdough bread, isolated on a transparent background\",\n      \"text\": \"\",\n      \"asset_id\": null,\n      \"start_s\": 31.88,\n      \"end_s\": 34.22,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Serving with sourdough bread\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-10\",\n          \"quote\": \"I serve it with toasted sourdough bread\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"text\",\n      \"title\": \"Four dollars\",\n      \"prompt\": \"\",\n      \"text\": \"$4 total cost\",\n      \"asset_id\": null,\n      \"start_s\": 37.58,\n      \"end_s\": 39.92,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Total cost of the pot of soup\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-12\",\n          \"quote\": \"the whole pot costs about four dollars\"\n        }\n      ],\n      \"depicts\": null\n    },\n    {\n      \"kind\": \"text\",\n      \"title\": \"Three days\",\n      \"prompt\": \"\",\n      \"text\": \"3 days in fridge\",\n      \"asset_id\": null,\n      \"start_s\": 40.26,\n      \"end_s\": 42.94,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Fridge storage duration\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-13\",\n          \"quote\": \"it keeps in the fridge for three days\"\n        }\n      ],\n      \"depicts\": null\n    }\n  ],\n  \"message\": \"Generated 6 overlays for the tomato soup recipe.\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "weeknight tomato soup",
-        "prompt": "A warm bowl of weeknight tomato soup, cut-out object on a transparent background",
+        "title": "Weeknight tomato soup",
+        "prompt": "A warm bowl of fresh weeknight tomato soup garnished with herbs, isolated on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 1.0,
@@ -754,7 +754,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Introduction of the recipe topic",
+        "reason": "Intro of tomato soup recipe",
         "evidence": [
           {
             "kind": "speech",
@@ -766,8 +766,8 @@
       },
       {
         "kind": "image",
-        "title": "two onions",
-        "prompt": "Two fresh whole onions, cut-out object on a transparent background",
+        "title": "Two onions",
+        "prompt": "Two fresh whole onions cut in half, isolated on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 4.02,
@@ -775,7 +775,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "First step ingredient: chopping onions",
+        "reason": "First step chopping onions",
         "evidence": [
           {
             "kind": "speech",
@@ -787,8 +787,8 @@
       },
       {
         "kind": "image",
-        "title": "six ripe tomatoes",
-        "prompt": "Six ripe fresh red tomatoes, cut-out object on a transparent background",
+        "title": "Six ripe tomatoes",
+        "prompt": "Six fresh ripe red tomatoes from the market, isolated on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 16.78,
@@ -796,7 +796,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Main ingredient quantity mentioned",
+        "reason": "Using six ripe tomatoes",
         "evidence": [
           {
             "kind": "speech",
@@ -807,30 +807,9 @@
         "depicts": "generic_subject"
       },
       {
-        "kind": "text",
-        "title": "twenty minutes",
-        "prompt": "",
-        "text": "20 minutes simmer",
-        "asset_id": null,
-        "start_s": 25.84,
-        "end_s": 28.18,
-        "x_frac": 0.5,
-        "y_frac": 0.3,
-        "scale": 0.35,
-        "reason": "Cooking duration figure",
-        "evidence": [
-          {
-            "kind": "speech",
-            "reference_id": "speech-8",
-            "quote": "after twenty minutes blend it until smooth"
-          }
-        ],
-        "depicts": null
-      },
-      {
         "kind": "image",
-        "title": "toasted sourdough bread",
-        "prompt": "A slice of toasted sourdough bread, cut-out object on a transparent background",
+        "title": "Toasted sourdough bread",
+        "prompt": "A slice of golden toasted sourdough bread, isolated on a transparent background",
         "text": "",
         "asset_id": null,
         "start_s": 31.88,
@@ -838,7 +817,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Serving accompaniment",
+        "reason": "Serving with sourdough bread",
         "evidence": [
           {
             "kind": "speech",
@@ -850,7 +829,7 @@
       },
       {
         "kind": "text",
-        "title": "four dollars",
+        "title": "Four dollars",
         "prompt": "",
         "text": "$4 total cost",
         "asset_id": null,
@@ -859,7 +838,7 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Total cost figure",
+        "reason": "Total cost of the pot of soup",
         "evidence": [
           {
             "kind": "speech",
@@ -868,14 +847,35 @@
           }
         ],
         "depicts": null
+      },
+      {
+        "kind": "text",
+        "title": "Three days",
+        "prompt": "",
+        "text": "3 days in fridge",
+        "asset_id": null,
+        "start_s": 40.26,
+        "end_s": 42.94,
+        "x_frac": 0.5,
+        "y_frac": 0.3,
+        "scale": 0.35,
+        "reason": "Fridge storage duration",
+        "evidence": [
+          {
+            "kind": "speech",
+            "reference_id": "speech-13",
+            "quote": "it keeps in the fridge for three days"
+          }
+        ],
+        "depicts": null
       }
     ],
-    "message": "Planned 6 overlays matching speech moments and constraints."
+    "message": "Generated 6 overlays for the tomato soup recipe."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec4"
+    "test_run_id": "kri1763-rec3"
   }
 }

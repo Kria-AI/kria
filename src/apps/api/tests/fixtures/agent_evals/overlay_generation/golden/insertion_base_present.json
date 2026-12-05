@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-12-05.4",
-  "prompt_sha": "d9174cdbcb2e8852",
+  "prompt_version": "2026-12-05.7",
+  "prompt_sha": "b9a92fc7c573711d",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -117,58 +117,58 @@
     "existing_overlays": [],
     "insertion_base": 8.0
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Bridge\",\n      \"prompt\": \"A bridge over water, cut-out object on a transparent background\",\n      \"start_s\": 3.0,\n      \"end_s\": 6.55,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Mention of crossing the bridge\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"we crossed the bridge right before the carousel starts\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Lake\",\n      \"prompt\": \"A scenic lake, cut-out object on a transparent background\",\n      \"start_s\": 12.0,\n      \"end_s\": 15.15,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Mention of the lake appearing\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"and then the lake appeared out of nowhere\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"Overlays planned successfully.\"\n}",
+  "raw_text": "{\"overlays\": [{\"kind\": \"image\", \"title\": \"bridge\", \"prompt\": \"bridge\", \"start_s\": 4.2, \"end_s\": 6.2, \"reason\": \"Mentioned crossing the bridge\", \"evidence\": [{\"kind\": \"speech\", \"reference_id\": \"speech-0\", \"quote\": \"bridge\"}], \"depicts\": \"generic_subject\"}, {\"kind\": \"image\", \"title\": \"lake\", \"prompt\": \"lake\", \"start_s\": 13.2, \"end_s\": 15.2, \"reason\": \"Mentioned lake appeared\", \"evidence\": [{\"kind\": \"speech\", \"reference_id\": \"speech-1\", \"quote\": \"lake\"}], \"depicts\": \"real_place\"}], \"message\": \"Planned overlays based on speech evidence.\"}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "Bridge",
-        "prompt": "A bridge over water, cut-out object on a transparent background",
+        "title": "bridge",
+        "prompt": "bridge",
         "text": "",
         "asset_id": null,
-        "start_s": 3.0,
-        "end_s": 6.55,
+        "start_s": 4.2,
+        "end_s": 6.2,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Mention of crossing the bridge",
+        "reason": "Mentioned crossing the bridge",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "we crossed the bridge right before the carousel starts"
+            "quote": "bridge"
           }
         ],
         "depicts": "generic_subject"
       },
       {
         "kind": "image",
-        "title": "Lake",
-        "prompt": "A scenic lake, cut-out object on a transparent background",
+        "title": "lake",
+        "prompt": "lake",
         "text": "",
         "asset_id": null,
-        "start_s": 12.0,
-        "end_s": 15.15,
+        "start_s": 13.2,
+        "end_s": 15.2,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Mention of the lake appearing",
+        "reason": "Mentioned lake appeared",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-1",
-            "quote": "and then the lake appeared out of nowhere"
+            "quote": "lake"
           }
         ],
-        "depicts": "generic_subject"
+        "depicts": "real_place"
       }
     ],
-    "message": "Overlays planned successfully."
+    "message": "Planned overlays based on speech evidence."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1761-rec4"
+    "test_run_id": "kri1763-rec2"
   }
 }
