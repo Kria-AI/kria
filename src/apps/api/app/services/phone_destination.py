@@ -212,6 +212,8 @@ def _thread_states_query(item_id: uuid.UUID, owner_id: object):  # noqa: ANN202
 
 
 def _pool_kinds_query(item_id: uuid.UUID, owner_id: object):  # noqa: ANN202
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
+
     return (
         select(PlanItemAsset.kind)
         .where(
@@ -219,6 +221,7 @@ def _pool_kinds_query(item_id: uuid.UUID, owner_id: object):  # noqa: ANN202
             PlanItemAsset.user_id == owner_id,
             PlanItemAsset.status.in_(_REGISTERED_POOL_STATES),
             PlanItemAsset.deduplicated_to_asset_id.is_(None),
+            not_a_scene(),  # KRI-1727: the Visuals the manifest lists
         )
         .distinct()
     )

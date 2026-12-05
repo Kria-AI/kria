@@ -24,6 +24,7 @@ from app.pipeline.image_clip import image_has_alpha
 from app.services.generated_asset_contracts import MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, GeneratedAsset
 from app.services.generated_image_grounding import IMAGE_PROMPT_KEY, generated_image_analysis
 from app.services.generative_upload_paths import DIRECT_VOICEOVER_PREFIX
+from app.services.visual_pool_capacity import VisualsFull, has_room_sync, require_room_sync
 
 
 def _owned(db, operation, owner_id, plan_item_id):
@@ -116,6 +117,8 @@ def admit_generated_asset(
         raise ValueError("generated media digest mismatch")
     width, height, duration = _inspect(content, operation.mime_type, operation.capability)
     image = operation.capability in {"image", "image_edit"}
+    if image and not has_room_sync(db, plan_item_id):
+        raise VisualsFull()  # before the bytes are stored under the pool prefix
     path = (
         f"users/{owner_id}/plan/{plan_item_id}/pool/{operation.id}/{operation.content_sha256}.png"
         if image
@@ -145,6 +148,9 @@ def admit_generated_asset(
         operation.failure_code = "storage_failed"
         raise
     if image:
+        # The pool may have filled while the bytes were stored: take the place under the lock
+        # the upload routes take, so this is never the 101st row (KRI-1727).
+        require_room_sync(db, plan_item_id)
         asset = PlanItemAsset(
             id=uuid.uuid4(),
             user_id=owner_id,
