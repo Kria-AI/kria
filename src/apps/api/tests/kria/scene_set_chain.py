@@ -167,9 +167,7 @@ class World:
 
 def transcript(sentences: list[tuple[float, float, str]] = SENTENCES) -> list[dict[str, Any]]:
     """The take's own words as the Talking worker stores them (``overlay_transcript``)."""
-    return [
-        {"word": w["text"], "start_s": w["start_s"], "end_s": w["end_s"]} for w in words(sentences)
-    ]
+    return [{**w, "confidence": 1.0} for w in words(sentences)]
 
 
 def cut_clock(
