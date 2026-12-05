@@ -577,7 +577,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         "soundEffectPreviewURL visualLayerSelections visualRaw footageCrop footagePlaybackRate "
         "textElement textAnchor captionPosition captionStyleSize captionStill clipTilt "
         "tiltBlockedReason tiltBackdropIsMissing clipDim dimBlockedReason "
-        "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus canEditSpeakerFrame "
+        "canRotateVisual canStyleVisual visualStyleNeedsOnTop speakerBackgroundFocus "
+        "canEditSpeakerFrame "
         "speakerEditingFrame speakerFrame speakerFrameRect speakerSelection speakerViewport "
         "usesScopedSpeakerFrame ownsTimingGesture",
         reason="Read-only queries the UI uses to decide what to offer.",
