@@ -74,7 +74,7 @@ final class NativeOverlayCardStyleTests: XCTestCase {
         session.setVisualEditorStyle(card, key: "fit_mode", value: .string("contain"))
         XCTAssertEqual(session.document, before)
         let block = EditorSelection(kind: .visualBlock, id: "block")
-        XCTAssertFalse(session.canStyleVisual(block), "a Talking edit's added visual block compiles without a style")
+        XCTAssertFalse(session.canStyleVisual(block), "the card capability alone does not open an added visual block (KRI-1771: visual_block_style)")
     }
 
     func testZoomOneAndNoAnimationLeaveTheCardExactlyAsLoaded() {

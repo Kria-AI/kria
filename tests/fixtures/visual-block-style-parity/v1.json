@@ -1,0 +1,253 @@
+{
+  "comment": "KRI-1771: the clip a phone Save compiles for a photo the creator added (a media Visual block) on top or full screen, plain and with an entrance/exit animation, over 1.0-3.0 s. `block` is the editor row the app saves and previews (NativeEditorRenderCompiler); `clip` is what the server pins. tests/routes/test_phone_visual_block_style.py pins the Python side, VisualBlockStyleTests the Swift side.",
+  "cases": [
+    {
+      "name": "overlay_plain",
+      "block": {
+        "id": "layer",
+        "kind": "media",
+        "asset_id": "5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "src_gcs_path": "users/0b6b1c52-3f0e-4c7a-9d51-6f1e2a3b4c5d/plan/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f/pool/photo.jpg",
+        "media_kind": "image",
+        "start_s": 1.0,
+        "end_s": 3.0,
+        "display_mode": "overlay",
+        "scale": 0.35,
+        "x_frac": 0.5,
+        "y_frac": 0.4
+      },
+      "clip": {
+        "id": "editor-media-layer",
+        "source_asset_id": "visual-5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "source_start": 0.0,
+        "source_duration": 2.0,
+        "timeline_start": 1.0,
+        "rate": 1.0,
+        "transform": {
+          "scale": 1.0,
+          "rotation_degrees": 0.0,
+          "position_x": 0.0,
+          "position_y": 0.0
+        },
+        "transition": null,
+        "text": null,
+        "visual_placement": {
+          "order": 1,
+          "contain": true,
+          "focal_x": 0.5,
+          "focal_y": 0.5,
+          "zoom": 1.0,
+          "pre_crop": false,
+          "motion": "none",
+          "width_fraction": 0.35,
+          "x_fraction": 0.5,
+          "y_fraction": 0.4,
+          "window_start": 1.0,
+          "window_end": 3.0,
+          "fade_in": false,
+          "fade_out": false
+        },
+        "volume": 0.0
+      }
+    },
+    {
+      "name": "overlay_fade_in_slide_out",
+      "block": {
+        "id": "layer",
+        "kind": "media",
+        "asset_id": "5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "src_gcs_path": "users/0b6b1c52-3f0e-4c7a-9d51-6f1e2a3b4c5d/plan/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f/pool/photo.jpg",
+        "media_kind": "image",
+        "start_s": 1.0,
+        "end_s": 3.0,
+        "display_mode": "overlay",
+        "scale": 0.35,
+        "x_frac": 0.5,
+        "y_frac": 0.4,
+        "editor_style": {
+          "version": 1,
+          "rotation_deg": 0,
+          "fit_mode": "contain",
+          "zoom": 1,
+          "animation": {
+            "version": 1,
+            "entrance": "fade",
+            "exit": "slide",
+            "loop": "none",
+            "speed": 1
+          }
+        }
+      },
+      "clip": {
+        "id": "editor-media-layer",
+        "source_asset_id": "visual-5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "source_start": 0.0,
+        "source_duration": 2.0,
+        "timeline_start": 1.0,
+        "rate": 1.0,
+        "transform": {
+          "scale": 1.0,
+          "rotation_degrees": 0.0,
+          "position_x": 0.0,
+          "position_y": 0.0
+        },
+        "transition": null,
+        "text": null,
+        "visual_placement": {
+          "order": 1,
+          "contain": true,
+          "focal_x": 0.5,
+          "focal_y": 0.5,
+          "zoom": 1.0,
+          "pre_crop": false,
+          "motion": "none",
+          "width_fraction": 0.35,
+          "x_fraction": 0.5,
+          "y_fraction": 0.4,
+          "window_start": 1.0,
+          "window_end": 3.0,
+          "fade_in": false,
+          "fade_out": false,
+          "editor_style": {
+            "version": 1,
+            "rotation_deg": 0.0,
+            "fit_mode": "contain",
+            "zoom": 1.0,
+            "animation": {
+              "version": 1,
+              "entrance": "fade",
+              "exit": "slide",
+              "loop": "none",
+              "speed": 1.0
+            }
+          }
+        },
+        "volume": 0.0
+      }
+    },
+    {
+      "name": "fullscreen_plain",
+      "block": {
+        "id": "layer",
+        "kind": "media",
+        "asset_id": "5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "src_gcs_path": "users/0b6b1c52-3f0e-4c7a-9d51-6f1e2a3b4c5d/plan/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f/pool/photo.jpg",
+        "media_kind": "image",
+        "start_s": 1.0,
+        "end_s": 3.0,
+        "display_mode": "fullscreen",
+        "transform": {
+          "fit_mode": "cover"
+        }
+      },
+      "clip": {
+        "id": "editor-media-layer",
+        "source_asset_id": "visual-5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "source_start": 0.0,
+        "source_duration": 2.0,
+        "timeline_start": 1.0,
+        "rate": 1.0,
+        "transform": {
+          "scale": 1.0,
+          "rotation_degrees": 0.0,
+          "position_x": 0.0,
+          "position_y": 0.0
+        },
+        "transition": null,
+        "text": null,
+        "visual_placement": {
+          "order": 1,
+          "contain": false,
+          "focal_x": 0.5,
+          "focal_y": 0.5,
+          "zoom": 1.0,
+          "pre_crop": false,
+          "motion": "none",
+          "width_fraction": null,
+          "x_fraction": 0.5,
+          "y_fraction": 0.5,
+          "window_start": 1.0,
+          "window_end": 3.0,
+          "fade_in": false,
+          "fade_out": false
+        },
+        "volume": 0.0
+      }
+    },
+    {
+      "name": "fullscreen_fade_in_fade_out",
+      "block": {
+        "id": "layer",
+        "kind": "media",
+        "asset_id": "5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "src_gcs_path": "users/0b6b1c52-3f0e-4c7a-9d51-6f1e2a3b4c5d/plan/7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f/pool/photo.jpg",
+        "media_kind": "image",
+        "start_s": 1.0,
+        "end_s": 3.0,
+        "display_mode": "fullscreen",
+        "transform": {
+          "fit_mode": "cover"
+        },
+        "editor_style": {
+          "version": 1,
+          "rotation_deg": 0,
+          "fit_mode": "cover",
+          "zoom": 1,
+          "animation": {
+            "version": 1,
+            "entrance": "fade",
+            "exit": "fade",
+            "loop": "none",
+            "speed": 1
+          }
+        }
+      },
+      "clip": {
+        "id": "editor-media-layer",
+        "source_asset_id": "visual-5b3f6a1e-8f1c-4c55-9a8e-2f7d1c9b0a11",
+        "source_start": 0.0,
+        "source_duration": 2.0,
+        "timeline_start": 1.0,
+        "rate": 1.0,
+        "transform": {
+          "scale": 1.0,
+          "rotation_degrees": 0.0,
+          "position_x": 0.0,
+          "position_y": 0.0
+        },
+        "transition": null,
+        "text": null,
+        "visual_placement": {
+          "order": 1,
+          "contain": false,
+          "focal_x": 0.5,
+          "focal_y": 0.5,
+          "zoom": 1.0,
+          "pre_crop": false,
+          "motion": "none",
+          "width_fraction": null,
+          "x_fraction": 0.5,
+          "y_fraction": 0.5,
+          "window_start": 1.0,
+          "window_end": 3.0,
+          "fade_in": false,
+          "fade_out": false,
+          "editor_style": {
+            "version": 1,
+            "rotation_deg": 0.0,
+            "fit_mode": "cover",
+            "zoom": 1.0,
+            "animation": {
+              "version": 1,
+              "entrance": "fade",
+              "exit": "fade",
+              "loop": "none",
+              "speed": 1.0
+            }
+          }
+        },
+        "volume": 0.0
+      }
+    }
+  ]
+}
