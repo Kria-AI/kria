@@ -22,6 +22,7 @@ from app.agents.overlay_generation import (
     OverlayPlanOutput,
     OverlayProposal,
 )
+from app.text_fold import fold_case
 
 
 class OverlayPlanRequest(BaseModel):
@@ -74,7 +75,14 @@ def _spread(rows: list, limit: int) -> list:
 
 
 def _tokens(value: str) -> list[str]:
-    return re.findall(r"\w+", unicodedata.normalize("NFKC", value).casefold().replace("\u0307", ""))
+    """Spoken words as compared across transcripts, captions and model quotes.
+
+    The shared Turkish fold (KRI-1721): "Işık", "ışık" and "IŞIK" are one word, as are
+    "İstanbul" and "istanbul"; English capitals fold as before. A stray combining dot
+    (Python's ``"İ".lower()``) is dropped so it cannot split a word in two.
+    """
+    folded = fold_case(unicodedata.normalize("NFKC", value)).replace("\u0307", "")
+    return re.findall(r"\w+", folded)
 
 
 def _words(cue: dict) -> list[dict]:

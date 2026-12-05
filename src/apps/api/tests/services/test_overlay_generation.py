@@ -1649,3 +1649,144 @@ def test_a_picture_with_no_readable_gap_is_still_dropped(existing):
 
 def test_a_requested_picture_is_not_moved_off_the_requested_moment():
     assert _place_coffee([dict(start_s=0.0, end_s=1.8)], prompt="coffee", end_s=4.0) == []
+
+
+# ── KRI-1721: Turkish i-case in spoken-word matching ────────────────────────
+#
+# Every place the overlay check splits speech into words (the caption-vs-transcript
+# identity in `speech_evidence`, the trigger lookup in `_speech_start`, the visual quote
+# check) uses the shared Turkish fold, so a quote that differs from what was said only in
+# Turkish i-case still grounds the overlay. Ways this could fail:
+#   1. capital dotless "I" folds the English way ("Işık" -> "işık") while "ışık" keeps ı;
+#   2. capital dotted "İ" and lowercase "i" stop matching;
+#   3. Python's lower() of "İ" ("i" + combining dot) splits one word into two;
+#   4. decomposed (NFD) letters differ from the composed ones;
+#   5. English capitals ("IT", "I'm") stop matching their lowercase;
+#   6. a real word change (coffee -> tea, "su" -> "şu") passes as the same word;
+#   7. one quote now folding onto two spoken occurrences silently picks one.
+
+_DOTTED_I_LOWERED = "i̇stanbul"  # what Python's "İstanbul".lower() returns
+_DECOMPOSED_ISTANBUL = "İstanbul"  # NFD "İstanbul"
+
+
+def _snapshot_with_caption(spoken: str, prompt: str):
+    import uuid
+    from types import SimpleNamespace
+
+    from app.services.overlay_generation import OverlayPlanRequest, plan_context
+
+    cue = dict(
+        id="cue",
+        text=f"{spoken} geldi",
+        start_s=1.0,
+        end_s=2.0,
+        words=[
+            dict(word=spoken, start_s=1.25, end_s=1.7),
+            dict(word="geldi", start_s=1.7, end_s=2.0),
+        ],
+    )
+    variant = dict(
+        variant_id="original_text",
+        render_generation_id="g1",
+        duration_s=8,
+        caption_cues=[cue],
+        resolved_archetype="subtitled",
+    )
+    job = SimpleNamespace(
+        id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        mode="generative",
+        assembly_plan={"variants": [variant]},
+        all_candidates={},
+    )
+    body = OverlayPlanRequest(
+        job_id=job.id,
+        variant_id="original_text",
+        base_generation="g1",
+        document_fingerprint="fingerprint",
+        mode="prompt",
+        prompt=prompt,
+        editor_snapshot={
+            "editor_payload": {"base_generation": "g1", "sections": {"caption_cues": [cue]}}
+        },
+    )
+    return plan_context(job, variant, SimpleNamespace(clip_assignments=[]), body, [])
+
+
+@pytest.mark.parametrize(
+    ("spoken", "quoted"),
+    [
+        ("Işık", "ışık"),
+        ("ışık", "Işık"),
+        ("ışık", "IŞIK"),
+        ("İstanbul", "istanbul"),
+        ("istanbul", "İSTANBUL"),
+        (_DOTTED_I_LOWERED, "İstanbul"),
+        (_DECOMPOSED_ISTANBUL, "istanbul"),
+        ("IT", "it"),
+    ],
+    ids=[
+        "capital-dotless",
+        "lower-dotless-vs-title",
+        "lower-dotless-vs-caps",
+        "capital-dotted",
+        "lower-vs-caps-dotted",
+        "python-lowered-dotted",
+        "decomposed-dotted",
+        "english-caps",
+    ],
+)
+def test_spoken_trigger_matches_across_turkish_i_case(spoken, quoted):
+    context = _snapshot_with_caption(spoken, prompt=f"{quoted} dediğimde")
+    raw = proposal(evidence=[dict(kind="speech", reference_id="speech-0", quote=quoted)])
+    rows = materialize_overlays(
+        raw, context.evidence, [], duration_s=context.duration_s, prompt=f"{quoted} dediğimde"
+    )
+    assert rows[0].start_s == 1.25
+
+
+def _cue(text: str, *words: tuple[str, float, float]) -> dict:
+    return dict(
+        id="a",
+        text=text,
+        words=[dict(word=w, start_s=start, end_s=end) for w, start, end in words],
+    )
+
+
+def test_caption_shown_with_turkish_capitals_is_still_the_spoken_words():
+    original = [_cue("ışık geldi", ("ışık", 1, 2), ("geldi", 2, 3))]
+    shown = [_cue("IŞIK GELDİ", ("Işık", 1, 2), ("geldi", 2, 3))]
+    evidence = speech_evidence(original, shown)
+    assert [row["quote"] for row in evidence] == ["IŞIK GELDİ"]
+
+
+@pytest.mark.parametrize(
+    ("said", "edited"), [("coffee", "tea"), ("su", "şu"), ("kır", "kar")], ids=str
+)
+def test_a_changed_word_is_still_refused_after_the_turkish_fold(said, edited):
+    original = [_cue(said, (said, 1, 2))]
+    assert speech_evidence(original, [_cue(edited, (edited, 1, 2))]) == []
+
+
+def test_trigger_said_twice_in_different_i_case_is_ambiguous_not_guessed():
+    fact = dict(
+        kind="speech",
+        reference_id="speech-0",
+        quote="Işık, ışık",
+        start_s=1,
+        end_s=4,
+        words=[dict(quote="Işık,", start_s=1, end_s=2), dict(quote="ışık", start_s=3, end_s=4)],
+    )
+    raw = proposal(evidence=[dict(kind="speech", reference_id="speech-0", quote="ışık")])
+    with pytest.raises(ValueError, match="ambiguous"):
+        materialize_overlays(raw, [fact], [], duration_s=8, prompt="ışık")
+
+
+def test_visual_quote_matches_the_shot_across_turkish_i_case():
+    facts = [dict(kind="visual", reference_id="slot-1", quote="Işıklı köprü", start_s=1, end_s=4)]
+    raw = proposal(
+        start_s=1.0,
+        evidence=[dict(kind="visual", reference_id="slot-1", quote="IŞIKLI KÖPRÜ")],
+    )
+    rows = materialize_overlays(raw, facts, [], duration_s=8, prompt="")
+    assert rows[0].start_s == 1.0
