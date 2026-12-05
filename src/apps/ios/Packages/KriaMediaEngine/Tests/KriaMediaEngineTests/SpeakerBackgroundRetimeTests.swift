@@ -31,7 +31,7 @@ final class SpeakerBackgroundRetimeTests: XCTestCase {
         var urls: [String: URL]
     }
 
-    /// 4 s of her take over a blue photo fill, a red photo bar (1.0 to 2.0 s) and an orange video bar (3.0 to 3.6 s), with a
+    /// 4 s of her take over a blue photo fill, a red photo bar (1.0 to 2.0 s) and an orange video bar (3.0 to 3.5 s), with a
     /// yellow pool photo pinned that no bar shows yet.
     @MainActor private func scene(_ directory: URL) async throws -> Scene {
         let speaker = try await writeSpeakerClip(directory: directory, size: (canvas.width, canvas.height), seconds: 4)
@@ -41,9 +41,9 @@ final class SpeakerBackgroundRetimeTests: XCTestCase {
         }
         let built = try speakerRecipe(canvas: canvas, speaker: speaker, duration: 4,
                                       background: SpeakerTestBackground(url: try solidSpeakerTestImage(directory: directory)),
+                                      visuals: ["visual-yellow": (try solidSpeakerTestImage(directory: directory, name: "yellow", color: CGColor(red: 1, green: 1, blue: 0, alpha: 1)), .image)],
                                       windows: [SpeakerTestWindow(url: try solidSpeakerTestImage(directory: directory, name: "red", color: red), start: 1, end: 2),
-                                                SpeakerTestWindow(url: video, kind: .video, start: 3, end: 3.6)],
-                                      visuals: ["visual-yellow": (try solidSpeakerTestImage(directory: directory, name: "yellow", color: CGColor(red: 1, green: 1, blue: 0, alpha: 1)), .image)])
+                                                SpeakerTestWindow(url: video, kind: .video, start: 3, end: 3.5)])
         return Scene(recipe: built.recipe, urls: built.urls)
     }
 
@@ -51,7 +51,7 @@ final class SpeakerBackgroundRetimeTests: XCTestCase {
         SpeakerBackgroundWindow(assetID: assetID, mediaKind: .image, start: start, end: end, focus: focus)
     }
 
-    private let videoBar = SpeakerBackgroundWindow(assetID: "visual-window-1", mediaKind: .video, start: 3, end: 3.6)
+    private let videoBar = SpeakerBackgroundWindow(assetID: "visual-window-1", mediaKind: .video, start: 3, end: 3.5)
 
     /// `recipe` with the background's bars and rows replaced; the fill, the frame and the subject are kept.
     private func bars(_ recipe: EditRecipe, _ windows: [SpeakerBackgroundWindow]?, own: [(Double, Double)] = [],
@@ -108,11 +108,11 @@ final class SpeakerBackgroundRetimeTests: XCTestCase {
             ("trailing edge out", try bars(base.recipe, [photo(redPhoto, 1, 2.6), videoBar])),
             ("moved earlier", try bars(base.recipe, [photo(redPhoto, 0.4, 2.0), videoBar])),
             // The first touch of the fill: its visible pieces become bars of the fill's photo, and the trimmed span shows her take.
-            ("fill turned into bars, gap left", try bars(base.recipe, [photo(fill, 0, 0.4), photo(redPhoto, 0.4, 1.4), photo(fill, 2.0, 3.0), videoBar],
+            ("fill turned into bars, gap left", try bars(base.recipe, [photo(fill, 0, 0.5), photo(redPhoto, 0.5, 1.4), photo(fill, 2.0, 3.0), videoBar],
                                                          own: [(1.4, 2.0)])),
-            ("red bar taken away", try bars(base.recipe, [photo(fill, 0, 0.4), photo(fill, 2.0, 3.0), videoBar], own: [(0.4, 2.0)])),
-            ("opening full screen", try bars(base.recipe, [photo(fill, 0, 0.4), photo(fill, 2.0, 3.0), videoBar], own: [(0.4, 2.0)],
-                                             fullScreen: [SpeakerFullScreenWindow(start: 3.6, end: 4)])),
+            ("red bar taken away", try bars(base.recipe, [photo(fill, 0, 0.5), photo(fill, 2.0, 3.0), videoBar], own: [(0.5, 2.0)])),
+            ("full-screen ending", try bars(base.recipe, [photo(fill, 0, 0.5), photo(fill, 2.0, 3.0), videoBar], own: [(0.5, 2.0)],
+                                            fullScreen: [SpeakerFullScreenWindow(start: 3.5, end: 4)])),
         ]
         for (label, next) in edits {
             XCTAssertEqual(outcome(live.update(recipe: next)), "instructions", label)
@@ -124,12 +124,13 @@ final class SpeakerBackgroundRetimeTests: XCTestCase {
         let exported = try await exportSpeakerRecipe(final, urls: base.urls, directory: directory, name: "retimed")
         let expectations: [(Double, CGColor, String)] = [(0.2, SpeakerColor.background, "fill bar"), (1.2, SpeakerColor.room, "gap: her own take"),
                                                          (2.3, SpeakerColor.background, "fill bar"), (3.2, orange, "video bar"),
-                                                         (3.8, SpeakerColor.room, "full-screen opening")]
+                                                         (3.8, SpeakerColor.room, "full-screen ending")]
         let preview = try await frames(item, at: expectations.map(\.0))
         for (index, (seconds, color, name)) in expectations.enumerated() {
             let file = try await fileFrame(exported, at: seconds)
             for (source, frame) in [("preview", preview[index]), ("export", file)] {
-                XCTAssertTrue(isColor(frame.rgb(fx: corner.0, fy: corner.1), color), "\(source) at \(seconds) s shows the \(name): \(frame.rgb(fx: corner.0, fy: corner.1))")
+                // Her room (magenta) comes through the compositor as about (255, 73, 255) in preview and export alike.
+                XCTAssertTrue(isColor(frame.rgb(fx: corner.0, fy: corner.1), color, tolerance: 80), "\(source) at \(seconds) s shows the \(name): \(frame.rgb(fx: corner.0, fy: corner.1))")
                 XCTAssertTrue(isColor(frame.rgb(fx: 0.5, fy: 0.6), SpeakerColor.person), "\(source) at \(seconds) s keeps her")
             }
         }
