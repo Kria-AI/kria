@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.147.0] - 2026-12-05
+
+### Changed
+- Fix Talking draft preview with a video background (#2705) <!-- release-pr: 2705 -->
+
 ## [0.91.146.0] - 2026-12-05
 
 ### Changed
