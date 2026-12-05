@@ -6,10 +6,10 @@ full-screen card (``scene_placement``). ``undo_scene`` takes the card out again.
 
 **One clock.** The words are the take's own transcript (``overlay_transcript``, written in the
 original take's time), and the card windows and the placement come from the edit a
-chat turn would see now (the saved Talking variant with the fresh draft head over it). A phone
-Talking edit keeps its cards on the original take's time and moves them into the cut timeline
-only when the recipe compiles, so the take clock and the card clock are one clock here. The
-caption cues are never read: after a cleanup cut they are on the cut clock.
+chat turn would see now (the saved Talking variant with the fresh draft head over it). The cards
+are on the video's time: ``scene_placement.clock`` moves them onto the take through the edit's
+cleanup cut and pauses, so every window here is on the take's clock. The caption cues are never
+read: after a cleanup cut they are on the cut clock.
 
 **Spend.** Nothing is paid before the creator picks: proposing is the only call an open makes. A
 make polls before it pays: an operation already recorded for the attempt's ``event_id`` is
@@ -234,12 +234,14 @@ def _take_s(job: Any, words: tuple[dict[str, Any], ...]) -> float:
 def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa: ANN001
     """The words are the take's own transcript (``overlay_transcript``, the original take's time
     the cards are on), never the caption cues: after a cleanup cut those are on the cut clock.
+    The Talking worker keeps each word under ``text``; `words_from_variant` reads the matcher's
+    ``word`` records and finds none there (KRI-1713).
     Before the thread's first video they are the one take's understanding (`take_before_video`).
     On a Voiceover edit they are her voiceover's words on the video's clock (`scene_host`)."""
     from app.kria.reply_language import thread_reply_language  # noqa: PLC0415
     from app.services.scene_host import voiceover_take  # noqa: PLC0415
     from app.services.scene_look import edit_look  # noqa: PLC0415
-    from app.services.transcript_source import words_from_variant  # noqa: PLC0415
+    from app.services.transcript_source import validated_words  # noqa: PLC0415
 
     try:
         ed = scene_placement.editable(db, owner_id, item_id, lock=False)
@@ -257,7 +259,7 @@ def load_take(db, owner_id: uuid.UUID, item_id: uuid.UUID) -> SceneTake:  # noqa
     else:
         words = tuple(
             {"text": w["word"], "start_s": float(w["start_s"]), "end_s": float(w["end_s"])}
-            for w in words_from_variant(edit) or []
+            for w in validated_words(edit.get("overlay_transcript"), key="text") or []
         )
         take_s = _take_s(ed.job, words)
     return SceneTake(

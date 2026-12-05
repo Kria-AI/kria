@@ -155,3 +155,66 @@ def test_the_old_any_rule_refuses_the_stack_negative_control():
     ]
     assert not text_matches(evidence, title, role="any", tolerance_s=0.05)  # the old `any` refuses
     assert stacked_title_matches(evidence, title, tolerance_s=0.05)  # the new fallback reads it
+
+
+def test_talking_save_keeps_overlapping_retimed_title_lines(monkeypatch):
+    """A retimed stack must save; missing, reordered or non-overlapping words must not pass."""
+    from app.cli import intro_styles_fixtures as fx
+    from app.config import settings
+
+    for key, value in fx.flag_overrides().items():
+        monkeypatch.setattr(settings, key, value)
+    title = "How I made a garden post with AI"
+    job, variant_id, _ = fx.talking_job(title)
+    contract = CreatorRenderContract(generation_id="first").rebind(
+        exact_texts=(
+            TextRequirement(role="opening", text=title),
+            TextRequirement(role="any", text=title),
+        )
+    )
+    job.assembly_plan["creator_render_requirements"] = contract.model_dump(mode="json")
+    rows = styles.remap_to_route(stack(title), "talking")
+    assert len(rows) >= 2
+    if len(rows) == 2:
+        last = copy.deepcopy(rows[-1])
+        words = rows[-1]["text"].rsplit(" ", 1)
+        rows[-1]["text"], last["text"] = words
+        last["id"] = "opening-title-line-3"
+        last["y_frac"] = rows[-1]["y_frac"] + 0.1
+        last["source_params"]["title_look"]["line"] = 3
+        rows.append(last)
+        for row in rows:
+            row["source_params"]["title_look"]["lines"] = 3
+    for index, row in enumerate(rows):
+        row["start_s"] = 0.048275862 if index == 1 else 0.0
+        row["end_s"] = (1.613793103, 1.656247801, 1.606896552)[min(index, 2)]
+    result = gj.prepare_editor_commit(
+        job,
+        variant_id,
+        gj.EditorCommitRequest(base_generation="first", text_elements=rows),
+        user_id="owner",
+        plan_item_id="item",
+    )
+    assert result["render_destination"] == "device"
+    recipe = device_status(job, variant_id).request.recipe
+    title_layers = [layer for layer in recipe.text_layers if layer.id.startswith("text-")]
+    assert len(title_layers) == len(rows)
+    for layer, row in zip(title_layers, rows, strict=True):
+        assert layer.start == pytest.approx(row["start_s"], abs=0.001)
+        assert layer.end == pytest.approx(row["end_s"], abs=0.001)
+    variant = job.assembly_plan["variants"][0]
+    again = gj.prepare_editor_commit(
+        job,
+        variant_id,
+        gj.EditorCommitRequest(
+            base_generation=gj.variant_render_baseline(variant),
+            caption_cues=copy.deepcopy(fx.CUES),
+        ),
+        user_id="owner",
+        plan_item_id="item",
+    )
+    assert again["render_destination"] == "device"
+    later = device_status(job, variant_id).request.recipe.text_layers
+    assert [layer.model_dump() for layer in later if layer.id.startswith("text-")] == [
+        layer.model_dump() for layer in title_layers
+    ]

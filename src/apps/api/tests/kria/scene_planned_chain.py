@@ -424,10 +424,14 @@ def _bind(_open, *, job_id, pins, measure_text=False):  # noqa: ANN001, ANN202, 
     )
 
 
-def render_first_video(world: World, job_id: uuid.UUID) -> Any:
+def render_first_video(
+    world: World,
+    job_id: uuid.UUID,
+    whisper: list[list] = FIXTURE["take"]["whisper"],  # noqa: B006
+) -> Any:
     """The real Talking worker on its harness job, reading the dispatched job's planned scenes.
     Its transport stubs (probe, transcript, binding) are undone after it, so a scene rendered
-    later is probed for real."""
+    later is probed for real. ``whisper`` is what the worker hears, line by line."""
     import pytest
 
     import app.services.phone_overlay_grounding as ogm
@@ -441,7 +445,7 @@ def render_first_video(world: World, job_id: uuid.UUID) -> Any:
     real_pool = ogm._load_ready_pool_assets
     dispatched = str(job_id)
     with pytest.MonkeyPatch.context() as mp:
-        job, *_ = _setup_subtitled(mp, transcript_words=whisper_words(), duration_s=TAKE_S)
+        job, *_ = _setup_subtitled(mp, transcript_words=whisper_words(whisper), duration_s=TAKE_S)
         _flags(mp, world.user_id)
         mp.setattr(ogm.settings, "gemini_api_key", "", raising=False)
         mp.setattr(ogm, "sample_face_regions", lambda *a, **k: ([], {"attempted": 0}))
@@ -563,6 +567,26 @@ def scene_assets(world: World) -> dict[str, str]:
             if op.asset_id is not None and db.get(PlanItemAsset, op.asset_id) is not None:
                 out[op.request_metadata.get("prompt")] = str(op.asset_id)
         return out
+
+
+async def _try_again_after_video(world: World, row: dict[str, Any], check: Any) -> None:
+    """KRI-1713, the 2026-12-05 report: Try again on a scene the first video placed failed
+    ``passage_gone`` before anything was designed."""
+    from tests.kria import scene_change_chain as cc
+
+    card = row["placement_id"]
+    asked = len(world.replay.designer_payloads)
+    view = await cc.changed(
+        world, card, uuid.uuid4(), kind="again", operation_id=row["operation_id"]
+    )
+    change = cc.by_card(view, card).change
+    payloads = world.replay.designer_payloads[asked:]
+    passage = payloads[0]["untrusted"]["passage"]["text"] if payloads else None
+    check(
+        "Try again on a scene the first video placed designs for her words under its card",
+        change.state == "ready" and bool(passage) and row["quote"].startswith(passage.rstrip(".")),
+        {"change": change.model_dump(mode="json"), "passage": passage, "quote": row["quote"]},
+    )
 
 
 # -- the ticket's done-when --------------------------------------------------------------------
@@ -704,6 +728,9 @@ async def run_done_when(world: World) -> dict[str, Any]:
         "no second set is offered for the first video",
         len(sets) == 2,
         sorted(sets),
+    )
+    await _try_again_after_video(
+        world, next(r for r in made if r["title"] in expect["named"]), check
     )
     return {
         "fixture_id": FIXTURE["fixture_id"],
