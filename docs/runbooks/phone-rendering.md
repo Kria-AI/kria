@@ -4710,6 +4710,19 @@ Proof: `tests/routes/test_overlay_card_style.py`, `PlacedCardStyleTests` (`tests
 read by both sides), `NativeOverlayCardStyleTests`, and the device chain `scripts/ios/card-style-e2e.py all OUT
 --simulator UDID` (writes `OUT/report.json` and `OUT/montage.png`).
 
+**An added photo or video (KRI-1771).** A media Visual block the creator added (Voiceover, Voiceover montage, Talking,
+guided and authored phone edits) takes the same Zoom and Animation, on top or full screen. The editor writes
+`visual_blocks[i].editor_style` (and `transform.zoom`); every phone Save compiles it through
+`phone_editor_visuals.compile_editor_media_track` onto the block clip's `visual_placement.editor_style`, field for
+field what `NativeEditorRenderCompiler` hands the preview (a plain style compiles to none). The fit and the angle stay
+closed (a tilted block is still refused: tilt keeps its own gate). `editor_capabilities.visual_block_style` is present only on a device edit whose `visual_blocks` lane is open,
+behind the same `cardStyle` token and protocol 44; the same 426 covers a styled block, and a new or changed block style
+while a gate is closed is a 422. Locked on purpose: a full-screen Talking card (the editor says to set Display to
+Overlay), Kria-timed phone cards, and scene segments. Proof: `tests/routes/test_phone_visual_block_style.py`,
+`VisualBlockStyleTests` (exports `tests/fixtures/visual-block-style-parity/v1.json` and reads the frames; set
+`KRIA_VISUAL_BLOCK_STYLE_EVIDENCE_DIR` to keep the MP4s and frames) and `NativeVisualBlockStyleTests` (the preview
+places the block exactly like that fixture).
+
 ### Video editor (KRI-1136, PR B)
 
 Row field: `clips[i].raw["tilt"]` = `{"rotation_deg": float, "backdrop": {"kind": ...}}`, clockwise, wrapped to
