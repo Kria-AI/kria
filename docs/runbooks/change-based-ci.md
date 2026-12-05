@@ -783,8 +783,8 @@ TestFlight gate's own shell on a scratch repository and pins its list).
 ### Why push Mac-minutes rose after KRI-1534 (KRI-1762)
 
 KRI-1548's 14-day after window shows `iOS` on push at 6,736 Mac-minutes
-against 5,736 before. Every `ios.yml` push run on `main` and every job attempt in the two
-windows, read with the run and jobs API (read-only); step medians agree with
+against 5,736 before. Every `ios.yml` push run on `main` and every job attempt
+in the two windows, read with the run and jobs API (read-only); step medians agree with
 `ci-baseline.py --phases 150 --workflow ios.yml --event push`:
 
 | `iOS` on push | 11-05 18:00 to 11-19 18:00 | 11-19 18:00 to 12-03 18:00 |
@@ -808,21 +808,21 @@ different window start.)
   the previous one before, 44% after). Fed through the same queue (one running,
   the newest pending replaces older ones, 50 to 60 minutes a run), each
   window's push times give 154 to 170 and 171 to 185 runs, against 156 and 190
-  that started (with or without a Mac). Nothing in the workflow changed this; each Mac run now covers
-  fewer commits (1.8 pushes per Mac run before, 1.5 after).
+  that started (with or without a Mac). Nothing in the workflow changed this;
+  each Mac run now covers fewer commits (1.8 pushes per Mac run before, 1.5 after).
 - **About 20% is per job, +195 minutes.** A green job is unchanged at the
   median, but fewer jobs failed part-way (23 at a median 23 minutes, against
   8 at 33) and the unit suite grew: 3,181 tests (median of 12 green
   runs, 11-05 to 11-19), 3,393 (11-19 to 11-26), 3,629 (11-27 to 12-03).
   `Build and unit tests` went from a 29.1-minute median to 31.7 in the last
-  week. Setup grew by under a minute at the median (152 to 190 s); waiting
-  fell.
+  week. Setup grew by under a minute at the median (152 to 190 s over the last
+  150 runs of each window, `ci-baseline.py --phases`); waiting fell.
 - **KRI-1547 skipped as often as its replay said.** 14 of the 126 pushes after
   it landed (11%) ran no Mac; the real-queue replay above gave 9%. Today's
   selector, replayed on the 75 that did run one, finds 72 changed an iPhone or
   release input since the last green run (66 of them a declared iPhone input),
-  2 ran only because the last TestFlight run had failed, and 1 differs by a
-  few minutes of timing.
+  2 ran only because the last TestFlight run had failed, and for 1 the replay
+  now says unchanged (not explained).
 
 **Accepted.** Hosted Mac minutes cost nothing on this public repository; the
 limit is the five concurrent Macs, and main's Mac job waited less, not more,
