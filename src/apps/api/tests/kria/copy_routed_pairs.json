@@ -4170,6 +4170,11 @@
    "app/kria/scene_chat.py",
    "“{title}” is no longer in your video, so it can't be changed.",
    "“{title}” artık videonda değil, bu yüzden değiştirilemiyor."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
+   "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
   ]
  ],
  "retired": [
