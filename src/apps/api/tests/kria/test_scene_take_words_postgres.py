@@ -279,7 +279,10 @@ async def _design_change(world: chain.World, card_id: str, operation_id: str, **
 
 async def test_s6_a_cut_start_moves_the_card_and_each_change_finds_its_words(world):
     chain.pin_cut(world, [(0.455, chain.TAKE_S)])
-    _set_id, (cover,) = await cc.placed(world, picks=[(2, None)])
+    # KRI-1773: "We won 3 games" (2.6 s on the take) plays at 2.145 s, inside the video's hook,
+    # so it is not offered and "12 goals" is the second idea.
+    _set_id, (cover,) = await cc.placed(world, picks=[(1, None)])
+    assert cover.title == "12 goals"
     assert cc.card(world, cover.placement_id)["start_s"] == pytest.approx(9.8 - 0.455)
     world.replay.designs["Twelve on a scoreboard"] = chain.scene_answer(
         "12 goals", facts=[chain.cite("12", "passage", "I scored 12 goals")]

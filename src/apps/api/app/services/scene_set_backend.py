@@ -92,6 +92,7 @@ test_scene_frames_make.py``):
 
 from __future__ import annotations
 
+import math
 import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -427,13 +428,15 @@ def _onto_speech(
 ) -> tuple[float, float] | None:
     """Where a cover designed before the first video (KRI-1716) goes on the speech clock, or None
     for one designed on it. Its window is on the clip's own seconds (its design recorded no job):
-    the start crosses the cleanup cut, and it keeps the length it was designed at, as the first
-    render holds a scene's card (KRI-1511). Its row keeps the window as it is until it is placed,
-    so a poll never moves it twice."""
+    the start crosses the cleanup cut, and it keeps the length it was designed at, capped at the
+    next card, as the first render holds a scene's card (KRI-1511). Its row keeps the window as it
+    is until it is placed, so a poll never moves it twice."""
     ask = (first.request_metadata or {}).get("frame_check")
     if take.clock is None or not isinstance(ask, dict) or ask.get("job_id") is not None:
         return None
-    return take.clock.speech(window[0]), window[1]
+    start = take.clock.speech(window[0])
+    cap = min((a for a, _ in take.occupied if a > start + 1e-6), default=math.inf)
+    return start, min(window[1], cap - start)
 
 
 class SceneSetBackend:

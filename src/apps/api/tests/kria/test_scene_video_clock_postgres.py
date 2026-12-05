@@ -26,7 +26,7 @@ V6  Try again and Edit prompt on that card: the same played words, timed the sam
 V7  A scene designed before the first video (on the clip's own seconds) and placed by a poll after
     it, because the first render missed it: it starts where its words play in the cut video and
     keeps the length it was designed at, as the first render holds a scene's card (it ran 0.7 s
-    past a card shortened by a pause the cut removed under it).
+    past a card shortened by a pause the cut removed under it), never past the next card.
 V8  The cut takes the start of the take, or a card spans a cut: the words under the card are still
     found (S6, S7 in ``tests/kria/test_scene_take_words_postgres.py``).
 V9  No cut, a Voiceover edit, a Montage: no change (the KRI-1723, KRI-1713 and KRI-1717 chains).
@@ -193,7 +193,18 @@ async def test_v6_try_again_and_edit_prompt_design_for_the_card_on_the_video(wor
     )
 
 
-def test_v7_a_scene_designed_before_the_video_lands_on_its_words_in_the_cut_video(monkeypatch):
+@pytest.mark.parametrize(
+    ("keep", "start_s", "window"),
+    [
+        # A cut before its words and a pause removed under it.
+        ([(0.0, 6.1), (7.1, 10.8), (11.5, chain.TAKE_S)], 9.8, (8.8, 11.8)),
+        # Its 3 s would run into the full-screen card at 17.0: it stops there.
+        ([(0.0, 6.1), (7.1, chain.TAKE_S)], 15.5, (14.5, 17.0)),
+    ],
+)
+def test_v7_a_scene_designed_before_the_video_lands_on_its_words_in_the_cut_video(
+    monkeypatch, keep, start_s, window
+):
     """The before-video make designs on the clip's own seconds and records no job; the poll after
     the video places it. A cut before its words moves it a second earlier on the video; a pause
     the cut removed under it leaves its length alone."""
@@ -201,7 +212,7 @@ def test_v7_a_scene_designed_before_the_video_lands_on_its_words_in_the_cut_vide
     from app.services.generated_scenes import FrameCheckAsk, SceneRequest, request_scene
 
     world = chain.seed(monkeypatch)
-    chain.pin_cut(world, [(0.0, 6.1), (7.1, 10.8), (11.5, chain.TAKE_S)])
+    chain.pin_cut(world, keep)
     event_id = uuid.uuid4()
     prompt = "A big 12 with 40 shots behind it"
     with sync_session() as db:
@@ -223,7 +234,7 @@ def test_v7_a_scene_designed_before_the_video_lands_on_its_words_in_the_cut_vide
         prompt=prompt,
         mode="cover",
         quote=QUOTE,
-        start_s=9.8,
+        start_s=start_s,
         length_s=3.0,
         own=False,
         prompt_by_creator=False,
@@ -232,4 +243,4 @@ def test_v7_a_scene_designed_before_the_video_lands_on_its_words_in_the_cut_vide
         owner_id=world.user_id, item_id=world.item_id, spec=spec, event_id=event_id
     )
     assert made.state == "ready", made
-    assert _window(world, made.placement_id) == pytest.approx((8.8, 11.8))
+    assert _window(world, made.placement_id) == pytest.approx(window)
