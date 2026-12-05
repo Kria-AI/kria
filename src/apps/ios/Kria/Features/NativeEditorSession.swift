@@ -8893,14 +8893,28 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// KRI-1264: the same for a Talking card's Zoom and Animation (`editor_capabilities.media_overlay_style`).
+    /// KRI-1771: and for a photo or video the creator added on a phone edit (`visual_block_style`), on top or full
+    /// screen: the server compiles that block's style onto the same placement the preview draws.
     func canStyleVisual(_ selection: EditorSelection) -> Bool {
         if selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .phoneTimedCards || isSceneSegment(selection) { return false }
         return canEdit("visual_editor_style") || canEdit("media_overlay_style") && isOnTopCard(selection)
+            || canEdit("visual_block_style") && isMediaBlock(selection)
+    }
+
+    /// A Talking card is closed to Zoom and Animation only because it is full screen: putting it on top opens them.
+    func visualStyleNeedsOnTop(_ selection: EditorSelection) -> Bool {
+        guard selection.kind == .mediaOverlay, mediaOverlaySection(id: selection.id) == .mediaOverlays,
+              !isSceneSegment(selection), mediaOverlay(id: selection.id) != nil else { return false }
+        return !canStyleVisual(selection) && canEdit("media_overlay_style") && !isOnTopCard(selection)
     }
 
     private func isOnTopCard(_ selection: EditorSelection) -> Bool {
         guard selection.kind == .mediaOverlay, let card = mediaOverlay(id: selection.id) else { return false }
         return card.raw["display_mode"]?.stringValue != "fullscreen"
+    }
+
+    private func isMediaBlock(_ selection: EditorSelection) -> Bool {
+        selection.kind == .visualBlock && document.visualBlocks.contains { $0.id == selection.id && $0.kind == "media" }
     }
 
     func setVisualEditorStyle(_ selected: EditorSelection, key: String, value: JSONValue, animationPhase: String? = nil) {

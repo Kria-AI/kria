@@ -53497,6 +53497,22 @@
         }
       }
     },
+    "Zoom and animation work on a picture on top of the video. Set Display to Overlay to animate this one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zoom und Animation gehen bei einem Bild über dem Video. Stell „Anzeige“ auf „Einblendung“, um dieses zu animieren."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yakınlaştırma ve animasyon, videonun üstündeki görsellerde çalışır. Bunu canlandırmak için Gösterim'i Katman yap."
+          }
+        }
+      }
+    },
     "Zoom in" : {
       "comment" : "Camera emphasis effect name",
       "localizations" : {

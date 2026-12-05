@@ -40,6 +40,9 @@ struct NativeVisualPanel: View {
     private var selected: EditorSelection? { session.selection.flatMap { visualKinds.contains($0.kind) ? $0 : nil } }
     /// A Talking picture card can still turn when the rest of the style is closed (KRI-1141).
     private var styleUnavailableNote: String {
+        if selected.map(session.visualStyleNeedsOnTop) ?? false {
+            return String(localized: "Zoom and animation work on a picture on top of the video. Set Display to Overlay to animate this one.")
+        }
         let canTurn = selected.map { session.canRotateVisual($0) } ?? false
         if canTurn { return String(localized: "Zoom, fit and animation aren’t available for this edit yet. Placement, timing and rotation are still editable.") }
         return String(localized: "Advanced visual editing isn’t available for this edit yet. Placement and timing are still editable.")
