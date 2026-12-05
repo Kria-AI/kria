@@ -106,11 +106,17 @@ final class SceneChatUITests: XCTestCase {
 
     /// Drags the transcript down until the element clears the floating header, so a screenshot shows it and a tap on it
     /// reaches it. The drag is slow and held, so it does not fling the transcript further than that.
+    /// Only an element whose tap point sits under the header is moved: one wholly above the screen is not hittable, so
+    /// XCUITest scrolls it in itself, and dragging the transcript thousands of points (the largest text size puts the
+    /// first idea far above the screen) lost the card from the lazy transcript (KRI-1729 CI round 2).
     private func bringDown(_ element: XCUIElement, in app: XCUIApplication) {
         let top: CGFloat = 180
-        guard element.exists, element.frame.minY < top else { return }
+        guard element.exists else { return }
+        let frame = element.frame
+        guard frame.midY > 0, frame.minY < top else { return }
+        let distance = min(top - frame.minY + 20, app.windows.firstMatch.frame.height / 2)
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: top - element.frame.minY + 20)),
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: distance)),
                     withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
