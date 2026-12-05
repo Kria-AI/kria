@@ -10674,14 +10674,22 @@ enum EditorOpenIntent { case warm, open }
     /// each slot's source span from the clips on this phone), and a newer cut arrives without it. Merged that way,
     /// every slot reads as changed by the newer cut, the whole edit becomes one overlap and the newer cut replaces the
     /// creator's edits. When the base carries exactly that fill-in, the newer cut gets it too before the merge; the
-    /// preview build then fills both in again from the new generation's clips.
+    /// preview build then fills both in again from the new generation's clips. A fill-in that would move a slot's start
+    /// (the old clip's length no longer fits it, for example a clip number that now points at other footage) is left
+    /// out: the preview build could not move it back.
     private func withNarratedHydration(_ target: ConvergeTarget) -> ConvergeTarget {
         guard let hydrate = narratedHydration, (try? hydrate(target.base)) == target.base,
-              let clean = try? hydrate(target.clean), let latest = try? hydrate(target.latest) else { return target }
+              let clean = try? hydrate(target.clean), let latest = try? hydrate(target.latest),
+              Self.keepsSlotStarts(target.clean, clean), Self.keepsSlotStarts(target.latest, latest) else { return target }
         var hydrated = target
         hydrated.clean = clean
         hydrated.latest = latest
         return hydrated
+    }
+
+    private static func keepsSlotStarts(_ arrived: EditorDocument, _ filled: EditorDocument) -> Bool {
+        let starts = Dictionary(filled.clips.map { ($0.id, $0.inS) }, uniquingKeysWith: { first, _ in first })
+        return arrived.clips.allSatisfy { clip in starts[clip.id].map { $0 == clip.inS } ?? true }
     }
 
     private func showConvergeNotice(replaced: Bool, canUndo: Bool) {

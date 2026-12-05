@@ -3673,6 +3673,8 @@ final class NativeEditorSessionTests: XCTestCase {
     // 4. A phone Narrated or Voiceover edit whose clips were seeded from the device recipe loses its edit the same way.
     // 5. The fix hides a real overlap: the newer cut changed the same words, and the creator's words still win.
     // 6. After the move the editor counts the fill-in as an edit of its own: Save sends the timeline with a text edit.
+    // 7. A newer cut whose clip number now points at other footage gets the old footage's length. A slot that starts
+    //    near the old footage's end moves to 0, and the rebuild from the new clips cannot put it back.
 
     /// The newer cut comes in by `path` ("sync" or "reopen") and the editor moves onto it.
     private func convergeOntoNewerCut(_ session: NativeEditorSession, path: String, reopen: () async -> Void,
@@ -3777,6 +3779,37 @@ final class NativeEditorSessionTests: XCTestCase {
         session.undo()
         XCTAssertEqual(session.document.textElements.map(\.text), ["mine"], "Undo restores the creator's words")
         XCTAssertEqual(session.document.revision.baseGeneration, "generation-2", "on the newer cut")
+    }
+
+    /// 7: a newer cut whose clip number now points at longer footage keeps its own slot start. The editor does not fill
+    /// it in from the old footage; the newer cut wins the overlap as before, says so, and Undo can bring the words back.
+    func testANewerCutWhoseClipNumberMovedKeepsItsSlotStart() async throws {
+        let c = try await Self.diskCandidate(enabled: false, wording: true, narrated: true)
+        let session = c.newSession()
+        await c.open(session)
+        let old = try XCTUnwrap(session.document.clips.first?.raw["source_duration_s"]?.numberValue, "setup: the old footage's length")
+        session.updateTextContent(id: "note", content: "mine")
+        try c.serverRendersNewerCut(wording: false)
+        let project = BackgroundUploadCoordinator.projectDirectory(c.threadID)
+        let input = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString).mp4")
+        try FileManager.default.copyItem(at: XCTUnwrap(Bundle.main.url(forResource: "featured-sunset", withExtension: "mp4")), to: input)
+        defer { try? FileManager.default.removeItem(at: input) }
+        let longer = try await AssetImportCoordinator(project: project).importAsset(from: input)
+        try SourceAssetStore(project: project).bind(mediaID: "longer", original: longer)
+        let fingerprint = try XCTUnwrap(longer.fingerprint)
+        c.fake.sourcePoolResult = NativeEditorSourcePool(clips: [.init(clipIndex: 0, nativeSource: .init(mediaID: "longer", sourceURL: nil,
+            original: OriginalMediaDescriptor(sha256: fingerprint.hex, byteCount: fingerprint.byteCount, durationS: 16,
+                width: 1080, height: 1920, orientationDegrees: 0, hasAudio: true), localRequired: true))], baseGeneration: "generation-2")
+        let start = old - 0.02
+        c.fake.authoritativeVariant?["user_timeline"] = .object(["slots": .array([.object(["slot_id": .string("s1"),
+            "clip_index": .number(0), "in_s": .number(start), "duration_s": .number(0.9), "source_duration_s": .number(16),
+            "removed": .bool(false)])])])
+
+        await convergeOntoNewerCut(session, path: "sync") {}
+
+        XCTAssertEqual(try XCTUnwrap(session.document.clips.first?.inS), start, accuracy: 0.001, "the newer cut's slot start stays")
+        XCTAssertEqual(session.convergeNotice,
+                       String(localized: "Updated to the latest version. Some of your edits were replaced. Undo to restore them."))
     }
 
     /// Disk-first open (KRI-1680) left Narrated edits out while a newer cut dropped their unsaved changes (KRI-1695); they
