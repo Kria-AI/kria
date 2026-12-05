@@ -1998,6 +1998,14 @@ def _get(fixture, protocol):
     )
 
 
+def test_duration_quality_limit_does_not_stop_phone_export(fixture, monkeypatch):
+    monkeypatch.setattr(routes, "_owned_job", AsyncMock(return_value=fixture.job))
+    monkeypatch.setattr("app.services.device_render.device_export_maximum", lambda *a: 1.0)
+    response = _get(fixture, "99")
+    assert response.status_code == 200, response.text
+    assert response.json()["request"].get("max_export_duration_s") is None
+
+
 def _decline_current(fixture, protocol):
     identity = device_status(fixture.job, "first").request.identity.model_dump(mode="json")
     return fixture.client.post(
@@ -2232,6 +2240,7 @@ def test_recipe_quality_advisory_leaves_a_creator_note():
     job.assembly_plan = {"creator_reply_language": "tr"}
     assert "doğrulayamadım" in routes._recipe_quality_notes(job, receipt)[0]
     assert routes._recipe_quality_notes(job, []) == []
+    assert routes._recipe_quality_notes(job, [], {"failed_checks": ["duration"]})
 
 
 def test_finished_reply_includes_recipe_quality_note(monkeypatch):

@@ -93,6 +93,8 @@ Phone render lifecycle (killer-screens train):
   that its requested details could not all be confirmed. Source identity, approved
   revision and hidden footage checks still guard the recipe. If an admitted version-2
   editor save cannot compile, its draft is saved and render preparation can be retried.
+  Device responses omit the requested duration limit so older iPhone builds do not
+  stop the export; the server still measures the finished video's duration.
   Other creation and preparation failures are not covered by these recovery paths.
 - The phone waits on a running check with 2-30 s backoff for 15 min, then parks
   the finished MP4 without re-uploading; parked renders resume on foreground.
