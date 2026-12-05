@@ -19,19 +19,23 @@ journey_ids=native-generated-overlay-review
 The segment titles reuse the catalog keys the system Picker used: "Follow my prompt" (de "Meinem Prompt folgen",
 tr "Yazdığıma uy"), "Let Kria choose" (de "Kria entscheiden lassen", tr "Kria seçsin"), "Generation mode".
 
-## Ran only in CI
+## Ran in CI
 
 The iOS build, unit tests and UI tests did not run on this Mac. A local arm64 build-for-testing was started on an
 iOS 26.5 simulator and stopped when the shared disk reached 0 bytes free. The coordinator of the parallel sessions
-then ruled out local app and UI-test builds. PR CI selects the full iOS UI suite for this change (above), which
-includes every test that touches the control:
+then ruled out local app and UI-test builds.
+
+PR CI ([run 47540403251](https://github.com/Kria-AI/kria/actions/runs/47540403251), iOS 26.2) built the app with
+this change and passed the unit tests, the 3 named `OverlayGenerationTests` of journey
+`native-generated-overlay-review` and 5 smoke UI tests. It did not run the UI tests that tap the control: the change
+touches two UI groups (editor: the panel and `OverlayGenerationUITests`; creation: `OverlayChatUITests`), so the
+selection is `full`, and `ci.yml` runs `full` as smoke on pull requests. `ios.yml` has no test filter, so these run
+in a manual full native run of `ios.yml` on this branch (5 shards), linked in the PR when it finishes:
 
 - `OverlayGenerationUITests` (all six; five tap "Let Kria choose" through `chooseLetKria`)
 - `OverlayChatUITests.testWithTheCapability{Off,On}…EditorGenerateMedia…` (single tap, then wait for selected)
 - `OverlayChatUITests.testLetKriaDecide…` and `testTheResultsSheetAlsoSendsLetKriaDecideToTheEditor`
   (selected from code by "Let Kria decide", read through the new identifier)
-
-CI runs `macos-15` with Xcode `latest-stable`, so an iOS 26.x simulator. The CI run is linked in the PR.
 
 ## Not run anywhere yet
 
