@@ -6,7 +6,11 @@ step, and streams one JSON line per anchor so a timeout keeps what it already fo
     {"at_s": 1.2, "box": [l, t, r, b] | null, "status": "tracked" | "lost", "score": 0.83}
 
 then a summary line ``{"done": true, ...}``. Boxes are normalized to the decoded (upright)
-frame. Run as ``python -m app.pipeline.object_track_worker <video> <json-spec>``.
+frame. While it decodes or tracks frames with no anchor to emit (on the way to a mark late
+in the take, or from the mark to a kept span far from it) it sends a heartbeat
+``{"progress": <frame>}`` every `_HEARTBEAT_FRAMES` frames: the parent stops a worker that
+says nothing for a while (KRI-1739), so a long quiet decode must still show life.
+Run as ``python -m app.pipeline.object_track_worker <video> <json-spec>``.
 
 How it decides: a correlation tracker (CSRT, else KRI's fallbacks KCF / MIL) proposes the
 box at each anchor, and every proposal is re-checked against the creator's seed patch
@@ -35,6 +39,8 @@ _REACQUIRE_NCC = 0.6
 _REACQUIRE_RADIUS = 0.35
 # A tracked box whose area drifts this far from the seed's is not the marked object.
 _AREA_RATIO = (0.35, 2.8)
+# One heartbeat per this many frames decoded with nothing to emit (~1 s of 30 fps footage).
+_HEARTBEAT_FRAMES = 30
 
 
 def _emit(payload: dict[str, Any]) -> None:
@@ -135,6 +141,7 @@ def main(argv: list[str]) -> int:
     # Decode from the first frame needed; buffer only the anchor frames BEFORE the seed
     # (tracked backwards later); frames after the seed are tracked as they stream.
     capture.set(cv2.CAP_PROP_POS_FRAMES, first_needed)
+    _emit({"progress": first_needed})
     index = first_needed
     before: dict[int, Any] = {}
     seed_frame = None
@@ -147,6 +154,8 @@ def main(argv: list[str]) -> int:
         elif index in wanted:
             before[index] = small(frame)
         index += 1
+        if (index - first_needed) % _HEARTBEAT_FRAMES == 0:
+            _emit({"progress": index})
     if seed_frame is None:
         _emit({"done": True, "error": "seed_frame_unreadable"})
         return 0
@@ -249,6 +258,8 @@ def main(argv: list[str]) -> int:
             # Every decoded frame feeds the tracker (continuity); only anchors are emitted.
             yield frame_no, small(frame)
             frame_no += 1
+            if (frame_no - seed_index) % _HEARTBEAT_FRAMES == 0:
+                _emit({"progress": frame_no})
 
     run(forward())
     _emit({"done": True, "fps": fps, "frame_size": [width, height]})
