@@ -3984,6 +3984,23 @@
       ]
     },
     {
+      "id": "kri-1771-visual-block-style",
+      "needs_native": true,
+      "api_tests": "tests/routes/test_phone_visual_block_style.py tests/routes/test_phone_editor_media.py",
+      "xctests": [
+        "KriaTests/NativeVisualBlockStyleTests/testAnimationOpensOnAnAddedPhotoOnlyWhereTheServerOffersIt",
+        "KriaTests/NativeVisualBlockStyleTests/testFadeInAndSlideOutAreSavedReopenAndUndoAsOneStepEach",
+        "KriaTests/NativeVisualBlockStyleTests/testThePreviewPlacesTheAnimatedBlockExactlyLikeTheServer"
+      ],
+      "paths": [
+        "src/apps/api/app/pipeline/phone_editor_visuals.py",
+        "src/apps/api/tests/routes/test_phone_visual_block_style.py",
+        "tests/fixtures/visual-block-style-parity/v1.json",
+        "src/apps/ios/Tests/KriaTests/NativeVisualBlockStyleTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/VisualBlockStyleTests.swift"
+      ]
+    },
+    {
       "id": "kri-720-multi-take-cleanup",
       "needs_native": false,
       "api_tests": "tests/services/test_multi_take_speech_cleanup.py tests/pipeline/test_speech_cleanup_restart_relisten.py tests/tasks/test_phone_multi_take_tight_pauses.py tests/tasks/test_phone_multi_take_named_line.py tests/tasks/test_phone_multi_take_named_line_photos.py tests/kria/test_multi_take_tight_pause_receipts.py tests/routes/test_old_build_several_take_preview.py tests/kria/test_s3_multi_take_cleanup_receipts.py tests/tasks/test_phone_multi_take_review_fixes.py",
