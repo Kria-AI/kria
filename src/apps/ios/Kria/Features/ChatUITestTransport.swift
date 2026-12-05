@@ -76,6 +76,19 @@ final class GeneratedMediaImageFixtureProtocol: URLProtocol, @unchecked Sendable
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "generated-media-image.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        // KRI-1763: a photo this run uploaded comes back as the bytes it sent.
+        if let url = request.url, url.pathComponents.dropFirst().first == "photo-upload" {
+            guard let data = OverlayPhotoFixture.uploaded(url.lastPathComponent),
+                  let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
+                                                 headerFields: ["Content-Type": data.starts(with: [0x89, 0x50]) ? "image/png" : "image/jpeg"]) else {
+                client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+                return
+            }
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+            return
+        }
         guard let url = request.url,
               let resource = Bundle.main.url(forResource: "trulli-street", withExtension: "jpg"),
               let data = try? Data(contentsOf: resource),
