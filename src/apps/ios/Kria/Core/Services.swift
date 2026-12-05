@@ -242,6 +242,8 @@ protocol KriaAPIClient: ReviewPlanTransport, SlidePostProposalClient, SongRangeC
     func nativeActivityProject(threadID: UUID, owner: String) async throws -> CreationThread
     func readNativeActivity(id: UUID, owner: String) async throws -> NativeActivity
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan
+    /// KRI-1763: real photos of a named person or place. Empty when none were found.
+    func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions
     func generatedMediaByEvent(itemID: String, clientEventID: String) async throws -> GeneratedMediaOperation
     func generatedNarrationScript(itemID: String) async throws -> GeneratedNarrationScript
     func generateMedia(itemID: String, body: GeneratedMediaRequest) async throws -> GeneratedMediaOperation
@@ -436,6 +438,7 @@ extension KriaAPIClient {
         try await threadDelta(threadID: threadID, afterSequence: afterSequence)
     }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan { throw APIError.unsupported }
+    func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions { throw APIError.unsupported }
     func openOverlaySet(threadID: UUID, setID: String) async throws -> OverlaySet { throw APIError.unsupported }
     func composeOverlaySet(threadID: UUID, setID: String, mode: OverlaySet.Mode, prompts: [String]) async throws -> OverlaySet { throw APIError.unsupported }
     func planOverlaySet(threadID: UUID, setID: String, body: OverlayPlanRequest) async throws { throw APIError.unsupported }
@@ -1529,7 +1532,8 @@ enum KriaClientProtocolContract {
     /// 69 (KRI-1737): previews a Talking take paused for a scene (`media_overlays` row, `display_mode: "segment"`) and locks
     /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
     /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
-    static let version = 70
+    /// 71 (KRI-1763): offers real photos for a plan row that carries `photo_subject`.
+    static let version = 71
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1759,6 +1763,11 @@ struct KriaAPI: KriaAPIClient {
     func project(threadID: UUID) async throws -> CreationThread { try await request(path: "creation-threads/\(threadID.uuidString)", method: "GET", query: [URLQueryItem(name: "projection", value: "full")], bodyData: nil, decode: CreationThread.self) }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan {
         try await request(path: "plan-items/\(itemID)/overlay-plan", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
+    }
+    func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions {
+        try await request(path: "plan-items/\(itemID)/photo-options", method: "GET",
+                          query: [URLQueryItem(name: "name", value: name), URLQueryItem(name: "kind", value: kind.rawValue)],
+                          bodyData: nil, decode: OverlayPhotoOptions.self)
     }
     func openOverlaySet(threadID: UUID, setID: String) async throws -> OverlaySet {
         try await overlaySetRequest(threadID: threadID, path: "", body: ["set_id": .string(setID)])
