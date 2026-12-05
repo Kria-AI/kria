@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.146.0] - 2026-12-05
+
+### Changed
+- feat(overlays): clearer planned pictures, and real photos for named people and places (KRI-1761, KRI-1763) (#2680) <!-- release-pr: 2680 -->
+
 ## [0.91.145.0] - 2026-12-05
 
 ### Changed
