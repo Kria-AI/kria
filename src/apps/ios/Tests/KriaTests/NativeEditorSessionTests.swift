@@ -3547,9 +3547,7 @@ final class NativeEditorSessionTests: XCTestCase {
     private static func diskCandidate(enabled: Bool = true, owner: String = "owner-a", wording: Bool = false,
                                       narrated: Bool = false) async throws -> DiskCandidate {
         let (fake, threadID, jobID) = try await hydratedFixture(.narrated)
-        // A montage of the same clips and slots. On the Narrated variant a creator's edit is lost when a newer cut
-        // converges, network open or not (likely its slowed-to-fit timing hydration reading as an overlap); that
-        // pre-dates disk-first open and would hide what these tests check.
+        // A montage of the same clips and slots: a Narrated edit opens server-first, so these tests would not reach disk-first open.
         if !narrated { fake.authoritativeVariant?["resolved_archetype"] = .string("montage") }
         if wording { fake.authoritativeVariant?["text_elements"] = .array([textRow]) }
         fake.mediaLibraryOwner = owner
@@ -3664,7 +3662,125 @@ final class NativeEditorSessionTests: XCTestCase {
         XCTAssertEqual(c.fake.commitCount, 0)
     }
 
-    /// KRI-1695: a newer cut drops a Narrated edit's unsaved changes, so a Narrated edit never opens from the phone.
+    // MARK: KRI-1695 — an unsaved edit on a Narrated edit survives a newer cut
+    //
+    // Ways this goes wrong (written before the fix):
+    // 1. The newer cut replaces the creator's text edit. The editor's documents carry the Narrated timing its preview
+    //    filled in and the newer cut arrives without it, so every slot reads as changed by the newer cut, the whole edit
+    //    is one overlap, and the newer cut wins it.
+    // 2. The same for a timeline edit (a clip's length).
+    // 3. Either, on each path a newer cut comes in by: the chat's sync, and reopening the loaded editor.
+    // 4. A phone Narrated or Voiceover edit whose clips were seeded from the device recipe loses its edit the same way.
+    // 5. The fix hides a real overlap: the newer cut changed the same words, and the creator's words still win.
+    // 6. After the move the editor counts the fill-in as an edit of its own: Save sends the timeline with a text edit.
+
+    /// The newer cut comes in by `path` ("sync" or "reopen") and the editor moves onto it.
+    private func convergeOntoNewerCut(_ session: NativeEditorSession, path: String, reopen: () async -> Void,
+                                      file: StaticString = #filePath, line: UInt = #line) async {
+        if path == "sync" { await session.synchronizePromptRevision() } else { await reopen() }
+        let moved = await waitUntil(timeout: .seconds(10)) {
+            session.document.revision.baseGeneration == "generation-2" && session.sourcePreviewState == .ready
+        }
+        XCTAssertTrue(moved, "\(path): the editor moves to the newer cut (generation \(session.document.revision.baseGeneration), preview \(session.sourcePreviewState))", file: file, line: line)
+    }
+
+    /// The Save the creator would make now, as sent. The server refuses it, so nothing after the request runs.
+    private func pendingSave(_ session: NativeEditorSession, _ fake: EditorCommitSpy) async throws -> EditorCommitRequest {
+        let commits = fake.commitCount
+        fake.commitErrorQueue = [.requestFailed(status: 503)]
+        await session.save()
+        XCTAssertEqual(fake.commitCount, commits + 1, "the Save reached the server")
+        return try XCTUnwrap(fake.lastRequest)
+    }
+
+    /// 1, 2, 3, 6: on a Narrated edit with server slots, a text edit and a clip-length edit both stay on the newer cut,
+    /// unsaved and the creator's to save, on both paths a newer cut comes in by. Save sends only the lane they edited.
+    func testANarratedEditSurvivesANewerCut() async throws {
+        for path in ["sync", "reopen"] {
+            for edit in ["text", "length"] {
+                let label = "\(path) \(edit)"
+                let c = try await Self.diskCandidate(enabled: false, wording: true, narrated: true)
+                let session = c.newSession()
+                await c.open(session)
+                XCTAssertEqual(session.sourcePreviewState, .ready, "\(label): setup")
+                XCTAssertNotNil(session.document.clips.first?.raw["native_source_span_s"], "\(label): setup: the preview filled in the Narrated timing")
+                if edit == "text" { session.updateTextContent(id: "note", content: "mine") }
+                else { session.transactDocument(section: .timeline) { $0.clips[0].durationS = 0.6 } }
+                XCTAssertTrue(session.hasUnsavedChanges, "\(label): setup")
+                try c.serverRendersNewerCut(wording: false)
+
+                await convergeOntoNewerCut(session, path: path) { await c.open(session) }
+
+                if edit == "text" {
+                    XCTAssertEqual(session.document.textElements.map(\.text), ["mine"], "\(label): the creator's words stay")
+                } else {
+                    XCTAssertEqual(session.document.clips.first?.durationS, 0.6, "\(label): the creator's clip length stays")
+                }
+                XCTAssertTrue(session.hasUnsavedChanges, "\(label): still the creator's to save")
+                XCTAssertEqual(session.convergeNotice, String(localized: "Updated to the latest version."),
+                               "\(label): nothing of the creator's was replaced")
+                XCTAssertEqual(c.fake.commitCount, 0, "\(label): nothing was saved for them")
+                let request = try await pendingSave(session, c.fake)
+                XCTAssertEqual(request.baseGeneration, "generation-2", "\(label): Save builds on the newer cut")
+                if edit == "text" {
+                    XCTAssertEqual(request.textElements?.compactMap { $0.objectValue?["text"]?.stringValue }, ["mine"], label)
+                    XCTAssertNil(request.timelineSlots, "\(label): the filled-in timing is not an edit to send")
+                } else {
+                    XCTAssertEqual(request.timelineSlots?.first?.objectValue?["duration_s"], .number(0.6), label)
+                    XCTAssertNil(request.textElements, "\(label): the untouched words are not sent")
+                }
+            }
+        }
+    }
+
+    /// 4: a phone Narrated or Voiceover edit whose clips were seeded from the device recipe keeps its text edit too.
+    func testASeededPhoneNarratedEditSurvivesANewerCut() async throws {
+        for kind in [HydratingProject.phoneNarrated, .voiceover] {
+            let (fake, threadID, jobID) = try await Self.hydratedFixture(kind)
+            fake.authoritativeVariant?["text_elements"] = .array([Self.textRow])
+            let session = NativeEditorSession()
+            await session.load(api: fake, threadID: threadID)
+            XCTAssertEqual(session.sourcePreviewState, .ready, "\(kind): setup")
+            XCTAssertEqual(session.document.clips.first?.raw["native_composite_source"], .bool(true), "\(kind): setup: clips seeded from the recipe")
+            session.updateTextContent(id: "note", content: "mine")
+            fake.authoritativeVariant?["render_generation_id"] = .string("generation-2")
+            let pool = try XCTUnwrap(fake.sourcePoolResult)
+            fake.sourcePoolResult = NativeEditorSourcePool(clips: pool.clips, baseGeneration: "generation-2", nativeAssets: pool.nativeAssets)
+            fake.deviceRenderResponse = DeviceRenderStatusResponse(
+                phase: "published", request: deviceRenderRequest(jobID: jobID, revision: 2, digest: "b"), publishedGeneration: "generation-2")
+
+            await convergeOntoNewerCut(session, path: "sync") {}
+
+            XCTAssertEqual(session.document.textElements.map(\.text), ["mine"], "\(kind): the creator's words stay")
+            XCTAssertTrue(session.hasUnsavedChanges, "\(kind)")
+            XCTAssertEqual(session.convergeNotice, String(localized: "Updated to the latest version."), "\(kind)")
+        }
+    }
+
+    /// 5 (negative control): when the newer cut rewrote the same words, the newer cut still wins that overlap, says so,
+    /// and Undo brings the creator's words back on the newer cut.
+    func testANarratedEditThatOverlapsTheNewerCutStillGoesToTheNewerCut() async throws {
+        let c = try await Self.diskCandidate(enabled: false, wording: true, narrated: true)
+        let session = c.newSession()
+        await c.open(session)
+        session.updateTextContent(id: "note", content: "mine")
+        try c.serverRendersNewerCut(wording: false)
+        var row = try XCTUnwrap(Self.textRow.objectValue)
+        row["text"] = .string("from the newer cut")
+        c.fake.authoritativeVariant?["text_elements"] = .array([.object(row)])
+
+        await convergeOntoNewerCut(session, path: "sync") {}
+
+        XCTAssertEqual(session.document.textElements.map(\.text), ["from the newer cut"], "the newer cut wins the overlap")
+        XCTAssertEqual(session.convergeNotice,
+                       String(localized: "Updated to the latest version. Some of your edits were replaced. Undo to restore them."))
+        session.undo()
+        XCTAssertEqual(session.document.textElements.map(\.text), ["mine"], "Undo restores the creator's words")
+        XCTAssertEqual(session.document.revision.baseGeneration, "generation-2", "on the newer cut")
+    }
+
+    /// Disk-first open (KRI-1680) left Narrated edits out while a newer cut dropped their unsaved changes (KRI-1695); they
+    /// still open server-first.
     func testANarratedEditOpensServerFirstAsWithTheFlagOff() async throws {
         func reopenCost(enabled: Bool) async throws -> (requests: Int, kept: EditorOpenSnapshot?) {
             let c = try await Self.diskCandidate(enabled: enabled, narrated: true)
