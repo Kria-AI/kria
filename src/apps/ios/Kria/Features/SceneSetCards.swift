@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// One scene set in the transcript: Kria's ideas to pick from, the creator's own prompts, the making and the made
 /// scenes with Open and Undo. A card holds controls and state text only; the thread says where it is and
@@ -306,10 +307,9 @@ private struct SceneChoiceRow: View {
     }
 }
 
-/// A scene's prompt field: it stops at the server's 500 characters and shows a count from 400. The field owns its text:
-/// a binding whose setter shortens the value leaves the field showing what was typed, so the limit is applied here,
-/// where the field sees it. `kept` is the draft's capped text: the count reads it, and its change redraws the field,
-/// which brings a field that ran past the limit back to it.
+/// A scene's prompt field: it stops at the server's 500 characters and shows a count from 400. The field refuses what
+/// does not fit before it lands (`SceneTextField`), so fast typing or a paste never leaves it longer than the draft
+/// keeps (KRI-1729). `kept` is the draft's text it opens on.
 private struct ScenePromptField: View {
     private static let counterFrom = 400
 
@@ -317,7 +317,6 @@ private struct ScenePromptField: View {
     /// `scene-editor` for a pick, `scene-change` for a made scene.
     let identifier: String
     let changed: (String) -> Void
-    @FocusState private var focused: Bool
     @State private var text: String
 
     init(kept: String, identifier: String, changed: @escaping (String) -> Void) {
@@ -329,14 +328,11 @@ private struct ScenePromptField: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            TextField(String(localized: "What should the scene show?"), text: $text, axis: .vertical)
-                .kriaType(.button).foregroundStyle(KriaColor.ink).tint(KriaColor.sky)
-                .lineLimit(3...8)
-                .focused($focused)
+            SceneTextField(placeholder: String(localized: "What should the scene show?"), text: $text,
+                           limit: ScenePickDraft.maxPromptLength, lines: 3...8, identifier: "\(identifier)-field", focusesOnAppear: true)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .accessibilityIdentifier("\(identifier)-field")
             if length >= Self.counterFrom {
                 Text(verbatim: "\(length)/\(ScenePickDraft.maxPromptLength)")
                     .kriaType(.caption).monospacedDigit()
@@ -345,15 +341,10 @@ private struct ScenePromptField: View {
                     .accessibilityIdentifier("\(identifier)-count")
             }
         }
-        .onAppear { focused = true }
-        .onChange(of: text) { _, value in
-            let capped = ScenePickDraft.capped(value)
-            if capped != value { text = capped }
-            changed(capped)
-        }
+        .onChange(of: text) { _, value in changed(value) }
     }
 
-    private var length: Int { ScenePickDraft.length(kept) }
+    private var length: Int { ScenePickDraft.length(text) }
 }
 
 /// The prompt of one idea, one own prompt, or a new own prompt, edited inside the card.
@@ -747,7 +738,7 @@ private struct SceneWordsSheet: View {
     }
 }
 
-/// One word of a scene. The field holds its own text so the limit applies where the field sees it.
+/// One word of a scene. Its field refuses what does not fit its `maxChars` before it lands, as the prompt's does.
 private struct SceneWordField: View {
     let word: SceneWords.Word
     let index: Int
@@ -767,13 +758,10 @@ private struct SceneWordField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            TextField(word.text, text: $text, axis: .vertical)
-                .kriaType(.button).foregroundStyle(KriaColor.ink).tint(KriaColor.sky)
-                .lineLimit(1...4)
+            SceneTextField(placeholder: word.text, text: $text, limit: word.maxChars, lines: 1...4, identifier: "scene-word-\(index)")
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(refusal == nil ? KriaColor.fill : KriaColor.failureSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .accessibilityIdentifier("scene-word-\(index)")
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let refusal {
                     Text(refusal).kriaType(.label).foregroundStyle(KriaColor.failureText)
@@ -790,11 +778,7 @@ private struct SceneWordField: View {
                 }
             }
         }
-        .onChange(of: text) { _, value in
-            let capped = ScenePickDraft.capped(value, to: word.maxChars)
-            if capped != value { text = capped }
-            changed(capped)
-        }
+        .onChange(of: text) { _, value in changed(value) }
     }
 }
 
@@ -839,5 +823,135 @@ struct SceneCardChanges: View {
         Button("Edit prompt") { coordinator.beginPromptEdit(card: card) }.accessibilityIdentifier("native-editor-scene-edit-prompt")
         Button("Try again") { coordinator.tryAgain(card: card) }.accessibilityIdentifier("native-editor-scene-try-again")
         Button("Edit words") { showsWords = true }.accessibilityIdentifier("native-editor-scene-edit-words")
+    }
+}
+
+/// A scene card's text field: it never holds more than `limit` code points (KRI-1729). SwiftUI's `TextField` takes a
+/// keystroke before its binding sees it, and a value shortened in `onChange` does not always reach a field that is still
+/// taking fast input: a prompt held 511 characters while its count said 500. This field decides each change before UIKit
+/// applies it (`ScenePickDraft.fitting`), so typing at the limit puts nothing in and a paste puts in what fits; a change
+/// that went around that (the end of a composition) is cut back at once.
+///
+/// It grows from `lines.lowerBound` to `lines.upperBound` lines and then scrolls, in `KriaType.button` with Dynamic Type,
+/// and `placeholder` is its prompt and its VoiceOver label.
+private struct SceneTextField: View {
+    let placeholder: String
+    @Binding var text: String
+    let limit: Int
+    let lines: ClosedRange<Int>
+    let identifier: String
+    var focusesOnAppear = false
+
+    var body: some View {
+        SceneTextView(placeholder: placeholder, text: $text, limit: limit, lines: lines, identifier: identifier,
+                      focusesOnAppear: focusesOnAppear)
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text(placeholder).kriaType(.button).foregroundStyle(KriaColor.mutedInk)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
+private struct SceneTextView: UIViewRepresentable {
+    let placeholder: String
+    @Binding var text: String
+    let limit: Int
+    let lines: ClosedRange<Int>
+    let identifier: String
+    let focusesOnAppear: Bool
+
+    /// `KriaType.button`: Inter semibold 15, scaled like body text.
+    private static var font: UIFont {
+        let inter = UIFontDescriptor(fontAttributes: [.family: "Inter", .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold]])
+        return UIFontMetrics(forTextStyle: .body).scaledFont(for: UIFont(descriptor: inter, size: KriaType.button.size))
+    }
+
+    func makeUIView(context: Context) -> FocusingTextView {
+        let view = FocusingTextView()
+        view.delegate = context.coordinator
+        view.font = Self.font
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = UIColor(KriaColor.ink)
+        view.tintColor = UIColor(KriaColor.sky)
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = false
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.text = text
+        view.focusesOnAppear = focusesOnAppear
+        context.coordinator.committed = ScenePickDraft.length(text)
+        return view
+    }
+
+    func updateUIView(_ view: FocusingTextView, context: Context) {
+        context.coordinator.parent = self
+        view.accessibilityLabel = placeholder
+        view.accessibilityIdentifier = identifier
+        if view.markedTextRange == nil, view.text != text {
+            view.text = text
+            context.coordinator.committed = ScenePickDraft.length(text)
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView view: FocusingTextView, context: Context) -> CGSize? {
+        let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? (view.bounds.width > 0 ? view.bounds.width : 320)
+        let line = (view.font ?? Self.font).lineHeight
+        let content = ceil(view.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+        let highest = ceil(line * CGFloat(lines.upperBound))
+        view.isScrollEnabled = content > highest
+        return CGSize(width: width, height: min(max(content, ceil(line * CGFloat(lines.lowerBound))), highest))
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: SceneTextView
+        /// The length of the text while no composition was open: the most a finished composition may leave.
+        var committed = 0
+
+        init(_ parent: SceneTextView) { self.parent = parent }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            // A composition (Japanese, Chinese) rewrites its marked text many times; `textViewDidChange` cuts what it commits.
+            if textView.markedTextRange != nil { return true }
+            let fitting = ScenePickDraft.fitting(text, replacing: range, in: textView.text ?? "", limit: parent.limit)
+            if fitting == text { return true }
+            if !fitting.isEmpty, let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
+               let end = textView.position(from: start, offset: range.length),
+               let target = textView.textRange(from: start, to: end) {
+                textView.replace(target, withText: fitting)
+                if textView.text != parent.text { textViewDidChange(textView) }
+            }
+            return false
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            if textView.markedTextRange == nil {
+                let ceiling = max(parent.limit, committed)
+                if ScenePickDraft.length(textView.text ?? "") > ceiling { textView.text = ScenePickDraft.capped(textView.text ?? "", to: ceiling) }
+                committed = ScenePickDraft.length(textView.text ?? "")
+            }
+            parent.text = textView.text ?? ""
+            textView.invalidateIntrinsicContentSize()
+        }
+    }
+}
+
+/// Takes the keyboard once, when it first appears in a window, with the caret after its text.
+private final class FocusingTextView: UITextView {
+    var focusesOnAppear = false
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, focusesOnAppear else { return }
+        focusesOnAppear = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.window != nil, self.becomeFirstResponder() else { return }
+            self.selectedRange = NSRange(location: (self.text as NSString).length, length: 0)
+        }
     }
 }
