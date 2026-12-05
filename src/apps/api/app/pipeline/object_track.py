@@ -36,11 +36,15 @@ STEP_S = 0.1
 _LOST_PAD = 0.08
 # The worker's budget follows its progress, not a wall-clock estimate (KRI-1739). It is
 # stopped once it has said nothing (no anchor, no decode heartbeat) for `_STALL_S`, or at
-# `_MAX_TIMEOUT_S` in all. A busy machine makes the tracker slow but steady; a broken one
-# goes quiet. The old 8 s + 0.2 s/anchor estimate stopped a 6 s window (61 anchors, ~3 s
-# on an idle laptop) at 53 anchors on a loaded 4-vCPU CI runner, and a timeout is
-# "unverified" (never clear), so an estimate drops the creator's ask exactly when the
-# worker is busy -- a throttled shared-CPU Fly worker as much as a CI runner.
+# `_MAX_TIMEOUT_S` in all. Before its first line it gets `_START_S`: the interpreter and
+# OpenCV load, open and seek are one long step on a cold or starved machine (at 10% CPU
+# on an overloaded Mac one start went 20 s quiet), unlike tracking, which speaks per step.
+# A busy machine makes the tracker slow but steady; a broken one goes quiet. The old
+# 8 s + 0.2 s/anchor estimate stopped a 6 s window (61 anchors, ~3 s on an idle laptop)
+# at 53 anchors on a loaded 4-vCPU CI runner, and a timeout is "unverified" (never
+# clear), so an estimate drops the creator's ask exactly when the worker is busy -- a
+# throttled shared-CPU Fly worker as much as a CI runner.
+_START_S = 45.0
 _STALL_S = 20.0
 _MAX_TIMEOUT_S = 90.0
 
@@ -128,12 +132,15 @@ class _WorkerRun:
     returncode: int | None  # None when the budget stopped it
     stderr_tail: str
     timed_out: bool
-    stalled: bool  # stopped for saying nothing for `stall_s` (else: the total budget)
+    stalled: bool  # stopped for saying nothing (else: the total budget)
 
 
-def _run_worker(command: list[str], *, stall_s: float, budget_s: float) -> _WorkerRun:
+def _run_worker(
+    command: list[str], *, start_s: float, stall_s: float, budget_s: float
+) -> _WorkerRun:
     """Run the worker reading its lines as they come; stop (and reap) it once it has said
-    nothing for ``stall_s`` or has run ``budget_s`` in all. What it said is kept."""
+    nothing for ``start_s`` before its first line or ``stall_s`` after one, or has run
+    ``budget_s`` in all. What it said is kept."""
     lines: queue.Queue[str | None] = queue.Queue()
 
     def pump(stream: IO[str]) -> None:
@@ -163,10 +170,11 @@ def _run_worker(command: list[str], *, stall_s: float, budget_s: float) -> _Work
                     if left <= 0:
                         timed_out = True
                         break
+                    quiet_s = stall_s if said else start_s
                     try:
-                        line = lines.get(timeout=min(stall_s, left))
+                        line = lines.get(timeout=min(quiet_s, left))
                     except queue.Empty:
-                        timed_out, stalled = True, stall_s < left
+                        timed_out, stalled = True, quiet_s < left
                         break
                     if line is None:
                         break
@@ -214,7 +222,7 @@ def track_object(
 ) -> ObjectTrack:
     """Follow the marked object over source seconds [start_s, end_s] at `STEP_S`.
 
-    ``timeout_s`` is a hard cap on the whole run (and its quiet window); without it the
+    ``timeout_s`` is a hard cap on the whole run (and its quiet windows); without it the
     worker runs while it keeps making progress, up to `_MAX_TIMEOUT_S`."""
     start_s, end_s = max(0.0, float(start_s)), max(0.0, float(end_s))
     count = max(1, int(round((end_s - start_s) / STEP_S)) + 1)
@@ -234,7 +242,10 @@ def track_object(
     }
     started = time.monotonic()
     run = _run_worker(
-        _worker_command(clip_path, spec), stall_s=min(_STALL_S, budget), budget_s=budget
+        _worker_command(clip_path, spec),
+        start_s=min(_START_S, budget),
+        stall_s=min(_STALL_S, budget),
+        budget_s=budget,
     )
     timed_out, returncode = run.timed_out, run.returncode
     anchors: list[TrackAnchor] = []

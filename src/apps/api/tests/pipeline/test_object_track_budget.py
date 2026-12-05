@@ -26,6 +26,10 @@ B10 The stopped worker is left running and keeps eating the CPU the render needs
 B11 A worker that crashes is not reported (worker_error lost with the new reader).
 B12 Celery's soft time limit (an exception raised in the parent while it waits) leaves the
     worker running, where ``subprocess.run`` used to kill it. (Found in review.)
+B13 The worker's start (interpreter + OpenCV load + open + seek, one long step before its
+    first line) is held to the between-lines quiet window, so a cold or starved machine
+    stops it before it has said anything. (Found by the throttled runs: at 10% CPU on an
+    already overloaded Mac, one run went 20 s quiet before its first anchor.)
 
 The fakes below stand in for the subprocess only (its timing is what is under test); the
 real worker's heartbeat (B4) is checked against the real worker on real decoded video.
@@ -132,14 +136,28 @@ def test_a_hung_tracker_is_stopped_after_the_quiet_window_and_keeps_its_anchors(
         os.kill(pid, 0)
 
 
-def test_a_tracker_that_never_says_anything_fails_after_the_quiet_window(monkeypatch):
+def test_a_tracker_that_never_says_anything_fails_after_the_start_window(monkeypatch):
     """B2 before the first line: nothing seen at all is ``failed``, never clear."""
-    monkeypatch.setattr(object_track, "_STALL_S", 0.5)
+    monkeypatch.setattr(object_track, "_STALL_S", 0.3)
+    monkeypatch.setattr(object_track, "_START_S", 1.0)
     _fake(monkeypatch, silent_s=3600)
+    started = time.monotonic()
     track = _track(1.0)
+    assert 1.0 <= time.monotonic() - started < 1.0 + 10.0
     assert track.status == "failed"
-    assert track.receipt["timed_out"] is True and track.receipt["tracked"] == 0
+    assert track.receipt["timed_out"] is True and track.receipt["stalled"] is True
+    assert track.receipt["tracked"] == 0
     assert track.box_at(0.5) == (_BOX.padded(object_track._LOST_PAD), False)
+
+
+def test_a_slow_start_gets_the_start_window_not_the_quiet_window(monkeypatch):
+    """B13: silent longer than the between-lines window, but within the start window."""
+    monkeypatch.setattr(object_track, "_STALL_S", 0.5)
+    monkeypatch.setattr(object_track, "_START_S", 8.0)
+    _fake(monkeypatch, silent_s=2.0)
+    track = _track(1.0)
+    assert track.status == "tracked", track.receipt
+    assert "timed_out" not in track.receipt
 
 
 def test_heartbeats_keep_a_working_tracker_alive_and_are_not_anchors(monkeypatch):
