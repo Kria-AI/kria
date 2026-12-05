@@ -67,8 +67,9 @@ the server keeps it in step with the speech when the take is cut.
 - A later cut made in the editor does not re-lay the windows. They are ordinary windows by then.
 - An ending clip or closing card after the talk shows the looping fill.
 - A variant with these windows needs protocol 32 or newer to Save, like any windowed background.
-- In the editor and chat the pieces are ordinary windows (one bar each). A solid colour asked for in
-  chat keeps windows, so it does not hide the movie. Replace and remove clear them.
+- In the editor and chat the pieces are ordinary windows (one bar each). Replace and remove clear them,
+  and since KRI-1757 so does a solid colour asked for in chat (the creator's own windows stay). The
+  iPhone editor's colour control still keeps them.
 - Replaced files stay in the Visuals pool and are not reserved from cards.
 - Naming a replaced file in chat is ignored in favour of the current pick.
 - Device cost of up to 40 composition tracks of one movie is not measured.
