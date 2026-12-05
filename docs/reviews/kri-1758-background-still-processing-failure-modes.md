@@ -55,3 +55,12 @@ plainly. It never renders without the background and says nothing.
   is probably to use them; that is a product decision of its own.
 - Other pool lanes that read only `ready` rows (ending clip, reaction-beat photos, closing shot, cards)
   have the same gap; each reports its miss on its own receipt for a chat ask.
+- Several speaking clips: the render drops the strategy background anyway (`multi_clip_talking`),
+  but who speaks is only known after ingest, so the hold cannot tell before it waits. In the rare
+  case that background is still processing after all five waits, the job fails plainly instead of
+  rendering without it. Accepted: moving the check after ingest would redo transcription on every
+  wait.
+- A row stuck in `uploaded`, `preparing` or `promoting` has no analysis deadline, so it is waited
+  for until the maintenance sweep redispatches or clears it; a render in that gap ends in the plain
+  failure. With worker concurrency 1, a re-queued delivery can also sit behind the background's own
+  analysis past the 150 s heartbeat window (the same exposure as every planning retry).
