@@ -104,12 +104,14 @@ final class SceneChatUITests: XCTestCase {
         for _ in 0..<6 where !element.isHittable { app.swipeUp() }
     }
 
-    /// Drags the transcript down until the element clears the floating header, so a screenshot shows it.
+    /// Drags the transcript down until the element clears the floating header, so a screenshot shows it and a tap on it
+    /// reaches it. The drag is slow and held, so it does not fling the transcript further than that.
     private func bringDown(_ element: XCUIElement, in app: XCUIApplication) {
         let top: CGFloat = 180
         guard element.exists, element.frame.minY < top else { return }
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: top - element.frame.minY + 20)))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: top - element.frame.minY + 20)),
+                    withVelocity: .slow, thenHoldForDuration: 0.3)
     }
 
     private func waitForLabel(_ element: XCUIElement, contains text: String, timeout: TimeInterval = 40) -> Bool {
@@ -137,6 +139,11 @@ final class SceneChatUITests: XCTestCase {
         let card = element(app, "scene-ideas-card")
         XCTAssertTrue(card.waitForExistence(timeout: 30), "the server offers scene ideas once the video is ready")
         reveal(app.buttons["scene-make"], in: app)
+        settle(card)
+        // Scrolled to its end, the transcript can leave the first idea under the floating header: XCUITest counts it as
+        // hittable, but a tap on it lands on the header and picks nothing (KRI-1729 CI: every test that picked idea 0
+        // without editing it made nothing). Its pencil passed only because XCUITest scrolls a covered small button first.
+        bringDown(app.buttons["scene-idea-0"], in: app)
         settle(card)
     }
 
