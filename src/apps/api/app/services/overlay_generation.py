@@ -10,7 +10,7 @@ import uuid
 from dataclasses import dataclass
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 from sqlalchemy import select
 
 from app.agents._runtime import TerminalError, TerminalSchemaError
@@ -46,6 +46,8 @@ class OverlayPlanRequest(BaseModel):
 
 class PlannedOverlay(OverlayProposal):
     id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    # The look this picture is asked for in. Server-side only, never sent to the app.
+    _style: str = PrivateAttr(default="")
 
 
 class OverlayPlanResponse(BaseModel):
@@ -314,12 +316,20 @@ PICTURE_PROMPT_MAX_CHARS = 1500
 SPOKEN_QUOTE_MAX_CHARS = 200
 
 
+# The looks for pictures Kria chooses by itself. Said here, not asked of the planner,
+# so they cannot drift between pictures.
+PICTURE_STYLE = (
+    " Style: a single glossy 3D cut-out illustration on a transparent background, no scenery."
+)
+PERSON_STYLE = " Style: a realistic photograph, cut out on a transparent background, no scenery."
+
+
 def with_picture_prompt(row: PlannedOverlay) -> PlannedOverlay:
     """A planned picture whose image request also names its subject and the spoken words it
     illustrates, exactly as said, so the picture follows the speech rather than a paraphrase."""
     if row.kind != "image":
         return row
-    tail = f" Subject: {row.title.strip()}." if row.title.strip() else ""
+    tail = row._style + (f" Subject: {row.title.strip()}." if row.title.strip() else "")
     spoken = [
         " ".join(cite.quote.split())[:SPOKEN_QUOTE_MAX_CHARS]
         for cite in row.evidence
@@ -441,6 +451,7 @@ def materialize_overlays(
     existing_overlays: list[dict] | None = None,
     insertion_base: float | None = None,
     notices: list[str] | None = None,
+    house_style: bool = False,
 ) -> list[PlannedOverlay]:
     by_ref = {(row["kind"], row["reference_id"]): row for row in evidence}
     by_asset = {row["asset_id"]: row for row in assets}
@@ -546,7 +557,10 @@ def materialize_overlays(
         if row.kind != "library_asset":
             planned["asset_id"] = None
         occupied.append((start, end, rect))
-        return PlannedOverlay(**{**planned, "start_s": start, "end_s": end})
+        built = PlannedOverlay(**{**planned, "start_s": start, "end_s": end})
+        if house_style and row.kind == "image":
+            built._style = PERSON_STYLE if row.depicts == "real_person" else PICTURE_STYLE
+        return built
 
     for row in raw.overlays:
         if (
@@ -991,6 +1005,8 @@ def generate_overlay_plan(
             existing_overlays=context.existing_overlays,
             insertion_base=context.insertion_base,
             notices=notices,
+            # A creator's own request or saved taste decides the look instead.
+            house_style=body.mode == "automatic" and not body.taste_notes,
         )
     except ValueError as exc:
         _log_outcome(body, context, raw, [], notices, refused=str(exc))

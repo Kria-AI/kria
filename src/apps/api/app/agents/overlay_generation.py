@@ -25,6 +25,8 @@ class OverlayProposal(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     kind: Literal["image", "text", "library_asset"]
     title: str = Field(min_length=1, max_length=100)
+    # Written before the picture description so the model decides what to show first.
+    reason: str = Field(default="", max_length=300)
     prompt: str = Field(default="", max_length=1500)
     text: str = Field(default="", max_length=200)
     asset_id: str | None = None
@@ -33,7 +35,6 @@ class OverlayProposal(BaseModel):
     x_frac: float = Field(default=0.5, ge=0.1, le=0.9)
     y_frac: float = Field(default=0.3, ge=0.1, le=0.8)
     scale: float = Field(default=0.35, ge=0.1, le=0.5)
-    reason: str = Field(default="", max_length=300)
     evidence: list[OverlayEvidence] = Field(min_length=1, max_length=4)
 
 
@@ -98,14 +99,18 @@ def _speech_density(input: OverlayPlanInput) -> str:  # noqa: A002
         f"This speech has room for {target} overlays: plan {target}, spread from its start to "
         "its end, each starting on a short quoted phrase from that speech that names or "
         "describes something a viewer could picture or read. That is a person or thing, and "
-        "also an action, quality, comparison or plan, shown as a generic object or scene. "
-        "Every moment is a picture row, except that a spoken number may be a text row showing "
-        "just that number. Skip greetings and sign-offs, never repeat a picture, and plan "
+        "also an action, quality, comparison or plan. "
+        "Every moment is a picture row, except that each spoken price, age, rank or statistic "
+        "is a text row giving the figure and what it measures in at most five words of the spoken "
+        "language. "
+        "Skip greetings and sign-offs, never repeat a picture, and plan "
         "fewer only when the speech runs out of "
         "such moments, never filler. Whenever an asset in assets shows the named person or "
         "thing, use it as library_asset instead of generating a picture of them. "
-        "Write each image row's prompt as a full description of what is seen: the subject, "
-        "what it is doing and where. The spoken phrase alone is never a prompt. "
+        "Write each image row's prompt as a full description of the object and what it shows. "
+        "The spoken phrase alone is never a prompt, and no two pictures look alike. "
+        "Pictures come first: text rows are only for figures, each action or skill the speech "
+        "names gets a picture, and each row lasts two to three seconds. "
     )
 
 
@@ -113,7 +118,7 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
     spec: ClassVar[AgentSpec] = AgentSpec(
         name="nova.editor.overlay_generation",
         prompt_id="overlay_generation",
-        prompt_version="2026-12-04",
+        prompt_version="2026-12-05",
         model="gemini-2.5-flash",
         cost_per_1k_input_usd=0.000075,
         cost_per_1k_output_usd=0.0003,
@@ -162,13 +167,28 @@ class OverlayGenerationAgent(Agent[OverlayPlanInput, OverlayPlanOutput]):
             "mark, prefer a matching owned library asset; otherwise propose an image row that "
             "names the entity exactly as the creator said it, never a different entity, and the "
             "creator reviews the result before it is used. Every image row must set "
-            "depicts: generic_subject for a generic object, scene or icon that names no "
+            "depicts: real_person for a picture showing a real person's face or body; "
+            "generic_subject for a generic object, scene or icon that names no "
             "brand, company, product line, team or organisation; brand_or_logo for any official "
             "mark, logo, emblem, wordmark or imitation of one, in any language. Negation such as "
-            "'no logo' in a description does not make the picture brand_or_logo. Prefer "
-            "transparent "
-            "supporting "
-            "icons or objects, not replacement scenes. "
+            "'no logo' in a description does not make the picture brand_or_logo. "
+            "Draw each moment the way an expert on the video's topic would explain it to that "
+            "audience: a diagram, board, tool or object from that field that shows the idea "
+            "itself, for example a team move drawn with players and arrows on a tactics board, "
+            "never a generic photo of someone doing it. A moment about a public figure the speech "
+            "names is a realistic photo of that person, shown neutrally in their professional "
+            "role, with depicts real_person; never invent a face for an unnamed or private "
+            "person. Boards are for ideas and moves, not for people. "
+            "Never draw a chart, graph, ranking, scoreboard or statistics graphic. A price, age, "
+            "rank, score or statistic is a text row giving the figure and what it measures. "
+            "A number that only counts things, such as six tomatoes, is a picture of them. "
+            "The picture is one cut-out object on a "
+            "transparent background, so a board is the object, never a full-frame "
+            "scene. Name every real person, team and brand the moment is about by full name in "
+            "the image prompt, with the club, role or product from the speech that identifies "
+            "them, also when the quoted words only say 'he' or 'the player'. "
+            "Each row's reason says in one sentence what the viewer should understand from "
+            "this picture, not that a word was mentioned. "
             "library_asset must name an ID in assets. All rows are proposals for review, not "
             "applied edits. "
             "Avoid covering faces, captions, and visible_text from actual OCR. A text_safe_zone "

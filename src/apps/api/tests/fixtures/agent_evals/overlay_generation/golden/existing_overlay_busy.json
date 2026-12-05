@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-11-02.4",
-  "prompt_sha": "321b8ce5cb594b47",
+  "prompt_version": "2026-12-05",
+  "prompt_sha": "d90c54814205bca7",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -89,21 +89,42 @@
     ],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Golden Hour Harbor\",\n      \"prompt\": \"An illustration of a beautiful harbor during golden hour, with warm, soft light, no text.\",\n      \"start_s\": 10.0,\n      \"end_s\": 13.0,\n      \"reason\": \"To visually represent the 'pure golden hour over the harbor' mentioned in the speech.\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"pure golden hour over the harbor\"\n        }\n      ],\n      \"depicts\": \"generic_subject\",\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35\n    }\n  ],\n  \"message\": \"\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"depicts\": \"generic_subject\",\n      \"end_s\": 6.5,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"quote\": \"look at that sunset\",\n          \"reference_id\": \"speech-0\"\n        }\n      ],\n      \"kind\": \"image\",\n      \"prompt\": \"A vibrant sunset over water, cut-out style on a transparent background.\",\n      \"reason\": \"The viewer should see a visual representation of the sunset being discussed.\",\n      \"scale\": 0.35,\n      \"start_s\": 3.0,\n      \"title\": \"Sunset\",\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3\n    },\n    {\n      \"depicts\": \"generic_subject\",\n      \"end_s\": 14.35,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"quote\": \"pure golden hour over the harbor\",\n          \"reference_id\": \"speech-1\"\n        }\n      ],\n      \"kind\": \"image\",\n      \"prompt\": \"A scenic harbor during golden hour, cut-out style on a transparent background.\",\n      \"reason\": \"The viewer should see the golden hour lighting over the harbor.\",\n      \"scale\": 0.35,\n      \"start_s\": 10.0,\n      \"title\": \"Golden Hour Harbor\",\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3\n    }\n  ],\n  \"message\": \"Overlays planned successfully based on speech evidence.\"\n}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "Golden Hour Harbor",
-        "prompt": "An illustration of a beautiful harbor during golden hour, with warm, soft light, no text.",
+        "title": "Sunset",
+        "reason": "The viewer should see a visual representation of the sunset being discussed.",
+        "prompt": "A vibrant sunset over water, cut-out style on a transparent background.",
         "text": "",
         "asset_id": null,
-        "start_s": 10.0,
-        "end_s": 13.0,
+        "start_s": 3.0,
+        "end_s": 6.5,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "To visually represent the 'pure golden hour over the harbor' mentioned in the speech.",
+        "evidence": [
+          {
+            "kind": "speech",
+            "reference_id": "speech-0",
+            "quote": "look at that sunset"
+          }
+        ],
+        "depicts": "generic_subject"
+      },
+      {
+        "kind": "image",
+        "title": "Golden Hour Harbor",
+        "reason": "The viewer should see the golden hour lighting over the harbor.",
+        "prompt": "A scenic harbor during golden hour, cut-out style on a transparent background.",
+        "text": "",
+        "asset_id": null,
+        "start_s": 10.0,
+        "end_s": 14.35,
+        "x_frac": 0.5,
+        "y_frac": 0.3,
+        "scale": 0.35,
         "evidence": [
           {
             "kind": "speech",
@@ -114,12 +135,12 @@
         "depicts": "generic_subject"
       }
     ],
-    "message": ""
+    "message": "Overlays planned successfully based on speech evidence."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1428-overlay-generation-20261115e"
+    "test_run_id": "kri1761-rec2"
   }
 }

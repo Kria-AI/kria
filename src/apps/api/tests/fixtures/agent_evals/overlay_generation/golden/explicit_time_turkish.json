@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-11-02.4",
-  "prompt_sha": "8f43fd6e7481e0a8",
+  "prompt_version": "2026-12-05",
+  "prompt_sha": "333b178f3f3e11ed",
   "input": {
     "language": "tr",
     "mode": "prompt",
@@ -22,13 +22,14 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Star\",\n      \"prompt\": \"a simple, generic golden star icon, transparent background\",\n      \"start_s\": 3.0,\n      \"end_s\": 5.0,\n      \"reason\": \"Kullanıcının isteği üzerine 3. saniyede bir yıldız eklendi.\",\n      \"evidence\": [\n        {\n          \"kind\": \"explicit_time\",\n          \"reference_id\": \"time-0\",\n          \"quote\": \"3. saniyede\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"İsteğiniz üzerine 3. saniyede bir yıldız eklendi.\"\n}",
+  "raw_text": "{\"overlays\": [{\"kind\": \"image\", \"title\": \"Y\\u0131ld\\u0131z\", \"reason\": \"3. saniyede eklenen y\\u0131ld\\u0131z g\\u00f6rseli.\", \"prompt\": \"Bir y\\u0131ld\\u0131z simgesi, saydam arka planda tek kesik nesne.\", \"text\": \"\", \"asset_id\": null, \"start_s\": 3.0, \"end_s\": 5.0, \"x_frac\": 0.5, \"y_frac\": 0.3, \"scale\": 0.35, \"evidence\": [{\"kind\": \"explicit_time\", \"reference_id\": \"time-0\", \"quote\": \"3. saniyede\"}], \"depicts\": \"generic_subject\"}], \"message\": \"3. saniyeye y\\u0131ld\\u0131z eklendi.\"}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "Star",
-        "prompt": "a simple, generic golden star icon, transparent background",
+        "title": "Yıldız",
+        "reason": "3. saniyede eklenen yıldız görseli.",
+        "prompt": "Bir yıldız simgesi, saydam arka planda tek kesik nesne.",
         "text": "",
         "asset_id": null,
         "start_s": 3.0,
@@ -36,7 +37,6 @@
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Kullanıcının isteği üzerine 3. saniyede bir yıldız eklendi.",
         "evidence": [
           {
             "kind": "explicit_time",
@@ -47,12 +47,12 @@
         "depicts": "generic_subject"
       }
     ],
-    "message": "İsteğiniz üzerine 3. saniyede bir yıldız eklendi."
+    "message": "3. saniyeye yıldız eklendi."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1428-overlay-generation-20261115e"
+    "test_run_id": "kri1761-rec2"
   }
 }

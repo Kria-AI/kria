@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-11-02.4",
-  "prompt_sha": "1eca8a15f33baa87",
+  "prompt_version": "2026-12-05",
+  "prompt_sha": "396fb4c3a956bb4e",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -127,50 +127,50 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"text\",\n      \"title\": \"Price Highlight\",\n      \"text\": \"$49\",\n      \"start_s\": 4.8,\n      \"end_s\": 7.0,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Highlights the stated price of the espresso machine.\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"forty nine dollars\"\n        }\n      ]\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Better Coffee Icon\",\n      \"prompt\": \"Minimalist icon representing 'better coffee', like a steaming coffee cup with a star or checkmark, transparent background.\",\n      \"start_s\": 10.6,\n      \"end_s\": 12.8,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Visually emphasizes the claim of making better coffee.\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"better coffee\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"\"\n}",
+  "raw_text": "{\n  \"overlays\": [\n    {\n      \"depicts\": \"generic_subject\",\n      \"end_s\": 7.0,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"quote\": \"espresso machine\",\n          \"reference_id\": \"speech-0\"\n        }\n      ],\n      \"kind\": \"image\",\n      \"prompt\": \"A compact portable espresso machine, isolated on a transparent background\",\n      \"reason\": \"Shows the espresso machine mentioned in the speech.\",\n      \"scale\": 0.35,\n      \"start_s\": 3.6,\n      \"title\": \"Espresso Machine\",\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3\n    },\n    {\n      \"depicts\": null,\n      \"end_s\": 7.0,\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"quote\": \"forty\",\n          \"reference_id\": \"speech-0\"\n        }\n      ],\n      \"kind\": \"text\",\n      \"prompt\": \"\",\n      \"reason\": \"Displays the price of the espresso machine.\",\n      \"scale\": 0.35,\n      \"start_s\": 4.8,\n      \"text\": \"$49\",\n      \"title\": \"Price\",\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.6\n    }\n  ],\n  \"message\": \"\"\n}",
   "output": {
     "overlays": [
       {
+        "kind": "image",
+        "title": "Espresso Machine",
+        "reason": "Shows the espresso machine mentioned in the speech.",
+        "prompt": "A compact portable espresso machine, isolated on a transparent background",
+        "text": "",
+        "asset_id": null,
+        "start_s": 3.6,
+        "end_s": 7.0,
+        "x_frac": 0.5,
+        "y_frac": 0.3,
+        "scale": 0.35,
+        "evidence": [
+          {
+            "kind": "speech",
+            "reference_id": "speech-0",
+            "quote": "espresso machine"
+          }
+        ],
+        "depicts": "generic_subject"
+      },
+      {
         "kind": "text",
-        "title": "Price Highlight",
+        "title": "Price",
+        "reason": "Displays the price of the espresso machine.",
         "prompt": "",
         "text": "$49",
         "asset_id": null,
         "start_s": 4.8,
         "end_s": 7.0,
         "x_frac": 0.5,
-        "y_frac": 0.3,
+        "y_frac": 0.6,
         "scale": 0.35,
-        "reason": "Highlights the stated price of the espresso machine.",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "forty nine dollars"
+            "quote": "forty"
           }
         ],
         "depicts": null
-      },
-      {
-        "kind": "image",
-        "title": "Better Coffee Icon",
-        "prompt": "Minimalist icon representing 'better coffee', like a steaming coffee cup with a star or checkmark, transparent background.",
-        "text": "",
-        "asset_id": null,
-        "start_s": 10.6,
-        "end_s": 12.8,
-        "x_frac": 0.5,
-        "y_frac": 0.3,
-        "scale": 0.35,
-        "reason": "Visually emphasizes the claim of making better coffee.",
-        "evidence": [
-          {
-            "kind": "speech",
-            "reference_id": "speech-1",
-            "quote": "better coffee"
-          }
-        ],
-        "depicts": "generic_subject"
       }
     ],
     "message": ""
@@ -179,6 +179,6 @@
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1428-overlay-generation-20261115e"
+    "test_run_id": "kri1761-rec2"
   }
 }
