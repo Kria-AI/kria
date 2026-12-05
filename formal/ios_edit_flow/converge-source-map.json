@@ -15,7 +15,7 @@
     ]
   },
   "hashes": {
-    "src/apps/ios/Kria/Features/NativeEditorSession.swift:applyConverged": "0610ab989cfd7bf6",
+    "src/apps/ios/Kria/Features/NativeEditorSession.swift:applyConverged": "be04966212f45d4c",
     "src/apps/ios/Kria/Features/NativeEditorSession.swift:replayableEdits": "3455b69b9275475e",
     "src/apps/ios/Kria/Features/NativeEditorSession.swift:creatorDocument": "a43a3dfe7a723fa1",
     "src/apps/ios/Kria/Features/NativeEditorSession.swift:isQuietForConverge": "1fc28528925e44f0",

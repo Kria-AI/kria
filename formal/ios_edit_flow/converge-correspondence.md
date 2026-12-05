@@ -64,7 +64,8 @@ passes and every control breaks its rule.
 
 - The field-level merge inside `NativeEditorMerge.converge`, and the lane-by-lane replay of the
   AI's lanes. The model only says whether the latest replaced some of the creator's edits and
-  whether the AI's edit survived. Native tests cover both.
+  whether the AI's edit survived. Native tests cover both, including the preview's Narrated fill-in that a newer
+  cut gets before the merge (KRI-1695).
 - Server-side head restaging. The server only marks a draft head; a render clears it.
 - The slide-post editor. It still has a conflict choice (KRI-1369).
 - The "Switching discards your unsaved edits" prompt (KRI-1368).
