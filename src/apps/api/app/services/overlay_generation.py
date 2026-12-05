@@ -8,9 +8,17 @@ import re
 import unicodedata
 import uuid
 from dataclasses import dataclass
+from typing import Literal
 
 import structlog
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    model_serializer,
+    model_validator,
+)
 from sqlalchemy import select
 
 from app.agents._runtime import TerminalError, TerminalSchemaError
@@ -22,6 +30,20 @@ from app.agents.overlay_generation import (
     OverlayPlanOutput,
     OverlayProposal,
 )
+from app.config import settings
+from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL, PHOTO_OVERLAYS_PROTOCOL
+
+PhotoKind = Literal["person", "place"]
+# What a plan does about named real people and places: offer their real photos, leave invented
+# faces out (Kria's own choice, for a caller without photos), or plan AI pictures of them.
+NamedSubjects = Literal["photos", "leave_out_people", "ai"]
+PHOTO_KINDS: dict[str, PhotoKind] = {"real_person": "person", "real_place": "place"}
+PEOPLE_NOTICE = "Pictures of real people were left out."
+
+
+class PhotoSubject(BaseModel):
+    name: str
+    kind: PhotoKind
 
 
 class OverlayPlanRequest(BaseModel):
@@ -46,6 +68,42 @@ class OverlayPlanRequest(BaseModel):
 
 class PlannedOverlay(OverlayProposal):
     id: uuid.UUID = Field(default_factory=uuid.uuid4)
+    # The look this picture is asked for in. Server-side only, never sent to the app.
+    _style: str = PrivateAttr(default="")
+    photo_subject: PhotoSubject | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_photo_subject(self, serialize):
+        row = serialize(self)
+        if self.photo_subject is None:
+            row.pop("photo_subject", None)
+        return row
+
+
+_PICTURE_WORD = (
+    r"(?:portraits?|photos?|photographs?|pictures?|images?|headshots?|porträt|foto|bild"
+    r"|portresi|portre|fotoğrafı|fotoğraf|resmi)"
+)
+_TRAILING_PICTURE_WORD = re.compile(
+    rf"(?:['’]s)?(?:\s*[-–—,:|(]\s*|\s+){_PICTURE_WORD}\s*\)?$", re.IGNORECASE
+)
+_LEADING_PICTURE_WORD = re.compile(rf"^(?:an? )?(?:realistic )?{_PICTURE_WORD} of ", re.IGNORECASE)
+
+
+def photo_subject_name(title: str) -> str:
+    """The person or place an image row's title names, without words about the picture."""
+    name = _LEADING_PICTURE_WORD.sub("", " ".join(title.split()))
+    while (shorter := _TRAILING_PICTURE_WORD.sub("", name)) != name:
+        name = shorter
+    return name.strip(" -–—,:|")
+
+
+def photo_overlays_supported(client_protocol: int | None) -> bool:
+    return (
+        settings.photo_overlays_enabled
+        and client_protocol is not None
+        and client_protocol >= PHOTO_OVERLAYS_PROTOCOL
+    )
 
 
 class OverlayPlanResponse(BaseModel):
@@ -58,8 +116,6 @@ class OverlayPlanResponse(BaseModel):
 
 
 def overlay_plan_capacity(client_protocol: int | None) -> int:
-    from app.services.client_protocol import DENSE_OVERLAY_PLAN_PROTOCOL
-
     if client_protocol is not None and client_protocol >= DENSE_OVERLAY_PLAN_PROTOCOL:
         return MAX_PLANNED_OVERLAYS
     return LEGACY_PLANNED_OVERLAYS
@@ -314,12 +370,20 @@ PICTURE_PROMPT_MAX_CHARS = 1500
 SPOKEN_QUOTE_MAX_CHARS = 200
 
 
+# The looks for pictures Kria chooses by itself. Said here, not asked of the planner,
+# so they cannot drift between pictures.
+PICTURE_STYLE = (
+    " Style: a single glossy 3D cut-out illustration on a transparent background, no scenery."
+)
+PERSON_STYLE = " Style: a realistic photograph, cut out on a transparent background, no scenery."
+
+
 def with_picture_prompt(row: PlannedOverlay) -> PlannedOverlay:
     """A planned picture whose image request also names its subject and the spoken words it
     illustrates, exactly as said, so the picture follows the speech rather than a paraphrase."""
     if row.kind != "image":
         return row
-    tail = f" Subject: {row.title.strip()}." if row.title.strip() else ""
+    tail = row._style + (f" Subject: {row.title.strip()}." if row.title.strip() else "")
     spoken = [
         " ".join(cite.quote.split())[:SPOKEN_QUOTE_MAX_CHARS]
         for cite in row.evidence
@@ -339,6 +403,30 @@ NUDGE_MAX_S = 0.25
 NUDGE_MIN_REMAINING_S = 0.5
 FIT_MAX_LATE_S = 0.6
 FIT_MIN_HOLD_S = 1.5
+# How long after its word a picture may still arrive once on-screen text has cleared.
+TEXT_WAIT_MAX_S = 4.0
+
+
+def _after_text(
+    start: float,
+    row_end: float,
+    text: list[tuple[float, float]],
+    blockers: list[tuple[float, float]],
+    limit: float,
+) -> tuple[float, float] | None:
+    """A readable window once the on-screen text that covers a picture's word has gone."""
+    begin = start
+    for lead, stop in sorted(text):
+        if lead < begin + FIT_MIN_HOLD_S and stop > begin:
+            begin = stop
+    if not start < begin <= start + TEXT_WAIT_MAX_S:
+        return None
+    end = min(
+        max(row_end, begin + PICTURE_HOLD_S),
+        limit,
+        *(lead for lead, stop in blockers if stop > begin),
+    )
+    return (begin, end) if end - begin >= FIT_MIN_HOLD_S else None
 
 
 def _after_leading_overlap(start: float, end: float, occupied: list[tuple[float, float]]) -> float:
@@ -441,16 +529,32 @@ def materialize_overlays(
     existing_overlays: list[dict] | None = None,
     insertion_base: float | None = None,
     notices: list[str] | None = None,
+    house_style: bool = False,
+    named: NamedSubjects = "ai",
 ) -> list[PlannedOverlay]:
     by_ref = {(row["kind"], row["reference_id"]): row for row in evidence}
     by_asset = {row["asset_id"]: row for row in assets}
-    result = []
+    proposals = raw.overlays
+    if named == "leave_out_people":
+        # Dropped before anything is placed, so an unused face never holds a moment.
+        proposals = [
+            row for row in proposals if (row.kind, row.depicts) != ("image", "real_person")
+        ]
+        if len(proposals) < len(raw.overlays) and notices is not None:
+            notices.append(PEOPLE_NOTICE)
+    result: list[tuple[int, PlannedOverlay]] = []
+    waiting: list[tuple[float, int]] = []
     occupied: list[tuple[float, float, tuple[float, float, float, float] | None]] = [
         (row["start_s"], row["end_s"], tuple(row["rect"]) if row.get("rect") else None)
         for row in existing_overlays or []
     ]
+    on_screen_text = [
+        (row["start_s"], row["end_s"])
+        for row in existing_overlays or []
+        if row.get("kind") == "text_elements"
+    ]
 
-    def plan_row(row) -> PlannedOverlay | None:
+    def plan_row(row, index: int, *, after_text: bool = False) -> PlannedOverlay | None:
         if all(ref.kind == "visual" for ref in row.evidence) and re.search(
             r"\b(?:when|once|as soon as|exactly when)\b|(?:dığımda|diğimde|duğumda|düğümde)",
             prompt,
@@ -495,7 +599,7 @@ def materialize_overlays(
             next_start = min(
                 (
                     other.start_s
-                    for other in raw.overlays
+                    for other in proposals
                     if other is not row
                     and other.start_s > row.start_s
                     and _rects_collide(rect, _image_rect(other))
@@ -522,6 +626,19 @@ def materialize_overlays(
                 insertion_base is not None and fitted[0] < insertion_base <= fitted[1]
             ):
                 placed = fitted
+        # A picture whose word is spoken under on-screen text waits for it to clear. It is
+        # placed after every on-time row, so it never takes one of their moments.
+        spoken = all(ref.kind == "speech" for ref in row.evidence)
+        if placed is None and rect is not None and not prompt and spoken:
+            limit = duration_s
+            if insertion_base is not None and start < insertion_base:
+                limit = min(limit, insertion_base - HOLD_GAP_S)
+            blockers = [(b, e) for b, e, other in occupied if _rects_collide(rect, other)]
+            later = _after_text(start, row.end_s, on_screen_text, blockers, limit)
+            if later and not after_text:
+                waiting.append((start, index))
+                return None
+            placed = later
         if placed is None:
             if notices is None:
                 raise ValueError(OVERLAP_NOTICE)
@@ -546,9 +663,28 @@ def materialize_overlays(
         if row.kind != "library_asset":
             planned["asset_id"] = None
         occupied.append((start, end, rect))
-        return PlannedOverlay(**{**planned, "start_s": start, "end_s": end})
+        built = PlannedOverlay(**{**planned, "start_s": start, "end_s": end})
+        if house_style and row.kind == "image":
+            built._style = PERSON_STYLE if row.depicts == "real_person" else PICTURE_STYLE
+        kind = PHOTO_KINDS.get(row.depicts or "")
+        if named == "photos" and row.kind == "image" and kind:
+            if name := photo_subject_name(row.title):
+                built.photo_subject = PhotoSubject(name=name, kind=kind)
+        return built
 
-    for row in raw.overlays:
+    def attempt(index: int, *, after_text: bool = False) -> None:
+        try:
+            planned_row = plan_row(proposals[index], index, after_text=after_text)
+        except ValueError as exc:
+            if notices is None:
+                raise
+            if str(exc) not in notices:
+                notices.append(str(exc))
+            return
+        if planned_row is not None:
+            result.append((index, planned_row))
+
+    for index, row in enumerate(proposals):
         if (
             row.kind == "image"
             and row.depicts == "brand_or_logo"
@@ -556,17 +692,10 @@ def materialize_overlays(
             and BRAND_NOTICE not in notices
         ):
             notices.append(BRAND_NOTICE)
-        try:
-            planned_row = plan_row(row)
-        except ValueError as exc:
-            if notices is None:
-                raise
-            if str(exc) not in notices:
-                notices.append(str(exc))
-            continue
-        if planned_row is not None:
-            result.append(planned_row)
-    return result
+        attempt(index)
+    for _, index in sorted(waiting):
+        attempt(index, after_text=True)
+    return [row for _, row in sorted(result, key=lambda item: item[0])]
 
 
 def safe_zone(raw: object) -> dict | None:
@@ -915,6 +1044,7 @@ def generate_overlay_plan(
     agent=None,
     locale: str | None = None,
     max_overlays: int = LEGACY_PLANNED_OVERLAYS,
+    photos: bool = False,
 ):
     from app.agents._model_client import default_client
     from app.models import Job, PlanItemAsset
@@ -991,6 +1121,11 @@ def generate_overlay_plan(
             existing_overlays=context.existing_overlays,
             insertion_base=context.insertion_base,
             notices=notices,
+            # A creator's own request or saved taste decides the look instead.
+            house_style=body.mode == "automatic" and not body.taste_notes,
+            named=(
+                "photos" if photos else "leave_out_people" if body.mode == "automatic" else "ai"
+            ),
         )
     except ValueError as exc:
         _log_outcome(body, context, raw, [], notices, refused=str(exc))

@@ -4720,6 +4720,22 @@
         }
       }
     },
+    "AI picture" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "KI-Bild"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yapay zekâ görseli"
+          }
+        }
+      }
+    },
     "AI voice" : {
       "localizations" : {
         "de" : {
@@ -9308,6 +9324,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Altyazılar • %lld ipucu"
+          }
+        }
+      }
+    },
+    "Card" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Karte"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kart"
           }
         }
       }
@@ -14056,6 +14088,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kliplerini bir şarkıya göre kes ya da şarkıya dudak senkronu yap. Hangisini istediğini mesajında Kria’ya söyle."
+          }
+        }
+      }
+    },
+    "Cut-out" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Freisteller"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dekupe"
+          }
+        }
+      }
+    },
+    "Cut-out or card?" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Freisteller oder Karte?"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dekupe mi, kart mı?"
           }
         }
       }
@@ -25350,6 +25414,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Şu anda kullanılabilir format yok. Birazdan tekrar dene."
+          }
+        }
+      }
+    },
+    "No cut-out for %lld. Placed as card." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kein Freisteller bei %lld. Als Karte platziert."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld fotoğrafta dekupe yapılamadı. Kart olarak yerleştirildi."
           }
         }
       }
