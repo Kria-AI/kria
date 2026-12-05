@@ -253,19 +253,24 @@ final class SpeakerBackgroundRetimeBenchmarkTests: XCTestCase {
             _ = try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600))
         }
         let urls = built.urls.merging(["font": font]) { $1 }
-        for path in ["rebuild", "inPlace"] {
+        // "frameOnly" draws the same frames with no edit at all: the floor both paths share (a fresh frame generator
+        // decoding from the nearest key frame, the cut-out and the captions).
+        for path in ["rebuild", "inPlace", "frameOnly"] {
             let live = try await LivePreviewComposition(recipe: recipe, assetURLs: urls, branding: .standard)
             try await firstFrame(live.preview.playerItem, at: 1)
             var samples: [Double] = []
             for edit in edits {
                 let start = ContinuousClock.now
-                if path == "rebuild" {
+                switch path {
+                case "rebuild":
                     let rebuilt = try await LivePreviewComposition(recipe: edit.recipe, assetURLs: urls, branding: .standard)
                     try await firstFrame(rebuilt.preview.playerItem, at: edit.at)
-                } else {
+                case "inPlace":
                     guard case .instructions = live.update(recipe: edit.recipe, assetURLs: urls, branding: .standard) else {
                         return XCTFail("a photo bar edit must patch in place")
                     }
+                    try await firstFrame(live.preview.playerItem, at: edit.at)
+                default:
                     try await firstFrame(live.preview.playerItem, at: edit.at)
                 }
                 samples.append(start.duration(to: .now).benchMilliseconds)
@@ -278,7 +283,8 @@ final class SpeakerBackgroundRetimeBenchmarkTests: XCTestCase {
         let live = try await LivePreviewComposition(recipe: recipe, assetURLs: urls, branding: .standard)
         var videoSamples: [Double] = []
         for step in 0..<6 {
-            let next = try with(moved(2, start: 34, end: step.isMultiple(of: 2) ? 38.4 : 39), own: [(14, 20)])
+            // Never back to 39 s: `live` keeps the first recipe, so the original span would be no change at all.
+            let next = try with(moved(2, start: 34, end: step.isMultiple(of: 2) ? 38.4 : 38.8), own: [(14, 20)])
             let start = ContinuousClock.now
             guard case .rebuild = live.update(recipe: next, assetURLs: urls, branding: .standard) else { return XCTFail("a video bar edit rebuilds") }
             let rebuilt = try await LivePreviewComposition(recipe: next, assetURLs: urls, branding: .standard)
