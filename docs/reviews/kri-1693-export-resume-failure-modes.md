@@ -116,8 +116,35 @@ or a phone wait (heat/storage) whose receipt we cannot read. This fix does not c
 - **S3 Battery drain on a long wait.** Guard: waits (connection, server, heat, storage)
   do not hold the screen.
 
+## Device retests on this branch (iPhone 14 dev build, 2026-12-05 UTC)
+
+Same 60 s Talking clip as test 1. The times are from the phone receipt and the prod export record.
+
+| job | what the creator did | phone | server |
+| --- | --- | --- | --- |
+| e35435fb | left the phone untouched | render 15:54:07, MP4 after 11 s, reserved 15:54:19, `.uploaded` 15:54:53, no `lastSuspension` | published 15:54:57 |
+| be554914 | pressed lock right after approval | the render had not started at the lock. It started on reopen (16:00:33): MP4 16:00:45, reserved 16:00:46 | published 16:01:33 |
+| 8e9ebcf3 | pressed lock about 30 s after tapping approve | render 16:26:52, MP4 finished **while locked** at 16:27:12 (19 s). Nothing reached the server until the creator reopened Kria: reserved 16:31:16 | published 16:31:58 |
+
+Every run had one attempt, no new approval and no duplicate.
+
+Finding from 8e9ebcf3: the short background window outlived the encode, but the next step
+(`isCurrent` → reserve) did not happen while the phone was locked. `KeychainTokenStore`
+stores the sign-in without `kSecAttrAccessible`, so iOS uses `WhenUnlocked`. A locked phone
+cannot read the token, so no API call can be made. This is inferred from the code and the
+timing; the device log was not captured. The background PUT (2) does not need the token,
+because it uses the signed URL. So it covers a lock or app switch **after** the reservation.
+A lock **before** the reservation still waits for the creator to reopen Kria.
+
+Not yet run on the device: lock during the upload itself (expected: `.uploaded` lands while
+locked; `complete` is sent on reopen, or by (1) once deployed). The integration test covers
+the server half.
+
 ## Remaining gaps (not fixed here)
 
 - An encode interrupted by the lock button (not auto-lock) still waits until Kria is
   reopened. That needs continued processing (iOS 26, currently disabled).
+- A lock that lands before the upload reservation waits for reopen, because the sign-in
+  token is `WhenUnlocked`. Changing it to `AfterFirstUnlock` is an auth/security decision,
+  so it is left for a follow-up.
 - Incident B's cause stays unproven.
