@@ -918,6 +918,12 @@ def tlc(
     )
     if m:
         broken = re.findall(r"\w+", m.group(1).replace(" and ", " "))
+    if not broken and "Temporal properties were violated" in run.stdout:
+        # TLC v1.7.4 does not name the temporal property it found broken. With one PROPERTY
+        # in the run it can only be that one; with several, name none of them, so a run that
+        # expects a particular rule to break never passes on another rule's violation.
+        props = [rule for kind, rule in checks if kind == "PROPERTY"]
+        broken = props if len(props) == 1 else [f"one of {props}"]
     if not broken and "No error has been found" not in run.stdout:
         sys.exit(f"FAIL: TLC did not finish ({tag}); see {log}")
     states = re.findall(r"([\d,]+) distinct states found", run.stdout)
