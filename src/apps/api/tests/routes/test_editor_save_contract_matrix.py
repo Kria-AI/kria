@@ -248,8 +248,9 @@ def _caption_text_saved(want: str) -> Callable[[Outcome], None]:
         assert request.identity.recipe_revision == 2
         assert variant["render_status"] == "awaiting_device"
         assert variant["caption_cues"][0]["text"] == want
-        layers = request.recipe.text_layers
-        assert any(want in " ".join(run.text for run in layer.runs) for layer in layers)
+        # KRI-1778: a line wider than its box is shown in one-row pieces, one after another.
+        shown = " ".join(run.text for layer in request.recipe.text_layers for run in layer.runs)
+        assert want in shown
 
     return check
 
