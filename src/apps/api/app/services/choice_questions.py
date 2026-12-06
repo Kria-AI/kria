@@ -426,6 +426,16 @@ def _after_connector(reason: str) -> str:
 def choice_question_text(candidate: ConflictCandidate) -> str:
     """Self-sufficient plain text (old builds show only this)."""
     options = candidate.options[: _option_limit(candidate.kind)]
+    if candidate.kind in EDITORIAL_CHOICES:
+        # Optional style offers have a default and accept taps only.
+        return "\n".join(
+            [
+                f"{candidate.intro} {candidate.reason}",
+                *_numbered_options(
+                    ((o.label, o.recommended) for o in options), allow_free_text=False
+                ),
+            ]
+        )
     if candidate.kind == CONFLICT_TITLE_TEXT and len(options) == 1:
         # The one option is a way out, not a limit: the typed words are the main path.
         return say(
@@ -496,12 +506,16 @@ def choice_question_text(candidate: ConflictCandidate) -> str:
     return "\n".join(lines)
 
 
-def _numbered_options(options: Iterable[tuple[str, bool]]) -> list[str]:
-    """``1. label (recommended)`` lines and the tap-or-type line that closes the list."""
+def _numbered_options(
+    options: Iterable[tuple[str, bool]], *, allow_free_text: bool = True
+) -> list[str]:
+    """Number each option and offer a typed reply when the question accepts one."""
     lines = [
         f"{index}. {label}{say(en=' (recommended)', tr=' (önerilen)') if recommended else ''}"
         for index, (label, recommended) in enumerate(options, start=1)
     ]
+    if not allow_free_text:
+        return lines
     lines.append(
         say(
             en="Tap an option, or tell me in your own words.",
