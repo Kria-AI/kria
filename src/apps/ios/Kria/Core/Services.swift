@@ -1541,7 +1541,7 @@ enum KriaClientProtocolContract {
     /// `sceneSets` (KRI-1711) is the chat card, not a renderer: the server sends `scene_set` events only to a build naming it.
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
-    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets", "visualLibraryEditing",
+    static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets", "visualLibraryEditing", "visualSourceCrop",
                                      "sceneSegments"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }

@@ -109,6 +109,8 @@ SECTION_OPS: dict[str, frozenset[str]] = {
             "remove_visual_media",
             "reuse_visual",
             "animate_visuals",
+            "crop_visual",
+            "trim_visual",
             "set_visual_fade",
             "add_motion_block",
             "patch_motion_block",

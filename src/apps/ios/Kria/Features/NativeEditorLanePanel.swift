@@ -8,6 +8,7 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
     @Binding var tab: Tab
     let onDone: () -> Void
     var heading: String? = nil
+    var onBack: (() -> Void)? = nil
     var onAdd: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
     /// Add/Remove labels + ids default to the Visuals panel's; other lanes (Sounds) override them.
@@ -28,6 +29,14 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
             if showsHeader {
                 VStack(spacing: 6) {
                     HStack {
+                        if let onBack {
+                            Button(action: onBack) {
+                                Label("Visuals", systemImage: "chevron.backward")
+                                    .fixedSize(horizontal: true, vertical: false)
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("native-editor-visuals-back")
+                        }
                         Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))
                         Spacer()
                         if let onAdd {

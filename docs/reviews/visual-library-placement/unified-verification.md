@@ -26,3 +26,12 @@ The spoken fixture and device setup are described in [the placement verification
 - Run `OverlayGenerationUITests.testLibraryReuseVariationAndScopedAnimation`, `CreationUITests.testChatOpensANewPictureWithTheRequestedPrompt`, `CreationUITests.testChatUsesTheRequestedUploadAndReturnsToItsTimelinePlacement` and `CreationUITests.testChatAndEditorOpenTheSameVisualLibraryAndImportControls` in Xcode against a connected iPhone.
 - Run `DevicePhotoRenderE2ETests.testSavedPicturesLandOnTheirWords` and `testTwoPictureVersionsFadeIndependentlyInTheExport`. The latter attaches the exported MP4 to the test result.
 - Run `tests/kria/test_scene_chat_postgres.py`, `tests/e2e_suggestions/test_r9_place_generated_image.py` and `tests/routes/test_scene_change.py` with local test PostgreSQL and Redis. The copied-scene case runs the real rendering and replacement workflow with a replayed design.
+
+
+## Returning to Visuals, crop and video trim
+
+The inspector has a persistent **‹ Visuals** button. **Done** still closes the panel. Crop uses the selected placement’s own photo or source frame. Trim opens only for videos and slides the source window without moving the placement on the timeline. Both operations leave the library original intact.
+
+The PostgreSQL chat journeys cropped the second of three photo placements and trimmed the second of two video placements. They checked the first use and the video’s timeline bounds. The phone Save tests cover manual crops on both images and videos in overlay and fullscreen modes. An automatically cropped text strip still reopens with its original whole-picture editing behavior.
+
+To repeat the native output check, generate the spoken fixture above and run `DevicePhotoRenderE2ETests.testCroppedPhotoAndTrimmedVideoKeepTheirOriginalsInTheExport`. The original photo is red on the left and green on the right. The second use crops to the green half. An uploaded movie switches from red to cyan two seconds in. The second use starts at that switch. Sample the same position in all four exported placements. The isolated iPhone UI cases are `NativeVisualTrimUITests` and `OverlayGenerationUITests.testInlineImageApprovalUsesNormalVisualControlsUndoAndSavedReopen`.

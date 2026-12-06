@@ -1764,7 +1764,7 @@ def _compile_overlay_track(
             fingerprint=AssetFingerprint(hex=visual.sha256, byte_count=visual.byte_count),
         )
         width_frac, x_frac, y_frac = _card_placement(card, visual, canvas)
-        crop = _strip_source_crop(card, visual, canvas)
+        crop = None if card.source_crop else _strip_source_crop(card, visual, canvas)
         if crop is not None:
             width_frac, x_frac = card.strip.scale, card.strip.x_frac
             if card.strip.y_frac is not None:
@@ -1790,8 +1790,9 @@ def _compile_overlay_track(
                     fade_in=card.fade and crop is None,
                     fade_out=card.fade and crop is None,
                     editor_style=card.placement_style(),
+                    authored_source_crop=card.source_crop is not None,
                 ),
-                source_crop=crop,
+                source_crop=card.source_crop or crop,
             )
         )
     return TimelineTrack(id="subtitled-overlays", kind="overlay", clips=clips), has_video
@@ -1927,7 +1928,9 @@ def _compile_fullscreen_track(
                     window_end=window_end,
                     fade_in=card.fade,
                     fade_out=card.fade,
+                    authored_source_crop=card.source_crop is not None,
                 ),
+                source_crop=card.source_crop,
             )
         )
         previous_end = window_end
@@ -1980,7 +1983,7 @@ def _compile_video_overlay_clip(
         orientation_degrees=visual.orientation_degrees,
     )
     width_frac, x_frac, y_frac = _card_placement(card, visual, canvas)
-    crop = _strip_source_crop(card, visual, canvas)
+    crop = None if card.source_crop else _strip_source_crop(card, visual, canvas)
     if crop is not None:
         width_frac, x_frac = card.strip.scale, card.strip.x_frac
         if card.strip.y_frac is not None:
@@ -2005,8 +2008,9 @@ def _compile_video_overlay_clip(
             fade_in=card.fade and crop is None,
             fade_out=card.fade and crop is None,
             editor_style=card.placement_style(),
+            authored_source_crop=card.source_crop is not None,
         ),
-        source_crop=crop,
+        source_crop=card.source_crop or crop,
     )
 
 

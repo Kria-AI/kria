@@ -143,6 +143,7 @@ features = [
     "visualBlocks",
     "alphaOverlay",
     "visualVideos",
+    "sourceCrop",
 ]
 helpers["settings"].phone_render_verified_features = features
 status, recipe = helpers["_status"](
@@ -172,3 +173,36 @@ for block in [original, second]:
 plan.editor_visual_blocks = [original, second]
 versioned, _ = helpers["_status"](plan, (source,), tuple(bindings), allow_editor_media=True)
 (out / "visual-uses.json").write_text(json.dumps(versioned))
+
+
+# Two uses of each source. A wrong crop or a lost video in-point changes the sampled color.
+photo = out / "split.png"
+img = Image.new("RGB", (400, 400), "red")
+img.paste("lime", (200, 0, 400, 400))
+img.save(photo)
+movie = out / "split-time.mp4"
+ffmpeg("-f", "lavfi", "-i", "color=c=red:s=400x400:r=30:d=2", "-f", "lavfi", "-i",
+       "color=c=cyan:s=400x400:r=30:d=2", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", str(movie))
+blocks = []
+for path, kind, starts in [(photo, "image", (1, 3)), (movie, "video", (5, 7))]:
+    sha, size = helpers["_fingerprint"](path)
+    source_fields = {"duration_s": 4, "width": 400, "height": 400} if kind == "video" else {}
+    binding = helpers["PhoneVisualBinding"](media_id=str(uuid4()), kind=kind, gcs_path="users/owner/pool/" + path.name,
+                                            generation="203", sha256=sha, byte_count=size, **source_fields)
+    bindings.append(binding)
+    files[binding.render_asset().id] = path.name
+    for use, start in enumerate(starts):
+        block = {**original, "id": str(uuid4()), "asset_id": binding.media_id, "src_gcs_path": binding.gcs_path,
+                 "media_kind": kind, "start_s": start, "end_s": start + 1, "x_frac": 0.5, "y_frac": 0.3, "scale": 0.35}
+        if kind == "image" and use:
+            block["source_crop"] = {"x": 0.5, "y": 0, "width": 0.5, "height": 1}
+        if kind == "video":
+            block.update(source_duration_s=4, trim_start_s=2 * use, trim_end_s=2 * use + 1)
+        blocks.append(block)
+plan.editor_visual_blocks = blocks
+edited, _ = helpers["_status"](plan, (source,), tuple(bindings), allow_editor_media=True)
+(out / "crop-trim.json").write_text(json.dumps(edited))
+manifest = json.loads((out / "e2e.json").read_text())
+manifest["visual_files"] = files
+(out / "e2e.json").write_text(json.dumps(manifest))

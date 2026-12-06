@@ -8251,6 +8251,14 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         # KRI-1264: present only when ON; the editor opens Zoom and Animation for an on-top card,
         # while `visual_editor_style` (fit, and any style on a full-screen card) stays closed.
         capabilities["media_overlay_style"] = True
+    from app.services.client_protocol import current_client_features  # noqa: PLC0415
+
+    if (
+        variant.get("render_destination") in {"device", "phone"}
+        and "visualSourceCrop" in current_client_features()
+        and "sourceCrop" in settings.phone_render_verified_features
+    ):
+        capabilities["visual_source_crop"] = True
     if _visual_block_style_capability(variant, capabilities):
         # KRI-1771: present only when ON; the editor opens Zoom and Animation for a photo or video
         # the creator added (a media Visual block), on top or full screen, on any phone edit.

@@ -487,8 +487,15 @@ class EditRecipeV1(_RecipeModel):
                         and not (placement.fade_in or placement.fade_out)
                         and clip.transform == MediaTransform()
                     )
+                    authored_crop = (
+                        placement is not None
+                        and placement.authored_source_crop
+                        and track.kind == "overlay"
+                        and not placement.pre_crop
+                        and placement.motion == "none"
+                    )
                     if clip.still_layout is not None or (
-                        placement is not None and not cropped_card
+                        placement is not None and not (cropped_card or authored_crop)
                     ):
                         raise ValueError(
                             "a source crop cannot combine with a still card or a visual placement"

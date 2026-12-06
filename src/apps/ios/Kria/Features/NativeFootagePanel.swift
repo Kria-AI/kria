@@ -48,6 +48,13 @@ struct NativeFootagePanel: View {
     /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
     @ViewBuilder private var visualControls: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
+                cropRow.frame(minHeight: 44)
+            } else if session.footageCrop(for: selection) != nil {
+                Button("Reset crop") { session.setFootageCrop(selection, crop: nil) }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            }
+            trimRow
             if !session.rendersOnDevice {
                 let rate = session.footagePlaybackRate(for: selection)
                 NativeLabeledSlider(
@@ -58,13 +65,7 @@ struct NativeFootagePanel: View {
                     accessibilityValue: String(localized: "\(rate, format: .number.precision(.fractionLength(2)))x", comment: "Playback speed multiplier read by VoiceOver"),
                     identifier: "native-editor-visual-playback-rate"
                 )
-                trimRow
-                cropRow.frame(minHeight: 44)
             } else {
-                if session.footageCrop(for: selection) != nil {
-                    Button("Reset crop") { session.setFootageCrop(selection, crop: nil) }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                }
                 if abs(session.footagePlaybackRate(for: selection) - 1) > 0.000_001 {
                     Button("Reset speed") { session.setFootagePlaybackRate(selection, rate: 1) }
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

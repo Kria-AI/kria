@@ -936,6 +936,45 @@ def _editable_visual_cards(job: Any, variant: dict) -> list[dict]:
     ]
 
 
+def _visual_trim_limit(job: Any, row: dict) -> float | None:
+    if (row.get("media_kind") or row.get("kind")) != "video":
+        return None
+    duration = row.get("source_duration_s") or row.get("clip_duration_s")
+    if duration is None:
+        from app.services.phone_sources import PHONE_VISUALS_FIELD
+
+        duration = next(
+            (
+                v.get("duration_s")
+                for v in (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD, [])
+                if v.get("kind") == "video" and v.get("gcs_path") == row.get("src_gcs_path")
+            ),
+            None,
+        )
+    if not isinstance(duration, (int, float)):
+        return None
+    limit = duration - (row["end_s"] - row["start_s"]) * (row.get("playback_rate") or 1.0)
+    return max(0.0, limit) if limit >= -1e-6 else None
+
+
+def add_visual_framing_actions(snapshot: dict, job: Any, variant: dict) -> None:
+    actions = snapshot.get("visual_media_actions")
+    if not actions:
+        return
+    eligible = [*_removable_visual_media(job, variant), *_editable_visual_cards(job, variant)]
+    if (
+        eligible
+        and "sourceCrop" in settings.phone_render_verified_features
+        and "crop_visual" not in actions
+    ):
+        actions.append("crop_visual")
+    limits = {r["id"]: stop for r in eligible if (stop := _visual_trim_limit(job, r)) is not None}
+    if limits:
+        snapshot["visual_trim_limits"] = limits
+        if "trim_visual" not in actions:
+            actions.append("trim_visual")
+
+
 def _can_animate_card(caps: dict, card: dict) -> bool:
     return bool(
         caps.get("visual_editor_style")
@@ -2333,6 +2372,10 @@ def build_editor_snapshot(
             and "animate_visuals" not in actions
         ):
             actions.append("animate_visuals")
+    from app.services.client_protocol import current_client_features
+
+    if "visualSourceCrop" in current_client_features():
+        add_visual_framing_actions(snapshot, job, variant)
     if "animate_visuals" in snapshot.get("visual_media_actions", []):
         snapshot["visual_animation_target_ids"] = [
             row["id"]
@@ -3439,6 +3482,33 @@ def _op_edit_visual_uses(state: _DraftState, op: dict[str, Any]) -> None:
                 from app.agents.editor_ops_v2.overlays import _check_fullscreen
 
                 _check_fullscreen(state, [new])
+        elif op["op"] in ("crop_visual", "trim_visual"):
+            if len(targets) != 1:
+                raise ValueError("Choose one placement")
+            row = (cards or rows)[0]
+            if op["op"] == "crop_visual":
+                from app.kria.recipes import NormalizedSourceCrop
+
+                if "sourceCrop" not in settings.phone_render_verified_features:
+                    raise ValueError("Crop is unavailable for this edit")
+                row["source_crop"] = NormalizedSourceCrop.model_validate(
+                    op.get("source_crop")
+                ).model_dump()
+            else:
+                start = op.get("source_start_s")
+                limit = _visual_trim_limit(state.job, row)
+                if (
+                    limit is None
+                    or type(start) not in (int, float)
+                    or not math.isfinite(start)
+                    or not 0 <= start <= limit + 1e-6
+                ):
+                    raise ValueError("Choose a source window within this video")
+                prefix = "clip_trim" if cards else "trim"
+                row[f"{prefix}_start_s"] = start
+                row[f"{prefix}_end_s"] = start + (row["end_s"] - row["start_s"]) * (
+                    row.get("playback_rate") or 1.0
+                )
         else:
             caps = _editor_capabilities(state.job, state.variant)
             phase = op.get("phase")
@@ -4182,6 +4252,8 @@ def _op_patch_sfx(state: _DraftState, op: dict[str, Any]) -> None:
 _OP_HANDLERS: dict[str, OpHandler] = {
     "reuse_visual": _op_edit_visual_uses,
     "animate_visuals": _op_edit_visual_uses,
+    "crop_visual": _op_edit_visual_uses,
+    "trim_visual": _op_edit_visual_uses,
     "remove_visual_media": _op_remove_visual_media,
     "edit_text": _op_edit_text,
     "patch_text_style": _op_patch_text_style,

@@ -893,7 +893,41 @@ SCENARIOS.append(
     )
 )
 
+
+def _saved_library_video(variant: dict[str, Any]) -> None:
+    _saved_library_picture(variant)
+    variant["visual_blocks"][0].update(
+        media_kind="video", source_duration_s=8, src_gcs_path="users/test/pool/movie.mp4"
+    )
+
+
+SCENARIOS.append(
+    Scenario(
+        "visual_trim",
+        "Start the placed movie two seconds into its source.",
+        [{"op": "trim_visual"}],
+        [{"op": "trim_visual", "target_ids": ["photo-1"], "source_start_s": 2}],
+        variant=_saved_library_video,
+        caps={"visual_blocks": True},
+    )
+)
+
 PHONE_OP_PROBES: list[Scenario] = [
+    Scenario(
+        "clip_crop",
+        "Crop the placed photo to its left half.",
+        [{"op": "crop_visual", "field": "source_crop"}],
+        [
+            {
+                "op": "crop_visual",
+                "target_ids": ["photo-1"],
+                "source_crop": {"x": 0, "y": 0, "width": 0.5, "height": 1},
+            }
+        ],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True},
+        suffix="placed",
+    ),
     Scenario(
         "visual_library_edits",
         "Fade in this photo.",
@@ -1284,6 +1318,13 @@ def build(scenario: Scenario) -> dict[str, Any]:
                 mock.patch.object(editor, "split_screen_available", lambda *_: True)
             )
         snapshot = editor.build_editor_snapshot(job, variant, clip_context=context)
+        if scenario.group == "visual_trim" or (
+            scenario.group == "clip_crop" and scenario.suffix == "placed"
+        ):
+            stack.enter_context(
+                mock.patch.object(editor.settings, "phone_render_verified_features", ["sourceCrop"])
+            )
+            editor.add_visual_framing_actions(snapshot, job, variant)
         if scenario.group == "visual_library_edits" and scenario.suffix == "review":
             # The planner resolves the asset from the owned project for a supporting sending build.
             snapshot["visual_media_actions"].append("request_visual_variation")

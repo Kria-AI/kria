@@ -184,7 +184,7 @@ async def test_chat_can_regenerate_only_a_reused_scene(world, rig):
     from app.services.client_protocol import set_client_features
 
     _, original = await sc.placed(world)
-    set_client_features(["sceneSets", "visualLibraryEditing"])
+    set_client_features(["sceneSets", "visualLibraryEditing", "visualSourceCrop"])
     with sync_session() as db:
         asset_id = str(db.get(GeneratedMediaOperation, uuid.UUID(original.operation_id)).asset_id)
     request = await sc.chat(
@@ -654,7 +654,7 @@ async def test_chat_can_review_one_of_two_uses_without_spending_or_replacing_the
     from app.models import CreationThreadEvent, PlanItemAsset
     from app.services.client_protocol import set_client_features
 
-    set_client_features(["sceneSets", "visualLibraryEditing"])
+    set_client_features(["sceneSets", "visualLibraryEditing", "visualSourceCrop"])
     # Keep the unrelated scene suggestion worker offline after the draft is staged.
     monkeypatch.setattr(
         "app.tasks.scene_sets.enqueue_planned_scene_set", lambda *args, **kwargs: None
@@ -763,7 +763,7 @@ async def test_chat_can_review_one_of_two_uses_without_spending_or_replacing_the
     monkeypatch.setattr(
         settings,
         "phone_render_verified_features",
-        [*settings.phone_render_verified_features, "cardStyle"],
+        [*settings.phone_render_verified_features, "cardStyle", "sourceCrop"],
     )
 
     async def ask(message, operation):
@@ -819,4 +819,70 @@ async def test_chat_can_review_one_of_two_uses_without_spending_or_replacing_the
     )
     assert all(c["editor_style"]["animation"]["loop"] == "float" for c in all_)
     assert all_[-1]["editor_style"]["animation"]["entrance"] == "fade"
+    crop = {"x": 0.5, "y": 0, "width": 0.5, "height": 1}
+    cropped = await ask(
+        "Crop just the second harbor photo to its right half.",
+        {"op": "crop_visual", "target_ids": ["second-use"], "source_crop": crop},
+    )
+    assert next(c for c in cropped if c["id"] == "second-use")["source_crop"] == crop
+    assert not any(c.get("source_crop") for c in cropped if c["id"] != "second-use")
+
     assert len(chain.operations(world)) == count
+
+
+async def test_chat_trims_only_the_requested_video_use(world, rig, monkeypatch):
+    from app.services.client_protocol import set_client_features
+
+    set_client_features(["sceneSets", "visualLibraryEditing", "visualSourceCrop"])
+    monkeypatch.setattr(
+        "app.tasks.scene_sets.enqueue_planned_scene_set", lambda *args, **kwargs: None
+    )
+    with sync_session() as db:
+        job = db.get(Job, world.job_id)
+        plan = copy.deepcopy(job.assembly_plan)
+        variant = plan["variants"][0]
+        variant["media_overlays"] = [
+            {
+                "id": key,
+                "kind": "video",
+                "src_gcs_path": "users/owner/harbor.mp4",
+                "display_mode": "pip",
+                "start_s": start,
+                "end_s": start + 1,
+                "scale": 0.35,
+                "clip_duration_s": 5,
+                "clip_trim_start_s": 0,
+            }
+            for key, start in [("harbor-first", 1), ("harbor-second", 4)]
+        ]
+        job.assembly_plan = plan
+        db.commit()
+    result = await sc.chat(
+        world,
+        rig,
+        {
+            "message": "Start the second harbor video two seconds into its source.",
+            "copilot": {
+                "intent": "edit",
+                "confidence": 0.95,
+                "reply": "Updated the second video.",
+                "claimed_ops": ["trim_visual"],
+                "ops": [
+                    {"op": "trim_visual", "target_ids": ["harbor-second"], "source_start_s": 2}
+                ],
+            },
+        },
+    )
+    assert result["status"] == "completed"
+    with sync_session() as db:
+        draft = db.scalar(
+            select(CreatorEditDraft)
+            .where(CreatorEditDraft.thread_id == world.thread_id)
+            .order_by(CreatorEditDraft.draft_revision.desc())
+            .limit(1)
+        )
+        assert draft is not None, result
+        first, second = draft.snapshot_json["editor_payload"]["media_overlays"]
+        assert first["clip_trim_start_s"] == 0
+        assert (second["start_s"], second["end_s"]) == (4, 5)
+        assert (second["clip_trim_start_s"], second["clip_trim_end_s"]) == (2, 3)

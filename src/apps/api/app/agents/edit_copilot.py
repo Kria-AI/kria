@@ -186,7 +186,7 @@ log = structlog.get_logger()
 # snapshot offers the `scene` family, so every other prompt is byte-identical.
 # v141 (KRI-1730): SCENES FROM CHAT says the scene she names is made at once and the other ideas
 # wait for her pick (Emir, 2026-12-03), instead of "nothing is made before she picks".
-EDIT_COPILOT_PROMPT_VERSION = "2026-12-06-v142"
+EDIT_COPILOT_PROMPT_VERSION = "2026-12-06-v143"
 _CONFIDENCE_CLARIFY_THRESHOLD = 0.55
 # Coupled surfaces: prompts/edit_copilot.txt operation-budget prose and the
 # eval structural gate (tests/evals/runners/structural.py imports this).
@@ -300,6 +300,8 @@ _VISUAL_MEDIA_OPS = {
     "review_library_visuals",
     "request_new_picture",
     "reuse_visual",
+    "crop_visual",
+    "trim_visual",
     "animate_visuals",
     "request_visual_variation",
 }
@@ -418,6 +420,8 @@ _OP_REQUIRED: dict[str, frozenset[str]] = {
     "remove_camera_effect": frozenset({"camera_effect_index"}),
     "set_transition": frozenset({"boundary_index", "transition"}),
     "reuse_visual": frozenset({"target_ids", "at_s"}),
+    "crop_visual": frozenset({"target_ids", "source_crop"}),
+    "trim_visual": frozenset({"target_ids", "source_start_s"}),
     "animate_visuals": frozenset({"target_ids", "phase", "preset_id"}),
     "request_visual_variation": frozenset({"target_ids"}),
     "review_library_visuals": frozenset({"asset_ids"}),
@@ -508,6 +512,8 @@ _OP_FIELDS: dict[str, frozenset[str]] = {
     "remove_camera_effect": frozenset({"camera_effect_index"}),
     "set_transition": frozenset({"boundary_index", "transition", "duration_s"}),
     "reuse_visual": frozenset({"target_ids", "at_s"}),
+    "crop_visual": frozenset({"target_ids", "source_crop"}),
+    "trim_visual": frozenset({"target_ids", "source_start_s"}),
     "animate_visuals": frozenset({"target_ids", "phase", "preset_id"}),
     "request_visual_variation": frozenset({"target_ids", "prompt"}),
     "review_library_visuals": frozenset({"asset_ids"}),
@@ -685,6 +691,11 @@ _DIRECTOR_OPERATION_EXAMPLES: tuple[tuple[str, str], ...] = (
     ("remove_motion_block", '{"op":"remove_motion_block","motion_id":"motion_1"}'),
     ("request_new_picture", '{"op":"request_new_picture","prompt":"A harbor at sunrise"}'),
     ("review_library_visuals", '{"op":"review_library_visuals","asset_ids":["photo_1"]}'),
+    (
+        "crop_visual",
+        '{"op":"crop_visual","target_ids":["media_1"],"source_crop":{"x":0.5,"y":0,"width":0.5,"height":1}}',
+    ),
+    ("trim_visual", '{"op":"trim_visual","target_ids":["media_1"],"source_start_s":2}'),
     ("reuse_visual", '{"op":"reuse_visual","target_ids":["media_1"],"at_s":2}'),
     (
         "animate_visuals",
@@ -2017,6 +2028,13 @@ def _format_snapshot(snapshot: dict) -> str:
                 "Project visual library (copy asset ids): " + json.dumps(pool, ensure_ascii=False)
             )
         lines.append("visual_media_actions: " + ", ".join(actions))
+        if limits := snapshot.get("visual_trim_limits"):
+            lines.append(
+                "Trim changes only the source start. Latest allowed source start per video use: "
+                + json.dumps(limits)
+            )
+        if "crop_visual" in actions:
+            lines.append("Crop one use in normalized upright coordinates from the top left.")
         lines.append(
             "Eligible for prompt review (placement IDs): "
             + ", ".join(snapshot.get("variation_targets", {}))
@@ -6496,6 +6514,30 @@ def _coerce_payload(
                 ),
             )
             return None
+        if name in ("crop_visual", "trim_visual"):
+            if len(targets) != 1:
+                state.invalid_value()
+                return None
+            if name == "crop_visual":
+                from app.kria.recipes import NormalizedSourceCrop
+
+                try:
+                    rect = NormalizedSourceCrop.model_validate(out.get("source_crop"))
+                except ValueError:
+                    state.invalid_value()
+                    return None
+                return {"target_ids": targets, "source_crop": rect.model_dump()}
+            start = out.get("source_start_s")
+            if (
+                type(start) not in (int, float)
+                or not math.isfinite(start)
+                or start < 0
+                or targets[0] not in snapshot.get("visual_trim_limits", {})
+                or start > snapshot["visual_trim_limits"][targets[0]] + 1e-6
+            ):
+                state.invalid_value()
+                return None
+            return {"target_ids": targets, "source_start_s": start}
         if name == "reuse_visual":
             at = out.get("at_s")
             if (

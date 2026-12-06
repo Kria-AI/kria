@@ -343,7 +343,7 @@ import XCTest
 
         // Reopened: what was left over is still made and can be placed; nothing is asked for again.
         app.buttons["native-editor-tool-visuals"].tap()
-        if app.buttons["native-editor-add-another-visual"].exists { app.buttons["native-editor-add-another-visual"].tap() }
+        if app.buttons["native-editor-visuals-back"].exists { app.buttons["native-editor-visuals-back"].tap() }
         if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["native-editor-generate-media"].tap()
         XCTAssertTrue(use(1).waitForExistence(timeout: 10))
@@ -551,6 +551,17 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Edit"].exists)
         XCTAssertFalse(app.staticTexts["Preview unavailable"].exists)
+        let crop = app.buttons["native-editor-footage-crop"]
+        XCTAssertTrue(crop.waitForExistence(timeout: 5))
+        for _ in 0..<4 where !crop.isHittable { scroll.swipeUp() }
+        crop.tap()
+        XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
+        app.buttons["native-editor-crop-done"].tap()
+        XCTAssertFalse(app.buttons["native-editor-footage-trim"].exists)
+        app.buttons["native-editor-visuals-back"].tap()
+        XCTAssertTrue(app.buttons["visuals-library-tab-inVideo"].waitForExistence(timeout: 5))
+        app.buttons["visuals-library-tab-inVideo"].tap()
+        app.buttons["visuals-placement-DCC14763-5702-4AE3-8510-8C72845E6B15"].tap()
         let editShot = XCTAttachment(screenshot: app.screenshot())
         editShot.name = "ordinary-image-edit-controls"
         editShot.lifetime = .keepAlways
@@ -563,8 +574,8 @@ import XCTest
         app.buttons["native-editor-redo"].tap()
         XCTAssertTrue(block.exists)
         app.buttons["native-editor-tool-visuals"].tap()
-        if app.buttons["native-editor-add-another-visual"].exists {
-            app.buttons["native-editor-add-another-visual"].tap()
+        if app.buttons["native-editor-visuals-back"].exists {
+            app.buttons["native-editor-visuals-back"].tap()
         }
         app.buttons["visuals-library-tab-inVideo"].tap()
         app.buttons["visuals-placement-DCC14763-5702-4AE3-8510-8C72845E6B15"].tap()

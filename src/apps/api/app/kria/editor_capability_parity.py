@@ -207,18 +207,15 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     "clip_crop": _g(
         "agent_ops",
         "setFootageCrop",
-        ("patch_slots",),
+        ("patch_slots", "crop_visual"),
         fields=("source_crop",),
     ),
     # KRI-1769: Trim slides which source seconds a placed uploaded video plays (`clip_trim_start_s`
     # on a picture card, `trim_start_s` on a media visual block); its Timing stays put.
     "visual_trim": _g(
-        "agent_unsupported",
+        "agent_ops",
         "setFootageTrim",
-        reason="No op writes a placed video's source window: patch_overlay patches only timing, "
-        "position, scale and display (PATCHABLE), and picture blocks are placed, timed and "
-        "styled by hand (visual_blocks_and_motion). The editor offers Trim only on a "
-        "cloud-rendered edit for now.",
+        ("trim_visual",),
     ),
     "clip_duplicate": _g(
         "agent_ops", "duplicateSelectedClip", ("duplicate_clip",), fields=("slot_index",)

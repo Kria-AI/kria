@@ -68,10 +68,12 @@ final class NativeVisualTrimUITests: XCTestCase {
         let marked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trim.label.contains("Trimmed") }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 5), .completed, "the row says the video is trimmed: \(trim.label)")
 
-        let display = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Display'")).firstMatch
-        reveal(display, in: app)
-        display.tap()
-        app.buttons["Fullscreen"].tap()
+        let handle = app.descendants(matching: .any)["native-editor-panel-resize"].firstMatch
+        let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 10))
+        grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -180)))
+        let fullscreen = app.segmentedControls["native-editor-visual-display"].buttons["Fullscreen"]
+        reveal(fullscreen, in: app)
+        fullscreen.tap()
         saved = try paperMedia(app)
         XCTAssertEqual(saved["display_mode"] as? String, "fullscreen")
         XCTAssertEqual(number(saved["trim_start_s"]) ?? -1, trimStart, accuracy: 0.000_001, "switching to Fullscreen keeps the trim")
@@ -91,8 +93,7 @@ final class NativeVisualTrimUITests: XCTestCase {
         add(after)
     }
 
-    /// The phone path keeps Trim closed until a phone Save round trip proves it (the next slice).
-    func testPhoneRenderedVisualsDoNotOfferTrimYet() {
+    func testPhoneRenderedVideoOffersCropTrimAndBackToVisuals() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-source-text",
                                "-ui-testing-editor-device"]
@@ -101,6 +102,23 @@ final class NativeVisualTrimUITests: XCTestCase {
         XCTAssertTrue(visual.waitForExistence(timeout: 20))
         visual.tap()
         XCTAssertTrue(app.sliders["native-editor-visual-zoom"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["native-editor-footage-trim"].exists)
+        let trim = app.buttons["native-editor-footage-trim"]
+        XCTAssertTrue(trim.isEnabled)
+        reveal(trim, in: app)
+        trim.tap()
+        XCTAssertTrue(app.staticTexts["kria-source-window-label"].waitForExistence(timeout: 10))
+        app.buttons["native-editor-range-done"].tap()
+        let crop = app.buttons["native-editor-footage-crop"]
+        reveal(crop, in: app)
+        crop.tap()
+        XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
+        let area = app.otherElements.matching(NSPredicate(format: "label == %@", "Crop area")).firstMatch
+        XCTAssertTrue(area.exists)
+        area.pinch(withScale: 1.7, velocity: 1)
+
+        XCTAssertTrue(app.buttons["native-editor-crop-done"].waitForExistence(timeout: 5))
+        app.buttons["native-editor-crop-done"].tap()
+        app.buttons["native-editor-visuals-back"].tap()
+        XCTAssertTrue(app.buttons["visuals-library-tab-inVideo"].waitForExistence(timeout: 5))
     }
 }

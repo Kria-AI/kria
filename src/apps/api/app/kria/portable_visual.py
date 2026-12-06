@@ -67,6 +67,7 @@ class VisualMediaPlacement(BaseModel):
     # KRI-1264: a phone Talking card's zoom and animation (`VisualMediaPlacement.editorStyle` on
     # the device). Omitted while None, so every placement that predates it keeps its bytes.
     editor_style: VisualEditorStyle | None = None
+    authored_source_crop: bool = False
 
     @model_validator(mode="after")
     def window(self):
@@ -79,6 +80,8 @@ class VisualMediaPlacement(BaseModel):
     @model_serializer(mode="wrap")
     def _omit_unstyled(self, handler: SerializerFunctionWrapHandler) -> dict:
         payload = handler(self)
+        if not self.authored_source_crop:
+            payload.pop("authored_source_crop", None)
         if self.editor_style is None:
             payload.pop("editor_style", None)
         return payload

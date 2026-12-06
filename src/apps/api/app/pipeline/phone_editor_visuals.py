@@ -8,7 +8,14 @@ from typing import Any
 from app.agents._schemas.visual_block import MediaBlock
 from app.agents._schemas.visual_editor import VisualAnimation, VisualEditorStyle
 from app.kria.portable_visual import VisualMediaPlacement
-from app.kria.recipes import AssetFingerprint, MediaAsset, MediaSize, TimelineClip, TimelineTrack
+from app.kria.recipes import (
+    AssetFingerprint,
+    MediaAsset,
+    MediaSize,
+    NormalizedSourceCrop,
+    TimelineClip,
+    TimelineTrack,
+)
 from app.kria.render_assets import VisualRenderAsset
 from app.services.phone_sources import PhoneVisualBinding, require_bound_visual
 
@@ -66,7 +73,6 @@ def _require_plain_media(block: MediaBlock) -> None:
         or block.transition_out != "cut"
         or block.audio_policy.base != "continue"
         or block.audio_policy.sfx != "continue"
-        or block.source_crop is not None
         or block.playback_rate not in {None, 1}
         # KRI-1771 opens zoom and animation only; a tilt stays behind `card_tilt_supported`.
         or (block.editor_style is not None and block.editor_style.rotation_deg != 0)
@@ -158,12 +164,18 @@ def compile_editor_media_track(
                 id=f"editor-media-{block.id}",
                 source_asset_id=asset.id,
                 source_start=trim_start,
+                source_crop=(
+                    NormalizedSourceCrop.model_validate(block.source_crop.model_dump())
+                    if block.source_crop
+                    else None
+                ),
                 source_duration=source_duration,
                 timeline_start=block.start_s,
                 rate=1,
                 volume=0,
                 visual_placement=VisualMediaPlacement(
                     order=order,
+                    authored_source_crop=block.source_crop is not None,
                     contain=block.transform.fit_mode == "contain",
                     focal_x=block.transform.focal_x,
                     focal_y=block.transform.focal_y,

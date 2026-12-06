@@ -2909,8 +2909,13 @@ async def _attach_visual_variations(
         else None
     )
     stamp = event.payload if event and isinstance(event.payload, dict) else {}
-    if "visualLibraryEditing" not in parse_client_features(stamp.get("client_features")):
+    features = parse_client_features(stamp.get("client_features"))
+    if "visualLibraryEditing" not in features:
         return
+    if "visualSourceCrop" in features:
+        from app.services.kria_editor_ops import add_visual_framing_actions
+
+        add_visual_framing_actions(snapshot, job, variant)
     if can_place or can_place_scenes:
         sources = (
             await db.execute(

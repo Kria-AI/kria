@@ -2426,7 +2426,7 @@ enum EditorOpenIntent { case warm, open }
             variantKey = "initial"
             rendersOnDevice = true
             guidedRevisionNumber = 3
-            for key in ["visual_blocks", "visual_editor_style", "text_elements"] {
+            for key in ["visual_blocks", "visual_editor_style", "visual_source_crop", "text_elements"] {
                 document.capabilities[key] = EditorCapability(editable: true)
             }
             cleanDocument.capabilities = document.capabilities
@@ -11008,10 +11008,11 @@ enum EditorOpenIntent { case warm, open }
             guard let clip = timelineClips.first(where: { $0.id.uuidString == selection.id }) else { return nil }
             source = clip.sourceClipIndex.flatMap { resolvedSources?[$0] }
             time = clip.trimIn
-        case .mediaOverlay:
-            source = mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
-                ?? resolvedMedia["overlay:" + selection.id]
-        case .visualBlock: source = resolvedMedia["visual:" + selection.id] ?? authoredVisualSources["visual:" + selection.id]
+        case .mediaOverlay, .visualBlock:
+            guard let url = footageSourceURL(for: selection) else { return nil }
+            let raw = visualRaw(selection) ?? [:]
+            time = (raw["trim_start_s"] ?? raw["clip_trim_start_s"] ?? raw["source_start_s"])?.numberValue ?? 0
+            return await KriaCropFrameLoader.image(at: url, time: time)
         default: source = nil
         }
         guard let url = source?.url else { return nil }

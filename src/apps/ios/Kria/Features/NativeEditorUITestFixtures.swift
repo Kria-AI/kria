@@ -537,7 +537,7 @@ enum NativeEditorUITestFixtures {
         ], rootExtras: ["editor_capabilities": .object([
             "text_elements": .bool(true), "timeline": .bool(true), "visual_blocks": .bool(true),
             "camera_effects": .bool(true), "motion_scenes": .bool(true), "caption_editor_style": .bool(true),
-            "visual_editor_style": .bool(true)])])
+            "visual_editor_style": .bool(true), "visual_source_crop": .bool(true)])])
     }
 
     static let gamedaySavedKey = "native-editor-gameday-saved"

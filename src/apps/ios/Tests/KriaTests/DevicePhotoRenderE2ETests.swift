@@ -59,6 +59,22 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
         add(movie)
     }
 
+    func testCroppedPhotoAndTrimmedVideoKeepTheirOriginalsInTheExport() async throws {
+        let input = try inputDirectory(visualLibraryFixture: true)
+        guard FileManager.default.fileExists(atPath: input.appendingPathComponent("crop-trim.json").path) else { throw XCTSkip("Supply the visual crop and trim fixture") }
+        let frames = try await render(status: "crop-trim.json", input: input, bindsFootage: true,
+            output: "crop-trim", at: ["photo": 1.5, "crop": 3.5, "video": 5.5, "trim": 7.5],
+            expectsNarrationAudio: true, requiredEffectiveCapabilities: [.sourceCrop, .stillImages, .visualVideos])
+        func left(_ name: String) throws -> RGB { pixel(try XCTUnwrap(frames[name]), x: 460, y: 576) }
+        XCTAssertTrue(isColor(try left("photo"), [255, 0, 0]), "Unedited photo keeps its red left side")
+        XCTAssertTrue(isColor(try left("crop"), [0, 255, 0]), "The cropped use shows only the green right side")
+        XCTAssertTrue(isColor(try left("video"), [255, 0, 0]), "Unedited video starts on red")
+        let trimmed = try left("trim")
+        // A cyan source frame has strong green and blue. The video decoder's color matrix
+        // can leave more red than the PNG photo path. Neither the red first half nor the blue base qualifies.
+        XCTAssertTrue(trimmed[1] > 215 && trimmed[2] > 215 && trimmed[0] < 85, "Expected cyan, got \(trimmed)")
+    }
+
     func testServerCompiledVisualsRenderOnTheIPhone() async throws {
         let input = try inputDirectory()
         let frames = try await render(status: "status.json", input: input, bindsFootage: true, output: "device-render",

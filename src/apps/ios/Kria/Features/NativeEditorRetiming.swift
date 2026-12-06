@@ -121,6 +121,10 @@ extension NativeEditorSession {
         // KRI-1136: tilt only exists where the server explicitly lists `clips.tilt`.
         if operation == "tilt" { return canTiltClips }
         if operation == "dim" { return canDimClips }
+        if rendersOnDevice, [.visualBlocks, .mediaOverlays, .phoneTimedCards].contains(section) {
+            if operation == "source_window" { return canEdit(section) }
+            if operation == "source_crop" { return canEdit(section) && canEdit("visual_source_crop") }
+        }
         guard !rendersOnDevice else { return false }
         let clipKeys: [String] = section == .timeline ? ["clips.\(operation)"] : []
         return canEditOperation(keys + clipKeys + [section.rawValue], section: section)
@@ -363,17 +367,19 @@ extension NativeEditorSession {
         var sourceDuration: Double?
     }
 
-    /// Nil for anything but a placed uploaded video: a photo, a montage block, a Talking timed card or a scene the
+    /// Nil for anything but a placed uploaded video: a photo, a montage block or a scene the
     /// take pauses for has no source window to choose here.
     private func footageTrimTarget(_ selection: EditorSelection) -> FootageTrimTarget? {
         let raw: [String: JSONValue], length: Double, keys: (start: String, end: String, duration: String)
         switch selection.kind {
         case .mediaOverlay:
-            guard mediaOverlaySection(id: selection.id) == .mediaOverlays, !isSceneSegment(selection),
+            guard !isSceneSegment(selection),
                   let card = mediaOverlay(id: selection.id) else { return nil }
             raw = card.raw
             length = card.endS - card.startS
-            keys = ("clip_trim_start_s", "clip_trim_end_s", "clip_duration_s")
+            keys = mediaOverlaySection(id: selection.id) == .phoneTimedCards
+                ? ("source_start_s", "source_end_s", "source_duration_s")
+                : ("clip_trim_start_s", "clip_trim_end_s", "clip_duration_s")
         case .visualBlock:
             guard let block = document.visualBlocks.first(where: { $0.id == selection.id }), block.kind == "media" else { return nil }
             raw = block.raw
@@ -391,9 +397,7 @@ extension NativeEditorSession {
         )
     }
 
-    /// Why Trim cannot be used on this visual, or nil when it can. Open under the same gate as the visual's Crop:
-    /// the lane is editable and the cloud renders the edit. The phone path stays closed until a phone Save round
-    /// trip proves it, although the phone compiler already reads the keys.
+    /// Trim is available only for an editable placement of a video.
     func footageTrimBlockedReason(for selection: EditorSelection) -> String? {
         guard footageTrimTarget(selection) != nil else {
             let raw = visualRaw(selection)

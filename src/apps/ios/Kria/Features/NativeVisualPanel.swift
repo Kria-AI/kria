@@ -122,7 +122,7 @@ struct NativeVisualPanel: View {
     }
     private var hasLibraryContent: Bool { !session.visualLibrary.isEmpty || !placedItems.isEmpty }
     private var addAction: (() -> Void)? {
-        if selected != nil { return { openLibrary() } }
+        if selected != nil { return nil }
         guard !showsGenerator, panelDrafts.visualCategory == .media, hasLibraryContent else { return nil }
         return { showsTools = false; adding.toggle() }
     }
@@ -134,6 +134,10 @@ struct NativeVisualPanel: View {
 
     private func openLibrary() {
         editingText = false
+        showsGenerator = false
+        showsTools = false
+        adding = false
+        panelDrafts.visualCategory = .media
         session.endTransaction()
         session.select(nil)
         panelDrafts.visualTab = .edit
@@ -144,9 +148,9 @@ struct NativeVisualPanel: View {
     private var lanePanel: some View {
         NativeEditorLanePanel(title: "Visuals", tabs: editorTabs, tab: $panelDrafts.visualTab, onDone: {
             editingText = false; session.endTransaction(); onDone()
-        }, heading: editorHeading ?? String(localized: "Visuals"), onAdd: addAction,
+        }, heading: editorHeading ?? String(localized: "Visuals"), onBack: selected == nil ? nil : { openLibrary() }, onAdd: addAction,
             onDelete: removeAction, addLabel: String(localized: "Add visuals"),
-            addID: selected == nil ? "visuals-add-sources" : "native-editor-add-another-visual",
+            addID: "visuals-add-sources",
             showsHeader: !showsGenerator || selected != nil) {
             VStack(spacing: 12) {
                 if session.isAddingVisual && !placing { ProgressView("Opening visual…").frame(minHeight: 44) }
@@ -893,16 +897,17 @@ struct NativeVisualPanel: View {
         if let selected {
             VStack(spacing: 8) {
                 if mediaSelected {
-                    NativeEditorMenuRow(title: String(localized: "Display", comment: "Visual placement: overlay or fullscreen"), value: displayMode == "overlay" ? String(localized: "Overlay") : String(localized: "Fullscreen")) {
-                        Button("Overlay") {
-                            if selected.kind == .mediaOverlay { session.setMediaOverlayDisplayMode(id: selected.id, mode: "pip") }
-                            else { session.setVisualBlockDisplayMode(id: selected.id, mode: "overlay") }
-                        }
-                        Button("Fullscreen") {
-                            if selected.kind == .mediaOverlay { session.setMediaOverlayDisplayMode(id: selected.id, mode: "fullscreen") }
-                            else { session.setVisualBlockDisplayMode(id: selected.id, mode: "fullscreen") }
-                        }
+                    NativeFootagePanel(session: session, selection: selected)
+                    Picker("Display", selection: Binding(get: { displayMode }, set: { mode in
+                        if selected.kind == .mediaOverlay {
+                            session.setMediaOverlayDisplayMode(id: selected.id, mode: mode == "overlay" ? "pip" : mode)
+                        } else { session.setVisualBlockDisplayMode(id: selected.id, mode: mode) }
+                    })) {
+                        Text("Overlay").tag("overlay")
+                        Text("Fullscreen").tag("fullscreen")
                     }
+                    .pickerStyle(.segmented).frame(minHeight: 44)
+                    .accessibilityIdentifier("native-editor-visual-display")
                     if displayMode == "fullscreen" {
                         NativeEditorMenuRow(title: String(localized: "Fit", comment: "Visual fit setting: whole frame or fill"), value: style["fit_mode"] == .string("contain") ? String(localized: "Fit", comment: "Video shape option: show whole frame with black bars") : String(localized: "Fill", comment: "Video shape option: fill the frame, cropping edges")) {
                             Button("Fill") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("cover")) }
@@ -940,9 +945,6 @@ struct NativeVisualPanel: View {
                     } else {
                         Text("This saved composition keeps its original animation.").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                     }
-                }
-                if mediaSelected {
-                    NativeFootagePanel(session: session, selection: selected)
                 }
             }.disabled(!canEditSelection)
             if !canEditSelection {
