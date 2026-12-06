@@ -599,7 +599,7 @@ def row_spec(row: dict[str, Any], rec: dict[str, Any]) -> SceneSpec:
 def windows_held(
     sets: dict[str, Any], set_id: str, scene_id: str
 ) -> tuple[tuple[float, float], ...]:
-    """The windows the thread's other scenes being made hold now, on the take clock (KRI-1731):
+    """The windows the thread's other scenes being made hold now, on the set's clock (KRI-1731):
     an idea its proposed window, an own prompt the window booked for its attempt (or recorded
     with its operation). A ready scene is a card in the draft, which the backend reads itself; a
     failed or undone one holds nothing."""
