@@ -2,7 +2,7 @@ import KriaMediaEngine
 import SwiftUI
 
 /// The In / Out / Loop effect cards, preview toggle and speed slider. The Text panel and the
-/// caption panel's Animation tab both draw this, so text and captions offer the same motion.
+/// caption and visual panels share this picker. Media cards sample the visual renderer.
 struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
     enum Phase: String, CaseIterable {
         case entrance = "In", exit = "Out", loop = "Loop"
@@ -28,6 +28,8 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
     let phases: [String: JSONValue]
     /// `native-editor-text-animation` gives `…-phase-In` tabs and `…-preview-toggle`.
     let identifierPrefix: String
+    var media = false
+    var mixedKeys: Set<String> = []
     var speedNote: String?
     let usesAccessibilityLayout: Bool
     let onEffect: (_ phase: String, _ effect: String) -> Void
@@ -39,11 +41,17 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
     private var speed: Double { phases["speed"]?.numberValue ?? 1 }
     private var selectedEffect: String { phases[phase.key]?.stringValue ?? "none" }
 
+    private var effects: [(value: String, title: String)] {
+        if !media || phase == .loop { return phase.effects }
+        return [("none", String(localized: "None", comment: "Animation: no effect")), ("fade", String(localized: "Fade")),
+                ("pop", String(localized: "Pop")), ("slide", String(localized: "Slide")), ("zoom", String(localized: "Zoom"))]
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             NativeEditorPanelTabs(tabs: Phase.allCases, selection: $phase, accessibilityPrefix: identifierPrefix + "-phase", title: { $0.title })
             LazyVGrid(columns: [GridItem(.adaptive(minimum: usesAccessibilityLayout ? 118 : 92), spacing: 8)], spacing: 10) {
-                ForEach(phase.effects, id: \.value) { card(value: $0.value, title: $0.title) }
+                ForEach(effects, id: \.value) { card(value: $0.value, title: $0.title) }
             }
             Button {
                 clock.toggleManually()
@@ -81,10 +89,13 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
     }
 
     private func card(value: String, title: String) -> some View {
-        let selected = selectedEffect == value
+        let selected = !mixedKeys.contains(phase.key) && selectedEffect == value
         return Button { onEffect(phase.key, value) } label: {
             VStack(spacing: 6) {
-                NativeTextAnimationPreview(phase: phase.key, effect: value, speed: speed, clock: clock)
+                Group {
+                    if media { NativeVisualAnimationPreview(phase: phase.key, effect: value, speed: speed, clock: clock) }
+                    else { NativeTextAnimationPreview(phase: phase.key, effect: value, speed: speed, clock: clock) }
+                }
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(selected ? KriaColor.selectionSoft : KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 9))
                 Text(title).font(KriaFont.body(11).weight(selected ? .semibold : .regular))
@@ -97,10 +108,11 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
 
     private var speedControl: some View {
         HStack {
-            NativeEditorSlider(session: session, value: Binding(get: { speed }, set: onSpeed), in: TextAnimationPhases.speedRange, step: 0.25) {
+            NativeEditorSlider(session: session, value: Binding(get: { speed }, set: { onSpeed($0) }), in: TextAnimationPhases.speedRange, step: 0.25) {
                 Text("Animation speed")
             }
-            Text("\(speed.formatted())×").frame(minWidth: 42)
+            .accessibilityIdentifier(identifierPrefix + "-speed")
+            Text(mixedKeys.contains("speed") ? "—" : "\(speed.formatted())×").frame(minWidth: 42)
         }
     }
 
@@ -108,5 +120,38 @@ struct NativeAnimationPhasePicker<Session: NativeTransactionControlling>: View {
         guard NativeTextAnimationPreviewAutoplay.allows(reduceMotion: reduceMotion,
                                                          environment: ProcessInfo.processInfo.environment) else { return }
         clock.startAutoplay()
+    }
+}
+
+/// Preview the photo symbol with the same opacity, translation and scale the video renderer uses.
+private struct NativeVisualAnimationPreview: View {
+    let phase: String
+    let effect: String
+    let speed: Double
+    @ObservedObject var clock: NativeTextAnimationPreviewClock
+
+    var body: some View {
+        let sample = transform
+        Image(systemName: "photo.fill")
+            .font(.system(size: 25, weight: .medium)).foregroundStyle(KriaColor.ink)
+            .scaleEffect(sample?.scale ?? 1)
+            .offset(x: (sample?.xTranslate ?? 0) * 0.4, y: (sample?.yTranslate ?? 0) * 0.4)
+            .opacity(sample?.alpha ?? 1)
+            .accessibilityHidden(true)
+    }
+
+    private var transform: TextTransformSample? {
+        guard clock.hasEverPlayed, effect != "none" else { return nil }
+        let style = VisualEditorStyle(animation: .init(
+            entrance: phase == "entrance" ? .init(rawValue: effect) ?? .none : .none,
+            exit: phase == "exit" ? .init(rawValue: effect) ?? .none : .none,
+            loop: phase == "loop" ? .init(rawValue: effect) ?? .none : .none, speed: speed))
+        let edge = 0.4 / speed
+        let hold = NativeTextAnimationPreviewMath.readableHold
+        let duration = 2 * edge + hold
+        let t = clock.elapsed.truncatingRemainder(dividingBy: edge + hold + NativeTextAnimationPreviewMath.resetGap)
+        let localTime = t >= edge + hold ? duration : (phase == "exit" ? edge + t : t)
+        return try? style.sample(time: phase == "loop" ? clock.elapsed : localTime,
+                                 duration: phase == "loop" ? clock.elapsed + 1 : duration)
     }
 }

@@ -12,6 +12,7 @@ struct NativeEditorView: View {
     private let conversationActivity: NativeEditorAIActivity?
     /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
     /// editor was opened without its chat.
+    private let composeScene: (() -> Void)?
     private let sceneSets: SceneSetCoordinator?
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -91,10 +92,12 @@ struct NativeEditorView: View {
         conversationActivity: NativeEditorAIActivity? = nil,
         conversation: (() -> AnyView)? = nil,
         sceneSets: SceneSetCoordinator? = nil,
+        composeScene: (() -> Void)? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
+        self.composeScene = composeScene
         self.sceneSets = sceneSets
         self.onBack = onBack
         self.conversation = conversation
@@ -195,7 +198,7 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
-        .onChange(of: session.wantsKriaOverlayChoice && session.loadState == .loaded, initial: true) { _, wanted in
+        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection) && session.loadState == .loaded, initial: true) { _, wanted in
             guard wanted else { return }
             changePanel(to: .visuals)
             session.select(nil)
@@ -841,7 +844,8 @@ struct NativeEditorView: View {
         case .translation:
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
-            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: panelDrafts, sceneSets: sceneSets) { changePanel(to: nil) }
+            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
+                composeScene: composeScene.map { compose in { changePanel(to: nil); compose(); showsConversation = true } }) { changePanel(to: nil) }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
         case .speaker:

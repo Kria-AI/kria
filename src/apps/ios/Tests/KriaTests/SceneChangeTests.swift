@@ -42,6 +42,12 @@ final class SceneChangeTests: XCTestCase {
         SceneSetCoordinator(client: client, threadID: UUID(), refresh: {}, draftChanged: drafts, retryDelay: .milliseconds(1))
     }
 
+    private func editPrompt(_ coordinator: SceneSetCoordinator, card: String) {
+        coordinator.beginPromptEdit(card: card)
+        coordinator.setPrompt(card: card, "A new map")
+        coordinator.savePrompt(card: card)
+    }
+
     func testAChangeIsReadAndAnUnreadableOneLeavesTheRowDrawn() throws {
         let parsed = set([
             row("a", "ready", change: ["id": "c1", "kind": "words", "state": "making", "prompt": "Prompt a", "error_code": NSNull()], undo: nil),
@@ -69,8 +75,6 @@ final class SceneChangeTests: XCTestCase {
         }
         let prompt = try json(SceneChangeBody(operationID: "op", request: .prompt("A map")))
         XCTAssertEqual(prompt as NSDictionary, ["kind": "prompt", "operation_id": "op", "prompt": "A map"] as NSDictionary)
-        let again = try json(SceneChangeBody(operationID: "op", request: .again))
-        XCTAssertEqual(again as NSDictionary, ["kind": "again", "operation_id": "op"] as NSDictionary, "Try again takes neither a prompt nor words")
         let words = try json(SceneChangeBody(operationID: "op", request: .words([.init(key: "nodes.0.text", text: "Dörtlü")])))
         XCTAssertEqual(words as NSDictionary,
                        ["kind": "words", "operation_id": "op", "words": [["key": "nodes.0.text", "text": "Dörtlü"]]] as NSDictionary)
@@ -82,14 +86,14 @@ final class SceneChangeTests: XCTestCase {
         var drafts = 0
         let coordinator = coordinator(client) { drafts += 1 }
         coordinator.reconcile([set([row("a", "ready")])])
-        coordinator.tryAgain(card: "card-a")
-        coordinator.tryAgain(card: "card-a")
+        editPrompt(coordinator, card: "card-a")
+        editPrompt(coordinator, card: "card-a")
         XCTAssertTrue(coordinator.isChanging(card: "card-a"))
         XCTAssertFalse(coordinator.canChange(card: "card-a"), "the menu is closed while the change is made")
         await coordinator.waitForIdle()
         XCTAssertEqual(client.changes.count, 3, "polled until it settled")
         XCTAssertEqual(Set(client.changes.map(\.id)).count, 1, "one change id for the tap")
-        XCTAssertTrue(client.changes.allSatisfy { $0.body == SceneChangeBody(operationID: "op-a", request: .again) },
+        XCTAssertTrue(client.changes.allSatisfy { $0.body == SceneChangeBody(operationID: "op-a", request: .prompt("A new map")) },
                       "every repeat names the change in full, so a lost first answer is never a 404")
         XCTAssertFalse(coordinator.isChanging(card: "card-a"))
         XCTAssertEqual(drafts, 1, "the open editor reads the draft the change wrote")
@@ -100,7 +104,7 @@ final class SceneChangeTests: XCTestCase {
         client.offline = 2
         let coordinator = coordinator(client)
         coordinator.reconcile([set([row("a", "ready")])])
-        coordinator.tryAgain(card: "card-a")
+        editPrompt(coordinator, card: "card-a")
         await coordinator.waitForIdle()
         XCTAssertEqual(client.changes.count, 3)
         XCTAssertEqual(Set(client.changes.map(\.id)).count, 1)
@@ -112,7 +116,7 @@ final class SceneChangeTests: XCTestCase {
         let coordinator = coordinator(client)
         coordinator.reconcile([set([row("a", "ready"), row("m", "making")], phase: "making")])
         XCTAssertFalse(coordinator.canChange(card: "card-a"), "a make of the set is in flight")
-        coordinator.tryAgain(card: "card-a")
+        editPrompt(coordinator, card: "card-a")
         await coordinator.waitForIdle()
         XCTAssertTrue(client.changes.isEmpty)
         XCTAssertEqual(client.makes, ["s1/m"])
@@ -124,7 +128,7 @@ final class SceneChangeTests: XCTestCase {
         XCTAssertFalse(elsewhere.canChange(card: "card-a"), "another device is changing a scene of this set")
         XCTAssertFalse(elsewhere.canUndo(inFlight), "Undo would race it too")
         elsewhere.undo(set: "s1", scene: "a")
-        elsewhere.tryAgain(card: "card-a")
+        editPrompt(elsewhere, card: "card-a")
         await elsewhere.waitForIdle()
         XCTAssertEqual(other.changes.map(\.id), ["far"], "only the change in flight is polled")
         XCTAssertTrue(other.undos.isEmpty)
@@ -177,7 +181,7 @@ final class SceneChangeTests: XCTestCase {
         coordinator.reconcile([set([row("a", "ready"), row("b", "ready")])])
         coordinator.beginPromptEdit(card: "card-a")
         coordinator.setPrompt(card: "card-a", "A stadium map")
-        coordinator.tryAgain(card: "card-b")
+        editPrompt(coordinator, card: "card-b")
         XCTAssertFalse(coordinator.canSavePrompt(card: "card-a"), "Save waits while the set writes its draft")
         coordinator.savePrompt(card: "card-a")
         XCTAssertEqual(coordinator.promptEdits["card-a"], "A stadium map", "her words are kept, not dropped")
@@ -190,7 +194,7 @@ final class SceneChangeTests: XCTestCase {
         client.failure = APIError.conflict(detail: ConflictDetail("This scene is still changing"))
         let coordinator = coordinator(client)
         coordinator.reconcile([set([row("a", "ready")])])
-        coordinator.tryAgain(card: "card-a")
+        editPrompt(coordinator, card: "card-a")
         await coordinator.waitForIdle()
         XCTAssertEqual(coordinator.refusal(card: "card-a"), .conflict)
         XCTAssertEqual(client.changes.count, 1, "a refusal is not repeated")
@@ -217,11 +221,11 @@ final class SceneChangeTests: XCTestCase {
         coordinator.reconcile([set([row("a", "ready")])])
         coordinator.loadWords(card: "card-a")
         await coordinator.waitForIdle()
-        XCTAssertEqual(coordinator.words["card-a"], .outdated("This scene was made by an older version of Kria"))
+        XCTAssertEqual(coordinator.words["card-a"], .outdated(String(localized: "This scene was made by an older version of Kria. You can edit its prompt.")))
         XCTAssertTrue(coordinator.canChange(card: "card-a"))
-        coordinator.tryAgain(card: "card-a")
+        editPrompt(coordinator, card: "card-a")
         await coordinator.waitForIdle()
-        XCTAssertEqual(client.changes.map(\.body?.request), [.again])
+        XCTAssertEqual(client.changes.map(\.body?.request), [.prompt("A new map")])
     }
 
     func testUndoBringsTheEarlierSceneBackOnlyWhenTheRowNamesAChange() async {

@@ -537,7 +537,7 @@ enum NativeEditorUITestFixtures {
         ], rootExtras: ["editor_capabilities": .object([
             "text_elements": .bool(true), "timeline": .bool(true), "visual_blocks": .bool(true),
             "camera_effects": .bool(true), "motion_scenes": .bool(true), "caption_editor_style": .bool(true),
-            "visual_editor_style": .bool(true)])])
+            "visual_editor_style": .bool(true), "visual_source_crop": .bool(true)])])
     }
 
     static let gamedaySavedKey = "native-editor-gameday-saved"
@@ -1513,9 +1513,10 @@ enum NativeEditorUITestCommitTransport {
             return (try? JSONEncoder().encode(value)) ?? Data()
         }
         static var library: Data {
-            let assets: [JSONValue] = (1...3).map { number in .object([
+            let count = UserDefaults.standard.bool(forKey: "overlay-fixture-accepted-variation") ? 4 : 3
+            let assets: [JSONValue] = (1...count).map { number in .object([
                 "id": .string("fixture-set-image-\(number)"), "kind": .string("image"), "status": .string("ready"),
-                "source_filename": .string("Synthetic picture \(number).jpg"), "gcs_path": .string("fixture/set-\(number).jpg"),
+                "generation_prompt": .string("Synthetic picture 2"), "source_filename": .string("Synthetic picture \(number).jpg"), "gcs_path": .string("fixture/set-\(number).jpg"),
                 "source_url": .string("https://generated-media-image.invalid/cover.jpg")
             ]) }
             return (try? JSONEncoder().encode(JSONValue.object(["max_assets": .number(20), "assets": .array(assets)]))) ?? Data()
@@ -1611,8 +1612,12 @@ enum NativeEditorUITestCommitTransport {
             } else if url.path.contains("/generated-media"), OverlaySetFixture.isOn {
                 // The third picture is refused the first time it is asked for, so the retry path runs.
                 let posted = url.path.hasSuffix("/generated-media") && request.httpMethod == "POST"
-                let number = posted ? requestFields()["prompt"]?.stringValue?.last.flatMap { Int(String($0)) }
+                let prompt = requestFields()["prompt"]?.stringValue ?? ""
+                let number = posted ? (prompt.contains("evening light") ? 4 : prompt.last.flatMap { Int(String($0)) })
                     : url.pathComponents.compactMap { $0.split(separator: "-").last.flatMap { Int($0) } }.last
+                if url.path.hasSuffix("/accept"), number == 4 {
+                    UserDefaults.standard.set(true, forKey: "overlay-fixture-accepted-variation")
+                }
                 let refused = posted && number == 3 && Self.setPictureFailures.takeFailure()
                 status = 200; body = OverlaySetFixture.operation(number ?? 0, refused: refused)
             } else if url.path.hasSuffix("/assets"), OverlaySetFixture.isOn {
@@ -1636,6 +1641,39 @@ enum NativeEditorUITestCommitTransport {
                     "source_url": .string("https://generated-media-image.invalid/cover.jpg")
                 ]) })]
                 status = 200; body = (try? JSONEncoder().encode(response)) ?? body
+            } else if url.path.hasSuffix("/visual-placement"), OverlaySetFixture.isOn {
+                let fields = requestFields()
+                let ids = Set(fields["selected_asset_ids"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+                let rows = OverlaySetFixture.rows.prefix(2).enumerated().compactMap { index, row -> JSONValue? in
+                    let id = "fixture-set-image-\(index + 1)"
+                    guard var value = row.objectValue, ids.contains(id) else { return nil }
+                    value["kind"] = .string("library_asset")
+                    value["asset_id"] = .string(id)
+                    return .object(value)
+                }
+                let unmatched = ids.subtracting(["fixture-set-image-1", "fixture-set-image-2"])
+                status = 200
+                body = try! JSONEncoder().encode(JSONValue.object([
+                    "document_fingerprint": fields["document_fingerprint"] ?? .null, "base_generation": fields["base_generation"] ?? .null,
+                    "overlays": .array(rows), "message": .string(""),
+                    "unplaced": .object(Dictionary(uniqueKeysWithValues: unmatched.map { ($0, .string("no_match")) }))
+                ]))
+            } else if url.path.hasSuffix("/visual-placement"), ProcessInfo.processInfo.environment["KRIA_OVERLAY_IMAGE"] == "1" {
+                let fields = requestFields()
+                guard let ids = fields["selected_asset_ids"]?.arrayValue, ids.count == 1,
+                      let id = ids.first?.stringValue, id == "fixture-generated-image" else {
+                    deliver(HTTPURLResponse(url: url, statusCode: 422, httpVersion: nil, headerFields: nil)!, body: Data())
+                    return
+                }
+                var row = OverlaySetFixture.rows[0].objectValue!
+                row["id"] = .string("DCC14763-5702-4AE3-8510-8C72845E6B15")
+                row["kind"] = .string("library_asset")
+                row["asset_id"] = .string(id)
+                status = 200
+                body = try! JSONEncoder().encode(JSONValue.object([
+                    "document_fingerprint": fields["document_fingerprint"] ?? .null, "base_generation": fields["base_generation"] ?? .null,
+                    "overlays": .array([.object(row)]), "message": .string(""), "unplaced": .object([:])
+                ]))
             } else if url.path.hasSuffix("/overlay-plan") {
                 var data = request.httpBody ?? Data()
                 if data.isEmpty, let stream = request.httpBodyStream {

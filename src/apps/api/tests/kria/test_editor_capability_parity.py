@@ -201,6 +201,18 @@ def test_every_agent_op_runs_from_iphone_chat(group: str, op: str, prod_profile)
         kept = [f for f in fields if _sends(probe.reference[0], f) and _sends(built["ops"][0], f)]
         sent = [f for f in fields if _sends(probe.reference[0], f)]
         assert kept == sent, f"{group}.{op}: the parser dropped {sorted(set(sent) - set(kept))}"
+        if op == "request_visual_variation":
+            # This operation must never stage a replacement or spend before phone confirmation.
+            assert built["compiled"] is None
+            assert verdict["review"] == {
+                "item_id": "item",
+                "job_id": str(built["job"].id),
+                "variant_id": built["variant"]["variant_id"],
+                "placement_id": "photo-1",
+                "asset_id": built["variant"]["visual_blocks"][0]["asset_id"],
+                "prompt": "Warm light",
+            }
+            continue
         assert verdict["compiles"] is True, (
             f"{group}.{op} parses on a phone but does not compile: {verdict.get('compile_error')}"
         )
