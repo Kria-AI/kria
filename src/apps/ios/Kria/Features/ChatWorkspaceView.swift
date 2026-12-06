@@ -1595,22 +1595,52 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private var conversationContent: some View {
+    /// How many of the newest timeline rows the chat draws eagerly (`ChatConversationScroll`, KRI-1780): enough for
+    /// the open card, the creator's message and Kria's reply around it. Older rows stay lazy.
+    static let latestTimelineRows = 8
+
+    /// The timeline split into lazy history and the eagerly drawn newest rows. Read once per redraw: every read of
+    /// `timelineRows` hashes the event log.
+    private var conversationRows: (history: ArraySlice<ChatTimelineRow>, latest: ArraySlice<ChatTimelineRow>) {
+        let rows = timelineRows
+        let start = max(0, rows.count - Self.latestTimelineRows)
+        return (rows[..<start], rows[start...])
+    }
+
+    private var showsVideoTypeRow: Bool { workspaceStage == .footage && selectedFormat != nil }
+
+    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>) -> some View {
         // The video type leads the transcript while footage is being chosen, so the timeline reads in order.
-        if workspaceStage == .footage, let selectedFormat {
+        if showsVideoTypeRow, let selectedFormat {
             VideoTypeRow(format: selectedFormat) { isChoosingFormat = true }
         }
-        ForEach(timelineRows) { row in
-            if let index = row.mediaIndex {
-                if !isBeingRemoved(row.entry, index: index) {
-                    mediaReceipt(row.entry, index: index)
-                        .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
-                }
-            } else {
-                timelineRow(row.entry)
-                    .transition(Self.rowTransition(for: row.entry, reduceMotion: reduceMotion))
-            }
+        // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
+        ForEach(rows) { row in
+            conversationRow(row, transition: .identity)
         }
+    }
+
+    @ViewBuilder private func conversationLatest(_ rows: ArraySlice<ChatTimelineRow>) -> some View {
+        ForEach(rows) { row in
+            conversationRow(row, transition: Self.rowTransition(for: row.entry, reduceMotion: reduceMotion))
+        }
+        conversationFooter
+    }
+
+    @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, transition: AnyTransition) -> some View {
+        if let index = row.mediaIndex {
+            if !isBeingRemoved(row.entry, index: index) {
+                mediaReceipt(row.entry, index: index)
+                    .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
+            }
+        } else {
+            timelineRow(row.entry)
+                .transition(transition)
+        }
+    }
+
+    /// Status, suggestions and recovery under the newest row.
+    @ViewBuilder private var conversationFooter: some View {
         if let mediaRemovalError {
             Text(mediaRemovalError).kriaType(.label).foregroundStyle(KriaColor.failureText)
                 .accessibilityIdentifier("chat-media-remove-error")
@@ -2545,8 +2575,11 @@ private struct CreationWorkspaceView: View {
     /// drawer is open; the insets are added after that so the header's menu
     /// button stays tappable.
     private var genericChatWorkspace: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
-            conversationContent
+        let rows = conversationRows
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: showsVideoTypeRow || !rows.history.isEmpty) {
+            conversationHistory(rows.history)
+        } latest: {
+            conversationLatest(rows.latest)
             firstPromptSuggestions
         }
         .accessibilityHidden(projectsDrawerOpen)
@@ -2645,8 +2678,11 @@ private struct CreationWorkspaceView: View {
     }
 
     private var editorConversation: some View {
-        ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }) {
-            conversationContent
+        let rows = conversationRows
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: showsVideoTypeRow || !rows.history.isEmpty) {
+            conversationHistory(rows.history)
+        } latest: {
+            conversationLatest(rows.latest)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {

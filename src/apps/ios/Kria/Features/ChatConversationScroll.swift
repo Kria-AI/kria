@@ -2,13 +2,40 @@ import SwiftUI
 
 /// Incoming replies follow the bottom only while the creator is reading there.
 /// Text reveal changes opacity, not geometry, and never drives this scroll view.
-struct ChatConversationScroll<Content: View>: View {
+///
+/// Older rows (`content`) are lazy; the newest rows (`latest`) are drawn eagerly below them (KRI-1780). A lazy
+/// stack guesses the height of every row it has not drawn from the rows it has, so one card taller than the screen
+/// (the scene ideas at the largest text size) made it guess the short rows above at ~800 pt each. Mid-swipe, as
+/// those rows left the drawn window, the guesses changed by ~2,500 pt above the card while the scroll offset stayed
+/// put, so the card jumped back up and its last buttons could not be reached. Cards wait for an answer at the end
+/// of the chat, so the newest rows are measured for real and never feed those guesses; older history stays lazy,
+/// because building every row on each update is what froze long chats (KRI-1239).
+struct ChatConversationScroll<Content: View, Latest: View>: View {
     let isLoaded: Bool
     let updateToken: String
     let scrollRequest: Int
     var questionJump: ChatQuestionJump? = nil
     var dismissKeyboard: () -> Void = {}
+    /// `content` draws at least one row. When it draws none the lazy stack is left out, so `latest` starts the
+    /// transcript without an extra row gap above it.
+    let hasOlderRows: Bool
+    let drawsLatest: Bool
     @ViewBuilder let content: () -> Content
+    @ViewBuilder let latest: () -> Latest
+
+    init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
+         dismissKeyboard: @escaping () -> Void = {}, hasOlderRows: Bool,
+         @ViewBuilder content: @escaping () -> Content, @ViewBuilder latest: @escaping () -> Latest) {
+        self.isLoaded = isLoaded
+        self.updateToken = updateToken
+        self.scrollRequest = scrollRequest
+        self.questionJump = questionJump
+        self.dismissKeyboard = dismissKeyboard
+        self.hasOlderRows = hasOlderRows
+        self.drawsLatest = true
+        self.content = content
+        self.latest = latest
+    }
 
     @State private var followsLatest = true
     @State private var userIsScrolling = false
@@ -24,10 +51,20 @@ struct ChatConversationScroll<Content: View>: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
-                content()
+            VStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                if hasOlderRows {
+                    LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                        content()
+                    }
+                    .scrollTargetLayout()
+                }
+                if drawsLatest {
+                    VStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                        latest()
+                    }
+                    .scrollTargetLayout()
+                }
             }
-            .scrollTargetLayout()
             .frame(maxWidth: 620, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.top, 20)
@@ -135,6 +172,22 @@ struct ChatConversationScroll<Content: View>: View {
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
         withTransaction(transaction) { scrollPosition.scrollTo(edge: .bottom) }
+    }
+}
+
+extension ChatConversationScroll where Latest == EmptyView {
+    /// A transcript drawn wholly lazily, as before KRI-1780 (the slide post's AI chat).
+    init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
+         dismissKeyboard: @escaping () -> Void = {}, @ViewBuilder content: @escaping () -> Content) {
+        self.isLoaded = isLoaded
+        self.updateToken = updateToken
+        self.scrollRequest = scrollRequest
+        self.questionJump = questionJump
+        self.dismissKeyboard = dismissKeyboard
+        self.hasOlderRows = true
+        self.drawsLatest = false
+        self.content = content
+        self.latest = { EmptyView() }
     }
 }
 
