@@ -559,7 +559,9 @@ struct KriaCropFrameHost: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .accessibilityIdentifier("kria-crop-unavailable")
             } else {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                KriaColor.fill.clipShape(RoundedRectangle(cornerRadius: 12))
+                    .kriaPreviewLoading(true, radius: 12)
+                    .accessibilityLabel("Preparing preview")
             }
         }
         .task(id: reloadKey) {

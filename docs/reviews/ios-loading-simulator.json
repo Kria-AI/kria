@@ -1,0 +1,63 @@
+{
+  "scope": "Local SwiftUI loading states and controls on iOS 26.5 Simulator, using bundled media and local API fixtures. The final motion revision was exercised by SubtleMotion. Earlier runs cover the surrounding flows.",
+  "runs": {
+    "Rollout": {
+      "device": "large iPhone simulator",
+      "passed": [
+        "CameraRollCollectionUITests/testRetryFlipsTheTileToAnalyzing",
+        "CreationUITests/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo",
+        "CreationUITests/testDelayedNewChatAcceptsTypingBeforeItsServerIdentityExists",
+        "CreationUITests/testEditorAIActivityCompletingLifecycleCapture",
+        "CreationUITests/testSendingALongPromptWithTheKeyboardUpAfterFifteenUploadsKeepsTheChatOnScreen",
+        "NativeEditorInspectorUITests/testHardSourcePreviewFailureShowsUnavailableStateWithoutFallbackPlayer",
+        "NativeEditorInspectorUITests/testPreviewPreparationSurvivesLoadedViewTransition",
+        "ProjectsUITests/testGalleryPosterStatesNeverSubstituteSamplePhotos",
+        "SavedUploadsUITests/testSearchPaginationAndRetry",
+        "SlidePostUITests/testSelectedVideoSlidePlaysByItselfWithoutPlayerChrome",
+        "SlidePostUITests/testUnplayableVideoSlideExplainsAndOffersRetry"
+      ]
+    },
+    "FinalCompact": {
+      "device": "iPhone SE (3rd generation)",
+      "passed": [
+        "CreationUITests/testDelayedNewChatAcceptsTypingBeforeItsServerIdentityExists",
+        "ProjectsUITests/testGalleryPosterStatesNeverSubstituteSamplePhotos",
+        "SavedUploadsUITests/testSearchPaginationAndRetry",
+        "SlidePostUITests/testSelectedVideoSlidePlaysByItselfWithoutPlayerChrome",
+        "SlidePostUITests/testSwitchingSlidesAfterAddingTextNeverShowsTheBlur",
+        "SlidePostUITests/testUnplayableVideoSlideExplainsAndOffersRetry"
+      ]
+    },
+    "KeyboardCompact": {
+      "device": "iPhone SE (3rd generation)",
+      "passed": [
+        "CreationUITests/testDelayedNewChatAcceptsTypingBeforeItsServerIdentityExists",
+        "SavedUploadsUITests/testSearchPaginationAndRetry"
+      ]
+    },
+    "LivePlan": {
+      "device": "large iPhone simulator",
+      "passed": [
+        "CreationUITests/testLivePlanFeedFullSequence"
+      ]
+    },
+    "SubtleMotion": {
+      "device": "large iPhone simulator",
+      "passed": [
+        "CreationUITests/testEditorAIActivityCompletingLifecycleCapture",
+        "CreationUITests/testEditorAIActivityCompletingOpaqueCapture",
+        "CreationUITests/testEditorAIActivityCompletingReducedMotionCapture"
+      ]
+    }
+  },
+  "observations": [
+    "The yellow edge circulates on the retained editor preview. It stops moving with Reduce Motion. The status stays readable with Reduce Transparency.",
+    "The circular ink indicator stays beside Saving without moving the label.",
+    "With the keyboard open on the compact display the pending chat keeps the menu and the whole Send button visible. The typed draft survives the server response.",
+    "The stock-indicator audit counted 114 calls in 65 files before migration and zero outside the Debug comparison afterward."
+  ],
+  "exclusions": [
+    "No production job, provider call or change to exported media.",
+    "No spoken VoiceOver evaluation."
+  ]
+}

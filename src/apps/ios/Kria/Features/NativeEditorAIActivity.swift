@@ -54,36 +54,3 @@ enum NativeEditorAIStatus: Equatable {
         return nil
     }
 }
-
-/// Only this small decorative leaf animates. Removing it stops the loop without a callback into
-/// the editor, player or request state. Both accessibility settings use the static branch.
-struct NativeEditorAIHalo: View {
-    let animates: Bool
-
-    var body: some View {
-        Group {
-            if animates {
-                SwiftUI.TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-                    let seconds = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 8)
-                    edge(angle: seconds / 8 * 360)
-                        // Keyboard and sheet layout must move the outline with its control.
-                        .transaction { $0.animation = nil }
-                }
-            } else {
-                Capsule().strokeBorder(KriaColor.zinc, lineWidth: 1.5)
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    private func edge(angle: Double) -> some View {
-        let colors = [KriaColor.sky, KriaColor.lilac, KriaColor.butter, KriaColor.sky]
-        let gradient = AngularGradient(colors: colors, center: .center,
-                                       startAngle: .degrees(angle), endAngle: .degrees(angle + 360))
-        return ZStack {
-            Capsule().strokeBorder(gradient, lineWidth: 3).blur(radius: 4).opacity(0.7)
-            Capsule().strokeBorder(gradient, lineWidth: 1.5)
-        }
-    }
-}

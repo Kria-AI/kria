@@ -108,7 +108,7 @@ struct NativeCaptionTranslationPanel: View {
             EmptyView()
         case .translating(let language):
             HStack(spacing: 8) {
-                ProgressView()
+                KriaActivity(size: 20)
                 Text("Translating into \(NativeEditorSession.captionLanguageName(language))…")
             }
             .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)

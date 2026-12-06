@@ -89,7 +89,7 @@ private struct DeviceSourceRecoveryView: View {
                 Text("Find your originals").font(KriaFont.headline(26))
                 Text("Choose the original files used for this project. Kria checks that they match and keeps them on this iPhone.")
                     .font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
-                if loading { ProgressView().accessibilityLabel("Checking original files") }
+                if loading { KriaActivity(size: 20).accessibilityLabel("Checking original files") }
                 ForEach(targets) { target in
                     DeviceOriginalRelinkRow(title: target.title) { file in
                         do {
@@ -151,7 +151,7 @@ struct DeviceOriginalRelinkRow: View {
             }
             .buttonStyle(KriaSecondaryButtonStyle())
             .disabled(checking)
-            if checking { ProgressView("Checking original…").font(KriaFont.body(13)) }
+            if checking { KriaWorkStatus(title: String(localized: "Checking original…"), font: KriaFont.body(13)) }
             if let message { Text(message).font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc) }
         }
         .fileImporter(isPresented: $selecting, allowedContentTypes: [.movie, .image, .audio], allowsMultipleSelection: false) { result in
@@ -356,11 +356,12 @@ struct DeviceRenderStatusCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(title).font(KriaFont.body(18)).bold()
-            Text(detail).font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
             if [.preparing, .rendering, .syncing].contains(presentation.phase), !waitsOnPhone {
-                ProgressView().accessibilityLabel(title)
+                KriaWorkStatus(title: title, font: KriaFont.body(18).bold())
+            } else {
+                Text(title).font(KriaFont.body(18)).bold()
             }
+            Text(detail).font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
             if let note = presentation.waiting.flatMap(DeviceRenderAttentionCopy.waitingNote) {
                 Text(note).font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
                     .accessibilityIdentifier("device-render-waiting")
@@ -428,9 +429,9 @@ struct DeviceRenderStatusCard: View {
         Button {
             Task { await save(file) }
         } label: {
-            if isSaving { ProgressView() } else { Label("Save", systemImage: "square.and.arrow.down") }
+            Label("Save", systemImage: "square.and.arrow.down")
         }
-        .buttonStyle(KriaSecondaryButtonStyle())
+        .buttonStyle(KriaButtonStyle(role: .secondary, isLoading: isSaving))
         .disabled(isSaving)
         .accessibilityIdentifier("device-render-save-to-photos")
         ShareLink(item: file) { Label("Share", systemImage: "square.and.arrow.up") }
