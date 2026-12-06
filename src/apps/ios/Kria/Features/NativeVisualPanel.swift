@@ -17,6 +17,7 @@ struct NativeVisualPanel: View {
     var sceneSets: SceneSetCoordinator? = nil
     var chatRequest: [String: JSONValue]? = nil
     var composeScene: (() -> Void)? = nil
+    var composePicture: (() -> Void)? = nil
     var onPlaced: (() -> Void)? = nil
     let onDone: () -> Void
     @EnvironmentObject private var auth: AuthStore
@@ -468,6 +469,7 @@ struct NativeVisualPanel: View {
     private var canCreatePicture: Bool { session.canGenerateOverlayPlan || pictureCapabilities?.generatedImages == true }
 
     private func createPicture() {
+        if let composePicture { composePicture(); return }
         if session.canGenerateOverlayPlan { showsGenerator = true; return }
         guard let itemID = session.visualItemID else { return }
         openPicturePrompt(itemID: itemID)

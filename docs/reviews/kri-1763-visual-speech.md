@@ -28,3 +28,17 @@ The placement, generation, passage and multilingual tests passed 250 checks
 with four expected failures. OverlayPhotoTests and OverlayBatchTests passed
 18 checks on the iPhone simulator. The project replay checked timing only,
 without a new model call or a saved export.
+
+## Chat and editor handoff
+
+The first CI run stopped on two chat tests. The Visuals tray opened the shared
+library, while the tests still expected the previous attachment sheet. The
+library also lacked the chat action for a planned picture. The main chat now
+opens its existing picture question after the library dismisses. The editor
+keeps its own generator. Review opens the shared library with the generated
+picture selected, waiting for a placement choice.
+
+All four affected OverlayChatUITests passed together on an iPhone 17 Pro
+simulator. They cover the chat card, the fallback sheet, the editor's chat and
+the results handoff. The Review screenshot showed one selected picture and
+“Place 1 in video”. English, German and Turkish localization checks passed.
