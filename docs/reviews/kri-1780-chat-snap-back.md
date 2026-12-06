@@ -65,6 +65,26 @@ is hittable (the failing test's steps). Source and the last full run of all vari
 The real test, unchanged, runs only in the full iOS regression (the PR's UI selection is smoke only because the chat
 scroll is shared); its run is linked from the PR.
 
+## Follow-up: the full UI regression (run 47629975356, head 3a9db196c)
+
+The first version drew the history in a lazy stack with its own scroll-target layout and the newest rows in a
+second one, and left the video type row alone in the history while footage is chosen. Six tests that pass on main's
+nightly (47586851027) failed 3 of 3 on it: `DesignPickerUITests` (sending, refused send, rows without previews),
+`IntroLookAskUITests.testALandscapeMontageLookIsDrawnOverHerClipAndSendsItsKey`,
+`CreationUITests.testSuggestionChipsKeepTurkishHookTextWholeAtAccessibilityTextSize` and
+`CreationUITests.testIncomingResponseDoesNotPullReaderFromScrolledHistory`.
+
+- The design picker's recording shows the chat flipping between its end and its top while the style card waits.
+  XCUITest tapped "Bold on a soft shade" at y 786 (its accessibility frame) while the tile was drawn at about y 420,
+  so the tap landed on the composer and the default style was sent; "Use" had to be scrolled into view first, which
+  it never needs on main. The accessibility frames are the chat at its top, with the video type row first.
+- In the reader test the row moved by exactly 80 pt, the video type row and one row gap, when that row went away.
+
+Change: one scroll-target layout again, as the single lazy stack had. It holds the video type row (now `leading`,
+outside the history), the lazy history as one target, and each newest row as its own target. The history stack has
+no target layout of its own. Not checked locally (the Mac's disk rules out local UI-test builds); the full UI
+regression on the new head is the check.
+
 ## Gaps
 
 - A card taller than the screen that is more than 8 rows back in the history is still a lazy row and can still jump

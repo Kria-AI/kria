@@ -1609,11 +1609,14 @@ private struct CreationWorkspaceView: View {
 
     private var showsVideoTypeRow: Bool { workspaceStage == .footage && selectedFormat != nil }
 
-    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>) -> some View {
-        // The video type leads the transcript while footage is being chosen, so the timeline reads in order.
+    /// The video type leads the transcript while footage is being chosen, so the timeline reads in order.
+    @ViewBuilder private var conversationLeading: some View {
         if showsVideoTypeRow, let selectedFormat {
             VideoTypeRow(format: selectedFormat) { isChoosingFormat = true }
         }
+    }
+
+    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>) -> some View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
         ForEach(rows) { row in
             conversationRow(row, transition: .identity)
@@ -2576,7 +2579,9 @@ private struct CreationWorkspaceView: View {
     /// button stays tappable.
     private var genericChatWorkspace: some View {
         let rows = conversationRows
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: showsVideoTypeRow || !rows.history.isEmpty) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: !rows.history.isEmpty) {
+            conversationLeading
+        } content: {
             conversationHistory(rows.history)
         } latest: {
             conversationLatest(rows.latest)
@@ -2679,7 +2684,9 @@ private struct CreationWorkspaceView: View {
 
     private var editorConversation: some View {
         let rows = conversationRows
-        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: showsVideoTypeRow || !rows.history.isEmpty) {
+        return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: !rows.history.isEmpty) {
+            conversationLeading
+        } content: {
             conversationHistory(rows.history)
         } latest: {
             conversationLatest(rows.latest)

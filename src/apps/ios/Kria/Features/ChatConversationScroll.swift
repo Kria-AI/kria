@@ -10,22 +10,29 @@ import SwiftUI
 /// put, so the card jumped back up and its last buttons could not be reached. Cards wait for an answer at the end
 /// of the chat, so the newest rows are measured for real and never feed those guesses; older history stays lazy,
 /// because building every row on each update is what froze long chats (KRI-1239).
-struct ChatConversationScroll<Content: View, Latest: View>: View {
+///
+/// One scroll-target layout holds `leading`, the lazy history (as one target) and each newest row, as the single
+/// lazy stack held every row before. With the history and the newest rows as two target layouts, and the video
+/// type row alone in the history, the full UI regression showed the chat pulled back to its top under a card waiting
+/// at the end (taps on the card landed on the composer), and a reader moved by that row's height when it went away.
+struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View {
     let isLoaded: Bool
     let updateToken: String
     let scrollRequest: Int
     var questionJump: ChatQuestionJump? = nil
     var dismissKeyboard: () -> Void = {}
-    /// `content` draws at least one row. When it draws none the lazy stack is left out, so `latest` starts the
-    /// transcript without an extra row gap above it.
+    /// `content` draws at least one row. When it draws none the lazy stack is left out, so there is no extra row gap.
     let hasOlderRows: Bool
     let drawsLatest: Bool
+    /// Drawn above the history, in the same scroll-target layout as the newest rows (the video type row).
+    @ViewBuilder let leading: () -> Leading
     @ViewBuilder let content: () -> Content
     @ViewBuilder let latest: () -> Latest
 
     init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
          dismissKeyboard: @escaping () -> Void = {}, hasOlderRows: Bool,
-         @ViewBuilder content: @escaping () -> Content, @ViewBuilder latest: @escaping () -> Latest) {
+         @ViewBuilder leading: @escaping () -> Leading, @ViewBuilder content: @escaping () -> Content,
+         @ViewBuilder latest: @escaping () -> Latest) {
         self.isLoaded = isLoaded
         self.updateToken = updateToken
         self.scrollRequest = scrollRequest
@@ -33,6 +40,7 @@ struct ChatConversationScroll<Content: View, Latest: View>: View {
         self.dismissKeyboard = dismissKeyboard
         self.hasOlderRows = hasOlderRows
         self.drawsLatest = true
+        self.leading = leading
         self.content = content
         self.latest = latest
     }
@@ -51,25 +59,12 @@ struct ChatConversationScroll<Content: View, Latest: View>: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
-                if hasOlderRows {
-                    LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
-                        content()
-                    }
-                    .scrollTargetLayout()
-                }
-                if drawsLatest {
-                    VStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
-                        latest()
-                    }
-                    .scrollTargetLayout()
-                }
-            }
-            .frame(maxWidth: 620, alignment: .leading)
-            .padding(.horizontal, 16)
-            .padding(.top, 20)
-            .padding(.bottom, 28)
-            .frame(maxWidth: .infinity)
+            transcript
+                .frame(maxWidth: 620, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 20)
+                .padding(.bottom, 28)
+                .frame(maxWidth: .infinity)
         }
         .scrollPosition($scrollPosition)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
@@ -161,6 +156,26 @@ struct ChatConversationScroll<Content: View, Latest: View>: View {
         .accessibilityLabel("Conversation history")
     }
 
+    @ViewBuilder private var transcript: some View {
+        if drawsLatest {
+            VStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                leading()
+                if hasOlderRows {
+                    LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                        content()
+                    }
+                }
+                latest()
+            }
+            .scrollTargetLayout()
+        } else {
+            LazyVStack(alignment: .leading, spacing: ChatConversationSpacing.row) {
+                content()
+            }
+            .scrollTargetLayout()
+        }
+    }
+
     /// Streaming auto-follow stays instant (it must not fight the reader); only the
     /// explicit "Latest" tap glides.
     private func scrollToEnd(animated: Bool = false) {
@@ -175,7 +190,7 @@ struct ChatConversationScroll<Content: View, Latest: View>: View {
     }
 }
 
-extension ChatConversationScroll where Latest == EmptyView {
+extension ChatConversationScroll where Leading == EmptyView, Latest == EmptyView {
     /// A transcript drawn wholly lazily, as before KRI-1780 (the slide post's AI chat).
     init(isLoaded: Bool, updateToken: String, scrollRequest: Int, questionJump: ChatQuestionJump? = nil,
          dismissKeyboard: @escaping () -> Void = {}, @ViewBuilder content: @escaping () -> Content) {
@@ -186,6 +201,7 @@ extension ChatConversationScroll where Latest == EmptyView {
         self.dismissKeyboard = dismissKeyboard
         self.hasOlderRows = true
         self.drawsLatest = false
+        self.leading = { EmptyView() }
         self.content = content
         self.latest = { EmptyView() }
     }
