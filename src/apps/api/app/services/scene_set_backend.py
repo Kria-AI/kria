@@ -56,10 +56,10 @@ draft, and before the thread's first video once the scene is made (``waits_for_v
 what its frame check did); ``ready`` once the card is in the draft; ``failed`` (the creator may
 try again, a new attempt that designs again) for a refusal, a lost design, a failed render or a
 card the editor refused. Failure codes: ``scenes_unavailable``, ``scene_limit_reached``,
-``not_editable``, ``passage_gone`` (the video changed and no longer says the idea's words),
-``no_room``, ``budget_reached``, ``design_failed``, ``scene_not_designed``, the ``SceneRefused``
-codes of ``request_scene``, the render's own failure codes, ``scene_frames_failed`` and
-``placement_refused``.
+``visuals_full`` (her Visuals hold 100, KRI-1727), ``not_editable``, ``passage_gone`` (the
+video changed and no longer says the idea's words), ``no_room``, ``budget_reached``,
+``design_failed``, ``scene_not_designed``, the ``SceneRefused`` codes of ``request_scene``, the
+render's own failure codes, ``scene_frames_failed`` and ``placement_refused``.
 
 Failure list for the frames (KRI-1732, written before the code; ``tests/routes/
 test_scene_frames_make.py``):
@@ -120,6 +120,7 @@ from app.services.scene_frame_check import FRAMES_FAILED, after_fail
 from app.services.scene_host import SceneHost, speaks
 from app.services.scene_ideas import SceneIdeas
 from app.services.scene_placement import BUSY, PlacementRefused, SegmentNotPossible
+from app.services.visual_pool_capacity import VISUALS_FULL, has_room_sync
 
 if TYPE_CHECKING:
     from app.agents.scene_designer import EarlierScene, SceneEdit
@@ -561,6 +562,8 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scenes_unavailable")
                 if not scenes_left_today(db, owner_id):
                     return SceneMade("failed", failure_code="scene_limit_reached")
+                if not has_room_sync(db, item_id):  # before the design is paid for (KRI-1727)
+                    return SceneMade("failed", failure_code=VISUALS_FULL)
             take = load_take(db, owner_id, item_id)
         if operation is None and take.host == "montage" and not scene_clips_available(owner_id):
             return SceneMade("failed", failure_code="scenes_unavailable")
@@ -999,6 +1002,8 @@ class SceneSetBackend:
                     return SceneMade("failed", failure_code="scenes_unavailable")
                 if not scenes_left_today(db, owner_id):
                     return SceneMade("failed", failure_code="scene_limit_reached")
+                if not has_room_sync(db, item_id):  # the new version is a Visual too (KRI-1727)
+                    return SceneMade("failed", failure_code=VISUALS_FULL)
                 start_s, end_s, shown = scene_placement.card_window(
                     db, owner_id, item_id, card_id=change.card_id
                 )

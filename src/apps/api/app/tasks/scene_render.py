@@ -22,6 +22,7 @@ from app.database import sync_session
 from app.pipeline.scene_render import SceneCheckError, render_scene
 from app.services import generated_scenes as scenes
 from app.services import scene_pictures
+from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
 from app.worker import celery_app
 
 log = structlog.get_logger()
@@ -56,6 +57,9 @@ def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene
         raise retry(countdown=claim.retry_in_s)
     failure = "storage_failed"
     try:
+        with sync_session() as db:
+            if not has_room_sync(db, claim.item_id):
+                raise VisualsFull()  # full already: neither render nor store (KRI-1727)
         with tempfile.TemporaryDirectory(prefix="kria_scene_") as directory:
             local = Path(directory) / "scene.mp4"
             try:
@@ -97,6 +101,9 @@ def run_scene_render(operation_id: uuid.UUID, *, retry=None, render=render_scene
         return "ready"
     except SoftTimeLimitExceeded:
         failure = "scene_render_timeout"
+    except VisualsFull:
+        # Her Visuals filled while it was made (KRI-1727): no 101st row.
+        failure = VISUALS_FULL
     except Exception:
         log.warning(
             "generated_scene_failed",

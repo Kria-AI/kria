@@ -62,6 +62,7 @@ from app.services.generated_media_transport import (
     generated_usage_cost,
     validate_reference,
 )
+from app.services.visual_pool_capacity import VISUALS_FULL, VisualsFull, has_room_sync
 
 
 class GeneratedMediaRequest(BaseModel):
@@ -314,12 +315,14 @@ def retry_generated_storage(db, operation_id, *, owner_id, item_id):
         return operation
     try:
         admit_generated_asset(db, operation, owner_id=owner_id, plan_item_id=item_id)
-    except (OSError, ValueError, SQLAlchemyError, GoogleAPIError):
+    except (OSError, ValueError, SQLAlchemyError, GoogleAPIError) as exc:
         db.rollback()
         operation = get_generated_operation(
             db, operation_id, owner_id=owner_id, item_id=item_id, lock=True
         )
-        operation.failure_code = "storage_failed"
+        # Her Visuals filled while the picture was made: its bytes wait, unpaid for again,
+        # until a Visual is removed and storage is retried (KRI-1727).
+        operation.failure_code = VISUALS_FULL if isinstance(exc, VisualsFull) else "storage_failed"
     db.commit()
     return operation
 
@@ -385,6 +388,9 @@ def execute_generated_media(
             raise ValueError("Idempotency key reused with different input")
         db.commit()
         return existing
+    if body.capability != "narration" and not has_room_sync(db, item_id):
+        # A picture becomes a Visual: refuse before the ledger or the provider (KRI-1727).
+        raise VisualsFull()
     reference = _reference(db, owner_id, item_id, body) if body.capability == "image_edit" else None
     cleanup_expired_generated_media(db)
     operation = GeneratedMediaOperation(
@@ -521,6 +527,8 @@ def generate_image_for_card(*, owner_id, item_id, prompt: str, event_id: uuid.UU
                 db, owner_id=owner_id, item_id=item_id, body=body, ctx=ctx
             )
             return CardGeneration(operation.state, operation.id, operation.failure_code)
+    except VisualsFull:
+        return CardGeneration("failed", None, VISUALS_FULL)  # refused before any operation
     except Exception as exc:
         log.warning("card_generation_failed", item_id=str(item_id), error_class=type(exc).__name__)
     with sync_session() as db:
@@ -655,7 +663,7 @@ def operation_response(operation):
         "generation": operation.output_generation if url else None,
         "error_code": operation.failure_code,
         "retryable": operation.state == "provider_complete"
-        and operation.failure_code == "storage_failed",
+        and operation.failure_code in ("storage_failed", VISUALS_FULL),
     }
 
 

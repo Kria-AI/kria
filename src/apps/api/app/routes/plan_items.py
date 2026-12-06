@@ -18,7 +18,7 @@ import os
 import re
 import tempfile
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, NoReturn
 
 import structlog
@@ -219,6 +219,7 @@ from app.services.editor_empty_drafts import (
     stage_initial_authored_baseline,
     stage_saved_draft_baseline,
 )
+from app.services.generated_scenes import not_a_scene
 from app.services.generative_upload_paths import DIRECT_VOICEOVER_PREFIX
 from app.services.job_status import PLAN_ITEM_JOB_FAILED, PLAN_ITEM_JOB_READY
 from app.services.media_overlay_preview import (
@@ -244,6 +245,12 @@ from app.services.user_song_projection import user_song_for_variant
 from app.services.variant_generation_guard import (
     VariantInitialRenderInProgress,
     assert_variant_generation_editable,
+)
+from app.services.visual_pool_capacity import (
+    MAX_POOL_ASSETS,
+    POOL_RESERVATION_CLEANUP_GRACE,
+    POOL_RESERVATION_TTL,
+    counts_toward_capacity,
 )
 
 
@@ -2602,6 +2609,7 @@ async def _edit_guide_media_summary(
                     PlanItemAsset.plan_item_id == item.id,
                     PlanItemAsset.user_id == user_id,
                     PlanItemAsset.status == "ready",
+                    not_a_scene(),  # KRI-1727: the guided story pool (`_pool_refs`)
                 )
                 .order_by(PlanItemAsset.created_at)
             )
@@ -2836,6 +2844,8 @@ async def _current_direction_media_refs(
                     PlanItemAsset.plan_item_id == item.id,
                     PlanItemAsset.user_id == user_id,
                     PlanItemAsset.status == "ready",
+                    # KRI-1727: the proposal build's pool skips a scene, so its digest agrees.
+                    not_a_scene(),
                 )
                 .order_by(PlanItemAsset.created_at)
             )
@@ -3226,6 +3236,7 @@ async def _maybe_auto_design_generate(
                     .where(
                         PlanItemAsset.plan_item_id == item.id,
                         PlanItemAsset.status == "ready",
+                        not_a_scene(),  # KRI-1727: the guided story pool (`_pool_refs`)
                     )
                 )
             ).scalar_one()
@@ -3555,6 +3566,7 @@ async def edit_proposal_conversation_turn(
                     .where(
                         PlanItemAsset.plan_item_id == item.id,
                         PlanItemAsset.status.in_({"queued", "analyzing", "ready"}),
+                        not_a_scene(),  # KRI-1727: the guided story pool (`_pool_refs`)
                     )
                 )
             ).scalar_one()
@@ -3905,6 +3917,7 @@ async def draft_item_edit_proposal(
                 .where(
                     PlanItemAsset.plan_item_id == item.id,
                     PlanItemAsset.status.in_({"queued", "analyzing", "ready"}),
+                    not_a_scene(),  # KRI-1727: the guided story pool (`_pool_refs`)
                 )
             )
         ).scalar_one()
@@ -4453,7 +4466,8 @@ async def _owned_ready_slide_assets(
     if asset_ids:
         stmt = stmt.where(PlanItemAsset.id.in_(asset_ids))
     else:
-        stmt = stmt.order_by(PlanItemAsset.created_at)
+        # KRI-1727: slides from "all my Visuals" leave a scene out; one she picks by id is hers.
+        stmt = stmt.where(not_a_scene()).order_by(PlanItemAsset.created_at)
     rows = (await db.execute(stmt)).scalars().all()
     if not asset_ids:
         return list(rows)
@@ -9557,35 +9571,15 @@ async def transcript_recorded(
 # twin is NEXT_PUBLIC_OVERLAY_AUTOPLACE_ENABLED — keep Fly + Vercel in sync).
 # Objects land under the persistent users/{uid}/plan/{item_id}/pool/ prefix.
 
-_MAX_POOL_ASSETS = 100  # plan 005 finding 9: cap + dedupe keep analysis spend bounded
+# The cap and what counts toward it are shared with generated media (KRI-1727).
+_MAX_POOL_ASSETS = MAX_POOL_ASSETS
 _MAX_POOL_CONTEXT_CHARS = 500
-_POOL_RESERVATION_TTL = timedelta(minutes=15)
-_POOL_RESERVATION_CLEANUP_GRACE = timedelta(minutes=15)
+_POOL_RESERVATION_TTL = POOL_RESERVATION_TTL
+_POOL_RESERVATION_CLEANUP_GRACE = POOL_RESERVATION_CLEANUP_GRACE
 _MAX_POOL_IMAGE_BYTES = 25 * 1024 * 1024
 _MAX_POOL_VIDEO_BYTES = 512 * 1024 * 1024
 _POOL_REUSABLE_STATUSES = {"uploaded", "queued", "analyzing", "ready", "failed"}
-
-
-def _pool_asset_counts_toward_capacity(now: datetime):
-    """Count committed assets and only reservations still inside their grace window."""
-    reservation_cutoff = now - _POOL_RESERVATION_CLEANUP_GRACE
-    legacy_cutoff = now - (_POOL_RESERVATION_TTL + _POOL_RESERVATION_CLEANUP_GRACE)
-    return and_(
-        PlanItemAsset.status != "deduped",
-        or_(
-            PlanItemAsset.status.notin_({"preparing", "promoting"}),
-            and_(
-                PlanItemAsset.status.in_({"preparing", "promoting"}),
-                or_(
-                    PlanItemAsset.upload_expires_at >= reservation_cutoff,
-                    and_(
-                        PlanItemAsset.upload_expires_at.is_(None),
-                        PlanItemAsset.created_at >= legacy_cutoff,
-                    ),
-                ),
-            ),
-        ),
-    )
+_pool_asset_counts_toward_capacity = counts_toward_capacity
 
 
 def _pool_reservation_is_expired(reservation: PlanItemAsset, now: datetime) -> bool:
@@ -11694,6 +11688,7 @@ async def suggest_overlays(
                 .where(
                     PlanItemAsset.plan_item_id == item.id,
                     PlanItemAsset.status == "ready",
+                    not_a_scene(),  # KRI-1727: the rows the matcher reads
                 )
             )
         ).scalar_one()

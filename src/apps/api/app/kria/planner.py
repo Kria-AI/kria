@@ -409,6 +409,7 @@ async def _snapshot_visual_rows(db: AsyncSession, item: PlanItem) -> list:
     """
     from app.models import PlanItemAsset  # noqa: PLC0415
     from app.services.creator_sessions import CREATOR_VISIBLE_ASSET_STATES  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
     owner = select(ContentPlan.user_id).where(ContentPlan.id == item.content_plan_id)
     rows = await db.execute(
@@ -418,6 +419,7 @@ async def _snapshot_visual_rows(db: AsyncSession, item: PlanItem) -> list:
             PlanItemAsset.user_id == owner.scalar_subquery(),
             PlanItemAsset.status.in_(CREATOR_VISIBLE_ASSET_STATES),
             PlanItemAsset.deduplicated_to_asset_id.is_(None),
+            not_a_scene(),  # KRI-1727: the rows the manifest lists
         )
         .order_by(PlanItemAsset.created_at, PlanItemAsset.id)
     )
@@ -2557,6 +2559,7 @@ async def _background_pool_rows(db: AsyncSession, item: PlanItem) -> list[dict]:
     The speaker's own clips are not Visuals and never appear here.
     """
     from app.models import PlanItemAsset  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
     owner = select(ContentPlan.user_id).where(ContentPlan.id == item.content_plan_id)
     async with db.begin_nested():
@@ -2570,6 +2573,7 @@ async def _background_pool_rows(db: AsyncSession, item: PlanItem) -> list[dict]:
                         PlanItemAsset.status == "ready",
                         PlanItemAsset.kind.in_(("image", "video")),
                         PlanItemAsset.deduplicated_to_asset_id.is_(None),
+                        not_a_scene(),  # KRI-1727: a scene is no background
                     )
                     .order_by(PlanItemAsset.created_at, PlanItemAsset.id)
                     .limit(MAX_BACKGROUND_POOL_ROWS)

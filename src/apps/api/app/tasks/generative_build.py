@@ -7516,12 +7516,15 @@ def ready_visual_rows(
     from sqlalchemy import select  # noqa: PLC0415
 
     from app.models import PlanItemAsset  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
     query = select(PlanItemAsset).where(
         PlanItemAsset.plan_item_id == plan_item_id,
         PlanItemAsset.user_id == user_id,
         PlanItemAsset.status == "ready",
         PlanItemAsset.deduplicated_to_asset_id.is_(None),
+        # KRI-1727: a scene is no montage beat; a Montage's own scenes are editor sources.
+        not_a_scene(),
     )
     if created_before is not None:
         query = query.where(PlanItemAsset.created_at <= created_before)
@@ -22874,6 +22877,7 @@ def _maybe_autoplace_after_finalize(job_id: str) -> None:
 
     from app.config import settings as _settings  # noqa: PLC0415
     from app.models import PlanItemAsset  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
     from app.tasks.autoplace import match_overlay_suggestions  # noqa: PLC0415
 
     with _sync_session() as db:
@@ -22905,6 +22909,7 @@ def _maybe_autoplace_after_finalize(job_id: str) -> None:
                 .where(
                     PlanItemAsset.plan_item_id == job.content_plan_item_id,
                     PlanItemAsset.status == "ready",
+                    not_a_scene(),  # KRI-1727: the rows the matcher reads
                 )
             ).scalar_one()
         )
@@ -38711,6 +38716,7 @@ def _load_smart_caption_assets(job_id: str) -> list[dict[str, Any]]:
 
     from app.models import Job as _Job  # noqa: PLC0415
     from app.models import PlanItemAsset  # noqa: PLC0415
+    from app.services.generated_scenes import not_a_scene  # noqa: PLC0415
 
     with _sync_session() as db:
         smart_job = db.get(_Job, uuid.UUID(job_id))
@@ -38721,6 +38727,7 @@ def _load_smart_caption_assets(job_id: str) -> list[dict[str, Any]]:
                 _select(PlanItemAsset).where(
                     PlanItemAsset.plan_item_id == smart_job.content_plan_item_id,
                     PlanItemAsset.status == "ready",
+                    not_a_scene(),  # KRI-1727: Smart Captions never place a scene on their own
                 )
             )
             .scalars()
