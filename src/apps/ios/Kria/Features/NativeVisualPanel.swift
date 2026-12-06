@@ -117,7 +117,12 @@ struct NativeVisualPanel: View {
     // show while browsing Cards/Motion/Camera FX/Transitions, which aren't
     // about adding a visual at all.
     private var editorHeading: String? {
-        if let selected { return String(localized: "Edit \(label(selected).lowercased())") }
+        if let selected {
+            if sceneSegmentSelected || selectedAsset?.generatedScene == true || sceneSets?.madeScene(card: selected.id) != nil {
+                return String(localized: "Edit scene")
+            }
+            return String(localized: "Edit \(label(selected).lowercased())")
+        }
         return nil
     }
     private var hasLibraryContent: Bool { !session.visualLibrary.isEmpty || !placedItems.isEmpty }
@@ -170,12 +175,6 @@ struct NativeVisualPanel: View {
                     }
                     .accessibilityIdentifier("native-editor-pending-visual-import")
                 }
-                // KRI-1264: a Talking card that zooms and animates has only its fit closed, and the Fit row says so.
-                if mediaSelected && !sceneSegmentSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
-                    Text(styleUnavailableNote)
-                        .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                        .accessibilityIdentifier("native-editor-visual-style-unavailable")
-                }
                 if selected == nil {
                     if showsGenerator {
                         NativeOverlayGenerationPanel(session: session, onBack: { showsGenerator = false }, onClose: onDone, onPicturesReady: { ids in
@@ -204,6 +203,12 @@ struct NativeVisualPanel: View {
                         placement
                     case .animation: animations
                     }
+                }
+                // KRI-1264: a Talking card that zooms and animates has only its fit closed, and the Fit row says so.
+                if mediaSelected && !sceneSegmentSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
+                    Text(styleUnavailableNote)
+                        .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+                        .accessibilityIdentifier("native-editor-visual-style-unavailable")
                 }
                 if let error = session.visualError {
                     Text(error).foregroundStyle(KriaColor.failureText).font(KriaFont.body(12))

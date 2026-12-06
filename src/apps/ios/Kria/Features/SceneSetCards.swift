@@ -811,23 +811,20 @@ struct SceneCardChanges: View {
                 SceneChangePromptCard(scene: made.scene, card: card, coordinator: coordinator)
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Scene").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
-                        Text(made.scene.title).kriaType(.button).foregroundStyle(KriaColor.ink)
-                            .fixedSize(horizontal: false, vertical: true)
+                    Text(made.scene.title).kriaType(.button).foregroundStyle(KriaColor.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                    NativeEditorTileGrid(columns: 3) {
+                        NativeEditorTile(title: String(localized: "Edit words"), systemImage: "text.cursor",
+                                         identifier: "native-editor-scene-edit-words") { showsWords = true }
+                        NativeEditorTile(title: String(localized: "Edit prompt"), systemImage: "pencil",
+                                         identifier: "native-editor-scene-edit-prompt") { coordinator.beginPromptEdit(card: card) }
+                        NativeEditorTile(title: String(localized: "Try again"), systemImage: "arrow.clockwise",
+                                         identifier: "native-editor-scene-try-again") { coordinator.tryAgain(card: card) }
                     }
-                    // Plain buttons, not the chat's menu: under XCUITest a menu item inside the Visuals panel did not fire (cause unknown).
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { actions }
-                        VStack(alignment: .leading, spacing: 8) { actions }
-                    }
-                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, onFill: true))
                     .disabled(!coordinator.canChange(card: card))
                     SceneChangeNote(scene: made.scene, card: card, identifier: "native-editor-scene-change", coordinator: coordinator)
                 }
-                .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("native-editor-scene-changes")
                 .sheet(isPresented: $showsWords) { SceneWordsSheet(coordinator: coordinator, card: card) }
@@ -835,9 +832,4 @@ struct SceneCardChanges: View {
         }
     }
 
-    @ViewBuilder private var actions: some View {
-        Button("Edit prompt") { coordinator.beginPromptEdit(card: card) }.accessibilityIdentifier("native-editor-scene-edit-prompt")
-        Button("Try again") { coordinator.tryAgain(card: card) }.accessibilityIdentifier("native-editor-scene-try-again")
-        Button("Edit words") { showsWords = true }.accessibilityIdentifier("native-editor-scene-edit-words")
-    }
 }
