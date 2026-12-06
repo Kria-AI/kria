@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.149.0] - 2026-12-06
+
+### Changed
+- docs(ci): why main-push iOS Mac-minutes rose after KRI-1534 (KRI-1762) (#2699) <!-- release-pr: 2699 -->
+
 ## [0.91.148.0] - 2026-12-06
 
 ### Changed
