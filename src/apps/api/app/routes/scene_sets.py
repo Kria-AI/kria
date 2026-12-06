@@ -179,6 +179,19 @@ async def undo_scene(
 # -- change a made scene (KRI-1713): the card is the handle, from the chat or the editor --------
 
 
+@thread_router.get("/{thread_id}/scene-cards/{card_id}/source", response_model=SceneSetEvent)
+async def scene_card_source(
+    thread_id: str,
+    card_id: str,
+    user: CurrentUser,
+    db: Annotated[AsyncSession, Depends(get_db)],
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+):
+    scene_set.admit(user.id, native_client, client_protocol)
+    return await scene_change.read_card_record(db, thread_id, user.id, card_id)
+
+
 @thread_router.get("/{thread_id}/scene-cards/{card_id}/words", response_model=SceneWordsView)
 async def scene_words(
     thread_id: str,

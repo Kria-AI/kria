@@ -167,6 +167,11 @@ def admit_generated_asset(
                     prompt=(operation.request_metadata or {}).get(IMAGE_PROMPT_KEY, ""),
                     title=operation.editable_title or "",
                 ),
+                **(
+                    {"spoken_anchor": anchor}
+                    if (anchor := (operation.request_metadata or {}).get("spoken_anchor"))
+                    else {}
+                ),
                 "has_alpha": transparent,
                 "dims_upright": True,
             },

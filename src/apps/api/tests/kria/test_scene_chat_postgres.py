@@ -20,9 +20,7 @@ Failure list (written before the code; each row names the test that runs it):
       ``sceneSets`` or is below the floor): no ``scene`` family and no ``scenes`` section, so the
       copilot prompt is byte-identical to today's; a scene op the model sends anyway is dropped by
       the parser (family closed) and nothing is written.
-  S4  "try that scene again": the turn records ONE change (``again``) on that card, ``making``,
-      fenced on the scene the turn saw; the phone's resume poll claims it at once (no lease wait),
-      designs once and swaps the card in its own window; the row ends ``ready`` with the new scene.
+  S4  A bare repeat or an unchanged prompt asks what to change and queues no design.
   S5  "make the scene show the 4-4-2 instead": ``prompt`` with her words; her prompt is hers.
   S6  "make the scene's title say X": ``words`` on the listed key. Words that do not fit are
       refused in the reply, in the chat's language, and nothing is recorded.
@@ -154,29 +152,70 @@ async def test_s3_scenes_off_leave_the_copilot_as_it_was(world, rig, monkeypatch
     assert sc.chat_sets(world) == []
 
 
-async def test_s4_try_again_records_one_change_the_phone_makes_at_once(world, rig):
-    _first, second = await sc.placed(world)
-    card = second.placement_id
-    world.replay.designs[second.prompt] = cc.answer(TURNS["again"]["answer"])
-    turn = await sc.chat(world, rig, TURNS["again"], card=card)
-    assert turn["reply"].startswith(f"Making “{second.title}” again."), turn
-    assert sc.changes(world, card) == []
-    designs = len(world.replay.designer_payloads)
-    await sc.run_enqueued(rig)
-    (change,) = sc.changes(world, card)
-    assert change["state"] == "making" and change["operation_id"] is None
-    assert change["kind"] == "again" and change["from_operation_id"] == second.operation_id
-    await sc.resume(world, card, change["id"])
-    assert len(world.replay.designer_payloads) == designs + 1, "the first resume poll designs"
-    chain.render_pending(world)
-    await sc.resume(world, card, change["id"])
-    done = sc.row_of(world, card)
-    assert done["changes"][-1]["state"] == "ready"
-    assert done["operation_id"] != second.operation_id
-    assert sc.shown(world, done["operation_id"]) == sc.FIXTURE["expect"]["again_shows"]
-    windows = sorted([c["start_s"], c["end_s"]] for c in chain.scene_cards(world))
-    assert windows == sc.FIXTURE["expect"]["windows"], "the card keeps its window"
-    assert len(world.replay.designer_payloads) == designs + 1, "designed once"
+async def test_s4_remaking_a_scene_requires_a_changed_prompt(world, rig):
+    _, scene = await sc.placed(world)
+    same = copy.deepcopy(TURNS["prompt"])
+    same["copilot"]["ops"][0]["prompt"] = "  " + scene.prompt + "  "
+    before = len(world.replay.designer_payloads)
+    for request in (TURNS["again"], same):
+        turn = await sc.chat(world, rig, request, card=scene.placement_id)
+        assert "what you'd like changed" in turn["reply"], turn
+        assert not turn["scene_actions"] and not turn["enqueued"]
+    assert sc.changes(world, scene.placement_id) == []
+    assert len(world.replay.designer_payloads) == before
+
+
+async def test_chat_can_regenerate_only_a_reused_scene(world, rig):
+    from app.models import CreationThreadEvent, GeneratedMediaOperation
+    from app.services.client_protocol import set_client_features
+
+    _, original = await sc.placed(world)
+    set_client_features(["sceneSets", "visualLibraryEditing", "visualSourceCrop"])
+    with sync_session() as db:
+        asset_id = str(db.get(GeneratedMediaOperation, uuid.UUID(original.operation_id)).asset_id)
+    request = await sc.chat(
+        world,
+        rig,
+        {
+            "message": "Find my formation animation in Visuals.",
+            "copilot": {
+                "intent": "edit",
+                "confidence": 0.95,
+                "reply": "Review your animation.",
+                "claimed_ops": [],
+                "ops": [{"op": "review_library_visuals", "asset_ids": [asset_id]}],
+            },
+        },
+    )
+    with sync_session() as db:
+        turn = db.get(CreatorAgentTurn, uuid.UUID(request["turn_id"]))
+        event = db.get(CreationThreadEvent, turn.observed_event_id)
+        assert event.payload["visual_request"]["asset_ids"] == [asset_id]
+    assert asset_id in sc.copilot_saw(rig)
+
+    copy_id = str(uuid.uuid4())
+    with sync_session() as db:
+        draft = db.scalar(
+            select(CreatorEditDraft).where(
+                CreatorEditDraft.item_id == world.item_id, CreatorEditDraft.is_head.is_(True)
+            )
+        )
+        snapshot = copy.deepcopy(draft.snapshot_json)
+        cards = snapshot["editor_payload"]["media_overlays"]
+        card = next(c for c in cards if c["id"] == original.placement_id)
+        # The creator put the same source in a free window, using the editor.
+        cards.append({**card, "id": copy_id, "start_s": 6.1, "end_s": 9.1})
+        draft.snapshot_json = snapshot
+        db.commit()
+    world.replay.designs["the 4-4-2 formation instead"] = cc.answer(TURNS["prompt"]["answer"])
+    turn = await sc.chat(world, rig, TURNS["prompt"], card=copy_id)
+    assert turn["scene_actions"] and copy_id in sc.copilot_saw(rig)
+    result = await sc.make_change(world, rig, copy_id)
+    assert result["state"] == "ready", result
+    current = {c["id"]: c for c in chain.scene_cards(world)}
+    assert current[copy_id]["src_gcs_path"] != current[original.placement_id]["src_gcs_path"]
+    assert sc.row_of(world, original.placement_id)["operation_id"] == original.operation_id
+    assert sc.changes(world, original.placement_id) == []
 
 
 async def test_s5_a_new_idea_is_her_prompt(world, rig):
@@ -254,7 +293,7 @@ async def test_s9_a_card_the_editor_took_out_is_not_offered(world, rig):
 async def test_s9_a_card_taken_out_after_the_turn_fails_before_any_design(world, rig):
     _first, second = await sc.placed(world)
     card = second.placement_id
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     await sc.run_enqueued(rig)
     (change,) = sc.changes(world, card)
     _edit_card(world, card, removed=True)
@@ -268,8 +307,8 @@ async def test_s9_a_card_taken_out_after_the_turn_fails_before_any_design(world,
 async def test_s10_a_turn_in_flight_holds_the_swap(world, rig):
     _first, second = await sc.placed(world)
     card = second.placement_id
-    world.replay.designs[second.prompt] = cc.answer(TURNS["again"]["answer"])
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    world.replay.designs["the 4-4-2 formation instead"] = cc.answer(TURNS["prompt"]["answer"])
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     await sc.run_enqueued(rig)
     (change,) = sc.changes(world, card)
     await sc.resume(world, card, change["id"])
@@ -298,7 +337,7 @@ async def test_s12_a_redelivered_task_starts_nothing_twice(world, rig):
     _first, second = await sc.placed(world)
     card = second.placement_id
     await sc.chat(world, rig, TURNS["open_en"])
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     jobs = list(rig.enqueued)
     await sc.run_enqueued(rig)
     proposer_calls = len(world.replay.proposer_prompts)
@@ -317,7 +356,7 @@ async def test_s13_a_scene_changed_since_the_turn_read_it_is_not_changed_again(w
     _first, second = await sc.placed(world)
     card = second.placement_id
     world.replay.designs[second.prompt] = cc.answer(TURNS["again"]["answer"])
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     jobs, rig.enqueued[:] = list(rig.enqueued), []
     phone = uuid.uuid4()
     await cc.change(world, card, phone, kind="again", operation_id=second.operation_id)
@@ -506,13 +545,13 @@ async def test_brief_on_an_ask_still_opens_its_set_and_keeps_her_requirement(
     assert [r.description for r in brief.live()] == ["a scene about the formation"]
 
 
-async def test_brief_on_try_again_still_starts_its_change(world, rig, monkeypatch):
+async def test_brief_on_try_again_still_waits_for_a_changed_prompt(world, rig, monkeypatch):
     _first, second = await sc.placed(world)
     _brief_on(monkeypatch, "try the scene again")
     turn = await sc.chat(world, rig, TURNS["again"], card=second.placement_id)
-    assert turn["reply"].startswith(f"Making “{second.title}” again."), turn
-    assert await sc.run_enqueued(rig) == [["started"]]
-    assert sc.changes(world, second.placement_id)[0]["state"] == "making"
+    assert "what you'd like changed" in turn["reply"], turn
+    assert not turn["scene_actions"] and not turn["enqueued"]
+    assert not sc.changes(world, second.placement_id)
 
 
 async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
@@ -541,7 +580,7 @@ async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
 async def test_a_chat_change_the_backend_cannot_place_fails_before_any_design(world, rig):
     first, _second = await sc.placed(world)
     card = first.placement_id
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     await sc.run_enqueued(rig)
     (change,) = sc.changes(world, card)
     _edit_card(world, card, display_mode="segment")
@@ -593,3 +632,243 @@ async def test_a_reply_that_starts_nothing_is_a_coded_refusal(world, rig):
     with sync_session() as db:
         plan = db.get(CreatorAgentTurn, uuid.UUID(turn["turn_id"])).plan_json
     assert plan["diagnostics"]["outcome"] == {"kind": "refused", "code": "scene_chat_not_started"}
+
+
+async def test_chat_can_review_one_of_two_uses_without_spending_or_replacing_the_source(
+    world, rig, monkeypatch
+):
+    from app.models import CreationThreadEvent, PlanItemAsset
+    from app.services.client_protocol import set_client_features
+
+    set_client_features(["sceneSets", "visualLibraryEditing", "visualSourceCrop"])
+    # Keep the unrelated scene suggestion worker offline after the draft is staged.
+    monkeypatch.setattr(
+        "app.tasks.scene_sets.enqueue_planned_scene_set", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr("app.services.generated_media.generated_images_available", lambda *_: True)
+    source = uuid.uuid4()
+    path = f"users/{world.user_id}/plan/{world.item_id}/pool/photo.jpg"
+    with sync_session() as db:
+        job = db.get(Job, world.job_id)
+        plan = copy.deepcopy(job.assembly_plan)
+        variant = plan["variants"][0]
+        variant["media_overlays"] = [
+            {
+                "id": key,
+                "kind": "image",
+                "src_gcs_path": path,
+                "display_mode": "pip",
+                "start_s": start,
+                "end_s": start + 1,
+                "scale": 0.35,
+                "x_frac": 0.5,
+                "y_frac": 0.5,
+            }
+            for key, start in [("first-use", 1), ("second-use", 4)]
+        ]
+        job.assembly_plan = plan
+        db.add(
+            PlanItemAsset(
+                id=source,
+                user_id=world.user_id,
+                plan_item_id=world.item_id,
+                kind="image",
+                status="ready",
+                gcs_path=path,
+                user_context="Harbor",
+            )
+        )
+        db.commit()
+    count = len(chain.operations(world))
+    creation = await sc.chat(
+        world,
+        rig,
+        {
+            "message": "Make a picture of a harbor at sunrise.",
+            "copilot": {
+                "intent": "edit",
+                "confidence": 0.95,
+                "reply": "Review this prompt.",
+                "claimed_ops": [],
+                "ops": [{"op": "request_new_picture", "prompt": "A harbor at sunrise"}],
+            },
+        },
+    )
+    with sync_session() as db:
+        turn = db.get(CreatorAgentTurn, uuid.UUID(creation["turn_id"]))
+        event = db.get(CreationThreadEvent, turn.observed_event_id)
+        assert event.payload["visual_request"] == {
+            "item_id": str(world.item_id),
+            "job_id": str(world.job_id),
+            "variant_id": variant["variant_id"],
+            "new_picture": True,
+            "prompt": "A harbor at sunrise",
+        }, (event.content, event.payload)
+    assert len(chain.operations(world)) == count
+    response = await sc.chat(
+        world,
+        rig,
+        {
+            "message": "Use warm light for the second harbor picture.",
+            "copilot": {
+                "intent": "edit",
+                "confidence": 0.95,
+                "reply": "Review this picture.",
+                "claimed_ops": [],
+                "ops": [
+                    {
+                        "op": "request_visual_variation",
+                        "target_ids": ["second-use"],
+                        "prompt": "Warm light",
+                    }
+                ],
+            },
+        },
+    )
+    assert response["status"] == "completed", response
+    with sync_session() as db:
+        turn = db.get(CreatorAgentTurn, uuid.UUID(response["turn_id"]))
+        event = db.get(CreationThreadEvent, turn.observed_event_id)
+        assert event.payload["visual_request"] == {
+            "item_id": str(world.item_id),
+            "job_id": str(world.job_id),
+            "variant_id": variant["variant_id"],
+            "placement_id": "second-use",
+            "asset_id": str(source),
+            "prompt": "Warm light",
+        }, (event.content, event.payload)
+        assert (
+            db.get(Job, world.job_id).assembly_plan["variants"][0]["media_overlays"]
+            == variant["media_overlays"]
+        )
+    assert len(chain.operations(world)) == count
+
+    # The same sending build can stage a new use and a batch animation via actual chat turns.
+    from app.config import settings
+
+    monkeypatch.setattr(
+        settings,
+        "phone_render_verified_features",
+        [*settings.phone_render_verified_features, "cardStyle", "sourceCrop"],
+    )
+
+    async def ask(message, operation):
+        result = await sc.chat(
+            world,
+            rig,
+            {
+                "message": message,
+                "copilot": {
+                    "intent": "edit",
+                    "confidence": 0.95,
+                    "reply": "Updated the draft.",
+                    "claimed_ops": [operation["op"]],
+                    "ops": [operation],
+                },
+            },
+        )
+        assert result["status"] == "completed", result
+        with sync_session() as db:
+            draft = db.scalar(
+                select(CreatorEditDraft)
+                .where(CreatorEditDraft.thread_id == world.thread_id)
+                .order_by(CreatorEditDraft.draft_revision.desc())
+                .limit(1)
+            )
+            assert draft is not None, result
+            return draft.snapshot_json["editor_payload"]["media_overlays"]
+
+    uses = await ask(
+        "Use the first harbor photo again at six seconds.",
+        {"op": "reuse_visual", "target_ids": ["first-use"], "at_s": 6},
+    )
+    assert len(uses) == 3 and {c["src_gcs_path"] for c in uses} == {path}
+    one = await ask(
+        "Fade in only the new use.",
+        {
+            "op": "animate_visuals",
+            "phase": "entrance",
+            "preset_id": "fade",
+            "target_ids": [uses[-1]["id"]],
+        },
+    )
+    assert one[-1]["editor_style"]["animation"]["entrance"] == "fade"
+    assert not any(c.get("editor_style") for c in one[:-1])
+    all_ = await ask(
+        "Give all three harbor photos a float loop.",
+        {
+            "op": "animate_visuals",
+            "phase": "loop",
+            "preset_id": "float",
+            "target_ids": ["all"],
+        },
+    )
+    assert all(c["editor_style"]["animation"]["loop"] == "float" for c in all_)
+    assert all_[-1]["editor_style"]["animation"]["entrance"] == "fade"
+    crop = {"x": 0.5, "y": 0, "width": 0.5, "height": 1}
+    cropped = await ask(
+        "Crop just the second harbor photo to its right half.",
+        {"op": "crop_visual", "target_ids": ["second-use"], "source_crop": crop},
+    )
+    assert next(c for c in cropped if c["id"] == "second-use")["source_crop"] == crop
+    assert not any(c.get("source_crop") for c in cropped if c["id"] != "second-use")
+
+    assert len(chain.operations(world)) == count
+
+
+async def test_chat_trims_only_the_requested_video_use(world, rig, monkeypatch):
+    from app.services.client_protocol import set_client_features
+
+    set_client_features(["sceneSets", "visualLibraryEditing", "visualSourceCrop"])
+    monkeypatch.setattr(
+        "app.tasks.scene_sets.enqueue_planned_scene_set", lambda *args, **kwargs: None
+    )
+    with sync_session() as db:
+        job = db.get(Job, world.job_id)
+        plan = copy.deepcopy(job.assembly_plan)
+        variant = plan["variants"][0]
+        variant["media_overlays"] = [
+            {
+                "id": key,
+                "kind": "video",
+                "src_gcs_path": "users/owner/harbor.mp4",
+                "display_mode": "pip",
+                "start_s": start,
+                "end_s": start + 1,
+                "scale": 0.35,
+                "clip_duration_s": 5,
+                "clip_trim_start_s": 0,
+            }
+            for key, start in [("harbor-first", 1), ("harbor-second", 4)]
+        ]
+        job.assembly_plan = plan
+        db.commit()
+    result = await sc.chat(
+        world,
+        rig,
+        {
+            "message": "Start the second harbor video two seconds into its source.",
+            "copilot": {
+                "intent": "edit",
+                "confidence": 0.95,
+                "reply": "Updated the second video.",
+                "claimed_ops": ["trim_visual"],
+                "ops": [
+                    {"op": "trim_visual", "target_ids": ["harbor-second"], "source_start_s": 2}
+                ],
+            },
+        },
+    )
+    assert result["status"] == "completed"
+    with sync_session() as db:
+        draft = db.scalar(
+            select(CreatorEditDraft)
+            .where(CreatorEditDraft.thread_id == world.thread_id)
+            .order_by(CreatorEditDraft.draft_revision.desc())
+            .limit(1)
+        )
+        assert draft is not None, result
+        first, second = draft.snapshot_json["editor_payload"]["media_overlays"]
+        assert first["clip_trim_start_s"] == 0
+        assert (second["start_s"], second["end_s"]) == (4, 5)
+        assert (second["clip_trim_start_s"], second["clip_trim_end_s"]) == (2, 3)

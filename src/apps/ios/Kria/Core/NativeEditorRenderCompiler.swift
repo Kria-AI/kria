@@ -646,6 +646,8 @@ enum CaptionGuides {
             references[id] = RenderAssetReference(id: id, fingerprint: try RenderFingerprint(fingerprint), source: .original(mediaID: source.mediaID))
             urls[id] = source.url
             let editorStyle = try Self.visualEditorStyle(overlay.raw["editor_style"])
+            // A cropped phone card must use the same width and fit as its saved recipe.
+            let placedCrop = cardsFollowDeviceRecipe && overlay.raw["source_crop"]?.objectValue != nil
             let timedFade = document.phoneTimedCards.contains { $0.id == overlay.id } && overlay.raw["fade"]?.boolValue == true
             let fadeIn = timedFade || overlay.raw["entrance_token"] == .string("fade")
             let fadeOut = timedFade || overlay.raw["exit_token"] == .string("fade")
@@ -668,7 +670,7 @@ enum CaptionGuides {
                 positionX: (x * width).rounded(.toNearestOrEven) - width / 2,
                 positionY: (y * height).rounded(.toNearestOrEven) - height / 2)
             let window = item.end - item.start
-            let sourceStart = source.asset.duration == nil ? 0 : (overlay.raw["clip_trim_start_s"]?.numberValue ?? 0)
+            let sourceStart = source.asset.duration == nil ? 0 : ((overlay.raw["clip_trim_start_s"] ?? overlay.raw["source_start_s"])?.numberValue ?? 0)
             let sourceEnd = source.asset.duration.map { min($0, overlay.raw["clip_trim_end_s"]?.numberValue ?? $0) }
             let playbackRate = overlay.raw["playback_rate"]?.numberValue ?? 1
             guard playbackRate.isFinite, EditorLimits.playbackRate.contains(playbackRate) else { throw RecipeError.invalidTimeline }
@@ -685,13 +687,13 @@ enum CaptionGuides {
                 // through `overlayFadeIn`/`overlayFadeOut`, which scale its
                 // opacity and leave `transform` untouched; a styled card
                 // fades through its placement, one fade source per clip.
-                visualPlacement: editorStyle.map { VisualMediaPlacement(order: 0, contain: $0.fitMode == "contain", zoom: $0.zoom,
+                visualPlacement: (editorStyle != nil || placedCrop) ? VisualMediaPlacement(order: 0, contain: editorStyle?.fitMode == "contain", zoom: editorStyle?.zoom ?? 1,
                     widthFraction: fullscreen ? nil : overlay.raw["scale"]?.numberValue ?? 0.35, xFraction: x, yFraction: y,
-                    windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: $0) },
+                    windowStart: item.start, windowEnd: item.end, fadeIn: fadeIn, fadeOut: fadeOut, editorStyle: editorStyle) : nil,
                 overlayDissolveSeed: overlay.raw["exit_token"]?.stringValue == "dissolve-out" ? UInt32(211 + (document.previewMediaOverlays.firstIndex(where: { $0.id == overlay.id }) ?? 0) * 53) : nil,
                 sourceCrop: try Self.sourceCrop(overlay.raw["source_crop"]),
-                overlayFadeIn: editorStyle == nil && fadeIn ? true : nil,
-                overlayFadeOut: editorStyle == nil && fadeOut ? true : nil))
+                overlayFadeIn: editorStyle == nil && !placedCrop && fadeIn ? true : nil,
+                overlayFadeOut: editorStyle == nil && !placedCrop && fadeOut ? true : nil))
         }
         func registerFont(_ font: URL) throws -> String {
             let fontID = "font-\(font.lastPathComponent)"

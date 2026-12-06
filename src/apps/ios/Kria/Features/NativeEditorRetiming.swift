@@ -121,6 +121,10 @@ extension NativeEditorSession {
         // KRI-1136: tilt only exists where the server explicitly lists `clips.tilt`.
         if operation == "tilt" { return canTiltClips }
         if operation == "dim" { return canDimClips }
+        if rendersOnDevice, [.visualBlocks, .mediaOverlays, .phoneTimedCards].contains(section) {
+            if operation == "source_window" { return canEdit(section) }
+            if operation == "source_crop" { return canEdit(section) && canEdit("visual_source_crop") }
+        }
         guard !rendersOnDevice else { return false }
         let clipKeys: [String] = section == .timeline ? ["clips.\(operation)"] : []
         return canEditOperation(keys + clipKeys + [section.rawValue], section: section)
@@ -339,5 +343,113 @@ extension NativeEditorSession {
             body(&document.visualBlocks[index].raw)
         default: return
         }
+    }
+}
+
+// MARK: - Trim (KRI-1769)
+
+/// A placed uploaded video in Visuals (a media overlay, or a media visual block, shown as an overlay or full screen)
+/// chooses which source seconds play through the same Range editor and source-window checks a clip uses
+/// (`setSourceWindow` routes here). Trim only slides: the window's length is the placement's Timing, so where and how
+/// long the visual shows never moves. It writes the keys both renderers already read (`clip_trim_start_s` on an
+/// overlay row, `trim_start_s` on a visual block), on the selected row only, so two placements of one asset stay
+/// independent.
+extension NativeEditorSession {
+    /// The selections Trim edits. A clip keeps its own Range path.
+    static let footageTrimKinds: Set<EditorSelectionKind> = [.mediaOverlay, .visualBlock]
+
+    private struct FootageTrimTarget {
+        var startKey: String
+        var endKey: String
+        var window: KriaSourceWindowGeometry.Window
+        var end: Double?
+        var rate: Double
+        var sourceDuration: Double?
+    }
+
+    /// Nil for anything but a placed uploaded video: a photo, a montage block or a scene the
+    /// take pauses for has no source window to choose here.
+    private func footageTrimTarget(_ selection: EditorSelection) -> FootageTrimTarget? {
+        let raw: [String: JSONValue], length: Double, keys: (start: String, end: String, duration: String)
+        switch selection.kind {
+        case .mediaOverlay:
+            guard !isSceneSegment(selection),
+                  let card = mediaOverlay(id: selection.id) else { return nil }
+            raw = card.raw
+            length = card.endS - card.startS
+            keys = mediaOverlaySection(id: selection.id) == .phoneTimedCards
+                ? ("source_start_s", "source_end_s", "source_duration_s")
+                : ("clip_trim_start_s", "clip_trim_end_s", "clip_duration_s")
+        case .visualBlock:
+            guard let block = document.visualBlocks.first(where: { $0.id == selection.id }), block.kind == "media" else { return nil }
+            raw = block.raw
+            length = block.endS - block.startS
+            keys = ("trim_start_s", "trim_end_s", "source_duration_s")
+        default: return nil
+        }
+        guard (raw["media_kind"] ?? raw["kind"]) == .string("video"), length.isFinite, length > 0 else { return nil }
+        let rate = raw["playback_rate"]?.numberValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 1
+        let duration = raw[keys.duration]?.numberValue.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        return FootageTrimTarget(
+            startKey: keys.start, endKey: keys.end,
+            window: .init(start: max(0, raw[keys.start]?.numberValue ?? 0), length: length),
+            end: raw[keys.end]?.numberValue, rate: rate, sourceDuration: duration
+        )
+    }
+
+    /// Trim is available only for an editable placement of a video.
+    func footageTrimBlockedReason(for selection: EditorSelection) -> String? {
+        guard footageTrimTarget(selection) != nil else {
+            let raw = visualRaw(selection)
+            if (raw?["media_kind"] ?? raw?["kind"]) == .string("image") { return String(localized: "Photos have no range to choose.") }
+            return String(localized: "This visual is read-only in this edit.")
+        }
+        guard let section = footageSection(selection),
+              canEditFootage(section, keys: ["footage.source_window"], operation: "source_window", resetting: false) else {
+            return String(localized: "This visual is read-only in this edit.")
+        }
+        return nil
+    }
+
+    /// Everything the shared Range sheet needs for a placed video: its window can slide, not resize.
+    func footageTrimContext(for selection: EditorSelection) -> SourceWindowContext? {
+        guard let target = footageTrimTarget(selection), let url = footageSourceURL(for: selection) else { return nil }
+        return SourceWindowContext(window: target.window, rate: target.rate, sourceDuration: target.sourceDuration, url: url, resizable: false)
+    }
+
+    /// True for a placed uploaded video, the one kind of visual Trim applies to (open or not).
+    func isTrimmableFootage(_ selection: EditorSelection) -> Bool { footageTrimTarget(selection) != nil }
+
+    /// True when the visual plays from a later source second than its first.
+    func isFootageTrimmed(_ selection: EditorSelection) -> Bool {
+        (footageTrimTarget(selection)?.window.start ?? 0) > 0.000_5
+    }
+
+    /// Writes a slide from Trim. A length change (a Timing edit), a window past the end of the source or a closed lane
+    /// is ignored rather than staged, so one bad drag can never block Save. An explicit source end moves with the
+    /// start, so the playing span never shrinks into a freeze. Wrap a whole drag in a transaction for one Undo step.
+    /// `rate` is the sheet's; the row's own `playback_rate` decides, as the renderers read it.
+    @discardableResult
+    func setFootageTrim(_ selection: EditorSelection, _ window: KriaSourceWindowGeometry.Window, rate: Double, sourceDuration: Double?) -> Bool {
+        guard footageTrimBlockedReason(for: selection) == nil, let target = footageTrimTarget(selection),
+              let section = footageSection(selection) else { return false }
+        let current = target.window
+        guard window.start.isFinite, window.start >= 0, abs(window.length - current.length) <= 0.000_001 else { return false }
+        let duration = target.sourceDuration ?? sourceDuration
+        // A placement that already overruns its footage may still slide back toward a valid window.
+        let fits = duration.map { KriaSourceWindowGeometry.sourceEnd(window, rate: target.rate) <= $0 + 0.000_001 } ?? true
+        guard fits || window.start < current.start else { return false }
+        let delta = window.start - current.start
+        guard abs(delta) > 0.000_001 else { return true }
+        transactDocument(section: section) { document in
+            mutateFootage(selection, in: &document) { raw in
+                raw[target.startKey] = .number(window.start)
+                if let end = target.end {
+                    let moved = duration.map { min(end + delta, $0) } ?? end + delta
+                    raw[target.endKey] = .number(max(moved, window.start + KriaSourceWindowGeometry.minimumLength))
+                }
+            }
+        }
+        return true
     }
 }

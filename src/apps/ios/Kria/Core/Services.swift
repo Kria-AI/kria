@@ -1545,7 +1545,7 @@ enum KriaClientProtocolContract {
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
-                                     "sceneSegments", "sceneAlpha"]
+                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1765,7 +1765,8 @@ struct KriaAPI: KriaAPIClient {
     }
     func project(threadID: UUID) async throws -> CreationThread { try await request(path: "creation-threads/\(threadID.uuidString)", method: "GET", query: [URLQueryItem(name: "projection", value: "full")], bodyData: nil, decode: CreationThread.self) }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan {
-        try await request(path: "plan-items/\(itemID)/overlay-plan", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
+        let path = body.selectedAssetIDs == nil ? "overlay-plan" : "visual-placement"
+        return try await request(path: "plan-items/\(itemID)/\(path)", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
     }
     func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions {
         try await request(path: "plan-items/\(itemID)/photo-options", method: "GET",
@@ -1805,6 +1806,11 @@ struct KriaAPI: KriaAPIClient {
     private func sceneRequest(path: String, body: Data?, timeout: TimeInterval = 60) async throws -> SceneSet {
         let payload: [String: JSONValue] = try await request(path: path, method: "POST", bodyData: body ?? Data("{}".utf8), decode: [String: JSONValue].self, timeoutInterval: timeout)
         guard let set = SceneSet.parse(payload) else { throw APIError.invalidResponse }
+        return set
+    }
+    func sceneCardSource(threadID: UUID, cardID: String) async throws -> SceneSet {
+        let raw: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/source", method: "GET", bodyData: nil, decode: [String: JSONValue].self)
+        guard let set = SceneSet.parse(raw), set.scene(card: cardID) != nil else { throw APIError.invalidResponse }
         return set
     }
     func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords {

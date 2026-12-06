@@ -480,6 +480,7 @@ def sections_from_lanes(
                 # source start on `MediaOverlay.clip_trim_start_s`, so the
                 # editor shows what actually renders and a Save round-trips it.
                 "kind": card.kind,
+                **({"source_crop": card.source_crop.model_dump()} if card.source_crop else {}),
                 **({"clip_trim_start_s": card.source_start_s} if card.kind == "video" else {}),
                 "src_gcs_path": card.gcs_path,
                 "display_mode": card.display_mode,
@@ -680,6 +681,9 @@ def lanes_from_recipe(
                             fade=bool(placement.fade_in or placement.fade_out),
                             kind="video" if visual.kind == "video" else "image",
                             source_start_s=clip.source_start if visual.kind == "video" else 0.0,
+                            source_crop=clip.source_crop
+                            if placement.authored_source_crop
+                            else None,
                             display_mode="fullscreen",
                         )
                     )
@@ -689,7 +693,7 @@ def lanes_from_recipe(
                 # from x / y / scale with no crop, so the strip's own width would show the whole
                 # page that wide, over her face. The whole picture at the strip's height is
                 # ``crop.height / crop.width`` of its width, and that card fades like any other.
-                crop = clip.source_crop
+                crop = None if placement.authored_source_crop else clip.source_crop
                 overlays.append(
                     SubtitledOverlayCard(
                         id=clip.id.removeprefix("subtitled-overlay-"),
@@ -722,6 +726,7 @@ def lanes_from_recipe(
                         # compiler's kind check.
                         kind="video" if visual.kind == "video" else "image",
                         source_start_s=clip.source_start if visual.kind == "video" else 0.0,
+                        source_crop=clip.source_crop if placement.authored_source_crop else None,
                         # Qendresa item 15: no compiled pip card sat below the caption band
                         # before the server's card layout, so a card below it was laid out
                         # against the measured captions; keep it there on a later Save.
@@ -1083,6 +1088,7 @@ def _overlays_from_sections(
                 generation=binding.generation,
                 start_s=item.get("start_s", 0.0),
                 end_s=item.get("end_s", 3.0),
+                source_crop=item.get("source_crop"),
                 x_frac=item.get("x_frac", 0.5),
                 y_frac=item.get("y_frac", 0.4),
                 scale=item.get("scale", 0.35),

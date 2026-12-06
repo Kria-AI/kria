@@ -259,6 +259,7 @@ struct KriaCropGestureState {
 /// KRI-1656: how a caller narrows the crop editor (a Talk-to-camera background is only ever a canvas-shaped crop).
 struct KriaCropOptions: Equatable {
     /// Only the canvas-shaped crop: the Fill frame / Free / Original choice is hidden, Reset stays.
+    var canvasHeight: CGFloat?
     var lockedToFill = false
     /// The smallest width a crop may take, as a fraction of the picture (a zoom ceiling).
     var minimumWidth: Double?
@@ -313,6 +314,7 @@ struct KriaCropEditor: View {
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .clipped()
             }
+            .frame(height: options.canvasHeight)
             .accessibilityIdentifier("kria-crop-editor")
             presets
             Text(footnote).font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk).multilineTextAlignment(.center)

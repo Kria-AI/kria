@@ -10001,10 +10001,21 @@
             "title": "Gcs Path",
             "type": "string"
           },
+          "generated_scene": {
+            "default": false,
+            "title": "Generated Scene",
+            "type": "boolean"
+          },
           "generation": {
             "default": null,
             "nullable": true,
             "title": "Generation",
+            "type": "string"
+          },
+          "generation_prompt": {
+            "default": null,
+            "nullable": true,
+            "title": "Generation Prompt",
             "type": "string"
           },
           "height": {
@@ -16828,6 +16839,11 @@
       "VisualMediaPlacement": {
         "additionalProperties": false,
         "properties": {
+          "authored_source_crop": {
+            "default": false,
+            "title": "Authored Source Crop",
+            "type": "boolean"
+          },
           "contain": {
             "default": false,
             "title": "Contain",

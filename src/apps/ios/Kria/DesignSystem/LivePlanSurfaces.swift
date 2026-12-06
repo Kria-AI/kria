@@ -12,10 +12,22 @@ import SwiftUI
 // - Inter only, fills not strokes (the one 1pt white highlight is a light edge, not a border), no Fraunces.
 
 enum KriaMotion {
+    static let press = Animation.easeOut(duration: 0.12)
+    static let fade = easeOut(0.12)
+    static let panel = Animation.smooth(duration: 0.26)
+    static let selection = Animation.smooth(duration: 0.2)
+    static let fullscreen = Animation.smooth(duration: 0.28)
+
+    static func easeOut(_ duration: TimeInterval) -> Animation {
+        .timingCurve(0.23, 1, 0.32, 1, duration: duration)
+    }
+
     /// `UI_TEST_REDUCE_MOTION=1` forces the reduced branch in simulator runs (same idea as
     /// `KriaTransparency.isReduced`).
+    private static let forceReduced = ProcessInfo.processInfo.environment["UI_TEST_REDUCE_MOTION"] == "1"
+
     static func isReduced(_ systemValue: Bool) -> Bool {
-        systemValue || ProcessInfo.processInfo.environment["UI_TEST_REDUCE_MOTION"] == "1"
+        systemValue || forceReduced
     }
 }
 

@@ -16,7 +16,10 @@ struct OverlayPlanRequest: Encodable, Sendable {
     let prompt: String
     let tasteNotes: String
     let editorSnapshot: [String: JSONValue]
+    var selectedAssetIDs: [String]? = nil
+    var spokenAnchors: [String: String]? = nil
     enum CodingKeys: String, CodingKey {
+        case selectedAssetIDs = "selected_asset_ids", spokenAnchors = "spoken_anchors"
         case mode, prompt
         case jobID = "job_id", variantID = "variant_id", baseGeneration = "base_generation"
         case documentFingerprint = "document_fingerprint", tasteNotes = "taste_notes", editorSnapshot = "editor_snapshot"
@@ -46,6 +49,13 @@ struct OverlayProposal: Codable, Identifiable, Sendable {
     let reason: String
     var photoSubject: PhotoSubject? = nil
 
+    struct Evidence: Codable, Sendable {
+        let kind: String
+        let quote: String
+    }
+    var evidence: [Evidence]? = nil
+    var spokenQuote: String? { evidence?.first { $0.kind == "speech" && !$0.quote.isEmpty }?.quote }
+
     var offersPhotos: Bool { kind == .image && photoSubject != nil }
 
     func sourceRegistrationID(assetID: String) -> UUID {
@@ -57,7 +67,7 @@ struct OverlayProposal: Codable, Identifiable, Sendable {
         Self.stableID("kria.overlay-part/" + id + "/" + key)
     }
 
-    private static func stableID(_ identity: String) -> UUID {
+    static func stableID(_ identity: String) -> UUID {
         var bytes = Array(SHA256.hash(data: Data(identity.utf8)).prefix(16))
         bytes[6] = (bytes[6] & 0x0f) | 0x80
         bytes[8] = (bytes[8] & 0x3f) | 0x80
@@ -82,7 +92,7 @@ struct OverlayProposal: Codable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, title, prompt, text, scale, reason
+        case id, kind, title, prompt, text, scale, reason, evidence
         case assetID = "asset_id", startS = "start_s", endS = "end_s", xFrac = "x_frac", yFrac = "y_frac"
         case photoSubject = "photo_subject"
     }
@@ -98,7 +108,8 @@ extension OverlayProposal {
                   xFrac: try c.decode(Double.self, forKey: .xFrac), yFrac: try c.decode(Double.self, forKey: .yFrac),
                   scale: try c.decode(Double.self, forKey: .scale), reason: try c.decode(String.self, forKey: .reason),
                   // A subject this build cannot read leaves an ordinary AI picture row, never a failed plan.
-                  photoSubject: (try? c.decodeIfPresent(PhotoSubject.self, forKey: .photoSubject)) ?? nil)
+                  photoSubject: (try? c.decodeIfPresent(PhotoSubject.self, forKey: .photoSubject)) ?? nil,
+                  evidence: try c.decodeIfPresent([Evidence].self, forKey: .evidence))
     }
 }
 
@@ -109,8 +120,9 @@ struct OverlayPlan: Codable, Sendable {
     let baseGeneration: String
     var overlays: [OverlayProposal]
     let message: String
+    var unplaced: [String: String]? = nil
     enum CodingKeys: String, CodingKey {
-        case overlays, message
+        case overlays, message, unplaced
         case documentFingerprint = "document_fingerprint", baseGeneration = "base_generation"
     }
 }
@@ -120,5 +132,29 @@ enum OverlayPlanFingerprint {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         return SHA256.hash(data: try encoder.encode(snapshot)).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+
+// A remembered time is displayable only for the exact edit. The quote can be
+// checked against later cuts without asking for the picture again.
+struct VisualSpeechHint: Codable {
+    let fingerprint: String
+    let quote: String
+    let start: Double
+
+    static func key(account: String, scope: String, asset: String) -> String {
+        "visual-speech.\(account).\(scope).\(asset)"
+    }
+    static func read(account: String, scope: String, asset: String) -> Self? {
+        UserDefaults.standard.data(forKey: key(account: account, scope: scope, asset: asset))
+            .flatMap { try? JSONDecoder().decode(Self.self, from: $0) }
+    }
+    static func remember(_ row: OverlayProposal, asset: String, plan: OverlayPlan, account: String, scope: String) {
+        guard let quote = row.spokenQuote else { return }
+        let value = Self(fingerprint: plan.documentFingerprint, quote: quote, start: row.startS)
+        if let data = try? JSONEncoder().encode(value) {
+            UserDefaults.standard.set(data, forKey: key(account: account, scope: scope, asset: asset))
+        }
     }
 }

@@ -183,7 +183,6 @@ struct SceneChangeBody: Equatable, Encodable, Sendable {
 
     enum Request: Equatable, Sendable {
         case prompt(String)
-        case again
         /// Only the words the creator changed.
         case words([Word])
     }
@@ -201,8 +200,6 @@ struct SceneChangeBody: Equatable, Encodable, Sendable {
         case .prompt(let prompt):
             try container.encode(SceneChange.Kind.prompt.rawValue, forKey: .kind)
             try container.encode(prompt, forKey: .prompt)
-        case .again:
-            try container.encode(SceneChange.Kind.again.rawValue, forKey: .kind)
         case .words(let words):
             try container.encode(SceneChange.Kind.words.rawValue, forKey: .kind)
             try container.encode(words, forKey: .words)
@@ -437,8 +434,13 @@ protocol SceneSetClient: Sendable {
     func makeScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet
     func undoScene(threadID: UUID, setID: String, sceneID: String) async throws -> SceneSet
     /// A made scene is named by its card (KRI-1713), from the chat or from the editor.
+    func sceneCardSource(threadID: UUID, cardID: String) async throws -> SceneSet
     func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords
     /// Starts the change, and every repeat of it polls it. A nil body polls a change this run did not start.
     func changeScene(threadID: UUID, cardID: String, changeID: String, body: SceneChangeBody?) async throws -> SceneSet
     func undoSceneChange(threadID: UUID, cardID: String, changeID: String) async throws -> SceneSet
+}
+
+extension SceneSetClient {
+    func sceneCardSource(threadID: UUID, cardID: String) async throws -> SceneSet { throw APIError.unsupported }
 }

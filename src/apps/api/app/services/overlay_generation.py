@@ -909,6 +909,7 @@ def plan_context(
     *,
     locale: str | None = None,
     max_overlays: int = LEGACY_PLANNED_OVERLAYS,
+    library_placement: bool = False,
 ) -> OverlayPlanInput:
     from app.kria.api_schemas import EditorStateIn, EditorStateLanes
     from app.kria.reply_language import resolve_reply_language
@@ -972,10 +973,24 @@ def plan_context(
     evidence = speech_evidence(originals, current) if speech_timing_holds else []
     if not evidence and speech_timing_holds:
         evidence = saved_transcript_evidence(variant, clock, duration)
+    source_muted = any(s.get("muted") or s.get("source_audio_volume") == 0 for s in slots)
+    if (
+        library_placement
+        and not has_separate_narration(variant)
+        and (not speech_timing_holds or source_muted)
+    ):
+        from app.services.visual_library_placement import project_speech
+
+        saved_slots = editor_deletion_timeline(job, variant) or saved_snapshot["slots"]
+        old = overlay_clock(saved_slots, variant.get("carousel_moment"))
+        original_speech = saved_transcript_evidence(
+            variant, old, old.base_duration
+        ) or speech_evidence(originals, originals)
+        evidence = project_speech(original_speech, old.windows, clock.windows)
     narration = (job.all_candidates or {}).get("voiceover_gcs_path") or getattr(
         item, "voiceover_gcs_path", None
     )
-    if not evidence and has_separate_narration(variant) and narration:
+    if not evidence and has_separate_narration(variant) and narration and not library_placement:
         evidence = voiceover_speech_evidence(narration, clock, duration)
     evidence.extend(
         explicit_time_evidence(
@@ -1065,23 +1080,10 @@ def _log_outcome(body, context, raw, overlays, notices, refused: str = "") -> No
     )
 
 
-def generate_overlay_plan(
-    db,
-    *,
-    owner_id,
-    item_id,
-    body: OverlayPlanRequest,
-    ctx,
-    agent=None,
-    locale: str | None = None,
-    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
-    photos: bool = False,
-):
-    from app.agents._model_client import default_client
-    from app.models import Job, PlanItemAsset
+def owned_edit(db, owner_id, item_id, body):
+    from app.models import Job
     from app.routes.generative_jobs import variant_render_baseline
     from app.services.generated_media import owned_item
-    from app.services.kria_editor_ops import _seen_text
 
     item = owned_item(db, owner_id, item_id)
     if item.current_job_id != body.job_id:
@@ -1101,6 +1103,26 @@ def generate_overlay_plan(
         raise ValueError("Variant not found")
     if body.base_generation != variant_render_baseline(variant):
         raise ValueError("The editor snapshot is stale")
+    return job, variant, item
+
+
+def generate_overlay_plan(
+    db,
+    *,
+    owner_id,
+    item_id,
+    body: OverlayPlanRequest,
+    ctx,
+    agent=None,
+    locale: str | None = None,
+    max_overlays: int = LEGACY_PLANNED_OVERLAYS,
+    photos: bool = False,
+):
+    from app.agents._model_client import default_client
+    from app.models import PlanItemAsset
+    from app.services.kria_editor_ops import _seen_text
+
+    job, variant, item = owned_edit(db, owner_id, item_id, body)
     pool = db.scalars(
         select(PlanItemAsset)
         .where(

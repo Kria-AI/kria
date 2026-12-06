@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.167.0] - 2026-12-06
+
+### Changed
+- Add a shared Visuals library and per-use editing to iPhone and chat (KRI-1754) (#2712) <!-- release-pr: 2712 -->
+
+## [0.91.166.0] - 2026-12-06
+
+### Changed
+- Show sent messages sooner and smooth editor transitions on iPhone (#2720) <!-- release-pr: 2720 -->
+
 ## [0.91.165.0] - 2026-12-06
 
 ### Changed
