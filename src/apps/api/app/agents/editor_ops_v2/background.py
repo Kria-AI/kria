@@ -68,7 +68,8 @@ shows. On such a lane (`is_bars_shaped`) the ops keep the editor's rules, with a
 ``set_background_sequence`` and ``retime_background_window`` take the ``own`` rows off the spans
 their windows cover; ``remove_background_window`` and a retime put ``own`` over the span a window
 gave up (the last picture removed removes the background); ``set_speaker_frame`` keeps the ``own``
-rows; ``set_background_color`` asks where the colour should go, because the fill is hidden. Any
+rows (every other layout row gives way to the one corner); ``set_background_color`` asks where
+the colour should go, because the fill is hidden. Any
 other lane, and every lane while the gate is closed, is handled exactly as before.
 
 All of them compile into the editor Save's ``speaker_background`` section. The Save
@@ -936,16 +937,14 @@ def _op_set_speaker_frame(state: Any, op: dict[str, Any]) -> None:
             "Put a photo or video behind you first, then I can place you small in a corner"
         )
     frame = dict(SPEAKER_FRAME_PRESETS[op["preset"]])
-    # KRI-1658: on a lane made of bars whose only layout rows are `own`, those rows are the
-    # gaps between the pictures (her own take, nothing behind her), not a place she was put, so
-    # they stay: without them the gaps would show her in the corner over the hidden fill. A
-    # lane that also lays her out per part (`small`, `picture`, `full`: the planner's or chat's
-    # sections) is still replaced whole by the one corner, as KRI-1558 decided.
-    layouts = _copy_layouts(working.get("layout_windows"))
+    # KRI-1658: on a lane made of bars the `own` rows are stretches with no picture behind her
+    # (a gap the creator trimmed in the editor, or a part the planner left as her own video), not
+    # a place she was put. They stay through a corner ask, also when she framed herself elsewhere
+    # in between (a `small` row): without them the gap would show her in the corner over the
+    # hidden fill. Every other layout row gives way to the one corner, as KRI-1558 decided.
     kept = (
-        layouts
-        if all(row.get("layout") == "own" for row in layouts)
-        and _bars_duration(state, working) is not None
+        [row for row in _copy_layouts(working.get("layout_windows")) if row.get("layout") == "own"]
+        if _bars_duration(state, working) is not None
         else []
     )
     if working.get("speaker_frame") == frame and len(kept) == len(

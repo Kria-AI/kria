@@ -184,7 +184,10 @@ def test_keep_me_in_the_corner_the_whole_time_is_one_fixed_corner(prod_profile) 
     cornered = _turn(
         setup, arranged["background"], {"op": "set_speaker_frame", "preset": "small_bottom_right"}
     )["background"]
-    assert "layout_windows" not in cornered
+    # KRI-1658: the parts drawn small or as the picture alone give way to the one corner. The
+    # parts with no picture behind her (her own video, first and last) stay her own video: a
+    # corner there would show her over a picture nobody put there.
+    assert {row["layout"] for row in cornered.get("layout_windows", [])} <= {"own"}
     assert cornered["speaker_frame"] == {
         "width_fraction": 0.42,
         "x_fraction": 0.76,

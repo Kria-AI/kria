@@ -460,7 +460,7 @@ the reply's earlier ops left it. On any other lane, and with the gate closed, ev
 | `set_background_sequence` | `own` rows under the new windows go; a span an old window gave up and no new one covers shows her own take. Rows of other layouts are untouched. |
 | `retime_background_window` | The span the window gave up shows her own take, the span it now covers loses its `own` row. A gap under half a second is taken up by the neighbouring window; a move that would only leave such a gap is refused in words. |
 | `remove_background_window` | The freed span shows her own take, even over a planner `small`, `full` or `picture` row inside it. Removing the last picture removes the background. |
-| `set_speaker_frame` | When every layout row is `own` (the editor's gaps) the rows stay, so the gaps keep her own take. A lane that also lays her out per part is still replaced whole by the one corner (KRI-1558). |
+| `set_speaker_frame` | Every `own` row stays, so a stretch with no picture keeps her own take: a gap trimmed in the editor, also after she framed herself elsewhere (a `small` row), and a part the planner left as her own video (the two look the same on the wire). Every other layout row gives way to the one corner (KRI-1558). |
 | `set_background_color` | The fill is hidden, so the op answers with a question (a clarification, no change): should the colour replace all the pictures? `remove_background` followed by `set_background_color` in one reply is that answer. A colour on one stretch is placed in the editor (chat has no playhead). |
 
 The snapshot's `background` section says `"fill_hidden": true` for such a lane and the prompt prints `fill_hidden: yes`, so

@@ -123,7 +123,7 @@ def _request_context():
     clear_request_context()
 
 
-def bars_job(monkeypatch, lane: dict | None = EDITOR, *, colour: bool = False):
+def bars_job(monkeypatch, lane: dict | None = EDITOR, *, colour: bool = False, focus: bool = False):
     """A phone Talking edit whose lane the editor Saved (protocol 59, sections open)."""
     job = background_job(monkeypatch, background=_background(PHOTO), pinned=VISUALS)
     _variant(job)["output_url"] = "https://storage.example/out.mp4"
@@ -134,6 +134,13 @@ def bars_job(monkeypatch, lane: dict | None = EDITOR, *, colour: bool = False):
             settings,
             "phone_render_verified_features",
             [*settings.phone_render_verified_features, "speakerBackgroundColor"],
+        )
+    if focus:
+        monkeypatch.setattr(settings, "background_focus_enabled", True)
+        monkeypatch.setattr(
+            settings,
+            "phone_render_verified_features",
+            [*settings.phone_render_verified_features, "backgroundFocus"],
         )
     set_client_protocol(NEW)
     if lane is not None:
@@ -354,14 +361,122 @@ def test_the_corner_keeps_her_own_take_in_the_gaps(monkeypatch):
         chat(job, {"op": "set_speaker_frame", "preset": "small_bottom_right"})
 
 
-def test_the_corner_still_replaces_a_layout_per_part(monkeypatch):
-    """KRI-1558: "keep me in the corner the whole time" on the planner's sections is one corner
-    for the whole video; only a lane whose layout rows are all gaps keeps them."""
+def test_the_corner_replaces_the_layout_per_part_but_not_the_parts_with_no_picture(monkeypatch):
+    """KRI-1558: "keep me in the corner the whole time" on the planner's sections replaces the
+    parts drawn small or as the picture alone with the one corner. The parts the planner left as
+    her own video (no picture behind her) stay that way, like a gap trimmed in the editor: the
+    two cannot be told apart, and a corner there would show her over the hidden fill."""
     job = bars_job(monkeypatch, PLANNED)
     _, compiled = chat(job, {"op": "set_speaker_frame", "preset": "small_bottom_right"})
     saved = commit(job, compiled)
     assert saved["speaker_frame"] == CORNER
-    assert "layout_windows" not in saved
+    assert _layouts(saved) == [(0.0, 2.0, "own"), (8.0, DURATION, "own")]
+    assert_lane_is_sound(saved, DURATION)
+
+
+# ------------------------------------------------- the review's flow: a gap survives framing
+
+# Emir's review (Tadic, #prs 2026-12-06): "trim a gap, reframe elsewhere, Save/reopen, then make
+# a separate framing request in chat. The gap must still show the original footage."
+CUSTOM = {"width_fraction": 0.5, "x_fraction": 0.3, "y_fraction": 0.6}
+# The editor's lane after the creator trims A back to 3 s (3-5 s is her own take) and then drags
+# herself small to a spot of her own while B plays (a `small` row with that frame over 5-8 s).
+REFRAMED = EDITOR | {
+    "layout_windows": [
+        _own(3.0, 5.0),
+        {"start_s": 5.0, "end_s": 8.0, "layout": "small", "speaker_frame": CUSTOM},
+    ]
+}
+GAP = (3.0, 5.0, "own")
+
+
+def editor_save(job, lane: dict) -> None:
+    """A later Save from the editor: the lane the app sends, on the baseline it last loaded."""
+    gj.prepare_editor_commit(
+        job,
+        "subtitled",
+        gj.EditorCommitRequest(
+            base_generation=gj.variant_render_baseline(_variant(job)),
+            speaker_background=copy.deepcopy(lane),
+        ),
+        user_id="owner",
+        plan_item_id="item",
+    )
+
+
+def _reopened(job) -> dict:
+    """The lane the editor loads when the project is opened again, rebuilt from the pinned phone
+    recipe alone (the saved row removed first), so it is what the Save really kept."""
+    from app.services.phone_subtitled_editor import (  # noqa: PLC0415
+        PHONE_SUBTITLED_EDITOR_LANES_FIELD,
+        project_phone_subtitled_editor_sections,
+    )
+
+    variant = copy.deepcopy(_variant(job))
+    for key in ("speaker_background", PHONE_SUBTITLED_EDITOR_LANES_FIELD):
+        variant.pop(key, None)
+    return project_phone_subtitled_editor_sections(job.assembly_plan, variant)["speaker_background"]
+
+
+@pytest.mark.parametrize(
+    ("said", "op"),
+    [
+        (
+            "make me small in the bottom right",
+            {"op": "set_speaker_frame", "preset": "small_bottom_right"},
+        ),
+        ("put me bottom left instead", {"op": "set_speaker_frame", "preset": "small_bottom_left"}),
+        ("put me back full screen", {"op": "clear_speaker_frame"}),
+        ("zoom the pictures in a bit", {"op": "set_background_focus", "zoom": 1.5}),
+    ],
+    ids=["corner", "another corner", "full screen again", "zoom the pictures"],
+)
+def test_a_trimmed_gap_survives_a_reframe_a_save_a_reopen_and_a_chat_framing_ask(
+    monkeypatch, said, op
+):
+    # 1. Trim a gap in the editor and Save.
+    job = bars_job(monkeypatch, focus=True)
+    assert GAP in _layouts(_variant(job)["speaker_background"])
+    # 2. Reframe elsewhere in the editor and Save again.
+    editor_save(job, REFRAMED)
+    # 3. Reopen: the saved lane and the one rebuilt from the recipe both still have the gap.
+    assert _layouts(_variant(job)["speaker_background"]) == [GAP, (5.0, 8.0, "small")]
+    assert _layouts(_reopened(job)) == [GAP, (5.0, 8.0, "small")]
+    assert GAP in _drawn(job)[1]
+    # 4. A separate framing request in chat, through the real parser, compile and Save.
+    parsed, compiled = chat(job, op, say=said)
+    assert parsed.outcome == "proposed", parsed.reply
+    saved = commit(job, compiled)
+    # The gap still shows the original footage: saved, reopened, and in what the phone draws.
+    assert GAP in _layouts(saved), saved.get("layout_windows")
+    assert GAP in _layouts(_reopened(job))
+    assert GAP in _drawn(job)[1]
+    assert _spans(saved["windows"]) == _spans(EDITOR["windows"]), "no picture moved into the gap"
+    assert_lane_is_sound(saved, DURATION)
+    # And the ask itself was done.
+    if op["op"] == "set_speaker_frame":
+        from app.kria.portable_speaker_background import SPEAKER_FRAME_PRESETS  # noqa: PLC0415
+
+        assert saved["speaker_frame"] == SPEAKER_FRAME_PRESETS[op["preset"]]
+        assert _layouts(saved) == [GAP], "the one corner replaces the frame she set by hand"
+    elif op["op"] == "clear_speaker_frame":
+        assert "speaker_frame" not in saved and _layouts(saved) == [GAP]
+    else:
+        assert all(window["focus"]["zoom"] == 1.5 for window in saved["windows"])
+        assert _layouts(saved) == [GAP, (5.0, 8.0, "small")]
+
+
+def test_the_gap_check_notices_a_lane_whose_gap_was_lost(monkeypatch):
+    """The negative control of the flow above: the lane the corner op wrote before this fix (every
+    layout row stripped) fails the same checks."""
+    job = bars_job(monkeypatch)
+    editor_save(job, REFRAMED)
+    lost = {k: v for k, v in REFRAMED.items() if k != "layout_windows"} | {"speaker_frame": CORNER}
+    editor_save(job, lost)
+    assert GAP not in _layouts(_variant(job)["speaker_background"])
+    assert GAP not in _drawn(job)[1]
+    with pytest.raises(AssertionError, match="hidden fill shows"):
+        assert_lane_is_sound(lost, DURATION)
 
 
 # ------------------------------------------------------------- 5, 6, 11. a plain colour
