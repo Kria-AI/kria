@@ -23,18 +23,25 @@ back to the old top. Coordinate with Word by Word (KRI-1777) and single-line cap
 
 ## Fit of a single unusually long word
 
-- Sentence captions: the line shrinks to fit the caption box, as today. The default font (TikTok Sans) fits every
-  test line at 240. Anybody Expanded at 240 has one gap: `text_overlay_skia._shrink_to_fit` stops after six x0.85
-  steps (about 38% of the asked size), so "Yeldeğirmeni'nde." stops at 89 px where it needs about 73 px and runs
-  22 px past each frame edge. It fits at 220 and below. Owned by KRI-1778's long-word rule (told 2026-12-06).
-- Word by Word (one word on screen at a time): KRI-1777 (Kria-AI/kria#2713) fits an over-wide word alone, tested
-  36-300 px on both sides; on that branch the corpus below overhangs 0 px at 120-240 in all three fonts. This PR
-  merges after it.
+- Talking (one row, `single_line=True`): KRI-1778 (#2715) shrinks an over-wide word alone with no step cap, down to
+  24 px, then breaks it; measured 0 px past the edge at 160-240 on that branch.
+- Sentence captions over several rows: the line shrinks to fit the caption box. The renderer's shrink
+  (`text_overlay_skia._shrink_to_fit`) stops after six x0.85 steps, about 38% of the asked size, so on `main` at 240
+  Anybody Expanded's "Yeldeğirmeni'nde." stops at 89 px where it needs about 73 px and runs 22 px past each edge.
+  This PR's `phone_captions._fit_large_caption_size` carries the shrink on until every line fits (or 24 px) for a
+  cue sized past 160 only, so every size the editor offered before compiles as it did. The iPhone preview's fit
+  (`AuthoredTextFit`) already shrinks to the fit size with no step cap.
 - Highlighted words over a full line (`style="word"` without one-word mode, the server's karaoke sweep
-  `_compile_karaoke_overlay`): a word wider than the frame is drawn at full size, already past the frame edge at
-  140-160 px (TikTok Sans 138 px at 160, Anybody 471 px), while the iPhone preview shrinks the whole cue to fit. That
-  is a preview vs saved-video gap today; the KRI-1777 session proposes it as its own follow-up after #2713. At 240 it
-  stays open until that lands.
+  `_compile_karaoke_overlay`) never shrinks: a word wider than the box is drawn at full size, already past the frame
+  edge at 140-160 px on `main` (TikTok Sans 138 px at 160, Anybody 471 px), while the iPhone preview shrinks the
+  whole cue. For a cue sized past 160 this PR gives it the size at which every word fits the box. At 160 and below
+  it stays as on `main`; the KRI-1777 session proposes that as its own follow-up after #2713.
+- Word by Word (one word on screen at a time): KRI-1777 (#2713) fits an over-wide word alone, tested 36-300 px on both
+  sides; on that branch the corpus below overhangs 0 px at 120-240 in all three fonts. This PR merges after it and
+  leaves one-word cues to it.
+- Checked by `test_a_long_word_past_the_earlier_top_stays_inside_the_frame` (Anybody, TikTok Sans and Montserrat;
+  200 and 240; sentence and highlighted full line; 0 px past the edge) and
+  `test_the_long_word_fit_leaves_earlier_sizes_alone`.
 
 ## Measured (PIL, 1080-wide canvas, centre caption box 920 px)
 
@@ -70,5 +77,8 @@ mode; all of it is the highlighted full-line sweep except Anybody at 240, 22 px,
 8. Bigger captions ink under the Kria mark.
 9. Word by Word at 240 falls back to full sentences (KRI-1777, #2713; merge order).
 10. Pinch cannot pass 160 (its range read the old top).
+11. A long word in a caption sized past 160 runs past the frame edge: the renderer's shrink stops after six steps,
+    and the highlighted full-line sweep never shrinks.
+12. The long-word fit reaches captions at 160 or below, or one word at a time cues (KRI-1777's).
 
 Where each is checked: see the PR's Evidence section.

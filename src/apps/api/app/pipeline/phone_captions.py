@@ -863,6 +863,10 @@ def compile_caption_layers(
                 if cue.get("_single_line_has_next"):
                     phases["exit"] = "none"
                 overlay["animation_phases"] = phases
+            if cue.get("_single_line_size") is None:
+                fitted_size = _fit_large_caption_size(overlay, canvas)
+                if fitted_size is not None:
+                    overlay["text_size_px"] = fitted_size
             try:
                 layer, _font = compile_text_overlay(overlay, layer_id=layer_id, canvas=canvas)
             except Exception as exc:  # noqa: BLE001 - untrusted transcript/edited cue content
@@ -2124,6 +2128,45 @@ def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: A
             result.append(piece)
             cursor = next_cursor
     return result
+
+
+def _fit_large_caption_size(overlay: dict[str, Any], canvas: Any) -> int | None:
+    """KRI-1779: the size at which a caption sized past `CAPTION_SIZE_EARLIER_MAX_PX` fits its
+    box, when the renderer would not get it there; else None, and the caption is laid out as
+    before.
+
+    A sentence caption shrinks at most six steps of 0.85 from the asked size
+    (`text_overlay_skia._shrink_to_fit`): from 240 px that ends near 89 px, still too wide for a
+    long word in a wide font. The highlighted full-line sweep (`karaoke-line`) never shrinks, so a
+    word wider than the box runs past the frame edge. Here the shrink goes on until every line
+    fits or the 24 px floor; the renderer, starting at that size, fits at once. Captions at a size
+    the editor offered before KRI-1779 never come here, so they compile as they did; one word at
+    a time cues are laid out word by word before this (KRI-1777)."""
+    from app.pipeline import text_overlay_skia as cloud
+
+    requested = cloud._resolve_font_size_px(overlay)
+    if requested <= CAPTION_SIZE_EARLIER_MAX_PX:
+        return None
+    text = cloud._overlay_text(overlay)
+    typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
+    max_width = cloud._overlay_max_width_px(overlay, canvas)
+    em = cloud.resolve_letter_spacing_em(overlay.get("letter_spacing"))
+    shape = cloud._auto_shape(typeface, text, bool(overlay.get("shape_text")))
+    size = requested
+    while True:
+        font, size, lines = cloud._shrink_to_fit(
+            text, typeface, size, max_width, em, shape_text=shape
+        )
+        widest = max(
+            (cloud._measure_line(font, line, em * size, shape_text=shape) for line in lines),
+            default=0.0,
+        )
+        if widest <= max_width or size <= cloud._MIN_FONT_SIZE:
+            break
+    if overlay.get("effect") == "karaoke-line":
+        return None if size == requested else size
+    fitted = cloud._shrink_to_fit(text, typeface, requested, max_width, em, shape_text=shape)[1]
+    return None if size == fitted else size
 
 
 def _base_overlay(cue: dict, look: PhoneCaptionLook) -> dict[str, Any]:

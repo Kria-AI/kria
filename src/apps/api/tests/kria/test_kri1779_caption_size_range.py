@@ -14,7 +14,13 @@ chat and (generated into `EditorLimits`) the iPhone editor. Ways this breaks, ea
    there (`test_chat_keeps_older_builds_at_the_earlier_top`);
 5. the chat prompt changes for an older or unknown build, so its recorded answers go stale
    (`test_older_builds_read_the_same_caption_line_prompt`), or a newer build is still told 160
-   (`test_a_build_that_shows_the_top_is_told_it`).
+   (`test_a_build_that_shows_the_top_is_told_it`);
+6. a long word in a caption sized past the earlier top runs past the frame edge, because the
+   renderer's shrink stops after six steps of 0.85 (`text_overlay_skia._shrink_to_fit`), about 38%
+   of the asked size (`test_a_long_word_past_the_earlier_top_stays_inside_the_frame`);
+7. that fit reaches a caption at a size the editor offered before, changing how it compiles
+   (`test_the_long_word_fit_leaves_earlier_sizes_alone`), or shrinks one word at a time captions,
+   whose over-wide word is fitted alone (KRI-1777).
 """
 
 from __future__ import annotations
@@ -27,8 +33,14 @@ import pytest
 from pydantic import ValidationError
 
 from app.agents import editor_ops_v2
+from app.pipeline import text_overlay_skia as cloud
 from app.pipeline.captions import CaptionStyleOverrides
-from app.pipeline.phone_captions import caption_look_from_variant
+from app.pipeline.phone_captions import (
+    PhoneCaptionLook,
+    _fit_large_caption_size,
+    caption_look_from_variant,
+    compile_caption_layers,
+)
 from app.routes.generative_jobs import (
     CaptionCue,
     EditorCaptionLinePlacement,
@@ -158,3 +170,68 @@ def test_a_build_that_shows_the_top_is_told_it() -> None:
     prompt = _caption_line_prompt(LARGE_CAPTION_SIZE_PROTOCOL)
     assert f'"size_px" 36-{CAPTION_SIZE_MAX_PX},' in prompt
     assert prompt.replace(f"36-{CAPTION_SIZE_MAX_PX}", "36-160") == _caption_line_prompt(None)
+
+
+# Lines whose longest word needs well under the top size to fit the caption box in a wide font.
+_LONG_WORD_LINES = [
+    "Üçüncü ve en sevdiğim yer Yeldeğirmeni'nde.",
+    "İkinci durak Bahariye'de.",
+    "Selam, bugün sizi Kadıköy'de en sevdiğim 3 kahveciye götürüyorum.",
+    "So today I'm taking you to my three favourite coffee spots in Kadikoy.",
+]
+
+
+def _long_word_cues(*, words: bool) -> list[dict]:
+    cues = []
+    for index, text in enumerate(_LONG_WORD_LINES):
+        start = index * 2.0
+        cue: dict = {"text": text, "start_s": start, "end_s": start + 1.9}
+        if words:
+            cue["words"] = [
+                {"text": token, "start_s": start + 0.1 * k, "end_s": start + 0.1 * (k + 1)}
+                for k, token in enumerate(text.split())
+            ]
+        cues.append(cue)
+    return cues
+
+
+def _overhang_px(font: str, size: int, style: str, y_frac: float) -> float:
+    """How far the widest run reaches past either side of a 1080-wide frame."""
+    look = PhoneCaptionLook(position_y_frac=y_frac, text_size_px=size, font_family=font)
+    layers = compile_caption_layers(
+        _long_word_cues(words=style == "word"),
+        canvas_width=1080,
+        canvas_height=1920,
+        style=style,
+        look=look,
+    )
+    worst = 0.0
+    for layer in layers:
+        for run in layer.runs:
+            face = cloud._resolve_typeface_for_overlay({"font_family": font, "text": run.text})
+            right = run.x + cloud._measure_line(
+                cloud.skia.Font(face.typeface, run.font_size), run.text, 0.0
+            )
+            worst = max(worst, -run.x, right - 1080)
+    return worst
+
+
+@pytest.mark.parametrize("font", ["Anybody", "TikTok Sans", "Montserrat"])
+@pytest.mark.parametrize("size", [200, CAPTION_SIZE_MAX_PX])
+@pytest.mark.parametrize("style", ["sentence", "word"])
+def test_a_long_word_past_the_earlier_top_stays_inside_the_frame(
+    font: str, size: int, style: str
+) -> None:
+    for y_frac in (0.62, 0.8):
+        assert _overhang_px(font, size, style, y_frac) <= 0.5, (font, size, style, y_frac)
+
+
+def test_the_long_word_fit_leaves_earlier_sizes_alone() -> None:
+    word = "Yeldeğirmeni'nde."
+    canvas = cloud.PORTRAIT
+    for size in (CAPTION_SIZE_MIN_PX, 120, CAPTION_SIZE_EARLIER_MAX_PX):
+        overlay = {"text": word, "font_family": "Anybody", "text_size_px": size}
+        assert _fit_large_caption_size(overlay, canvas) is None
+    overlay = {"text": word, "font_family": "Anybody", "text_size_px": CAPTION_SIZE_MAX_PX}
+    fitted = _fit_large_caption_size(overlay, canvas)
+    assert fitted is not None and fitted < CAPTION_SIZE_MAX_PX
