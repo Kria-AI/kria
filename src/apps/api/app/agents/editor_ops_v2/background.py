@@ -74,10 +74,11 @@ other lane, and every lane while the gate is closed, is handled exactly as befor
 KRI-1659 (the same lane, the same gate). ``set_section_layout`` with ``own`` over a picture takes
 the picture off that stretch, as removing a bar does (`own_over`): its window is trimmed, cut in
 two or removed, and with no picture left the background goes. ``small`` / ``full`` / ``picture``
-on a lane whose only layout rows are the editor's ``own`` gaps apply where a picture shows; a
-stretch with none is refused in words, because the hidden fill is not a picture she put there. A
-lane that lays her out per part (the planner's, KRI-1558) keeps its rule: the fill shows behind
-her. ``set_background_color`` also asks when the fill is a colour that pictures hide.
+apply only where a picture shows, so every gap keeps her own footage (the hidden fill is not a
+picture she put there). An ask that names only stretches with no picture is refused in words on a
+lane whose layout rows are all the editor's ``own`` gaps; on a lane that lays her out per part
+(the planner's, KRI-1558) it keeps that rule: the fill shows behind her.
+``set_background_color`` also asks when the fill is a colour that pictures hide.
 
 All of them compile into the editor Save's ``speaker_background`` section. The Save
 (`generative_jobs._validate_speaker_background_section`, after
@@ -514,25 +515,28 @@ def _coerce_set_section_layout(name: str, payload: dict, snapshot: dict, state: 
         # Another layout only writes layout rows: a second one in the same reply is still
         # judged on the snapshot, whichever comes first.
         state.background_lane_touched = True
-    elif (
-        section.get("fill_hidden") is True
-        and _editor_gaps_lane(section)
-        and not getattr(state, "background_lane_touched", False)
+    elif section.get("fill_hidden") is True and not getattr(
+        state, "background_lane_touched", False
     ):
-        # KRI-1659: on a lane the editor made of bars a stretch with no picture is her own video
-        # on purpose, so there is nothing to draw her over. Judged on the snapshot only while no
-        # earlier op of this reply rewrote the lane (the handler decides on what that left).
+        # KRI-1659: on a lane made of bars a stretch with no picture is her own video, so the
+        # layout goes only where a picture shows and the gaps keep her own footage. Judged on
+        # the snapshot only while no earlier op of this reply rewrote the lane (the handler
+        # decides on what that left).
         shown, bare = _span_parts(_asked_spans(out, section), _snapshot_spans(section, "windows"))
-        if not shown:
+        if shown:
+            if bare:
+                note = say(en=ONLY_WHERE_A_PICTURE_IS, tr=ONLY_WHERE_A_PICTURE_IS_TR)
+                if note not in state.reply_notes:
+                    state.reply_notes.append(note)
+        elif _editor_gaps_lane(section):
+            # The ask names only stretches with no picture, on a lane whose layout rows are all
+            # the editor's gaps: there is nothing to draw her over. (A lane laid out per part
+            # keeps KRI-1558's rule for such an ask: the fill shows behind her.)
             detail = say(en=NO_PICTURE_THERE, tr=NO_PICTURE_THERE_TR)
             state.reject(op=name, reason="capability_unavailable", detail=detail)
             if detail not in state.reply_notes:
                 state.reply_notes.append(detail)
             return None
-        if bare:
-            note = say(en=ONLY_WHERE_A_PICTURE_IS, tr=ONLY_WHERE_A_PICTURE_IS_TR)
-            if note not in state.reply_notes:
-                state.reply_notes.append(note)
     return out
 
 
@@ -1731,14 +1735,18 @@ def _op_set_section_layout(state: Any, op: dict[str, Any]) -> None:
         state.summary = f"Put you full screen {where}"
         return
     partly = False
-    if bars_duration is not None and layout != "own" and _editor_gaps_lane(working):
-        # KRI-1659: the lane's only layout rows are the editor's gaps, so a stretch with no
-        # picture is her own video on purpose and the hidden fill is not a picture to draw her
-        # over. The layout goes where a picture shows; a stretch with none is refused in words.
+    if bars_duration is not None and layout != "own":
+        # KRI-1659: on a lane made of bars a stretch with no picture is her own video on purpose
+        # and the hidden fill is not a picture to draw her over, so the layout goes only where a
+        # picture shows and every gap keeps her own footage (a gap the creator trimmed in the
+        # editor survives "small for the whole video"). An ask that names ONLY stretches with no
+        # picture is refused in words on a lane whose layout rows are all the editor's gaps; on a
+        # lane laid out per part it keeps KRI-1558's rule (the fill shows behind her).
         shown, _ = _span_parts(joined, _window_spans(working))
-        if not shown:
+        if shown:
+            joined, partly = shown, shown != joined
+        elif _editor_gaps_lane(working):
             raise KriaEditorOpError(NO_PICTURE_THERE)
-        joined, partly = shown, shown != joined
     new = _layout_row(0.0, 0.0, layout, op.get("preset"))
     new = {k: v for k, v in new.items() if k not in ("start_s", "end_s")}
     current = _copy_layouts(working.get("layout_windows")) if isinstance(working, dict) else []
