@@ -53,12 +53,9 @@ final class SceneChatUITests: XCTestCase {
     }
 
     private func localized(_ key: String, _ language: String?) -> String {
-        guard let language else { return key }
-        let catalog = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Kria/Resources/Localizable.xcstrings")
-        let strings = (try? JSONSerialization.jsonObject(with: Data(contentsOf: catalog)) as? [String: Any])?["strings"] as? [String: Any]
-        let unit = ((strings?[key] as? [String: Any])?["localizations"] as? [String: Any])?[language] as? [String: Any]
-        return (unit?["stringUnit"] as? [String: Any])?["value"] as? String ?? key
+        guard let language, let path = Bundle(for: Self.self).path(forResource: language, ofType: "lproj"),
+              let bundle = Bundle(path: path) else { return key }
+        return bundle.localizedString(forKey: key, value: key, table: nil)
     }
 
     /// A new montage chat whose video the fixture server finishes; the server then offers its scene ideas.
