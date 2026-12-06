@@ -1653,6 +1653,22 @@ enum NativeEditorUITestCommitTransport {
                     "overlays": .array(rows), "message": .string(""),
                     "unplaced": .object(Dictionary(uniqueKeysWithValues: unmatched.map { ($0, .string("no_match")) }))
                 ]))
+            } else if url.path.hasSuffix("/visual-placement"), ProcessInfo.processInfo.environment["KRIA_OVERLAY_IMAGE"] == "1" {
+                let fields = requestFields()
+                guard let ids = fields["selected_asset_ids"]?.arrayValue, ids.count == 1,
+                      let id = ids.first?.stringValue, id == "fixture-generated-image" else {
+                    deliver(HTTPURLResponse(url: url, statusCode: 422, httpVersion: nil, headerFields: nil)!, body: Data())
+                    return
+                }
+                var row = OverlaySetFixture.rows[0].objectValue!
+                row["id"] = .string("DCC14763-5702-4AE3-8510-8C72845E6B15")
+                row["kind"] = .string("library_asset")
+                row["asset_id"] = .string(id)
+                status = 200
+                body = try! JSONEncoder().encode(JSONValue.object([
+                    "document_fingerprint": fields["document_fingerprint"] ?? .null, "base_generation": fields["base_generation"] ?? .null,
+                    "overlays": .array([.object(row)]), "message": .string(""), "unplaced": .object([:])
+                ]))
             } else if url.path.hasSuffix("/overlay-plan") {
                 var data = request.httpBody ?? Data()
                 if data.isEmpty, let stream = request.httpBodyStream {

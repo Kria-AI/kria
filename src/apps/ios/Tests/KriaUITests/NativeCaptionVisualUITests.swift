@@ -313,6 +313,10 @@ final class NativeCaptionVisualUITests: XCTestCase {
         let end = gallery.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
         start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(!first.exists || first.frame.minY < initialY - 40)
+        let addSources = app.buttons["visuals-add-sources"]
+        addSources.tap()
+        XCTAssertTrue(app.buttons["native-editor-import-visual"].isHittable, "Adding from a scrolled gallery reveals the sources")
+        addSources.tap()
         end.press(forDuration: 0.05, thenDragTo: start)
         gallery.swipeDown()
         XCTAssertTrue(app.buttons["visuals-add-sources"].isHittable)

@@ -2,10 +2,10 @@ import XCTest
 
 @MainActor final class OverlayGenerationUITests: XCTestCase {
     func testPlaceSavedPicturesFromVisualsAndUndoBatch() { savedPictures() }
-    func testGermanPlacementWithLargeText() { savedPictures("de", receiptLabel: "2 von 3 platziert") }
-    func testTurkishPlacementWithLargeText() { savedPictures("tr", receiptLabel: "3 görselden 2 tanesi yerleştirildi") }
+    func testGermanPlacementWithLargeText() { savedPictures("de") }
+    func testTurkishPlacementWithLargeText() { savedPictures("tr") }
 
-    private func savedPictures(_ locale: String = "en", receiptLabel: String = "Placed 2 of 3") {
+    private func savedPictures(_ locale: String = "en") {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]
         app.launchEnvironment = ["KRIA_OVERLAY_SET": "1", "KRIA_OVERLAY_RESET": "1", "UI_TEST_REDUCE_MOTION": "1"]
@@ -26,20 +26,37 @@ import XCTest
         }
         let place = app.buttons["visuals-place"]
         XCTAssertTrue(place.isHittable)
+        XCTAssertFalse(app.buttons["native-editor-generate-media"].exists)
+        let libraryShot = XCTAttachment(screenshot: app.screenshot())
+        libraryShot.name = "Available pictures and pinned placement"
+        libraryShot.lifetime = .keepAlways
+        add(libraryShot)
         place.tap()
-        let receipt = app.staticTexts["visuals-receipt"]
-        XCTAssertTrue(receipt.waitForExistence(timeout: 15))
-        XCTAssertEqual(receipt.label, receiptLabel)
         let firstID = "5E700000-0000-4000-8000-000000000001"
+        let block = app.buttons["native-editor-timeline-visual_block-" + firstID]
+        XCTAssertTrue(block.waitForExistence(timeout: 15), "Placement returns to the timeline")
         XCTAssertTrue(app.descendants(matching: .any)["native-editor-preview-visual_block-" + firstID].firstMatch.waitForExistence(timeout: 8),
-                      "The first matched picture is visible in the actual preview.")
-        app.buttons["visuals-view-placements"].tap()
-        XCTAssertTrue(app.buttons["visuals-placement-5E700000-0000-4000-8000-000000000001"].exists)
+                      "The picture is visible at the first matching line")
+        XCTAssertFalse(app.staticTexts["visuals-receipt"].exists)
+        let timelineShot = XCTAttachment(screenshot: app.screenshot())
+        timelineShot.name = "First picture at its line"
+        timelineShot.lifetime = .keepAlways
+        add(timelineShot)
+        visuals.tap()
+        XCTAssertTrue(app.buttons["native-editor-add-visual-fixture-set-image-3"].isSelected)
+        let tabs = app.segmentedControls.firstMatch
+        tabs.buttons.element(boundBy: 1).tap()
+        XCTAssertTrue(app.buttons["visuals-placement-" + firstID].exists)
+        XCTAssertTrue(app.buttons["visuals-placement-5E700000-0000-4000-8000-000000000002"].exists)
+        XCTAssertFalse(app.buttons["visuals-view-placements"].exists)
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "Saved visuals placed in spoken order"
         attachment.lifetime = .keepAlways
         add(attachment)
-        app.buttons["visuals-undo"].tap()
+        app.buttons["native-editor-visuals-done"].tap()
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertFalse(block.exists)
+        visuals.tap()
         XCTAssertTrue(app.buttons["native-editor-add-visual-fixture-set-image-1"].waitForExistence(timeout: 5))
         if locale == "en" {
             app.buttons["native-editor-visuals-done"].tap()
@@ -120,7 +137,7 @@ import XCTest
         retry.tap()
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         XCTAssertFalse(retry.exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'use your account’s allowance'")).firstMatch.exists,
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'use your allowance'")).firstMatch.exists,
                       "The paid-use disclosure returns once the account check succeeds")
         let recovered = XCTAttachment(screenshot: app.screenshot())
         recovered.name = "availability-check-recovered"
@@ -128,7 +145,7 @@ import XCTest
         add(recovered)
     }
 
-    func testNewLookCanBeAddedAfterAcceptedSourceRegistrationResponseIsLost() {
+    func testGeneratedPictureRemainsSelectedAfterSourceRegistrationResponseIsLost() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]
         app.launchEnvironment = ["KRIA_OVERLAY_IMAGE": "1", "KRIA_OVERLAY_RESET": "1",
@@ -151,17 +168,16 @@ import XCTest
         XCTAssertTrue(use.waitForExistence(timeout: 15))
         for _ in 0..<4 where !use.isHittable { scroll.swipeUp() }
         use.tap()
-        XCTAssertTrue(app.otherElements["generated-media-problem"].waitForExistence(timeout: 10))
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        place.tap()
+        XCTAssertTrue(app.staticTexts["Couldn’t open this visual. Try again."].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["visuals-receipt"].exists)
+        XCTAssertTrue(place.isEnabled, "The accepted picture stays selected for retry")
         let block = app.buttons["native-editor-timeline-visual_block-DCC14763-5702-4AE3-8510-8C72845E6B15"]
         XCTAssertFalse(block.exists)
-        app.buttons["generated-media-try-again"].tap()
-        XCTAssertTrue(use.waitForExistence(timeout: 10))
-        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: use)
-        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 10), .completed)
-        use.tap()
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 15))
-        app.buttons["native-editor-visuals-done"].tap()
-        XCTAssertTrue(block.waitForExistence(timeout: 5))
+        place.tap()
+        XCTAssertTrue(block.waitForExistence(timeout: 15))
         XCTAssertEqual(app.buttons.matching(identifier: block.identifier).count, 1)
     }
 
@@ -460,7 +476,15 @@ import XCTest
         previewShot.lifetime = .keepAlways
         add(previewShot)
         XCTAssertTrue(addImage.isEnabled)
-        addImage.doubleTap()
+        XCTAssertEqual(addImage.label, "Save to Visuals")
+        addImage.tap()
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        XCTAssertEqual(place.label, "Place 1 in video")
+        XCTAssertFalse(block.exists)
+        place.doubleTap()
+        XCTAssertTrue(block.waitForExistence(timeout: 15))
+        block.tap()
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Edit"].exists)
         XCTAssertFalse(app.staticTexts["Preview unavailable"].exists)
@@ -479,14 +503,9 @@ import XCTest
         if app.buttons["native-editor-add-another-visual"].exists {
             app.buttons["native-editor-add-another-visual"].tap()
         }
-        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
-        app.buttons["native-editor-generate-media"].tap()
-        let existing = app.buttons["overlay-generation-use-DCC14763-5702-4AE3-8510-8C72845E6B15"]
-        XCTAssertTrue(existing.waitForExistence(timeout: 5))
-        XCTAssertEqual(existing.label, "Edit in timeline")
-        XCTAssertFalse(app.buttons["generated-media-submit"].exists)
-        for _ in 0..<4 where !existing.isHittable { scroll.swipeUp() }
-        existing.tap()
+        let inVideo = app.segmentedControls.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In video'")).firstMatch
+        inVideo.tap()
+        app.buttons["visuals-placement-DCC14763-5702-4AE3-8510-8C72845E6B15"].tap()
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 5))
         app.buttons["native-editor-visuals-done"].tap()
         app.buttons["native-editor-save"].tap()

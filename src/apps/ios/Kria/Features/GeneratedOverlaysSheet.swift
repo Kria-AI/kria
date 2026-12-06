@@ -306,7 +306,7 @@ private struct ResultsScreen: View {
     }
 
     var body: some View {
-        KriaSheetScaffold(heading: heading, message: String(localized: "Each overlay has its own prompt."), onClose: close) {
+        KriaSheetScaffold(heading: heading, onClose: close) {
             VStack(spacing: 8) {
                 ForEach(overlays.problems, id: \.self) { problem in
                     OverlayProblemCard(problem: problem, handlers: .init(

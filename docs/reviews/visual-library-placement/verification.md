@@ -4,12 +4,19 @@
 
 A creator selected pictures they had already generated and later found them sitting unused in Visuals. Open a spoken edit, select three saved assets, and place the two whose subject is mentioned. Keep the unrelated asset available. The first placed picture should be visible at its line. Undo should remove the batch while keeping its sources. Moving or removing the speech must change what can be placed. KRI-1754 records the stale-timing case.
 
+## What changed on screen
+
+- The populated library starts with the pictures and the Available / In video switch. Adding sources lives in the header. An empty library offers Photos or Files and Generate pictures directly.
+- Selecting pictures reveals one pinned placement action. The timeline opens on the first match. The standard Undo button removes the batch. There is no visible success message or extra button to dismiss.
+- Unmatched pictures keep their selection and explain what needs attention beside the thumbnail. VoiceOver gets a result announcement. The placement list stays available through In video.
+- Generate pictures has one heading. References and style preferences stay behind More options. The setup form disappears when the preview is ready. Saving a new picture selects it in Visuals. The cost notice remains beside the paid action.
+
 ## Evidence
 
-- On a physical iPhone 13 Pro, the saved-picture fixture selected three, reported two placed, listed both placements, and restored the pictures to Available with one Undo. This UI check uses a fixture transport and does not call a live model.
+- On a physical iPhone 13 Pro, the saved-picture fixture selected three, showed the first match in the preview, listed both placements, and restored the pictures to Available with one Undo. Save and reopen retained the placed picture and excluded the decoy. This UI check uses a fixture transport and does not call a live model.
 - The native HTTP route test uses a real snapshot and matcher with controlled database rows. With two supported picture subjects and one decoy, a one-second source trim moves both placements by one second. Removing one spoken line leaves only the other picture. Repeating a request returns the same IDs. A superseded saved revision is rejected.
 - The render fixture synthesizes audible “red circle” and “green square” over blue video. It supplies both pictures and a green circle as the decoy. The matcher passes its chosen windows to the server’s phone compiler. The production native exporter writes the MP4. The test checks audible audio, picture colors, a square corner that would be absent on the decoy, and blue frames before, between and after the windows.
-- The UI, endpoint, and export checks run separately. They do not replay the original creator’s account or establish production availability. No paid generation or live model was used.
+- The UI, endpoint, and export checks run separately. They do not replay the original creator’s account or establish production availability. No paid generation or live model was used. The VoiceOver announcement is implemented. Listening to it with a human VoiceOver user remains unverified.
 
 ## Repeat
 

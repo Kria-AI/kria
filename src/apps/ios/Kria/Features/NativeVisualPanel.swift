@@ -16,9 +16,17 @@ struct NativeVisualPanel: View {
     let onDone: () -> Void
     @EnvironmentObject private var auth: AuthStore
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var picks: Set<String> = []
-    @State private var inVideo = false
+    private var picks: Set<String> {
+        get { panelDrafts.selectedVisualIDs.intersection(available.map(\.id)) }
+        nonmutating set { panelDrafts.selectedVisualIDs = newValue }
+    }
+    @State private var chosenLibraryTab: Bool?
+    private var inVideo: Bool {
+        get { chosenLibraryTab ?? (available.isEmpty && !placedItems.isEmpty) }
+        nonmutating set { chosenLibraryTab = newValue }
+    }
     @State private var adding = false
+    @State private var showsTools = false
     @State private var placing = false
     @State private var manualTime: Double?
     @State private var hintFingerprint: String?
@@ -80,7 +88,12 @@ struct NativeVisualPanel: View {
         if let selected { return String(localized: "Edit \(label(selected).lowercased())") }
         return nil
     }
-    private var addAction: (() -> Void)? { selected == nil ? nil : { openLibrary() } }
+    private var hasLibraryContent: Bool { !session.visualLibrary.isEmpty || !placedItems.isEmpty }
+    private var addAction: (() -> Void)? {
+        if selected != nil { return { openLibrary() } }
+        guard !showsGenerator, panelDrafts.visualCategory == .media, hasLibraryContent else { return nil }
+        return { showsTools = false; adding.toggle() }
+    }
 
     private var removeAction: (() -> Void)? {
         guard let selected, !session.isSceneSegment(selected) else { return nil }
@@ -100,11 +113,10 @@ struct NativeVisualPanel: View {
         NativeEditorLanePanel(title: "Visuals", tabs: editorTabs, tab: $panelDrafts.visualTab, onDone: {
             editingText = false; session.endTransaction(); onDone()
         }, heading: editorHeading ?? String(localized: "Visuals"), onAdd: addAction,
-            onDelete: removeAction) {
+            onDelete: removeAction, addLabel: String(localized: "Add visuals"),
+            addID: selected == nil ? "visuals-add-sources" : "native-editor-add-another-visual",
+            showsHeader: !showsGenerator || selected != nil) {
             VStack(spacing: 12) {
-                if let receipt = session.visualPlacementReceipt, receipt.scope == session.overlayPlanScope {
-                    placementReceipt(receipt)
-                }
                 if session.isAddingVisual && !placing { ProgressView("Opening visual…").frame(minHeight: 44) }
                 ForEach(session.pendingEditorImports.filter { $0.lane == .visual }) { pending in
                     HStack(spacing: 8) {
@@ -130,10 +142,10 @@ struct NativeVisualPanel: View {
                 }
                 if selected == nil {
                     if showsGenerator {
-                        NativeOverlayGenerationPanel(session: session, onBack: { showsGenerator = false }, onPicturesReady: { ids in
+                        NativeOverlayGenerationPanel(session: session, onBack: { showsGenerator = false }, onClose: onDone, onPicturesReady: { ids in
                             showsGenerator = false
-                            inVideo = false
-                            picks = ids
+                            picks = ids.subtracting(placedIDs)
+                            inVideo = !ids.isEmpty && ids.isSubset(of: placedIDs)
                             Task { await session.refreshVisualLibrary() }
                         }, onReference: { showsImporter = true }, onAdded: { row in
                             showsGenerator = false
@@ -165,7 +177,11 @@ struct NativeVisualPanel: View {
     }
 
     var body: some View {
-        lanePanel
+        ScrollViewReader { scroll in
+            lanePanel.onChange(of: adding) { _, isOpen in
+                if isOpen { scroll.scrollTo("visual-library-tabs", anchor: .top) }
+            }
+        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selected == nil, !showsGenerator, panelDrafts.visualCategory == .media, !inVideo, !picks.isEmpty {
                 placementBar
@@ -245,18 +261,13 @@ struct NativeVisualPanel: View {
 
     private var browse: some View {
         VStack(spacing: 12) {
-            if availableCategories.count > 1 {
-                Menu {
-                    ForEach(availableCategories, id: \.self) { category in
-                        Button(category == .media ? String(localized: "Photos and videos") : String(localized: String.LocalizationValue(category.rawValue))) {
-                            panelDrafts.visualCategory = category
-                            panelDrafts.cardPreset = nil
-                            panelDrafts.motionPreset = nil
-                        }
-                    }
-                } label: { Label(panelDrafts.visualCategory == .media ? String(localized: "More tools") : String(localized: String.LocalizationValue(panelDrafts.visualCategory.rawValue)), systemImage: "ellipsis.circle") }
-                    .accessibilityIdentifier("visuals-tools")
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+            if panelDrafts.visualCategory != .media {
+                HStack {
+                    Text(String(localized: String.LocalizationValue(panelDrafts.visualCategory.rawValue))).font(.headline)
+                    Spacer()
+                    toolsMenu
+                }
+                if showsTools { toolChoices }
             }
             switch panelDrafts.visualCategory {
             case .media: mediaLibrary
@@ -266,6 +277,30 @@ struct NativeVisualPanel: View {
             case .transitions: transitionsCategory
             }
 
+        }
+    }
+
+    private var toolsMenu: some View {
+        Button { adding = false; showsTools.toggle() } label: {
+            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+        }
+        .accessibilityLabel("More tools")
+        .accessibilityIdentifier("visuals-tools")
+    }
+
+    private var toolChoices: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(availableCategories.filter { $0 != panelDrafts.visualCategory }, id: \.self) { category in
+                Button {
+                    panelDrafts.visualCategory = category
+                    panelDrafts.cardPreset = nil
+                    panelDrafts.motionPreset = nil
+                    showsTools = false
+                } label: {
+                    Text(category == .media ? String(localized: "Photos and videos") : String(localized: String.LocalizationValue(category.rawValue)))
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                }
+            }
         }
     }
 
@@ -306,16 +341,19 @@ struct NativeVisualPanel: View {
     }
     private var mediaLibrary: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Picker("Visuals", selection: $inVideo) {
-                Text("Available").tag(false)
-                Text("In video · \(placedItems.count)").tag(true)
-            }.pickerStyle(.segmented)
-            if !session.visualLibrary.isEmpty || !placedItems.isEmpty {
-                Button { adding.toggle() } label: { Label("Add visuals", systemImage: "plus") }
-                    .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
-                    .accessibilityIdentifier("visuals-add-sources")
+            if hasLibraryContent {
+                HStack(spacing: 6) {
+                    Picker("Visuals", selection: Binding(get: { inVideo }, set: { inVideo = $0 })) {
+                        Text("Available").tag(false)
+                        Text("In video · \(placedItems.count)").tag(true)
+                    }.pickerStyle(.segmented)
+                    if availableCategories.count > 1 { toolsMenu }
+                }.id("visual-library-tabs")
                 if adding { sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true)) }
+            } else if availableCategories.count > 1 {
+                toolsMenu.frame(maxWidth: .infinity, alignment: .trailing)
             }
+            if showsTools { toolChoices }
             if inVideo {
                 if placedItems.isEmpty { Text("No visuals in this video yet.").foregroundStyle(KriaColor.mutedInk) }
                 ForEach(placedItems, id: \.selection) { item in
@@ -433,41 +471,26 @@ struct NativeVisualPanel: View {
     }
 
     private var smartPlaceButton: some View {
-            Button {
-                guard !placing else { return }
-                placing = true
-                placementError = nil
-                let ids = picks
-                let anchors = Dictionary(uniqueKeysWithValues: ids.compactMap { id in hint(id).map { (id, $0.quote) } })
-                Task { @MainActor in
-                    defer { placing = false }
-                    do {
-                        let receipt = try await session.placeLibrarySelection(ids, anchors: anchors)
-                        picks = Set(receipt.unplaced.keys)
-                        KriaAnnouncements.post(receipt.message, repeatsAfter: 0)
-                    } catch {
-                        placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time.")
-                    }
+        Button {
+            guard !placing else { return }
+            placing = true
+            placementError = nil
+            let ids = picks
+            let anchors = Dictionary(uniqueKeysWithValues: ids.compactMap { id in hint(id).map { (id, $0.quote) } })
+            Task { @MainActor in
+                defer { placing = false }
+                do {
+                    let receipt = try await session.placeLibrarySelection(ids, anchors: anchors)
+                    picks = Set(receipt.unplaced.keys)
+                    KriaAnnouncements.post(receipt.message, repeatsAfter: 0)
+                    if !receipt.placed.isEmpty { onDone() }
+                } catch {
+                    placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time.")
                 }
-            } label: { Text(placing ? String(localized: "Placing…") : String(localized: "Place \(picks.count) in video")) }
-                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).disabled(placing || session.isAddingVisual)
-                .accessibilityIdentifier("visuals-place")
-    }
-
-    private func placementReceipt(_ receipt: NativeEditorSession.VisualPlacementReceipt) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(receipt.message).font(.headline).accessibilityIdentifier("visuals-receipt")
-            HStack {
-                if !receipt.placed.isEmpty {
-                    Button("View placements") { openLibrary(); inVideo = true }
-                        .accessibilityIdentifier("visuals-view-placements")
-                }
-                if !receipt.placed.isEmpty && session.canUndo {
-                    Button("Undo") { session.undo(); openLibrary(); inVideo = false }
-                        .accessibilityIdentifier("visuals-undo")
-                }
-            }.frame(minHeight: 44)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } label: { Text(placing ? String(localized: "Placing…") : String(localized: "Place \(picks.count) in video")) }
+            .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).disabled(placing || session.isAddingVisual)
+            .accessibilityIdentifier("visuals-place")
     }
 
     private func assetTile(_ asset: CreationVisual) -> some View {

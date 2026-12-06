@@ -5,11 +5,13 @@ struct NativeOverlayGenerationPanel: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var auth: AuthStore
     let onBack: () -> Void
+    let onClose: () -> Void
     var onPicturesReady: ((Set<String>) -> Void)? = nil
     let onReference: () -> Void
     let onAdded: (OverlayProposal) -> Void
     var lifter: any SubjectLifting = OverlayPhotoLifting.current
     @FocusState private var editingPrompt: Bool
+    @State private var revisingPlan = false
     @State private var showsTastePreferences = false
     @State private var mode: OverlayGenerationMode = .prompt
     @State private var prompt = ""
@@ -69,13 +71,16 @@ struct NativeOverlayGenerationPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Button { session.wantsKriaOverlayChoice = false; persist(); onBack() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Back to media").accessibilityIdentifier("overlay-generation-back")
-                Text(generatedDraft == nil ? String(localized: "Generate media") : String(localized: "Preview")).font(KriaFont.body(16).weight(.semibold))
+                    .accessibilityLabel("Back to Visuals").accessibilityIdentifier("overlay-generation-back")
+                Text(generatedDraft == nil ? String(localized: "Generate pictures") : String(localized: "Preview")).font(KriaFont.body(16).weight(.semibold))
                 Spacer()
                 if generatedDraft == nil || !previousPlans.isEmpty {
                     Menu {
                         if generatedDraft == nil {
-                            Button("Style preferences") { showsTastePreferences.toggle() }
+                            if plan != nil { Button("Edit prompt") { revisingPlan = true } }
+                            Button("Add reference", action: onReference)
+                            Button("Style preferences") { revisingPlan = true; showsTastePreferences.toggle() }
+                            if !made.isEmpty { Button("Choose from saved visuals") { onPicturesReady?([]) } }
                         }
                         if !previousPlans.isEmpty {
                             Menu("Earlier previews") {
@@ -93,59 +98,56 @@ struct NativeOverlayGenerationPanel: View {
                     } label: { Image(systemName: "ellipsis").frame(width: 44, height: 44) }
                         .accessibilityLabel("More generation options").disabled(busy)
                 }
+                Button("Done", action: onClose).frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("native-editor-visuals-done")
             }
             if let draft = generatedDraft, let itemID = session.visualItemID,
                let row = plan?.overlays.first(where: { $0.id == generationRowID }) {
                 HStack {
                     Text(row.title).font(KriaFont.body(16).weight(.semibold))
                     Spacer()
-                    Button("Edit prompt") { generatedDraft = nil }.disabled(busy)
+                    Button("Edit prompt") { generatedDraft = nil; revisingPlan = true }.disabled(busy)
                 }
                 Text(timing(row)).font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                 GeneratedMediaSheet(itemID: itemID, draft: draft, accepted: {
-                    try? recordApplied()
-                    onAdded(row)
+                    if let id = draft.recovery?.assetID { onPicturesReady?([id]) }
                 }, useImage: { operation in
                     guard let plan, let assetID = operation.assetID else { throw APIError.invalidResponse }
                     if let scope = session.overlayPlanScope, let account = recoveryAccountID {
                         VisualSpeechHint.remember(row, asset: assetID, plan: plan, account: account, scope: scope)
                     }
-                    try await session.applyOverlayProposal(row, assetID: assetID, plan: plan)
-                }, allowsNewGeneration: !stale && generationAvailable, allowsUse: !stale,
+                    draft.rememberAsset(assetID)
+                }, allowsNewGeneration: !stale && generationAvailable,
                     embedded: true,
                     apiOverride: session.overlayGenerationAPI)
-                Text("Then edit it like any other image.")
-                    .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
             } else {
-                Picker("Generation mode", selection: $mode) {
-                    Text("Follow my prompt").tag(OverlayGenerationMode.prompt)
-                    Text("Let Kria choose").tag(OverlayGenerationMode.automatic)
-                }.pickerStyle(.segmented).disabled(busy)
-                    .accessibilityIdentifier("overlay-generation-mode")
-                if mode == .prompt {
-                    TextField("Show a football icon when I mention the match", text: $prompt, axis: .vertical)
-                        .lineLimit(2...4).padding(14)
-                        .background(KriaColor.line.opacity(0.25), in: RoundedRectangle(cornerRadius: 14))
-                        .focused($editingPrompt).disabled(busy).accessibilityIdentifier("overlay-generation-prompt")
-                } else {
-                    Text("Kria picks moments from what you say and makes a picture or text for each.")
-                        .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
+                if plan == nil || revisingPlan {
+                    Picker("Generation mode", selection: $mode) {
+                        Text("Follow my prompt").tag(OverlayGenerationMode.prompt)
+                        Text("Let Kria choose").tag(OverlayGenerationMode.automatic)
+                    }.pickerStyle(.segmented).disabled(busy)
+                        .accessibilityIdentifier("overlay-generation-mode")
+                    if mode == .prompt {
+                        TextField("Show a football icon when I mention the match", text: $prompt, axis: .vertical)
+                            .lineLimit(2...4).padding(14)
+                            .background(KriaColor.line.opacity(0.25), in: RoundedRectangle(cornerRadius: 14))
+                            .focused($editingPrompt).disabled(busy).accessibilityIdentifier("overlay-generation-prompt")
+                    }
+                    if showsTastePreferences {
+                        TextField("Simple icons, warm colors, fewer overlays", text: $tasteNotes, axis: .vertical)
+                            .lineLimit(2...4).disabled(busy).font(KriaFont.body(12))
+                    }
+                    Button { createPlan() } label: { Text("Generate preview").frame(maxWidth: .infinity) }
+                        .buttonStyle(KriaPrimaryButtonStyle())
+                        .disabled(busy || !generationAvailable || (mode == .prompt && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || prompt.count > 1500 || tasteNotes.count > 800)
+                        .accessibilityIdentifier("overlay-generation-plan")
+                    availabilityFooter
                 }
-                Button(action: onReference) { Label("Add reference", systemImage: "plus") }
-                    .frame(minHeight: 44).font(KriaFont.body(12))
-                if showsTastePreferences {
-                    TextField("Simple icons, warm colors, fewer overlays", text: $tasteNotes, axis: .vertical)
-                        .lineLimit(2...4).disabled(busy).font(KriaFont.body(12))
-                }
-                Button { createPlan() } label: { Text("Generate preview").frame(maxWidth: .infinity) }
-                    .buttonStyle(KriaPrimaryButtonStyle())
-                    .disabled(busy || !generationAvailable || (mode == .prompt && prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || prompt.count > 1500 || tasteNotes.count > 800)
-                    .accessibilityIdentifier("overlay-generation-plan")
                 if busy {
                     ProgressView(progressLabel)
                     Button("Stop waiting") { work?.cancel(); persist() }
                 }
-                if let plan {
+                if let plan, !revisingPlan {
                     if !plan.message.isEmpty { Text(plan.message).font(KriaFont.body(13)).accessibilityIdentifier("overlay-generation-message") }
                     if mode == .automatic || plan.overlays.contains(where: \.offersPhotos) {
                         pickStep(plan)
@@ -155,7 +157,6 @@ struct NativeOverlayGenerationPanel: View {
                         }
                     }
                 }
-                availabilityFooter
             }
             if stale {
                 Text("Your edit changed. Place saved pictures from Visuals to match the new timing.")
@@ -200,7 +201,7 @@ struct NativeOverlayGenerationPanel: View {
                     .accessibilityIdentifier("overlay-generation-availability-retry")
             }
         case .available:
-            Text("Planning and image generation use your account’s allowance. Your footage stays as it is.")
+            Text("Previews and pictures use your allowance.")
                 .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
         case .unavailable:
             Text("Generate media is unavailable for this account.")
@@ -272,9 +273,6 @@ struct NativeOverlayGenerationPanel: View {
                 .disabled(busy || stale || !generationAvailable)
                 .accessibilityIdentifier("overlay-generation-make-all")
             if choosing { button.buttonStyle(KriaSecondaryButtonStyle()) } else { button.buttonStyle(KriaPrimaryButtonStyle()) }
-        }
-        if !stale, !made.isEmpty {
-            Button("Choose from saved visuals") { onPicturesReady?([]) }
         }
         if !(choosing && noticeFromPlace) { batchNoticeLine }
         if choices.noRoom > 0 {
@@ -566,6 +564,7 @@ struct NativeOverlayGenerationPanel: View {
                 try Task.checkCancellation()
                 if let plan { previousPlans.append(plan) }
                 plan = value
+                revisingPlan = false
                 batchNotice = nil
                 persist()
                 // A named person or place is picked from real photos first; no AI sheet opens on its own.
@@ -577,6 +576,7 @@ struct NativeOverlayGenerationPanel: View {
 
     private func use(_ row: OverlayProposal) {
         if session.containsOverlayProposal(row.id) { onAdded(row); return }
+        if let id = made[row.id] { onPicturesReady?([id]); return }
         guard let plan, !busy, !stale || hasRecoverablePreview(row) else { return }
         if row.kind == .image {
             guard let accountID = recoveryAccountID, let itemID = session.visualItemID else { return }

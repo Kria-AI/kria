@@ -314,7 +314,7 @@ struct AttachmentSheet: View {
             }
             .sheet(isPresented: $showsOverlaySet) {
                 if let itemID {
-                    GeneratedOverlaysSheet(itemID: itemID, overlays: overlaySet, letKriaDecide: letKriaDecideOverlays, chooseForVideo: chooseForVideo) {
+                    GeneratedOverlaysSheet(itemID: itemID, overlays: overlaySet, letKriaDecide: letKriaDecideOverlays, chooseForVideo: chooseForVideo, reviewInEditor: launch == .generatedOverlays) {
                         await loadVisuals()
                         await refresh()
                     }

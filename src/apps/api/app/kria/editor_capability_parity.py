@@ -514,7 +514,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     # image before it accepts the card (`generated_overlay_pool`).
     "generated_overlay_approval": _g(
         "agent_ops",
-        "applyOverlayProposal placeOverlayProposals",
+        "applyOverlayProposal placeOverlayProposals placeLibrarySelection",
         ("add_overlay",),
         fields=("asset_id",),
     ),

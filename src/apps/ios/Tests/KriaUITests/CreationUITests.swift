@@ -3065,12 +3065,11 @@ final class CreationUITests: XCTestCase {
         let review = app.buttons["suggestion-card-generated-review"]
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         review.tap()
-        let use = app.buttons["generated-media-use"]
-        XCTAssertTrue(use.waitForExistence(timeout: 30), "the overlay review opens with the made image")
-        XCTAssertTrue(app.descendants(matching: .any)["overlay-row-1"].firstMatch.exists, "one made overlay, not a new request")
-        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: use)], timeout: 15), .completed,
-                       "Use is enabled: the image is ready for the creator's yes")
-        keepScreenshot(app, "Generated image handed to the overlay review")
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 30), "A finished video opens its Visuals selection directly")
+        XCTAssertEqual(place.label, "Place 1 in video")
+        XCTAssertFalse(app.buttons["generated-media-submit"].exists)
+        keepScreenshot(app, "Generated image handed to Visuals")
     }
 
     /// The same image, made from the editor's chat sheet: Review closes the sheet first and then opens the overlay review.
@@ -3093,8 +3092,11 @@ final class CreationUITests: XCTestCase {
         let review = app.buttons.matching(identifier: "suggestion-card-generated-review")
         XCTAssertTrue(eventually(timeout: 5) { review.allElementsBoundByIndex.contains { $0.isHittable } })
         review.allElementsBoundByIndex.first(where: { $0.isHittable })?.tap()
-        XCTAssertTrue(app.buttons["generated-media-use"].waitForExistence(timeout: 30), "the overlay review opens over the editor")
-        keepScreenshot(app, "Generated image review opened from the editor's chat sheet")
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 30), "Review images opens Visuals over the editable video")
+        XCTAssertEqual(place.label, "Place 1 in video")
+        XCTAssertFalse(app.buttons["generated-media-submit"].exists)
+        keepScreenshot(app, "Chat picture selected in Visuals")
     }
 
     /// Long Turkish text with the dotted and dotless i at the largest accessibility text size: the exact hook text is

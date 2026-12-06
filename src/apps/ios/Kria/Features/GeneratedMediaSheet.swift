@@ -384,7 +384,6 @@ struct GeneratedMediaSheet: View {
 
     private var useTitle: String {
         if narration { return String(localized: "Use AI voice") }
-        if embedded { return String(localized: "Add to timeline") }
         return editing ? String(localized: "Use edit") : String(localized: "Save to Visuals")
     }
     private var submitTitle: String {
@@ -550,7 +549,7 @@ struct GeneratedMediaSheet: View {
                     body: GeneratedMediaAcceptance(scriptID: draft.script?.scriptID, scriptVersion: draft.script?.scriptVersion,
                                                    approvedScriptSHA256: draft.script?.approvedScriptSHA256))
                 if let useImage { try await useImage(value) }
-                draft.clearRecovery()
+                if !embedded || draft.recovery?.assetID == nil { draft.clearRecovery() }
                 await accepted()
                 if !embedded { dismiss() }
             } catch {

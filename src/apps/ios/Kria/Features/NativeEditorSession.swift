@@ -2781,12 +2781,16 @@ enum EditorOpenIntent { case warm, open }
     func select(_ value: EditorSelection?, seekToStart: Bool = true) {
         selection = value
         selectionRequest &+= 1
+        if seekToStart, let value { seekToItemStart(value) }
+    }
+
+    private func seekToItemStart(_ value: EditorSelection) {
         // KRI-1501: a translated line pops in with its cue; park where it is fully drawn, like a caption line.
-        if seekToStart, let value, value.kind == .captionTranslation, let park = captionTranslationParkTime(id: value.id) {
+        if value.kind == .captionTranslation, let park = captionTranslationParkTime(id: value.id) {
             seek(to: park)
             return
         }
-        guard seekToStart, let value, let start = startTime(for: value) else { return }
+        guard let start = startTime(for: value) else { return }
         let frameDuration = player?.currentItem?.videoComposition?.frameDuration.seconds ?? 1.0 / 30
         // A sub-frame start otherwise decodes the preceding frame, before this item exists.
         seek(to: (start / frameDuration).rounded(.up) * frameDuration)
@@ -8000,7 +8004,7 @@ enum EditorOpenIntent { case warm, open }
                                             unplaced: unplaced, scope: overlayPlanScope, result: document)
         visualPlacementReceipt = receipt
         if let first = receipt.placed.first {
-            select(.init(kind: .visualBlock, id: first.id))
+            seekToItemStart(.init(kind: .visualBlock, id: first.id))
             await prepareSourcePreview()
         }
         return receipt

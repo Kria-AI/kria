@@ -8018,6 +8018,22 @@
         }
       }
     },
+    "Back to Visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zurück zu visuellen Medien"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellere dön"
+          }
+        }
+      }
+    },
     "Back to chat" : {
       "localizations" : {
         "de" : {
@@ -31152,6 +31168,22 @@
         }
       }
     },
+    "Previews and pictures use your allowance." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Vorschauen und Bilder verbrauchen dein Kontingent."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Önizlemeler ve görseller kotandan düşülür."
+          }
+        }
+      }
+    },
     "Previews paused" : {
       "localizations" : {
         "de" : {
@@ -49349,22 +49381,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bitmiş kurguyu gör"
-          }
-        }
-      }
-    },
-    "View placements" : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Platzierungen ansehen"
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Yerleşimleri göster"
           }
         }
       }
