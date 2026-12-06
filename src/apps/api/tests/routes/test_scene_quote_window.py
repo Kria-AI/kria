@@ -11,8 +11,7 @@ Failure list (written before the code; each test names its rows):
 
 Q1  A quote said over longer than the length the model chose (EN, TR): the window runs to the
     quote's last word, so the designer and the fallback get every quoted word.
-Q2  A quote said over more than the longest scene, 8 s (EN, TR): refused (``quote_too_long``),
-    never offered with a window that cuts the sentence before its fact.
+Q2  A quote longer than eight seconds still plays through its last word.
 Q3  A window that would end mid-sentence, before the quote does, because the next card or the
     take's last second comes first: refused (``overlaps_card``, ``in_tail``), not shortened.
 Q4  A quote that starts inside the first 2.5 s, where no scene may start: refused (``in_hook``),
@@ -196,7 +195,7 @@ def test_q7_a_row_offered_before_the_change_is_never_designed_on_cut_words() -> 
 
 
 @pytest.mark.parametrize("mode", ["cover", "segment"])
-def test_q2_full_renderer_window_fits_but_longer_quotes_are_never_truncated(mode):
+def test_q2_long_quotes_are_never_truncated(mode):
     from app.pipeline.phone_talking_cutaways import MAX_WINDOW_S
 
     assert MAX_WINDOW_S == 4.0
@@ -204,11 +203,8 @@ def test_q2_full_renderer_window_fits_but_longer_quotes_are_never_truncated(mode
     for duration in (6.5, 8.0, 8.1):
         words = _words([*UNDERSTANDING[:6], (29.063, 29.063 + duration, UNDERSTANDING[6][2])])
         result = _propose([idea], words)
-        if duration <= 8:
-            (kept,) = result.ideas
-            assert kept.length_s == pytest.approx(duration, abs=0.001)
-        else:
-            assert [d.reason for d in result.dropped] == ["quote_too_long"]
+        (kept,) = result.ideas
+        assert kept.length_s == pytest.approx(duration, abs=0.001)
 
 
 # ── Q8 ─────────────────────────────────────────────────────────────────────────────

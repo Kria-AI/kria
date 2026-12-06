@@ -416,8 +416,8 @@ CONTROLS: list[Control] = [
                 length_s=4.0,
             )
         ],
-        dropped=[(3, "quote_too_long")],
-        note="said 13.96-22.88 s: the list exceeds the eight-second renderer limit",
+        kept=[3],
+        note="said 13.96-22.88 s: the whole list plays beyond eight seconds",
     ),
     Control(
         "turkish_quote_over_four_seconds",

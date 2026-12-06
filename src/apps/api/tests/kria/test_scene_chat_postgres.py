@@ -872,3 +872,18 @@ async def test_chat_trims_only_the_requested_video_use(world, rig, monkeypatch):
         assert first["clip_trim_start_s"] == 0
         assert (second["start_s"], second["end_s"]) == (4, 5)
         assert (second["clip_trim_start_s"], second["clip_trim_end_s"]) == (2, 3)
+
+
+async def test_chat_preserves_creator_seconds_missing_from_the_copilot_summary(world, rig):
+    chain.video_made(world)
+    ask = {**TURNS["open_en"], "message": "Add a 10-second scene about the formation"}
+    turn = await sc.chat(world, rig, ask)
+    assert turn["status"] == "completed"
+    assert await sc.run_enqueued(rig) == [["opened"]]
+    await sc.phone_makes(world)
+    (named,), _ = sc.offers(world)
+    (scene,) = named["scenes"]
+    assert scene["state"] == "ready" and scene["length_s"] == 10
+    assert world.replay.designer_payloads[-1]["scene"]["duration_frames"] == 300
+    (card,) = chain.scene_cards(world)
+    assert sc.card_window(card) == [6.2, 16.2]

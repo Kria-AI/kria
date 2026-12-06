@@ -41,6 +41,7 @@ def _limits() -> dict[str, int]:
     required = (
         "motion_fps",
         "timeline_max_slots",
+        "timeline_max_seconds",
         "motion_max_instances",
         "motion_max_instance_seconds",
         "motion_max_active_seconds",
@@ -71,7 +72,7 @@ FRAME_S = 1 / MOTION_FPS
 # Shortest an editor clip window may be. Compare with `app.schemas.editor_window` helpers.
 EDITOR_MIN_CLIP_S = 0.1
 # Authored timeline and proposal duration ceiling in output seconds.
-EDITOR_MAX_TIMELINE_S = 240
+EDITOR_MAX_TIMELINE_S = _limits()["timeline_max_seconds"]
 
 # Source seconds per output second a clip may play at.
 PLAYBACK_RATE_MIN = 0.25
