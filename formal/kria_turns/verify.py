@@ -11,7 +11,7 @@ Steps (all must pass):
                (skipped with --no-replay, or when no *_test database is configured)
 
 Usage: python3 formal/kria_turns/verify.py [--no-replay] [--resync]
-Env:   TLA2TOOLS (path to tla2tools.jar v1.8.0), JAVA (java 11+ binary)
+Env:   TLA2TOOLS (path to tla2tools.jar v1.7.4), JAVA (java 11+ binary)
 """
 
 from __future__ import annotations
@@ -32,8 +32,12 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 API = REPO / "src/apps/api"
 OUT = REPO / ".dev/formal-kria-turns"
-TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
-TLC_SHA256 = "dae639a1f51a9e13ce60c369b15f32124cf1a78017aca366b6de0ae2b5169439"
+# v1.7.4, not v1.8.0: v1.8.0 is tlaplus's rolling prerelease, whose tla2tools.jar is rebuilt
+# and re-uploaded under the same URL, so no checksum of it lasts (KRI-1724). The v1.7.4 jar is
+# unchanged since 2024-08-08 and matches the sha1 its release notes publish (bee4a54f...).
+TLC_VERSION = "v1.7.4"
+TLC_URL = f"https://github.com/tlaplus/tlaplus/releases/download/{TLC_VERSION}/tla2tools.jar"
+TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 RULES = ["OneAtATime", "NoStaleCommit", "NoStuckFollowUp", "AnswersOnlyUpToItsMessage"]
 BEFORE_BREAKS = {"NoStuckFollowUp", "AnswersOnlyUpToItsMessage"}
 
@@ -56,7 +60,12 @@ def tlc_jar() -> Path:
         urllib.request.urlretrieve(TLC_URL, jar)  # noqa: S310 - pinned URL + sha256 below
     digest = hashlib.sha256(jar.read_bytes()).hexdigest()
     if digest != TLC_SHA256:
-        sys.exit(f"FAIL: {jar} sha256 {digest} is not TLC v1.8.0 ({TLC_SHA256})")
+        fix = (  # never suggest deleting a jar the caller supplied: another script may pin it
+            f"point TLA2TOOLS at the jar from {TLC_URL}"
+            if os.environ.get("TLA2TOOLS")
+            else f"delete it to download {TLC_URL}"
+        )
+        sys.exit(f"FAIL: {jar} sha256 {digest} is not TLC {TLC_VERSION} ({TLC_SHA256}); {fix}")
     return jar
 
 
