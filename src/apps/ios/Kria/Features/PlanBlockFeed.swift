@@ -402,7 +402,10 @@ struct PlanChipFlow: Layout {
     var spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(width: proposal.width ?? .infinity, subviews: subviews).size
+        let width = proposal.width ?? .infinity
+        let size = arrange(width: width, subviews: subviews).size
+        // A fractional intrinsic width can round down on placement and wrap the last chip.
+        return CGSize(width: min(width, ceil(size.width)), height: size.height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
