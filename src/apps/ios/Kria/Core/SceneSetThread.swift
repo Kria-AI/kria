@@ -162,6 +162,9 @@ struct SceneChange: Equatable, Sendable {
         case "scene_limit_reached": String(localized: "You’ve made all the scenes you can today.")
         case "budget_reached": String(localized: "Scenes are paused for now. Try again later.")
         case "scenes_unavailable": String(localized: "Scenes aren’t available right now.")
+        case "scene_update_required": String(localized: "Update Kria to use transparent scenes.")
+        case "scene_not_designed", "scene_frames_failed":
+            String(localized: "Kria couldn’t apply the requested changes. Your original scene is still in place.")
         case "scene_gone": String(localized: "This scene is no longer in your video.")
         case "passage_gone": String(localized: "Nothing is said under this scene anymore.")
         case "placement_refused": String(localized: "The new version didn’t fit in your video.")

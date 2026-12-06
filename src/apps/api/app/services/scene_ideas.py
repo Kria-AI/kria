@@ -5,8 +5,9 @@ answers with a sentence id and a quote; it never writes seconds. This module own
 every check, so an idea that survives is one whose quote is a contiguous run of the creator's own
 words inside the sentence it names, placed where the speaker stays on screen.
 
-All times are seconds on the take clock: the clock of ``words`` (the take as recorded, before any
-cut). ``occupied`` windows must be on that same clock.
+All times are seconds on the clock of ``words``: the scene set gives the video's speech clock
+(KRI-1773, `scene_placement.Clock`), or the clip's own seconds before the first video.
+``occupied`` windows must be on that same clock.
 
 Checks, in order, per idea (the model's order is its ranking):
 
@@ -46,16 +47,17 @@ from app.agents.scene_proposer import (
     SceneProposerOutput,
     SceneSentenceView,
 )
-from app.pipeline.phone_talking_cutaways import HOOK_FREE_S, MIN_SLOT_S, TAIL_FREE_S
+from app.pipeline.phone_talking_cutaways import (
+    HOOK_FREE_S,
+    MIN_SLOT_S,
+    TAIL_FREE_S,
+)
 from app.pipeline.phone_talking_insert_topics import Sentence, split_sentences
-from app.pipeline.scene_doc import MAX_SCENE_FRAMES, SCENE_FPS
+from app.pipeline.scene_doc import MAX_SCENE_S
 from app.text_fold import word_key
 
 MAX_IDEAS = 4
 MIN_SCENE_S = MIN_SLOT_S
-# KRI-1781: a scene is as long as its quote, up to the longest scene the renderer draws (8 s).
-# Ordinary cutaways keep their own 4 s cap (`phone_talking_cutaways.MAX_WINDOW_S`).
-MAX_SCENE_S = MAX_SCENE_FRAMES / SCENE_FPS
 # Fewer spoken words than this is a greeting, not a talk. Counted on words, never on their text.
 MIN_SPOKEN_WORDS = 8
 

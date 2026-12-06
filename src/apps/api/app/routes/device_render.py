@@ -569,6 +569,7 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
     from app.services.client_protocol import (  # noqa: PLC0415
         MONTAGE_LAYOUTS_FEATURE,
         MONTAGE_LAYOUTS_PROTOCOL,
+        SCENE_ALPHA_PROTOCOL,
         SPEAKER_SECTIONS_FEATURE,
         SPEAKER_SECTIONS_PROTOCOL,
         SPEECH_DUCK_PROTOCOL,
@@ -576,9 +577,25 @@ def _client_update_detail(job: Job, record: dict, status: DeviceRenderStatus) ->
         SPLIT_COLLAPSE_PROTOCOL,
         current_client_features,
     )
+    from app.services.generated_scenes import scene_alpha_client_supported  # noqa: PLC0415
 
     protocol = _caller_protocol()
     recipe = status.request.recipe
+
+    if (
+        "visualVideos" in recipe.required_capabilities
+        and not scene_alpha_client_supported()
+        and any(
+            clip.visual_placement and clip.visual_placement.scene_alpha
+            for track in recipe.tracks
+            for clip in track.clips
+        )
+    ):
+        return {
+            "code": "client_update_required",
+            "feature": "scene_alpha",
+            "minimum_client_protocol": SCENE_ALPHA_PROTOCOL,
+        }
     if "splitScreen" in recipe.required_capabilities and protocol < 46:
         return {
             "code": "client_update_required",

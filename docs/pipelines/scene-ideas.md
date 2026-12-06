@@ -19,7 +19,7 @@ ideas = propose_scene_ideas(
     request="",             # the creator's latest message
     clips=[SceneClip(media_id, analysis_dict, kind="video")],  # read through clip_record
     include_facts=False,    # clip facts in the clip view (settings.clip_facts_for(...))
-    occupied=[(12.0, 15.5)],  # existing full-screen card windows, (start_s, end_s) on the take clock
+    occupied=[(12.0, 15.5)],  # existing full-screen card windows, (start_s, end_s) on the words' clock
     segments=True,          # False on a Voiceover edit (KRI-1717): no pause offered, a segment answer is a cover
     run_agent=None,         # SceneRunner for replay; None runs nova.plan.scene_proposer
     ctx=None,               # RunContext for the real run
@@ -40,9 +40,10 @@ the flag (`scene-sets.md`); a dropped asked idea is logged (`scene_set_planned_a
 Returns `SceneIdeas(ideas, dropped, skipped)`. `ideas` is best first, at most `MAX_IDEAS` (4), each
 a `SceneIdea(title, shows, mode, quote, quote_start_s, quote_end_s, start_s, length_s, sentence)`.
 
-- **Clock.** Every time is seconds on the take clock, the clock of `words`: the take as recorded,
-  before any cut. `occupied` must be on that clock too. A caller that holds output-clock windows
-  (after silence cuts) maps them back first.
+- **Clock.** Every time is seconds on the clock of `words`. The scene set gives the video's speech
+  clock (`scene_placement.Clock`, KRI-1773): the words the video plays after its cleanup cut, with
+  each pause folded to its point; before the first video, the clip's own seconds. `occupied` must
+  be on that clock too.
 - **`cover`**: the scene plays over `start_s`..`start_s + length_s` and the voice keeps running.
   `start_s` is the first quoted word.
 - **`segment`**: the take pauses at `start_s` (the end of the quoted sentence) for `length_s`.
@@ -50,7 +51,7 @@ a `SceneIdea(title, shows, mode, quote, quote_start_s, quote_end_s, start_s, len
   segment's too: the make designs it from the window over its quote), so the window opens on the
   quote's first word and runs at least to its last. `length_s` is the model's length, raised to the
   time the quote takes to say, within 1.5 to 8.0 s (`MIN_SLOT_S` of `phone_talking_cutaways`, and
-  the longest scene the renderer draws: `scene_doc.MAX_SCENE_FRAMES` at `SCENE_FPS`, 240 frames),
+  the longest scene the renderer draws: `scene_doc.MAX_SCENE_S`, 240 frames at 30 fps),
   and shortened to stop before the next card or `take_s - TAIL_FREE_S`. Scenes used to share the
   4 s cap of ordinary cutaways (`MAX_WINDOW_S`), which left a longer fact with no scene at all
   (KRI-1781); ordinary cutaways keep it. A quote that takes more than 8.0 s to say is
@@ -94,7 +95,7 @@ transcript and expects the idea to be dropped (or, for the Turkish rows, kept).
 | F1 | Hallucinated quote: the model quotes words nobody said | An idea that "rests on" a sentence the creator never spoke | Quote must match a contiguous run of the transcript's own words, exactly, after one fold. No fuzzy match. Dropped as `not_said`. |
 | F2 | Wrong timestamp: real words, but in another passage than the one the model named | A scene that appears at a moment that does not mention it | The model never writes seconds. It names a sentence id and quotes inside it. Real words found only in another sentence are dropped as `wrong_sentence`; times come from the matched words. |
 | F3 | Turkish dotted/dotless i: `Işık`/`ışık`/`IŞIK`/`İNKA'lardan`/`inkalardan` | A true quote refused, or a different word accepted | One fold for both sides: `app.text_fold.word_key`. `overlay_generation._tokens` is not used because `_tokens("Işık") != _tokens("ışık")`. |
-| F4 | Overlap with an existing full-screen card | Two full-screen moments at once | `occupied` windows (take clock) block a cover window and a pause point. A cover that would run into a later card stops where the card starts, after its quote (F16 otherwise). Dropped as `overlaps_card`. |
+| F4 | Overlap with an existing full-screen card | Two full-screen moments at once | `occupied` windows (the words' clock) block a cover window and a pause point. A cover that would run into a later card stops where the card starts, after its quote (F16 otherwise). Dropped as `overlaps_card`. |
 | F5 | Empty transcript, no speech | An invented idea for silence | No model call. `skipped="no_speech"`, zero ideas. |
 | F6 | Very short transcript or take | A scene crammed into the protected seconds | No model call under 8 spoken words or a take shorter than `HOOK_FREE_S + MIN + TAIL_FREE_S`. `skipped="too_short"`. |
 | F7 | Quote spans two sentences | A "passage" that is really two | The quote must sit inside the one sentence the model named. A run that straddles a boundary is dropped as `quote_spans_sentences`. |

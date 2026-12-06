@@ -53,8 +53,9 @@ class SceneMade:
     """One attempt's outcome. ``making`` is an operation still in flight: the phone repeats the
     make route to poll it. ``failed`` released its reservation (safe to retry); ``unknown`` may
     have been paid and is never made again. ``placement_id`` names the reversible draft change
-    that ``undo_scene`` takes back. ``start_s``/``length_s`` is where the scene plays on the take
-    clock once the maker chose it (an own row has no window until then); the set keeps it, so
+    that ``undo_scene`` takes back. ``start_s``/``length_s`` is where the scene plays on the set's
+    clock (the video's speech clock, KRI-1773; the clip's own seconds before the first video)
+    once the maker chose it (an own row has no window until then); the set keeps it, so
     every later poll places the scene over the passage it was designed for. ``pictures_made``
     and ``pictures_note`` say how many generated pictures the scene draws and, when one it asked
     for is missing, why (KRI-1714). ``frames`` and ``frames_codes`` say what the frame check did
@@ -95,6 +96,8 @@ class SceneChange:
     title: str
     words: tuple[tuple[str, str], ...] = ()
     pictures: int = 0
+    previous_prompt: str = ""
+    alpha_supported: bool = False
 
 
 class ChangeRefused(Exception):
@@ -127,7 +130,7 @@ class SceneBackend(Protocol):
         item_id: uuid.UUID,
         taken: tuple[tuple[float, float], ...],
     ) -> tuple[float, float] | str | None:
-        """Where an own prompt would play now (KRI-1731): ``(start_s, length_s)`` on the take
+        """Where an own prompt would play now (KRI-1731): ``(start_s, length_s)`` on the set's
         clock, the first free sentence clear of every card and of ``taken`` (the windows the
         thread's other scenes being made hold); else the failure code (``no_room``, a
         placement refusal). None when the backend places own scenes itself (a Montage clip).

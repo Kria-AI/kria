@@ -676,7 +676,7 @@ enum CaptionGuides {
             overlays.append(TimelineClip(id: id, sourceAssetID: id, sourceStart: sourceStart, sourceDuration: moving,
                 timelineStart: item.start, rate: playbackRate, transform: transform, volume: 0, holdDuration: max(0, window - moving / playbackRate),
                 overlayAboveText: cardsFollowDeviceRecipe ? nil : true, overlayPopIn: !fullscreen && overlay.raw["entrance_token"] == .string("pop_in"),
-                overlayPreserveAlpha: !fullscreen && source.preserveAlpha,
+                overlayPreserveAlpha: source.preserveAlpha && (!fullscreen || overlay.raw["src_gcs_path"]?.stringValue?.hasSuffix(".scene-alpha.mp4") == true),
                 // Only an editor_style moves a card onto the placement path.
                 // That path positions media differently from `transform`
                 // (no source-crop cover correction, unrounded y), so a fade
