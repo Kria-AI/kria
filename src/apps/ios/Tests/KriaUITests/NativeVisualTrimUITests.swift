@@ -103,11 +103,12 @@ final class NativeVisualTrimUITests: XCTestCase {
         XCTAssertFalse(app.sliders["native-editor-visual-zoom"].exists)
         let trim = app.buttons["native-editor-footage-trim"]
         XCTAssertTrue(trim.isEnabled)
+        let crop = app.buttons["native-editor-footage-crop"]
+        XCTAssertEqual(trim.frame.midY, crop.frame.midY, accuracy: 2, "both controls fit the same row")
         reveal(trim, in: app)
         trim.tap()
         XCTAssertTrue(app.staticTexts["kria-source-window-label"].waitForExistence(timeout: 10))
         app.buttons["native-editor-range-done"].tap()
-        let crop = app.buttons["native-editor-footage-crop"]
         reveal(crop, in: app)
         crop.tap()
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))

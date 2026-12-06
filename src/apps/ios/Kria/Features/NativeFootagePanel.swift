@@ -12,6 +12,8 @@ struct NativeFootagePanel<SourceActions: View>: View {
         visualControls
             // Recreate the controls when the inspector follows another item.
             .id(selection)
+            .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
+            .sheet(isPresented: $showTrim) { NativeSourceWindowSheet(session: session, selection: selection, title: "Trim video") }
     }
 
     /// Crop opens the shared editor; an overlay's or visual's section decides.
@@ -19,7 +21,6 @@ struct NativeFootagePanel<SourceActions: View>: View {
         let cropped = session.footageCrop(for: selection) != nil
         NativeEditorChip(title: cropped ? String(localized: "Cropped") : String(localized: "Crop"),
                          isOn: cropped, identifier: "native-editor-footage-crop") { showCrop = true }
-            .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
     }
 
     /// KRI-1769: Trim opens the clip's Range editor for a placed uploaded video; its length stays the visual's Timing.
@@ -30,7 +31,6 @@ struct NativeFootagePanel<SourceActions: View>: View {
                              isOn: trimmed, identifier: "native-editor-footage-trim") { showTrim = true }
                 .accessibilityHint(session.footageTrimBlockedReason(for: selection) ?? String(localized: "Choose which part of this video plays"))
                 .disabled(session.footageTrimBlockedReason(for: selection) != nil)
-                .sheet(isPresented: $showTrim) { NativeSourceWindowSheet(session: session, selection: selection, title: "Trim video") }
         }
     }
 
