@@ -417,18 +417,47 @@ CONTROLS: list[Control] = [
             )
         ],
         dropped=[(3, "quote_too_long")],
-        note="said 13.96-22.88 s: the list exceeds the eight-second renderer limit",
+        note="said 13.96-22.88 s, 8.92 s: longer than the longest scene drawn (240 frames)",
     ),
     Control(
-        "turkish_quote_over_four_seconds",
+        "turkish_quote_over_eight_seconds",
+        "F15",
+        "tr_cusco_t3_uc_hayvan",
+        [
+            _i(
+                10,
+                "Ve hikayemizi, dediğim gibi burası bir mimariden, bu harika taş işçiliğinden "
+                "daha fazlası",
+            )
+        ],
+        dropped=[(10, "quote_too_long")],
+        note="said 23.98-33.12 s, 9.14 s",
+    ),
+    Control(
+        "segment_quote_over_eight_seconds",
+        "F15",
+        "tr_fener_stat_teklifi",
+        [
+            _i(
+                13,
+                "Sosyal medyada neden bir anda Fenerbahçe tribünlerinin ve kötü sonuçlarının "
+                "sorumlusu alkol olan taraftarlar gibi gösterilmeye başlandı",
+                mode="segment",
+            )
+        ],
+        dropped=[(13, "quote_too_long")],
+        note="said 50.96-60.30 s, 9.34 s",
+    ),
+    Control(
+        "turkish_quote_over_four_seconds_is_kept",
         "F15",
         "tr_fener_stat_teklifi",
         [_i(5, "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı")],
         kept=[5],
-        note="said 10.82-15.20 s",
+        note="said 10.82-15.20 s, 4.38 s: dropped under the old 4 s cap (KRI-1781)",
     ),
     Control(
-        "segment_quote_over_four_seconds",
+        "segment_quote_over_four_seconds_is_kept",
         "F15",
         "tr_cusco_t2_depremde_inkalar",
         [
@@ -440,7 +469,7 @@ CONTROLS: list[Control] = [
             )
         ],
         kept=[10],
-        note="said 20.88-24.90 s, 4.02 s",
+        note="said 20.88-24.90 s, 4.02 s: dropped under the old 4 s cap (KRI-1781)",
     ),
     Control(
         "card_before_the_quote_ends",

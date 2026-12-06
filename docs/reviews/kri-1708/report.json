@@ -1,7 +1,7 @@
 {
  "evidence_level": "offline replay: hand-authored model answers over real transcripts",
  "agent": "nova.plan.scene_proposer",
- "prompt_version": "2026-12-04-scenes-v3",
+ "prompt_version": "2026-12-06-scenes-v4",
  "talks": [
   {
    "id": "en_cigdem_food_marketing",
@@ -1005,7 +1005,7 @@
    "note": "the make designs a segment from the window over its quote: 2.18 s, not 1.5 s"
   },
   {
-   "id": "quote_over_four_seconds",
+   "id": "quote_over_eight_seconds",
    "failure": "F15",
    "talk": "en_carolina_cafe_dessert",
    "passed": true,
@@ -1021,10 +1021,29 @@
     }
    ],
    "skipped": null,
-   "note": "said 13.96-22.88 s: a 4 s scene would cut the list after 'leche'"
+   "note": "said 13.96-22.88 s, 8.92 s: longer than the longest scene drawn (240 frames)"
   },
   {
-   "id": "turkish_quote_over_four_seconds",
+   "id": "turkish_quote_over_eight_seconds",
+   "failure": "F15",
+   "talk": "tr_cusco_t3_uc_hayvan",
+   "passed": true,
+   "problems": [],
+   "ideas": [],
+   "dropped": [
+    {
+     "reason": "quote_too_long",
+     "sentence": 10,
+     "quote": "Ve hikayemizi, dediğim gibi burası bir mimariden, bu harika taş işçiliğinden daha fazlası",
+     "title": "t",
+     "asked": false
+    }
+   ],
+   "skipped": null,
+   "note": "said 23.98-33.12 s, 9.14 s"
+  },
+  {
+   "id": "segment_quote_over_eight_seconds",
    "failure": "F15",
    "talk": "tr_fener_stat_teklifi",
    "passed": true,
@@ -1033,33 +1052,62 @@
    "dropped": [
     {
      "reason": "quote_too_long",
-     "sentence": 5,
-     "quote": "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı",
+     "sentence": 13,
+     "quote": "Sosyal medyada neden bir anda Fenerbahçe tribünlerinin ve kötü sonuçlarının sorumlusu alkol olan taraftarlar gibi gösterilmeye başlandı",
      "title": "t",
      "asked": false
     }
    ],
    "skipped": null,
-   "note": "said 10.82-15.20 s"
+   "note": "said 50.96-60.30 s, 9.34 s"
   },
   {
-   "id": "segment_quote_over_four_seconds",
+   "id": "turkish_quote_over_four_seconds_is_kept",
+   "failure": "F15",
+   "talk": "tr_fener_stat_teklifi",
+   "passed": true,
+   "problems": [],
+   "ideas": [
+    {
+     "title": "t",
+     "shows": "s",
+     "mode": "cover",
+     "quote": "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı.",
+     "quote_start_s": 10.82,
+     "quote_end_s": 15.2,
+     "start_s": 10.82,
+     "length_s": 4.38,
+     "sentence": 5,
+     "asked": false
+    }
+   ],
+   "dropped": [],
+   "skipped": null,
+   "note": "said 10.82-15.20 s, 4.38 s: dropped under the old 4 s cap (KRI-1781)"
+  },
+  {
+   "id": "segment_quote_over_four_seconds_is_kept",
    "failure": "F15",
    "talk": "tr_cusco_t2_depremde_inkalar",
    "passed": true,
    "problems": [],
-   "ideas": [],
-   "dropped": [
+   "ideas": [
     {
-     "reason": "quote_too_long",
-     "sentence": 10,
-     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor",
      "title": "t",
+     "shows": "s",
+     "mode": "segment",
+     "quote": "simetri yapılar bugün baktığınız zaman rezonansa girip depremlerde hani yıkılıyor.",
+     "quote_start_s": 20.88,
+     "quote_end_s": 24.9,
+     "start_s": 24.9,
+     "length_s": 4.02,
+     "sentence": 10,
      "asked": false
     }
    ],
+   "dropped": [],
    "skipped": null,
-   "note": "said 20.88-24.90 s, 4.02 s"
+   "note": "said 20.88-24.90 s, 4.02 s: dropped under the old 4 s cap (KRI-1781)"
   },
   {
    "id": "card_before_the_quote_ends",
