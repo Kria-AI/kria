@@ -1,0 +1,555 @@
+{
+ "_comment": "KRI-1777 cross-platform parity: one-word-at-a-time caption sizes on a 1080x1920 canvas, centred. A word wider than the box draws at the largest whole pixel size that fits it (never below 24); its neighbours keep the caption size. Asserted by tests/pipeline/test_phone_single_word_captions.py (cloud) and KriaMediaEngine AuthoredTextFitTests (iOS). Regenerate only when that rule changes.",
+ "canvas": [
+  1080,
+  1920
+ ],
+ "words": [
+  "a",
+  "unbelievable",
+  "Bundesverfassungsgericht",
+  "it"
+ ],
+ "cases": [
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    90,
+    60,
+    27,
+    90
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    120,
+    60,
+    27,
+    120
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    160,
+    60,
+    27,
+    160
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    200,
+    60,
+    27,
+    200
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    300,
+    60,
+    27,
+    300
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    90,
+    84,
+    37,
+    90
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    120,
+    84,
+    37,
+    120
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    160,
+    84,
+    37,
+    160
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    200,
+    84,
+    37,
+    200
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    300,
+    84,
+    37,
+    300
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    90,
+    90,
+    48,
+    90
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    120,
+    108,
+    48,
+    120
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    160,
+    108,
+    48,
+    160
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    200,
+    108,
+    48,
+    200
+   ]
+  },
+  {
+   "font_family": "Anybody",
+   "font_file": "Anybody-ExpandedExtraBold.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    300,
+    108,
+    48,
+    300
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    90,
+    90,
+    43,
+    90
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    120,
+    91,
+    43,
+    120
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    160,
+    91,
+    43,
+    160
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    200,
+    91,
+    43,
+    200
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    300,
+    91,
+    43,
+    300
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    90,
+    90,
+    60,
+    90
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    120,
+    120,
+    60,
+    120
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    160,
+    127,
+    60,
+    160
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    200,
+    127,
+    60,
+    200
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    300,
+    127,
+    60,
+    300
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    90,
+    90,
+    78,
+    90
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    120,
+    120,
+    78,
+    120
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    160,
+    160,
+    78,
+    160
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    200,
+    164,
+    78,
+    200
+   ]
+  },
+  {
+   "font_family": "TikTok Sans",
+   "font_file": "TikTokSans-Regular.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    300,
+    164,
+    78,
+    300
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    90,
+    85,
+    40,
+    90
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    120,
+    85,
+    40,
+    120
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    160,
+    85,
+    40,
+    160
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    200,
+    85,
+    40,
+    200
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.5,
+   "font_sizes": [
+    300,
+    85,
+    40,
+    300
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    90,
+    90,
+    56,
+    90
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    120,
+    120,
+    56,
+    120
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    160,
+    120,
+    56,
+    160
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    200,
+    120,
+    56,
+    200
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.7,
+   "font_sizes": [
+    300,
+    120,
+    56,
+    300
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 90,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    90,
+    90,
+    73,
+    90
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 120,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    120,
+    120,
+    73,
+    120
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 160,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    160,
+    154,
+    73,
+    160
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 200,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    200,
+    154,
+    73,
+    200
+   ]
+  },
+  {
+   "font_family": "Inter",
+   "font_file": "Inter-Bold.ttf",
+   "size_px": 300,
+   "max_width_frac": 0.9,
+   "font_sizes": [
+    300,
+    154,
+    73,
+    300
+   ]
+  }
+ ]
+}

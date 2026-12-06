@@ -687,7 +687,9 @@ def compile_caption_layers(
         highlight sweeping word-by-word (`KaraokeContent`); a cue WITHOUT
         word timings falls back to the same ``"fade-in"`` sentence layer
         ``style="sentence"`` would have produced, rather than dropping the
-        cue or raising.
+        cue or raising. One word at a time (``look.single_word`` with an explicit
+        highlight) never shows a whole sentence: a cue without usable timings
+        spreads its own words across it (`_single_word_timed`, KRI-1777).
 
     ``look`` (optional, `PhoneCaptionLook`, KRI-216) carries every
     caption-appearance override (font/size/color/outline/position/shadow/
@@ -784,6 +786,8 @@ def compile_caption_layers(
 
         animate = caption_animation_renderable()
         for index, cue in enumerate(prepared):
+            if one_word_at_a_time:
+                cue = _single_word_timed(cue)
             overlay = _base_overlay(cue, resolved_look)
             if cue.get("_single_line_size") is not None:
                 overlay["text_size_px"] = cue["_single_line_size"]
@@ -832,7 +836,7 @@ def compile_caption_layers(
                         layers.extend(group.layers)
                         overlays.extend(group.overlays)
                         continue
-                    # A word that cannot stay on one line: this cue is today's full-line karaoke.
+                    # Not one word left to show (or a word that is not one run): full-line karaoke.
             elif phases is not None:
                 # Same rule as authored text (`build_overlays_from_text_elements`): explicit
                 # phases replace the single-effect schedule.
@@ -1232,24 +1236,17 @@ def _compile_single_word_cue(
 
     Every word goes through the same karaoke layout the full line uses, with a single
     word, so it carries the line's font, size, tracking, stroke and shadow and sits
-    centred (or anchored) on its own line at the caption anchor. Returns None when a
-    word is wider than the caption frame (it would wrap): the caller sends that cue as
-    full-line karaoke instead.
+    centred (or anchored) on its own line at the caption anchor. A word wider than the
+    caption box is fitted on its own (`_single_word_px`, KRI-1777): the cue stays one
+    word at a time whatever the font, size or box width. ``word_timings`` hold one
+    whitespace-free word each (`_single_word_timed`). Returns None when no word is left
+    to show (every word starts too late in the cue) or a word does not lay out as one
+    run; the caller then sends the cue as full-line karaoke.
     """
     from app.pipeline import text_overlay_skia as cloud
     from app.pipeline.portable_text_layout import compile_text_overlay
 
     resolved = cloud._resolve_typeface_for_overlay(overlay)
-    size = cloud._resolve_font_size_px(overlay)
-    font = _caption_font(resolved.typeface, size)
-    spacing = cloud._overlay_letter_spacing_px(overlay, size)
-    max_width = cloud._overlay_max_width_px(overlay, canvas)
-    if any(
-        any(char.isspace() for char in entry["text"])
-        or cloud._measure_line(font, entry["text"], spacing) > max_width
-        for entry in word_timings
-    ):
-        return None
 
     # Non-decreasing starts that each leave the word a frame on screen; a word the
     # overlap pushed past the cue's end is dropped (it would never show).
@@ -1274,6 +1271,9 @@ def _compile_single_word_cue(
             **overlay,
             "word_timings": [{"text": entry["text"], "start_s": 0.0, "end_s": 1.0}],
         }
+        fitted = _single_word_px(word_overlay, entry["text"], resolved.typeface, canvas=canvas)
+        if fitted is not None:
+            word_overlay["text_size_px"] = fitted
         layer, _font = compile_text_overlay(
             word_overlay, layer_id=f"{layer_id}-word-{number}", canvas=canvas
         )
@@ -1290,6 +1290,67 @@ def _compile_single_word_cue(
         starts=starts,
         end=end,
     )
+
+
+def _single_word_px(
+    overlay: dict[str, Any], word: str, typeface: Any, *, canvas: Any
+) -> int | None:
+    """The size a one-word-at-a-time word draws at when it is wider than the caption box.
+
+    KRI-1777: the same rule as iOS `AuthoredTextLayout.compileSingleWords`. Only the
+    over-wide word shrinks, to the largest whole pixel size at which it fits the box and
+    the frame's room at the anchor (`text_fit.authored_safe_width`), never below
+    ``min(size, 24)``; at that floor it overflows whole. A larger caption size therefore
+    never draws that word smaller. None: it fits the box at the caption's own size, which
+    stays.
+    """
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.portable_text_layout import needs_text_shaping
+    from app.pipeline.text_fit import authored_safe_width
+
+    shaped = needs_text_shaping(word)
+
+    def width(px: int) -> float:
+        spacing = cloud._overlay_letter_spacing_px(overlay, px)
+        return cloud._measure_line(_caption_font(typeface, px), word, spacing, shape_text=shaped)
+
+    size = cloud._resolve_font_size_px(overlay)
+    box = cloud._overlay_max_width_px(overlay, canvas)
+    if width(size) <= box:
+        return None
+    room = min(
+        box,
+        authored_safe_width(
+            canvas.width, overlay.get("position_x_frac"), cloud._resolve_text_anchor(overlay)
+        ),
+    )
+    low, high = min(size, cloud._MIN_FONT_SIZE), size - 1
+    while low < high:
+        mid = (low + high + 1) // 2
+        if width(mid) <= room:
+            low = mid
+        else:
+            high = mid - 1
+    return low
+
+
+def _single_word_timed(cue: dict) -> dict:
+    """``cue`` with word timings a one-word-at-a-time caption can show (KRI-1777).
+
+    A cue with no word timings, or a timed "word" holding a space (a caption fix that
+    turned one heard word into two), used to burn as the whole sentence. Its own words
+    are spread evenly across it instead, exactly as the iOS editor preview times a cue
+    whose words do not match its text (`NativeEditorRenderCompiler`, `_words_spelling`).
+    """
+    words = cue.get("words") or []
+    if words and not any(
+        any(char.isspace() for char in str(word.get("text", "")).strip()) for word in words
+    ):
+        return cue
+    return {
+        **cue,
+        "words": _words_spelling(cue["text"], [], start_s=cue["start_s"], end_s=cue["end_s"]),
+    }
 
 
 def _merge_single_word_cues(

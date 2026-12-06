@@ -269,14 +269,111 @@ def _cue(words: list[str], *, start: float = 0.0, step: float = 0.1):
     }
 
 
-def test_a_word_that_would_wrap_sends_that_cue_as_full_line_karaoke():
-    fine = _cue(["alpha", "beta", "gamma"])
-    too_wide = _cue(["W" * 40, "tail"], start=5.0)
-    layers = _compile([fine, too_wide, _cue(["delta", "epsilon"], start=9.0)])
+# --- KRI-1777: font, size or box width never turn a cue into a sentence ------------------
 
-    assert [layer.karaoke.single_word for layer in layers] == [True, None, True]
-    assert layers[1].karaoke.active_only is None  # today's cumulative sweep, untouched
-    assert len(layers[1].runs) == 2
+
+def _ink_width(word: str, family: str, px: float) -> float:
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.phone_captions import _caption_font
+
+    face = cloud._resolve_typeface_for_overlay({"text": word, "font_family": family}).typeface
+    return cloud._measure_line(_caption_font(face, px), word, 0.0)
+
+
+@pytest.mark.parametrize("highlight", [True, False])
+@pytest.mark.parametrize("family", ["Anybody", "TikTok Sans", "Inter"])
+def test_a_word_wider_than_the_box_is_fitted_alone_and_the_cue_stays_one_word_at_a_time(
+    family, highlight
+):
+    # The report: Word by Word in Anybody turned some cues into full sentences around 120 px.
+    # Every font, size and box width keeps every cue one word at a time; only the word
+    # wider than the box gets smaller, and its neighbours draw exactly as without it.
+    words, wide = ["a", "unbelievable", "it"], "unbelievable"
+    for frac in (0.5, 0.7, 0.9):
+        box = 1080 * frac
+        for size in (36, 60, 90, 110, 120, 130, 160, 200, 240, 300):
+            look = {"font_family": family, "text_size_px": size, "max_width_frac": frac}
+            case = f"{family} {size}px box {frac} highlight {highlight}"
+            layers = compile_caption_layers(
+                [_cue(["so", "go"]), _cue(words, start=2.0), _cue(["ok"], start=4.0)],
+                canvas_width=1080,
+                canvas_height=1920,
+                style="word",
+                look=PhoneCaptionLook(highlight_spoken_word=highlight, single_word=True, **look),
+            )
+            assert [layer.karaoke.single_word for layer in layers] == [True] * 3, case
+            assert [run.text for run in layers[1].runs] == words, case
+            (alone,) = _compile([_cue(["a", "it"], start=2.0)], **look)
+            assert layers[1].runs[0] == alone.runs[0], case
+            assert layers[1].runs[2] == alone.runs[1], case
+
+            run = layers[1].runs[1]
+            if _ink_width(wide, family, size) <= box:
+                assert run.font_size == size, case
+                continue
+            fits = [px for px in range(24, size) if _ink_width(wide, family, px) <= box]
+            assert run.font_size == max(fits, default=24), case  # the largest size that fits
+            width = _ink_width(wide, family, run.font_size)
+            assert run.x + width / 2 == pytest.approx(540, abs=1), case  # on the caption anchor
+
+
+def test_word_sizes_match_the_shared_ios_parity_fixture():
+    # iOS `SingleWordCaptionFitTests` reads the same file: the preview and the saved video agree.
+    fixture = Path(__file__).parents[1] / "fixtures" / "kri1777_single_word_fit.json"
+    fit = json.loads(fixture.read_text())
+    for case in fit["cases"]:
+        (layer,) = _compile(
+            [_cue(fit["words"])],
+            font_family=case["font_family"],
+            text_size_px=case["size_px"],
+            max_width_frac=case["max_width_frac"],
+        )
+        assert [run.text for run in layer.runs] == fit["words"]
+        assert [run.font_size for run in layer.runs] == case["font_sizes"], case
+
+
+def test_a_word_too_wide_even_at_the_floor_stays_whole_and_the_cue_one_word_at_a_time():
+    url = "https://example.com/" + "a-very-long-path-segment/" * 12
+    (layer,) = _compile([_cue(["see", url, "now"])], font_family="Anybody", text_size_px=120)
+
+    assert layer.karaoke.single_word is True
+    assert [run.text for run in layer.runs] == ["see", url, "now"]
+    assert [run.font_size for run in layer.runs] == [120, 24, 120]
+
+
+def test_a_cue_without_usable_word_timings_still_shows_one_word_at_a_time():
+    # The flash: a cue with no word timings (or a timed "word" a caption fix split in two)
+    # burned as the whole sentence between one-word cues. Its own words are spread across
+    # it, as the iOS editor preview already times it; words that spell the text keep theirs.
+    untimed = {"text": "no timings here", "start_s": 0.0, "end_s": 1.5}
+    split_word = _cue(["a lot", "of", "fun"], start=2.0)  # 2.0 -> 2.8
+    spelled = {**_cue(["well-", "known"], start=4.0), "text": "well-known"}
+    layers = _compile([untimed, split_word, spelled])
+
+    assert [layer.karaoke.single_word for layer in layers] == [True, True, True]
+    assert [[run.text for run in layer.runs] for layer in layers] == [
+        ["no", "timings", "here"],
+        ["a", "lot", "of", "fun"],
+        ["well-", "known"],
+    ]
+    assert layers[0].karaoke.starts == pytest.approx([0.0, 0.5, 1.0])
+    assert layers[1].karaoke.starts == pytest.approx([0.0, 0.2, 0.4, 0.6])
+    assert layers[2].karaoke.starts == pytest.approx([0.0, 0.1])
+
+
+def test_sentence_display_and_the_unset_highlight_keep_their_own_look_for_a_wide_word():
+    cues = [_cue(["a", "unbelievable", "it"]), {"text": "no timings", "start_s": 2, "end_s": 3}]
+    look = {"font_family": "Anybody", "text_size_px": 120, "single_word": True}
+    sentence = compile_caption_layers(
+        cues, canvas_width=1080, canvas_height=1920, style="sentence", look=PhoneCaptionLook(**look)
+    )
+    unset = compile_caption_layers(
+        cues, canvas_width=1080, canvas_height=1920, style="word", look=PhoneCaptionLook(**look)
+    )
+
+    assert [layer.karaoke for layer in sentence] == [None, None]  # whole sentences, as chosen
+    assert [layer.effect for layer in unset] == ["karaoke-line", "fade-in"]  # today's sweep
+    assert unset[0].karaoke.single_word is None
 
 
 def test_a_cue_over_100_words_becomes_consecutive_layers():

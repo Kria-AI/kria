@@ -161,9 +161,11 @@ final class AuthoredTextFitTests: XCTestCase {
                     starts: words.indices.map { Double($0) }, highlight: ink, style: style, fontURL: font, canvas: canvas)
                 XCTAssertEqual(layer.runs.map(\.text), words, "wrapsLines=\(wrapsLines): \(text.prefix(12))")
             }
+            // KRI-1777: one word at a time never falls back to the full line; the token stays whole at the floor.
             let single = try AuthoredTextLayout.compileSingleWords(id: "c", text: "see \(url)", start: 0, end: 3,
                 starts: [0, 1], highlight: ink, style: style, fontURL: font, canvas: canvas)
-            XCTAssertNil(single, "a word that cannot stay on one line falls back to the full-line karaoke layer")
+            XCTAssertEqual(single.flatMap(\.runs).map(\.text), ["see", url], "wrapsLines=\(wrapsLines)")
+            XCTAssertEqual(single.flatMap(\.runs).map(\.fontSize), [56, 24], "wrapsLines=\(wrapsLines)")
         }
     }
 
