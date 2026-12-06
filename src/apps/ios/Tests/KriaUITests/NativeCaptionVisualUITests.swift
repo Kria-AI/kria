@@ -140,7 +140,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["native-editor-remove-visual"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Edit text card"].exists)
         XCTAssertFalse(app.buttons["native-editor-import-visual"].exists)
-        app.buttons["native-editor-visuals-tab-Animation"].tap()
+        XCTAssertTrue(app.buttons["native-editor-text-animation-phase-tab-In"].exists)
         XCTAssertFalse(app.buttons["native-editor-text-inspector-done"].exists)
     }
 
@@ -165,7 +165,6 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(visual.waitForExistence(timeout: 20))
         visual.tap()
         XCTAssertFalse(app.sliders["native-editor-visual-playback-rate"].exists, "the phone has no visual speed path")
-        app.buttons["native-editor-visuals-tab-Style"].tap()
         XCTAssertTrue(app.sliders["native-editor-visual-zoom"].waitForExistence(timeout: 10))
         assertVisualEditShowsOnlyControls(app)
         XCTAssertFalse(app.staticTexts["Speed and looks aren’t available yet for edits rendered on this iPhone."].exists)
@@ -219,7 +218,6 @@ final class NativeCaptionVisualUITests: XCTestCase {
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 10))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -180)))
         XCTAssertTrue(app.sliders["native-editor-visual-playback-rate"].exists, "the cloud renderer keeps one Speed control")
-        app.buttons["native-editor-visuals-tab-Style"].tap()
         for name in ["native-editor-visual-zoom", "native-editor-visual-rotation"] {
             let slider = app.sliders[name]
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
@@ -234,8 +232,9 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Fullscreen"].exists)
         XCTAssertFalse(app.buttons["native-editor-visual-layer-forward"].isEnabled, "a lone visual has nothing above or below it")
         XCTAssertFalse(app.buttons["native-editor-visual-layer-back"].isEnabled)
-        app.buttons["native-editor-visuals-tab-Animation"].tap()
+        for _ in 0..<5 where !app.buttons["native-editor-visual-effect-fade"].isHittable { app.scrollViews["native-editor-visuals-scroll"].swipeUp() }
         app.buttons["In visual animation Fade"].tap()
+        for _ in 0..<5 where !app.buttons["visuals-apply-animation"].isHittable { app.scrollViews["native-editor-visuals-scroll"].swipeUp() }
         app.buttons["visuals-apply-animation"].tap()
         let speed = app.sliders["native-editor-visual-animation-speed"]
         XCTAssertTrue(speed.isEnabled)
@@ -257,7 +256,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         let advanced = NSPredicate { _, _ in (time.value as? String) != beforeTime }
         expectation(for: advanced, evaluatedWith: nil)
         waitForExpectations(timeout: 5)
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].exists)
+        XCTAssertTrue(app.buttons["native-editor-visual-effect-fade"].exists)
     }
 
     func testExistingVisualOpensEditorAndAddActionOpensLibrary() {
@@ -268,14 +267,14 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(visual.waitForExistence(timeout: 20))
         visual.tap()
         XCTAssertTrue(app.staticTexts["Edit video"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].exists)
+        XCTAssertTrue(app.buttons["native-editor-visual-effect-fade"].exists)
         XCTAssertTrue(app.buttons["native-editor-remove-visual"].exists)
         XCTAssertFalse(app.buttons["native-editor-import-visual"].exists)
         app.buttons["native-editor-visuals-back"].tap()
         XCTAssertTrue(app.staticTexts["Visuals"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["visuals-add-sources"].exists || app.buttons["native-editor-import-visual"].exists)
         XCTAssertFalse(app.buttons["native-editor-remove-visual"].exists)
-        XCTAssertFalse(app.buttons["native-editor-visuals-tab-Animation"].exists)
+        XCTAssertFalse(app.buttons["native-editor-visual-effect-fade"].exists)
         app.buttons["native-editor-visuals-done"].tap()
         XCTAssertTrue(visual.waitForExistence(timeout: 5))
         visual.tap()
@@ -301,7 +300,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons.containing(.staticText, identifier: "Zoom pulse").firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Edit zoom pulse"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.sliders["native-editor-visual-intensity"].exists, "the camera effect is edited with one labelled Intensity slider")
-        XCTAssertFalse(app.buttons["native-editor-visuals-tab-Animation"].exists)
+        XCTAssertFalse(app.buttons["native-editor-visual-effect-fade"].exists)
         XCTAssertFalse(app.buttons["Camera FX"].exists)
         XCTAssertTrue(app.buttons["native-editor-remove-visual"].exists)
     }
@@ -441,9 +440,10 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Edit video"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["native-editor-import-visual"].exists)
         capture("15-placement")
-        app.buttons["native-editor-visuals-tab-Animation"].tap()
+        for _ in 0..<5 where !app.buttons["native-editor-visual-effect-fade"].isHittable { app.scrollViews["native-editor-visuals-scroll"].swipeUp() }
         capture("19-animation")
         app.buttons["In visual animation Pop"].tap()
+        for _ in 0..<5 where !app.buttons["visuals-apply-animation"].isHittable { app.scrollViews["native-editor-visuals-scroll"].swipeUp() }
         app.buttons["visuals-apply-animation"].tap()
         XCTAssertTrue(app.buttons["native-editor-visuals-done"].exists)
     }

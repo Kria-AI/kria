@@ -112,13 +112,18 @@ import XCTest
         waitUntilEnabled(use)
         use.tap()
         XCTAssertTrue(vary.waitForExistence(timeout: 10))
-        let animation = app.buttons["native-editor-Visuals-tab-Animation"]
-        let tab = animation.exists ? animation : app.buttons["native-editor-visuals-tab-Animation"]
-        tab.tap()
+        let scroll = app.scrollViews["native-editor-visuals-scroll"]
+        func reveal(_ button: XCUIElement) {
+            for _ in 0..<5 where !button.isHittable { scroll.swipeUp() }
+        }
+        reveal(app.buttons["In visual animation Fade"])
         app.buttons["In visual animation Fade"].tap()
+        reveal(app.buttons["visuals-apply-animation"])
         app.buttons["visuals-apply-animation"].tap()
         app.buttons["In visual animation Slide"].tap()
+        reveal(app.buttons["visuals-animate-all"])
         app.buttons["visuals-animate-all"].tap()
+        reveal(app.buttons["visuals-apply-animation"])
         app.buttons["visuals-apply-animation"].tap()
         app.buttons["native-editor-visuals-done"].tap()
         app.buttons["native-editor-undo"].tap()
@@ -142,7 +147,7 @@ import XCTest
         let changed = rows.allElementsBoundByIndex.first { $0.label.contains("Synthetic picture 2") }
         XCTAssertNotNil(changed)
         changed?.tap()
-        tab.tap()
+        reveal(app.buttons["In visual animation Fade"])
         XCTAssertTrue(app.buttons["In visual animation Fade"].isSelected, "Undo restores the effect on this use after reopen")
     }
 
@@ -346,7 +351,7 @@ import XCTest
         // Step 3: exactly the picked ones, one undo.
         reveal(place)
         place.tap()
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["native-editor-visuals-back"].waitForExistence(timeout: 30))
         app.buttons["native-editor-visuals-done"].tap()
         XCTAssertTrue(block(1).waitForExistence(timeout: 5))
         XCTAssertTrue(block(3).exists)
@@ -488,7 +493,7 @@ import XCTest
         reveal(edit)
         XCTAssertEqual(edit.label, "Edit in timeline")
         edit.tap()
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["native-editor-visuals-back"].waitForExistence(timeout: 10))
         app.buttons["native-editor-visuals-done"].tap()
         let first = app.buttons["native-editor-timeline-visual_block-" + person]
         XCTAssertTrue(first.waitForExistence(timeout: 10))
@@ -569,8 +574,8 @@ import XCTest
         place.doubleTap()
         XCTAssertTrue(block.waitForExistence(timeout: 15))
         block.tap()
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Edit"].exists)
+        XCTAssertTrue(app.buttons["native-editor-visuals-back"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["native-editor-visuals-tab-Edit"].exists)
         XCTAssertFalse(app.staticTexts["Preview unavailable"].exists)
         let crop = app.buttons["native-editor-footage-crop"]
         XCTAssertTrue(crop.waitForExistence(timeout: 5))
@@ -601,7 +606,7 @@ import XCTest
         }
         app.buttons["visuals-library-tab-inVideo"].tap()
         app.buttons["visuals-placement-DCC14763-5702-4AE3-8510-8C72845E6B15"].tap()
-        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["native-editor-visuals-back"].waitForExistence(timeout: 5))
         app.buttons["native-editor-visuals-done"].tap()
         app.buttons["native-editor-save"].tap()
         let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Saved'"), object: app.buttons["native-editor-save"])
