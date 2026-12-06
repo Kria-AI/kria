@@ -103,7 +103,7 @@ enum SlidePostMerge {
             }
             if edits.texts != nil { values.removeValue(forKey: "text") }
             var geometry: [String: JSONValue] = [:]
-            for key in ["framing", "fit", "tilt"] { geometry[key] = values.removeValue(forKey: key) ?? .null }
+            for key in ["framing", "fit", "tilt", "layout"] { geometry[key] = values.removeValue(forKey: key) ?? .null }
             values["$geometry"] = .object(geometry)
             row["edits"] = .object(values)
             return .object(row)

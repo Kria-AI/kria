@@ -40,5 +40,5 @@
     "speech_visuals_brief": true,
     "note": "Synthetic request. Replay tests the typed intent contract; a live run is needed to test the model."
   },
-  "prompt_sha": "744950a73348d23e"
+  "prompt_sha": "c57badc2d7e58d3f"
 }

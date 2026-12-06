@@ -45,6 +45,7 @@ from app.pipeline.slide_post.stickers import (
     sticker_geometry,
     sticker_overlay,
 )
+from app.schemas.slide_post import SlideLayout
 
 if TYPE_CHECKING:
     from app.schemas.slide_post import SlideEdits, SlideTilt
@@ -683,6 +684,31 @@ def _decode_image_for_ffmpeg(src_path: str) -> str:
     except Exception as exc:  # noqa: BLE001
         log.warning("slide_image_decode_fallback", error=str(exc))
         return src_path
+
+
+def compose_panels(
+    paths: list[str], layout: SlideLayout, canvas: tuple[int, int], dest: str
+) -> None:
+    """Panel positions are fractions of the available crop travel, as on iPhone."""
+    width, height = canvas
+    divisions = max(2, len(layout.panels))
+    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+    filters = []
+    for index, (panel, path) in enumerate(zip(layout.panels, paths, strict=True)):
+        cmd.extend(["-i", _decode_image_for_ffmpeg(path)])
+        h = (index + 1) * height // divisions - index * height // divisions
+        filters.append(
+            f"[{index}:v]format=rgb24,scale={round(width * panel.zoom)}:{round(h * panel.zoom)}:"
+            f"force_original_aspect_ratio=increase,crop={width}:{h}:(iw-ow)*{panel.x}:(ih-oh)*{panel.y},"
+            f"setsar=1[p{index}]"
+        )
+    if layout.kind == "feature":
+        filters.append(f"[p0]pad={width}:{height}:0:0:color=0xF7F4ED[out]")
+    else:
+        inputs = "".join(f"[p{i}]" for i in range(divisions))
+        filters.append(f"{inputs}vstack=inputs={divisions}[out]")
+    cmd.extend(["-filter_complex", ";".join(filters), "-map", "[out]", "-frames:v", "1", dest])
+    _run_ffmpeg(cmd, context="slide photo panels")
 
 
 def normalize_image_slide(

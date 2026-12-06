@@ -52,6 +52,34 @@ import XCTest
         return element
     }
 
+    // A missing URL must not quietly export a single photo. Each half must honor its own crop
+    // after a draft round trip, and the info layout must leave the lower half available for ink.
+    func testPhotoLayoutsRoundTripAndRenderIndependentCrops() async throws {
+        let url = try photo(name: "panel.jpg")
+        let assets = [asset("asset-a", source: url), asset("asset-b", source: url)]
+        var item = slide("a")
+        item.edits?.layout = SlideLayout(kind: .pair, panels: [
+            SlidePanel(assetID: "asset-a", x: 0, zoom: 2),
+            SlidePanel(assetID: "asset-b", x: 1, zoom: 2)
+        ])
+        let copy = try JSONDecoder().decode(SlidePostSlide.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(copy, item)
+        let draft = SlidePostDraft(version: 1, platformProfile: "tiktok_photo", slides: [item, slide("b")])
+        XCTAssertFalse(SlidePostOnDeviceRender.supports(draft, assets: [assets[0]]))
+        let result = try await SlidePostOnDeviceRender.renderSlide(
+            slide: copy, asset: assets[0], profile: draft.platformProfile, aspect: nil, assets: assets,
+            scale: 0.25, fetch: { try Data(contentsOf: $0) })
+        let image = try decoded(result)
+        XCTAssertGreaterThan(image.pixel(0.5, 0.25).r, 225)
+        XCTAssertGreaterThan(image.pixel(0.5, 0.75).b, 225)
+        item.edits?.layout = SlideLayout(kind: .feature, panels: [SlidePanel(assetID: "asset-a")])
+        let feature = try await SlidePostOnDeviceRender.renderSlide(
+            slide: item, asset: assets[0], profile: draft.platformProfile, aspect: nil, assets: assets,
+            scale: 0.25, fetch: { try Data(contentsOf: $0) })
+        let paper = try decoded(feature).pixel(0.5, 0.75)
+        XCTAssertGreaterThan(min(paper.r, paper.g, paper.b), 225)
+    }
+
     private struct Pixel { let r: Int, g: Int, b: Int }
     private func decoded(_ data: Data) throws -> (size: CGSize, pixel: (Double, Double) -> Pixel, bitmap: [UInt8], width: Int, height: Int) {
         let cg = try XCTUnwrap(UIImage(data: data)?.cgImage)

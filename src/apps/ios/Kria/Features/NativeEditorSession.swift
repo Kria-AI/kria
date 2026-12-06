@@ -9151,7 +9151,27 @@ enum EditorOpenIntent { case warm, open }
         let enabled = Self.bool(document.captionMeta["enabled"]) ?? draft.captions.enabled
         transactDocument(section: .captionMeta) { $0.captionMeta["enabled"] = .bool(!enabled) }
     }
+    var captionDisplay: CaptionDisplay {
+        if document.captionMeta["style"] == .string("word") { return .word }
+        let rhythm = document.captionMeta["appearance"]?.objectValue?["rhythm"]?.stringValue
+        return rhythm.flatMap(CaptionDisplay.init(rawValue:)) ?? .sentence
+    }
+
+    var availableCaptionDisplays: [CaptionDisplay] {
+        guard canEditCaptionAppearance, canEditCaptionLines, document.isCueNative,
+              !captionTranslationEnabled, captionDisplay.isMixed || document.captionCues.contains(where: {
+                  ($0.raw["words"]?.arrayValue?.count ?? 0) >= 2
+              }) else {
+            return captionDisplay.isMixed ? [.sentence, .word, captionDisplay] : [.sentence, .word]
+        }
+        return CaptionDisplay.allCases
+    }
+
     func setCaptionStyle(_ style: String) {
+        if captionDisplay.isMixed || CaptionDisplay(rawValue: style)?.isMixed == true {
+            setCaptionDisplay(style)
+            return
+        }
         guard ["sentence", "word"].contains(style) else { return }
         guard canEditSection(.captionMeta) else { return }
         transactDocument(section: .captionMeta) { $0.captionMeta["style"] = .string(style) }
@@ -9230,13 +9250,17 @@ enum EditorOpenIntent { case warm, open }
 
     /// Opening a new display mode explicitly decouples display and highlighting.
     func setCaptionDisplay(_ style: String) {
-        guard canEditCaptionAppearance, ["sentence", "word"].contains(style) else { return }
-        transactDocument(section: .captionMeta) {
+        guard canEditCaptionAppearance, let display = CaptionDisplay(rawValue: style),
+              availableCaptionDisplays.contains(display) else { return }
+        let regroup = display.isMixed || captionDisplay.isMixed
+        guard !regroup || canEditCaptionLines else { return }
+        transactDocument(sections: regroup ? [.captionMeta, .captions] : [.captionMeta]) {
             var appearance = $0.captionMeta["appearance"]?.objectValue ?? [:]
+            if regroup { display.apply(to: &$0.captionCues, appearance: &appearance) }
             if appearance["highlight_spoken_word"] == nil { appearance["highlight_spoken_word"] = .bool(false) }
             if style == "word" { Self.keepTextMotion(&appearance, in: &$0.captionMeta, canKeep: offersCaptionAnimation) }
             $0.captionMeta["appearance"] = .object(appearance)
-            $0.captionMeta["style"] = .string(style)
+            $0.captionMeta["style"] = .string(display == .word ? "word" : "sentence")
         }
     }
 

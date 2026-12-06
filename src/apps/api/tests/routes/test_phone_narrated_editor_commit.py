@@ -304,6 +304,82 @@ def test_deleting_every_cue_drops_the_caption_layers_and_fonts(monkeypatch):
     assert job.assembly_plan["variants"][0]["caption_cues"] == []
 
 
+# Guard the route from job creation to Save: no missing rhythm, lost words,
+# accidental overrides of explicit styles, or changes to the pinned voiceover.
+@pytest.mark.parametrize("edit_format", ["narrated", "narrated_planned", "narrated_ready"])
+def test_voiceover_caption_rhythm_through_save(monkeypatch, edit_format):
+    from app.services.client_protocol import EDITORIAL_LAYOUTS_PROTOCOL
+    from app.services.generative_jobs import build_generative_job
+    from app.services.phone_text_styling import (
+        PHONE_TEXT_STYLE_FIELD,
+        generation_caption_cues,
+        generation_style_fields,
+        phone_text_policy_scope,
+        stamp_phone_text_style,
+    )
+    from tests.services.test_generative_jobs_service import _phone_voiceover_args
+
+    recording = phone_job(monkeypatch)
+    for flag in (
+        "phone_text_styling_enabled",
+        "phone_narration_rendering_enabled",
+        "phone_narrated_rendering_enabled",
+        "narrated_archetype_enabled",
+    ):
+        monkeypatch.setattr(gj.settings, flag, True)
+    monkeypatch.setattr(
+        gj.settings, "phone_render_verified_features", [*_VERIFIED_FEATURES, "authoredText"]
+    )
+    monkeypatch.setattr(gj.settings, "editorial_layouts_enabled", False)
+    monkeypatch.setattr(gj.settings, "caption_legibility_enabled", False)
+    args = _phone_voiceover_args(recording.user_id, edit_format=edit_format)
+
+    def policy(style):
+        job = build_generative_job(**args, voiceover_caption_style=style)
+        job.all_candidates = {
+            **job.all_candidates,
+            "creator_client_protocol": EDITORIAL_LAYOUTS_PROTOCOL,
+        }
+        stamp_phone_text_style(job)
+        return job.assembly_plan[PHONE_TEXT_STYLE_FIELD]
+
+    for style in ("sentence", "word"):
+        assert "caption_placement" not in policy(style)
+    automatic = policy(None)
+    assert automatic.get("caption_placement") == "mixed"
+    line = {
+        "text": "First we pack",
+        "start_s": 0,
+        "end_s": 1.5,
+        "words": [
+            {"text": word, "start_s": i / 2, "end_s": (i + 1) / 2}
+            for i, word in enumerate("First we pack".split())
+        ],
+    }
+    with phone_text_policy_scope(automatic):
+        cues = generation_caption_cues([line])
+        recipe = _pinned_recipe(cues=cues)
+        fields = generation_style_fields()
+    appearance = fields["caption_editor_style"]
+    assert appearance["rhythm"] == "frequent"
+    assert _caption_texts(recipe) == ["First", "we", "pack"]
+    assert all(c["rhythm_source"] == cues[0]["id"] for c in cues)
+    before = device_status(recording, "narrated").request.recipe
+    save(
+        recording,
+        caption_cues=cues,
+        caption_meta=gj.EditorCommitCaptionMeta(
+            style="sentence", appearance={**appearance, "rhythm": "steady"}
+        ),
+    )
+    after = device_status(recording, "narrated").request.recipe
+    _assert_only_captions_moved(before, after)
+    variant = recording.assembly_plan["variants"][0]
+    assert variant["caption_editor_style"]["rhythm"] == "steady"
+    assert _caption_texts(after) == _caption_texts(recipe)
+    assert [c["rhythm_source"] for c in variant["caption_cues"]] == [cues[0]["id"]] * 3
+
+
 def test_word_style_keeps_karaoke_captions(monkeypatch):
     job = phone_job(monkeypatch, cues=_WORD_CUES, style="word")
     save(job, caption_cues=[dict(_WORD_CUES[0])])

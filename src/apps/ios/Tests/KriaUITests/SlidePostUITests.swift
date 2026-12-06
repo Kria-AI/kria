@@ -343,6 +343,24 @@ import XCTest
     /// KRI-589: the Draw tool is offered only when the server advertises `slide_post_drawing`; a finger stroke + Done
     /// leaves static ink on the slide, Cancel leaves nothing, "Draw more" appends, and a save (the fixture server echoes
     /// exactly what the app sent) keeps the ink on that slide only.
+    func testLayoutSurvivesSavingAndReopeningThePanelEditor() {
+        let app = openRichWorkspace(save: false, extraEnv: ["KRIA_SLIDE_POST_FIXTURE_PHOTOS": "1", "KRIA_SLIDE_POST_LAYOUTS": "1"])
+        let layouts = app.buttons["slidepost-layout"]
+        XCTAssertTrue(layouts.waitForExistence(timeout: 8))
+        layouts.tap()
+        let pair = app.buttons["Two panels"].firstMatch
+        XCTAssertTrue(pair.waitForExistence(timeout: 5))
+        pair.tap()
+        XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 5))
+        app.sliders.firstMatch.adjust(toNormalizedSliderPosition: 0.35)
+        attach(app, "Two panels with independent zoom")
+        app.buttons["Done"].firstMatch.tap()
+        saveDraft(app)
+        layouts.tap()
+        XCTAssertTrue(pair.waitForExistence(timeout: 5))
+        XCTAssertTrue(pair.isSelected)
+    }
+
     func testDrawOnASlideLeavesInkThatSurvivesSaveAndSlideSwitching() {
         let off = openRichWorkspace(save: false, extraEnv: ["KRIA_SLIDE_POST_FIXTURE_PHOTOS": "1"])
         XCTAssertTrue(off.buttons["slidepost-tool-text"].exists)

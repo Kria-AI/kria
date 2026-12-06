@@ -38,6 +38,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
     /// KRI-589: freehand drawing on slides. The server advertises it only to a build that speaks protocol 7. Missing = off (no Draw tool, no `drawing` authored).
     var slidePostDrawing: Bool? = nil
     /// KRI-460: pasted pictures placed on a slide. The server advertises it only to a build that speaks protocol 8. Missing = off (no sticker paste, no `stickers` authored).
+    var slidePostLayouts: Bool? = nil
     var slidePostStickers: Bool? = nil
     /// KRI-1138: tilt a slide's photo or video. The server advertises it only to a build that speaks protocol 28. Missing = off (no Tilt tool, no `tilt` authored).
     var slidePostTilt: Bool? = nil
@@ -182,6 +183,7 @@ struct CreationCapabilities: Codable, Equatable, Sendable {
         case slidePostFraming = "slide_post_framing"
         case slidePostSizes = "slide_post_sizes"
         case slidePostDrawing = "slide_post_drawing"
+        case slidePostLayouts = "slide_post_layouts"
         case slidePostStickers = "slide_post_stickers"
         case slidePostTilt = "slide_post_tilt"
         case slidePostTiltZoom = "slide_post_tilt_zoom"
@@ -241,6 +243,7 @@ extension CreationCapabilities {
         slidePostFraming = try container.decodeIfPresent(Bool.self, forKey: .slidePostFraming)
         slidePostSizes = try container.decodeIfPresent(Bool.self, forKey: .slidePostSizes)
         slidePostDrawing = try container.decodeIfPresent(Bool.self, forKey: .slidePostDrawing)
+        slidePostLayouts = try container.decodeIfPresent(Bool.self, forKey: .slidePostLayouts)
         slidePostStickers = try container.decodeIfPresent(Bool.self, forKey: .slidePostStickers)
         slidePostTilt = try container.decodeIfPresent(Bool.self, forKey: .slidePostTilt)
         slidePostTiltZoom = try container.decodeIfPresent(Bool.self, forKey: .slidePostTiltZoom)

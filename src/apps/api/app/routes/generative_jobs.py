@@ -1505,6 +1505,7 @@ class EditorCommitBackgroundMusic(BaseModel):
 
 
 class EditorCaptionLinePlacement(BaseModel):
+    scatter_group: str | None = Field(None, min_length=1, max_length=160)
     model_config = {"extra": "forbid"}
     size_px: int | None = Field(None, ge=36, le=160)
     position_x_frac: float | None = Field(None, ge=0.05, le=0.95, allow_inf_nan=False)
@@ -1525,6 +1526,9 @@ class EditorCaptionAppearance(BaseModel):
     position_y_frac: float | None = Field(None, ge=0.10, le=0.90, allow_inf_nan=False)
     max_width_frac: float | None = Field(None, ge=0.2, le=1, allow_inf_nan=False)
     line_overrides: dict[str, EditorCaptionLinePlacement] | None = Field(None, max_length=500)
+    rhythm: Literal["alternating", "steady", "frequent"] | None = None
+    # Retain the measured placements while a plain display is selected.
+    rhythm_layout: dict[str, EditorCaptionLinePlacement] | None = Field(None, max_length=500)
 
     @field_validator("stroke_color", "shadow_color")
     @classmethod
@@ -3761,6 +3765,8 @@ _SMART_WORD_ID_RE = re.compile(r"^w\d{6}$")
 
 
 class CaptionCue(BaseModel):
+    # Only sibling pieces from a generated word run may be rejoined by the editor.
+    rhythm_source: str | None = Field(None, max_length=160)
     # Reject NaN/±Infinity at the edge — format_ass_time(inf) crashes the reburn
     # worker and leaves the cue poisoned (every Apply then fails).
     model_config = {"allow_inf_nan": False}
