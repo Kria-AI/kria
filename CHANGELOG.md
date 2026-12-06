@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.162.0] - 2026-12-06
+
+### Changed
+- fix(scenes): make and change scenes on the video's clock (KRI-1773) (#2694) <!-- release-pr: 2694 -->
+
 ## [0.91.161.0] - 2026-12-06
 
 ### Fixed
