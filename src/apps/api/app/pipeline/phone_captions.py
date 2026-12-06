@@ -39,6 +39,7 @@ the cloud burn carries no mark and never calls this module.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -1970,12 +1971,95 @@ def caption_font_assets(layers: list[PortableTextLayer]) -> dict[str, RenderAsse
     return assets
 
 
-def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: Any) -> list[dict]:
-    """Fit each spoken cue to one row; split long ones on their word times."""
+# KRI-1778: an automatic caption shown one row at a time keeps the creator's size. Only a single
+# word too wide for the box on its own is drawn smaller, never below this; a word still too wide
+# here is split between letters. Mirrored by the iOS `CaptionLineFit.minimumSize`.
+SINGLE_LINE_MIN_PX = 24.0
+
+
+@dataclass(frozen=True)
+class SingleLinePiece:
+    """One on-screen piece of a cue fitted to one row (KRI-1778).
+
+    ``start`` and ``end`` are places in the cue's words, ``(word index, share of that word's
+    letters before the place)``: a piece of whole words runs from ``(i, 0)`` to ``(j, 0)``, a
+    piece of one split word stays inside that word."""
+
+    text: str
+    size: float
+    start: tuple[int, float]
+    end: tuple[int, float]
+
+
+def single_line_pieces(
+    words: list[str], *, size: float, limit: float, width: Callable[[str, float], float]
+) -> list[SingleLinePiece]:
+    """The pieces an automatic caption cue is shown in, one after another, each on one row.
+
+    KRI-1778, the same rule as the iPhone preview's `CaptionLineFit.pieces`, step for step:
+      - words are grouped greedily while the group measures at most ``limit`` px at the
+        creator's ``size``; every such group is drawn at ``size``, never smaller;
+      - a word wider than ``limit`` on its own at ``size`` is shown alone at the largest size
+        that fits, found by the same shrink steps as every other one-row fit, never below
+        ``SINGLE_LINE_MIN_PX`` (or ``size`` when that is smaller); its neighbours keep ``size``;
+      - a word still too wide at that floor is split between grapheme clusters into pieces that
+        fit at the floor (`text_fit.break_wide_run`), so nothing runs off the frame or is lost.
+
+    ``width(text, size)`` measures one row of ``text`` in the caption's font and spacing.
+    """
     import math
 
-    from app.pipeline import text_overlay_skia as cloud
+    import regex
+
     from app.pipeline.text_fit import break_wide_run
+
+    pieces: list[SingleLinePiece] = []
+    current: list[int] = []
+
+    def flush() -> None:
+        if current:
+            text = " ".join(words[i] for i in current)
+            pieces.append(SingleLinePiece(text, size, (current[0], 0.0), (current[-1] + 1, 0.0)))
+            current.clear()
+
+    smallest = min(size, SINGLE_LINE_MIN_PX)
+    for index, word in enumerate(words):
+        if width(word, size) > limit:
+            flush()
+            fitted = size
+            measured = width(word, fitted)
+            while fitted > smallest and measured > limit:
+                fitted = max(smallest, min(fitted - 1, math.floor(fitted * limit / measured)))
+                measured = width(word, fitted)
+            if measured <= limit:
+                pieces.append(SingleLinePiece(word, fitted, (index, 0.0), (index + 1, 0.0)))
+                continue
+            total = len(regex.findall(r"\X", word))
+            before = 0
+            for fragment in break_wide_run(word, lambda part: width(part, smallest), limit):
+                count = len(regex.findall(r"\X", fragment))
+                last = before + count >= total
+                end = (index + 1, 0.0) if last else (index, (before + count) / total)
+                pieces.append(SingleLinePiece(fragment, smallest, (index, before / total), end))
+                before += count
+            continue
+        if current and width(" ".join([*(words[i] for i in current), word]), size) > limit:
+            flush()
+        current.append(index)
+    flush()
+    return pieces
+
+
+def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: Any) -> list[dict]:
+    """Show each spoken cue one row at a time: `single_line_pieces`, timed on the cue's words.
+
+    The box is the creator's caption width, kept inside the frame (`text_fit.authored_safe_width`,
+    the room from the anchor to the frame edge) and clear of the Kria mark. A piece starts when its
+    first word is spoken (a piece of one split word, at its share of that word's time); without
+    word times, or with times out of order, the cue's time is shared out by word.
+    """
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.text_fit import authored_safe_width
 
     result: list[dict] = []
     for cue in cues:
@@ -2003,8 +2087,9 @@ def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: A
             else:
                 anchor_x = max(anchor_x, left + minimum_width / 2)
                 width_limit = min(width_limit, 2 * (anchor_x - left))
+        room = authored_safe_width(canvas.width, anchor_x / canvas.width, look.text_anchor)
+        width_limit = min(width_limit, room)
         width_limit = max(1.0, width_limit - 2 * stroke)
-        floor = min(requested, 44.0)
         shaped = cloud._auto_shape(typeface, cue["text"], bool(overlay.get("shape_text")))
         measured: dict[tuple[str, float], float] = {}
 
@@ -2017,93 +2102,57 @@ def _fit_single_line_cues(cues: list[dict], look: PhoneCaptionLook, *, canvas: A
                 )
             return measured[key]
 
-        groups: list[list[str]] = []
-        current: list[str] = []
-        if width(" ".join(words), floor) <= width_limit:
-            groups = [words]
-        else:
-            for word in words:
-                if current and width(" ".join([*current, word]), floor) > width_limit:
-                    groups.append(current)
-                    current = []
-                if width(word, floor) > width_limit:
-                    fragments = break_wide_run(word, lambda part: width(part, floor), width_limit)
-                    groups.extend([[fragment] for fragment in fragments[:-1]])
-                    current = fragments[-1:]
-                else:
-                    current.append(word)
-            if current:
-                groups.append(current)
-        words = [word for group in groups for word in group]
+        pieces = single_line_pieces(words, size=requested, limit=width_limit, width=width)
         word_rows = cue.get("words") or []
         timed = len(word_rows) == len(words) and all(
             str(row.get("text") or "").strip() == word
             for row, word in zip(word_rows, words, strict=True)
         )
         start, end = float(cue["start_s"]), float(cue["end_s"])
-        boundaries = []
-        offset = 0
-        for group in groups[:-1]:
-            offset += len(group)
+
+        def at(place: tuple[int, float], timed: bool) -> float:
+            index, share = place
+            if index >= len(words):
+                return end
             if timed:
-                boundaries.append(_finite(word_rows[offset].get("start_s"), start))
-        if timed and any(
-            a >= b for a, b in zip([start, *boundaries], [*boundaries, end], strict=True)
-        ):
+                begin = _finite(word_rows[index].get("start_s"), start)
+                finish = _finite(word_rows[index].get("end_s"), begin)
+            else:
+                begin = start + (end - start) * index / len(words)
+                finish = start + (end - start) * (index + 1) / len(words)
+            return begin + (finish - begin) * share
+
+        bounds = [start, *(at(piece.start, timed) for piece in pieces[1:]), end]
+        if timed and any(a >= b for a, b in zip(bounds, bounds[1:], strict=False)):
             timed = False
-        # Keep a single size throughout one cue so splitting a line does not make
-        # the captions visibly jump between sizes as the speaker talks.
-        size = requested
-        widest = max(width(" ".join(group), size) for group in groups)
-        while size > 24 and widest > width_limit:
-            size = max(24, min(size - 1, math.floor(size * width_limit / widest)))
-            widest = max(width(" ".join(group), size) for group in groups)
-        cursor = 0
-        for group in groups:
-            next_cursor = cursor + len(group)
-            piece_start = (
-                start
-                if cursor == 0
-                else (
-                    float(word_rows[cursor]["start_s"])
-                    if timed
-                    else start + (end - start) * cursor / len(words)
-                )
-            )
-            piece_end = (
-                end
-                if next_cursor == len(words)
-                else (
-                    float(word_rows[next_cursor]["start_s"])
-                    if timed
-                    else start + (end - start) * next_cursor / len(words)
-                )
-            )
-            text = " ".join(group)
-            piece = {
+            bounds = [start, *(at(piece.start, False) for piece in pieces[1:]), end]
+        for number, piece in enumerate(pieces):
+            piece_start, piece_end = bounds[number], bounds[number + 1]
+            entry = {
                 **cue,
-                "text": text,
+                "text": piece.text,
                 "start_s": piece_start,
                 "end_s": piece_end,
-                "_single_line_size": size,
+                "_single_line_size": piece.size,
                 "_single_line_width": (width_limit + 2 * stroke) / canvas.width,
                 "_single_line_x": anchor_x / canvas.width,
-                "_single_line_continuation": cursor > 0,
-                "_single_line_has_next": next_cursor < len(words),
+                "_single_line_continuation": number > 0,
+                "_single_line_has_next": number + 1 < len(pieces),
             }
-            if timed:
-                piece["words"] = word_rows[cursor:next_cursor]
-            elif len(groups) > 1 and word_rows:
-                piece["words"] = [
+            whole_words = piece.start[1] == 0 and piece.end[1] == 0
+            if timed and whole_words:
+                entry["words"] = word_rows[piece.start[0] : piece.end[0]]
+            elif len(pieces) > 1 and word_rows:
+                shown = piece.text.split()
+                entry["words"] = [
                     {
                         "text": word,
-                        "start_s": piece_start + (piece_end - piece_start) * index / len(group),
-                        "end_s": piece_start + (piece_end - piece_start) * (index + 1) / len(group),
+                        "start_s": piece_start + (piece_end - piece_start) * index / len(shown),
+                        "end_s": piece_start + (piece_end - piece_start) * (index + 1) / len(shown),
                     }
-                    for index, word in enumerate(group)
+                    for index, word in enumerate(shown)
                 ]
-            result.append(piece)
-            cursor = next_cursor
+            result.append(entry)
     return result
 
 
