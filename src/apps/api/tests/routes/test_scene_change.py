@@ -571,7 +571,10 @@ async def test_c15_a_cover_on_a_cleaned_up_take_is_designed_for_its_own_words(wo
     # A cleanup cut took 6.1-7.1 out of "Our coach moved us to a 4-3-3 formation." (6.2-9.6), so
     # "I scored 12 goals across the season." (9.8-13.2 on the take) plays a second earlier.
     chain.pin_cut(world, [(0.0, 6.1), (7.1, chain.TAKE_S)])
-    _set_id, (cover,) = await cc.placed(world, picks=[(2, None)])
+    # KRI-1773: the video no longer says "Our coach", so the 4-3-3 idea is not offered and
+    # "12 goals" is the second idea.
+    _set_id, (cover,) = await cc.placed(world, picks=[(1, None)])
+    assert cover.title == "12 goals"
     assert cc.card(world, cover.placement_id)["start_s"] == pytest.approx(8.8)
     before = len(world.replay.designer_payloads)
     view = await cc.changed(
