@@ -1,27 +1,32 @@
-"""KRI-1658 + KRI-1659 (review hold, Tadic 2026-12-05): a gap the creator trimmed in the iPhone
-editor keeps showing her own footage after a separate framing request in chat.
+"""KRI-1659 on the review hold of #2559 + #2563 (Tadic, 2026-12-05): a gap the creator trimmed
+in the iPhone editor keeps showing her own footage after a separate framing request in chat.
 
-The flow under test, with nothing stubbed but the model's JSON:
+This is the flow of `test_a_trimmed_gap_survives_a_reframe_a_save_a_reopen_and_a_chat_framing_ask`
+(KRI-1658, `test_background_bars_chat_ops.py`), run with its own steps (`editor_save`,
+`_reopened`) on more lanes and with the asks KRI-1659's op answers. Nothing is stubbed but the
+model's JSON:
 
-1. the creator trims a background bar in the editor, which leaves a gap (her own video);
-2. she re-frames herself somewhere else in the editor;
-3. Save, and the edit is opened again (the chat's base is projected from the saved variant);
+1. the creator trims a background bar in the editor, which leaves a gap (her own video), and Saves;
+2. she re-frames herself somewhere else in the editor and Saves again;
+3. the edit is opened again: the saved lane, the lane rebuilt from the pinned phone recipe and
+   the recipe itself all still have the gap;
 4. she asks chat for a different framing ("put me bottom left", "make me big again", "make me
-   small for the whole video", "small in part 2", "only the picture from 4 to 7");
+   small for the whole video", "small in part 2", "only the picture from 2.5 to 7");
 5. the chat draft is Saved through the real Save and the phone recipe is recompiled.
 
 After 5 the gap must still be her own video: an ``own`` row over it and no picture under it, in
-the saved lane and in the recipe the phone draws.
+the saved lane, in the lane rebuilt from the recipe and in what the phone draws.
 
 What step 2 writes depends on the lane (`NativeEditorSession.setSpeakerFrame` /
-`writeSpeakerSectionFrame`), so there are three lanes:
+`writeSpeakerSectionFrame`), so there are four lanes:
 
  a. a lane the editor made of bars (its only layout rows are ``own`` gaps): no layout row is under
     the playhead on a picture, so the re-frame is the whole-video ``speaker_frame``;
  b. a lane laid out per part at creation (the planner's ``small`` / ``picture`` rows), re-framed
     with "This part": the row under the playhead becomes ``small`` at the new frame;
  c. the same lane re-framed with "Whole video": the ``speaker_frame`` is set, ``small`` / ``full``
-    rows go, ``own`` and ``picture`` rows stay.
+    rows go, ``own`` and ``picture`` rows stay;
+ d. KRI-1658's own case: the editor's lane with a ``small`` row at her frame over one picture.
 
 Ways this can go wrong, written down before the change:
 
@@ -49,10 +54,13 @@ from tests.routes.test_background_bars_chat_ops import (
     DURATION,
     EDITOR,
     PLANNED,
+    REFRAMED,
     _drawn,
+    _reopened,
     bars_job,
     chat,
     commit,
+    editor_save,
 )
 from tests.routes.test_speaker_background_editor import _variant
 
@@ -82,33 +90,35 @@ def _whole_video() -> dict:
     return lane
 
 
-# name -> (the lane after steps 1 and 2, the gap she trimmed, the take's parts, a part with a
-# picture that is not the gap)
-LANES: dict[str, tuple[dict, tuple[float, float], list[tuple[float, float]], int]] = {
+# name -> (the lane after step 1, the lane after step 2, the gap she trimmed, the take's parts,
+# a part with a picture that is not the gap)
+EDITOR_PARTS = [(0.0, 3.0), (3.0, 5.0), (5.0, 8.0), (8.0, DURATION)]
+PLANNER_PARTS = [(0.0, 2.0), (2.0, 5.0), (5.0, 8.0), (8.0, DURATION)]
+LANES: dict[str, tuple[dict, dict, tuple[float, float], list[tuple[float, float]], int]] = {
     "editor lane, whole-video frame": (
+        EDITOR,
         {**copy.deepcopy(EDITOR), "speaker_frame": dict(DRAGGED)},
         (3.0, 5.0),
-        [(0.0, 3.0), (3.0, 5.0), (5.0, 8.0), (8.0, DURATION)],
+        EDITOR_PARTS,
         1,
     ),
+    "editor lane, a small row": (EDITOR, REFRAMED, (3.0, 5.0), EDITOR_PARTS, 1),
     "planner lane, this part": (
+        _trimmed_planner_lane(),
         _this_part(),
         (5.0, 6.0),
-        [(0.0, 2.0), (2.0, 5.0), (5.0, 8.0), (8.0, DURATION)],
+        PLANNER_PARTS,
         2,
     ),
     "planner lane, whole video": (
+        _trimmed_planner_lane(),
         _whole_video(),
         (5.0, 6.0),
-        [(0.0, 2.0), (2.0, 5.0), (5.0, 8.0), (8.0, DURATION)],
+        PLANNER_PARTS,
         2,
     ),
 }
 
-# KRI-1659's op is not in KRI-1658's branch: there the cases skip, so this file is the same on both.
-needs_kri_1659 = pytest.mark.skipif(
-    not hasattr(bars, "own_over"), reason="set_section_layout on bars is KRI-1659"
-)
 ASKS = {
     "one corner for the whole video": lambda part: {
         "op": "set_speaker_frame",
@@ -133,45 +143,45 @@ ASKS = {
         "end_s": 7.0,
     },
 }
-CASES = [
-    pytest.param(
-        lane,
-        ask,
-        id=f"{lane}: {ask}",
-        marks=[needs_kri_1659] if "set_section_layout" in str(ASKS[ask](1)) else [],
-    )
-    for lane in LANES
-    for ask in ASKS
-]
+CASES = [pytest.param(lane, ask, id=f"{lane}: {ask}") for lane in LANES for ask in ASKS]
 
 
 def _saved_and_reopened(monkeypatch, lane_name: str):
-    """Steps 1-3: the lane is Saved through the real editor Save; `chat` then projects its base
-    from the saved variant, which is what opening the edit again does."""
-    lane, gap, parts, part = LANES[lane_name]
-    job = bars_job(monkeypatch, copy.deepcopy(lane))
+    """Steps 1-3: two editor Saves through the real Save, then the edit as it is opened again."""
+    trimmed, reframed, gap, parts, part = LANES[lane_name]
+    job = bars_job(monkeypatch, copy.deepcopy(trimmed))
     _variant(job)["caption_cues"] = []
     _variant(job)["speaker_sections"] = [
         {"index": n, "start_s": start, "end_s": end, "text": f"part {n}"}
         for n, (start, end) in enumerate(parts, start=1)
     ]
-    saved = _variant(job)["speaker_background"]
-    assert_her_own_video(saved, _drawn(job), gap), "the fixture itself must have the gap"
+    assert_her_own_video(job, gap)
+    editor_save(job, reframed)
+    assert_her_own_video(job, gap)
     return job, gap, part
 
 
-def assert_her_own_video(lane: dict, drawn: tuple[list, list], gap: tuple[float, float]) -> None:
-    """The gap is her own footage: an `own` row covers all of it and no picture is under it, in
-    the saved lane and in what the phone recipe draws."""
+def _gap_problem(lane: dict, gap: tuple[float, float]) -> str | None:
     start, end = gap
     own = [
         (r["start_s"], r["end_s"]) for r in lane.get("layout_windows", []) if r["layout"] == "own"
     ]
-    assert any(a <= start + 1e-6 and b >= end - 1e-6 for a, b in own), ("no own row", own, gap)
-    assert not any(
+    if not any(a <= start + 1e-6 and b >= end - 1e-6 for a, b in own):
+        return f"no own row over the gap {gap}: {own}"
+    if any(
         w["start_s"] < end - 1e-6 and start < w["end_s"] - 1e-6 for w in lane.get("windows", [])
-    ), "a picture is under the gap"
-    drawn_windows, drawn_layouts = drawn
+    ):
+        return f"a picture is under the gap {gap}"
+    return None
+
+
+def assert_her_own_video(job, gap: tuple[float, float]) -> None:
+    """The gap is her own footage: an `own` row covers all of it and no picture is under it, in
+    the saved lane, in the lane rebuilt from the pinned recipe and in what the phone draws."""
+    start, end = gap
+    assert _gap_problem(_variant(job)["speaker_background"], gap) is None
+    assert _gap_problem(_reopened(job), gap) is None
+    drawn_windows, drawn_layouts = _drawn(job)
     assert any(
         a <= start + 1e-6 and b >= end - 1e-6 and layout == "own" for a, b, layout in drawn_layouts
     ), ("the recipe does not draw her own video in the gap", drawn_layouts, gap)
@@ -189,15 +199,20 @@ def test_a_trimmed_gap_keeps_her_own_video_after_a_separate_framing_request(
     assert parsed.outcome == "proposed", (parsed.outcome, parsed.reply)
     saved = commit(job, compiled)
     assert saved != before, "the framing request changed nothing"
-    assert_her_own_video(saved, _drawn(job), gap)
+    assert_her_own_video(job, gap)
     assert_lane_is_sound(saved, DURATION)
 
 
-def test_the_check_notices_a_gap_drawn_over_the_hidden_fill():
-    """Negative control: the lane the old `set_speaker_frame` wrote for the planner lane (every
-    layout row dropped for the one corner) fails the same check."""
-    lane, gap, _, _ = LANES["planner lane, this part"]
-    old = {k: v for k, v in copy.deepcopy(lane).items() if k != "layout_windows"}
-    old["speaker_frame"] = dict(DRAGGED)
-    with pytest.raises(AssertionError, match="no own row"):
-        assert_her_own_video(old, ([], []), gap)
+def test_the_check_notices_a_gap_drawn_over_the_hidden_fill(monkeypatch):
+    """Negative control: the lane `set_section_layout` wrote before this change for "small for the
+    whole video" on the planner's lane (one `small` row over everything, the gap included) is
+    Saved the same way and fails the same check."""
+    job, gap, _ = _saved_and_reopened(monkeypatch, "planner lane, this part")
+    old = copy.deepcopy(_variant(job)["speaker_background"])
+    old["layout_windows"] = [
+        {"start_s": 0.0, "end_s": DURATION, "layout": "small", "speaker_frame": dict(DRAGGED)}
+    ]
+    editor_save(job, old)
+    with pytest.raises(AssertionError):
+        assert_her_own_video(job, gap)
+    assert "no own row over the gap" in _gap_problem(_variant(job)["speaker_background"], gap)
