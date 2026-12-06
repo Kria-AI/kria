@@ -177,16 +177,12 @@ struct CameraRollWorkingCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                KriaSpinner(size: 16)
-                Text(String(localized: "Reading your \(ready) clips")).font(KriaFont.body(15).weight(.semibold))
-            }
+            KriaWorkStatus(title: String(localized: "Reading your \(ready) clips"), thinking: true)
             Text("Picking the moments worth a video. Usually under 30 seconds.")
                 .font(KriaFont.body(13).weight(.medium)).foregroundStyle(KriaColor.mutedInk)
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(16)
         .background(KriaColor.fill, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .overlay { CameraRollShimmer().clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous)) }
         .accessibilityElement(children: .combine).accessibilityIdentifier(identifier)
     }
 }
@@ -355,7 +351,7 @@ struct CameraRollUseSheet: View {
                 case .done:
                     Circle().fill(KriaColor.successSoft)
                     KriaCheckShape().stroke(KriaColor.success, style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)).frame(width: 12, height: 12)
-                case .active: KriaSpinner(size: 18)
+                case .active: KriaActivity(size: 18)
                 case .failed:
                     Circle().fill(KriaColor.failureSoft)
                     Image(systemName: "exclamationmark").font(.system(size: 13, weight: .bold)).foregroundStyle(KriaColor.failureText)

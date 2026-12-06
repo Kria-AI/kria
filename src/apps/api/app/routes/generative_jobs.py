@@ -2575,6 +2575,49 @@ def _guided_text_state_for_response(
     return rows, labels, receipt
 
 
+def _with_single_phone_talking_speaker(job: Job, variant: dict) -> dict:
+    """Identify a legacy single speaker only from the current published recipe."""
+    if not is_phone_subtitled_editor_variant(variant) or "phone_talking_multi_clip" in variant:
+        return variant
+    from app.kria.recipes_v2 import EditRecipeV2  # noqa: PLC0415
+    from app.kria.render_assets import OriginalRenderAsset  # noqa: PLC0415
+    from app.services.device_render import device_status, published_source_generation  # noqa: PLC0415
+    from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding  # noqa: PLC0415
+
+    if published_source_generation(job, variant) is None:
+        return variant
+    try:
+        bindings = (job.assembly_plan or {}).get(PHONE_SOURCES_FIELD)
+        if not isinstance(bindings, list) or len(bindings) != 1:
+            return variant
+        binding = PhoneSourceBinding.model_validate(bindings[0])
+        recipe = device_status(job, variant["variant_id"]).request.recipe
+        if not isinstance(recipe, EditRecipeV2):
+            return variant
+        source_ids = {
+            clip.source_asset_id
+            for track in recipe.tracks
+            if track.kind == "video"
+            for clip in track.clips
+        }
+        assets = [asset for asset in recipe.asset_manifest.assets if asset.id in source_ids]
+        if (
+            len(source_ids) != 1
+            or len(assets) != 1
+            or not isinstance(assets[0], OriginalRenderAsset)
+            or assets[0].media_id != binding.media_id
+            or assets[0].fingerprint.sha256 != binding.original.sha256
+            or assets[0].fingerprint.byte_count != binding.original.byte_count
+        ):
+            return variant
+    except (KeyError, TypeError, ValueError):
+        return variant
+    return {
+        **variant,
+        "phone_talking_multi_clip": {"version": 1, "speaker_media_ids": [binding.media_id]},
+    }
+
+
 def _augment_variant_with_phone_subtitled_editor_sections(job: Job, v: dict) -> dict:
     """Lazily backfill `sound_effects`/`media_overlays` for a subtitled device variant.
 
@@ -2598,6 +2641,7 @@ def _augment_variant_with_phone_subtitled_editor_sections(job: Job, v: dict) -> 
     """
     if not (is_phone_subtitled_editor_variant(v) or is_phone_voiceover_lane_variant(v)):
         return v
+    v = _with_single_phone_talking_speaker(job, v)
     if not _phone_subtitled_editor_lanes_open(job, v):
         if not any(lane in v for lane in _PHONE_SUBTITLED_EDITOR_LANE_KEYS):
             return v
@@ -16099,6 +16143,24 @@ async def get_variant_timeline(
         sign_url=sign_url,
         sfx_paths=await _phone_subtitled_sfx_paths(db, job, variant or {}),
     )
+    projection = project_public_assembly_plan_with_metadata(job.assembly_plan)
+    if (
+        variant is not None
+        and variant_id not in projection.media_unavailable_variant_ids
+        and variant_id not in projection.masked_last_good_variant_ids
+    ):
+        from app.services.staged_visual_preview import staged_visual_native_assets  # noqa: PLC0415
+
+        staged = await staged_visual_native_assets(db, job, variant, sign_url)
+        for asset in staged:
+            existing = next(
+                (row for row in timeline["native_assets"] if row["id"] == asset["id"]), None
+            )
+            if existing is None:
+                timeline["native_assets"].append(asset)
+            elif existing.get("media_id") != asset["media_id"]:
+                # One source key cannot represent both the saved and staged media.
+                timeline["native_assets"].remove(existing)
     if (
         variant is not None
         and job.content_plan_item_id is not None

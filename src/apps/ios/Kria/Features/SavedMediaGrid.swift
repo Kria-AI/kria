@@ -129,7 +129,7 @@ struct SavedMediaGrid<MenuContent: View>: View {
                             .font(.system(size: 14)).foregroundStyle(KriaColor.failureText).padding(5)
                     }
                 }
-                .overlay { if tileState == .adding { ProgressView().padding(8).background(.regularMaterial, in: Circle()) } }
+                .overlay { if tileState == .adding { KriaActivity(size: 20).padding(8).background(.regularMaterial, in: Circle()) } }
                 .modifier(GalleryTileChrome(number: number, duration: asset.durationSeconds, isLocked: tileState == .inPost))
         }
         .buttonStyle(.plain)

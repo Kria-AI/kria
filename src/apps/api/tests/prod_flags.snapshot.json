@@ -1371,6 +1371,10 @@
       "source": "default",
       "value": []
     },
+    "photo_overlays_enabled": {
+      "source": "default",
+      "value": false
+    },
     "plan_item_advisor_enabled": {
       "source": "default",
       "value": true

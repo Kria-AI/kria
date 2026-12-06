@@ -26,7 +26,7 @@ Usage: python3 formal/ios_edit_flow/verify.py [--resync] [--full] [--explore]
              every condition, and the heavier liveness pairs (several more minutes)
   --explore  also run every residual rule per starting scenario and event set, and write
              .dev/formal-ios-edit-flow/explore.json (used for findings.md)
-Env:   TLA2TOOLS (tla2tools.jar v1.8.0), JAVA (java 11+ binary)
+Env:   TLA2TOOLS (tla2tools.jar v1.7.4), JAVA (java 11+ binary)
 Exit:  0 PASS, 1 FAIL, 3 PASS with drift to review
 """
 
@@ -50,8 +50,14 @@ REPO = HERE.parents[1]
 OUT = REPO / ".dev/formal-ios-edit-flow"
 SPEC = HERE / "PhoneRender.tla"
 BEFORE = HERE / "PhoneRenderBefore.tla"
-TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
-TLC_SHA256 = "fc6878c603f0fdc18b9fe3e5bf51860cb90ab5b1154e3c371660c036d6bdd63e"
+# v1.7.4, not v1.8.0: v1.8.0 is tlaplus's rolling prerelease, whose tla2tools.jar is rebuilt
+# and re-uploaded under the same URL, so no checksum of it lasts (KRI-1724). The v1.7.4 jar is
+# unchanged since 2024-08-08 and matches the sha1 its release notes publish (bee4a54f...).
+TLC_VERSION = "v1.7.4"
+TLC_URL = (
+    f"https://github.com/tlaplus/tlaplus/releases/download/{TLC_VERSION}/tla2tools.jar"
+)
+TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 LOCAL_TOOLS = Path("/private/tmp/nova-formal-tools")
 # Per TLC run. A run past it is a FAIL line; split a slow run's events instead of raising it.
 TLC_TIMEOUT = int(os.environ.get("TLC_TIMEOUT", "900"))
@@ -816,7 +822,14 @@ def tlc_jar() -> Path:
         urllib.request.urlretrieve(TLC_URL, jar)  # noqa: S310 - pinned URL + sha256 below
     digest = hashlib.sha256(jar.read_bytes()).hexdigest()
     if digest != TLC_SHA256:
-        sys.exit(f"FAIL: {jar} sha256 {digest} is not TLC v1.8.0 ({TLC_SHA256})")
+        fix = (  # never suggest deleting a jar outside this checkout's cache: others may pin it
+            f"delete it to download {TLC_URL}"
+            if jar == OUT / "tla2tools.jar"
+            else f"set TLA2TOOLS to the jar from {TLC_URL}"
+        )
+        sys.exit(
+            f"FAIL: {jar} sha256 {digest} is not TLC {TLC_VERSION} ({TLC_SHA256}); {fix}"
+        )
     return jar
 
 
@@ -905,6 +918,12 @@ def tlc(
     )
     if m:
         broken = re.findall(r"\w+", m.group(1).replace(" and ", " "))
+    if not broken and "Temporal properties were violated" in run.stdout:
+        # TLC v1.7.4 does not name the temporal property it found broken. With one PROPERTY
+        # in the run it can only be that one; with several, name none of them, so a run that
+        # expects a particular rule to break never passes on another rule's violation.
+        props = [rule for kind, rule in checks if kind == "PROPERTY"]
+        broken = props if len(props) == 1 else [f"one of {props}"]
     if not broken and "No error has been found" not in run.stdout:
         sys.exit(f"FAIL: TLC did not finish ({tag}); see {log}")
     states = re.findall(r"([\d,]+) distinct states found", run.stdout)

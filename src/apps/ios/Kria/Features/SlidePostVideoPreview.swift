@@ -203,7 +203,7 @@ struct SlidePostVideoSurface: UIViewRepresentable {
     }
 }
 
-/// Loading spinner, failure notice with Try again, and the small pause/play control for the selected video slide.
+/// Loading edge, failure notice with Try again, and the small pause/play control for the selected video slide.
 /// The control sits in the slide's bottom-leading corner, clear of the slide counter and the AI button.
 struct SlidePostVideoControls: View {
     @ObservedObject var playback: SlidePostVideoPlayback
@@ -211,19 +211,15 @@ struct SlidePostVideoControls: View {
     /// False while the text or draw tools own the canvas; the video keeps playing but the control steps aside.
     let showsToggle: Bool
     let onRetry: () -> Void
-    @State private var showsSpinner = false
 
     private var current: Bool { playback.assetID == assetID }
     private var loading: Bool { current && playback.phase == .loading }
 
     var body: some View {
         ZStack {
-            if loading, showsSpinner {
-                ProgressView()
-                    .tint(.white)
-                    .padding(10)
-                    .background(KriaColor.mutedInk.opacity(0.7), in: Circle())
-                    .allowsHitTesting(false)
+            if loading {
+                KriaLoadingGradient(treatment: .previewEdge(cornerRadius: 12))
+                    .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Loading video")
                     .accessibilityIdentifier("slidepost-video-loading")
             } else if current, playback.phase == .failed {
@@ -244,13 +240,6 @@ struct SlidePostVideoControls: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .bottomLeading) {
             if current, playback.phase == .ready, showsToggle { toggle }
-        }
-        // Fast local loads never flash a spinner over the poster.
-        .task(id: loading) {
-            showsSpinner = false
-            guard loading else { return }
-            try? await Task.sleep(for: .milliseconds(400))
-            if !Task.isCancelled { showsSpinner = true }
         }
     }
 

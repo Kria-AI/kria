@@ -72,7 +72,7 @@ struct NativeEditorProjectHeader: View {
         } label: {
             Group {
                 if exporter.phase == .preparing {
-                    ProgressView().tint(KriaColor.ink)
+                    KriaActivity(size: 20)
                 } else {
                     Image(systemName: "square.and.arrow.up")
                         .foregroundStyle(session.exportBlockReason == nil ? KriaColor.ink : KriaColor.zinc)
@@ -100,7 +100,7 @@ struct NativeEditorProjectHeader: View {
                         .lineLimit(1)
                         .fixedSize()
                 case .saving:
-                    ProgressView().tint(KriaColor.ink)
+                    KriaActivity(size: 20)
                 case .finishing:
                     Text(control.title ?? "")
                         .font(KriaFont.body(14).weight(.semibold))

@@ -2649,6 +2649,9 @@ async def _sfx_catalog_rows(db: AsyncSession, *, device: bool = False) -> list[d
 
 # Variant render_status values meaning "a render is on its way" (generative_jobs.py).
 _IN_FLIGHT_STATUSES = frozenset({"rendering", "pending"})
+# A Save the iPhone is still rendering. Also on its way, but a chat edit must not land on
+# top of it, so even the open editor's current state waits for it.
+_PHONE_RENDER_IN_FLIGHT = "awaiting_device"
 # Misses that must not fall through to a re-plan; no_current_job / no_active_session are
 # legitimate (a thread without an editor session) and keep the normal path.
 _GUARDED_MISSES = frozenset(
@@ -2941,9 +2944,13 @@ async def _load_editor_target(
         and target_row.get("render_status") in _IN_FLIGHT_STATUSES
     ):
         variant = target_row
-    if variant is None and target_row and target_row.get("render_status") in _IN_FLIGHT_STATUSES:
-        # The creator just saved the editor (or a render is queued): the target exists
-        # and will be ready again shortly. Not the same as a missing/failed variant.
+    if (
+        variant is None
+        and target_row
+        and target_row.get("render_status") in _IN_FLIGHT_STATUSES | {_PHONE_RENDER_IN_FLIGHT}
+    ):
+        # The creator just saved the editor (or a render is queued, here or on the phone):
+        # the target exists and will be ready again shortly. Not a missing/failed variant.
         _miss(
             "render_in_flight",
             session_id=str(session.id),
