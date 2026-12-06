@@ -113,10 +113,17 @@ struct NativeOverlayGenerationPanel: View {
                 Text("Then edit it like any other image.")
                     .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
             } else {
-                Picker("Generation mode", selection: $mode) {
-                    Text("Follow my prompt").tag(OverlayGenerationMode.prompt)
-                    Text("Let Kria choose").tag(OverlayGenerationMode.automatic)
-                }.pickerStyle(.segmented).disabled(busy)
+                // KRI-1755: the editor's own segments, not the system segmented Picker. On iOS 27.2 the
+                // system control often ignored a tap made right after this panel opened.
+                NativeEditorPanelTabs(
+                    tabs: [OverlayGenerationMode.prompt, .automatic], selection: $mode,
+                    accessibilityPrefix: "overlay-generation-mode",
+                    identifier: { "overlay-generation-mode-" + $0.rawValue },
+                    isEnabled: { _ in !busy },
+                    title: { $0 == .prompt ? String(localized: "Follow my prompt") : String(localized: "Let Kria choose") }
+                )
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Generation mode")
                     .accessibilityIdentifier("overlay-generation-mode")
                 if mode == .prompt {
                     TextField("Show a football icon when I mention the match", text: $prompt, axis: .vertical)
