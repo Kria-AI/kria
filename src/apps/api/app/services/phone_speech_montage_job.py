@@ -43,7 +43,7 @@ from app.services.creator_render_contract import (
     CONTRACT_FIELD,
     job_requires_camera_speech,
     read_render_contract,
-    verify_phone_recipe,
+    verify_phone_recipe_with_advisories,
 )
 from app.services.phone_sfx_choice import RECEIPT_FIELD as SFX_CHOICE_FIELD
 from app.services.phone_text_styling import (
@@ -372,7 +372,7 @@ def run_phone_speech_montage_job(
         from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
         from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
-        verify_phone_recipe(
+        verify_phone_recipe_with_advisories(
             contract,
             recipe,
             source_audio={b.media_id: b.original.has_audio for b in bindings},
@@ -609,7 +609,7 @@ def run_phone_voice_behind_footage_job(
     from app.services.creator_render_contract import (  # noqa: PLC0415
         read_composition,
         stamped_plan_contract,
-        verify_phone_recipe,
+        verify_phone_recipe_with_advisories,
     )
 
     contract = stamped_plan_contract(snapshot, all_candidates)
@@ -632,7 +632,9 @@ def run_phone_voice_behind_footage_job(
     )
     from app.services.device_render import (  # noqa: PLC0415
         DEVICE_RENDER_FIELD,
+        device_record,
         pin_device_request,
+        save_device_record,
     )
     from app.services.phone_rollout import validate_phone_pilot_recipe  # noqa: PLC0415
     from app.services.phone_sources import PHONE_SOURCES_FIELD, PhoneSourceBinding  # noqa: PLC0415
@@ -790,7 +792,7 @@ def run_phone_voice_behind_footage_job(
     from app.services.export_duration_policy import approved_export_maximum  # noqa: PLC0415
     from app.services.length_policy_state import read_length_policy  # noqa: PLC0415
 
-    verify_phone_recipe(
+    quality_receipts = verify_phone_recipe_with_advisories(
         contract,
         recipe,
         source_audio={b.media_id: b.original.has_audio for b in bindings},
@@ -910,6 +912,12 @@ def run_phone_voice_behind_footage_job(
         current[SPEECH_MONTAGE_FIELD] = record
         job.assembly_plan = current
         pin_device_request(job, request_obj, base_generation=generation)
+        advisories = [row for row in quality_receipts if row.get("status") == "advisory"]
+        if advisories:
+            pinned = device_record(job, SPEECH_MONTAGE_VARIANT_ID)
+            receipts = pinned.setdefault("contract_receipts", [])
+            receipts.extend(row for row in advisories if row not in receipts)
+            save_device_record(job, SPEECH_MONTAGE_VARIANT_ID, pinned)
         job.status = "awaiting_device"
         job.error_detail = None
         job.failure_reason = None

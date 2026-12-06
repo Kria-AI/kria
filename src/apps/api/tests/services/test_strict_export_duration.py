@@ -291,9 +291,12 @@ def test_historical_no_ending_request_can_still_publish_a_valid_39_second_file()
     check_export_maximum(39, 40)
     with pytest.raises(CreatorRenderContractError):
         check_export_maximum(40.6, 40)
-    # Newly pinned current-client requests still reserve the standard ending.
-    with pytest.raises(CreatorRenderContractError):
-        pin_device_request(job, request, base_generation="t1")
+    # The standard ending is included in the check, but a length mismatch is advisory.
+    assert pin_device_request(job, request, base_generation="t1")
+    receipt = device_record(job, "subtitled")["contract_receipts"]
+    assert receipt == [
+        {"kind": "creator_requirement", "status": "advisory", "field_path": "target_duration_s"}
+    ]
 
 
 @pytest.mark.parametrize(

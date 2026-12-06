@@ -578,6 +578,54 @@ async def talking_project(saved_project, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_talking_compile_failure_keeps_the_edit_for_retry(talking_project, monkeypatch):
+    from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
+    from app.services import phone_editor
+    from app.services.editor_empty_drafts import attach_saved_editor_drafts, saved_editor_draft
+
+    j = talking_project
+    item_id, job_id = str(j.item.id), j.job.id
+    real_compile = phone_editor._compile_editor_commit
+
+    def fail_compile(*args, **kwargs):
+        raise UnsupportedPhonePlan("fixture compiler failure")
+
+    monkeypatch.setattr(phone_editor, "_compile_editor_commit", fail_compile)
+    monkeypatch.setattr(
+        "app.routes.plan_items.enqueue_editor_commit_render",
+        lambda *a, **k: pytest.fail("failed preparation was dispatched"),
+    )
+    rows = [{"id": "creator-note", "text": "My title", "start_s": 0, "end_s": 2}]
+    result = await _editor_commit_item(
+        item_id,
+        "original_text",
+        EditorCommitRequest(base_generation="first", editor_state_version=2, text_elements=rows),
+        SimpleNamespace(id=j.uid),
+        j.db,
+        native_client=True,
+    )
+    assert result.ok and result.render_started is False and result.render_recovery
+    j.db.expire_all()
+    job = await j.db.get(Job, job_id, populate_existing=True)
+    await attach_saved_editor_drafts(j.db, job)
+    sections = saved_editor_draft(job, "original_text").snapshot["editor_payload"]["sections"]
+    assert sections["text_elements"] == rows
+    monkeypatch.setattr(phone_editor, "_compile_editor_commit", real_compile)
+    monkeypatch.setattr("app.routes.plan_items.enqueue_editor_commit_render", lambda *a, **k: None)
+    retried = await _editor_commit_item(
+        item_id,
+        "original_text",
+        EditorCommitRequest(
+            base_generation=result.generation, editor_state_version=2, text_elements=rows
+        ),
+        SimpleNamespace(id=j.uid),
+        j.db,
+        native_client=True,
+    )
+    assert retried.ok and retried.render_started is True
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["trim", "slide", "reorder", "combined"])
 async def test_talking_actual_save_reopen_recipe(talking_project, operation):
     from app.routes import generative_jobs as gj
