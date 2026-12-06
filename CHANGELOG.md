@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.152.0] - 2026-12-06
+
+### Fixed
+- fix(autoplace): stop paid re-analysis of accepted generated images (KRI-1726) (#2686) <!-- release-pr: 2686 -->
+
 ## [0.91.151.0] - 2026-12-06
 
 ### Changed
