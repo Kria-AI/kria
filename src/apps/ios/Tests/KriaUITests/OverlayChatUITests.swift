@@ -141,10 +141,12 @@ final class OverlayChatUITests: XCTestCase {
         generate.tap()
         XCTAssertTrue(element(app, "native-editor-overlay-generator").waitForExistence(timeout: 10), "Generate media opens the in-editor panel")
         XCTAssertFalse(element(app, "overlay-ask-card").exists, "the editor never starts the chat flow")
-        let choose = app.buttons["Let Kria choose"]
+        let choose = app.buttons["overlay-generation-mode-automatic"]
         XCTAssertTrue(choose.waitForExistence(timeout: 10))
-        for _ in 0..<3 where !choose.isSelected { choose.tap() }
-        XCTAssertTrue(choose.isSelected)
+        // KRI-1755: one tap is enough; a retry loop here hid taps the system segmented control lost on iOS 27.2.
+        choose.tap()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choose)],
+                                     timeout: 10) == .completed, "one tap chooses Let Kria choose")
         let plan = app.buttons["overlay-generation-plan"]
         XCTAssertTrue(eventuallyEnabled(plan))
         plan.tap()

@@ -123,8 +123,11 @@ struct NativeOverlayGenerationPanel: View {
             } else {
                 if plan == nil || revisingPlan {
                     NativeEditorPanelTabs(tabs: OverlayGenerationMode.allCases, selection: $mode, accessibilityPrefix: "overlay-generation-mode",
+                        identifier: { "overlay-generation-mode-" + $0.rawValue }, isEnabled: { _ in !busy },
                         title: { $0 == .prompt ? String(localized: "Follow my prompt") : String(localized: "Let Kria choose") })
-                        .disabled(busy)
+                        .accessibilityElement(children: .contain)
+                        .accessibilityLabel("Generation mode")
+                        .accessibilityIdentifier("overlay-generation-mode")
                     if mode == .prompt {
                         TextField("Show a football icon when I mention the match", text: $prompt, axis: .vertical)
                             .lineLimit(2...4).padding(14)
