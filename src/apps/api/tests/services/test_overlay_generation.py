@@ -1673,7 +1673,10 @@ def test_a_requested_picture_is_not_moved_off_the_requested_moment():
 #      and a dotted capital ("KİL") is read as dotless;
 #   9. an all-caps dotless "I", which cannot show which i was meant (Turkish "KIL" is
 #      "kıl", English-style caps "KIL" for "kil"), stops matching either one;
-#  10. two distinct words in one cue ("kıl ... kil") count as one trigger said twice.
+#  10. two distinct words in one cue ("kıl ... kil") count as one trigger said twice;
+#  11. a chain through the ambiguous capital: said "kıl", saved word record "KIL", shown
+#      caption or model trigger "kil". Each step alone differs only in case, so every
+#      shown quote and trigger must also match what the transcript itself says.
 
 _DOTTED_I_LOWERED = "i̇stanbul"  # what Python's "İstanbul".lower() returns
 _DECOMPOSED_ISTANBUL = "İstanbul"  # NFD "İstanbul"
@@ -1811,6 +1814,32 @@ def test_a_caption_edited_to_the_other_i_word_is_not_spoken_evidence():
     original = [_cue("kıl çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
     shown = [_cue("kil çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
     assert speech_evidence(original, shown) == []
+
+
+@pytest.mark.parametrize(("said", "shown"), [("kıl", "kil"), ("kil", "kıl")], ids=str)
+def test_a_caption_cannot_chain_to_the_other_i_word_through_a_capital_i(said, shown):
+    # Review (Tadic, #2685): transcript "kıl", saved word record "KIL", caption "kil" at
+    # the same timings. Record vs transcript and caption vs record each pass on case alone.
+    original = [_cue(said, (said, 1, 2))]
+    edited = [_cue(shown, ("KIL", 1, 2))]
+    assert speech_evidence(original, edited) == []
+
+
+def test_a_trigger_cannot_chain_to_the_other_i_word_through_a_capital_i():
+    original = [_cue("kıl çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
+    edited = [_cue("KIL ÇADIR", ("KIL", 1, 2), ("ÇADIR", 2, 3))]
+    [fact] = speech_evidence(original, edited)
+    assert fact["quote"] == "KIL ÇADIR"
+    for quote, start in (("KIL", 1), ("kıl çadır", 1), ("kil", None), ("kil çadır", None)):
+        raw = proposal(
+            evidence=[dict(kind="speech", reference_id=fact["reference_id"], quote=quote)]
+        )
+        if start is None:
+            with pytest.raises(ValueError, match="missing or ambiguous"):
+                materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+            continue
+        rows = materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+        assert rows[0].start_s == start
 
 
 def test_two_distinct_i_words_in_one_cue_are_two_triggers_not_one_said_twice():

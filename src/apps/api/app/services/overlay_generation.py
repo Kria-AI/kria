@@ -161,35 +161,49 @@ def _timing(words: list[dict]) -> tuple[tuple[float, float], ...]:
     return tuple((w["start_s"], w["end_s"]) for w in words)
 
 
+def _said(words: list[dict]) -> list[str]:
+    return _tokens(" ".join(w["quote"] for w in words))
+
+
 def speech_evidence(original: list[dict], current: list[dict]) -> list[dict]:
-    # Transcript words by their timings; a current cue is evidence only when its words sit
-    # at the same times and are the same words, differing at most in case.
-    originals: dict[tuple[tuple[float, float], ...], list[list[list[str]]]] = {}
+    """Current caption cues that still show what the transcript says, as speech evidence.
+
+    A cue counts only when its word records sit at the transcript's timings and its words
+    and shown text are the transcript's words, differing at most in case. A capital "I"
+    matches either i, so each is compared with the transcript itself, never only with the
+    other: said "kıl", saved "KIL", shown "kil" is refused (KRI-1721). The evidence keeps
+    the transcript's words, so a spoken trigger is matched against what was said.
+    """
+    transcript: dict[tuple[tuple[float, float], ...], list[list[dict]]] = {}
     for row in original:
         if words := _words(row):
-            originals.setdefault(_timing(words), []).append([_tokens(w["quote"]) for w in words])
+            transcript.setdefault(_timing(words), []).append(words)
     evidence = []
     for cue in current:
         words = _words(cue)
-        text = str(cue.get("text") or "")
         if not words:
             continue
-        said = [_tokens(w["quote"]) for w in words]
-        if not any(
-            all(map(same_spoken_words, said, spoken))
-            for spoken in originals.get(_timing(words), ())
-        ):
-            continue
-        if not same_spoken_words(_tokens(" ".join(w["quote"] for w in words)), _tokens(text)):
+        saved = [_tokens(w["quote"]) for w in words]
+        shown = _tokens(str(cue.get("text") or ""))
+        heard = next(
+            (
+                spoken
+                for spoken in transcript.get(_timing(words), ())
+                if all(map(same_spoken_words, saved, (_tokens(w["quote"]) for w in spoken)))
+                and same_spoken_words(shown, _said(spoken))
+            ),
+            None,
+        )
+        if heard is None or not same_spoken_words(shown, _said(words)):
             continue
         evidence.append(
             dict(
                 kind="speech",
                 reference_id=f"speech-{len(evidence)}",
-                quote=text[:500],
+                quote=str(cue.get("text") or "")[:500],
                 start_s=words[0]["start_s"],
                 end_s=words[-1]["end_s"],
-                words=words,
+                words=heard,
             )
         )
     return evidence
