@@ -1641,7 +1641,6 @@
     "You're {corner_0} over your background, so you don't fill the frame.": "Du bist {corner_0} vor deinem Hintergrund zu sehen, deshalb füllst du das Bild nicht aus.",
     "Your Visuals change is saved, but the video couldn't start. Try again to update the exported video.": "Deine Visuals-Änderung wurde gespeichert, aber das Video konnte nicht gestartet werden. Versuch es nochmal, um das exportierte Video zu aktualisieren.",
     "Your Visuals play full screen, but spread evenly across the talk, not timed to the word you said": "Deine Visuals laufen im Vollbild, sind aber gleichmäßig über die Rede verteilt und nicht auf das Wort abgestimmt, das du gesagt hast",
-    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Deine Hintergründe sind Fotos und Videos, die auf Teilen des Videos liegen, deshalb ist eine einfarbige Fläche noch nirgends zu sehen. Soll die Farbe alle für das ganze Video ersetzen? Für nur einen Teil wähle die Farbe im Editor im Hintergrund-Werkzeug an der Stelle aus.",
     "I'm making the video you approved. Your draft is saved.": "Ich erstelle gerade das Video, das du freigegeben hast. Dein Entwurf ist gespeichert.",
     "Your request says \"{said}\" and the photos you timed take {clean_seconds_held} seconds.": "In deiner Anfrage steht \"{said}\", und die Fotos, die du getimt hast, dauern {clean_seconds_held} Sekunden.",
     "Your request says \"{said}\" and this edit uses {count} clips.": "In deiner Anfrage steht \"{said}\", und dieser Edit nutzt {count} Clips.",
@@ -2333,6 +2332,7 @@
     "Changing the words on “{title}”. The new version takes its place when it's ready.": "Ich ändere den Text von „{title}“. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "“{title}” is still being changed. Ask again once it's done.": "„{title}“ wird gerade noch geändert. Frag noch einmal, wenn das fertig ist.",
     "“{title}” plays as its own part of the video, so it can't be changed in place. Take it out and ask for a new scene.": "„{title}“ läuft als eigener Teil des Videos und lässt sich daher nicht an Ort und Stelle ändern. Nimm die Szene heraus und bitte um eine neue.",
-    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern."
+    "“{title}” is no longer in your video, so it can't be changed.": "„{title}“ ist nicht mehr in deinem Video und lässt sich daher nicht ändern.",
+    "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.": "Deine Hintergründe sind Fotos und Videos, die auf Teilen des Videos liegen, deshalb ist eine einfarbige Fläche noch nirgends zu sehen. Soll die Farbe alle für das ganze Video ersetzen? Für nur einen Teil wähle die Farbe im Editor im Hintergrund-Werkzeug an der Stelle aus."
   }
 }
