@@ -59,7 +59,7 @@ struct NativeEditorAddClipSheet: View {
             // Normally invisible: the sheet closes as soon as a file is chosen. Kept for the moment
             // before it does, so the user never sees dead buttons and no progress.
             if session.isAddingClip {
-                HStack(spacing: 8) { KriaSpinner(size: 16); Text("Adding…").kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
+                HStack(spacing: 8) { KriaActivity(size: 16); Text("Adding…").kriaType(.label).foregroundStyle(KriaColor.mutedInk) }
             }
             if let error = session.addClipError {
                 Text(error).kriaType(.label).foregroundStyle(KriaColor.failureText)

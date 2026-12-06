@@ -679,7 +679,7 @@ struct NativeSplitMediaPicker: View {
             }
         } label: {
             HStack(spacing: 8) {
-                if working { KriaSpinner(size: 18) } else { Image(systemName: "photo.on.rectangle.angled") }
+                if working { KriaActivity(size: 18) } else { Image(systemName: "photo.on.rectangle.angled") }
                 Text(working ? String(localized: "Adding…") : String(localized: "Choose from Photos"))
             }
             .frame(maxWidth: .infinity)
@@ -720,7 +720,7 @@ struct NativeSplitMediaPicker: View {
                 Text("No saved uploads yet. Photos and videos you add to a post show up here.")
                     .kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                KriaContentSkeleton(layout: .tiles(spacing: 4), label: "Loading…")
             }
         } else {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
@@ -850,7 +850,7 @@ extension View {
         overlay {
             if isAdding {
                 VStack(spacing: 4) {
-                    KriaSpinner(size: 20, tint: .white)
+                    KriaActivity(size: 20)
                     Text("Adding…").font(KriaFont.body(11).weight(.semibold)).foregroundStyle(Color.white)
                         .lineLimit(1).minimumScaleFactor(0.8)
                 }

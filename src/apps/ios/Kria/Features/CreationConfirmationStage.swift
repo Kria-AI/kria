@@ -294,7 +294,7 @@ struct CreationConfirmationStage: View {
                 Text("Kria couldn’t start the video. Your direction and footage are still saved.")
                     .font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
             }
-            if isBusy { ProgressView("Saving your choice…") }
+            if isBusy { KriaWorkStatus(title: String(localized: "Saving your choice…")) }
             // A sentence, never the raw failure_reason taxonomy code the user
             // used to see verbatim here (e.g. "phone_plan_unsupported") --
             // KRI-163. Falls back through whatever detail the thread actually
@@ -316,7 +316,7 @@ struct CreationConfirmationStage: View {
                         Text("This is taking longer than usual.")
                             .font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc)
                     } else {
-                        ProgressView("Preparing the speech check…")
+                        KriaWorkStatus(title: String(localized: "Preparing the speech check…"), thinking: true)
                     }
                     Button("Create without cleanup") { action("create_without_cleanup", [:]) }
                         .buttonStyle(CanonicalPrimaryButtonStyle()).disabled(isBusy || !hasVideo)
@@ -400,7 +400,7 @@ struct CreationConfirmationStage: View {
                 Button("Create without cleanup") { action("create_without_cleanup", payload) }
                     .buttonStyle(CanonicalPrimaryButtonStyle()).disabled(isBusy || !hasVideo)
             } else {
-                ProgressView("Checking speech…")
+                KriaWorkStatus(title: String(localized: "Checking speech…"), thinking: true)
             }
         case "failed" where analysis["error"]?.objectValue?["code"]?.stringValue == "no_speech_track":
             // KRI-653: nothing audible. Cleanup cannot help and rendering without it only captions silence.

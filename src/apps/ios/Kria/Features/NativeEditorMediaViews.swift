@@ -90,6 +90,7 @@ struct NativeVideoPreview: View {
     /// session has no device-render identity to relink against, in which case
     /// the missing-originals state explains itself without offering the action.
     private let onFindOriginals: (() -> Void)?
+    private let loadingProject: ProjectSummary?
     private let onAddClip: ((AddClipLaunch) -> Void)?
     /// Last time a drag or pinch changed on the canvas. A drag that also
     /// resolves as a tap (its tap location is where the finger went down) must
@@ -144,8 +145,9 @@ struct NativeVideoPreview: View {
     @State private var textAlignmentHaptic = UISelectionFeedbackGenerator()
     @State private var splitPanelPick: NativeSplitPanelPick?
 
-    init(session: NativeEditorSession, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
+    init(session: NativeEditorSession, loadingProject: ProjectSummary? = nil, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
         self.session = session
+        self.loadingProject = loadingProject
         self.onEmptyTap = onEmptyTap
         self.onFindOriginals = onFindOriginals
         self.onAddClip = onAddClip
@@ -1115,9 +1117,14 @@ struct NativeVideoPreview: View {
                 }
             } else if session.sourcePreviewState == .preparing {
                 // KRI-535: with an AI edit staged, say that is what is being applied.
-                ProgressView(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
-                    .tint(.white).foregroundStyle(.white)
+                Text(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
+                    .kriaType(.label).foregroundStyle(KriaColor.ink)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(KriaColor.paper, in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        if let loadingProject { ProjectLoadingPoster(project: loadingProject) }
+                    }
                     .onAppear { Perf.event("editor.preparingLabel.shown") }
             } else if case .failed(let message) = session.sourcePreviewState {
                 VStack(spacing: 12) {
@@ -1422,6 +1429,7 @@ final class NativeEditorPreviewDragClock {
 struct NativeEditorFullscreenPreview: View {
     @ObservedObject var session: NativeEditorSession
     let size: CGSize
+    let loading: Bool
     let reduceMotion: Bool
     let expanded: Bool
     /// Where the box starts/ends: uniform scale and center offset (from the
@@ -1457,6 +1465,7 @@ struct NativeEditorFullscreenPreview: View {
         }
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .kriaPreviewLoading(loading, radius: 16)
         .scaleEffect(reduceMotion || expanded ? 1 : collapsedScale)
         .offset(reduceMotion || expanded ? .zero : collapsedOffset)
         .opacity(ready && (expanded || !reduceMotion) ? 1 : 0)
@@ -2337,7 +2346,7 @@ struct NativeMiniStrip: View {
                 // The picker sheet has already closed by the time the upload runs, so this is the
                 // only place the user can see that a clip is still on its way.
                 if (session.isAddingClip || session.isPastingImage) && !isPresentingAddMenu {
-                    ProgressView().frame(width: 44, height: 44)
+                    KriaActivity(size: 20).frame(width: 44, height: 44)
                 } else {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))

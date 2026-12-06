@@ -596,7 +596,7 @@ struct OverlayThumbnail: View {
                     .onAppear { onLoad?(false) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Couldn’t show your overlay. Reload")
-                default: KriaSpinner(size: 20)
+                default: KriaColor.fill
                 }
             }
             .id(reload)
@@ -605,7 +605,7 @@ struct OverlayThumbnail: View {
                 switch phase {
                 case .failed, .unsaved: Image(systemName: "exclamationmark").font(.system(size: 17, weight: .bold)).foregroundStyle(KriaColor.failureText)
                 case .unsure: Image(systemName: "questionmark").font(.system(size: 17, weight: .bold)).foregroundStyle(KriaColor.mutedInk)
-                default: KriaSpinner(size: 20)
+                default: KriaActivity(size: 20)
                 }
             }
         }
@@ -655,7 +655,7 @@ struct OverlaySetNotice: View {
     var body: some View {
         if overlays.hasUnreviewed, overlays.hasContent {
             HStack(spacing: 12) {
-                if overlays.makingCount > 0 { KriaSpinner(size: 16) }
+                if overlays.makingCount > 0 { KriaActivity(size: 16) }
                 else { KriaNoticeIcon(tone: overlays.problems.isEmpty ? .success : .info, size: 20) }
                 Text(title).kriaType(.label).foregroundStyle(KriaColor.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)

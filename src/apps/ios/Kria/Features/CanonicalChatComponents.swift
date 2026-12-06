@@ -120,7 +120,12 @@ struct ProjectsDrawer: View {
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 3) {
                         if model.projects.isEmpty {
-                            Text("No projects yet").font(KriaFont.body(14)).padding(12)
+                            switch model.projectsState {
+                            case .idle, .loading:
+                                KriaContentSkeleton(layout: .rows, label: "Loading your projects…").padding(12)
+                            default:
+                                Text("No projects yet").font(KriaFont.body(14)).padding(12)
+                            }
                             if case .failed = model.projectsState {
                                 Button("Try again") { Task { await model.loadProjects() } }.buttonStyle(KriaSecondaryButtonStyle())
                             }
@@ -135,7 +140,7 @@ struct ProjectsDrawer: View {
                         }
                         if model.projectsNextCursor != nil {
                             // Reaching the end of the loaded chats fetches the next older page.
-                            ProgressView().padding(12).frame(maxWidth: .infinity)
+                            KriaActivity(size: 20).padding(12).frame(maxWidth: .infinity)
                                 .accessibilityIdentifier("drawer-loading-older-chats")
                                 .onAppear { Task { await model.loadMoreProjects() } }
                         }
@@ -887,7 +892,7 @@ struct DirectionStage: View {
                 .buttonStyle(CanonicalPrimaryButtonStyle())
                 .disabled(isBusy)
         case .checking:
-            ProgressView("Checking speech…")
+            KriaWorkStatus(title: String(localized: "Checking speech…"), thinking: true)
                 .accessibilityIdentifier("speech-cleanup-checking")
             Button("Create without cleanup") { decide("approve", "create_without_cleanup", resolution.analysisID) }
                 .buttonStyle(CanonicalSecondaryButtonStyle())
@@ -999,7 +1004,7 @@ private struct RenderStep: View {
             }
             Spacer()
             if isActive {
-                ProgressView().controlSize(.small).tint(KriaColor.ink)
+                KriaActivity(size: 16)
             }
         }
         .padding(.vertical, 7)
@@ -1035,7 +1040,7 @@ struct ReadyStage: View {
                             if let image = phase.image {
                                 image.resizable().scaledToFill()
                             } else if phase.error == nil {
-                                ProgressView().tint(KriaColor.ink)
+                                KriaActivity(size: 20)
                             } else {
                                 ProjectPosterPlaceholder()
                             }
@@ -1287,7 +1292,7 @@ struct FailedStage: View {
 
 struct ThinkingRow: View {
     var body: some View {
-        KriaShimmerText("Thinking", font: KriaFont.body(12), color: KriaColor.zinc)
+        KriaShimmerText(String(localized: "Thinking"), font: KriaFont.body(12), color: KriaColor.zinc)
             .frame(minHeight: 30)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Kria is thinking")
@@ -1582,7 +1587,7 @@ struct DictationMicLabel: View {
             case .idle:
                 Image(systemName: "mic").font(.system(size: 19, weight: .medium)).foregroundStyle(KriaColor.ink)
             case .requestingPermission, .finalizing:
-                ProgressView().controlSize(.small).tint(KriaColor.ink)
+                KriaActivity(size: 16)
             case .listening:
                 Circle().fill(KriaColor.butter.opacity(0.55))
                     .scaleEffect(KriaMotion.isReduced(reduceMotion) ? 1 : 1 + dictation.level * 0.22)

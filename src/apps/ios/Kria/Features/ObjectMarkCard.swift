@@ -174,12 +174,11 @@ private struct ObjectMarkActiveCard: View {
                         markOverlay(in: drawn)
                     }
                     if !frameIsReady && image == nil {
-                        HStack(spacing: 8) {
-                            KriaSpinner(size: 20)
-                            Text("Loading the frame…").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        Text("Loading the frame…").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
+                            .frame(width: drawn.width, height: drawn.height)
+                            .background(KriaColor.paper, in: RoundedRectangle(cornerRadius: 16))
+                            .kriaPreviewLoading(true, radius: 16)
+                            .offset(x: drawn.minX, y: drawn.minY)
                     }
                 }
             }

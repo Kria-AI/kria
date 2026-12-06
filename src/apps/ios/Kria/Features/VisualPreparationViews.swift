@@ -1,20 +1,16 @@
 import SwiftUI
 
-/// KRI-294: the batch line above the Visuals while any are uploading or
-/// preparing. The bar fills as each one becomes ready; the spinner says the
-/// wait is live even while the count hasn't moved.
 struct VisualPreparationSummaryView: View {
     let summary: VisualPreparationSummary
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
                 Text(summary.title).font(KriaFont.body(14).weight(.semibold)).lineLimit(2)
                 Spacer(minLength: 8)
                 Text(summary.count).font(KriaFont.body(13)).foregroundStyle(KriaColor.zinc).monospacedDigit()
             }
-            ProgressView(value: summary.fraction).tint(KriaColor.ink)
+            KriaProgressTrack(progress: summary.fraction)
             Text(summary.detail).font(KriaFont.body(12)).foregroundStyle(KriaColor.zinc)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -36,7 +32,7 @@ struct VisualStatusLine: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            if preparing { ProgressView().controlSize(.mini).accessibilityHidden(true) }
+            if preparing { KriaActivity(size: 12).accessibilityHidden(true) }
             Text(text).foregroundStyle(color)
         }
     }
