@@ -31,10 +31,11 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
                     HStack {
                         if let onBack {
                             Button(action: onBack) {
-                                Label("Visuals", systemImage: "chevron.backward")
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .frame(minHeight: 44)
+                                Image(systemName: "chevron.backward")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
                             }
+                            .accessibilityLabel("Back to Visuals")
                             .accessibilityIdentifier("native-editor-visuals-back")
                         }
                         Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))

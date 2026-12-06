@@ -115,7 +115,12 @@ final class NativeVisualTrimUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["native-editor-crop-done"].waitForExistence(timeout: 5))
         app.buttons["native-editor-crop-done"].tap()
-        app.buttons["native-editor-visuals-back"].tap()
+        let back = app.buttons["native-editor-visuals-back"]
+        XCTAssertEqual(back.label, "Back to Visuals")
+        XCTAssertGreaterThanOrEqual(back.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(back.frame.height, 44)
+        XCTAssertFalse(back.staticTexts["Visuals"].exists)
+        back.tap()
         XCTAssertTrue(app.buttons["visuals-library-tab-inVideo"].waitForExistence(timeout: 5))
     }
 }

@@ -30,7 +30,7 @@ The spoken fixture and device setup are described in [the placement verification
 
 ## Returning to Visuals, crop and video trim
 
-The inspector has a persistent **‹ Visuals** button. **Done** still closes the panel. Crop uses the selected placement’s own photo or source frame. Trim opens only for videos and slides the source window without moving the placement on the timeline. Both operations leave the library original intact.
+The inspector has a persistent back arrow. VoiceOver announces “Back to Visuals.” **Done** still closes the panel. Crop uses the selected placement’s own photo or source frame. Trim opens only for videos and slides the source window without moving the placement on the timeline. Both operations leave the library original intact.
 
 The PostgreSQL chat journeys cropped the second of three photo placements and trimmed the second of two video placements. They checked the first use and the video’s timeline bounds. The phone Save tests cover manual crops on both images and videos in overlay and fullscreen modes. An automatically cropped text strip still reopens with its original whole-picture editing behavior.
 
