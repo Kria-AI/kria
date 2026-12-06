@@ -258,3 +258,165 @@ def test_a_fresh_upload_is_found_even_behind_older_waiting_projects(
 
     assert summary["dispatched"] == 1
     assert dispatched.finalize == [(str(fresh.case.job_id), str(fresh.case.user_id), fresh.body)]
+
+
+def test_an_older_completed_upload_is_reached_behind_newer_waiting_projects(
+    client, storage_root, dispatched, monkeypatch
+):
+    """Review (Tadic, 2026-12-06): a newest-first page can fill with newer phones that
+    are still rendering or still uploading, and the older upload that already landed is
+    never reached. Page size 1 stands in for a full page of 200."""
+    older = _seed_uploaded(storage_root)
+    with sync_session() as db:
+        db.get(Job, older.case.job_id).updated_at = datetime.now(UTC) - timedelta(hours=2)
+        db.commit()
+    still_uploading = [_seed_uploaded(storage_root, land=False) for _ in range(2)]
+    still_rendering = seed_failed()  # awaiting_device, record not syncing
+    monkeypatch.setattr(finalizer, "_BATCH_LIMIT", 1)
+
+    summary = finalizer.finalize_uploaded_device_exports.run()
+
+    assert dispatched.finalize == [(str(older.case.job_id), str(older.case.user_id), older.body)]
+    assert summary["dispatched"] == 1
+    for waiting in still_uploading:
+        _, record, _ = _record(waiting.case)
+        assert record["status"]["phase"] == "syncing"
+        assert finalizer.FINALIZE_FIELD not in record["attempts"][waiting.attempt]
+    with sync_session() as db:
+        assert db.get(Job, still_rendering.job_id).status == "awaiting_device"
+
+
+def _publication_count(case) -> dict:
+    """Everything a publish writes once: activity row, attached upload, published attempt."""
+    from sqlalchemy import func, select
+
+    from app.models import NativeActivity
+
+    with sync_session() as db:
+        job = db.get(Job, case.job_id)
+        record = device_record(job, "first")
+        return {
+            "video_ready_activities": db.scalar(
+                select(func.count())
+                .select_from(NativeActivity)
+                .where(NativeActivity.job_id == case.job_id, NativeActivity.kind == "video_ready")
+            ),
+            "attached_uploads": db.scalar(
+                select(func.count())
+                .select_from(TemporaryMediaUpload)
+                .where(
+                    TemporaryMediaUpload.user_id == case.user_id,
+                    TemporaryMediaUpload.status == "attached",
+                )
+            ),
+            "published_attempt": record.get("published_attempt"),
+            "finished_at": job.finished_at,
+            "status": job.status,
+        }
+
+
+def test_a_lock_during_the_upload_publishes_exactly_once_without_a_reopen(
+    client, storage_root, dispatched
+):
+    """Review (Tadic, 2026-12-06): lock during an active upload; the server publishes
+    exactly once without the creator reopening Kria. Walks every path that can complete
+    the attempt (failure mode A13) against real PostgreSQL and storage."""
+    seeded = _seed_uploaded(storage_root)
+    target = local_object_path(seeded.path)
+    in_flight = target.with_name(target.name + ".partial")
+    target.rename(in_flight)
+
+    # Locked, background upload still running: nothing to finish yet.
+    assert finalizer.finalize_uploaded_device_exports.run()["dispatched"] == 0
+    # The background upload lands while locked; the phone could still send `complete`.
+    in_flight.rename(target)
+    os.utime(target, (time.time() - 5, time.time() - 5))
+    assert finalizer.finalize_uploaded_device_exports.run()["dispatched"] == 0
+    # Settled with no `complete`: the server takes it, once.
+    os.utime(target, (time.time() - 120, time.time() - 120))
+    assert finalizer.finalize_uploaded_device_exports.run()["dispatched"] == 1
+    assert finalizer.finalize_uploaded_device_exports.run()["dispatched"] == 0  # next tick
+    assert len(dispatched.finalize) == 1
+
+    assert finalizer.finalize_device_export.run(*dispatched.finalize[0]) == "published"
+    first = _publication_count(seeded.case)
+    assert first["status"] == "variants_ready"
+    assert first["published_attempt"] == seeded.attempt
+    assert first["video_ready_activities"] == 1
+    assert first["attached_uploads"] == 1
+
+    # The broker redelivers the same dispatch (acks_late after a worker restart).
+    assert finalizer.finalize_device_export.run(*dispatched.finalize[0]) == "published"
+    # iOS wakes Kria for its finished background upload, or the creator reopens it.
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=seeded.case.user_id)
+    for _ in range(2):
+        replay = client[0].post(
+            f"/me/jobs/{seeded.case.job_id}/device-render/complete", json=seeded.body
+        )
+        assert replay.status_code == 200, replay.text
+    # Later ticks never pick it up again.
+    dispatched.finalize.clear()
+    assert finalizer.finalize_uploaded_device_exports.run()["dispatched"] == 0
+
+    assert _publication_count(seeded.case) == first
+
+
+@pytest.mark.parametrize("first_in", ["server", "phone"])
+def test_the_server_and_the_woken_phone_finishing_at_once_publish_once(
+    client, storage_root, dispatched, monkeypatch, first_in
+):
+    """The phone's background-upload wake and the server sweep complete the same
+    attempt at the same moment. The first holds the owner lock through its byte checks;
+    the second must wait and then answer from the published record."""
+    import threading
+
+    from app.routes import device_render as route
+
+    seeded = _seed_uploaded(storage_root)
+    assert finalizer.finalize_uploaded_device_exports.run()["dispatched"] == 1
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=seeded.case.user_id)
+
+    verify = route._verify_export
+    first_inside = threading.Event()
+    timeline: dict[str, float] = {}
+
+    def slow_first_verify(*args, **kwargs):
+        if not first_inside.is_set():
+            first_inside.set()
+            time.sleep(1.5)  # hold the owner lock while the other caller arrives
+            timeline["first_verify_done"] = time.monotonic()
+        return verify(*args, **kwargs)
+
+    monkeypatch.setattr(route, "_verify_export", slow_first_verify)
+    results: dict[str, object] = {}
+
+    def server():
+        results["server"] = finalizer.finalize_device_export.run(*dispatched.finalize[0])
+
+    def phone():
+        timeline["second_started"] = time.monotonic()
+        response = client[0].post(
+            f"/me/jobs/{seeded.case.job_id}/device-render/complete", json=seeded.body
+        )
+        results["phone"] = (response.status_code, response.json())
+
+    runners = {"server": server, "phone": phone}
+    leader = threading.Thread(target=runners[first_in])
+    leader.start()
+    assert first_inside.wait(30)
+    if first_in == "phone":
+        timeline["second_started"] = time.monotonic()
+    follower = threading.Thread(target=runners["phone" if first_in == "server" else "server"])
+    follower.start()
+    leader.join(60)
+    follower.join(60)
+
+    # The two really overlapped: the second caller started inside the first one's checks.
+    assert timeline["second_started"] < timeline["first_verify_done"]
+    assert results["server"] == "published"
+    assert results["phone"][0] == 200, results["phone"]
+    counts = _publication_count(seeded.case)
+    assert counts["published_attempt"] == seeded.attempt
+    assert counts["video_ready_activities"] == 1
+    assert counts["attached_uploads"] == 1
+    assert counts["status"] == "variants_ready"

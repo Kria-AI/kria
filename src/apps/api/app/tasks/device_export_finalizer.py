@@ -11,10 +11,11 @@ This sweep closes that gap without the phone. It is two tasks, like export
 verification:
 
 - `tasks.finalize_uploaded_device_exports` (Beat, `maintenance` queue on the 1 GB
-  `light` machine): reads `awaiting_device` jobs, finds `syncing` attempts whose
-  reserved object exists in storage, settled for `UPLOAD_SETTLE_S` (the phone
-  normally completes within a second of its PUT), and stamps a bounded claim
-  under the job lock. One storage HEAD per candidate; it never downloads media.
+  `light` machine): pages through every `awaiting_device` job that has a `syncing`
+  record with an open reserved attempt, newest first, finds attempts whose reserved
+  object exists in storage, settled for `UPLOAD_SETTLE_S` (the phone normally
+  completes within a second of its PUT), and stamps a bounded claim under the job
+  lock. One storage HEAD per candidate; it never downloads media.
 - `tasks.finalize_device_export` (`celery` queue, the render worker): runs the
   phone's own `_complete_device_export` for that attempt: identity fence, byte
   checks, verification policy, "video ready" activity. A second completion of the
@@ -27,13 +28,15 @@ here marks anything failed: abandonment stays the reaper's call.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import structlog
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import bindparam, func, select, tuple_
+from sqlalchemy.dialects.postgresql import JSONPATH
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -64,6 +67,16 @@ RETRY_SPACING_S = 600
 MAX_RUNS = 3
 _BATCH_LIMIT = 200
 _HEAD_TIMEOUT_S = 5.0
+# Stop HEADing well inside the 90 s soft limit; the next tick starts from the newest again.
+_SCAN_BUDGET_S = 60.0
+# A prefilter only (`_due_attempts` stays the authority): a job with a `syncing`
+# record holding a reserved attempt that is not yet published or being checked.
+# Long-idle and still-rendering projects never match, so they cannot fill a page.
+OPEN_UPLOAD_PATH = (
+    '$._device_render_v1.* ? (@.status.phase == "syncing" && !exists(@.reaped_at))'
+    ".attempts.* ? (exists(@.path) && !exists(@.verification_task)"
+    " && !exists(@.publication_proof))"
+)
 
 
 def _attempt_due(attempt: dict, now: datetime) -> bool:
@@ -160,28 +173,51 @@ def enqueue(job_id: str, user_id: str, body: dict) -> None:
 )
 def finalize_uploaded_device_exports() -> dict[str, int]:
     now = datetime.now(UTC)
-    with sync_session() as db:
-        jobs = (
-            db.execute(
-                select(Job.id, Job.assembly_plan)
-                .where(Job.status == "awaiting_device")
-                # Newest first: a phone suspended right after its upload touched its job
-                # moments ago, while projects nobody reopened can wait for hours and
-                # would otherwise fill the page (older ones are the reaper's).
-                .order_by(Job.updated_at.desc())
-                .limit(_BATCH_LIMIT)
-            )
-        ).all()
+    started = time.monotonic()
     candidates: list[tuple[Any, str, str, dict]] = []
-    for row in jobs:
-        records = (row.assembly_plan or {}).get(DEVICE_RENDER_FIELD) or {}
-        if not isinstance(records, dict):
-            continue
-        for variant_id, record in records.items():
-            for attempt_id, attempt in _due_attempts(row, variant_id, record, now):
-                candidates.append((row.id, variant_id, attempt_id, attempt))
+    scanned = 0
+    cursor: tuple[datetime, Any] | None = None
+    # Every matching job, a page at a time. Newest first: a phone suspended right after
+    # its upload touched its job moments ago, so the freshest are HEADed first if the
+    # budget runs out. One page in either order can fill with projects that never
+    # upload (review of #2704), so no single page is the whole scan.
+    while True:
+        query = (
+            select(Job.id, Job.updated_at, Job.assembly_plan)
+            .where(
+                Job.status == "awaiting_device",
+                func.jsonb_path_exists(
+                    Job.assembly_plan,
+                    bindparam("open_upload_path", OPEN_UPLOAD_PATH, type_=JSONPATH),
+                ),
+            )
+            .order_by(Job.updated_at.desc(), Job.id.desc())
+            .limit(_BATCH_LIMIT)
+        )
+        if cursor is not None:
+            query = query.where(tuple_(Job.updated_at, Job.id) < cursor)
+        with sync_session() as db:
+            page = db.execute(query).all()
+        scanned += len(page)
+        for row in page:
+            records = (row.assembly_plan or {}).get(DEVICE_RENDER_FIELD) or {}
+            if not isinstance(records, dict):
+                continue
+            for variant_id, record in records.items():
+                for attempt_id, attempt in _due_attempts(row, variant_id, record, now):
+                    candidates.append((row.id, variant_id, attempt_id, attempt))
+        if len(page) < _BATCH_LIMIT:
+            break
+        cursor = (page[-1].updated_at, page[-1].id)
     dispatched = 0
-    for job_id, variant_id, attempt_id, attempt in candidates:
+    for index, (job_id, variant_id, attempt_id, attempt) in enumerate(candidates):
+        if time.monotonic() - started >= _SCAN_BUDGET_S:
+            log.warning(
+                "device_export_finalize_budget_exhausted",
+                checked=index,
+                remaining=len(candidates) - index,
+            )
+            break
         if not _landed(attempt, now):
             continue
         claimed = _claim(job_id, variant_id, attempt_id, now)
@@ -196,7 +232,7 @@ def finalize_uploaded_device_exports() -> dict[str, int]:
             variant_id=variant_id,
             attempt_id=attempt_id,
         )
-    return {"scanned_jobs": len(jobs), "candidates": len(candidates), "dispatched": dispatched}
+    return {"scanned_jobs": scanned, "candidates": len(candidates), "dispatched": dispatched}
 
 
 async def _finalize(job_id: str, user_id: str, payload: dict) -> str:

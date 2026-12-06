@@ -81,7 +81,28 @@ or a phone wait (heat/storage) whose receipt we cannot read. This fix does not c
   silently and look again next tick. It never marks anything failed; the 24 h reaper
   still owns abandonment.
 - **A10 Unbounded scan.** Guard: the same bounded page as the reaper (`awaiting_device`
-  jobs, oldest first, 200).
+  jobs, oldest first, 200). Superseded by A11/A12: a single page could hide an upload.
+
+Added 2026-12-06 after Tadic's review, before the code:
+
+- **A11 A completed upload sits behind other waiting projects.** One page of
+  `awaiting_device` jobs, in either order, can fill with projects that never upload: the
+  oldest-first page with long-idle projects (fixed in 2cff9097b), the newest-first page with
+  newer phones that are still rendering or still uploading. The upload beyond the page waits
+  for a reopen or the 24 h reaper. Guard: only jobs with a `syncing` record and an
+  unpublished, unchecked reserved attempt are read (a bound jsonpath, so long-idle and
+  rendering projects never fill a page), and the sweep pages through all of them each tick
+  (keyset on `updated_at`, `id`), newest first.
+- **A12 The full scan outruns the task's 90 s soft limit** (slow storage HEADs). Guard: stop
+  HEADing at a 60 s budget and log how many candidates were left; the next tick starts again
+  from the newest.
+- **A13 A lock during the upload publishes twice.** Paths that can complete one attempt:
+  the sweep's dispatch, a broker redelivery of that dispatch (`acks_late`), a second sweep
+  tick, the phone woken by its background-upload event, and the phone reopened later. Guard:
+  the per-owner advisory lock serializes completions and the second sees `published`; the
+  claim stamp stops a second tick; the activity insert is keyed by its semantic key. Proven
+  by one walk through every path and a real concurrent race of the server and the phone
+  against PostgreSQL: one published attempt, one `video_ready` activity, one attached upload.
 
 ### iOS background upload (2)
 
