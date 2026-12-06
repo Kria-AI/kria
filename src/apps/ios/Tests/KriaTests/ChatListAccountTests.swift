@@ -163,4 +163,144 @@ import XCTest
         XCTAssertEqual(model.projects.map(\.title), [], "A's page arrived for an account that is no longer signed in")
         XCTAssertEqual(try savedTitles(), [])
     }
+
+    // Late answers for one of A's chats (review of #2698): each is sent while A is signed in and answers after A signed
+    // out and B signed in. B's drawer and B's saved chats get none of it.
+
+    /// A renames one of A's chats. A rename that answers in time still lands; the late one lands nowhere.
+    func testFirstAccountsLateRenameLandsNowhereAfterTheSwitch() async throws {
+        let (auth, model) = try launch(tokens: NativeEditorMemoryTokenStore(Self.session("creator-a")))
+        await model.loadProjects()
+        let chat = try XCTUnwrap(model.projects.first)
+        let path = "/creation-threads/\(chat.id.uuidString)"
+
+        Self.serve(holding: nil, path: path, method: "PATCH", answer: Self.thread(chat.id, title: "A renamed", revision: 2))
+        try await model.renameProject(chat, title: "A renamed", clientEventID: "rename-in-time")
+        XCTAssertEqual(model.projects.map(\.title), ["A renamed", "A older"], "a rename that answers before any switch lands")
+        XCTAssertEqual(try savedTitles(), ["A renamed", "A older"])
+
+        let late = HeldAnswer()
+        let renamed = try XCTUnwrap(model.projects.first)
+        Self.serve(holding: late, path: path, method: "PATCH", answer: Self.thread(chat.id, title: "A renamed late", revision: 3))
+        let renaming = Task { try await model.renameProject(renamed, title: "A renamed late", clientEventID: "rename-late") }
+        let sent = await late.sent()
+        XCTAssertTrue(sent, "A's rename must be in flight before the switch")
+
+        try switchFromAToB(auth, model)
+        late.release()
+        try await renaming.value
+
+        XCTAssertEqual(model.projects.map(\.title), [], "B's drawer: A's renamed chat is not B's")
+        XCTAssertNil(model.selectedProject)
+        XCTAssertEqual(try savedTitles(), [], "B's saved chats: nor is it saved as B's")
+        await model.loadProjects()
+        XCTAssertEqual(model.projects.map(\.title), ["B only"])
+        XCTAssertEqual(try savedTitles(), ["B only"])
+    }
+
+    /// The open chat's refresh. The chat screen hands every read of its chat to `model.updateProject`
+    /// (`CreationWorkspaceView.apply`, `CreationThreadView.refreshDelta`), which is what this does with A's late read.
+    func testFirstAccountsLateChatRefreshLandsNowhereAfterTheSwitch() async throws {
+        let (auth, model) = try launch(tokens: NativeEditorMemoryTokenStore(Self.session("creator-a")))
+        await model.loadProjects()
+        let chat = try XCTUnwrap(model.projects.first)
+        model.selectProject(chat)
+
+        let late = HeldAnswer()
+        let path = "/creation-threads/\(chat.id.uuidString)"
+        Self.serve(holding: late, path: path, method: "GET", answer: Self.thread(chat.id, title: "A newest, refreshed", revision: 2))
+        let refreshing = Task {
+            let thread = try await model.api.project(threadID: chat.id)
+            model.updateProject(thread.summary)
+        }
+        let sent = await late.sent()
+        XCTAssertTrue(sent, "A's chat read must be in flight before the switch")
+
+        try switchFromAToB(auth, model)
+        late.release()
+        try await refreshing.value
+
+        XCTAssertEqual(model.projects.map(\.title), [], "B's drawer: A's refreshed chat is not B's")
+        XCTAssertNil(model.selectedProject)
+        XCTAssertEqual(try savedTitles(), [], "B's saved chats: nor is it saved as B's")
+        await model.loadProjects()
+        XCTAssertEqual(model.projects.map(\.title), ["B only"])
+        XCTAssertEqual(try savedTitles(), ["B only"])
+    }
+
+    /// "Review in chat" from A's gallery, for a chat A's drawer has not listed, so the chat is read first.
+    func testFirstAccountsLateReviewInChatOpensNothingAfterTheSwitch() async throws {
+        let (auth, model) = try launch(tokens: NativeEditorMemoryTokenStore(Self.session("creator-a")))
+        await model.loadProjects()
+        let galleryChat = UUID()
+
+        let late = HeldAnswer()
+        let path = "/creation-threads/\(galleryChat.uuidString)"
+        Self.serve(holding: late, path: path, method: "GET", answer: Self.thread(galleryChat, title: "A from the gallery", revision: 1))
+        let opening = Task { await model.openCreationThread(galleryChat) }
+        let sent = await late.sent()
+        XCTAssertTrue(sent, "A's chat read must be in flight before the switch")
+
+        try switchFromAToB(auth, model)
+        late.release()
+        await opening.value
+
+        XCTAssertEqual(model.projects.map(\.title), [], "B's drawer: A's gallery chat is not B's")
+        XCTAssertNil(model.selectedProject)
+        XCTAssertNil(model.chatRouteRequest, "and nothing opens for B")
+        XCTAssertEqual(try savedTitles(), [])
+    }
+
+    /// A signs out and B signs in, each followed by what `RootView` does when the signed-in account changes. B has no
+    /// saved chats, so nothing is read from the server here (the stub server may be holding one of A's answers).
+    private func switchFromAToB(_ auth: AuthStore, _ model: AppModel) throws {
+        auth.signOut()
+        model.adoptProjectsOwner()
+        try auth.signIn(with: Self.session("creator-b"), displayName: nil)
+        model.adoptProjectsOwner()
+    }
+
+    /// One chat as the server answers it (rename, read).
+    nonisolated private static func thread(_ id: UUID, title: String, revision: Int) -> Data {
+        let row: [String: Any] = ["id": id.uuidString, "title": title, "status": "draft", "revision": revision, "runtime_version": 2, "updated_at": "2026-12-03T12:00:00Z"]
+        return try! JSONSerialization.data(withJSONObject: row)
+    }
+
+    /// The two-account server, plus A's `method` request to `path`: answered with `answer`, after `held` lets it go.
+    nonisolated private static func serve(holding held: HeldAnswer?, path chatPath: String, method: String, answer: Data) {
+        let (aToken, bToken, aList, bList) = (Self.bearer("creator-a"), Self.bearer("creator-b"), Self.aList, Self.bList)
+        NativeEditorURLProtocol.handler = { request in
+            let token = request.value(forHTTPHeaderField: "Authorization")
+            let path = request.url?.path ?? ""
+            if path == "/creation-threads" {
+                if token == aToken { return (200, aList) }
+                if token == bToken { return (200, bList) }
+                return (403, Data())
+            }
+            guard path == chatPath, request.httpMethod == method, token == aToken else { return (503, Data()) }
+            held?.hold()
+            return (200, answer)
+        }
+    }
+}
+
+/// One of A's answers, held at the stub server until the test lets it go. The stub answers on a single loading thread,
+/// so a test asks nothing else of it while an answer is held.
+private final class HeldAnswer: @unchecked Sendable {
+    private let started = DispatchSemaphore(value: 0)
+    private let released = DispatchSemaphore(value: 0)
+
+    func hold() {
+        started.signal()
+        _ = released.wait(timeout: .now() + 10)
+    }
+
+    func release() { released.signal() }
+
+    /// True once the request reached the server. Waited for off the main actor, which has to send it.
+    func sent() async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { continuation.resume(returning: self.started.wait(timeout: .now() + 10) == .success) }
+        }
+    }
 }
