@@ -370,8 +370,8 @@ def execute_generated_media(
     else:
         image_payload(request)
     digest_payload = body.model_dump(mode="json")
-    if not body.spoken_anchor:
-        digest_payload.pop("spoken_anchor")
+    # Timing metadata does not change the paid image request, including a retry from an older app.
+    digest_payload.pop("spoken_anchor")
     if not body.transparent_background:
         digest_payload.pop("transparent_background")
     digest = hashlib.sha256(json.dumps(digest_payload, sort_keys=True).encode()).hexdigest()
