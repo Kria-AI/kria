@@ -1595,15 +1595,28 @@ private struct CreationWorkspaceView: View {
         if workspaceStage == .footage, let selectedFormat {
             VideoTypeRow(format: selectedFormat) { isChoosingFormat = true }
         }
+        let fold = askFold
+        let echoes = choiceAnswerEchoIDs
         ForEach(timelineRows) { row in
             if let index = row.mediaIndex {
                 if !isBeingRemoved(row.entry, index: index) {
                     mediaReceipt(row.entry, index: index)
                         .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
                 }
+            } else if case .message(let message) = row.entry.content {
+                if !fold.holdsRow(message.id) {
+                    if !echoes.contains(message.id) {
+                        ChatBubbleContent { messageRow(message) }
+                            .id(row.entry.id)
+                            .transition(Self.rowTransition(for: message, reduceMotion: reduceMotion))
+                    }
+                    heldSendNote(for: message)
+                    if let operationID = message.memoryOperationID {
+                        SavedTextPreferenceUndo(operationID: operationID, api: model.api)
+                    }
+                }
             } else {
                 timelineRow(row.entry)
-                    .transition(Self.rowTransition(for: row.entry, reduceMotion: reduceMotion))
             }
         }
         if let mediaRemovalError {
@@ -1631,22 +1644,19 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// A sent message rises out of the composer like iMessage; every other row keeps its
-    /// existing (instant) insertion. Removal is instant so the pending → confirmed swap
-    /// never replays the motion.
-    private static func rowTransition(for entry: ChatTimelineEntry, reduceMotion: Bool) -> AnyTransition {
-        guard case .message(let message) = entry.content, message.role == .user else { return .identity }
-        if reduceMotion { return .asymmetric(insertion: .opacity, removal: .identity) }
-        return .asymmetric(
-            insertion: .scale(scale: 0.86, anchor: .bottomTrailing)
-                .combined(with: .offset(y: 28))
-                .combined(with: .opacity),
-            removal: .identity
-        )
+    /// Only the local echo enters. History, confirmations and the surrounding layout settle immediately.
+    private static func rowTransition(for message: ChatTranscriptMessage, reduceMotion: Bool) -> AnyTransition {
+        guard message.role == .user, message.isPending else { return .identity }
+        let insertion: AnyTransition = KriaMotion.isReduced(reduceMotion)
+            ? .opacity.animation(KriaMotion.fade)
+            : .opacity.combined(with: .offset(y: 4)).animation(KriaMotion.easeOut(0.18))
+        return .asymmetric(insertion: insertion, removal: .identity)
     }
 
-    private func messageRow(_ message: ChatTranscriptMessage) -> some View {
-        ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
+    private func messageRow(_ message: ChatTranscriptMessage) -> ChatMessageRow {
+        Perf.event("chat.rowBuilt")
+        if message.role == .user { return ChatMessageRow(message: message) }
+        return ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
                        responseStartedAt: responsePresentation.startTime(for: message.id),
                        requirements: briefRequirements,
                        briefSettled: briefSettled,
@@ -1665,7 +1675,6 @@ private struct CreationWorkspaceView: View {
                        songDurationS: CreationAttachedMedia.song(threadState)?.durationS,
                        projectID: project.id,
                        choiceAsk: choiceAsk(for: message),
-                       hidesAnswerEcho: echoesChoiceAnswer(message),
                        questionBatch: asksTogether(message) ? questionBatches[message.id] ?? QuestionBatch() : nil,
                        songRangeMode: songRangeMode(for: message),
                        objectMarkMode: objectMarkMode(for: message),
@@ -1682,15 +1691,6 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func timelineRow(_ entry: ChatTimelineEntry) -> some View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
-        case .message(let message) where askFold.holdsRow(message.id):
-            EmptyView()
-        case .message(let message):
-            messageRow(message)
-                .id(entry.id)
-            heldSendNote(for: message)
-            if let operationID = message.memoryOperationID {
-                SavedTextPreferenceUndo(operationID: operationID, api: model.api)
-            }
         case .stage:
             if let clipOrderStageStrip {
                 ClipOrderStripCard(clipOrderStageStrip, media: CreationAttachedMedia.parse(threadState), projectID: project.id)
@@ -1713,8 +1713,8 @@ private struct CreationWorkspaceView: View {
             overlaySetRow(set).id(entry.id)
         case .sceneSet(let set):
             sceneSetRow(set).id(entry.id)
-        case .media:
-            EmptyView() // Drawn one file per row by `mediaReceipt`.
+        case .message, .media:
+            EmptyView() // Drawn directly by the transcript.
         }
     }
 
@@ -1868,23 +1868,24 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// The user message that is nothing more than the "You chose" capsule of the choice question it answers (same
-    /// text, confirmed by the server). The capsule stands alone then; a combined batch message, a typed answer that
-    /// differs from the capsule, or a pending send keep their bubble.
-    private func echoesChoiceAnswer(_ message: ChatTranscriptMessage) -> Bool {
-        guard message.role == .user, !message.isPending, transcriptIsFresh,
-              capabilities?.choiceQuestionsEnabled == true else { return false }
-        let messages = timelineMessages
-        guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
-        // The nearest question above, with no other user message in between: this one is its answer.
-        for earlier in messages[..<index].reversed() {
-            if earlier.role == .user { return false }
-            guard let question = earlier.choiceQuestion else { continue }
-            if earlier.clipQuestion != nil { return false }
-            let shown = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label } ?? message.content
-            return shown == message.content
+    /// A choice capsule already displays its matching answer. Walk the transcript once,
+    /// pairing each user turn with the nearest choice since the previous user turn.
+    private var choiceAnswerEchoIDs: Set<String> {
+        guard transcriptIsFresh, capabilities?.choiceQuestionsEnabled == true else { return [] }
+        var question: ChoiceQuestion?
+        var echoes = Set<String>()
+        for message in timelineMessages {
+            if message.role == .user {
+                if !message.isPending, let question {
+                    let shown = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label }
+                    if shown == nil || shown == message.content { echoes.insert(message.id) }
+                }
+                question = nil
+            } else if let choice = message.choiceQuestion {
+                question = message.clipQuestion == nil ? choice : nil
+            }
         }
-        return false
+        return echoes
     }
 
     /// KRI-815: the script card only when the server advertises it. Interactive on the newest script of THIS
@@ -3132,6 +3133,8 @@ private struct CreationWorkspaceView: View {
     /// reply says the card no longer fits. Anything else (other words, several prompts) is a plain message the planner
     /// reads, and every card whose prompt it carried is handled for this set.
     private func sendComposerDraft() async {
+        Perf.begin("chat.send.toBubble")
+        defer { Perf.abandon("chat.send.toBubble") }
         let cards = readyCardsPresentation?.cards ?? []
         if let card = SuggestionDraft.pinnedCard(for: promptDraft.text, among: cards),
            !isSending, !isActing, !isThinking, let setID = suggestionSet?.setID, suggestionLedger.begin(card) {
@@ -3243,9 +3246,7 @@ private struct CreationWorkspaceView: View {
             protectedRegion: protectedRegion, momentOrder: momentOrder)
         submissionAnchor = optimistic
         if !pendingMessages.contains(where: { $0.id == optimistic.id }) {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
-                pendingMessages.append(optimistic)
-            }
+            pendingMessages.append(optimistic)
         }
         if !keepsDraft && retrying == nil { prompt = "" }
         if retrying == nil { answeringQuestion = nil }
@@ -3489,9 +3490,7 @@ private struct CreationWorkspaceView: View {
         let optimistic = ChatPendingMessage(content: held.message, clientEventID: held.clientEventID,
                                             afterSequence: held.afterSequence, localOrder: nextLocalOrder)
         submissionAnchor = optimistic
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
-            pendingMessages.append(optimistic)
-        }
+        pendingMessages.append(optimistic)
         prompt = ""
         answeringQuestion = nil
         failure = nil
