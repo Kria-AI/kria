@@ -764,6 +764,7 @@ private struct SceneWordField: View {
     let index: Int
     let refusal: String?
     let changed: (String) -> Void
+    @FocusState private var focused: Bool
     @State private var text: String
 
     init(word: SceneWords.Word, initial: String, index: Int, refusal: String?, changed: @escaping (String) -> Void) {
@@ -779,11 +780,18 @@ private struct SceneWordField: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             TextField(word.text, text: $text, axis: .vertical)
-                .kriaType(.button).foregroundStyle(KriaColor.ink).tint(KriaColor.sky)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .kriaType(.body).foregroundStyle(KriaColor.ink).tint(KriaColor.ink)
                 .lineLimit(1...4)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(refusal == nil ? KriaColor.fill : KriaColor.failureSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(refusal != nil ? KriaColor.failureText : focused ? KriaColor.ink : KriaColor.border,
+                                      lineWidth: focused ? 2 : 1)
+                        .allowsHitTesting(false)
+                }
                 .accessibilityIdentifier("scene-word-\(index)")
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let refusal {

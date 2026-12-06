@@ -616,6 +616,9 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         XCTAssertEqual(title.value as? String, "The switch")
         shot(app, "kri1713-editor-inline-words")
+        title.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        shot(app, "kri1713-editor-focused-word")
         replace(title, with: "The finish")
         XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "The finished edit saves once without a Save tap")
         let editPrompt = app.buttons["native-editor-scene-edit-prompt"]
