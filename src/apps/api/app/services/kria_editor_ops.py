@@ -957,6 +957,46 @@ def _visual_trim_limit(job: Any, row: dict) -> float | None:
     return max(0.0, limit) if limit >= -1e-6 else None
 
 
+def add_visual_use_actions(
+    snapshot: dict, job: Any, variant: dict, caps: dict, features: frozenset[str]
+) -> None:
+    """Only advertise the new editor operations for a client that can complete them."""
+    if "visualLibraryEditing" not in features:
+        return
+    families = snapshot.get("allowed_op_families", [])
+    if "visual_media" in families:
+        snapshot["visual_media_actions"] = ["reuse_visual"]
+        if caps.get("visual_block_style") or caps.get("visual_editor_style"):
+            snapshot["visual_media_actions"].append("animate_visuals")
+    if "overlay" in families and (cards := _editable_visual_cards(job, variant)):
+        actions = snapshot.setdefault("visual_media_actions", [])
+        if "reuse_visual" not in actions:
+            actions.append("reuse_visual")
+        snapshot["visual_cards"] = [
+            {
+                "id": c["id"],
+                "media_kind": c["kind"],
+                "start_s": c.get("start_s"),
+                "end_s": c.get("end_s"),
+                "can_animate": _can_animate_card(caps, c),
+            }
+            for c in cards
+        ]
+        if (
+            any(c["can_animate"] for c in snapshot["visual_cards"])
+            and "animate_visuals" not in actions
+        ):
+            actions.append("animate_visuals")
+    if "visualSourceCrop" in features:
+        add_visual_framing_actions(snapshot, job, variant)
+    if "animate_visuals" in snapshot.get("visual_media_actions", []):
+        snapshot["visual_animation_target_ids"] = [
+            row["id"]
+            for row in snapshot.get("visual_media", [])
+            if caps.get("visual_block_style") or caps.get("visual_editor_style")
+        ] + [row["id"] for row in snapshot.get("visual_cards", []) if row["can_animate"]]
+
+
 def add_visual_framing_actions(snapshot: dict, job: Any, variant: dict) -> None:
     actions = snapshot.get("visual_media_actions")
     if not actions:
@@ -2342,9 +2382,6 @@ def build_editor_snapshot(
             snapshot["editor_capabilities"] = advertised
             snapshot["captions"]["meta"]["animation_phases"] = caption_default_phases(variant)
     if "visual_media" in snapshot["allowed_op_families"]:
-        snapshot["visual_media_actions"] = ["reuse_visual"]
-        if caps.get("visual_block_style") or caps.get("visual_editor_style"):
-            snapshot["visual_media_actions"].append("animate_visuals")
         snapshot["visual_media"] = [
             {
                 key: row[key]
@@ -2353,35 +2390,9 @@ def build_editor_snapshot(
             }
             for row in _removable_visual_media(job, variant)
         ]
-    if "overlay" in families and (cards := _editable_visual_cards(job, variant)):
-        actions = snapshot.setdefault("visual_media_actions", [])
-        if "reuse_visual" not in actions:
-            actions.append("reuse_visual")
-        snapshot["visual_cards"] = [
-            {
-                "id": c["id"],
-                "media_kind": c["kind"],
-                "start_s": c.get("start_s"),
-                "end_s": c.get("end_s"),
-                "can_animate": _can_animate_card(caps, c),
-            }
-            for c in cards
-        ]
-        if (
-            any(c["can_animate"] for c in snapshot["visual_cards"])
-            and "animate_visuals" not in actions
-        ):
-            actions.append("animate_visuals")
     from app.services.client_protocol import current_client_features
 
-    if "visualSourceCrop" in current_client_features():
-        add_visual_framing_actions(snapshot, job, variant)
-    if "animate_visuals" in snapshot.get("visual_media_actions", []):
-        snapshot["visual_animation_target_ids"] = [
-            row["id"]
-            for row in snapshot.get("visual_media", [])
-            if caps.get("visual_block_style") or caps.get("visual_editor_style")
-        ] + [row["id"] for row in snapshot.get("visual_cards", []) if row["can_animate"]]
+    add_visual_use_actions(snapshot, job, variant, caps, current_client_features())
     current_track_id = variant.get("music_track_id")
     talking_song = "music_library" in snapshot["allowed_op_families"]
     if talking_song:

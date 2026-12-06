@@ -2899,7 +2899,7 @@ async def _attach_visual_variations(
         can_place
         or can_place_scenes
         or snapshot.get("visual_media")
-        or snapshot.get("visual_cards")
+        or _editable_visual_cards(job, variant)
     ):
         return
     turn = await db.get(CreatorAgentTurn, uuid.UUID(str(run)))
@@ -2912,10 +2912,9 @@ async def _attach_visual_variations(
     features = parse_client_features(stamp.get("client_features"))
     if "visualLibraryEditing" not in features:
         return
-    if "visualSourceCrop" in features:
-        from app.services.kria_editor_ops import add_visual_framing_actions
+    from app.services.kria_editor_ops import add_visual_use_actions
 
-        add_visual_framing_actions(snapshot, job, variant)
+    add_visual_use_actions(snapshot, job, variant, caps, features)
     if can_place or can_place_scenes:
         sources = (
             await db.execute(

@@ -68,18 +68,17 @@ final class NativeVisualTrimUITests: XCTestCase {
         let marked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trim.label.contains("Trimmed") }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 5), .completed, "the row says the video is trimmed: \(trim.label)")
 
-        let handle = app.descendants(matching: .any)["native-editor-panel-resize"].firstMatch
-        let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 10))
-        grip.press(forDuration: 0.1, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: -180)))
-        let fullscreen = app.segmentedControls["native-editor-visual-display"].buttons["Fullscreen"]
-        reveal(fullscreen, in: app)
-        fullscreen.tap()
+        let display = app.segmentedControls["native-editor-visual-display"]
+        reveal(display, in: app)
+        // Tap the displayed right-hand segment. On iOS 26 the two AX child frames
+        // can both cover the whole control immediately after the sheet dismisses.
+        display.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        let fit = app.buttons.matching(NSPredicate(format: "label == 'Fit'")).firstMatch
+        XCTAssertTrue(fit.waitForExistence(timeout: 5), "Fullscreen exposes its Fit control")
+        app.buttons["native-editor-visuals-done"].tap()
         saved = try paperMedia(app)
         XCTAssertEqual(saved["display_mode"] as? String, "fullscreen")
-        XCTAssertEqual(number(saved["trim_start_s"]) ?? -1, trimStart, accuracy: 0.000_001, "switching to Fullscreen keeps the trim")
-
-        // Close the panel so it cannot cover the Undo button.
-        app.buttons["native-editor-visuals-done"].tap()
+        XCTAssertEqual(number(saved["trim_start_s"]) ?? -1, trimStart, accuracy: 0.000_001)
         let undo = app.buttons["native-editor-undo"]
         XCTAssertTrue(undo.waitForExistence(timeout: 5))
         undo.tap()

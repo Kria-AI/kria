@@ -30,6 +30,7 @@ from app.agents._schemas.text_animation_phases import (
     phases_patch,
 )
 from app.agents._schemas.text_element import _ALLOWED_EFFECTS, _ALLOWED_FONTS, _HEX_COLOR_RE
+from app.agents._schemas.visual_editor import animation_presets
 from app.agents._tool_calls import ToolExchange
 from app.agents.editor_ops_v2 import overlays as _v2_overlays
 from app.agents.editor_ops_v2 import text as _v2_text
@@ -4594,7 +4595,14 @@ class EditCopilotAgent(Agent[EditCopilotInput, EditCopilotOutput]):
         )
         prompt = _with_v2_fragments(prompt, input.variant_snapshot)
         if input.variant_snapshot.get("visual_media_actions"):
-            prompt += "\n\n" + load_prompt("edit_copilot_visual_uses")
+
+            def choices(phase: str) -> str:
+                *first, last = animation_presets(phase)
+                return ", ".join(first) + " or " + last
+
+            prompt += "\n\n" + load_prompt("edit_copilot_visual_uses").replace(
+                "$visual_edges", choices("entrance")
+            ).replace("$visual_loops", choices("loop"))
         prompt = _with_scope_fragment(prompt, input.variant_snapshot)
         prompt = _with_direction_fragment(prompt, input.variant_snapshot)
         if input.preview_only:
@@ -6551,12 +6559,7 @@ def _coerce_payload(
             return {"target_ids": targets, "at_s": at}
         if name == "animate_visuals":
             phase, preset = out.get("phase"), out.get("preset_id")
-            effects = (
-                ("none", "pulse", "bounce", "float")
-                if phase == "loop"
-                else ("none", "fade", "pop", "slide", "zoom")
-            )
-            if phase not in ("entrance", "exit", "loop") or preset not in effects:
+            if preset not in animation_presets(phase):
                 state.invalid_value()
                 return None
             return {"target_ids": targets, "phase": phase, "preset_id": preset}
