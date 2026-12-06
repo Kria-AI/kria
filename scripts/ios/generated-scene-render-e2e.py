@@ -2135,14 +2135,20 @@ def prepare_change(args: argparse.Namespace) -> None:
         "words": reworded.doc,
         "prompt": json.loads((REFERENCES / f"{CHANGE_PROMPT_DESIGN}.json").read_text()),
     }
+    from app.services.client_protocol import SCENE_ALPHA_PROTOCOL
+    from app.services.phone_sources import SCENE_ALPHA_SUFFIX
+
+    if args.transparent:
+        renders["prompt"]["background"] = {"type": "transparent"}
     visuals, meta = {}, {}
     for name, doc in renders.items():
         path = out / f"scene-{name}.mp4"
         receipt = render_scene(doc, str(path))
         video = inspect_scene_video(path, doc)
+        suffix = SCENE_ALPHA_SUFFIX if args.transparent and name == "prompt" else ".mp4"
         visuals[name] = PhoneVisualBinding(
             media_id=str(uuid.uuid4()),
-            gcs_path=f"users/owner/plan/item/pool/{uuid.uuid4()}/{video.sha256}.mp4",
+            gcs_path=f"users/owner/plan/item/pool/{uuid.uuid4()}/{video.sha256}{suffix}",
             generation="202",
             sha256=video.sha256,
             byte_count=video.byte_count,
@@ -2157,6 +2163,28 @@ def prepare_change(args: argparse.Namespace) -> None:
         }
     files = {speaker.proxy_path: take.name}
     files |= {visuals[name].gcs_path: meta[name]["file"] for name in renders}
+    if args.transparent:
+        # Independent reference for XCTest, never served to the app. The colour
+        # track alone has black pixels wherever the take should be visible.
+        _ffmpeg(
+            "-ss",
+            str(args.start),
+            "-i",
+            str(take),
+            "-i",
+            str(out / "scene-prompt.mp4"),
+            "-filter_complex",
+            "[1:v:1]format=gray[mask];[1:v:0][mask]alphamerge[scene];"
+            "[0:v][scene]overlay=shortest=1",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-crf",
+            "18",
+            str(out / "prompt-reference.mp4"),
+        )
 
     for flag in (
         "phone_rendering_enabled",
@@ -2174,8 +2202,10 @@ def prepare_change(args: argparse.Namespace) -> None:
         {"stillImages", "visualBlocks", "alphaOverlay", "visualVideos", "audioMix", "soundEffects"}
         | {"positionedText", "animatedText", "basicComposition", "local1080Export"}
     )
-    set_client_protocol(settings.scene_set_min_client_protocol)
-    set_client_features(SCENE_SETS_FEATURE)
+    set_client_protocol(
+        SCENE_ALPHA_PROTOCOL if args.transparent else settings.scene_set_min_client_protocol
+    )
+    set_client_features(SCENE_SETS_FEATURE + (",sceneAlpha" if args.transparent else ""))
     first = compile_phone_subtitled_plan(
         (speaker,), caption_cues=cues, caption_style="sentence", visuals=tuple(visuals.values())
     )
@@ -2273,7 +2303,7 @@ def prepare_change(args: argparse.Namespace) -> None:
         "window": [args.start, end],
         "words": words,
         "edits": [{"key": k, "text": v} for k, v in edits.items()],
-        "prompt": CHANGE_PROMPT,
+        "prompt": CHANGE_PROMPT + (" with a transparent background" if args.transparent else ""),
         "idea": {
             "title": "Rent or buy?",
             "shows": "Renting and buying side by side, a month at a time.",
@@ -2301,6 +2331,7 @@ def prepare_change(args: argparse.Namespace) -> None:
     (out / "scene-change.json").write_text(json.dumps(fixture, indent=1, default=str))
     plan = {
         "mode": "change",
+        "transparent": args.transparent,
         "scene": args.scene,
         "prompt_design_stand_in": CHANGE_PROMPT_DESIGN,
         "edits": edits,
@@ -2341,6 +2372,27 @@ def check_change(args: argparse.Namespace, plan: dict) -> None:
         "outside-end": end + 2 * step,
     }
     scenes = {"words": "scene-words.mp4", "prompt": "scene-prompt.mp4"}
+
+    def expected(name: str, t: float, label: str) -> Image.Image:
+        source = out / scenes[name]
+        color = _frame(source, t - start, folder / f"{name}-scene-{label}.png")
+        if not plan.get("transparent") or name != "prompt":
+            return color
+        mask = folder / f"mask-{label}.png"
+        _ffmpeg(
+            "-ss",
+            f"{t - start:.3f}",
+            "-i",
+            str(source),
+            "-map",
+            "0:v:1",
+            "-frames:v",
+            "1",
+            str(mask),
+        )
+        take = _frame(out / plan["take"]["file"], t, folder / f"take-{label}.png")
+        return Image.composite(color, take, Image.open(mask).convert("L"))
+
     diffs: dict[str, float] = {}
     checks: dict[str, bool] = {}
     frames: dict[str, Image.Image] = {}
@@ -2365,14 +2417,14 @@ def check_change(args: argparse.Namespace, plan: dict) -> None:
                     diffs[f"{name}_{label}_vs_speaker"] < 12
                 )
             else:
-                scene = _frame(out / scenes[name], t - start, folder / f"{name}-scene-{label}.png")
+                scene = expected(name, t, label)
                 diffs[f"{name}_{label}_vs_its_scene"] = _mean_diff(frames[f"{name}-{label}"], scene)
                 checks[f"{name}_scene_{label.replace('-', '_')}"] = (
                     diffs[f"{name}_{label}_vs_its_scene"] < 12
                 )
     new = _frame(out / scenes["words"], mid - start, folder / "expected-new-words.png")
     old = _frame(out / "scene-before.mp4", mid - start, folder / "control-old-words.png")
-    design = _frame(out / scenes["prompt"], mid - start, folder / "expected-design.png")
+    design = expected("prompt", mid, "expected-design")
     changed, new_words, old_words = _changed_pixels(frames["words-mid"], new, old)
     diffs |= {
         "changed_pixels": changed,
@@ -2420,6 +2472,11 @@ def main() -> None:
     prep = sub.add_parser("prepare")
     prep.add_argument("--out", type=Path, required=True)
     prep.add_argument("--scene", default="football_formation")
+    prep.add_argument(
+        "--transparent",
+        action="store_true",
+        help="Change mode: put the new animation over the take.",
+    )
     prep.add_argument("--wrong-scene", default="big_number")
     prep.add_argument(
         "--words",

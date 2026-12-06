@@ -95,6 +95,8 @@ class SceneChange:
     title: str
     words: tuple[tuple[str, str], ...] = ()
     pictures: int = 0
+    previous_prompt: str = ""
+    alpha_supported: bool = False
 
 
 class ChangeRefused(Exception):

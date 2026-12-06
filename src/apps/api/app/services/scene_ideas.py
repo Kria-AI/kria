@@ -48,16 +48,15 @@ from app.agents.scene_proposer import (
 )
 from app.pipeline.phone_talking_cutaways import (
     HOOK_FREE_S,
-    MAX_WINDOW_S,
     MIN_SLOT_S,
     TAIL_FREE_S,
 )
 from app.pipeline.phone_talking_insert_topics import Sentence, split_sentences
+from app.pipeline.scene_doc import MAX_SCENE_S
 from app.text_fold import word_key
 
 MAX_IDEAS = 4
 MIN_SCENE_S = MIN_SLOT_S
-MAX_SCENE_S = MAX_WINDOW_S
 # Fewer spoken words than this is a greeting, not a talk. Counted on words, never on their text.
 MIN_SPOKEN_WORDS = 8
 
