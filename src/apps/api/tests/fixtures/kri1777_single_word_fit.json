@@ -1,5 +1,5 @@
 {
- "_comment": "KRI-1777 cross-platform parity: one-word-at-a-time caption sizes on a 1080x1920 canvas, centred. A word wider than the box draws at the largest whole pixel size that fits it (never below 24); its neighbours keep the caption size. Asserted by tests/pipeline/test_phone_single_word_captions.py (cloud) and KriaMediaEngine AuthoredTextFitTests (iOS). Regenerate only when that rule changes.",
+ "_comment": "KRI-1777 cross-platform parity: one-word-at-a-time caption sizes on a 1080x1920 canvas, centred. A word wider than the box draws at the largest whole pixel size that fits it (never below 24); its neighbours keep the caption size. Asserted by tests/pipeline/test_phone_single_word_captions.py (cloud) and KriaMediaEngine SingleWordCaptionFitTests (iOS). Regenerate only when that rule changes.",
  "canvas": [
   1080,
   1920

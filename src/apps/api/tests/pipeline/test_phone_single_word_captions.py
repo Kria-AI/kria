@@ -275,14 +275,15 @@ def _cue(words: list[str], *, start: float = 0.0, step: float = 0.1):
 # --- KRI-1777: font, size or box width never turn a cue into a sentence ------------------
 
 
-def _ink_width(word: str, family: str, px: float) -> float:
+def _ink_width(word: str, family: str, px: float, *, fit: bool = True) -> float:
+    """``fit``: the unhinted width the fit decides on, like CoreText (FreeType on Linux CI
+    would round every glyph advance). Otherwise the width the compile places the run with."""
     from app.pipeline import text_overlay_skia as cloud
     from app.pipeline.phone_captions import _caption_font
 
     face = cloud._resolve_typeface_for_overlay({"text": word, "font_family": family}).typeface
     font = _caption_font(face, px)
-    # Unhinted, like CoreText: FreeType (Linux CI) would round every glyph advance.
-    font.setLinearMetrics(True)
+    font.setLinearMetrics(fit)
     return cloud._measure_line(font, word, 0.0)
 
 
@@ -319,7 +320,7 @@ def test_a_word_wider_than_the_box_is_fitted_alone_and_the_cue_stays_one_word_at
                 continue
             fits = [px for px in range(24, size) if _ink_width(wide, family, px) <= box]
             assert run.font_size == max(fits, default=24), case  # the largest size that fits
-            width = _ink_width(wide, family, run.font_size)
+            width = _ink_width(wide, family, run.font_size, fit=False)
             assert run.x + width / 2 == pytest.approx(540, abs=1), case  # on the caption anchor
 
 
