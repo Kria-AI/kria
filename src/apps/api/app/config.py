@@ -1939,6 +1939,9 @@ class Settings(BaseSettings):
     # declaring `X-Kria-Client-Protocol` >= this are told the capability, may write or read them.
     # Kill switch: `fly secrets set OVERLAY_SET_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
     overlay_set_min_client_protocol: int = 61
+    # KRI-1763: real Wikimedia photos for named people and places in overlay plans, and
+    # `GET /plan-items/{id}/photo-options` (404 when off). Builds below protocol 71 never get them.
+    photo_overlays_enabled: bool = False
     # The `scene_set` thread events (GENERATED_SCENES_ENABLED + _USER_IDS, defined with the scene
     # asset above, plus a registered scene backend): only builds declaring `X-Kria-Client-Protocol`
     # >= this are told the capability, may write or read them. Docs: docs/pipelines/scene-sets.md.

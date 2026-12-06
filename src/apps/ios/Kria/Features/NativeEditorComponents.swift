@@ -268,14 +268,7 @@ struct NativeEditorRefreshIndicator: View {
 struct KriaAIButton: View {
     let identifier: String
     var activity: NativeEditorAIStatus? = nil
-    var animatesActivity = false
     let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
-    private var animatesHalo: Bool {
-        animatesActivity && !KriaMotion.isReduced(reduceMotion) && !KriaTransparency.isReduced(reduceTransparency)
-    }
 
     var body: some View {
         Button(action: action) {
@@ -301,9 +294,6 @@ struct KriaAIButton: View {
                 if activity != nil {
                     KriaGlassBackground(shape: Capsule(), whiteness: 0.8, shadowOpacity: 0.06, shadowRadius: 6, shadowY: 2)
                 }
-            }
-            .overlay {
-                if activity != nil { NativeEditorAIHalo(animates: animatesHalo) }
             }
         }
         .buttonStyle(.plain)
@@ -508,7 +498,7 @@ struct NativeEditorTimeline: View {
             ForEach(session.pendingEditorImports.filter { $0.lane == .timeline }) { pending in
                 HStack(spacing: 8) {
                     if pending.status == "failed" { Image(systemName: "exclamationmark.circle").foregroundStyle(KriaColor.failureText) }
-                    else { ProgressView().controlSize(.small) }
+                    else { KriaActivity(size: 16) }
                     Text(pending.status == "failed" ? (pending.error ?? String(localized: "Couldn’t prepare media.")) : String(localized: "Preparing media import…"))
                         .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                     Spacer()

@@ -6,6 +6,20 @@ import XCTest
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "Planning waits for the account gate")
     }
 
+    /// KRI-1755: one tap, made as soon as the panel opens, chooses Let Kria choose. No second tap: it would hide a lost first one.
+    private func chooseLetKria(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let choose = app.buttons["overlay-generation-mode-automatic"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10), "Let Kria choose is offered", file: file, line: line)
+        choose.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choose)
+        guard XCTWaiter.wait(for: [selected], timeout: 10) != .completed else { return }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "let-kria-choose-not-selected"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTFail("One tap on Let Kria choose selects it", file: file, line: line)
+    }
+
     /// Planning and image generation use allowance; the image prompt is visible before the separate explicit Generate action.
     private func approveVisiblePromptAndGenerate(_ app: XCUIApplication) {
         let submit = app.buttons["generated-media-submit"]
@@ -24,7 +38,7 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
         let notice = app.staticTexts["overlay-generation-message"]
@@ -48,7 +62,7 @@ import XCTest
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
         // Automatic mode needs no prompt, so only the account gate can keep Plan disabled.
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         let retry = app.buttons["overlay-generation-availability-retry"]
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
         for _ in 0..<4 where !retry.exists { scroll.swipeUp() }
@@ -78,7 +92,7 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
@@ -113,7 +127,7 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
 
@@ -214,6 +228,145 @@ import XCTest
         XCTAssertFalse(pick(2).isSelected)
         pick(2).tap()
         XCTAssertEqual(place.label, "Place 1")
+    }
+
+    /// KRI-1763: a named person offers real photos. Nothing is picked for the creator, Place asks Cut-out or Card,
+    /// and what was placed survives one undo, Save and a relaunch.
+    func testPickRealPhotosChooseCutOutAndPlaceThem() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]
+        app.launchEnvironment = ["KRIA_OVERLAY_PHOTOS": "1", "KRIA_OVERLAY_RESET": "1", "UI_TEST_REDUCE_MOTION": "1"]
+        app.launch()
+        XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
+        app.buttons["native-editor-tool-visuals"].tap()
+        app.buttons["native-editor-generate-media"].tap()
+        // "Follow my prompt": a named person goes to the pick step, not straight to an AI picture.
+        let input = app.textFields["overlay-generation-prompt"].exists
+            ? app.textFields["overlay-generation-prompt"] : app.textViews["overlay-generation-prompt"]
+        input.tap()
+        input.typeText("Show Ada Lovelace when I say her name")
+        let scroll = app.scrollViews["native-editor-visuals-scroll"]
+        let generate = app.buttons["overlay-generation-plan"]
+        for _ in 0..<4 where !generate.isHittable { scroll.swipeUp() }
+        waitUntilEnabled(generate)
+        generate.tap()
+
+        let person = "7A000000-0000-4000-8000-000000000001", place = "7A000000-0000-4000-8000-000000000002"
+        func photo(_ index: Int) -> XCUIElement { app.buttons["overlay-generation-photo-\(person)-\(index)"] }
+        let placeButton = app.buttons["overlay-generation-place-selected"]
+        func drag(up: Bool) {
+            let low = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
+            let high = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            (up ? low : high).press(forDuration: 0.05, thenDragTo: up ? high : low, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        func reveal(_ element: XCUIElement) {
+            for _ in 0..<14 where !element.isHittable { drag(up: !element.exists || element.frame.midY > scroll.frame.midY) }
+            XCTAssertTrue(element.isHittable, "\(element) can be reached")
+        }
+        func attach(_ name: String) {
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = name
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+
+        XCTAssertTrue(photo(0).waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["generated-media-submit"].exists, "No AI sheet opens on its own")
+        XCTAssertTrue(photo(2).exists)
+        let ai = app.buttons["overlay-generation-pick-" + person]
+        XCTAssertTrue(ai.exists)
+        for tile in [photo(0), photo(1), photo(2), ai] { XCTAssertFalse(tile.isSelected, "Nothing is picked for the creator") }
+        XCTAssertTrue(photo(2).label.contains("Fixture namesake"), "What tells namesakes apart is on the tile")
+        XCTAssertFalse(app.buttons["overlay-generation-make-all"].exists, "No AI picture is asked for without its tile")
+        XCTAssertFalse(app.buttons["overlay-generation-select-all"].exists, "Faces are never picked in bulk")
+        // A reopened panel restores the plan and looks the photos up again.
+        app.buttons["native-editor-visuals-done"].tap()
+        XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 10))
+        app.buttons["native-editor-tool-visuals"].tap()
+        app.buttons["native-editor-generate-media"].tap()
+        XCTAssertTrue(photo(2).waitForExistence(timeout: 15), "The restored plan offers its photos")
+        // The captions under the tiles are the lowest thing on the strip: bring them into view.
+        let tools = app.buttons["native-editor-tool-visuals"]
+        let overshoot = photo(2).frame.maxY - tools.frame.minY + 24
+        if overshoot > 0 {
+            let start = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: tools.frame.minY - 40))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -overshoot - 10)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertFalse(placeButton.isEnabled)
+        attach("photo-pick-strip")
+
+        // A place with no photos still offers the AI tile, and only that tile asks for a picture.
+        let placeAI = app.buttons["overlay-generation-pick-" + place]
+        reveal(placeAI)
+        XCTAssertFalse(app.buttons["overlay-generation-photo-\(place)-0"].exists)
+        placeAI.tap()
+        XCTAssertTrue(app.buttons["overlay-generation-make-all"].waitForExistence(timeout: 5))
+        XCTAssertFalse(placeButton.isEnabled, "A picked AI picture is made before anything is placed")
+        attach("photo-pick-place-ai-only")
+        // "Make all pictures" appearing above moved the tile.
+        reveal(placeAI)
+        placeAI.tap()
+        XCTAssertFalse(placeAI.isSelected)
+        XCTAssertFalse(app.buttons["overlay-generation-make-all"].exists)
+
+        reveal(photo(0))
+        photo(0).tap()
+        reveal(photo(1))
+        photo(1).tap()
+        XCTAssertTrue(photo(0).isSelected)
+        XCTAssertFalse(photo(2).isSelected)
+        reveal(placeButton)
+        XCTAssertEqual(placeButton.label, "Place 2")
+        attach("photo-pick-two-selected")
+        placeButton.tap()
+
+        let cutOut = app.buttons["overlay-generation-style-cutout"]
+        XCTAssertTrue(cutOut.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["overlay-generation-style-card"].exists)
+        let blocks = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'native-editor-timeline-visual_block-'"))
+        attach("photo-cut-out-or-card")
+        cutOut.tap()
+
+        // The landscape picture has no subject in the fixture: it becomes a card, and the panel says so.
+        let notice = app.staticTexts["overlay-generation-batch-notice"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 60))
+        XCTAssertEqual(notice.label, "No cut-out for 1. Placed as card.")
+        XCTAssertTrue(notice.isHittable, "The creator can read why without scrolling")
+        attach("photo-placed-card-fallback")
+        let edit = app.buttons["overlay-generation-use-" + person]
+        reveal(edit)
+        XCTAssertEqual(edit.label, "Edit in timeline")
+        edit.tap()
+        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 10))
+        app.buttons["native-editor-visuals-done"].tap()
+        let first = app.buttons["native-editor-timeline-visual_block-" + person]
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertEqual(blocks.count, 2)
+        XCTAssertFalse(app.staticTexts["Preview unavailable"].exists)
+        attach("photo-placed-on-video")
+        let second = blocks.matching(NSPredicate(format: "identifier != %@", first.identifier)).firstMatch
+        second.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).tap()
+        if app.buttons["native-editor-visuals-done"].waitForExistence(timeout: 3) { app.buttons["native-editor-visuals-done"].tap() }
+        attach("photo-placed-on-video-card")
+
+        app.buttons["native-editor-undo"].tap()
+        XCTAssertFalse(first.exists)
+        XCTAssertEqual(blocks.count, 0, "One undo takes both photos back")
+        app.buttons["native-editor-redo"].tap()
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        app.buttons["native-editor-save"].tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Saved'"), object: app.buttons["native-editor-save"])
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 15), .completed)
+        app.terminate()
+        app.launchEnvironment["KRIA_OVERLAY_RESET"] = "0"
+        app.launch()
+        XCTAssertTrue(first.waitForExistence(timeout: 30))
+        XCTAssertEqual(blocks.count, 2)
+        XCTAssertFalse(app.staticTexts["Preview unavailable"].exists)
+        first.tap()
+        if app.buttons["native-editor-visuals-done"].exists { app.buttons["native-editor-visuals-done"].tap() }
+        attach("photo-saved-and-reopened")
     }
 
     func testInlineImageApprovalUsesNormalVisualControlsUndoAndSavedReopen() {
@@ -322,7 +475,7 @@ import XCTest
             ? app.textFields["overlay-generation-prompt"] : app.textViews["overlay-generation-prompt"]
         input.tap()
         input.typeText("Show 10 when I say number ten")
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         XCTAssertFalse(input.exists)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()

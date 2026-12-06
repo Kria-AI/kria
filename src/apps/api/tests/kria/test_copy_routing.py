@@ -4558,6 +4558,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "This edit needs an iPhone feature that's switched off right now. Your edit and "
                 "clips are saved. Try again later, or ask for a different style."
             ),
+            "Your background photo or video is still being prepared, so your video wasn't made yet. Your edit and footage are saved. Try again in a minute, or pick a different background.",
             "Kria's AI service has reached its usage limit for now, so your video wasn't made. Your edit and footage are saved. Trying again right away won't help; try again later.",
             "Writing the on-screen text for this many clips took longer than our AI allows, so your video wasn't made. Your edit and footage are saved. Try again; if it happens again, use fewer clips or ask for less text.",
             "Our AI took too long to plan this edit, so your video wasn't made. Your edit and footage are saved. Try again in a moment.",
@@ -4622,6 +4623,7 @@ EXPECTED: dict[str, dict[str, Any]] = {
                 "Bu düzenleme için gereken bir iPhone özelliği şu anda kapalı. Düzenlemen ve "
                 "kliplerin kayıtlı. Daha sonra tekrar dene ya da farklı bir stil iste."
             ),
+            "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Bir dakika sonra tekrar dene ya da farklı bir arka plan seç.",
             "Kria'nın yapay zekâ hizmeti şimdilik kullanım sınırına ulaştı, bu yüzden videon oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Hemen tekrar denemek işe yaramaz; daha sonra tekrar dene.",
             "Bu kadar klip için ekrandaki yazıları hazırlamak yapay zekânın izin verdiği süreden uzun sürdü, bu yüzden videon oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Tekrar dene; yine olursa daha az klip kullan ya da daha az yazı iste.",
             "Yapay zekâ bu düzenlemeyi planlarken çok uzun sürdü, bu yüzden videon oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Birazdan tekrar dene.",

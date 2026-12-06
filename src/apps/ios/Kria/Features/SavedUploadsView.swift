@@ -130,7 +130,7 @@ struct SavedUploadsView: View {
     @ViewBuilder private var content: some View {
         if assets.isEmpty {
             if loading {
-                ProgressView("Loading saved uploads…").frame(maxHeight: .infinity)
+                KriaContentSkeleton(layout: .tiles(spacing: 2), label: "Loading saved uploads…").frame(maxHeight: .infinity, alignment: .top)
             } else if error == nil {
                 Group {
                     if query.isEmpty, let onChoosePhotos {

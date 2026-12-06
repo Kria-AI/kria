@@ -308,3 +308,11 @@ that it proves relocated file paths or immutable exported bytes.
 The TLC checksum pin now matches GitHub's official v1.8.0 release-asset digest,
 `fc6878c603f0fdc18b9fe3e5bf51860cb90ab5b1154e3c371660c036d6bdd63e`.
 The archive integrity check remains mandatory.
+
+## TLC v1.7.4 pin, 5 December 2026 (KRI-1724)
+
+The v1.8.0 pin above stopped matching: v1.8.0 is a rolling prerelease whose jar is rebuilt
+under the same URL. `verify.py` now pins the immutable v1.7.4 jar (`936a2620…`) and reads
+v1.7.4's unnamed `Temporal properties were violated.` as the run's single `PROPERTY`. Every
+run gives the same verdict and state count on v1.7.4 and on the current v1.8.0 build; see
+`docs/reviews/kri-1724-ios-edit-flow-tlc-pin.md`.

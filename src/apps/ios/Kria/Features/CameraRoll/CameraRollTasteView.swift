@@ -87,7 +87,7 @@ struct CameraRollTasteView: View {
                                     .frame(minHeight: 44).contentShape(Capsule())
                             }.buttonStyle(.plain).accessibilityIdentifier("taste-forget")
                         }
-                    } else if busy { ProgressView("Loading preferences…") }
+                    } else if busy { KriaContentSkeleton(layout: .rows, label: "Loading preferences…") }
                     if let error { Text(error).font(KriaFont.body(13)).foregroundStyle(KriaColor.failureText).accessibilityIdentifier("taste-error") }
                 }.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 28)
             }

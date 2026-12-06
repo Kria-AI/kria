@@ -55,7 +55,7 @@ struct LibraryGalleryGrid: View {
                 ContentUnavailableView(emptyTitle, systemImage: "photo.on.rectangle")
                     .frame(maxHeight: .infinity)
             } else {
-                ProgressView().frame(maxHeight: .infinity)
+                KriaContentSkeleton(layout: .tiles(spacing: 2), label: "Loading…").frame(maxHeight: .infinity, alignment: .top)
             }
             if let limitMessage {
                 Text(limitMessage).kriaType(.caption).foregroundStyle(KriaColor.mutedInk).frame(minHeight: 28)

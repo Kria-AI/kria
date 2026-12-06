@@ -97,7 +97,7 @@ struct SlidePostResolvingView: View {
                     Button("Try again", action: retry).buttonStyle(CanonicalSecondaryButtonStyle()).frame(width: 160)
                 }
             } else {
-                ProgressView("Opening your project…")
+                KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
             }
             Spacer()
         }

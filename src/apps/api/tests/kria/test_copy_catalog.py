@@ -24,10 +24,17 @@ a sentence up by its English text. Ways this can go wrong, written down before t
    HEAD's.
 8. New hard-coded creator copy (not through ``say()``) slipping into the builders the chat uses:
    under ``qps`` it shows up unwrapped.
+9. ``conflicts.json`` naming a place by its line number, so an edit that changes no Turkish (one
+   comment line above the place in ``planner.py``) makes ``--check`` fail (KRI-1728).
+10. A conflict place that does not lead back to the code: it names a function, class or table
+    the file does not define, so a reviewer cannot find the two meanings.
+11. ``scripts/preship-check.sh`` not running ``--check`` for an app code change, so a stale
+    catalog is found by CI instead of before the PR (KRI-1728).
 
 (1)-(2) and (5) are checked against the imported modules, (3) by ``--check``, (4) by matching
 every templated ``say()`` call's template to a key, (6)-(8) by running ``say()`` and real copy
-builders.
+builders, (9) by harvesting the code again with lines added above every place, (10) by reading
+each place's file, (11) by running the pre-ship step's own path pattern.
 """
 
 from __future__ import annotations
@@ -168,15 +175,15 @@ def test_every_catalog_value_is_what_say_returns_in_turkish() -> None:
             assert say(en=pair.en, tr=pair.tr) == pair.tr
             if messages.get(pair.en) == pair.tr:
                 continue
-            listed = {(c["file"], c["line"], c["tr"]) for c in conflicts.get(pair.en, [])}
-            if (pair.file, pair.line, pair.tr) not in listed:
+            listed = {(c["file"], c["where"], c["tr"]) for c in conflicts.get(pair.en, [])}
+            if (pair.file, pair.where, pair.tr) not in listed:
                 wrong.append(f"{pair.file}:{pair.line}: {pair.en!r}")
     assert wrong == []
 
 
 def test_conflicts_are_listed_not_collapsed() -> None:
     """Every key with two Turkish texts is in conflicts.json with all its places; the first
-    place in file:line order is the one tr.json keeps."""
+    place (files in path order, places in code order) is the one tr.json keeps."""
     by_key: dict[str, set[str]] = {}
     for pair in _harvest().pairs:
         by_key.setdefault(pair.en, set()).add(pair.tr)
@@ -187,6 +194,101 @@ def test_conflicts_are_listed_not_collapsed() -> None:
     for key, places in conflicts.items():
         assert {p["tr"] for p in places} == by_key[key]
         assert messages[key] == places[0]["tr"]
+
+
+def _with_lines_added(text: str) -> str:
+    """``text`` with a comment line at the top and above every top-level def/class (decorators
+    included): the code moves, no Turkish changes."""
+    lines = text.splitlines(keepends=True)
+    starts = {0}
+    if "say(" in text:
+        for node in ast.parse(text).body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+                starts.add(first - 1)
+    for index in sorted(starts, reverse=True):
+        lines.insert(index, "# KRI-1728: a line that moves the code below it\n")
+    return "".join(lines)
+
+
+def test_moving_code_changes_neither_catalog_file() -> None:
+    """KRI-1728: one comment line in ``planner.py`` broke ``--check``. Lines added above every
+    place (no text changed) still render the committed ``tr.json`` and ``conflicts.json`` byte
+    for byte. One harvest, not two: a harvest takes over 20 s on CI, and
+    ``test_tr_json_matches_the_code`` already proves the committed files are the unmoved one."""
+    sources = build.app_sources()
+    moved = build.harvest({rel: _with_lines_added(text) for rel, text in sources.items()})
+    messages, conflicts = moved.messages()
+    assert conflicts, "no conflicts to move: the check proves nothing"
+    assert build.render_catalog(messages) == _TR_JSON.read_text(encoding="utf-8")
+    assert build.render_conflicts(conflicts) == _CONFLICTS_JSON.read_text(encoding="utf-8")
+
+
+def _defined_names(path: Path) -> set[str]:
+    """Dotted names a place may give: functions and classes at any depth (also inside a
+    module-level ``if``/``try``), module-level names, and the ``<module>`` fallback."""
+    names: set[str] = {"<module>"}
+
+    def visit(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                names.add(prefix + child.name)
+                visit(child, f"{prefix}{child.name}.")
+                continue
+            if not prefix and isinstance(child, ast.Assign | ast.AnnAssign | ast.AugAssign):
+                targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+                for target in targets:
+                    while isinstance(target, ast.Subscript | ast.Attribute):
+                        target = target.value
+                    if isinstance(target, ast.Name):
+                        names.add(target.id)
+            elif not prefix and isinstance(child, ast.Expr):
+                func = getattr(child.value, "func", None)
+                if isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+                    names.add(func.value.id)  # ``T.update({...})``
+            visit(child, prefix)
+
+    visit(ast.parse(path.read_text(encoding="utf-8")), "")
+    return names
+
+
+def test_conflict_places_name_code_the_file_defines() -> None:
+    conflicts = _json(_CONFLICTS_JSON)["conflicts"]
+    unknown = [
+        f"{place['file']}: {place['where']!r} ({key!r})"
+        for key, places in conflicts.items()
+        for place in places
+        if place["where"] not in _defined_names(_API / place["file"])
+    ]
+    assert unknown == []
+    assert all(set(place) == {"file", "where", "tr"} for p in conflicts.values() for place in p)
+
+
+def test_preship_runs_the_catalog_check_for_app_code() -> None:
+    """The pre-ship gate runs this file's ``--check`` when app code, the catalog or its builder
+    changed. Its path pattern is run through ``grep -E`` as the script runs it."""
+    preship = (_REPO / "scripts" / "preship-check.sh").read_text(encoding="utf-8")
+    assert "python3 scripts/kria/build_copy_catalog.py --check" in preship
+    found = re.search(r"^COPY_CATALOG_PATHS='([^']+)'$", preship, re.MULTILINE)
+    assert found is not None
+    runs_for = {
+        "src/apps/api/app/kria/planner.py": True,
+        "src/apps/api/app/services/finished_style_learning.py": True,
+        "src/apps/api/app/kria/copy/tr.json": True,
+        "src/apps/api/app/kria/copy/conflicts.json": True,
+        "scripts/kria/build_copy_catalog.py": True,
+        "src/apps/api/tests/kria/test_copy_catalog.py": False,
+        "src/apps/ios/Kria/ContentView.swift": False,
+        "docs/runbooks/ios-localization.md": False,
+    }
+    matched = {
+        path: subprocess.run(
+            ["grep", "-qE", found.group(1)], input=path, text=True, check=False
+        ).returncode
+        == 0
+        for path in runs_for
+    }
+    assert matched == runs_for
 
 
 def test_table_keys_are_resolved_names_not_identifiers() -> None:

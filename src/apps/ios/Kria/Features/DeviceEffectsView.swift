@@ -33,7 +33,7 @@ struct DeviceEffectsView: View {
                     if let output = session.output { ShareLink("Share exported video", item: output) }
                     Button("Test all \(session.cases.count) effects") { Task { await session.testAll() } }
                         .disabled(session.busy || session.cases.isEmpty)
-                    if session.busy { ProgressView() }
+                    if session.busy { KriaActivity(size: 20) }
                     Text(session.status).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("device-effects-status")
                     Text("1080 × 1920 · 30 fps recipe · 6 seconds. Use the player controls to scrub. Export timings and errors are saved on this device.")
