@@ -10,4 +10,8 @@ public enum EditorLimits {
     public static let maxTimelineSeconds: Double = 240
     /// Source seconds per output second a clip may play at.
     public static let playbackRate: ClosedRange<Double> = 0.25...4.0
+    /// A phone caption's size in output pixels of a 1080-wide frame.
+    public static let captionSizePx: ClosedRange<Double> = 36...240
+    /// The top of `captionSizePx` before KRI-1779 (`CaptionSize` gives it most of the slider).
+    public static let captionSizeEarlierMaxPx: Double = 160
 }

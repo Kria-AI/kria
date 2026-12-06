@@ -46,6 +46,11 @@ from app.agents._schemas.text_animation_phases import TextAnimationPhases
 from app.kria.portable_text import PortableTextLayer
 from app.kria.render_assets import RenderAsset
 from app.pipeline.phone_guided_plan import UnsupportedPhonePlan
+from app.services.editor_limits import (
+    CAPTION_SIZE_EARLIER_MAX_PX,
+    CAPTION_SIZE_MAX_PX,
+    CAPTION_SIZE_MIN_PX,
+)
 from app.text_fold import same_word
 
 # Caption look, mirrored from the cloud burn (`app.pipeline.narrated_assembler
@@ -180,6 +185,10 @@ _MAX_TIME_SPLIT_ROUNDS = 3
 # level with the mark clear above it. Capped there because every extra pixel
 # moves text toward the speaker; past the cap the original layout is kept.
 _LIFT_FALLBACK_STEPS = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5)
+# KRI-1779: a cue sized past the earlier top (`CAPTION_SIZE_EARLIER_MAX_PX`) has rows so tall
+# that the row under the mark's band can need a full two-line lift to pass above it. Only those
+# cues try these, so every caption at a size the editor offered before compiles as it did.
+_LARGE_CAPTION_LIFT_STEPS = (1.75, 2.0)
 # Left-aligned captions start right of the mark instead (their left edge is
 # the problem, so a narrower line cannot help). This margin past the stroke
 # absorbs a first glyph whose ink starts left of its origin.
@@ -377,7 +386,8 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         an ass_name that happens to differ from every registry key would
         silently fall back to the default typeface. Unknown/deprecated/None
         falls back to `CAPTION_FONT_FAMILY`.
-      - ``caption_size_px`` -> ``text_size_px``, clamped 36-160 (mirrors
+      - ``caption_size_px`` -> ``text_size_px``, clamped to ``CAPTION_SIZE_MIN_PX``-
+        ``CAPTION_SIZE_MAX_PX`` (KRI-1779; mirrors
         `app.pipeline.captions.CaptionStyleOverrides.from_value`), default 78.
       - ``caption_text_color`` / ``caption_highlight_color`` -> ``text_color``
         / ``highlight_color``, default ``#FFFFFF`` / ``#84CC16``.
@@ -493,7 +503,12 @@ def caption_look_from_variant(variant: dict) -> PhoneCaptionLook:
         else None,
         captions_enabled=captions_enabled,
         font_family=font_family,
-        text_size_px=_clamp_int(variant.get("caption_size_px"), 36, 160, _CAPTION_TEXT_SIZE_PX),
+        text_size_px=_clamp_int(
+            variant.get("caption_size_px"),
+            CAPTION_SIZE_MIN_PX,
+            CAPTION_SIZE_MAX_PX,
+            _CAPTION_TEXT_SIZE_PX,
+        ),
         text_color=_clean_hex_or(variant.get("caption_text_color"), _CAPTION_TEXT_COLOR),
         highlight_color=_clean_hex_or(variant.get("caption_highlight_color"), default_highlight),
         outline_px=_clamp_int(variant.get("caption_stroke_width"), 0, 12, _CAPTION_OUTLINE_PX),
@@ -1531,7 +1546,8 @@ def _clear_of_watermark(
 
     Only when no split clears the mark at the natural position (a long word
     stuck on the line level with the mark: large custom sizes, wide fonts) is
-    the block lifted, by at most 1.5 lines (`_LIFT_FALLBACK_STEPS`). It never
+    the block lifted, by at most 1.5 lines (`_LIFT_FALLBACK_STEPS`; 2 lines for a
+    cue sized past the earlier 160 px top, `_LARGE_CAPTION_LIFT_STEPS`). It never
     moves down: below is the platforms' caption zone.
 
     ``left_edge`` (left-aligned captions only) moves the left edge to
@@ -1668,8 +1684,11 @@ def _clear_of_watermark(
     counts = [count for count in range(today_lines, most_rows + 1) if count <= len(words)]
     # Natural placements first; a lift is only the fallback when no line split
     # clears the mark where the block would naturally sit.
+    steps = _LIFT_FALLBACK_STEPS
+    if cloud._resolve_font_size_px(overlay) > CAPTION_SIZE_EARLIER_MAX_PX:
+        steps += _LARGE_CAPTION_LIFT_STEPS
     placements = [(count, 0.0) for count in counts] + [
-        (count, step) for step in _LIFT_FALLBACK_STEPS for count in counts
+        (count, step) for step in steps for count in counts
     ]
     split_before_lift = can_split
     for count, step in placements:
