@@ -406,7 +406,7 @@ CONTROLS: list[Control] = [
         note="the make designs a segment from the window over its quote: 2.18 s, not 1.5 s",
     ),
     Control(
-        "quote_over_four_seconds",
+        "quote_over_eight_seconds",
         "F15",
         "en_carolina_cafe_dessert",
         [
@@ -417,18 +417,47 @@ CONTROLS: list[Control] = [
             )
         ],
         dropped=[(3, "quote_too_long")],
-        note="said 13.96-22.88 s: a 4 s scene would cut the list after 'leche'",
+        note="said 13.96-22.88 s, 8.92 s: longer than the longest scene drawn (240 frames)",
     ),
     Control(
-        "turkish_quote_over_four_seconds",
+        "turkish_quote_over_eight_seconds",
+        "F15",
+        "tr_cusco_t3_uc_hayvan",
+        [
+            _i(
+                10,
+                "Ve hikayemizi, dediğim gibi burası bir mimariden, bu harika taş işçiliğinden "
+                "daha fazlası",
+            )
+        ],
+        dropped=[(10, "quote_too_long")],
+        note="said 23.98-33.12 s, 9.14 s",
+    ),
+    Control(
+        "segment_quote_over_eight_seconds",
+        "F15",
+        "tr_fener_stat_teklifi",
+        [
+            _i(
+                13,
+                "Sosyal medyada neden bir anda Fenerbahçe tribünlerinin ve kötü sonuçlarının "
+                "sorumlusu alkol olan taraftarlar gibi gösterilmeye başlandı",
+                mode="segment",
+            )
+        ],
+        dropped=[(13, "quote_too_long")],
+        note="said 50.96-60.30 s, 9.34 s",
+    ),
+    Control(
+        "turkish_quote_over_four_seconds_is_kept",
         "F15",
         "tr_fener_stat_teklifi",
         [_i(5, "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı")],
-        dropped=[(5, "quote_too_long")],
-        note="said 10.82-15.20 s",
+        kept=[5],
+        note="said 10.82-15.20 s, 4.38 s: dropped under the old 4 s cap (KRI-1781)",
     ),
     Control(
-        "segment_quote_over_four_seconds",
+        "segment_quote_over_four_seconds_is_kept",
         "F15",
         "tr_cusco_t2_depremde_inkalar",
         [
@@ -439,8 +468,8 @@ CONTROLS: list[Control] = [
                 length_s=4.0,
             )
         ],
-        dropped=[(10, "quote_too_long")],
-        note="said 20.88-24.90 s, 4.02 s",
+        kept=[10],
+        note="said 20.88-24.90 s, 4.02 s: dropped under the old 4 s cap (KRI-1781)",
     ),
     Control(
         "card_before_the_quote_ends",
