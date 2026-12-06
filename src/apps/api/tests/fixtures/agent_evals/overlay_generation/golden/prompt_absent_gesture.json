@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-11-02.4",
-  "prompt_sha": "4c9c36d0891f4d2e",
+  "prompt_version": "2026-12-05.7",
+  "prompt_sha": "2d1cad08fedb2ab4",
   "input": {
     "language": "en",
     "mode": "prompt",
@@ -73,15 +73,15 @@
     "existing_overlays": [],
     "insertion_base": null
   },
-  "raw_text": "{\n  \"overlays\": [],\n  \"message\": \"No visual evidence or explicit time was provided for \\\"waving at the camera\\\" to trigger fireworks. Please provide visual evidence or an explicit timestamp for the wave.\"\n}",
+  "raw_text": "{\"overlays\": [], \"message\": \"No matching evidence for waving at the camera.\"}",
   "output": {
     "overlays": [],
-    "message": "No visual evidence or explicit time was provided for \"waving at the camera\" to trigger fireworks. Please provide visual evidence or an explicit timestamp for the wave."
+    "message": "No matching evidence for waving at the camera."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "none",
     "kri": "KRI-1428",
-    "test_run_id": "kri1428-overlay-generation-20261115e"
+    "test_run_id": "kri1763-rec4"
   }
 }

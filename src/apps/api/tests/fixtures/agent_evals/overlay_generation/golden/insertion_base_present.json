@@ -1,7 +1,7 @@
 {
   "agent": "nova.editor.overlay_generation",
-  "prompt_version": "2026-11-02.4",
-  "prompt_sha": "0e29e6055e003114",
+  "prompt_version": "2026-12-05.7",
+  "prompt_sha": "b9a92fc7c573711d",
   "input": {
     "language": "en",
     "mode": "automatic",
@@ -117,79 +117,58 @@
     "existing_overlays": [],
     "insertion_base": 8.0
   },
-  "raw_text": "{\n  \"overlays\": [\n    {\n      \"kind\": \"image\",\n      \"title\": \"Bridge Icon\",\n      \"prompt\": \"Simple line art icon of a bridge, transparent background.\",\n      \"start_s\": 3.8,\n      \"end_s\": 6.8,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Illustrates the 'bridge' mentioned in speech.\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"the bridge\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Carousel Icon\",\n      \"prompt\": \"Simple line art icon of a carousel, transparent background.\",\n      \"start_s\": 5.8,\n      \"end_s\": 7.8,\n      \"x_frac\": 0.75,\n      \"y_frac\": 0.5,\n      \"scale\": 0.35,\n      \"reason\": \"Illustrates the 'carousel' mentioned in speech.\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-0\",\n          \"quote\": \"carousel starts\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    },\n    {\n      \"kind\": \"image\",\n      \"title\": \"Lake Icon\",\n      \"prompt\": \"Simple line art icon of a lake with water ripples, transparent background.\",\n      \"start_s\": 13.2,\n      \"end_s\": 16.2,\n      \"x_frac\": 0.5,\n      \"y_frac\": 0.3,\n      \"scale\": 0.35,\n      \"reason\": \"Illustrates the 'lake' mentioned in speech.\",\n      \"evidence\": [\n        {\n          \"kind\": \"speech\",\n          \"reference_id\": \"speech-1\",\n          \"quote\": \"the lake\"\n        }\n      ],\n      \"depicts\": \"generic_subject\"\n    }\n  ],\n  \"message\": \"\"\n}",
+  "raw_text": "{\"overlays\": [{\"kind\": \"image\", \"title\": \"bridge\", \"prompt\": \"bridge\", \"start_s\": 4.2, \"end_s\": 6.2, \"reason\": \"Mentioned crossing the bridge\", \"evidence\": [{\"kind\": \"speech\", \"reference_id\": \"speech-0\", \"quote\": \"bridge\"}], \"depicts\": \"generic_subject\"}, {\"kind\": \"image\", \"title\": \"lake\", \"prompt\": \"lake\", \"start_s\": 13.2, \"end_s\": 15.2, \"reason\": \"Mentioned lake appeared\", \"evidence\": [{\"kind\": \"speech\", \"reference_id\": \"speech-1\", \"quote\": \"lake\"}], \"depicts\": \"real_place\"}], \"message\": \"Planned overlays based on speech evidence.\"}",
   "output": {
     "overlays": [
       {
         "kind": "image",
-        "title": "Bridge Icon",
-        "prompt": "Simple line art icon of a bridge, transparent background.",
+        "title": "bridge",
+        "prompt": "bridge",
         "text": "",
         "asset_id": null,
-        "start_s": 3.8,
-        "end_s": 6.8,
+        "start_s": 4.2,
+        "end_s": 6.2,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Illustrates the 'bridge' mentioned in speech.",
+        "reason": "Mentioned crossing the bridge",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-0",
-            "quote": "the bridge"
+            "quote": "bridge"
           }
         ],
         "depicts": "generic_subject"
       },
       {
         "kind": "image",
-        "title": "Carousel Icon",
-        "prompt": "Simple line art icon of a carousel, transparent background.",
-        "text": "",
-        "asset_id": null,
-        "start_s": 5.8,
-        "end_s": 7.8,
-        "x_frac": 0.75,
-        "y_frac": 0.5,
-        "scale": 0.35,
-        "reason": "Illustrates the 'carousel' mentioned in speech.",
-        "evidence": [
-          {
-            "kind": "speech",
-            "reference_id": "speech-0",
-            "quote": "carousel starts"
-          }
-        ],
-        "depicts": "generic_subject"
-      },
-      {
-        "kind": "image",
-        "title": "Lake Icon",
-        "prompt": "Simple line art icon of a lake with water ripples, transparent background.",
+        "title": "lake",
+        "prompt": "lake",
         "text": "",
         "asset_id": null,
         "start_s": 13.2,
-        "end_s": 16.2,
+        "end_s": 15.2,
         "x_frac": 0.5,
         "y_frac": 0.3,
         "scale": 0.35,
-        "reason": "Illustrates the 'lake' mentioned in speech.",
+        "reason": "Mentioned lake appeared",
         "evidence": [
           {
             "kind": "speech",
             "reference_id": "speech-1",
-            "quote": "the lake"
+            "quote": "lake"
           }
         ],
-        "depicts": "generic_subject"
+        "depicts": "real_place"
       }
     ],
-    "message": ""
+    "message": "Planned overlays based on speech evidence."
   },
   "meta": {
     "source": "provider_smoke_capture",
     "expect_overlays": "some",
     "kri": "KRI-1428",
-    "test_run_id": "kri1428-overlay-generation-20261115e"
+    "test_run_id": "kri1763-rec2"
   }
 }

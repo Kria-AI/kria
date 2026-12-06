@@ -4170,6 +4170,16 @@
    "app/kria/scene_chat.py",
    "“{title}” is no longer in your video, so it can't be changed.",
    "“{title}” artık videonda değil, bu yüzden değiştirilemiyor."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Your background photo or video is still being prepared, so your video wasn't made yet. Your edit and footage are saved.",
+   "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı."
+  ],
+  [
+   "app/services/job_failure_reasons.py",
+   "Your background photo or video is still being prepared, so your video wasn't made yet. Your edit and footage are saved. Try again in a minute, or pick a different background.",
+   "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Bir dakika sonra tekrar dene ya da farklı bir arka plan seç."
   ]
  ],
  "retired": [

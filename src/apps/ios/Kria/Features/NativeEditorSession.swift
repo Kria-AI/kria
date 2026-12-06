@@ -2380,6 +2380,8 @@ enum EditorOpenIntent { case warm, open }
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-saved-visuals")
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-generation-count")
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-registrations")
+                OverlayPhotoFixture.reset()
+                UserDefaults.standard.removeObject(forKey: "gameday-fixture-placement")
                 for key in UserDefaults.standard.dictionaryRepresentation().keys {
                     if key.hasPrefix("overlay-plan.overlay-ui-fixture.") {
                         UserDefaults.standard.removeObject(forKey: key)
@@ -4506,7 +4508,7 @@ enum EditorOpenIntent { case warm, open }
                 defaultsKey: ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-import")
                     ? NativeEditorUITestCommitTransport.splitImportRecoveryKey : "gameday-fixture-placement",
                 sessionConfiguration: ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-split-import")
-                    ? NativeEditorUITestCommitTransport.uploadConfiguration() : .ephemeral)
+                    || OverlayPhotoFixture.isOn ? NativeEditorUITestCommitTransport.uploadConfiguration() : .ephemeral)
             if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays"),
                let api, let itemID, let sourceResolver, !document.visualBlocks.isEmpty {
                 let library = try await api.visuals(itemID: itemID)
@@ -7892,6 +7894,12 @@ enum EditorOpenIntent { case warm, open }
     }
 
     var overlayGenerationAPI: (any KriaAPIClient)? { api }
+
+    /// Where a picked real photo is uploaded: the uploader and ids a pasted picture uses.
+    var overlayPhotoUploadTarget: (uploads: BackgroundUploadCoordinator, projectID: UUID, itemID: String)? {
+        guard let mediaUploads, let itemID else { return nil }
+        return (mediaUploads, threadID ?? projectID, itemID)
+    }
 
     var canGenerateOverlayPlan: Bool { rendersOnDevice && canImportVisuals }
 

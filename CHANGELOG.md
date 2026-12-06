@@ -2,6 +2,86 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.161.0] - 2026-12-06
+
+### Fixed
+- fix(ios): "Let Kria choose" uses the editor's own segments so one tap selects it (KRI-1755) (#2697) <!-- release-pr: 2697 -->
+
+## [0.91.160.0] - 2026-12-06
+
+### Changed
+- v0.91.160.0 feat: keep iPhone previews visible and loading feedback subtle (#2711) <!-- release-pr: 2711 -->
+
+## [0.91.159.0] - 2026-12-06
+
+### Changed
+- KRI-1728: name copy-catalog conflicts by function, run the catalog check in preship (#2690) <!-- release-pr: 2690 -->
+
+## [0.91.158.0] - 2026-12-06
+
+### Changed
+- fix(editor): return Save conflicts after transaction rollback (KRI-1367) (#2709) <!-- release-pr: 2709 -->
+
+## [0.91.157.0] - 2026-12-06
+
+### Changed
+- fix(kria): chat waits for a Save the iPhone is still rendering (KRI-1776) (#2708) <!-- release-pr: 2708 -->
+
+## [0.91.156.0] - 2026-12-06
+
+### Changed
+- fix: supply draft visual sources to phone preview (KRI-1772) (#2707) <!-- release-pr: 2707 -->
+
+## [0.91.155.0] - 2026-12-06
+
+### Changed
+- Keep the editor AI chat drawn after Send (KRI-1770) (#2688) <!-- release-pr: 2688 -->
+
+## [0.91.154.0] - 2026-12-06
+
+### Changed
+- fix(talking): wait for a background still processing at render start (KRI-1758) (#2693) <!-- release-pr: 2693 -->
+
+## [0.91.153.0] - 2026-12-06
+
+### Fixed
+- fix(plan-feed): show Talking prep progress instead of 'Planning · 0 of 8' (KRI-1765) (#2691) <!-- release-pr: 2691 -->
+
+## [0.91.152.0] - 2026-12-06
+
+### Fixed
+- fix(autoplace): stop paid re-analysis of accepted generated images (KRI-1726) (#2686) <!-- release-pr: 2686 -->
+
+## [0.91.151.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for the iPhone render models (KRI-1724) (#2706) <!-- release-pr: 2706 -->
+
+## [0.91.150.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for kria_turns and resync coverage (KRI-1724) (#2692) <!-- release-pr: 2692 -->
+
+## [0.91.149.0] - 2026-12-06
+
+### Changed
+- docs(ci): why main-push iOS Mac-minutes rose after KRI-1534 (KRI-1762) (#2699) <!-- release-pr: 2699 -->
+
+## [0.91.148.0] - 2026-12-06
+
+### Changed
+- docs(ci): live before/after for the Mac rule and API shards (KRI-1548) (#2679) <!-- release-pr: 2679 -->
+
+## [0.91.147.0] - 2026-12-05
+
+### Changed
+- Fix Talking draft preview with a video background (#2705) <!-- release-pr: 2705 -->
+
+## [0.91.146.0] - 2026-12-05
+
+### Changed
+- feat(overlays): clearer planned pictures, and real photos for named people and places (KRI-1761, KRI-1763) (#2680) <!-- release-pr: 2680 -->
+
 ## [0.91.145.0] - 2026-12-05
 
 ### Changed

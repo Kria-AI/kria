@@ -195,7 +195,7 @@ struct RootView: View {
             } else {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-native-library-audit"), auth.isSignedIn {
-                ProgressView("Checking video formats…").task { await NativeLibraryAudit.run(api: KriaAPI()) }
+                KriaWorkStatus(title: String(localized: "Checking video formats…")).task { await NativeLibraryAudit.run(api: KriaAPI()) }
                     .onAppear { UIApplication.shared.isIdleTimerDisabled = true }
                     .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
             }

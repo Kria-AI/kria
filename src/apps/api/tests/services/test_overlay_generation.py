@@ -1487,7 +1487,9 @@ def test_a_trimmed_phone_talking_edit_does_not_reuse_the_saved_word_times():
     assert _speech(job, variant, item, body) == []
 
 
-def _plan_through_route(monkeypatch, protocol, picture_prompt=None):
+def _plan_through_route(
+    monkeypatch, protocol, picture_prompt=None, depicts="generic_subject", mode=None
+):
     """POST /overlay-plan for a 12-sentence phone Talking edit. The planner stands in for the
     model: it answers one native text row per spoken sentence and records what it was asked."""
     import contextlib
@@ -1508,6 +1510,8 @@ def _plan_through_route(monkeypatch, protocol, picture_prompt=None):
 
     job, variant, item, body, _ = _phone_talking_edit([(0.0, 0.455)], cue_count=12)
     job.status = "ready"
+    if mode == "prompt":
+        body = body.model_copy(update={"mode": "prompt", "prompt": "Show the people I name"})
     asked = []
 
     class Planner:
@@ -1521,7 +1525,7 @@ def _plan_through_route(monkeypatch, protocol, picture_prompt=None):
                 overlays=[
                     dict(
                         **(
-                            dict(kind="image", depicts="generic_subject", prompt=picture_prompt)
+                            dict(kind="image", depicts=depicts, prompt=picture_prompt)
                             if picture_prompt
                             else dict(kind="text", text=row["quote"])
                         ),
@@ -1649,3 +1653,232 @@ def test_a_picture_with_no_readable_gap_is_still_dropped(existing):
 
 def test_a_requested_picture_is_not_moved_off_the_requested_moment():
     assert _place_coffee([dict(start_s=0.0, end_s=1.8)], prompt="coffee", end_s=4.0) == []
+
+
+# ── Real photos for named people and places (KRI-1763) ───────────────────────
+#
+# Failure modes, written before the code:
+#   1. A build or account without photos gets `photo_subject` (or a null key).
+#   2. Automatic mode without photos still shows an invented face.
+#   3. A dropped face keeps its time, so the next picture is lost with it.
+#   4. A creator's own request for a person is dropped.
+#   5. The creator's own library photo is treated as an invented face.
+#   6. A named place is dropped, or gets no `photo_subject`.
+#   7. The subject name keeps "portrait"/"photo", or loses part of a real name.
+#   8. Fields shipped builds rely on (`asset_id: null`) disappear from rows.
+
+
+def _named_rows(*rows):
+    base = proposal().overlays[0].model_dump()
+    return OverlayPlanOutput(overlays=[{**base, **row} for row in rows])
+
+
+def _materialize_named(raw, named, **kwargs):
+    notices: list[str] = []
+    rows = materialize_overlays(
+        raw, evidence(), [], duration_s=8, prompt="", notices=notices, named=named, **kwargs
+    )
+    return rows, notices
+
+
+@pytest.mark.parametrize("depicts, kind", [("real_person", "person"), ("real_place", "place")])
+def test_a_named_subject_carries_its_name_and_kind_beside_the_ai_prompt(depicts, kind):
+    raw = proposal(depicts=depicts, title="Ada Lovelace portrait", prompt="Ada Lovelace")
+    [row], notices = _materialize_named(raw, "photos")
+    assert row.model_dump(mode="json")["photo_subject"] == {"name": "Ada Lovelace", "kind": kind}
+    assert row.prompt == "Ada Lovelace" and row.kind == "image" and notices == []
+
+
+@pytest.mark.parametrize(
+    "title, name",
+    [
+        ("Marie Curie photo", "Marie Curie"),
+        ("Marie Curie's portrait", "Marie Curie"),
+        ("Marie Curie - headshot", "Marie Curie"),
+        ("Marie Curie (photo)", "Marie Curie"),
+        ("Portrait of Marie Curie", "Marie Curie"),
+        ("Galata Kulesi fotoğrafı", "Galata Kulesi"),
+        ("St. Paul's", "St. Paul's"),
+        ("Man Ray", "Man Ray"),
+    ],
+)
+def test_the_subject_name_is_the_title_without_picture_words(title, name):
+    [row], _ = _materialize_named(proposal(depicts="real_person", title=title), "photos")
+    assert row.photo_subject.name == name
+
+
+@pytest.mark.parametrize("depicts", ["generic_subject", "brand_or_logo", None])
+def test_ideas_objects_and_marks_never_offer_photos(depicts):
+    [row], _ = _materialize_named(proposal(depicts=depicts), "photos")
+    assert "photo_subject" not in row.model_dump(mode="json")
+
+
+def test_a_row_without_a_subject_omits_the_key_and_keeps_its_other_nulls():
+    [row], _ = _materialize_named(proposal(), "ai")
+    dumped = row.model_dump(mode="json")
+    assert "photo_subject" not in dumped and dumped["asset_id"] is None
+
+
+def test_without_photos_an_automatic_face_is_left_out_and_frees_its_moment():
+    raw = _named_rows(
+        {"depicts": "real_person", "title": "Ada Lovelace"},
+        {"title": "Coffee", "start_s": 1.5, "end_s": 3.5},
+    )
+    rows, notices = _materialize_named(raw, "leave_out_people")
+    assert [row.title for row in rows] == ["Coffee"]
+    assert notices == ["Pictures of real people were left out."]
+
+
+def test_without_photos_a_place_stays_an_ordinary_ai_picture():
+    rows, notices = _materialize_named(proposal(depicts="real_place"), "leave_out_people")
+    assert len(rows) == 1 and rows[0].photo_subject is None and notices == []
+
+
+def test_the_creators_own_library_photo_is_never_left_out():
+    raw = proposal(
+        kind="library_asset", asset_id="a1", prompt="", depicts="real_person", title="Ada"
+    )
+    rows = materialize_overlays(
+        raw,
+        evidence(),
+        [dict(asset_id="a1", kind="image")],
+        duration_s=8,
+        prompt="",
+        named="leave_out_people",
+    )
+    assert [row.asset_id for row in rows] == ["a1"] and rows[0].photo_subject is None
+
+
+def _plan_a_person(monkeypatch, *, protocol, enabled, mode="automatic"):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "photo_overlays_enabled", enabled)
+    overlays, _ = _plan_through_route(
+        monkeypatch,
+        protocol=protocol,
+        picture_prompt="A person",
+        depicts="real_person",
+        mode=mode,
+    )
+    return overlays
+
+
+def test_a_photo_capable_build_gets_the_subject_when_the_flag_is_on(monkeypatch):
+    from app.services.client_protocol import PHOTO_OVERLAYS_PROTOCOL
+
+    overlays = _plan_a_person(monkeypatch, protocol=PHOTO_OVERLAYS_PROTOCOL, enabled=True)
+    assert overlays
+    assert all(row["photo_subject"]["kind"] == "person" for row in overlays)
+
+
+@pytest.mark.parametrize("builds_back, enabled", [(1, True), (0, False)])
+def test_an_older_build_or_the_flag_off_gets_no_faces_in_automatic_mode(
+    monkeypatch, builds_back, enabled
+):
+    from app.services.client_protocol import PHOTO_OVERLAYS_PROTOCOL
+
+    overlays = _plan_a_person(
+        monkeypatch, protocol=PHOTO_OVERLAYS_PROTOCOL - builds_back, enabled=enabled
+    )
+    assert overlays == []
+
+
+def test_a_requested_person_is_still_an_ai_picture_without_photos(monkeypatch):
+    from app.services.client_protocol import PHOTO_OVERLAYS_PROTOCOL
+
+    overlays = _plan_a_person(
+        monkeypatch, protocol=PHOTO_OVERLAYS_PROTOCOL - 1, enabled=True, mode="prompt"
+    )
+    assert overlays and all("photo_subject" not in row for row in overlays)
+
+
+# ── A person named while the opening title is on screen ──────────────────────
+#
+# Failure modes, written before the code:
+#   1. The picture is dropped because its word falls under the title.
+#   2. Moved, it still covers the title, or the next overlay.
+#   3. It arrives so late it no longer belongs to what is being said.
+#   4. It takes the moment of a picture that fits where it was spoken.
+#   5. A requested moment is moved.
+#   6. It is pushed across the Carousel insertion or past the end of the video.
+
+
+def _title(end_s, start_s=0.0):
+    from app.services.overlay_generation import occupied_intervals
+
+    return occupied_intervals(
+        dict(text_elements=[dict(id="title", start_s=start_s, end_s=end_s)]), 30
+    )
+
+
+def _under_title(existing, *, prompt="", duration_s=30, insertion_base=None, **changes):
+    return materialize_overlays(
+        proposal(**{"start_s": 1.25, "end_s": 3.25, **changes}),
+        evidence(),
+        [],
+        duration_s=duration_s,
+        prompt=prompt,
+        existing_overlays=existing,
+        insertion_base=insertion_base,
+        notices=[],
+    )
+
+
+def test_a_picture_spoken_under_the_opening_title_waits_for_the_title_to_end():
+    rows = _under_title(_title(4.0))
+    assert [(r.start_s, r.end_s) for r in rows] == [(4.0, 6.5)]
+
+
+def test_a_title_that_starts_just_after_the_word_is_waited_out_too():
+    rows = _under_title(_title(3.0, start_s=1.6))
+    assert [(r.start_s, r.end_s) for r in rows] == [(3.0, 5.5)]
+
+
+def test_a_picture_is_not_kept_when_the_title_runs_too_long_after_the_word():
+    assert _under_title(_title(6.0)) == []
+
+
+def test_a_waiting_picture_stops_before_the_next_overlay():
+    rows = _under_title(_title(4.0) + [dict(start_s=5.8, end_s=7.0)])
+    assert [(r.start_s, r.end_s) for r in rows] == [(4.0, 5.8)]
+
+
+def test_a_waiting_picture_with_no_room_after_the_title_is_dropped():
+    assert _under_title(_title(4.0) + [dict(start_s=4.5, end_s=7.0)]) == []
+
+
+def test_a_waiting_picture_never_takes_the_moment_of_one_spoken_then():
+    facts = evidence() + [
+        dict(kind="speech", reference_id="speech-1", quote="kahve", start_s=4.5, end_s=5.0)
+    ]
+    raw = _named_rows(
+        {"title": "Under title", "start_s": 1.25, "end_s": 3.25},
+        {
+            "title": "On time",
+            "start_s": 4.5,
+            "end_s": 6.5,
+            "evidence": [dict(kind="speech", reference_id="speech-1", quote="kahve")],
+        },
+    )
+    rows = materialize_overlays(
+        raw, facts, [], duration_s=30, prompt="", existing_overlays=_title(4.0), notices=[]
+    )
+    assert [(r.title, r.start_s) for r in rows] == [("On time", 4.5)]
+
+
+def test_a_requested_picture_is_not_moved_past_the_title():
+    assert _under_title(_title(4.0), prompt="coffee") == []
+
+
+def test_a_waiting_picture_does_not_cross_the_carousel_or_the_end():
+    assert _under_title(_title(4.0), insertion_base=4.5) == []
+    assert _under_title(_title(4.0), duration_s=5) == []
+
+
+def test_a_picture_does_not_wait_for_another_picture_or_clip():
+    from app.services.overlay_generation import occupied_intervals
+
+    block = occupied_intervals(
+        dict(visual_blocks=[dict(id="b", kind="montage", start_s=0.0, end_s=4.0)])
+    )
+    assert _under_title(block) == []
