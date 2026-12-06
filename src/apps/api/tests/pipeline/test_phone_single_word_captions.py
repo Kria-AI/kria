@@ -280,7 +280,10 @@ def _ink_width(word: str, family: str, px: float) -> float:
     from app.pipeline.phone_captions import _caption_font
 
     face = cloud._resolve_typeface_for_overlay({"text": word, "font_family": family}).typeface
-    return cloud._measure_line(_caption_font(face, px), word, 0.0)
+    font = _caption_font(face, px)
+    # Unhinted, like CoreText: FreeType (Linux CI) would round every glyph advance.
+    font.setLinearMetrics(True)
+    return cloud._measure_line(font, word, 0.0)
 
 
 @pytest.mark.parametrize("highlight", [True, False])

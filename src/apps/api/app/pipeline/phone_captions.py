@@ -1311,8 +1311,14 @@ def _single_word_px(
     shaped = needs_text_shaping(word)
 
     def width(px: int) -> float:
+        # Linear (unhinted) advances: CoreText measures a word that way, and so does Skia
+        # on macOS. FreeType on the Linux workers otherwise rounds each glyph's advance to
+        # a whole pixel, so a 24-letter word measured ~2 px wider there and fitted 1 px
+        # smaller than the iPhone preview (Anybody 27 vs 26 px at a 540 px box).
+        font = _caption_font(typeface, px)
+        font.setLinearMetrics(True)
         spacing = cloud._overlay_letter_spacing_px(overlay, px)
-        return cloud._measure_line(_caption_font(typeface, px), word, spacing, shape_text=shaped)
+        return cloud._measure_line(font, word, spacing, shape_text=shaped)
 
     size = cloud._resolve_font_size_px(overlay)
     box = cloud._overlay_max_width_px(overlay, canvas)
