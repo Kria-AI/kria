@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.158.0] - 2026-12-06
+
+### Changed
+- fix(editor): return Save conflicts after transaction rollback (KRI-1367) (#2709) <!-- release-pr: 2709 -->
+
 ## [0.91.157.0] - 2026-12-06
 
 ### Changed
