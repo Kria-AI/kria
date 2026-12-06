@@ -788,7 +788,7 @@ private struct SceneWordField: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .overlay {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(refusal != nil ? KriaColor.failureText : focused ? KriaColor.ink : KriaColor.border,
+                        .strokeBorder(refusal != nil ? KriaColor.failureText : focused ? KriaColor.border : KriaColor.line,
                                       lineWidth: focused ? 2 : 1)
                         .allowsHitTesting(false)
                 }
