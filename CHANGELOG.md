@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.163.0] - 2026-12-06
+
+### Fixed
+- fix(overlays): Turkish i-case folds alike in overlay speech evidence (KRI-1721) (#2685) <!-- release-pr: 2685 -->
+
 ## [0.91.162.0] - 2026-12-06
 
 ### Changed
