@@ -30,6 +30,9 @@ B13 The worker's start (interpreter + OpenCV load + open + seek, one long step b
     first line) is held to the between-lines quiet window, so a cold or starved machine
     stops it before it has said anything. (Found by the throttled runs: at 10% CPU on an
     already overloaded Mac, one run went 20 s quiet before its first anchor.)
+B14 The worker closes stdout and stays alive: the reader sees EOF, the parent then waits
+    for the exit with no bound and the deadline no longer holds; the child must still be
+    killed and reaped. (Tadic's review of #2702.)
 
 The fakes below stand in for the subprocess only (its timing is what is under test); the
 real worker's heartbeat (B4) is checked against the real worker on real decoded video.
@@ -75,6 +78,8 @@ for _ in range(plan.get("heartbeats", 0)):
 for index, at_s in enumerate(spec["anchors_s"]):
     if index == plan.get("hang_at"):
         time.sleep(3600)
+    if index == plan.get("close_stdout_at"):
+        sys.stdout.flush(); os.close(1); time.sleep(3600)
     if index == plan.get("crash_at"):
         sys.stderr.write("decoder exploded"); sys.stderr.flush(); sys.exit(3)
     time.sleep(plan.get("gap_s", 0.0))
@@ -242,6 +247,41 @@ def test_an_interrupted_parent_still_stops_the_worker(monkeypatch, tmp_path: Pat
         signal.signal(signal.SIGUSR1, previous)
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
+
+
+@pytest.mark.parametrize(
+    ("bound", "stall_s", "max_s", "stalled"),
+    [("deadline", 30.0, 2.0, False), ("quiet window", 1.0, 30.0, True)],
+)
+def test_a_worker_that_closes_stdout_and_hangs_is_held_to_its_bound(
+    monkeypatch, tmp_path: Path, bound: str, stall_s: float, max_s: float, stalled: bool
+):
+    """B14: after EOF the wait for the exit is bounded too, and the child is reaped."""
+    monkeypatch.setattr(object_track, "_START_S", 30.0)
+    monkeypatch.setattr(object_track, "_STALL_S", stall_s)
+    monkeypatch.setattr(object_track, "_MAX_TIMEOUT_S", max_s)
+    pid_file = tmp_path / "pid"
+    _fake(monkeypatch, close_stdout_at=3, pid_file=str(pid_file))
+    limit_s = min(stall_s, max_s)
+    result: dict = {}
+    # Run in a thread so a parent that waits past its bound fails this test instead of
+    # hanging it (and the fake is killed here rather than leaked).
+    parent = threading.Thread(target=lambda: result.update(track=_track(1.0)), daemon=True)
+    started = time.monotonic()
+    parent.start()
+    parent.join(timeout=limit_s + 8.0)
+    pid = int(pid_file.read_text())
+    if parent.is_alive():
+        os.kill(pid, signal.SIGKILL)
+        parent.join(timeout=10)
+        pytest.fail(f"the parent waited past its {bound} on a worker that closed stdout")
+    assert time.monotonic() - started < limit_s + 8.0
+    track = result["track"]
+    assert track.receipt["timed_out"] is True and track.receipt["stalled"] is stalled
+    assert track.status == "unverified" and track.receipt["tracked"] == 3
+    assert "worker_error" not in track.receipt, "our own stop is not a worker error"
+    with pytest.raises(ProcessLookupError):  # reaped: not even a zombie is left
+        os.kill(pid, 0)
 
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")

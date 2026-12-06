@@ -179,6 +179,15 @@ def _run_worker(
                     if line is None:
                         break
                     said.append(line)
+                if not timed_out:
+                    # EOF is not the exit: a worker that closes stdout and stays alive is
+                    # held to the same quiet window and deadline while it exits.
+                    left = deadline - time.monotonic()
+                    quiet_s = stall_s if said else start_s
+                    try:
+                        process.wait(timeout=max(0.0, min(quiet_s, left)))
+                    except subprocess.TimeoutExpired:
+                        timed_out, stalled = True, quiet_s < left
             except BaseException:
                 # Celery's soft time limit (or any error) raised while waiting: never
                 # leave the worker running, as `subprocess.run` never did.
