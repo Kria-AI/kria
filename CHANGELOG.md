@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.159.0] - 2026-12-06
+
+### Changed
+- KRI-1728: name copy-catalog conflicts by function, run the catalog check in preship (#2690) <!-- release-pr: 2690 -->
+
 ## [0.91.158.0] - 2026-12-06
 
 ### Changed
