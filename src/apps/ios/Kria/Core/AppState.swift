@@ -735,10 +735,13 @@ enum WorkspaceDestination: Equatable, Sendable {
     /// "Review in chat"): selects that project, then asks the workspace to close the
     /// gallery and show it. `deviceRender`: the edit's own phone render, kept in view there.
     func openCreationThread(_ threadID: UUID?, deviceRender: DeviceRenderKey? = nil) async {
+        let owner = projectsOwner
         if let threadID {
             if let known = projects.first(where: { $0.id == threadID }) {
                 selectProject(known)
             } else if let thread = try? await api.project(threadID: threadID) {
+                // Asked for by an account that has since signed out (KRI-1687): not the new account's to list or open.
+                guard owner == projectsOwner else { return }
                 let project = thread.summary
                 if !projects.contains(where: { $0.id == project.id }) { projects.insert(project, at: 0) }
                 selectProject(project)
@@ -857,12 +860,17 @@ enum WorkspaceDestination: Equatable, Sendable {
         try? cache?.upsert(fetched)
         try? cache?.removeProjects(before.map(\.id).filter { id in !projects.contains { $0.id == id } })
     }
+    /// A chat's newer state from a rename or a chat screen's read, into the list and the phone's copy. A chat the list
+    /// doesn't have is added only when it is the one on screen (opened from a notification before the list had it). That
+    /// keeps a late answer for another account's chat out (KRI-1687): after an account switch the list and the selection
+    /// are the new account's, and chat ids are never shared between accounts.
     func updateProject(_ project: ProjectSummary) {
         guard !deletedProjectIDs.contains(project.id) else { return }
         if let index = projects.firstIndex(where: { $0.id == project.id }) {
             guard project.serverRevision >= projects[index].serverRevision else { return }
             projects[index] = project
         } else {
+            guard selectedProject?.id == project.id else { return }
             projects.insert(project, at: 0)
         }
         if selectedProject?.id == project.id { selectedProject = project }
