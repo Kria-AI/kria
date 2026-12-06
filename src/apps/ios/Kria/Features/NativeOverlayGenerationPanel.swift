@@ -122,11 +122,9 @@ struct NativeOverlayGenerationPanel: View {
                     apiOverride: session.overlayGenerationAPI)
             } else {
                 if plan == nil || revisingPlan {
-                    Picker("Generation mode", selection: $mode) {
-                        Text("Follow my prompt").tag(OverlayGenerationMode.prompt)
-                        Text("Let Kria choose").tag(OverlayGenerationMode.automatic)
-                    }.pickerStyle(.segmented).disabled(busy)
-                        .accessibilityIdentifier("overlay-generation-mode")
+                    NativeEditorPanelTabs(tabs: OverlayGenerationMode.allCases, selection: $mode, accessibilityPrefix: "overlay-generation-mode",
+                        title: { $0 == .prompt ? String(localized: "Follow my prompt") : String(localized: "Let Kria choose") })
+                        .disabled(busy)
                     if mode == .prompt {
                         TextField("Show a football icon when I mention the match", text: $prompt, axis: .vertical)
                             .lineLimit(2...4).padding(14)

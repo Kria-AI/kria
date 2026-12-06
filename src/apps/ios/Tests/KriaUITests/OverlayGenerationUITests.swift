@@ -44,8 +44,7 @@ import XCTest
         add(timelineShot)
         visuals.tap()
         XCTAssertTrue(app.buttons["native-editor-add-visual-fixture-set-image-3"].isSelected)
-        let tabs = app.segmentedControls.firstMatch
-        tabs.buttons.element(boundBy: 1).tap()
+        app.buttons["visuals-library-tab-inVideo"].tap()
         XCTAssertTrue(app.buttons["visuals-placement-" + firstID].exists)
         XCTAssertTrue(app.buttons["visuals-placement-5E700000-0000-4000-8000-000000000002"].exists)
         XCTAssertFalse(app.buttons["visuals-view-placements"].exists)
@@ -99,7 +98,7 @@ import XCTest
         app.buttons["native-editor-tool-visuals"].tap()
         if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        app.buttons["overlay-generation-mode-tab-automatic"].tap()
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
         let notice = app.staticTexts["overlay-generation-message"]
@@ -124,7 +123,7 @@ import XCTest
         if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["native-editor-generate-media"].tap()
         // Automatic mode needs no prompt, so only the account gate can keep Plan disabled.
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        app.buttons["overlay-generation-mode-tab-automatic"].tap()
         let retry = app.buttons["overlay-generation-availability-retry"]
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
         for _ in 0..<4 where !retry.exists { scroll.swipeUp() }
@@ -155,7 +154,7 @@ import XCTest
         app.buttons["native-editor-tool-visuals"].tap()
         if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        app.buttons["overlay-generation-mode-tab-automatic"].tap()
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
@@ -190,7 +189,7 @@ import XCTest
         app.buttons["native-editor-tool-visuals"].tap()
         if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        app.buttons["overlay-generation-mode-tab-automatic"].tap()
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
 
@@ -503,8 +502,7 @@ import XCTest
         if app.buttons["native-editor-add-another-visual"].exists {
             app.buttons["native-editor-add-another-visual"].tap()
         }
-        let inVideo = app.segmentedControls.buttons.matching(NSPredicate(format: "label BEGINSWITH 'In video'")).firstMatch
-        inVideo.tap()
+        app.buttons["visuals-library-tab-inVideo"].tap()
         app.buttons["visuals-placement-DCC14763-5702-4AE3-8510-8C72845E6B15"].tap()
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 5))
         app.buttons["native-editor-visuals-done"].tap()
@@ -547,7 +545,7 @@ import XCTest
             ? app.textFields["overlay-generation-prompt"] : app.textViews["overlay-generation-prompt"]
         input.tap()
         input.typeText("Show 10 when I say number ten")
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        app.buttons["overlay-generation-mode-tab-automatic"].tap()
         XCTAssertFalse(input.exists)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()

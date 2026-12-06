@@ -5,6 +5,7 @@ import SwiftUI
 struct NativeVisualPanel: View {
     @Environment(\.nativeEditorPanelLifecycle) private var panelLifecycle
     @State private var lifecycleOwner = UUID()
+    private enum LibraryTab: String, CaseIterable { case available, inVideo }
     enum Tab: String, CaseIterable { case edit = "Edit", animation = "Animation" }
     enum Category: String, CaseIterable { case media = "Media", cards = "Text cards", motion = "Motion", camera = "Camera FX", transitions = "Transitions" }
     @ObservedObject var session: NativeEditorSession
@@ -343,10 +344,11 @@ struct NativeVisualPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             if hasLibraryContent {
                 HStack(spacing: 6) {
-                    Picker("Visuals", selection: Binding(get: { inVideo }, set: { inVideo = $0 })) {
-                        Text("Available").tag(false)
-                        Text("In video · \(placedItems.count)").tag(true)
-                    }.pickerStyle(.segmented)
+                    NativeEditorPanelTabs(tabs: LibraryTab.allCases,
+                        selection: Binding(get: { inVideo ? .inVideo : .available }, set: { inVideo = $0 == .inVideo }),
+                        accessibilityPrefix: "visuals-library", title: { tab in
+                            tab == .available ? String(localized: "Available") : String(localized: "In video · \(placedItems.count)")
+                        })
                     if availableCategories.count > 1 { toolsMenu }
                 }.id("visual-library-tabs")
                 if adding { sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true)) }
