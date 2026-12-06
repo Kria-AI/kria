@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.154.0] - 2026-12-06
+
+### Changed
+- fix(talking): wait for a background still processing at render start (KRI-1758) (#2693) <!-- release-pr: 2693 -->
+
 ## [0.91.153.0] - 2026-12-06
 
 ### Fixed
