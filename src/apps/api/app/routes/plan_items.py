@@ -7904,6 +7904,7 @@ async def editor_commit_item(
     every other 4xx/5xx (409 stale head, 426 client update, 503, ...) logs
     ``editor_commit_refused``.
     """
+    owner_id = user.id  # Rollback expires the authenticated user.
     try:
         return await _editor_commit_item(item_id, variant_id, body, user, db, native_client)
     except HTTPException as exc:
@@ -7937,7 +7938,7 @@ async def editor_commit_item(
                     "code": code,
                     "recovery": _editor_commit_problem_recovery(code),
                     "current_base_generation": await _current_base_generation(
-                        item_id, variant_id, user.id, db
+                        item_id, variant_id, owner_id, db
                     ),
                 },
             },
