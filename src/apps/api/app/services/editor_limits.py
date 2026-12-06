@@ -81,6 +81,15 @@ PLAYBACK_RATE_MAX = 4.0
 ANIMATION_SPEED_MIN = 0.25
 ANIMATION_SPEED_MAX = 3
 
+# KRI-1779: a phone caption's size in output pixels of a 1080-wide frame (`caption_size_px`,
+# `caption_meta.size_px` and a line's own `size_px`). Up to KRI-1779 the top was
+# `CAPTION_SIZE_EARLIER_MAX_PX`: chat stays there for an app build whose editor stops there
+# (`client_protocol.chat_caption_size_max_px`), and the editor's size slider keeps that range on
+# most of its track so the usual sizes stay as easy to pick.
+CAPTION_SIZE_MIN_PX = 36
+CAPTION_SIZE_MAX_PX = 240
+CAPTION_SIZE_EARLIER_MAX_PX = 160
+
 # A text piece may be as short as one output frame: the least the video can show.
 MIN_TEXT_PIECE_S = FRAME_S
 # Window edges are rounded to the microsecond, so a piece sized to exactly `MIN_TEXT_PIECE_S` can

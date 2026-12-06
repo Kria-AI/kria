@@ -271,7 +271,7 @@ import CoreImage
     }
 
     func testCaptionSizeAndPositionReachTheNativeRecipeAtBoundarySizes() throws {
-        for size in [36.0, 78, 150, 160] {
+        for size in [36.0, 78, 150, 160, 200, EditorLimits.captionSizePx.upperBound] {
             let layers = try cueLayers(meta: [
                 "size_px": .number(78),
                 "appearance": .object([

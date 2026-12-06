@@ -1542,7 +1542,7 @@
             "size_px": {
               "anyOf": [
                 {
-                  "maximum": 160,
+                  "maximum": 240,
                   "minimum": 36,
                   "type": "integer"
                 },
@@ -1968,7 +1968,7 @@
             "size_px": {
               "anyOf": [
                 {
-                  "maximum": 160,
+                  "maximum": 240,
                   "minimum": 36,
                   "type": "integer"
                 },

@@ -1,3 +1,4 @@
+import KriaMediaEngine
 import SwiftUI
 
 /// The Paper inspector shell keeps the preview visible while controls scroll.
@@ -533,13 +534,15 @@ struct NativeCaptionPanel: View {
             let size = Int(session.captionStyleSize(styleScope))
             NativeLabeledSlider(
                 session: session, title: String(localized: "Size"), accessibilityName: String(localized: "Caption font size in output pixels"),
+                // The slider moves along `CaptionSize`'s track, not straight pixels: the usual sizes keep most of it.
                 value: Binding(
-                    get: { session.captionStyleSize(styleScope) },
-                    set: { value in
+                    get: { CaptionSize.sliderPosition(of: session.captionStyleSize(styleScope)) },
+                    set: { position in
+                        let value = CaptionSize.size(atSliderPosition: position)
                         if session.offersCaptionStyleScope { session.setCaptionStyleSize(styleScope, size: value) }
                         else { session.setCaptionSize(value) }
                     }),
-                in: 36...160, step: 1, valueText: "\(size)", accessibilityValue: String(localized: "\(size) pixels"),
+                in: 0...1, valueText: "\(size)", accessibilityValue: String(localized: "\(size) pixels"),
                 identifier: "native-editor-caption-size"
             )
             if session.offersCaptionStyleScope {

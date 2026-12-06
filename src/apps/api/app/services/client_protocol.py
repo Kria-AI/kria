@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from contextvars import ContextVar, Token
 
+from app.services.editor_limits import CAPTION_SIZE_EARLIER_MAX_PX, CAPTION_SIZE_MAX_PX
+
 # KRI-898: where `decide_approval` records the approving app build on the render execution
 # (read back by `_claim_approval_dispatch`, stamped on the Job as `creator_client_protocol`).
 APPROVAL_CLIENT_PROTOCOL_FIELD = "approval_client_protocol"
@@ -191,6 +193,21 @@ DENSE_OVERLAY_PLAN_PROTOCOL = 70
 PHOTO_OVERLAYS_PROTOCOL = 71
 
 SCENE_ALPHA_PROTOCOL = 72
+
+# KRI-1779: the first build whose caption size slider and pinch go up to `CAPTION_SIZE_MAX_PX`.
+# Chat sizes captions past `CAPTION_SIZE_EARLIER_MAX_PX` only for it (`chat_caption_size_max_px`).
+LARGE_CAPTION_SIZE_PROTOCOL = 73
+
+
+def chat_caption_size_max_px() -> int:
+    """The largest caption size chat may set for the build that sent the message (KRI-1779).
+
+    An older build's size slider and pinch stop at `CAPTION_SIZE_EARLIER_MAX_PX`, so chat stays
+    there for it, and for a message that declares no build; its prompt is unchanged too."""
+    protocol = current_client_protocol()
+    if protocol is not None and protocol >= LARGE_CAPTION_SIZE_PROTOCOL:
+        return CAPTION_SIZE_MAX_PX
+    return CAPTION_SIZE_EARLIER_MAX_PX
 
 
 def caption_style_scope_supported() -> bool:

@@ -36,6 +36,10 @@ final class NativeCaptionVisualUITests: XCTestCase {
         lineShot.name = "caption-style-line-size-position"; lineShot.lifetime = .keepAlways; add(lineShot)
         for _ in 0..<3 where !scope.isHittable { scroll.swipeDown() }
         scope.buttons["All captions"].tap()
+        // KRI-1779: the far end of the size slider goes past the earlier 160 px top.
+        size.adjust(toNormalizedSliderPosition: 1)
+        let largest = Int((size.value as? String)?.split(separator: " ").first ?? "") ?? 0
+        XCTAssertGreaterThan(largest, 200, "size slider value: \(String(describing: size.value))")
         size.adjust(toNormalizedSliderPosition: 0.15)
         for _ in 0..<3 where !top.isHittable { scroll.swipeUp() }
         app.buttons["native-editor-caption-position-middle"].tap()
