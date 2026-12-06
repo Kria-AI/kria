@@ -45,21 +45,22 @@ rows (13-26 before; the newest rows are always built).
 
 Standalone copy of `ChatConversationScroll` (same modifiers), 14 short rows, the card, a row below that loads late;
 XCUITest: launch at Accessibility XXXL, swipe until "Make" is hittable, tap idea 1, up to six swipes, assert "Make"
-is hittable (the failing test's steps).
+is hittable (the failing test's steps). Source and the last full run of all variants: `kri-1780/repro/`
+(`results.txt`; iPhone 17 simulator, iOS 26.5). Counts below add earlier runs of the same build.
 
 | Variant | Result |
 | --- | --- |
-| Copy of main | fails every run (4 of 4 recorded); card jumps +2,512-2,520 pt mid-swipe |
+| Copy of main | fails every run (5 of 5); card jumps +2,512-2,520 pt mid-swipe |
 | `.scrollTargetLayout()` removed | fails |
-| `defaultScrollAnchor(.bottom, for: .sizeChanges)` | fails (not applied while decelerating) |
+| `defaultScrollAnchor(.bottom, for: .sizeChanges)` | fails (once at "Make", once with idea 1 not drawn when tapped) |
 | `ScrollPosition(idType:)` with scroll targets | fails |
-| No `ScrollPosition` binding (`ScrollViewReader`) | fails (2 of 2) |
+| No `ScrollPosition` binding (`ScrollViewReader`) | fails (3 of 3) |
 | Card split into one lazy row per part (KRI-1351 pattern) | idea 1 is not drawn, so it is not in the accessibility tree and the test cannot tap it |
-| Scroll offset corrected from each row's geometry | the stack re-guesses after each correction and the card bounces ±195 pt; fails 3 of 3 |
+| Scroll offset corrected from each row's geometry | the stack re-guesses after each correction and the card bounces ±195 pt; fails 4 of 4 |
 | One geometry modifier on all rows | passes, but builds all 200 of 200 rows (eager) |
 | Eager `VStack` for the whole transcript | passes; builds every row (KRI-1239 risk) |
-| Lazy history + eager newest rows (this change) | passes 3 of 3; no content jump; 3 of 200 history rows built at open |
-| This change, Send with the card on screen | the new message and the card stay drawn in every 0.2 s sample for 3 s (2 of 2) |
+| Lazy history + eager newest rows (this change) | passes 4 of 4; no content jump; 3 of 200 history rows built at open |
+| This change, Send with the card on screen | the new message and the card stay drawn in every 0.2 s sample for 3 s (3 of 3; main copy also passes) |
 
 The real test, unchanged, runs only in the full iOS regression (the PR's UI selection is smoke only because the chat
 scroll is shared); its run is linked from the PR.
