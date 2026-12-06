@@ -57,7 +57,7 @@ edit a chat turn would see now (the saved Talking variant with the fresh draft h
 (`Clock.taken`, `Clock.to_video`). A scene's passage is the words the video plays under its window,
 held inside it, so the scene (its passage's span) never runs past its card. A scene designed before
 the first video (KRI-1716) is on the clip's own seconds: a poll that places it after the video
-moves its start through the cut once and keeps its designed length (`_onto_speech`). Every card's window is taken, on top of the video or full screen: a Save
+moves its start through the cut once and keeps its designed length (`_onto_speech`). A scene designed after the video records `clock: speech` in its `frame_check` ask; one without it was designed by a release before KRI-1773 on the take's own seconds, and a poll after the deploy moves both ends of its window through the cut, where that release would have placed it. Every card's window is taken, on top of the video or full screen: a Save
 refuses a full-screen card that overlaps any card (`overlay_apply.validate_fullscreen_constraints`),
 and the chat compiler calls that same function on every card an op touches (KRI-1731), so a placement
 or a chat `add_overlay` the Save would refuse is refused before any draft is written. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would

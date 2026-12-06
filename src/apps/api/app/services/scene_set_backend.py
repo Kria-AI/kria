@@ -12,7 +12,9 @@ windows and the placement come from the edit a chat turn would see now (the save
 with the fresh draft head over it) and cross the pauses only. So a scene's passage is what the
 video plays under its card and its length is the card's. The caption cues are never read. A scene
 designed before the first video (KRI-1716) is on the clip's own seconds: placed after the video,
-its start crosses the cut once (`_onto_speech`).
+its start crosses the cut once (`_onto_speech`). A scene made after it records ``clock: speech``
+on its ask; one in flight across the KRI-1773 deploy has none, and its take-clock window crosses
+the cut at both ends.
 
 **Spend.** Nothing is paid before the creator picks: proposing is the only call an open makes. A
 make polls before it pays: an operation already recorded for the attempt's ``event_id`` is
@@ -426,14 +428,21 @@ def _pause_at(spec: SceneSpec, take: SceneTake, owner_id: uuid.UUID) -> float | 
 def _onto_speech(
     window: tuple[float, float], take: SceneTake, first: GeneratedMediaOperation
 ) -> tuple[float, float] | None:
-    """Where a cover designed before the first video (KRI-1716) goes on the speech clock, or None
-    for one designed on it. Its window is on the clip's own seconds (its design recorded no job):
-    the start crosses the cleanup cut, and it keeps the length it was designed at, capped at the
-    next card, as the first render holds a scene's card (KRI-1511). Its row keeps the window as it
-    is until it is placed, so a poll never moves it twice."""
+    """Where a cover whose window is not on the speech clock goes on it, or None for one designed
+    on it (its ask says ``clock: speech``). Its row keeps the window as it is until it is placed,
+    so a poll never moves it twice.
+
+    Designed before the first video (KRI-1716; its ask records no job), the window is on the
+    clip's own seconds: the start crosses the cleanup cut, and it keeps the length it was designed
+    at, capped at the next card, as the first render holds a scene's card (KRI-1511). Designed
+    after it by a release before KRI-1773 (a job and no clock), the window is on the take's own
+    seconds: both ends cross the cut, where that release placed a cover."""
     ask = (first.request_metadata or {}).get("frame_check")
-    if take.clock is None or not isinstance(ask, dict) or ask.get("job_id") is not None:
+    if take.clock is None or not isinstance(ask, dict) or ask.get("clock") == "speech":
         return None
+    if ask.get("job_id") is not None:
+        start = take.clock.speech(window[0])
+        return start, take.clock.speech(window[0] + window[1]) - start
     start = take.clock.speech(window[0])
     cap = min((a for a, _ in take.occupied if a > start + 1e-6), default=math.inf)
     return start, min(window[1], cap - start)
@@ -694,6 +703,7 @@ class SceneSetBackend:
             language=design_input.language,
             job_id=job_id,
             design=design_input.model_dump(mode="json", exclude=dropped),
+            clock="speech" if job_id is not None else None,
         )
         return self._request(
             owner_id, item_id, event_id, prompt, title, placed.doc, placed.summary, ask

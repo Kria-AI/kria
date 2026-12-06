@@ -27,6 +27,11 @@ V7  A scene designed before the first video (on the clip's own seconds) and plac
     it, because the first render missed it: it starts where its words play in the cut video and
     keeps the length it was designed at, as the first render holds a scene's card (it ran 0.7 s
     past a card shortened by a pause the cut removed under it), never past the next card.
+V10 Deploy boundary: a scene made after the first video by the release before this one, still
+    rendering at deploy. Its row keeps a window on the take's own seconds and its operation
+    records the video's job. Placed by a poll after the deploy, it lands where that release
+    would have put it: both ends cross the cut (it would have landed a removed second late, on
+    other words).
 V8  The cut takes the start of the take, or a card spans a cut: the words under the card are still
     found (S6, S7 in ``tests/kria/test_scene_take_words_postgres.py``).
 V9  No cut, a Voiceover edit, a Montage: no change (the KRI-1723, KRI-1713 and KRI-1717 chains).
@@ -244,3 +249,72 @@ def test_v7_a_scene_designed_before_the_video_lands_on_its_words_in_the_cut_vide
     )
     assert made.state == "ready", made
     assert _window(world, made.placement_id) == pytest.approx(window)
+
+
+@pytest.mark.parametrize(
+    ("keep", "window"),
+    [
+        # A cut before its words: it lands a second earlier, its length kept.
+        ([(0.0, 6.1), (7.1, chain.TAKE_S)], (8.8, 11.8)),
+        # A cut before it and a pause removed under it: both ends cross the cut.
+        ([(0.0, 6.1), (7.1, 10.8), (11.5, chain.TAKE_S)], (8.8, 11.1)),
+    ],
+)
+def test_v10_a_scene_in_flight_at_deploy_lands_on_its_words_in_the_cut_video(
+    monkeypatch, keep, window
+):
+    """The operation as the release before this one stored it (``frame_check`` with the video's
+    job and no clock), and the set's row window on the take's own seconds, as that release's
+    ``_window`` returned it ("I scored 12 goals" at 9.8 s, its 3 s). The poll after the deploy
+    passes the row's window back (`scene_set.row_spec`) and settles the ready render."""
+    from app.database import sync_session
+    from app.models import GeneratedMediaOperation
+    from app.services.generated_scenes import SceneRequest, request_scene
+
+    world = chain.seed(monkeypatch)
+    chain.pin_cut(world, keep)
+    event_id = uuid.uuid4()
+    prompt = "A big 12 with 40 shots behind it"
+    with sync_session() as db:
+        operation = request_scene(
+            db,
+            owner_id=world.user_id,
+            item_id=world.item_id,
+            body=SceneRequest(
+                client_event_id=event_id,
+                prompt=prompt,
+                title="12 goals",
+                scene=chain.scene_answer("12 goals")["scene"],
+            ),
+        )
+        # Exactly the keys that release's FrameCheckAsk wrote.
+        operation = db.get(GeneratedMediaOperation, operation.id)
+        operation.request_metadata = {
+            **operation.request_metadata,
+            "frame_check": {
+                "stage": "first",
+                "idea": prompt,
+                "language": "en",
+                "job_id": str(world.job_id),
+                "design": {},
+            },
+        }
+        db.commit()
+    assert chain.render_pending(world) == ["ready"]
+    spec = scene_backend.SceneSpec(
+        title="12 goals",
+        prompt=prompt,
+        mode="cover",
+        quote=QUOTE,
+        start_s=9.8,
+        length_s=3.0,
+        own=False,
+        prompt_by_creator=False,
+    )
+    made = scene_backend.backend().make_scene(
+        owner_id=world.user_id, item_id=world.item_id, spec=spec, event_id=event_id
+    )
+    assert made.state == "ready", made
+    assert _window(world, made.placement_id) == pytest.approx(window)
+    # From now on the set's row reads as the video plays it.
+    assert (made.start_s, made.length_s) == pytest.approx((window[0], window[1] - window[0]))
