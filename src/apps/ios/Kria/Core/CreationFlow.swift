@@ -368,6 +368,20 @@ enum CreationMediaRole: String, Codable, CaseIterable, Sendable {
 }
 
 struct CreationVisual: Codable, Sendable, Identifiable {
+    var generationPrompt: String? = nil
+    var generatedScene: Bool? = nil
+    var subject: String? = nil
+    var userContext: String? = nil
+
+    var displayName: String {
+        if sourceFilename == "generated.png" {
+            for value in [userContext, subject] {
+                if let name = value?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
+            }
+        }
+        return sourceFilename ?? subject ?? String(localized: "Visual")
+    }
+
     var libraryAssetID: UUID? = nil
     let id: String
     let kind: String
@@ -402,6 +416,8 @@ struct CreationVisual: Codable, Sendable, Identifiable {
         return displayURL
     }
     enum CodingKeys: String, CodingKey {
+        case generationPrompt = "generation_prompt", generatedScene = "generated_scene"
+        case subject, userContext = "user_context"
         case sourceGeneration = "generation"
         case libraryAssetID = "library_asset_id"
         case id, kind, status, retryable

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import shutil
 import threading
 import uuid
 
@@ -31,7 +32,7 @@ from app.services.client_protocol import clear_request_context
 from app.services.scene_set_open import open_server_set
 from tests.kria import scene_change_chain as cc
 from tests.kria import scene_set_chain as chain
-from tests.services.scene_harness import require_test_database
+from tests.services.scene_harness import ink_renderer, require_test_database
 
 require_test_database()
 
@@ -96,6 +97,7 @@ async def test_c2_c17_try_again_keeps_kria_s_line_and_its_repair_is_told_the_ear
     assert again.change.state == "ready" and again.operation_id != scene.operation_id
     # Refused for the invented figure, repaired once, then her own words: never "40 shots".
     assert len(world.replay.designer_payloads) == before + 2
+    assert world.replay.designer_models == ["claude-opus-5-5"] * (before + 2)
     assert "40 shots" not in cc.shown(again.operation_id)
     assert _changes(world, scene.placement_id)[-1]["prompt_by_creator"] is False
     first, repair = world.replay.designer_payloads[before:]
@@ -135,7 +137,7 @@ async def test_c17_try_again_tells_the_designer_the_scene_it_replaces(world):
 WON_3 = chain.cite("3", "passage", "We won 3 games in a row")
 
 
-async def test_c18_a_make_and_edit_prompt_tell_the_designer_no_earlier_scene(world):
+async def test_c18_only_edit_prompt_receives_the_previous_design_as_context(world):
     _set_id, (scene,) = await cc.placed(world, picks=[(0, None)])
     made = list(world.replay.designer_payloads)
     world.replay.designs["Three ticks"] = chain.scene_answer("3 wins", facts=[WON_3])
@@ -150,6 +152,12 @@ async def test_c18_a_make_and_edit_prompt_tell_the_designer_no_earlier_scene(wor
     assert cc.by_card(view, scene.placement_id).change.state == "ready"
     edited = world.replay.designer_payloads[len(made) :]
     assert [p["untrusted"]["prompt"] for p in edited] == ["Three ticks"]
+    assert all("previous_scene" not in p["untrusted"] for p in made)
+    assert edited[0]["untrusted"]["previous_prompt"] == scene.prompt
+    assert (
+        edited[0]["untrusted"]["previous_scene"]["nodes"][0]["text"]
+        == cc.shown(scene.operation_id)[0]
+    )
     for payload in made + edited:
         assert "try_again" not in payload and "earlier_words" not in payload["untrusted"]
     designs = [op.request_metadata["frame_check"]["design"] for op in chain.operations(world)]
@@ -442,6 +450,100 @@ async def test_c11_c12_undo_comes_off_newest_first_then_the_set_undo_takes_it_ou
     assert cc.row(view, scene.id).state == "undone" and cc.card(world, scene.placement_id) is None
 
 
+@pytest.mark.parametrize(
+    ("prompt", "reason"),
+    [
+        ("Make the background transparent", "scene_update_required"),
+        ("Add a detailed diagram", "scene_not_designed"),
+    ],
+)
+async def test_failed_prompt_preserves_the_card_and_retry_text(world, prompt, reason):
+    _, (scene,) = await cc.placed(world, picks=[(0, None)])
+    before = cc.card(world, scene.placement_id)
+    calls = len(world.replay.designer_payloads)
+    world.replay.designs[prompt] = world.replay.designs[scene.prompt]
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        uuid.uuid4(),
+        kind="prompt",
+        operation_id=scene.operation_id,
+        prompt=prompt,
+    )
+    current = cc.by_card(view, scene.placement_id)
+    assert current.change.state == "failed"
+    assert current.change.error_code == reason
+    assert current.change.prompt == prompt
+    assert current.operation_id == scene.operation_id
+    assert cc.card(world, scene.placement_id) == before
+    assert len(world.replay.designer_payloads) - calls == (
+        0 if reason == "scene_update_required" else 2
+    )
+
+
+@pytest.mark.parametrize("covered", [False, True])
+async def test_transparent_prompt_only_replaces_the_scene_when_footage_can_show(world, covered):
+    from app.pipeline.scene_render import render_scene
+    from app.services.client_protocol import (
+        SCENE_ALPHA_PROTOCOL,
+        set_client_features,
+        set_client_protocol,
+    )
+
+    _, (scene,) = await cc.placed(world, picks=[(0, None)])
+    set_client_protocol(SCENE_ALPHA_PROTOCOL)
+    set_client_features("sceneSets,sceneAlpha")
+    prompt = "Show three wins and make the background transparent"
+    answer = chain.scene_answer("3 wins", facts=[WON_3])
+    answer["scene"]["background"] = {"type": "transparent"}
+    if covered:
+        answer["scene"]["nodes"].insert(
+            0,
+            {
+                "type": "rect",
+                "id": "cover",
+                "fill": "#223344",
+                "x": 540,
+                "y": 960,
+                "width": 1080,
+                "height": 1920,
+            },
+        )
+    world.replay.designs[prompt] = answer
+    change_id = uuid.uuid4()
+    await cc.change(
+        world,
+        scene.placement_id,
+        change_id,
+        kind="prompt",
+        operation_id=scene.operation_id,
+        prompt=prompt,
+    )
+    assert world.replay.designer_models == ["claude-opus-5-5", "claude-opus-5-5"]
+    # The API runner lacks CanvasKit. Both paths encode real colour and mask tracks.
+    render = render_scene if shutil.which("deno") else ink_renderer()
+    outcome = chain.render_pending(world, render=render)
+    if covered:
+        assert outcome == ["failed"]
+        assert chain.operations(world)[-1].request_metadata["frames"]["codes"] == [
+            "opaque_background"
+        ]
+        assert (
+            cc.by_card(
+                await cc.change(world, scene.placement_id, change_id), scene.placement_id
+            ).operation_id
+            == scene.operation_id
+        )
+        return
+    assert outcome == ["ready"]
+    view = await cc.change(world, scene.placement_id, change_id)
+    updated = cc.by_card(view, scene.placement_id)
+    assert updated.change.state == "ready"
+    assert updated.operation_id != scene.operation_id
+    assert cc.shown(updated.operation_id) == ["3 wins"]
+    assert cc.card(world, scene.placement_id)["src_gcs_path"].endswith(".scene-alpha.mp4")
+
+
 async def test_c2b_edit_prompt_with_kria_s_line_unchanged_is_still_kria_s_line(world):
     _set_id, (scene,) = await cc.placed(world, picks=[(2, None)])
     view = await cc.changed(
@@ -608,3 +710,25 @@ async def test_c16_a_scene_playing_as_its_own_part_is_refused_before_anything_is
     assert len(chain.operations(world)) == operations
     assert chain.drafts(world) == revisions
     assert _segment_row(world, segment.placement_id) == row
+
+
+async def test_explicit_duration_resizes_the_card_and_undo_restores_it(world):
+    _, (scene,) = await cc.placed(world, picks=[(0, None)])
+    before = cc.card(world, scene.placement_id)
+    prompt = "Make the overlay 12 seconds long"
+    world.replay.designs[prompt] = chain.scene_answer("3 wins", facts=[WON_3])
+    change_id = uuid.uuid4()
+    view = await cc.changed(
+        world,
+        scene.placement_id,
+        change_id,
+        kind="prompt",
+        operation_id=scene.operation_id,
+        prompt=prompt,
+    )
+    assert cc.by_card(view, scene.placement_id).length_s == 12
+    card = cc.card(world, scene.placement_id)
+    assert card["end_s"] == pytest.approx(before["start_s"] + 12)
+    assert world.replay.designer_payloads[-1]["scene"]["duration_frames"] == 360
+    await cc.undo_change(world, scene.placement_id, change_id)
+    assert cc.card(world, scene.placement_id)["end_s"] == before["end_s"]

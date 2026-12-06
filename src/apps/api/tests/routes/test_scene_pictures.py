@@ -99,6 +99,7 @@ def _open_image_gates(monkeypatch, *, image_budget: float = 1000) -> None:  # no
         "generated_media_billing_organization": "org-offline",
         "generated_media_max_request_usd": 2.0,
         "openai_api_key": "sk-offline",
+        "ai_anthropic_monthly_budget_usd": 1000,  # Replayed scene design precedes the image call.
         "ai_openai_monthly_budget_usd": 1000,
         "ai_openai_image_budget_usd": image_budget,
         # The ledger as production runs it: a creator's paid call carries no test attribution.

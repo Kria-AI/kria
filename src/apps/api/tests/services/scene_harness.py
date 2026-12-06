@@ -112,8 +112,13 @@ def _inked(doc_json: str, mode: str) -> Path:
     ]
     scale = _INK_W / CANVAS_W
     out = Path(tempfile.mkdtemp(prefix="scene-ink-")) / "scene.mp4"
-    encode = subprocess.Popen(
-        [
+    transparent = background.type == "transparent"
+    if transparent:
+        from app.pipeline.scene_render import _encode_command
+
+        command = _encode_command(_INK_W, _INK_H, str(out), transparent=True)
+    else:
+        command = [
             shutil.which("ffmpeg") or "ffmpeg",
             *("-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24"),
             *("-s", f"{_INK_W}x{_INK_H}", "-r", str(SCENE_FPS), "-i", "-"),
@@ -121,13 +126,13 @@ def _inked(doc_json: str, mode: str) -> Path:
             *("-c:v", "libx264", "-preset", "ultrafast", "-colorspace", "bt709"),
             *("-color_primaries", "bt709", "-color_trc", "bt709"),
             *("-movflags", "+faststart", "-an", str(out)),
-        ],
-        stdin=subprocess.PIPE,
-    )
+        ]
+    encode = subprocess.Popen(command, stdin=subprocess.PIPE)
     assert encode.stdin is not None
     for frame in range(doc.duration_frames):
         image = np.empty((_INK_H, _INK_W, 3), dtype=np.float64)
         image[:] = under
+        mask = np.zeros((_INK_H, _INK_W), dtype=np.float64) if transparent else None
         for primitive in drawn:
             node = primitive.node
             alpha = primitive.opacity[frame] if primitive.draw[frame] > 0 else 0.0
@@ -150,6 +155,11 @@ def _inked(doc_json: str, mode: str) -> Path:
                 if not is_text or (row - top) // 6 % 3 == 0:
                     span = image[row, left:right]
                     span[:] = ink * alpha + span * (1 - alpha)
+                    if mask is not None:
+                        opacity = mask[row, left:right]
+                        opacity[:] = alpha + opacity * (1 - alpha)
+        if mask is not None:
+            image = np.dstack((image, mask * 255))
         encode.stdin.write(image.round().astype(np.uint8).tobytes())
     encode.stdin.close()
     assert encode.wait() == 0

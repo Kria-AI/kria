@@ -81,7 +81,7 @@ import XCTest
         add(screenshot)
     }
 
-    func testRejectedOverlayKeepsItsPromptAndTryAgainRunsAtOnce() {
+    func testRejectedOverlayWaitsForAnEditedPrompt() {
         let app = launch(enabled: true, rejectOnce: true)
         openOverlays(in: app)
         describeOverlay(in: app)
@@ -92,8 +92,18 @@ import XCTest
         failed.lifetime = .keepAlways
         add(failed)
         XCTAssertTrue(app.staticTexts["I couldn’t make this overlay"].exists)
-        app.buttons["Try again"].tap()
-        useOverlays(in: app, screenshotName: "Try again ran without a confirm")
+        XCTAssertFalse(app.buttons["Try again"].exists)
+        app.buttons["Edit prompt"].tap()
+        let submit = app.buttons["generated-media-submit"]
+        XCTAssertFalse(submit.isEnabled)
+        let prompt = app.descendants(matching: .any)["overlay-edit-prompt"].firstMatch
+        prompt.tap()
+        prompt.typeText(" at sunset")
+        XCTAssertTrue(submit.isEnabled)
+        let editedTitle = (prompt.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(editedTitle.contains("sunset"))
+        submit.tap()
+        useOverlays(in: app, screenshotName: "Edited overlay prompt", expectedTitle: editedTitle)
     }
 
     /// The single-image sheet (Edit image on an overlay already in the video): a request the server rejects keeps the
@@ -131,9 +141,12 @@ import XCTest
         add(rejected)
 
         app.buttons["Edit prompt"].tap()
-        XCTAssertTrue(eventually { prompt.isEnabled && submit.isEnabled }, "Edit prompt reopens the form")
+        XCTAssertTrue(eventually { prompt.isEnabled && !submit.isEnabled }, "Edit prompt reopens the form")
         XCTAssertFalse(problem.exists)
         XCTAssertTrue(((prompt.value as? String) ?? "").contains("Make the sky pink"), "the creator's words are kept: \(String(describing: prompt.value))")
+        prompt.tap()
+        prompt.typeText(" at sunset")
+        XCTAssertTrue(submit.isEnabled)
         submit.tap()
 
         let use = app.buttons["generated-media-use"]
@@ -175,7 +188,7 @@ import XCTest
         add(compose)
         app.buttons["generated-media-submit"].tap()
         XCTAssertTrue(app.staticTexts["Your 2 overlays"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["overlay-edit-2"].exists && app.buttons["overlay-redo-2"].exists && app.buttons["overlay-remove-2"].exists)
+        XCTAssertTrue(app.buttons["overlay-edit-2"].exists && !app.buttons["overlay-redo-2"].exists && app.buttons["overlay-remove-2"].exists)
         useOverlays(in: app, screenshotName: "Two overlays")
         // Each image is a media row whose menu carries Edit image.
         let menus = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Actions for "))
@@ -230,7 +243,7 @@ import XCTest
         app.buttons["generated-media-submit"].tap()
     }
 
-    private func useOverlays(in app: XCUIApplication, screenshotName: String) {
+    private func useOverlays(in app: XCUIApplication, screenshotName: String, expectedTitle: String = "A coastal village in warm sunlight") {
         let use = app.buttons["generated-media-use"]
         XCTAssertTrue(use.waitForExistence(timeout: 15))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: use)], timeout: 15), .completed)
@@ -240,7 +253,7 @@ import XCTest
         add(preview)
         use.tap()
         // The media row reads as one element: the prompt title, then "Photo · Ready".
-        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "A coastal village in warm sunlight")).firstMatch
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", expectedTitle)).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 15))
         reveal(title, in: app)
         let pool = XCTAttachment(screenshot: app.screenshot())

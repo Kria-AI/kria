@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.168.0] - 2026-12-06
+
+### Changed
+- Honor requested animated overlay durations beyond eight seconds (KRI-1781) (#2722) <!-- release-pr: 2722 -->
+
+## [0.91.167.0] - 2026-12-06
+
+### Changed
+- Add a shared Visuals library and per-use editing to iPhone and chat (KRI-1754) (#2712) <!-- release-pr: 2712 -->
+
+## [0.91.166.0] - 2026-12-06
+
+### Changed
+- Show sent messages sooner and smooth editor transitions on iPhone (#2720) <!-- release-pr: 2720 -->
+
+## [0.91.165.0] - 2026-12-06
+
+### Changed
+- feat(scenes): edit transparent overlays with Opus 5.5 and allow eight-second scenes (KRI-1713, KRI-1781) (#2716) <!-- release-pr: 2716 -->
+
 ## [0.91.164.0] - 2026-12-06
 
 ### Changed

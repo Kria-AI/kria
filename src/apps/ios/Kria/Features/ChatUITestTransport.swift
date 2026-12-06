@@ -893,6 +893,22 @@ final class CreationChatFixture: @unchecked Sendable {
         if parts.first == "plan-items", parts.count >= 2, ProcessInfo.processInfo.environment["KRIA_SLIDE_POST_FIXTURE"] == "1" {
             return slideResponse(request, itemID: parts[1], parts: parts, body: body)
         }
+        if ProcessInfo.processInfo.environment["KRIA_CHAT_LIBRARY_REQUEST"] == "1", parts.first == "plan-items" {
+            if parts.last == "assets" {
+                return response(["assets": [["id": Self.poolPhotoAssetID, "kind": "image", "status": "ready",
+                    "source_filename": "Harbor photo", "gcs_path": "fixture/harbor.jpg",
+                    "source_url": "https://generated-media-image.invalid/cover.jpg"],
+                    ["id": "dock-decoy", "kind": "image", "status": "ready", "source_filename": "Evening clouds",
+                     "gcs_path": "fixture/clouds.jpg", "source_url": "https://generated-media-image.invalid/clouds.jpg"]], "max_assets": 10])
+            }
+            if parts.last == "visual-placement", body["selected_asset_ids"] as? [String] == [Self.poolPhotoAssetID] {
+                let row: [String: Any] = ["id": "5E700000-0000-4000-8000-000000000001", "asset_id": Self.poolPhotoAssetID,
+                    "kind": "library_asset", "title": "Harbor photo", "prompt": "", "text": "", "start_s": 1.0, "end_s": 2.5,
+                    "x_frac": 0.5, "y_frac": 0.3, "scale": 0.3, "reason": "The harbor"]
+                return response(["overlays": [row], "unplaced": [:] as [String: String], "message": "",
+                    "document_fingerprint": body["document_fingerprint"] ?? "", "base_generation": body["base_generation"] ?? ""])
+            }
+        }
         // KRI-693 (`KRIA_CHAT_CLIP_QUESTION=photo`): the plan item's Visuals hold the pool photo the picker offers.
         if parts.first == "plan-items", parts.last == "assets", ProcessInfo.processInfo.environment["KRIA_CHAT_CLIP_QUESTION"] == "photo" {
             let photo = Bundle.main.url(forResource: "trulli-street", withExtension: "jpg")?.absoluteString ?? ""
@@ -1597,6 +1613,14 @@ final class CreationChatFixture: @unchecked Sendable {
                 append("assistant_response", text: "Your draft is ready for review.", payload: ["turn_id": turnID, "turn_value": "response"])
                 append("draft_applied", payload: ["turn_id": turnID, "draft_id": id])
                 append("approval_requested", payload: ["approval_id": approvalID, "turn_id": turnID, "draft_id": id, "draft_revision": 4])
+            } else if ProcessInfo.processInfo.environment["KRIA_CHAT_NEW_PICTURE"] == "1" {
+                append("assistant_response", text: "Review the prompt for this picture.", payload: ["turn_id": turnID,
+                    "turn_value": "question", "visual_request": ["item_id": id, "job_id": id, "variant_id": "montage",
+                    "new_picture": true, "prompt": "A harbor at sunrise"]])
+            } else if ProcessInfo.processInfo.environment["KRIA_CHAT_LIBRARY_REQUEST"] == "1" {
+                append("assistant_response", text: "These visuals are ready to place.", payload: ["turn_id": turnID,
+                    "turn_value": "question", "visual_request": ["item_id": id, "job_id": id, "variant_id": "montage",
+                    "asset_ids": [Self.poolPhotoAssetID]]])
             } else if ProcessInfo.processInfo.environment["KRIA_SUGGESTION_CARDS"] == "generated",
                       let tap = body["suggestion"] as? [String: Any],
                       tap["chip_id"] as? String == SuggestionCardsMocks.generatedCardID {

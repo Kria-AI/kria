@@ -99,6 +99,10 @@ class KriaTurnPlan(_KriaModel):
     moment_order_question: dict[str, Any] | None = Field(
         default=None, exclude_if=lambda value: not value
     )
+    # Only the server may attach a project-scoped Visuals review to a reply.
+    visual_request: SkipJsonSchema[dict[str, Any] | None] = Field(
+        default=None, exclude_if=lambda value: not value
+    )
     # KRI-282: conflict-choice payload (options to tap). Same omit-when-unset rule.
     choice_question: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: not value)
     # KRI-738: tappable lengths for a "how short/long?" question. Plain text answers (the tap

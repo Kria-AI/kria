@@ -46,6 +46,7 @@ class SceneSpec:
     # KRI-1731: an own row's ``start_s``/``length_s`` were booked for this attempt by the set
     # (``choose_window``, under its lock, before the design): the make designs and places there.
     window_booked: bool = False
+    requested_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -76,6 +77,7 @@ class SceneMade:
     frames: str | None = None
     frames_codes: tuple[str, ...] = ()
     waits_for_video: bool = False
+    previous_length_s: float | None = None
 
 
 ChangeKind = Literal["prompt", "again", "words"]
@@ -96,6 +98,8 @@ class SceneChange:
     title: str
     words: tuple[tuple[str, str], ...] = ()
     pictures: int = 0
+    previous_prompt: str = ""
+    alpha_supported: bool = False
 
 
 class ChangeRefused(Exception):
@@ -127,6 +131,7 @@ class SceneBackend(Protocol):
         owner_id: uuid.UUID,
         item_id: uuid.UUID,
         taken: tuple[tuple[float, float], ...],
+        requested_s: float | None = None,
     ) -> tuple[float, float] | str | None:
         """Where an own prompt would play now (KRI-1731): ``(start_s, length_s)`` on the set's
         clock, the first free sentence clear of every card and of ``taken`` (the windows the
@@ -161,6 +166,7 @@ class SceneBackend(Protocol):
         card_id: str,
         from_operation_id: uuid.UUID,
         to_operation_id: uuid.UUID,
+        restore_length_s: float | None = None,
     ) -> None:
         """The card shows the earlier scene again. Idempotent. Raises ``ChangeRefused``, or
         anything else when it cannot right now."""

@@ -134,6 +134,7 @@ final class OverlayChatUITests: XCTestCase {
 
     private func assertEditorGenerateMediaKeepsItsPanelAndPlacesTheOverlay(overlaySets: Bool) {
         let app = launchEditorChat(overlaySets: overlaySets)
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         let generate = app.buttons["native-editor-generate-media"]
         XCTAssertTrue(generate.waitForExistence(timeout: 10))
         XCTAssertTrue(eventuallyEnabled(generate))
@@ -361,11 +362,9 @@ final class OverlayChatUITests: XCTestCase {
     private func assertKriaChoosesInTheEditor(_ app: XCUIApplication, plan number: Int, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element(app, "native-editor-overlay-generator").waitForExistence(timeout: 20),
                       "Let Kria decide opens the editor's Generate media panel", file: file, line: line)
-        let choose = app.buttons["overlay-generation-mode-automatic"]
-        XCTAssertTrue(choose.waitForExistence(timeout: 10), file: file, line: line)
-        XCTAssertTrue(choose.isSelected, file: file, line: line)
         let message = app.staticTexts["overlay-generation-message"]
         XCTAssertTrue(message.waitForExistence(timeout: 20), "the plan arrives without tapping Generate preview", file: file, line: line)
+        XCTAssertFalse(app.buttons["overlay-generation-plan"].exists, "Review has no duplicate generation action", file: file, line: line)
         XCTAssertEqual(message.label, "Synthetic automatic plan \(number) \(planNonce).", file: file, line: line)
         XCTAssertTrue(app.buttons["overlay-generation-make-all"].exists, "pictures wait for the creator's tap", file: file, line: line)
         XCTAssertFalse(app.buttons["overlay-generation-place-selected"].exists, "nothing has been made", file: file, line: line)

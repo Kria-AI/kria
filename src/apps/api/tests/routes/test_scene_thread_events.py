@@ -164,7 +164,7 @@ class Backend:
         placement = f"placement:{event_id}" if state == "ready" else None
         return SceneMade(state, event_id, placement, failure)  # type: ignore[arg-type]
 
-    def choose_window(self, *, owner_id, item_id, taken):  # noqa: ANN001, ANN201
+    def choose_window(self, *, owner_id, item_id, taken, requested_s=None):  # noqa: ANN001, ANN201
         """Called under the route's thread lock by design (KRI-1731): it must not probe it. This
         fake has no take, so it books nothing and its make places own rows itself."""
         return None

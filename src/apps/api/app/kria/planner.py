@@ -2825,6 +2825,181 @@ async def _attach_chat_undo(
     )
 
 
+def visual_variation_review(
+    snapshot: dict, reviews: list, item_id, job_id, variant_id
+) -> dict | None:
+    if len(reviews) != 1 or not variant_id:
+        return None
+    if reviews[0].get("op") == "request_new_picture":
+        prompt = reviews[0].get("prompt")
+        if (
+            "request_new_picture" not in snapshot.get("visual_media_actions", [])
+            or not isinstance(prompt, str)
+            or not 0 < len(prompt.strip()) <= 1500
+        ):
+            return None
+        return {
+            "item_id": str(item_id),
+            "job_id": str(job_id),
+            "variant_id": variant_id,
+            "new_picture": True,
+            "prompt": prompt.strip(),
+        }
+    if reviews[0].get("op") == "review_library_visuals":
+        ids = reviews[0].get("asset_ids")
+        allowed = {row["id"] for row in snapshot.get("visual_library", [])}
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(i, str) and i in allowed for i in ids)
+        ):
+            return None
+        return {
+            "item_id": str(item_id),
+            "job_id": str(job_id),
+            "variant_id": variant_id,
+            "asset_ids": ids,
+        }
+    targets = reviews[0].get("target_ids", [])
+    asset = snapshot.get("variation_targets", {}).get(targets[0]) if len(targets) == 1 else None
+    if not asset:
+        return None
+    return {
+        "item_id": str(item_id),
+        "job_id": str(job_id),
+        "variant_id": variant_id,
+        "placement_id": targets[0],
+        "asset_id": asset,
+        "prompt": reviews[0].get("prompt"),
+    }
+
+
+async def _attach_visual_variations(
+    db: AsyncSession, *, snapshot: dict, job: Job, variant: dict, item: PlanItem
+) -> None:
+    """Advertise prompt review only for ready pictures on this project and a supporting phone."""
+    from app.models import PlanItemAsset
+    from app.services.client_protocol import parse_client_features
+    from app.services.generated_media import generated_images_available
+    from app.services.kria_editor_ops import (
+        _editable_visual_cards,
+        _editor_capabilities,
+        _removable_visual_media,
+    )
+    from app.services.phone_rollout import stamped_client_protocol
+    from app.services.turn_checkpoint import turn_run_id
+
+    run = turn_run_id.get()
+    caps = _editor_capabilities(job, variant)
+    can_place = caps.get("visual_blocks") is True
+    from app.services.generated_scenes import GENERATED_SCENE_SOURCE, generated_scenes_available
+
+    can_place_scenes = caps.get("overlays") is True and generated_scenes_available(job.user_id)
+    if not run or not (
+        can_place
+        or can_place_scenes
+        or snapshot.get("visual_media")
+        or _editable_visual_cards(job, variant)
+    ):
+        return
+    turn = await db.get(CreatorAgentTurn, uuid.UUID(str(run)))
+    event = (
+        await db.get(CreationThreadEvent, turn.source_event_id)
+        if turn and turn.source_event_id
+        else None
+    )
+    stamp = event.payload if event and isinstance(event.payload, dict) else {}
+    features = parse_client_features(stamp.get("client_features"))
+    if "visualLibraryEditing" not in features:
+        return
+    from app.services.kria_editor_ops import add_visual_use_actions
+
+    add_visual_use_actions(snapshot, job, variant, caps, features)
+    if can_place or can_place_scenes:
+        sources = (
+            await db.execute(
+                select(
+                    PlanItemAsset.id,
+                    PlanItemAsset.kind,
+                    PlanItemAsset.user_context,
+                    PlanItemAsset.source_filename,
+                    PlanItemAsset.analysis["source"].astext,
+                    PlanItemAsset.analysis["subject"].astext,
+                )
+                .where(
+                    PlanItemAsset.user_id == job.user_id,
+                    PlanItemAsset.plan_item_id == item.id,
+                    PlanItemAsset.status == "ready",
+                    PlanItemAsset.kind.in_(("image", "video")),
+                    PlanItemAsset.deduplicated_to_asset_id.is_(None),
+                )
+                .order_by(PlanItemAsset.created_at.desc())
+                .limit(100)
+            )
+        ).all()
+        pool = [
+            {
+                "id": str(id_),
+                "kind": "scene" if source == GENERATED_SCENE_SOURCE else kind,
+                "title": (name or subject or filename or kind)[:100],
+            }
+            for id_, kind, name, filename, source, subject in sources
+            if (can_place_scenes if source == GENERATED_SCENE_SOURCE else can_place)
+        ]
+        if pool:
+            snapshot["visual_library"] = pool
+            snapshot.setdefault("visual_media_actions", []).append("review_library_visuals")
+    if not generated_images_available(
+        job.user_id, stamped_client_protocol(stamp.get("client_protocol"))
+    ):
+        return
+    snapshot.setdefault("visual_media_actions", []).append("request_new_picture")
+    targets = {}
+    for row in _removable_visual_media(job, variant):
+        if row.get("media_kind") == "image":
+            try:
+                targets[row["id"]] = uuid.UUID(str(row.get("asset_id")))
+            except ValueError:
+                continue
+    paths = {
+        row["id"]: row.get("src_gcs_path")
+        for row in _editable_visual_cards(job, variant)
+        if row.get("kind") == "image" and row.get("src_gcs_path")
+    }
+    if not targets and not paths:
+        return
+    pictures = (
+        await db.execute(
+            select(
+                PlanItemAsset.id,
+                PlanItemAsset.gcs_path,
+                PlanItemAsset.user_context,
+                PlanItemAsset.source_filename,
+            ).where(
+                PlanItemAsset.user_id == job.user_id,
+                PlanItemAsset.plan_item_id == item.id,
+                PlanItemAsset.kind == "image",
+                PlanItemAsset.status == "ready",
+                (
+                    PlanItemAsset.id.in_(set(targets.values()))
+                    | PlanItemAsset.gcs_path.in_(set(paths.values()))
+                ),
+            )
+        )
+    ).all()
+    by_path = {path: asset for asset, path, _, _ in pictures}
+    targets.update({key: by_path[path] for key, path in paths.items() if path in by_path})
+    names = {asset: title or filename for asset, _, title, filename in pictures}
+    approved = {key: str(value) for key, value in targets.items() if value in names}
+    if approved:
+        snapshot["visual_media_actions"].append("request_visual_variation")
+        snapshot["variation_targets"] = approved
+        for row in (snapshot.get("visual_media") or []) + (snapshot.get("visual_cards") or []):
+            name = names.get(targets.get(row["id"]))
+            if name:
+                row["title"] = name[:80]
+
+
 async def _load_editor_target(
     db: AsyncSession,
     *,
@@ -3023,6 +3198,7 @@ async def _load_editor_target(
         saved_variant=saved_variant,
     )
     snapshot = build_editor_snapshot(job, variant, clip_context=clip_context)
+    await _attach_visual_variations(db, snapshot=snapshot, job=job, variant=variant, item=item)
     if not snapshot["allowed_op_families"]:
         _miss("no_allowed_families", session_id=str(session.id))
         return None
@@ -3311,6 +3487,39 @@ async def _plan_editor_revision(
         **({"photo_placement": single_placement} if single_placement is not None else {}),
     )
     ops = [] if preview_only else list(response.ops or [])
+    visual_request = None
+    reviews = getattr(response, "visual_reviews", None)
+    if not preview_only and isinstance(reviews, list) and reviews:
+        visual_request = visual_variation_review(
+            target.snapshot,
+            reviews,
+            item_id,
+            target.job_id,
+            (target.variant or {}).get("variant_id"),
+        )
+        if visual_request is None:
+            return KriaTurnPlan(
+                mode="respond",
+                turn_value="question",
+                response=say(
+                    en="Which picture would you like to change first?",
+                    tr="Önce hangi görseli değiştirmek istersin?",
+                ),
+            )
+        if not ops and not getattr(response, "scene_actions", None):
+            return KriaTurnPlan(
+                mode="respond",
+                turn_value="question",
+                visual_request=visual_request,
+                response=say(
+                    en="These visuals are ready to place."
+                    if "asset_ids" in visual_request
+                    else "Review the prompt for this picture.",
+                    tr="Bu görselleri videoya yerleştirebilirsin."
+                    if "asset_ids" in visual_request
+                    else "Bu görselin istemini gözden geçir.",
+                ),
+            )
     scenes = None
     scene_asks = getattr(response, "scene_actions", None)
     if not preview_only and isinstance(scene_asks, list) and scene_asks:
@@ -3322,10 +3531,15 @@ async def _plan_editor_revision(
             thread_id=thread_id,
             item_id=item_id,
             asks=scene_asks,
+            creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
         if not ops and title_answer is None and scenes.sentences:
-            return scenes.plan()
+            return (
+                scenes.plan().model_copy(update={"visual_request": visual_request})
+                if visual_request
+                else scenes.plan()
+            )
     if title_answer is not None:
         ops = _with_settled_title(ops, title_answer.state, target.snapshot)
     if (
@@ -3416,6 +3630,8 @@ async def _plan_editor_revision(
         )
         if scenes is not None and scenes.sentences and len(plan.intents) == 1:
             plan = scenes.attach(plan)
+        if visual_request:
+            plan = plan.model_copy(update={"visual_request": visual_request})
         if target.last_ready is None:
             return plan
         return plan.model_copy(

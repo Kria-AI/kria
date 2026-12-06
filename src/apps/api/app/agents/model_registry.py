@@ -18,6 +18,7 @@ Provider = Literal["google", "openai", "anthropic"]
 
 SOL = "gpt-6.1-sol"
 SONNET = "claude-sonnet-5-5"
+OPUS = "claude-opus-5-5"
 
 # Named here so no other module spells them. Whisper and the generated-media models settle a
 # fixed or per-minute cost instead of token rates; ``audio_minute_usd`` prices Whisper. The
@@ -124,6 +125,16 @@ _SPECS = (
         supports_media=False,
         supports_tools=True,
     ),
+    # Anthropic standard API pricing, verified 2026-12-06. Cache writes add to base input.
+    ModelSpec(
+        OPUS,
+        "anthropic",
+        ("low", "medium", "high", "xhigh", "max"),
+        ("max", "xhigh", "high", "medium", "low"),
+        TokenPrice(_r("4", "20", ".20"), cache_write_surcharge=(Decimal("1"), Decimal("4"))),
+        supports_media=False,
+        supports_tools=True,
+    ),
     ModelSpec(
         CAPTION_CORRECTION,
         "openai",
@@ -212,10 +223,16 @@ PLANNING_FALLBACK = "gemini-3.1-pro-preview"
 # (tests/agents/test_copilot_model_scope.py).
 JSON_COPILOT_MODEL = "gemini-3.1-pro-preview"
 
-# The scene designer (KRI-1707) writes a whole scene document in plain JSON. A Google model until
-# the blind compare (P-KRI-30) picks one from SCENE_DESIGNER_CANDIDATES, the compare's arms.
-SCENE_DESIGNER_MODEL = "gemini-3.1-pro-preview"
-SCENE_DESIGNER_CANDIDATES = (SCENE_DESIGNER_MODEL, "gemini-3.6-flash", SONNET, SOL)
+# New scenes, prompt changes and repairs share the same designer. The comparison CLI
+# can still request the earlier models explicitly.
+SCENE_DESIGNER_MODEL = OPUS
+SCENE_DESIGNER_CANDIDATES = (
+    SCENE_DESIGNER_MODEL,
+    "gemini-3.1-pro-preview",
+    "gemini-3.6-flash",
+    SONNET,
+    SOL,
+)
 # The frame check (KRI-1718) looks at three frames of a made scene through the bounded image
 # transport, which sends only `_openai_vision.VISION_MODEL`.
 SCENE_FRAME_CHECK_MODEL = SOL

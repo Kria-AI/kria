@@ -227,14 +227,18 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
   Try again also tells the designer the scene the card shows (`earlier_scene`: its background
   type, node and part kinds, and its words under `untrusted`) and asks for a clearly different
-  one. Its remake after a failed frame check keeps that. Edit prompt, a make, and a scene an
-  older schema made send none, so their requests are byte-identical to before.
+  one. A remake after a failed frame check keeps that context.
+- **Edit prompt** gives the designer the full revised prompt, the earlier prompt and the previous
+  drawing when readable. The creator can ask for a new design or refer to the old one. Only the
+  current brief and the existing sources can support facts. Repeating the drawing, even with
+  renamed nodes, or ignoring an explicit transparent background triggers a repair. If the repair
+  fails, the card keeps its earlier scene and the editor reopens with the failed prompt.
 - **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
   fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
   (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
   segment row too. Changing one needs remove, then add, so the pause takes the new length.
-- **Frames** (KRI-1732). Edit prompt and Try again are looked at, remade and fall back like a make;
-  the card keeps the earlier scene until the new one is ready. An Edit words render is read by
+- **Frames** (KRI-1732). The frame check can request a remake. A revised prompt never falls
+  back to a transcript slide. When model review is enabled, it also checks for missing details. An Edit words render is read by
   the pixels only: with no designer to remake her words, a fail fails the change
   (`scene_frames_failed`) and the earlier scene stays.
 - **Edit words** renders the stored document with her words and calls no model. The edited document
@@ -370,16 +374,17 @@ one-at-a-time ask stack (`AskKind.scene`). A typed reply walks away from them, l
   beside the render approval and echoes every ask about a waiting scene into its title;
   `KRIA_CHAT_SCENE_FRAMES=<value>` sets the first picked scene's `frames`.
 
-**Changing a made scene on the iPhone (KRI-1713).** A made scene's row has a pencil menu (Edit prompt,
-Try again, Edit words). The editor shows the same three actions as buttons in the Visuals panel when the
-selected card is a made scene's `placement_id`: the chat passes its `SceneSetCoordinator` to the editor
-it opens. Both run through that coordinator, which runs a set's makes and changes one at a time and
-closes the actions and Undo while any of them, or a change the thread shows in flight, writes the draft.
+**Changing a made scene on the iPhone (KRI-1713).** The pencil in chat offers Edit prompt and Edit words.
+The Visuals inspector opens the selected scene’s words directly. A pause in typing or leaving the
+inspector submits the changed fields together. The chat sheet still has Save. Both use the same
+coordinator, which serializes changes for the set and refreshes the open editor after the change.
 
-- Edit prompt edits inside the card with the pick's field rules. Edit words is a sheet with one field per
-  word, each stopping at its `max_chars` in code points; Save sends only the changed words, fenced on the
-  `operation_id` the words came from. A 422 shows its `message` under the word whose `key` matches and keeps
-  the text; `scene_outdated` shows its message and leaves Edit prompt and Try again.
+- A new design requires a changed prompt. A chat request to make the same scene again, or to use its
+  unchanged prompt, asks the creator what to change and queues no work. The original API request
+  kind `again` remains readable for older clients and changes already in flight.
+- Each word field uses its `max_chars` limit. Both editors send only changed words with their original
+  `operation_id`. A validation error appears under the affected field and preserves the typed text.
+  A legacy scene without editable words can still be changed through its prompt.
 - One change id per tap; every repeat sends the same body, and a relaunch polls a `making` change with `{}`.
   A 409 is worded from the row's state: "already making a new version" while a change is in flight, else
   "changed since you opened it". A failed change shows its `error_code` as a sentence (`SceneChange.reason`).
