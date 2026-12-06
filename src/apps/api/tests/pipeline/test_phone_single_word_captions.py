@@ -44,6 +44,9 @@ from tests.pipeline.single_word_fixture import (
     talk_recipe,
 )
 
+# KRI-1777: these tests also hold the shared iOS parity fixture `kri1777_single_word_fit.json`.
+pytestmark = pytest.mark.journey("kri-548-caption-watermark")
+
 GOLDEN = json.loads((Path(__file__).with_name("single_word_off_state.json")).read_text())
 SAVE_CASES = {"save-word-unset": None, "save-word-true": True, "save-word-false": False}
 VERIFIED = ["singleWordText", "authoredText"]
