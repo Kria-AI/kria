@@ -2257,6 +2257,142 @@ extension BackgroundUploadRetryTests {
     }
 }
 
+// MARK: A picture the caller draws (KRI-1764)
+
+/// A Talk to Camera take filmed in front of a background shows the speaker over that background on its upload card, drawn
+/// by the camera's code, never a frame of the raw take. Ways it can go wrong: the queue writes the file's own frame (from
+/// the take or its staged copy) before, after or instead of the drawn picture; a picture that can't be made falls back to
+/// the raw frame; a relaunch mid-preparation forgets that the picture is drawn and writes the raw frame; a picture that
+/// finishes after the upload was cancelled leaves a thumbnail behind; an upload with no drawn picture loses its own frame.
+extension BackgroundUploadRetryTests {
+    private func takeFile() throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appending(path: "take-\(UUID().uuidString).mov")
+        try Data(contentsOf: XCTUnwrap(Bundle.main.url(forResource: "montage", withExtension: "mp4"))).write(to: file)
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        return file
+    }
+
+    private func enqueueTake(_ h: SelectionHarness, id: UUID, drawnPreview: (@Sendable () async -> Data?)?) async throws -> Bool {
+        await h.coordinator.enqueue(fileURL: try takeFile(), projectID: h.projectID, source: .files, consentGiven: true,
+                                    purpose: .cloudRenderSource, role: .clip, recordID: id, drawnPreview: drawnPreview)
+    }
+
+    private func hasThumbnail(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: CreationMediaPreview.url(recordID: id).path) }
+
+    func testATakeWithADrawnPictureShowsOnlyThatPictureWhileItUploads() async throws {
+        let h = harness()
+        let id = UUID()
+        let drawn = Data("the speaker over the background".utf8)
+
+        let accepted = try await enqueueTake(h, id: id, drawnPreview: { drawn })
+        await h.coordinator.finishEarlyPreviewForTesting(recordID: id)
+
+        XCTAssertTrue(accepted)
+        XCTAssertTrue(h.coordinator.records.contains { $0.id == id }, "the take is still uploading")
+        XCTAssertEqual(try Data(contentsOf: CreationMediaPreview.url(recordID: id)), drawn, "its card shows the drawn picture, not a frame of the take")
+        XCTAssertGreaterThan(h.coordinator.previewVersion, 0, "and the card is told to read it")
+        await h.coordinator.cancel(recordID: id)
+        XCTAssertFalse(hasThumbnail(id), "cancelling the upload removes it")
+    }
+
+    func testADrawnPictureThatCantBeMadeLeavesThePlaceholderNotTheRawFrame() async throws {
+        let h = harness()
+        let id = UUID()
+
+        let accepted = try await enqueueTake(h, id: id, drawnPreview: { nil })
+        await h.coordinator.finishEarlyPreviewForTesting(recordID: id)
+
+        XCTAssertTrue(accepted, "the upload itself goes on")
+        XCTAssertFalse(hasThumbnail(id), "no picture: the card keeps its neutral placeholder, never the raw camera frame")
+        await h.coordinator.cancel(recordID: id)
+    }
+
+    /// The negative control for the two above: the same take with no drawn picture gets a frame of its own file.
+    func testATakeWithoutADrawnPictureStillShowsItsOwnFrame() async throws {
+        let h = harness()
+        let id = UUID()
+
+        let accepted = try await enqueueTake(h, id: id, drawnPreview: nil)
+        await h.coordinator.finishEarlyPreviewForTesting(recordID: id)
+
+        XCTAssertTrue(accepted)
+        XCTAssertNotNil(UIImage(contentsOfFile: CreationMediaPreview.url(recordID: id).path), "a frame of the take, as before")
+        await h.coordinator.cancel(recordID: id)
+    }
+
+    func testAPictureFinishedAfterTheUploadWasCancelledLeavesNoThumbnail() async throws {
+        let h = harness()
+        let id = UUID()
+        let gate = DrawGate()
+
+        let accepted = try await enqueueTake(h, id: id, drawnPreview: { await gate.wait(); return Data("late".utf8) })
+        XCTAssertTrue(accepted)
+        await h.coordinator.cancel(recordID: id)
+        gate.open()
+        await h.coordinator.finishEarlyPreviewForTesting(recordID: id)
+
+        XCTAssertFalse(hasThumbnail(id), "a cancelled take's card is gone; a late picture must not bring a thumbnail back")
+    }
+
+    func testTheDrawnPictureIsRememberedForARelaunchMidPreparation() async throws {
+        let key = "kria.test.select.\(UUID().uuidString)"
+        let h = harness(key: key, answerImmediately: false)
+        let id = UUID()
+
+        let enqueue = Task { try await enqueueTake(h, id: id, drawnPreview: { nil }) }
+        let reserving = await waitUntil { h.received == 1 }
+        XCTAssertTrue(reserving, "staged and waiting on its reservation")
+        XCTAssertEqual(persistedPreparing(key).first { $0.id == id }?.drawnPreview, true, "a relaunch now would know the picture is drawn")
+
+        h.answerPending(1)
+        _ = try await enqueue.value
+        await h.coordinator.cancel(recordID: id)
+    }
+
+    /// The resumed half of the relaunch: the take's staged copy is prepared again, and only an upload whose picture is not
+    /// drawn gets a frame of it. Run with and without the flag, so the check would catch a resume that writes the frame.
+    func testAResumedTakeWithADrawnPictureNeverGetsTheRawFrame() async throws {
+        for drawn in [true, false] {
+            let key = "kria.test.preparing.\(UUID().uuidString)"
+            let projectID = UUID()
+            var entry = PreparingUpload(id: UUID(), projectID: projectID, localFilePath: try takeFile().path, filename: "take.mov",
+                                        source: .files, purpose: .cloudRenderSource, role: .clip, itemID: nil,
+                                        lastHeartbeatAt: Date().addingTimeInterval(-120), launchToken: UUID())
+            if drawn { entry.drawnPreview = true }
+            UserDefaults.standard.set(try JSONEncoder().encode([entry]), forKey: "\(key).preparing")
+            defer {
+                UserDefaults.standard.removeObject(forKey: "\(key).preparing")
+                CreationMediaPreview.discard(recordID: entry.id)
+                try? FileManager.default.removeItem(at: BackgroundUploadCoordinator.projectDirectory(projectID).root)
+            }
+            let configuration = UploadRetryProtocol.configuration()
+            UploadRetryProtocol.handler = { $0.finish(500, Data()) }   // a transient failure: the staged take stays for later
+            let api = KriaAPI(baseURL: URL(string: "https://uploads.test")!, tokenStore: NativeEditorMemoryTokenStore(), session: URLSession(configuration: configuration))
+            let coordinator = BackgroundUploadCoordinator(api: api, defaultsKey: key, sessionConfiguration: configuration)
+
+            for task in coordinator.recoverInterruptedPreparations() { await task.value }
+            await coordinator.finishEarlyPreviewForTesting(recordID: entry.id)
+
+            XCTAssertEqual(hasThumbnail(entry.id), !drawn, drawn ? "a drawn picture is never replaced by the raw frame" : "an ordinary upload gets its frame back")
+        }
+    }
+
+    func testAnEntrySavedByAnOlderBuildIsNotADrawnPicture() throws {
+        let entry = PreparingUpload(id: UUID(), projectID: UUID(), localFilePath: "/tmp/x.mov", filename: "x.mov", source: .files,
+                                    purpose: .analysisProxy, role: .clip, itemID: nil, launchToken: UUID())
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(entry)) as? [String: Any]
+        XCTAssertNil(json?["drawnPreview"], "an ordinary upload saves no flag")
+        XCTAssertNil(try JSONDecoder().decode(PreparingUpload.self, from: JSONEncoder().encode(entry)).drawnPreview)
+    }
+}
+
+/// Holds a drawn picture until the test opens it.
+private final class DrawGate: @unchecked Sendable {
+    private let (opened, open_) = AsyncStream<Void>.makeStream()
+    func wait() async { for await _ in opened { return } }
+    func open() { open_.yield(); open_.finish() }
+}
+
 // MARK: Attach without reading the project first (KRI-1674 A5)
 
 /// Ways the attach could go wrong once it stops reading the project first: it posts a revision the server refuses and
