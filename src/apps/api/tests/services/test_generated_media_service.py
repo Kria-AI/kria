@@ -516,12 +516,17 @@ def test_legacy_opaque_request_replays_after_transparency_field_is_added(generat
     first = execute_generated_media(
         db, owner_id=owner.id, item_id=item.id, body=request, ctx=ctx, transport=transport
     )
-    legacy = request.model_dump(mode="json")
-    legacy.pop("transparent_background")
+    # The historical wire shape predates both transparency and placement metadata.
+    legacy = request.model_dump(mode="json", exclude={"transparent_background", "spoken_anchor"})
     first.request_digest = hashlib.sha256(json.dumps(legacy, sort_keys=True).encode()).hexdigest()
     db.commit()
     again = execute_generated_media(
-        db, owner_id=owner.id, item_id=item.id, body=request, ctx=ctx, transport=transport
+        db,
+        owner_id=owner.id,
+        item_id=item.id,
+        body=request.model_copy(update={"spoken_anchor": "the watercolor"}),
+        ctx=ctx,
+        transport=transport,
     )
     assert again.id == first.id
     assert client.images.generate.call_count == 1
