@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.155.0] - 2026-12-06
+
+### Changed
+- Keep the editor AI chat drawn after Send (KRI-1770) (#2688) <!-- release-pr: 2688 -->
+
+## [0.91.154.0] - 2026-12-06
+
+### Changed
+- fix(talking): wait for a background still processing at render start (KRI-1758) (#2693) <!-- release-pr: 2693 -->
+
+## [0.91.153.0] - 2026-12-06
+
+### Fixed
+- fix(plan-feed): show Talking prep progress instead of 'Planning · 0 of 8' (KRI-1765) (#2691) <!-- release-pr: 2691 -->
+
 ## [0.91.152.0] - 2026-12-06
 
 ### Fixed
