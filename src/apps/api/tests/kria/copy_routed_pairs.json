@@ -4158,11 +4158,6 @@
   ],
   [
    "app/kria/scene_chat.py",
-   "Making “{title}” again. The new version takes its place when it's ready.",
-   "“{title}” sahnesini yeniden yapıyorum. Hazır olunca yeni hali onun yerini alacak."
-  ],
-  [
-   "app/kria/scene_chat.py",
    "Making “{title}” again with your idea. The new version takes its place when it's ready.",
    "“{title}” sahnesini senin fikrinle yeniden yapıyorum. Hazır olunca yeni hali onun yerini alacak."
   ],
@@ -5432,6 +5427,11 @@
    "app/kria/scene_chat.py",
    "I'll find scene ideas for that. Pick the ones you want when they show up here.",
    "Bunun için sahne fikirleri buluyorum. Burada görününce istediklerini seç."
+  ],
+  [
+   "app/kria/scene_chat.py",
+   "Making “{title}” again. The new version takes its place when it's ready.",
+   "“{title}” sahnesini yeniden yapıyorum. Hazır olunca yeni hali onun yerini alacak."
   ]
  ]
 }

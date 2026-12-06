@@ -100,8 +100,10 @@ import XCTest
         prompt.tap()
         prompt.typeText(" at sunset")
         XCTAssertTrue(submit.isEnabled)
+        let editedTitle = (prompt.value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(editedTitle.contains("sunset"))
         submit.tap()
-        useOverlays(in: app, screenshotName: "Edited overlay prompt")
+        useOverlays(in: app, screenshotName: "Edited overlay prompt", expectedTitle: editedTitle)
     }
 
     /// The single-image sheet (Edit image on an overlay already in the video): a request the server rejects keeps the
@@ -241,7 +243,7 @@ import XCTest
         app.buttons["generated-media-submit"].tap()
     }
 
-    private func useOverlays(in app: XCUIApplication, screenshotName: String) {
+    private func useOverlays(in app: XCUIApplication, screenshotName: String, expectedTitle: String = "A coastal village in warm sunlight") {
         let use = app.buttons["generated-media-use"]
         XCTAssertTrue(use.waitForExistence(timeout: 15))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: use)], timeout: 15), .completed)
@@ -251,7 +253,7 @@ import XCTest
         add(preview)
         use.tap()
         // The media row reads as one element: the prompt title, then "Photo · Ready".
-        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "A coastal village in warm sunlight")).firstMatch
+        let title = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", expectedTitle)).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 15))
         reveal(title, in: app)
         let pool = XCTAttachment(screenshot: app.screenshot())

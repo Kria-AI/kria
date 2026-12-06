@@ -2328,7 +2328,6 @@
     "“{text}” doesn't fit in its place. Use shorter words.": "„{text}“ passt nicht an diese Stelle. Verwende kürzere Wörter.",
     "“{text}” is too long here. Use at most {limit} characters.": "„{text}“ ist hier zu lang. Verwende höchstens {limit} Zeichen.",
     "Working on scenes for that. They'll show up here.": "Ich arbeite an Szenen dafür. Sie erscheinen hier.",
-    "Making “{title}” again. The new version takes its place when it's ready.": "Ich erstelle „{title}“ neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "Making “{title}” again with your idea. The new version takes its place when it's ready.": "Ich erstelle „{title}“ mit deiner Idee neu. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "Changing the words on “{title}”. The new version takes its place when it's ready.": "Ich ändere den Text von „{title}“. Die neue Version ersetzt sie, sobald sie fertig ist.",
     "“{title}” is still being changed. Ask again once it's done.": "„{title}“ wird gerade noch geändert. Frag noch einmal, wenn das fertig ist.",

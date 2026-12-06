@@ -20,9 +20,7 @@ Failure list (written before the code; each row names the test that runs it):
       ``sceneSets`` or is below the floor): no ``scene`` family and no ``scenes`` section, so the
       copilot prompt is byte-identical to today's; a scene op the model sends anyway is dropped by
       the parser (family closed) and nothing is written.
-  S4  "try that scene again": the turn records ONE change (``again``) on that card, ``making``,
-      fenced on the scene the turn saw; the phone's resume poll claims it at once (no lease wait),
-      designs once and swaps the card in its own window; the row ends ``ready`` with the new scene.
+  S4  A bare repeat or an unchanged prompt asks what to change and queues no design.
   S5  "make the scene show the 4-4-2 instead": ``prompt`` with her words; her prompt is hers.
   S6  "make the scene's title say X": ``words`` on the listed key. Words that do not fit are
       refused in the reply, in the chat's language, and nothing is recorded.
@@ -154,29 +152,17 @@ async def test_s3_scenes_off_leave_the_copilot_as_it_was(world, rig, monkeypatch
     assert sc.chat_sets(world) == []
 
 
-async def test_s4_try_again_records_one_change_the_phone_makes_at_once(world, rig):
-    _first, second = await sc.placed(world)
-    card = second.placement_id
-    world.replay.designs[second.prompt] = cc.answer(TURNS["again"]["answer"])
-    turn = await sc.chat(world, rig, TURNS["again"], card=card)
-    assert turn["reply"].startswith(f"Making “{second.title}” again."), turn
-    assert sc.changes(world, card) == []
-    designs = len(world.replay.designer_payloads)
-    await sc.run_enqueued(rig)
-    (change,) = sc.changes(world, card)
-    assert change["state"] == "making" and change["operation_id"] is None
-    assert change["kind"] == "again" and change["from_operation_id"] == second.operation_id
-    await sc.resume(world, card, change["id"])
-    assert len(world.replay.designer_payloads) == designs + 1, "the first resume poll designs"
-    chain.render_pending(world)
-    await sc.resume(world, card, change["id"])
-    done = sc.row_of(world, card)
-    assert done["changes"][-1]["state"] == "ready"
-    assert done["operation_id"] != second.operation_id
-    assert sc.shown(world, done["operation_id"]) == sc.FIXTURE["expect"]["again_shows"]
-    windows = sorted([c["start_s"], c["end_s"]] for c in chain.scene_cards(world))
-    assert windows == sc.FIXTURE["expect"]["windows"], "the card keeps its window"
-    assert len(world.replay.designer_payloads) == designs + 1, "designed once"
+async def test_s4_remaking_a_scene_requires_a_changed_prompt(world, rig):
+    _, scene = await sc.placed(world)
+    same = copy.deepcopy(TURNS["prompt"])
+    same["copilot"]["ops"][0]["prompt"] = "  " + scene.prompt + "  "
+    before = len(world.replay.designer_payloads)
+    for request in (TURNS["again"], same):
+        turn = await sc.chat(world, rig, request, card=scene.placement_id)
+        assert "what you'd like changed" in turn["reply"], turn
+        assert not turn["scene_actions"] and not turn["enqueued"]
+    assert sc.changes(world, scene.placement_id) == []
+    assert len(world.replay.designer_payloads) == before
 
 
 async def test_chat_can_regenerate_only_a_reused_scene(world, rig):
@@ -221,8 +207,8 @@ async def test_chat_can_regenerate_only_a_reused_scene(world, rig):
         cards.append({**card, "id": copy_id, "start_s": 6.1, "end_s": 9.1})
         draft.snapshot_json = snapshot
         db.commit()
-    world.replay.designs[original.prompt] = cc.answer(TURNS["again"]["answer"])
-    turn = await sc.chat(world, rig, TURNS["again"], card=copy_id)
+    world.replay.designs["the 4-4-2 formation instead"] = cc.answer(TURNS["prompt"]["answer"])
+    turn = await sc.chat(world, rig, TURNS["prompt"], card=copy_id)
     assert turn["scene_actions"] and copy_id in sc.copilot_saw(rig)
     result = await sc.make_change(world, rig, copy_id)
     assert result["state"] == "ready", result
@@ -307,7 +293,7 @@ async def test_s9_a_card_the_editor_took_out_is_not_offered(world, rig):
 async def test_s9_a_card_taken_out_after_the_turn_fails_before_any_design(world, rig):
     _first, second = await sc.placed(world)
     card = second.placement_id
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     await sc.run_enqueued(rig)
     (change,) = sc.changes(world, card)
     _edit_card(world, card, removed=True)
@@ -321,8 +307,8 @@ async def test_s9_a_card_taken_out_after_the_turn_fails_before_any_design(world,
 async def test_s10_a_turn_in_flight_holds_the_swap(world, rig):
     _first, second = await sc.placed(world)
     card = second.placement_id
-    world.replay.designs[second.prompt] = cc.answer(TURNS["again"]["answer"])
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    world.replay.designs["the 4-4-2 formation instead"] = cc.answer(TURNS["prompt"]["answer"])
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     await sc.run_enqueued(rig)
     (change,) = sc.changes(world, card)
     await sc.resume(world, card, change["id"])
@@ -351,7 +337,7 @@ async def test_s12_a_redelivered_task_starts_nothing_twice(world, rig):
     _first, second = await sc.placed(world)
     card = second.placement_id
     await sc.chat(world, rig, TURNS["open_en"])
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     jobs = list(rig.enqueued)
     await sc.run_enqueued(rig)
     proposer_calls = len(world.replay.proposer_prompts)
@@ -370,7 +356,7 @@ async def test_s13_a_scene_changed_since_the_turn_read_it_is_not_changed_again(w
     _first, second = await sc.placed(world)
     card = second.placement_id
     world.replay.designs[second.prompt] = cc.answer(TURNS["again"]["answer"])
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     jobs, rig.enqueued[:] = list(rig.enqueued), []
     phone = uuid.uuid4()
     await cc.change(world, card, phone, kind="again", operation_id=second.operation_id)
@@ -559,13 +545,13 @@ async def test_brief_on_an_ask_still_opens_its_set_and_keeps_her_requirement(
     assert [r.description for r in brief.live()] == ["a scene about the formation"]
 
 
-async def test_brief_on_try_again_still_starts_its_change(world, rig, monkeypatch):
+async def test_brief_on_try_again_still_waits_for_a_changed_prompt(world, rig, monkeypatch):
     _first, second = await sc.placed(world)
     _brief_on(monkeypatch, "try the scene again")
     turn = await sc.chat(world, rig, TURNS["again"], card=second.placement_id)
-    assert turn["reply"].startswith(f"Making “{second.title}” again."), turn
-    assert await sc.run_enqueued(rig) == [["started"]]
-    assert sc.changes(world, second.placement_id)[0]["state"] == "making"
+    assert "what you'd like changed" in turn["reply"], turn
+    assert not turn["scene_actions"] and not turn["enqueued"]
+    assert not sc.changes(world, second.placement_id)
 
 
 async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
@@ -594,7 +580,7 @@ async def test_a_draft_edit_and_a_scene_ask_in_one_message(world, rig):
 async def test_a_chat_change_the_backend_cannot_place_fails_before_any_design(world, rig):
     first, _second = await sc.placed(world)
     card = first.placement_id
-    await sc.chat(world, rig, TURNS["again"], card=card)
+    await sc.chat(world, rig, TURNS["prompt"], card=card)
     await sc.run_enqueued(rig)
     (change,) = sc.changes(world, card)
     _edit_card(world, card, display_mode="segment")

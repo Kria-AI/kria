@@ -252,16 +252,10 @@ def _started(kind: str, title: str) -> str:
             "yerini alacak.",
             title=title,
         )
-    if kind == "words":
-        return say(
-            en="Changing the words on “{title}”. The new version takes its place when it's ready.",
-            tr="“{title}” sahnesinin yazılarını değiştiriyorum. Hazır olunca yeni hali onun "
-            "yerini alacak.",
-            title=title,
-        )
     return say(
-        en="Making “{title}” again. The new version takes its place when it's ready.",
-        tr="“{title}” sahnesini yeniden yapıyorum. Hazır olunca yeni hali onun yerini alacak.",
+        en="Changing the words on “{title}”. The new version takes its place when it's ready.",
+        tr="“{title}” sahnesinin yazılarını değiştiriyorum. Hazır olunca yeni hali onun "
+        "yerini alacak.",
         title=title,
     )
 
@@ -389,6 +383,16 @@ async def check(
             prompt=ask.get("prompt"),
             words=ask.get("words"),
         )
+        if body.kind == "again" or (
+            body.kind == "prompt" and body.prompt == " ".join(row["prompt"].split())
+        ):
+            sentences.append(
+                say(
+                    en="Tell me what you'd like changed and I'll prepare the edit again.",
+                    tr="Neyi değiştirmek istediğini söyle, düzenlemeyi yeniden hazırlayayım.",
+                )
+            )
+            continue
         if body.kind == "words":
             refusal = await asyncio.to_thread(
                 _words_refusal, owner_id, item_id, row["operation_id"], body.edits()
