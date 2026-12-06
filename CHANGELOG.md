@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.148.0] - 2026-12-06
+
+### Changed
+- docs(ci): live before/after for the Mac rule and API shards (KRI-1548) (#2679) <!-- release-pr: 2679 -->
+
 ## [0.91.147.0] - 2026-12-05
 
 ### Changed
