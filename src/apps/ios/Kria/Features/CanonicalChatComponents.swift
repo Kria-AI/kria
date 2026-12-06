@@ -202,8 +202,6 @@ struct ChatMessageRow: View {
     var projectID: UUID? = nil
     /// KRI-282: how to present `message.choiceQuestion`. nil (old server, flag off, not the open ask) = text question only.
     var choiceAsk: AskCardState<String, (ChoiceSelectionSubmission, String) -> Void>? = nil
-    /// True for the user message whose text is the "You chose" capsule of the choice question it answered.
-    var hidesAnswerEcho = false
     /// KRI-802: set when this reply asks the choice card and the clip picker together; their answers wait here and
     /// go out on one turn. The cards then follow the reply's own order: the choice first, then the clips.
     var questionBatch: QuestionBatch? = nil
@@ -253,10 +251,7 @@ struct ChatMessageRow: View {
     )
 
     var body: some View {
-        if message.role == .user && hidesAnswerEcho {
-            // The question above already shows this exact text as its "You chose" capsule: one of them is enough.
-            EmptyView()
-        } else if message.role == .user {
+        if message.role == .user {
             HStack {
                 Spacer(minLength: 54)
                 Text(message.content)
@@ -273,6 +268,7 @@ struct ChatMessageRow: View {
                     .accessibilityLabel(String(localized: "You: \(message.content)"))
                     .accessibilityIdentifier("chat-message-\(message.id)")
                     .onAppear {
+                        if message.isPending { Perf.endOpenOnNextFrame("chat.send.toBubble") }
                         Perf.endOpenOnNextFrame("launch.toPixels", "chat.toPixels")
                     }
             }
@@ -1491,12 +1487,18 @@ struct ChatComposer: View {
                         .accessibilityIdentifier("chat-dictate")
                 }
                 Button(action: sendTapped) {
-                    Image(systemName: isSending ? "ellipsis" : "arrow.up")
-                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 44, height: 44).background(KriaColor.ink, in: Circle())
-                }.disabled(!canSend).opacity(canSend ? 1 : 0.45)
-                    .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
-                    .accessibilityIdentifier("chat-send-message")
+                    ZStack {
+                        Image(systemName: "arrow.up").opacity(isSending ? 0 : 1)
+                        Image(systemName: "ellipsis").opacity(isSending ? 1 : 0)
+                    }
+                    .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                    .animation(KriaMotion.fade, value: isSending)
+                    .frame(width: 44, height: 44).background(KriaColor.ink, in: Circle())
+                }
+                .buttonStyle(KriaControlPressStyle())
+                .disabled(!canSend).opacity(canSend ? 1 : 0.45)
+                .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
+                .accessibilityIdentifier("chat-send-message")
             }
         }
         .padding(7).kriaFloatingSurface(shape)
