@@ -397,6 +397,16 @@ struct ScenePickDraft: Equatable {
         return text
     }
 
+    /// What of `replacement` a field may put in place of `range` (UTF-16, as UIKit gives it) of `current`: all of it while
+    /// the text stays within `limit`, else the longest start that fits (KRI-1729). A text already past the limit can be
+    /// shortened and edited, never lengthened. A range past the end takes nothing.
+    static func fitting(_ replacement: String, replacing range: NSRange, in current: String, limit: Int = maxPromptLength) -> String {
+        let utf16 = current as NSString
+        guard range.location != NSNotFound, NSMaxRange(range) <= utf16.length else { return "" }
+        let kept = length(current) - length(utf16.substring(with: range))
+        return capped(replacement, to: max(limit, length(current)) - kept)
+    }
+
     /// The prompt as the server stores it: every run of whitespace one space.
     static func clean(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
