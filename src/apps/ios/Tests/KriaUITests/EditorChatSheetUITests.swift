@@ -1,0 +1,214 @@
+import UIKit
+import XCTest
+
+/// KRI-1770: inside an existing video's editor, the AI chat sheet went white right after a send with the keyboard up.
+/// Only the empty composer and the keyboard were left. These tests keep the sheet open through the whole send (the
+/// shipped tests all dismissed it at once) and read the pixels, not only the accessibility tree: a row the tree places
+/// in view can still be drawn somewhere else, which is exactly what the white sheet was.
+@MainActor
+final class EditorChatSheetUITests: XCTestCase {
+    /// The ready card's AI suggestion cards (v2 blocks) under the video card.
+    func testEditorChatSheetWithSuggestionCardsKeepsTheConversationDrawnThroughASend() {
+        sendWithTheSheetOpen(suggestions: ["KRIA_SUGGESTION_CHIPS": "1", "KRIA_SUGGESTION_CARDS": "ready"])
+    }
+
+    /// The ready card's footage-aware suggestion chips (KRI-756) under the video card. A neighbour: it passed before the
+    /// fix too, because these chips stay put through Send; the cards variant above is the regression.
+    func testEditorChatSheetWithSuggestionChipsKeepsTheConversationDrawnThroughASend() {
+        sendWithTheSheetOpen(suggestions: ["KRIA_SUGGESTION_CHIPS": "1"])
+    }
+
+    private func sendWithTheSheetOpen(suggestions: [String: String]) {
+        let app = launchEditorWithHistory(extra: suggestions)
+        defer { app.terminate() }
+        guard let sheet = openEditorConversation(app) else { return }
+        guard assertConversationIsDrawn(app, sheet: sheet, moment: "sheet opened") else { return }
+
+        let prompt = "Make the title bigger please"
+        guard send(prompt, app: app) else { return }
+        // The sheet stays open and the keyboard stays up: this is the moment Emir's sheet was white.
+        let sent = sentBubble(prompt, app: app)
+        XCTAssertTrue(sent.waitForExistence(timeout: 3), "the sent prompt shows in the sheet at once")
+        for (index, delay) in [0.0, 0.6, 1.5, 3.0].enumerated() {
+            if delay > 0 { Thread.sleep(forTimeInterval: delay) }
+            guard assertConversationIsDrawn(app, sheet: sheet, moment: "sending \(index)") else { return }
+            XCTAssertTrue(sent.exists, "the sent prompt stays in the sheet while Kria works (\(index))")
+        }
+        // The turn finishes while the sheet is still open.
+        let settled = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == nil OR value == %@", ""), object: app.buttons["native-editor-conversation"])
+        XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 60), .completed, "the editor turn finishes")
+        // The reply's words fade in; give them a moment before reading pixels.
+        Thread.sleep(forTimeInterval: 1.5)
+        guard assertConversationIsDrawn(app, sheet: sheet, moment: "reply landed") else { return }
+        XCTAssertTrue(sent.exists, "the sent prompt is still there after Kria answers")
+    }
+
+    // MARK: - Helpers
+
+    private func launchEditorWithHistory(extra: [String: String]) -> XCUIApplication {
+        let app = XCUIApplication()
+        // English labels whatever language the shared simulator was left in.
+        app.launchArguments = ["-ui-testing-chat", "-perf-reset", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment = [
+            "KRIA_CHAT_CREATION_FLOW": "v2", "KRIA_CHAT_SEED_THREADS": "3", "KRIA_CHAT_LONG_HISTORY": "12",
+            "KRIA_EDITOR_FIXTURE": "1", "KRIA_CHAT_SEND_DELAY": "6",
+            "KRIA_CHAT_PLAN_BLOCKS_FOLLOWUP": "1", "KRIA_CHAT_THOUGHTS": "1",
+            "UI_TEST_REDUCE_MOTION": "0",
+        ].merging(extra) { _, new in new }
+        app.launch()
+        let open = app.buttons["Open editor"]
+        XCTAssertTrue(open.waitForExistence(timeout: 30))
+        let control = app.buttons["native-editor-conversation"]
+        // The ready card can redraw while the chat settles and swallow the first tap.
+        for _ in 0..<3 where !control.exists {
+            if open.exists, open.isHittable { open.tap() }
+            _ = control.waitForExistence(timeout: 10)
+        }
+        XCTAssertTrue(control.exists, "the editor opens from the chat")
+        let idle = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND (value == nil OR value == %@)", ""), object: control)
+        XCTAssertEqual(XCTWaiter.wait(for: [idle], timeout: 45), .completed, "the editor's first preview finishes")
+        return app
+    }
+
+    private func openEditorConversation(_ app: XCUIApplication) -> XCUIElement? {
+        app.buttons["native-editor-conversation"].tap()
+        let sheet = app.descendants(matching: .any)["native-editor-project-conversation"].firstMatch
+        guard sheet.waitForExistence(timeout: 5) else {
+            XCTFail("the editor's AI chat sheet opens")
+            return nil
+        }
+        return sheet
+    }
+
+    private func composer(_ app: XCUIApplication) -> XCUIElement? {
+        let fields = app.textFields.matching(NSPredicate(format: "label == %@", "Message Kria"))
+        XCTAssertTrue(fields.firstMatch.waitForExistence(timeout: 5))
+        guard let field = fields.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("the sheet shows a reachable Message Kria composer")
+            return nil
+        }
+        return field
+    }
+
+    private func send(_ text: String, app: XCUIApplication) -> Bool {
+        guard let field = composer(app) else { return false }
+        field.tap()
+        // The software keyboard is what leaves so little of the sheet for the conversation (KRI-1351 needed it too).
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the software keyboard is up")
+        field.typeText(text)
+        let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value CONTAINS %@", String(text.suffix(12))), object: field)
+        XCTAssertEqual(XCTWaiter.wait(for: [typed], timeout: 5), .completed, "the prompt is in the composer")
+        let sends = app.buttons.matching(NSPredicate(format: "label == %@", "Send message"))
+        guard let button = sends.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("the sheet shows a reachable Send message button")
+            return false
+        }
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: button)
+        guard XCTWaiter.wait(for: [enabled], timeout: 5) == .completed else {
+            XCTFail("Send message is enabled once the prompt is typed (composer: \(field.value ?? "nil"))")
+            return false
+        }
+        button.tap()
+        return true
+    }
+
+    private func sentBubble(_ text: String, app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["native-editor-project-conversation"].firstMatch
+            .staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
+    }
+
+    /// The conversation region (below the sheet's grabber, above its composer) holds drawn text, and every text row the
+    /// accessibility tree places there is drawn where the tree says. A white sheet fails both; a row thrown off its
+    /// place fails the second while the tree still lists it.
+    @discardableResult
+    private func assertConversationIsDrawn(_ app: XCUIApplication, sheet: XCUIElement, moment: String) -> Bool {
+        guard let field = composer(app) else { return false }
+        let composerTop = field.frame.minY
+        var reading = read(app, sheet: sheet, composerTop: composerTop)
+        if let current = reading, !current.undrawn.isEmpty {
+            // A row can move between the tree snapshot and the screenshot (the reply landing scrolls the chat). A row
+            // that is really lost stays lost; read once more before calling it.
+            Thread.sleep(forTimeInterval: 0.8)
+            reading = read(app, sheet: sheet, composerTop: composerTop)
+        }
+        guard let reading else {
+            XCTFail("the sheet can be read at \(moment)")
+            return false
+        }
+        let attachment = XCTAttachment(screenshot: reading.screenshot)
+        attachment.name = "KRI-1770 editor chat sheet - \(moment)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        let tree = XCTAttachment(string: sheet.debugDescription)
+        tree.name = "KRI-1770 tree - \(moment)"
+        tree.lifetime = .keepAlways
+        add(tree)
+        guard reading.region.height > 40 else {
+            XCTFail("the sheet leaves room for the conversation above the composer at \(moment) (\(reading.region))")
+            return false
+        }
+        XCTAssertGreaterThan(reading.ink, 0.004, "the conversation is drawn in the sheet at \(moment) (ink \(reading.ink))")
+        XCTAssertGreaterThan(reading.rows, 0, "the conversation has a text row in view at \(moment)")
+        XCTAssertEqual(reading.undrawn, [], "every row the sheet lists in view is drawn there at \(moment)")
+        return reading.ink > 0.004 && reading.rows > 0 && reading.undrawn.isEmpty
+    }
+
+    private struct SheetReading {
+        let screenshot: XCUIScreenshot
+        let region: CGRect
+        let ink: Double
+        let rows: Int
+        let undrawn: [String]
+    }
+
+    /// One tree snapshot and one screenshot taken back to back, so the frames and the pixels describe the same moment.
+    private func read(_ app: XCUIApplication, sheet: XCUIElement, composerTop: CGFloat) -> SheetReading? {
+        guard let snapshot = try? sheet.snapshot() else { return nil }
+        let screenshot = app.screenshot()
+        let sheetFrame = snapshot.frame
+        let region = CGRect(x: sheetFrame.minX + 16, y: sheetFrame.minY + 24,
+                            width: sheetFrame.width - 32, height: composerTop - 12 - (sheetFrame.minY + 24))
+        guard region.height > 0 else { return SheetReading(screenshot: screenshot, region: region, ink: 0, rows: 0, undrawn: []) }
+        var texts: [(label: String, frame: CGRect)] = []
+        func collect(_ node: XCUIElementSnapshot) {
+            if node.elementType == .staticText, !node.label.isEmpty { texts.append((node.label, node.frame)) }
+            node.children.forEach(collect)
+        }
+        collect(snapshot)
+        let image = screenshot.image
+        var rows = 0
+        var undrawn: [String] = []
+        for text in texts {
+            let visible = text.frame.intersection(region)
+            // Only rows clearly in view: a sliver at the edge can sit under the scroll fade.
+            guard !visible.isNull, visible.height >= 10, visible.width >= 10 else { continue }
+            rows += 1
+            if Self.inkFraction(in: image, region: visible) < 0.01 { undrawn.append(text.label) }
+        }
+        return SheetReading(screenshot: screenshot, region: region, ink: Self.inkFraction(in: image, region: region),
+                            rows: rows, undrawn: undrawn)
+    }
+
+    /// Share of pixels in `region` (points) darker than the paper behind the chat.
+    private static func inkFraction(in image: UIImage, region: CGRect) -> Double {
+        guard let cgImage = image.cgImage else { return 0 }
+        let scale = image.scale
+        let pixels = CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale)
+            .integral.intersection(CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height))
+        guard pixels.width > 0, pixels.height > 0, let cropped = cgImage.cropping(to: pixels) else { return 0 }
+        let width = cropped.width, height = cropped.height
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return 0 }
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var dark = 0
+        for index in stride(from: 0, to: bytes.count, by: 4) {
+            let luminance = 0.299 * Double(bytes[index]) + 0.587 * Double(bytes[index + 1]) + 0.114 * Double(bytes[index + 2])
+            if luminance < 150 { dark += 1 }
+        }
+        return Double(dark) / Double(width * height)
+    }
+}

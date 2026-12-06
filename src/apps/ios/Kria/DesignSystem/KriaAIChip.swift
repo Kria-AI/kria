@@ -67,6 +67,7 @@ struct KriaAIChipBackground: View {
             edgeLight
         }
         .onAppear { startSpin() }
+        .onChange(of: still) { startSpin() }
         .accessibilityHidden(true)
         .allowsHitTesting(false)
     }
@@ -82,7 +83,13 @@ struct KriaAIChipBackground: View {
             let side = hypot(geo.size.width, geo.size.height)
             content
                 .frame(width: side, height: side)
-                .rotationEffect(.degrees(still ? 40 : spin))
+                // KRI-1770: the endless animation covers this rotation and nothing else. Started as a transaction
+                // (`withAnimation` in `onAppear`), it also caught every layout change made in the same update: a chip
+                // appearing while its row moved (a sent message, the editor chat sheet resizing) left the rest of the
+                // row drifting between its old and new places forever, and the chat looked blank.
+                .animation(still ? nil : .linear(duration: KriaAIClock.period).repeatForever(autoreverses: false)) {
+                    $0.rotationEffect(.degrees(still ? 40 : spin))
+                }
                 .frame(width: geo.size.width, height: geo.size.height)
         }
     }
@@ -103,8 +110,7 @@ struct KriaAIChipBackground: View {
 
     private func startSpin() {
         guard !still else { return }
-        let start = KriaAIClock.angle
-        spin = start
-        withAnimation(.linear(duration: KriaAIClock.period).repeatForever(autoreverses: false)) { spin = start + 360 }
+        // No transaction: the scoped animation in `turning` carries the turn from the clock's angle a full circle on.
+        spin = KriaAIClock.angle + 360
     }
 }
