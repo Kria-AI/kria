@@ -119,6 +119,10 @@ READERS: dict[str, Skips | Accepts] = {
     "app/services/creation_editor_actions.py::execute_copilot_edit": Accepts(BY_ID),
     "app/services/edit_proposals.py::validate_approved_proposal_media_sync": Accepts(BY_ID),
     "app/services/phone_speaker_background.py::_scoped_row_query": Accepts(BY_ID),
+    "app/services/phone_overlay_grounding.py::_load_processing_pool_assets": Accepts(
+        "KRI-1758 background wait: only rows the request names, still processing; "
+        "a scene is admitted already ready"
+    ),
     "app/services/phone_visuals.py::bind_phone_visual_assets": Accepts(BY_ID),
     "app/services/slide_post_generation_receipts.py::capture_inputs": Accepts(BY_ID),
     "app/tasks/generative_build.py::_resolve_slide_post_draft_and_assets": Accepts(BY_ID),
