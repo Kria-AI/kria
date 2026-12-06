@@ -1681,6 +1681,17 @@ def _background_snapshot(
             for window in layouts or []
             if isinstance(window, dict)
         ]
+        from app.agents.editor_ops_v2.background import (  # noqa: PLC0415
+            MIN_LAYOUT_S,
+            is_bars_shaped,
+        )
+
+        duration = background_duration_s(variant)
+        if duration >= MIN_LAYOUT_S and is_bars_shaped(current, duration):
+            # KRI-1658: a lane made of bars (KRI-1656). Nothing shows `current`: it is a
+            # placeholder under the windows and her own take, so the model must not call it
+            # the background. Absent on every other lane, so their snapshots keep their shape.
+            section["fill_hidden"] = True
     # Qendresa item 16: shown only while the speaker has a full-screen opening, so every other
     # snapshot keeps its exact shape. Read-only for the model: no op sets it.
     spans = current.get("full_screen_windows") if isinstance(current, dict) else None

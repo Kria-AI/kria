@@ -4180,6 +4180,21 @@
    "app/services/job_failure_reasons.py",
    "Your background photo or video is still being prepared, so your video wasn't made yet. Your edit and footage are saved. Try again in a minute, or pick a different background.",
    "Arka plan fotoğrafın ya da videon hâlâ hazırlanıyor, bu yüzden videon henüz oluşturulmadı. Düzenlemen ve çekimlerin kayıtlı. Bir dakika sonra tekrar dene ya da farklı bir arka plan seç."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "Your backgrounds are photos and videos placed on parts of the video, so a plain colour has nowhere to show yet. Should the colour replace all of them for the whole video? For just one part, pick the colour in the editor's Background tool at that spot.",
+   "Arka planların videonun bölümlerine yerleştirilmiş fotoğraf ve videolar, bu yüzden düz bir rengin görüneceği bir yer yok. Renk hepsinin yerine, tüm video boyunca mı gelsin? Yalnızca bir bölüm için rengi düzenleyicideki Arka Plan aracında o noktada seç."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "There's no photo or video behind you in that part: it shows your own video. Add one there in the editor's Background tool first, then I can change how you appear over it.",
+   "O bölümde arkanda fotoğraf ya da video yok: kendi videon görünüyor. Önce düzenleyicideki Arka Plan aracında oraya bir tane ekle, sonra onun önünde nasıl görüneceğini değiştirebilirim."
+  ],
+  [
+   "app/agents/editor_ops_v2/background.py",
+   "Where no photo or video is behind you, I left your own video as it is.",
+   "Arkanda fotoğraf ya da video olmayan yerlerde kendi videonu olduğu gibi bıraktım."
   ]
  ],
  "retired": [

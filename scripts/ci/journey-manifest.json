@@ -3568,6 +3568,31 @@
       ]
     },
     {
+      "id": "kri-1658-chat-background-bars",
+      "needs_native": true,
+      "api_tests": "tests/agents/test_background_bars_parity.py tests/routes/test_background_bars_chat_ops.py tests/kria/test_kri1558_section_layouts.py tests/routes/test_speaker_background_chat_ops.py tests/kria/test_editor_capability_parity.py tests/agents/test_editor_ops_v2.py",
+      "xctests": [
+        "KriaTests/BackgroundBarsParityTests/testTheEditorHelpersGiveTheSharedAnswer",
+        "KriaTests/BackgroundBarsTests/testRandomEditsKeepTheLaneSound"
+      ],
+      "paths": [
+        "src/apps/api/tests/fixtures/background_bars.json",
+        "src/apps/api/tests/agents/test_background_bars_parity.py",
+        "src/apps/api/tests/routes/test_background_bars_chat_ops.py",
+        "src/apps/ios/Tests/KriaTests/BackgroundBarsParityTests.swift",
+        "src/apps/ios/Kria/Core/EditorSpeakerBackground+Bars.swift"
+      ]
+    },
+    {
+      "id": "kri-1659-section-layout-bars",
+      "needs_native": false,
+      "api_tests": "tests/routes/test_section_layout_bars_chat_ops.py tests/routes/test_background_gap_flow.py tests/routes/test_background_bars_chat_ops.py tests/agents/test_background_bars_parity.py tests/kria/test_kri1558_section_layouts.py tests/kria/test_copy_catalog.py tests/agents/test_editor_ops_v2.py",
+      "paths": [
+        "src/apps/api/tests/routes/test_section_layout_bars_chat_ops.py",
+        "src/apps/api/tests/routes/test_background_gap_flow.py"
+      ]
+    },
+    {
       "id": "generated-image-autoplace",
       "needs_native": false,
       "api_tests": "tests/agents/test_overlay_placement_cross_language.py tests/agents/test_brief_extractor_generated_image.py tests/services/test_generated_image_grounding.py tests/services/test_phone_overlay_grounding.py tests/services/test_passage_placement_matrix.py tests/services/test_generated_media_admission.py tests/tasks/test_phone_overlay_spoken_language_worker.py",

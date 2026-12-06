@@ -442,10 +442,41 @@ bar; in a gap it fills to the gap's end); a bar's inspector has Crop, Replace an
 fill turns its pieces into windows (they keep their `fill-<n>` ids and one undo step restores the saved lane). Removing a bar
 covers its span with `own`, even over a planner row inside that span.
 
-**Chat parity** is a separate change (KRI-1658): `set_background_sequence`, `retime_background_window`,
-`remove_background_window`, `set_speaker_frame` and `set_background_color` do not know the bars shape yet.
 Tests: `BackgroundBarsTests` (soundness over random edit sequences, crop round trip), `BackgroundBarsUITests`,
-`BackgroundLaneUITests`; the helpers are pure so a server port can share cases.
+`BackgroundLaneUITests`.
+
+### Chat on a lane made of bars (KRI-1658)
+
+Chat edits the same lane, so the background ops in `app/agents/editor_ops_v2/background.py` carry a server port of the
+helpers above (`is_bars_shaped`, `cover_with_own`, `uncover_own`, `normalize_bars`, `remove_bar`, `retime_bar`). A lane is
+**made of bars** when its fill is a photo or video that shows nowhere for half a second or more: windows, `own` rows and
+full-screen windows cover the video. That is a shape, not a marker, so a planner's layout per part and a chat sequence that
+tiles the whole video count too; a fill alone, a sequence with a tail and a colour fill do not. The rules apply only while
+the sections gate is open (`background_sections_open`: only that build draws `own` rows) and are decided on the lane as
+the reply's earlier ops left it. On any other lane, and with the gate closed, every op writes exactly what it did before.
+
+| Op | On a lane made of bars |
+| --- | --- |
+| `set_background_sequence` | `own` rows under the new windows go; a span an old window gave up and no new one covers shows her own take. Rows of other layouts are untouched. |
+| `retime_background_window` | The span the window gave up shows her own take, the span it now covers loses its `own` row. A gap under half a second is taken up by the neighbouring window; a move that would only leave such a gap is refused in words. |
+| `remove_background_window` | The freed span shows her own take, even over a planner `small`, `full` or `picture` row inside it. Removing the last picture removes the background. |
+| `set_speaker_frame` | Every `own` row stays, so a stretch with no picture keeps her own take: a gap trimmed in the editor, also after she framed herself elsewhere (a `small` row), and a part the planner left as her own video (the two look the same on the wire). Every other layout row gives way to the one corner (KRI-1558). |
+| `set_background_color` | The fill is hidden, so the op answers with a question (a clarification, no change): should the colour replace all the pictures? `remove_background` followed by `set_background_color` in one reply is that answer. A colour on one stretch is placed in the editor (chat has no playhead). KRI-1659: the same question when the fill is a colour that windows (and `own` rows between them) hide; a colour that shows anywhere for half a second is changed as before. |
+| `set_section_layout` with `own` (KRI-1659) | Her own take replaces the pictures on that stretch, as removing a bar does (`own_over`): a window is trimmed, cut in two (both pieces keep its `source_start_s`) or removed, and a leftover under half a second goes with it. A window left under an `own` row would be invisible and the editor's next bar edit would uncover it. With no picture left the background goes. This also holds on the planner's lane, so "no picture after the intro" removes those pictures instead of hiding them. |
+| `set_section_layout` with `small`, `full`, `picture` (KRI-1659) | The layout goes only where a window shows, on every lane made of bars, so a gap keeps her own footage: "small for the whole video" or a stretch that crosses a gap is applied to the parts with a picture and the reply says so (a gap the creator trimmed in the editor survives a separate framing request: `tests/routes/test_background_gap_flow.py`, the flow of Tadic's review hold, shared with KRI-1658). An ask that names ONLY stretches with no window is refused in words (`NO_PICTURE_THERE`, EN/TR/DE) on a lane that has a window and whose layout rows are all `own` (the editor's gaps, `_editor_gaps_lane`), as the iPhone editor does not re-frame a gap (`speakerControlSection`). On a lane that already lays her out per part (the planner's or chat's `small`, `full`, `picture` rows) such an ask keeps KRI-1558's rule, so "make me smaller in part 1" over her own opening still shows the fill behind her. The lane carries no marker for who made a gap, so that last reading is by shape (`test_which_lanes_read_as_the_editors_gaps_and_which_keep_the_per_part_rule` pins each consequence). |
+
+The snapshot's `background` section says `"fill_hidden": true` for such a lane and the prompt prints `fill_hidden: yes`, so
+the model does not call the placeholder in `current` her background.
+
+Parity: `tests/fixtures/background_bars.json` is generated from the server port
+(`tests/agents/test_background_bars_parity.py`, which also checks every answer against the invariants independently and has
+a negative control) and `BackgroundBarsParityTests` runs the Swift helpers on the same cases. End to end through the real
+parser and Save: `tests/routes/test_background_bars_chat_ops.py`, including the closed-gate record pinned to its hash on
+`main` before the change, and `tests/routes/test_section_layout_bars_chat_ops.py` (KRI-1659, its own closed-gate pin; no
+ported helper changed, so the shared fixture did not). The reply does not call a moved hidden fill "a new picture"
+(`kria_editor_ops_diff._hidden_fill_swap`). Not covered: `own` over a window on a lane whose fill shows (a colour, or a
+fill with a tail) still leaves the window under the `own` row, the same boundary the five ops above have; a colour fill
+with no window at all under `own` rows still takes a colour silently.
 
 ## Pausing the background while recording (KRI-1752, `SPEAKER_BACKGROUND_PAUSE_ENABLED`)
 
