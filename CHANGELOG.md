@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.151.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for the iPhone render models (KRI-1724) (#2706) <!-- release-pr: 2706 -->
+
 ## [0.91.150.0] - 2026-12-06
 
 ### Changed
