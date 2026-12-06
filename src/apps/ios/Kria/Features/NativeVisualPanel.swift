@@ -246,7 +246,11 @@ struct NativeVisualPanel: View {
                     attachedClipCount: session.visualLibrary.count,
                     attachedMediaIDs: Set(session.visualLibrary.map(\.id)),
                     role: .visual,
-                    itemID: session.visualItemID
+                    itemID: session.visualItemID,
+                    onSelectionCompleted: { showsImporter = false },
+                    showsHeading: false,
+                    controls: .sources,
+                    showsReadyDestinationMessage: false
                 )
                 .padding(16)
             }
