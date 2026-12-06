@@ -113,6 +113,8 @@ final class NativeVisualTrimTests: XCTestCase {
         XCTAssertTrue(session.setSourceWindow(for: cardA, .init(start: 3, length: 1), rate: 1, sourceDuration: 5))
         session.setVisualBlockDisplayMode(id: "paper-media", mode: "fullscreen")
         session.setMediaOverlayDisplayMode(id: "card-a", mode: "fullscreen")
+        XCTAssertEqual(try raw(paper, in: session)["display_mode"], .string("fullscreen"))
+        XCTAssertEqual(try raw(cardA, in: session)["display_mode"], .string("fullscreen"))
         XCTAssertEqual(try raw(paper, in: session)["trim_start_s"]?.numberValue ?? -1, 1.5, accuracy: 0.000_001)
         XCTAssertEqual(try raw(cardA, in: session)["clip_trim_start_s"]?.numberValue ?? -1, 3, accuracy: 0.000_001)
 

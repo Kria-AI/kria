@@ -898,15 +898,14 @@ struct NativeVisualPanel: View {
             VStack(spacing: 8) {
                 if mediaSelected {
                     NativeFootagePanel(session: session, selection: selected)
-                    Picker("Display", selection: Binding(get: { displayMode }, set: { mode in
+                    KriaSegmentedControl(options: [
+                        (String(localized: "Overlay"), "overlay"),
+                        (String(localized: "Fullscreen"), "fullscreen")
+                    ], selection: Binding(get: { displayMode }, set: { mode in
                         if selected.kind == .mediaOverlay {
                             session.setMediaOverlayDisplayMode(id: selected.id, mode: mode == "overlay" ? "pip" : mode)
                         } else { session.setVisualBlockDisplayMode(id: selected.id, mode: mode) }
-                    })) {
-                        Text("Overlay").tag("overlay")
-                        Text("Fullscreen").tag("fullscreen")
-                    }
-                    .pickerStyle(.segmented).frame(minHeight: 44)
+                    }), fillsWidth: true)
                     .accessibilityIdentifier("native-editor-visual-display")
                     if displayMode == "fullscreen" {
                         NativeEditorMenuRow(title: String(localized: "Fit", comment: "Visual fit setting: whole frame or fill"), value: style["fit_mode"] == .string("contain") ? String(localized: "Fit", comment: "Video shape option: show whole frame with black bars") : String(localized: "Fill", comment: "Video shape option: fill the frame, cropping edges")) {

@@ -68,11 +68,9 @@ final class NativeVisualTrimUITests: XCTestCase {
         let marked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trim.label.contains("Trimmed") }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 5), .completed, "the row says the video is trimmed: \(trim.label)")
 
-        let display = app.segmentedControls["native-editor-visual-display"]
-        reveal(display, in: app)
-        // Tap the displayed right-hand segment. On iOS 26 the two AX child frames
-        // can both cover the whole control immediately after the sheet dismisses.
-        display.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        let fullscreen = app.buttons.matching(NSPredicate(format: "label == 'Fullscreen'")).firstMatch
+        reveal(fullscreen, in: app)
+        fullscreen.tap()
         let fit = app.buttons.matching(NSPredicate(format: "label == 'Fit'")).firstMatch
         XCTAssertTrue(fit.waitForExistence(timeout: 5), "Fullscreen exposes its Fit control")
         app.buttons["native-editor-visuals-done"].tap()

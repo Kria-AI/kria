@@ -1317,14 +1317,25 @@ def build(scenario: Scenario) -> dict[str, Any]:
             stack.enter_context(
                 mock.patch.object(editor, "split_screen_available", lambda *_: True)
             )
-        snapshot = editor.build_editor_snapshot(job, variant, clip_context=context)
-        if scenario.group == "visual_trim" or (
+        framing = scenario.group == "visual_trim" or (
             scenario.group == "clip_crop" and scenario.suffix == "placed"
-        ):
+        )
+        if framing or scenario.group == "visual_library_edits":
+            features = {"visualLibraryEditing"}
+            if framing:
+                features.add("visualSourceCrop")
+                stack.enter_context(
+                    mock.patch.object(
+                        editor.settings, "phone_render_verified_features", ["sourceCrop"]
+                    )
+                )
             stack.enter_context(
-                mock.patch.object(editor.settings, "phone_render_verified_features", ["sourceCrop"])
+                mock.patch(
+                    "app.services.client_protocol.current_client_features",
+                    return_value=frozenset(features),
+                )
             )
-            editor.add_visual_framing_actions(snapshot, job, variant)
+        snapshot = editor.build_editor_snapshot(job, variant, clip_context=context)
         if scenario.group == "visual_library_edits" and scenario.suffix == "review":
             # The planner resolves the asset from the owned project for a supporting sending build.
             snapshot["visual_media_actions"].append("request_visual_variation")
