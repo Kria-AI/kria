@@ -68,6 +68,7 @@ final class NativeVisualTrimUITests: XCTestCase {
         let marked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trim.label.contains("Trimmed") }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 5), .completed, "the row says the video is trimmed: \(trim.label)")
 
+        app.buttons["native-editor-visuals-tab-Style"].tap()
         let fullscreen = app.buttons.matching(NSPredicate(format: "label == 'Fullscreen'")).firstMatch
         reveal(fullscreen, in: app)
         fullscreen.tap()
@@ -98,8 +99,8 @@ final class NativeVisualTrimUITests: XCTestCase {
         let visual = app.descendants(matching: .any)["native-editor-timeline-visual_block-paper-media"].firstMatch
         XCTAssertTrue(visual.waitForExistence(timeout: 20))
         visual.tap()
-        XCTAssertTrue(app.sliders["native-editor-visual-zoom"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["native-editor-visuals-tab-Style"].exists)
+        XCTAssertTrue(app.buttons["native-editor-visuals-tab-Style"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.sliders["native-editor-visual-zoom"].exists)
         let trim = app.buttons["native-editor-footage-trim"]
         XCTAssertTrue(trim.isEnabled)
         let crop = app.buttons["native-editor-footage-crop"]

@@ -6,6 +6,8 @@ struct NativeVisualPanel: View {
     @Environment(\.nativeEditorPanelLifecycle) private var panelLifecycle
     @State private var lifecycleOwner = UUID()
     private enum LibraryTab: String, CaseIterable { case available, inVideo }
+    enum Tab: String, CaseIterable { case edit = "Edit", style = "Style", animation = "Animation" }
+    @State private var tab: Tab = .edit
     enum Category: String, CaseIterable { case media = "Media", cards = "Text cards", motion = "Motion", camera = "Camera FX", transitions = "Transitions" }
     @ObservedObject var session: NativeEditorSession
     @ObservedObject var uploads: BackgroundUploadCoordinator
@@ -95,6 +97,11 @@ struct NativeVisualPanel: View {
         }
     }
 
+    private var editorTabs: [Tab] {
+        guard selected != nil, !sceneSegmentSelected else { return [] }
+        if mediaSelected { return [.edit, .style, .animation] }
+        return cardElement != nil ? [.edit, .animation] : [.edit]
+    }
     // Transitions is the one Visuals category deliberately available on
     // device: unlike cards/motion/camera (not phone-compiled at all),
     // transitions already are (NativeEditorRenderCompiler maps crossfade/
@@ -141,12 +148,13 @@ struct NativeVisualPanel: View {
         panelDrafts.visualCategory = .media
         session.endTransaction()
         session.select(nil)
+        tab = .edit
         panelDrafts.cardPreset = nil
         panelDrafts.motionPreset = nil
     }
 
     private var lanePanel: some View {
-        NativeEditorLanePanel(title: "Visuals", tabs: [], tab: .constant(LibraryTab.available), onDone: {
+        NativeEditorLanePanel(title: "Visuals", tabs: editorTabs, tab: $tab, onDone: {
             editingText = false; session.endTransaction(); onDone()
         }, heading: editorHeading ?? String(localized: "Visuals"), onBack: selected == nil ? nil : { openLibrary() }, onAdd: addAction,
             onDelete: removeAction, addLabel: String(localized: "Add visuals"),
@@ -190,22 +198,19 @@ struct NativeVisualPanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("native-editor-scene-segment-locked")
                 } else {
-                    if let sceneSets, let selected, selected.kind == .mediaOverlay {
-                        SceneCardChanges(coordinator: sceneSets, card: selected.id)
-                    }
-                    placement
-                    if let selected, mediaSelected {
-                        mediaStyle(selected).disabled(!canEditSelection)
-                    }
-                    if mediaSelected || cardElement != nil {
-                        Divider()
-                        Text("Animation").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityAddTraits(.isHeader)
-                        animations
+                    switch tab {
+                    case .edit:
+                        if let sceneSets, let selected, selected.kind == .mediaOverlay {
+                            SceneCardChanges(coordinator: sceneSets, card: selected.id)
+                        }
+                        placement
+                    case .style:
+                        if let selected, mediaSelected { mediaStyle(selected).disabled(!canEditSelection) }
+                    case .animation: animations
                     }
                 }
-                if mediaSelected && !sceneSegmentSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
+                // KRI-1264: a Talking card that zooms and animates has only its fit closed, and the Fit row says so.
+                if tab != .edit && mediaSelected && !sceneSegmentSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
                     Text(styleUnavailableNote)
                         .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                         .accessibilityIdentifier("native-editor-visual-style-unavailable")
@@ -352,10 +357,12 @@ struct NativeVisualPanel: View {
         .onChange(of: selected) { _, _ in
             editingText = false
             pendingEffect = nil; batchTargets = nil
+            tab = .edit
         }
         .onChange(of: editingText) { _, focused in
             if focused { session.beginTransaction() } else { session.endTransaction() }
         }
+        .onChange(of: tab) { _, _ in editingText = false; session.endTransaction() }
         .onAppear {
             panelLifecycle?.register(owner: lifecycleOwner) { editingText = false; session.endTransaction() }
         }
@@ -768,6 +775,7 @@ struct NativeVisualPanel: View {
                     Button("Add card") {
                         if session.addTextCard(text: panelDrafts.cardText, bold: cardPreset == "Bold") != nil {
                             panelDrafts.cardPreset = nil
+                            tab = .edit
                         }
                     }.disabled(panelDrafts.cardText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }.frame(minHeight: 44)
@@ -1004,8 +1012,10 @@ struct NativeVisualPanel: View {
             }.disabled(!eligibleAnimations.contains(selected))
                 .onChange(of: phase) { _, _ in pendingEffect = nil; batchTargets = nil }
         } else if let element = cardElement {
-            NativeEditorTextPanel(id: element.id, session: session, initialTab: .animation, embeddedAnimation: true, onDone: onDone)
-        }
+            NativeEditorTextPanel(id: element.id, session: session, initialTab: .animation, embeddedAnimation: true, onDone: { tab = .edit })
+        } else if selected?.kind == .motionScene || selected?.kind == .cameraEffect {
+            placement
+        } else { Text("Select a visual to animate.").frame(minHeight: 80) }
     }
 
     private var displayMode: String { raw["display_mode"]?.stringValue == "fullscreen" ? "fullscreen" : "overlay" }
