@@ -192,12 +192,17 @@ struct KriaSpinner: View {
             Circle().stroke(tint.opacity(0.15), lineWidth: 2.2)
             Circle().trim(from: 0, to: 0.72)
                 .stroke(tint, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                .rotationEffect(.degrees(turning ? 360 : 0))
+                // KRI-1770: the endless animation covers the turn alone. As a `withAnimation` transaction in
+                // `onAppear` it also caught the layout changes of the same update, so a spinner appearing while its
+                // row moved left that row drifting forever.
+                .animation(.linear(duration: 0.9).repeatForever(autoreverses: false)) {
+                    $0.rotationEffect(.degrees(turning ? 360 : 0))
+                }
         }
         .frame(width: size, height: size)
         .onAppear {
             guard !KriaMotion.isReduced(systemReduceMotion) else { return }
-            withAnimation(.linear(duration: 0.9).repeatForever(autoreverses: false)) { turning = true }
+            turning = true
         }
         .accessibilityHidden(true)
     }
