@@ -73,6 +73,9 @@
   },
   "also": {
     "CreationUITests/testChangedEditorPreviewRetainsOldPictureAndBlocksExportThenSupportsManualUndo": "editor",
+    "CreationUITests/testChatAndEditorOpenTheSameVisualLibraryAndImportControls": "editor",
+    "CreationUITests/testChatOpensANewPictureWithTheRequestedPrompt": "editor",
+    "CreationUITests/testChatUsesTheRequestedUploadAndReturnsToItsTimelinePlacement": "editor",
     "CreationUITests/testDiscardingChangesInAChatOpenedEditorKeepsThemOutOfTheNextEditorStateTurn": "editor",
     "CreationUITests/testDiscardingChangesInAChatOpenedEditorKeepsThemOutOfTheNextMessage": "editor",
     "CreationUITests/testEditorAIActivityCompletingLifecycleCapture": "editor",

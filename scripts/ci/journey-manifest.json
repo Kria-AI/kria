@@ -3034,6 +3034,8 @@
       ],
       "paths": [
         "src/apps/api/app/services/visual_library_placement.py",
+        "src/apps/api/prompts/edit_copilot_visual_uses.txt",
+        "src/apps/api/tests/fixtures/request_following/threads/action_visual_library_edits__reuse.json",
         "src/apps/api/tests/services/test_visual_library_placement.py",
         "scripts/ios/visual-library-placement-e2e.py",
         "src/apps/api/app/agents/overlay_generation.py",
