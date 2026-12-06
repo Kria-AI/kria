@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.167.0] - 2026-12-06
+
+### Changed
+- Add a shared Visuals library and per-use editing to iPhone and chat (KRI-1754) (#2712) <!-- release-pr: 2712 -->
+
 ## [0.91.166.0] - 2026-12-06
 
 ### Changed
