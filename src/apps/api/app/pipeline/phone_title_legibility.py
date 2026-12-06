@@ -266,20 +266,6 @@ def settle_informative_text(
         treatment = "none"
     elif "shadow_enabled" in hers or "shadow_enabled" in asked:
         treatment = "creator"
-    elif (
-        source.get(DESIGN_ID_KEY) == "B1"
-        and contrast is not None
-        and row.get("shadow_enabled")
-        and not scrimmed
-        and not {"shadow_opacity", "shadow_blur", "shadow_color"} & (hers | set(asked))
-    ):
-        # Keep the running guide borderless. A tighter shadow separates the letters
-        # from bright details that show through the design's soft, diffuse shadow.
-        row["shadow_color"] = legibility.readable_ink(str(row["color"]))
-        row["shadow_opacity"] = max(0.85, float(row.get("shadow_opacity") or 0))
-        if shapes:
-            row["shadow_blur"] = min(6, float(row.get("shadow_blur") or 6))
-        treatment = "design"
     elif scrimmed or (DESIGN_ID_KEY in source and row.get("shadow_enabled") is True):
         treatment = "design"
     elif row.get("shadow_enabled") is True:
