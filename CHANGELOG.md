@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.157.0] - 2026-12-06
+
+### Changed
+- fix(kria): chat waits for a Save the iPhone is still rendering (KRI-1776) (#2708) <!-- release-pr: 2708 -->
+
+## [0.91.156.0] - 2026-12-06
+
+### Changed
+- fix: supply draft visual sources to phone preview (KRI-1772) (#2707) <!-- release-pr: 2707 -->
+
 ## [0.91.155.0] - 2026-12-06
 
 ### Changed

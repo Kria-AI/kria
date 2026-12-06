@@ -16143,6 +16143,24 @@ async def get_variant_timeline(
         sign_url=sign_url,
         sfx_paths=await _phone_subtitled_sfx_paths(db, job, variant or {}),
     )
+    projection = project_public_assembly_plan_with_metadata(job.assembly_plan)
+    if (
+        variant is not None
+        and variant_id not in projection.media_unavailable_variant_ids
+        and variant_id not in projection.masked_last_good_variant_ids
+    ):
+        from app.services.staged_visual_preview import staged_visual_native_assets  # noqa: PLC0415
+
+        staged = await staged_visual_native_assets(db, job, variant, sign_url)
+        for asset in staged:
+            existing = next(
+                (row for row in timeline["native_assets"] if row["id"] == asset["id"]), None
+            )
+            if existing is None:
+                timeline["native_assets"].append(asset)
+            elif existing.get("media_id") != asset["media_id"]:
+                # One source key cannot represent both the saved and staged media.
+                timeline["native_assets"].remove(existing)
     if (
         variant is not None
         and job.content_plan_item_id is not None
