@@ -1533,7 +1533,8 @@ enum KriaClientProtocolContract {
     /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
     /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
     /// 71 (KRI-1763): offers real photos for a plan row that carries `photo_subject`.
-    static let version = 71
+    /// 72 composites transparent scenes from synchronized color and mask tracks.
+    static let version = 72
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1542,7 +1543,7 @@ enum KriaClientProtocolContract {
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
-                                     "sceneSegments"]
+                                     "sceneSegments", "sceneAlpha", "visualLibraryEditing", "visualSourceCrop"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
@@ -1762,7 +1763,8 @@ struct KriaAPI: KriaAPIClient {
     }
     func project(threadID: UUID) async throws -> CreationThread { try await request(path: "creation-threads/\(threadID.uuidString)", method: "GET", query: [URLQueryItem(name: "projection", value: "full")], bodyData: nil, decode: CreationThread.self) }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan {
-        try await request(path: "plan-items/\(itemID)/overlay-plan", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
+        let path = body.selectedAssetIDs == nil ? "overlay-plan" : "visual-placement"
+        return try await request(path: "plan-items/\(itemID)/\(path)", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
     }
     func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions {
         try await request(path: "plan-items/\(itemID)/photo-options", method: "GET",
@@ -1802,6 +1804,11 @@ struct KriaAPI: KriaAPIClient {
     private func sceneRequest(path: String, body: Data?, timeout: TimeInterval = 60) async throws -> SceneSet {
         let payload: [String: JSONValue] = try await request(path: path, method: "POST", bodyData: body ?? Data("{}".utf8), decode: [String: JSONValue].self, timeoutInterval: timeout)
         guard let set = SceneSet.parse(payload) else { throw APIError.invalidResponse }
+        return set
+    }
+    func sceneCardSource(threadID: UUID, cardID: String) async throws -> SceneSet {
+        let raw: [String: JSONValue] = try await request(path: "creation-threads/\(threadID.uuidString)/scene-cards/\(cardID)/source", method: "GET", bodyData: nil, decode: [String: JSONValue].self)
+        guard let set = SceneSet.parse(raw), set.scene(card: cardID) != nil else { throw APIError.invalidResponse }
         return set
     }
     func sceneWords(threadID: UUID, cardID: String) async throws -> SceneWords {

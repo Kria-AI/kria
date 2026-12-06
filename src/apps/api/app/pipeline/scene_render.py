@@ -179,7 +179,15 @@ def render_unchecked(
         if out_path is None:
             _run_measure_only(cmd, tmpdir)
         else:
-            _run_streaming(cmd, render_w, render_h, out_path, doc.duration_frames, tmpdir)
+            _run_streaming(
+                cmd,
+                render_w,
+                render_h,
+                out_path,
+                doc.duration_frames,
+                tmpdir,
+                transparent=doc.background.type == "transparent",
+            )
         raw = json.loads(Path(receipt_path).read_text())
         if out_path is not None and raw.get("frames_written") != doc.duration_frames:
             raise SceneRenderError(
@@ -231,12 +239,37 @@ def _prepare_images(doc: SceneDoc, assets: Mapping[str, str], tmpdir: str) -> di
     return images
 
 
-def _encode_command(width: int, height: int, out_path: str) -> list[str]:
+def _encode_command(
+    width: int, height: int, out_path: str, *, transparent: bool = False
+) -> list[str]:
     """Raw RGBA on stdin to the final 1080x1920 H.264.
 
     The scale filter owns the RGB->YUV matrix (its default is bt601) and setparams tags the
     frames, because the encoder's colour flags alone leave primaries and transfer unknown.
     """
+    scale = (
+        f"scale={CANVAS_W}:{CANVAS_H}:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
+        "format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+    )
+    filters = ["-vf", scale]
+    if transparent:
+        # CanvasKit writes premultiplied RGBA. The phone applies the mask once, so
+        # store straight colour and coverage with the same timestamps in one MP4.
+        filters = [
+            "-filter_complex",
+            f"[0:v]split[c][a];[c]format=gbrap,unpremultiply=inplace=1,{scale}[rgb];"
+            f"[a]alphaextract,{scale}[mask]",
+            "-map",
+            "[rgb]",
+            "-map",
+            "[mask]",
+            "-metadata:s:v:1",
+            "handler_name=KriaSceneAlpha",
+            "-disposition:v:0",
+            "default",
+            "-disposition:v:1",
+            "0",
+        ]
     return [
         "ffmpeg",
         "-v",
@@ -251,9 +284,7 @@ def _encode_command(width: int, height: int, out_path: str) -> list[str]:
         str(SCENE_FPS),
         "-i",
         "pipe:0",
-        "-vf",
-        f"scale={CANVAS_W}:{CANVAS_H}:flags=lanczos:out_color_matrix=bt709:out_range=tv,"
-        "format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv",
+        *filters,
         *_encoding_args(out_path, preset="fast", crf="18", include_audio=False),
     ]
 
@@ -283,7 +314,14 @@ def _run_measure_only(cmd: list[str], tmpdir: str) -> None:
 
 
 def _run_streaming(
-    cmd: list[str], width: int, height: int, out_path: str, frames: int, tmpdir: str
+    cmd: list[str],
+    width: int,
+    height: int,
+    out_path: str,
+    frames: int,
+    tmpdir: str,
+    *,
+    transparent: bool = False,
 ) -> None:
     partial = f"{out_path}.partial.mp4"
     deno_log_path = os.path.join(tmpdir, "deno.log")
@@ -293,7 +331,7 @@ def _run_streaming(
         deno = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=deno_log)
         try:
             ffmpeg = subprocess.Popen(
-                _encode_command(width, height, partial),
+                _encode_command(width, height, partial, transparent=transparent),
                 stdin=deno.stdout,
                 stdout=subprocess.DEVNULL,
                 stderr=ffmpeg_log,
@@ -323,6 +361,10 @@ def _run_streaming(
         if deno_rc != 0:
             raise SceneRenderError(f"scene renderer failed (rc={deno_rc}): {_tail(deno_log_path)}")
         probe = probe_video(partial)
+        if transparent:
+            mask = probe_video(partial, track=1)
+            if mask != probe:
+                raise SceneRenderError("scene mask does not match the colour track")
         if (probe["width"], probe["height"], probe["frames"]) != (CANVAS_W, CANVAS_H, frames):
             raise SceneRenderError(
                 f"encoded {probe}, expected {CANVAS_W}x{CANVAS_H} x {frames} frames"
@@ -340,7 +382,7 @@ def _remove(path: str) -> None:
         pass
 
 
-def probe_video(path: str) -> dict[str, Any]:
+def probe_video(path: str, *, track: int = 0) -> dict[str, Any]:
     result = subprocess.run(
         [
             "ffprobe",
@@ -348,7 +390,7 @@ def probe_video(path: str) -> dict[str, Any]:
             "error",
             "-count_frames",
             "-select_streams",
-            "v:0",
+            f"v:{track}",
             "-show_entries",
             "stream=codec_name,width,height,nb_read_frames,pix_fmt,color_primaries,color_transfer,"
             "color_space,color_range",

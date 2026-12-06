@@ -90,6 +90,7 @@ struct NativeVideoPreview: View {
     /// session has no device-render identity to relink against, in which case
     /// the missing-originals state explains itself without offering the action.
     private let onFindOriginals: (() -> Void)?
+    private let loadingProject: ProjectSummary?
     private let onAddClip: ((AddClipLaunch) -> Void)?
     /// Last time a drag or pinch changed on the canvas. A drag that also
     /// resolves as a tap (its tap location is where the finger went down) must
@@ -144,8 +145,9 @@ struct NativeVideoPreview: View {
     @State private var textAlignmentHaptic = UISelectionFeedbackGenerator()
     @State private var splitPanelPick: NativeSplitPanelPick?
 
-    init(session: NativeEditorSession, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
+    init(session: NativeEditorSession, loadingProject: ProjectSummary? = nil, onEmptyTap: (() -> Void)? = nil, onFindOriginals: (() -> Void)? = nil, onAddClip: ((AddClipLaunch) -> Void)? = nil) {
         self.session = session
+        self.loadingProject = loadingProject
         self.onEmptyTap = onEmptyTap
         self.onFindOriginals = onFindOriginals
         self.onAddClip = onAddClip
@@ -1115,9 +1117,14 @@ struct NativeVideoPreview: View {
                 }
             } else if session.sourcePreviewState == .preparing {
                 // KRI-535: with an AI edit staged, say that is what is being applied.
-                ProgressView(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
-                    .tint(.white).foregroundStyle(.white)
+                Text(session.hasOnlyChatStagedChanges ? String(localized: "Applying your edit") : String(localized: "Preparing preview"))
+                    .kriaType(.label).foregroundStyle(KriaColor.ink)
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(KriaColor.paper, in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        if let loadingProject { ProjectLoadingPoster(project: loadingProject) }
+                    }
                     .onAppear { Perf.event("editor.preparingLabel.shown") }
             } else if case .failed(let message) = session.sourcePreviewState {
                 VStack(spacing: 12) {
@@ -1266,19 +1273,22 @@ struct NativeVideoPreview: View {
                 NativeSplitPreviewOverlay(session: session, pick: $splitPanelPick)
             }
 
-            if session.showsEditApplied {
-                Label("Edit applied", systemImage: "checkmark.circle.fill")
-                    .font(KriaFont.body(12).weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.black.opacity(0.72), in: Capsule())
-                    .padding(10)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                    .accessibilityIdentifier("native-editor-edit-applied")
-                    .onAppear { UIAccessibility.post(notification: .announcement, argument: String(localized: "Edit applied")) }
+            ZStack {
+                if session.showsEditApplied {
+                    Label("Edit applied", systemImage: "checkmark.circle.fill")
+                        .font(KriaFont.body(12).weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.72), in: Capsule())
+                        .padding(10)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("native-editor-edit-applied")
+                        .onAppear { UIAccessibility.post(notification: .announcement, argument: String(localized: "Edit applied")) }
+                }
             }
+            .allowsHitTesting(false)
+            .animation(KriaMotion.fade, value: session.showsEditApplied)
 
             if let captionID = session.captionGestureOfferID, !session.isDirectManipulating, !session.isPlaying {
                 // On the half of the picture away from the caption, so it never covers the next grab.
@@ -1422,6 +1432,7 @@ final class NativeEditorPreviewDragClock {
 struct NativeEditorFullscreenPreview: View {
     @ObservedObject var session: NativeEditorSession
     let size: CGSize
+    let loading: Bool
     let reduceMotion: Bool
     let expanded: Bool
     /// Where the box starts/ends: uniform scale and center offset (from the
@@ -1457,6 +1468,7 @@ struct NativeEditorFullscreenPreview: View {
         }
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .kriaPreviewLoading(loading, radius: 16)
         .scaleEffect(reduceMotion || expanded ? 1 : collapsedScale)
         .offset(reduceMotion || expanded ? .zero : collapsedOffset)
         .opacity(ready && (expanded || !reduceMotion) ? 1 : 0)
@@ -2069,7 +2081,10 @@ struct NativeMiniStrip: View {
     }
     private let secondaryLaneHeight: CGFloat = 44
     private let rowGap: CGFloat = 6
-    private let quickAddSpring = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    private var quickAddTransition: AnyTransition {
+        if KriaMotion.isReduced(reduceMotion) { return .opacity }
+        return .scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity)
+    }
 
     init(
         session: NativeEditorSession,
@@ -2332,20 +2347,21 @@ struct NativeMiniStrip: View {
 
             Spacer(minLength: 8)
             Button {
-                withAnimation(reduceMotion ? nil : quickAddSpring) { isPresentingAddMenu.toggle() }
+                setAddMenuPresented(!isPresentingAddMenu)
             } label: {
                 // The picker sheet has already closed by the time the upload runs, so this is the
                 // only place the user can see that a clip is still on its way.
                 if (session.isAddingClip || session.isPastingImage) && !isPresentingAddMenu {
-                    ProgressView().frame(width: 44, height: 44)
+                    KriaActivity(size: 20).frame(width: 44, height: 44)
                 } else {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))
                         .rotationEffect(.degrees(isPresentingAddMenu ? 45 : 0))
+                        .transaction { if KriaMotion.isReduced(reduceMotion) { $0.animation = nil } }
                         .frame(width: 44, height: 44)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KriaControlPressStyle())
             .foregroundStyle(KriaColor.ink)
             .background(KriaColor.softZinc, in: Circle())
             .disabled(session.isAddingClip)
@@ -2381,7 +2397,7 @@ struct NativeMiniStrip: View {
                             .transition(.identity)
                         quickAddMenu
                             .offset(y: 52)
-                            .transition(.scale(scale: 0.3, anchor: .topTrailing).combined(with: .opacity))
+                            .transition(quickAddTransition)
                     }
                 }
             }
@@ -2404,8 +2420,13 @@ struct NativeMiniStrip: View {
         .padding(.horizontal, 4)
     }
 
+    private func setAddMenuPresented(_ presented: Bool) {
+        let animation = presented && !KriaMotion.isReduced(reduceMotion) ? KriaMotion.easeOut(0.16) : KriaMotion.fade
+        withAnimation(animation) { isPresentingAddMenu = presented }
+    }
+
     private func closeAddMenu() {
-        withAnimation(reduceMotion ? nil : quickAddSpring) { isPresentingAddMenu = false }
+        setAddMenuPresented(false)
     }
 
     /// KRI-166: the "+" chooser. Box and labels are one view so they scale in

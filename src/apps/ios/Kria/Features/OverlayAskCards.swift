@@ -182,7 +182,7 @@ private struct OverlayStatusCard: View {
 
     private var planning: some View {
         HStack(spacing: 10) {
-            KriaSpinner(size: 16)
+            KriaActivity(size: 16)
             Text("Making").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
         }
         .frame(minHeight: 44, alignment: .leading)
@@ -239,13 +239,13 @@ private struct OverlayProgressRow: View {
             .foregroundStyle(KriaColor.success)
         case .making:
             HStack(spacing: 6) {
-                KriaSpinner(size: 14)
+                KriaActivity(size: 14)
                 Text(stateText).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             }
         case .failed:
             if isRetrying {
                 HStack(spacing: 6) {
-                    KriaSpinner(size: 14)
+                    KriaActivity(size: 14)
                     Text(String(localized: "Making")).kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                 }
             } else {

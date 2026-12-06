@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import CryptoKit
 
 @MainActor final class GeneratedMediaDraft: ObservableObject, Identifiable {
     let id = UUID()
@@ -8,11 +9,17 @@ import AVKit
     var script: GeneratedNarrationScript? = nil
     @Published var prompt = ""
     @Published var title = ""
+    var spokenAnchor: String?
     var transparentBackground = false
     @Published var operation: GeneratedMediaOperation?
     @Published var submittedRequest: GeneratedMediaRequest?
     @Published var recovery: GeneratedMediaRecovery?
     @Published var submissionRejection: String?
+    private(set) var lastPromptDigest: String?
+    static func digest(_ text: String) -> String {
+        let normalized = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return Data(SHA256.hash(data: Data(normalized.utf8))).base64EncodedString()
+    }
     private var recoveryKey: String?
 
     func configureRecovery(accountID: String, itemID: String, placementID: String? = nil) {
@@ -21,6 +28,7 @@ import AVKit
         recoveryKey = "generated-media-recovery." + data.base64EncodedString()
         if let recoveryKey, let saved = UserDefaults.standard.data(forKey: recoveryKey) {
             recovery = try? JSONDecoder().decode(GeneratedMediaRecovery.self, from: saved)
+            lastPromptDigest = recovery?.promptDigest
         }
     }
 
@@ -34,7 +42,8 @@ import AVKit
     func resetRejectedRequest() { submissionRejection = nil }
 
     func rememberRequest() {
-        recovery = GeneratedMediaRecovery(clientEventID: UUID().uuidString, operationID: nil)
+        lastPromptDigest = capability == .narration ? nil : Self.digest(prompt)
+        recovery = GeneratedMediaRecovery(clientEventID: UUID().uuidString, operationID: nil, promptDigest: lastPromptDigest)
         persistRecovery()
     }
 
@@ -75,6 +84,9 @@ struct GeneratedMediaSheet: View {
     @ObservedObject var draft: GeneratedMediaDraft
     let accepted: () async -> Void
     var useImage: ((GeneratedMediaOperation) async throws -> Void)? = nil
+    var useLabel: String? = nil
+    var comparing: CreationVisual? = nil
+    @State private var showCurrent = false
     var allowsNewGeneration = true
     var allowsUse = true
     var embedded = false
@@ -101,6 +113,13 @@ struct GeneratedMediaSheet: View {
     private var noun: OverlayProblemNoun { narration ? .voice : OverlayProblemNoun(singular: String(localized: "image"), plural: String(localized: "images")) }
     private var promptIsTooLong: Bool { draft.prompt.count > OverlayLimits.maxPrompt }
     private var promptIsEmpty: Bool { draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    private var canSubmitPrompt: Bool {
+        if narration { return true }
+        let digest = GeneratedMediaDraft.digest(draft.prompt)
+        return !promptIsEmpty && !promptIsTooLong && digest != draft.lastPromptDigest
+            && digest != comparing?.generationPrompt.map(GeneratedMediaDraft.digest)
+    }
 
     private var api: any KriaAPIClient { apiOverride ?? model.api }
 
@@ -164,7 +183,7 @@ struct GeneratedMediaSheet: View {
 
     private var handlers: OverlayProblemHandlers {
         OverlayProblemHandlers(
-            tryAgain: { retry() },
+            tryAgain: narration ? { retry() } : nil,
             editPrompt: draft.submissionRejection != nil || !narration ? { editRequest() } : nil,
             checkAgain: { checkAgain() },
             saveAgain: { saveAgain() },
@@ -187,7 +206,7 @@ struct GeneratedMediaSheet: View {
             voiceDisclosure
             scriptCard(full: true)
         } else {
-            if let source = draft.source, editing {
+            if let source = draft.source, editing, !(embedded && comparing != nil) {
                 HStack(spacing: 12) {
                     OverlayThumbnail(picture: (source.previewURL ?? source.displayURL).map(source.picture(at:)), phase: .ready, width: 64, height: 96, radius: 12)
                     VStack(alignment: .leading, spacing: 2) {
@@ -198,12 +217,11 @@ struct GeneratedMediaSheet: View {
             }
             KriaField(label: editing ? String(localized: "Describe what to change") : String(localized: "Describe your image"), text: $draft.prompt,
                       placeholder: editing ? String(localized: "Describe what to change") : String(localized: "Describe the image you want"),
-                      helper: embedded ? String(localized: "Generating uses your account’s allowance.") : String(localized: "Images come without words or titles. Add text in the editor."),
                       maxCount: embedded ? nil : OverlayLimits.maxPrompt, isMultiline: true, minHeight: embedded ? 76 : 132)
                 .disabled(busy || draft.submissionRejection != nil)
                 .accessibilityIdentifier("generated-media-prompt")
-            if !embedded {
-                KriaField(label: String(localized: "Name"), text: $draft.title, placeholder: String(localized: "Name (optional)"), helper: String(localized: "Helps Kria know where the image fits."))
+            if !embedded && comparing == nil {
+                KriaField(label: String(localized: "Name"), text: $draft.title, placeholder: String(localized: "Name (optional)"))
                     .disabled(busy || draft.submissionRejection != nil)
                     .accessibilityIdentifier("generated-media-title")
             }
@@ -254,7 +272,7 @@ struct GeneratedMediaSheet: View {
                 if stalled {
                     Text("This is taking longer than usual.").kriaType(.button).foregroundStyle(KriaColor.ink)
                 } else {
-                    KriaSpinner(size: 20)
+                    KriaActivity(size: 20)
                     Text("Making your AI voice…").kriaType(.button).foregroundStyle(KriaColor.ink)
                 }
                 Text("You can close this. It keeps going.").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)
@@ -301,8 +319,19 @@ struct GeneratedMediaSheet: View {
             scriptCard(full: false)
         } else {
             VStack(spacing: 12) {
-                imageFrame(picture: value.preview, ready: true)
-                if !embedded { promptSummary }
+                if let comparing {
+                    Picker("Version", selection: $showCurrent) {
+                        Text("Current").tag(true)
+                        Text("New").tag(false)
+                    }.pickerStyle(.segmented)
+                    if showCurrent {
+                        OverlayThumbnail(picture: (comparing.previewURL ?? comparing.displayURL ?? comparing.originalMediaURL).map(comparing.picture(at:)),
+                            phase: .ready, width: embedded ? 75 : 240, height: embedded ? 112.5 : 360, radius: 16)
+                    } else { imageFrame(picture: value.preview, ready: true) }
+                } else {
+                    imageFrame(picture: value.preview, ready: true)
+                    if !embedded { promptSummary }
+                }
             }
             .frame(maxWidth: .infinity)
         }
@@ -345,7 +374,7 @@ struct GeneratedMediaSheet: View {
 
     private var canUse: Bool {
         guard case .ready(let value) = stage else { return false }
-        return !busy && allowsUse && value.canAccept && matchesApproval(value) && previewLoaded
+        return !showCurrent && !busy && allowsUse && value.canAccept && matchesApproval(value) && previewLoaded
     }
 
     @ViewBuilder private var pinnedActions: some View {
@@ -358,9 +387,11 @@ struct GeneratedMediaSheet: View {
                 .kriaDisabledReason(canUse || busy ? nil : (previewLoaded ? nil : narration ? String(localized: "Loading your voice…") : String(localized: "Loading your image…")))
             if allowsNewGeneration {
                 HStack(spacing: 12) {
-                    Button("Try again") { retry() }
+                    Button(narration ? String(localized: "Try again") : String(localized: "Edit prompt")) {
+                        if narration { retry() } else { editRequest() }
+                    }
                         .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
-                        .disabled(busy).accessibilityIdentifier("generated-media-try-again")
+                        .disabled(busy).accessibilityIdentifier(narration ? "generated-media-try-again" : "generated-media-edit-prompt")
                     Button("Discard") { discard() }
                         .buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, size: .medium, fullWidth: true))
                         .disabled(busy).accessibilityIdentifier("generated-media-discard")
@@ -369,7 +400,7 @@ struct GeneratedMediaSheet: View {
         default:
             Button(submitTitle) { submit() }
                 .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: busy))
-                .disabled(busy || !allowsNewGeneration || draft.submissionRejection != nil || (!narration && (promptIsEmpty || promptIsTooLong)))
+                .disabled(busy || !allowsNewGeneration || draft.submissionRejection != nil || !canSubmitPrompt)
                 .accessibilityIdentifier("generated-media-submit")
                 .kriaDisabledReason(!narration && draft.submissionRejection == nil ? (promptIsEmpty ? String(localized: "Describe your image to start.") : (promptIsTooLong ? String(localized: "Shorten your prompt to start.") : nil)) : nil)
         }
@@ -377,14 +408,17 @@ struct GeneratedMediaSheet: View {
 
     /// The embedded editor panel has no pinned bar, so the same actions sit inline.
     @ViewBuilder private var inlineActions: some View {
-        if hasPinnedActions { VStack(spacing: 8) { pinnedActions } }
+        if comparing != nil, case .compose = stage {
+            NativeEditorChip(title: submitTitle, identifier: "generated-media-submit", action: submit)
+                .disabled(busy || !allowsNewGeneration || !canSubmitPrompt)
+        } else if hasPinnedActions { VStack(spacing: 8) { pinnedActions } }
         else if case .failed = stage { Button("Discard") { discard() }.buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, size: .medium)) }
     }
 
     private var useTitle: String {
+        if let useLabel { return useLabel }
         if narration { return String(localized: "Use AI voice") }
-        if embedded { return String(localized: "Add to timeline") }
-        return editing ? String(localized: "Use edit") : String(localized: "Use image")
+        return editing ? String(localized: "Use edit") : String(localized: "Save to Visuals")
     }
     private var submitTitle: String {
         if narration { return String(localized: "Approve script and make voice") }
@@ -438,12 +472,12 @@ struct GeneratedMediaSheet: View {
     }
 
     private func submit() {
-        guard !busy, allowsNewGeneration, draft.recovery == nil, draft.submissionRejection == nil else { return }
+        guard !busy, allowsNewGeneration, canSubmitPrompt, draft.recovery == nil, draft.submissionRejection == nil else { return }
         draft.rememberRequest()
         guard let recovery = draft.recovery else { return }
         let request = draft.submittedRequest ?? GeneratedMediaRequest(
             clientEventID: recovery.clientEventID, capability: draft.capability,
-            prompt: draft.script?.text ?? draft.prompt, transparentBackground: draft.transparentBackground, editableTitle: draft.title,
+            prompt: draft.script?.text ?? draft.prompt, spokenAnchor: draft.spokenAnchor, transparentBackground: draft.transparentBackground, editableTitle: draft.title,
             sourceAssetID: draft.source?.id, sourceGeneration: draft.source?.sourceGeneration,
             scriptID: draft.script?.scriptID, scriptVersion: draft.script?.scriptVersion,
             approvedScriptSHA256: draft.script?.approvedScriptSHA256
@@ -549,7 +583,7 @@ struct GeneratedMediaSheet: View {
                     body: GeneratedMediaAcceptance(scriptID: draft.script?.scriptID, scriptVersion: draft.script?.scriptVersion,
                                                    approvedScriptSHA256: draft.script?.approvedScriptSHA256))
                 if let useImage { try await useImage(value) }
-                draft.clearRecovery()
+                if !embedded || draft.recovery?.assetID == nil { draft.clearRecovery() }
                 await accepted()
                 if !embedded { dismiss() }
             } catch {

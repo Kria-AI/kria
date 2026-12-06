@@ -406,7 +406,7 @@ CONTROLS: list[Control] = [
         note="the make designs a segment from the window over its quote: 2.18 s, not 1.5 s",
     ),
     Control(
-        "quote_over_four_seconds",
+        "quote_over_eight_seconds",
         "F15",
         "en_carolina_cafe_dessert",
         [
@@ -417,14 +417,14 @@ CONTROLS: list[Control] = [
             )
         ],
         dropped=[(3, "quote_too_long")],
-        note="said 13.96-22.88 s: a 4 s scene would cut the list after 'leche'",
+        note="said 13.96-22.88 s: the list exceeds the eight-second renderer limit",
     ),
     Control(
         "turkish_quote_over_four_seconds",
         "F15",
         "tr_fener_stat_teklifi",
         [_i(5, "24 Ekim'de Aziz Yıldırım çıktı ve böyle bir teklif olduğunu açıkladı")],
-        dropped=[(5, "quote_too_long")],
+        kept=[5],
         note="said 10.82-15.20 s",
     ),
     Control(
@@ -439,7 +439,7 @@ CONTROLS: list[Control] = [
                 length_s=4.0,
             )
         ],
-        dropped=[(10, "quote_too_long")],
+        kept=[10],
         note="said 20.88-24.90 s, 4.02 s",
     ),
     Control(

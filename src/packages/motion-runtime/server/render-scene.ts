@@ -21,7 +21,7 @@ const MAX_PIXELS = 2_073_600;
 const MAX_FRAMES = 240;
 const MAX_ITEMS = 256;
 const ITEM_KINDS = new Set(["rect", "circle", "line", "arrow", "path", "picture", "text"]);
-const BACKGROUND_TYPES = new Set(["solid", "gradient", "picture", "field"]);
+const BACKGROUND_TYPES = new Set(["solid", "gradient", "picture", "field", "transparent"]);
 
 function fail(message: string): never {
   console.error(message);
@@ -148,18 +148,23 @@ const SRGB_TO_LINEAR = Float64Array.from({ length: 256 }, (_, i) => {
 });
 const LUMA_BINS = 65536;
 
-function backdropLuma(pixels: MallocObj, width: number, [x0, y0, x1, y1]: Box): [number, number, number] {
+function backdropLuma(pixels: MallocObj, width: number, [x0, y0, x1, y1]: Box): [number, number, number] | null {
   const bytes = pixels.toTypedArray() as Uint8Array;
   const bins = new Uint32Array(LUMA_BINS);
+  let count = 0;
   for (let y = y0; y < y1; y++) {
     for (let x = x0; x < x1; x++) {
       const i = (y * width + x) * 4;
+      // The phone supplies the footage later. Clear pixels have no background
+      // luminance here, even though their premultiplied RGB bytes are black.
+      if (bytes[i + 3] === 0) continue;
+      count++;
       const luma = 0.2126 * SRGB_TO_LINEAR[bytes[i]] + 0.7152 * SRGB_TO_LINEAR[bytes[i + 1]] +
         0.0722 * SRGB_TO_LINEAR[bytes[i + 2]];
       bins[Math.round(luma * (LUMA_BINS - 1))]++;
     }
   }
-  const count = (x1 - x0) * (y1 - y0);
+  if (count === 0) return null;
   const percentile = (p: number) => {
     const rank = Math.floor(p * (count - 1));
     let seen = 0;

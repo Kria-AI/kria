@@ -34,7 +34,7 @@ struct KriaAnswerChip: View {
 
     @ViewBuilder private var lead: some View {
         if state == .sending {
-            KriaSpinner(size: 16)
+            KriaActivity(size: 16)
         } else if state == .selected {
             Image(systemName: "checkmark").font(.system(size: 13, weight: .bold))
         } else if typeMyOwn {
@@ -144,7 +144,7 @@ struct KriaChoiceRow: View {
         // An overlay, so entering the sending state never changes the row's height: a taller or shorter row at the end of
         // the transcript made the conversation scroll re-measure without end while the send was pending.
         .overlay(alignment: .trailing) {
-            if state == .sending { KriaSpinner(size: 16, tint: KriaColor.ink) }
+            if state == .sending { KriaActivity(size: 16) }
         }
         .foregroundStyle(foreground)
     }

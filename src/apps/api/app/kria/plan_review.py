@@ -107,6 +107,10 @@ SECTION_OPS: dict[str, frozenset[str]] = {
             "set_overlay_display",
             "set_layer_order",
             "remove_visual_media",
+            "reuse_visual",
+            "animate_visuals",
+            "crop_visual",
+            "trim_visual",
             "set_visual_fade",
             "add_motion_block",
             "patch_motion_block",
@@ -188,6 +192,10 @@ NEVER_IN_SCOPE = frozenset(
         # KRI-1730: a scene ask starts work outside the draft, never a section edit.
         "request_scenes",
         "change_scene",
+        # Opening the library or a prompt review is a separate creator action.
+        "request_new_picture",
+        "request_visual_variation",
+        "review_library_visuals",
     }
 )
 # Sections whose lanes include text bars.

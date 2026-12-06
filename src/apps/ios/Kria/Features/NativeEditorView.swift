@@ -12,6 +12,7 @@ struct NativeEditorView: View {
     private let conversationActivity: NativeEditorAIActivity?
     /// The chat's scene sets (KRI-1713): a selected card that is a made scene can be changed from here. Nil when the
     /// editor was opened without its chat.
+    private let composeScene: (() -> Void)?
     private let sceneSets: SceneSetCoordinator?
     @EnvironmentObject private var model: AppModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -70,13 +71,14 @@ struct NativeEditorView: View {
     @State private var topChromeHeight: CGFloat = 0
     /// `previewFullscreen` mounts the overlay; `fullscreenExpanded` drives its
     /// grow/shrink so the overlay can animate out before it is removed.
-    @State private var previewFullscreen = false
+    @State private var fullscreenID: UUID?
+    private var previewFullscreen: Bool { fullscreenID != nil }
     @State private var fullscreenExpanded = false
     @State private var previewGlobalFrame: CGRect = .zero
     @State private var wasPlayingBeforeFullscreen = false
 
     private var shouldReduceMotion: Bool {
-        reduceMotion || ProcessInfo.processInfo.environment["UI_TEST_REDUCE_MOTION"] == "1"
+        KriaMotion.isReduced(reduceMotion)
     }
 
     init(
@@ -90,10 +92,12 @@ struct NativeEditorView: View {
         conversationActivity: NativeEditorAIActivity? = nil,
         conversation: (() -> AnyView)? = nil,
         sceneSets: SceneSetCoordinator? = nil,
+        composeScene: (() -> Void)? = nil,
         onBack: @escaping () -> Void
     ) {
         self.project = project
         self.libraryJobID = libraryJobID
+        self.composeScene = composeScene
         self.sceneSets = sceneSets
         self.onBack = onBack
         self.conversation = conversation
@@ -159,7 +163,7 @@ struct NativeEditorView: View {
                         title: String(localized: "Opening the editor…"),
                         detail: session.loadWaitingMessage ?? String(localized: "Loading the latest cut and its editing controls."),
                         projectTitle: project.workspaceTitle,
-                        isLoading: true,
+                        loadingProject: project,
                         onBack: requestBack,
                         retry: nil
                     )
@@ -169,7 +173,7 @@ struct NativeEditorView: View {
                     title: String(localized: "The editor couldn’t open"),
                     detail: message,
                     projectTitle: project.workspaceTitle,
-                    isLoading: false,
+                    loadingProject: nil,
                     onBack: requestBack,
                     retry: { Task { await loadEditor() } }
                 )
@@ -194,7 +198,7 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
-        .onChange(of: session.wantsKriaOverlayChoice && session.loadState == .loaded, initial: true) { _, wanted in
+        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection) && session.loadState == .loaded, initial: true) { _, wanted in
             guard wanted else { return }
             changePanel(to: .visuals)
             session.select(nil)
@@ -206,6 +210,7 @@ struct NativeEditorView: View {
         }
         // A drag on an outgoing panel can't end on it.
         .onChange(of: panel) { old, new in
+            if new != nil { Perf.endOpenOnNextFrame("editor.tool.toPanel") }
             panelDismissPull = 0
             // KRI-1759: leaving Visuals before the request was answered drops it, so it cannot plan later unasked.
             if old == .visuals, new != .visuals { session.wantsKriaOverlayChoice = false }
@@ -380,6 +385,8 @@ struct NativeEditorView: View {
             }
             .onAppear { session.beginPreviewPresentation() }
             .onDisappear {
+                fullscreenID = nil
+                fullscreenExpanded = false
                 session.setObserversVisible(false)
                 session.endPreviewPresentation()
                 finishPanelEditing()
@@ -466,12 +473,13 @@ struct NativeEditorView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topChromeHeight = $0 }
 
             NativeVideoPreview(
-                session: session, onEmptyTap: handleEmptyPreviewTap,
+                session: session, loadingProject: project, onEmptyTap: handleEmptyPreviewTap,
                 onFindOriginals: { showsOriginalsRecovery = true },
                 onAddClip: { emptyAddClip = $0 }
             )
                 .frame(width: previewHeight * session.previewAspectRatio, height: previewHeight)
                 .clipped()
+                .kriaPreviewLoading(previewBusy && !previewFullscreen && !showsConversation)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { previewGlobalFrame = $0 }
                 .overlay {
                     // KRI-240 (plan 026 R10): the finished render still shows the old
@@ -505,8 +513,7 @@ struct NativeEditorView: View {
                             Spacer(minLength: 8)
                             if conversation != nil {
                                 KriaAIButton(
-                                    identifier: "native-editor-conversation", activity: aiStatus,
-                                    animatesActivity: scenePhase == .active && !showsConversation && !previewFullscreen
+                                    identifier: "native-editor-conversation", activity: aiStatus
                                 ) { showsConversation = true }
                             }
                         }
@@ -569,7 +576,7 @@ struct NativeEditorView: View {
     }
 
     private var fullscreenSpring: Animation {
-        shouldReduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.88)
+        shouldReduceMotion ? KriaMotion.fade : KriaMotion.fullscreen
     }
 
     /// Empty preview taps and the VoiceOver "Expand preview" action land here.
@@ -582,13 +589,16 @@ struct NativeEditorView: View {
               session.canDisplayCurrentPlayer else { return }
         wasPlayingBeforeFullscreen = session.isPlaying
         fullscreenExpanded = false
-        previewFullscreen = true
+        let id = UUID()
+        fullscreenID = id
         DispatchQueue.main.async {
-            withAnimation(fullscreenSpring) { fullscreenExpanded = true }
-        }
-        if !wasPlayingBeforeFullscreen {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                if previewFullscreen, fullscreenExpanded, !session.isPlaying { session.togglePlayback() }
+            guard fullscreenID == id else { return }
+            withAnimation(fullscreenSpring, completionCriteria: .logicallyComplete) {
+                fullscreenExpanded = true
+            } completion: {
+                guard fullscreenID == id, fullscreenExpanded, scenePhase == .active,
+                      !wasPlayingBeforeFullscreen, !session.isPlaying, session.canDisplayCurrentPlayer else { return }
+                session.togglePlayback()
             }
         }
     }
@@ -612,11 +622,12 @@ struct NativeEditorView: View {
     }
 
     private func exitFullscreen() {
-        guard previewFullscreen else { return }
+        guard let id = fullscreenID else { return }
         if !wasPlayingBeforeFullscreen { session.pausePlayback() }
-        withAnimation(fullscreenSpring) { fullscreenExpanded = false }
-        DispatchQueue.main.asyncAfter(deadline: .now() + (shouldReduceMotion ? 0.16 : 0.34)) {
-            if !fullscreenExpanded { previewFullscreen = false }
+        withAnimation(fullscreenSpring, completionCriteria: .logicallyComplete) {
+            fullscreenExpanded = false
+        } completion: {
+            if fullscreenID == id && !fullscreenExpanded { fullscreenID = nil }
         }
     }
 
@@ -636,6 +647,7 @@ struct NativeEditorView: View {
             NativeEditorFullscreenPreview(
                 session: session,
                 size: size,
+                loading: previewBusy,
                 reduceMotion: shouldReduceMotion,
                 expanded: fullscreenExpanded,
                 collapsedScale: collapsedScale,
@@ -651,7 +663,7 @@ struct NativeEditorView: View {
     }
 
     private var panelTransition: AnyTransition {
-        shouldReduceMotion ? .opacity.animation(.easeOut(duration: 0.15)) : .opacity
+        .opacity.animation(shouldReduceMotion ? KriaMotion.fade : KriaMotion.easeOut(0.16))
     }
 
     private func connectedEditorArea(
@@ -726,6 +738,7 @@ struct NativeEditorView: View {
                                 let panelRange = metrics.panelRange(areaHeight: area.size.height, previewHeight: previewHeight)
                                 let panelDismiss = NativeEditorPanelDismiss(pull: $panelDismissPull, complete: completePanel)
                                 panelContent(captionEditLines: captionEditLines(viewport: viewport))
+                                    .id(panel?.tool)
                                     .environment(\.nativeEditorPanelContentWidth, max(0, area.size.width - 72))
                                     .environment(\.nativeEditorPanelResize, NativeEditorPanelResize(
                                         expansion: $panelExpansion, range: panelRange, dismiss: panelDismiss
@@ -831,7 +844,8 @@ struct NativeEditorView: View {
         case .translation:
             NativeCaptionTranslationPanel(session: session) { changePanel(to: nil) }
         case .visuals:
-            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: panelDrafts, sceneSets: sceneSets) { changePanel(to: nil) }
+            NativeVisualPanel(session: session, uploads: model.uploads, projectID: project.id, panelDrafts: session.visualPanelDrafts, sceneSets: sceneSets,
+                composeScene: composeScene.map { compose in { changePanel(to: nil); compose(); showsConversation = true } }) { changePanel(to: nil) }
         case .background:
             NativeBackgroundPanel(session: session, uploads: model.uploads, projectID: project.id) { changePanel(to: nil) }
         case .speaker:
@@ -914,7 +928,7 @@ struct NativeEditorView: View {
         // rather than a frame later (the panel then keeps it in step with the box).
         var opensTyping = false
         if case .text = destination, textEditOrigin != .created { opensTyping = true }
-        withAnimation(shouldReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panel = destination
             textTypingLines = opensTyping ? 1 : nil
         }
@@ -931,6 +945,7 @@ struct NativeEditorView: View {
             changePanel(to: nil)
             return
         }
+        if tool != .draw && tool != .reorder && tool != .kria { Perf.begin("editor.tool.toPanel") }
         switch tool {
         case .text:
             if session.pendingText != nil {
@@ -963,9 +978,12 @@ struct NativeEditorView: View {
         finishPanelEditing()
         textEditOrigin = .timeline
         session.beginTextCreation()
-        guard session.pendingText != nil else { return }
+        guard session.pendingText != nil else {
+            Perf.abandon("editor.tool.toPanel")
+            return
+        }
         inspector = nil
-        withAnimation(shouldReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panel = .textCreation
             // The default panel fits about one row; open taller when there is a list to
             // browse. The handle still resizes it, and closing the panel resets it.
@@ -981,7 +999,7 @@ struct NativeEditorView: View {
         else { return }
         session.cancelTextCreation()
         // The raised list would hide the very text being edited under the panel.
-        withAnimation(shouldReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panelExpansion = 0
         }
         selectedTextForActions = id
@@ -994,7 +1012,7 @@ struct NativeEditorView: View {
     private func openIntroStyles() {
         guard session.canOfferIntroStyles else { return }
         session.cancelTextCreation()
-        withAnimation(shouldReduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88)) {
+        withAnimation(shouldReduceMotion ? nil : KriaMotion.panel) {
             panelExpansion = max(panelExpansion, 0.55)
         }
         changePanel(to: .introStyles)
@@ -1132,6 +1150,15 @@ struct NativeEditorView: View {
         return model.deviceRenders.presentations[key]?.localFile
     }
 
+    private var previewBusy: Bool {
+        guard session.document.editorState != "empty" else { return false }
+        if let previous = session.previousPreviewPresentation {
+            return previous.status == .updating || previous.status == .slow
+        }
+        guard !session.sourcePreviewState.isFailure, session.sourcePreviewState != .originalsUnavailable else { return false }
+        return session.isLoadingEditor || session.sourcePreviewState == .preparing || aiStatus != nil
+    }
+
     private var aiStatus: NativeEditorAIStatus? {
         let render = session.deviceRenderKey.flatMap { key in
             key.projectID == project.id ? model.deviceRenders.presentations[key] : nil
@@ -1238,7 +1265,7 @@ private struct NativeEditorLoadSurface: View {
     let title: String
     let detail: String
     let projectTitle: String
-    let isLoading: Bool
+    let loadingProject: ProjectSummary?
     let onBack: () -> Void
     let retry: (() -> Void)?
 
@@ -1246,7 +1273,14 @@ private struct NativeEditorLoadSurface: View {
         VStack(spacing: 0) {
             NativeEditorTopBar(title: projectTitle, onBack: onBack)
             VStack(alignment: .leading, spacing: 14) {
-                if isLoading { ProgressView().tint(KriaColor.ink) }
+                if let loadingProject {
+                    ProjectLoadingPoster(project: loadingProject)
+                        .aspectRatio(9 / 16, contentMode: .fit)
+                        .frame(maxHeight: 340)
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                        .kriaPreviewLoading(true, radius: 18)
+                        .frame(maxWidth: .infinity)
+                }
                 Text(title).font(KriaFont.headline(29))
                 Text(detail).font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
                 if let retry {
@@ -1259,7 +1293,7 @@ private struct NativeEditorLoadSurface: View {
             .frame(maxWidth: 480, maxHeight: .infinity, alignment: .leading)
         }
         .background(KriaColor.paper)
-        .accessibilityIdentifier(isLoading ? "native-editor-loading" : "native-editor-load-failed")
+        .accessibilityIdentifier(loadingProject != nil ? "native-editor-loading" : "native-editor-load-failed")
     }
 }
 

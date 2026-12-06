@@ -168,7 +168,7 @@ struct CameraRollStoriesView: View {
                     Text("AI checks can be wrong. Review the footage before choosing.").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                     if let inspection { Text(inspection).textSelection(.enabled) }
                 }
-                if busy { ProgressView("Preparing…") }
+                if busy { KriaWorkStatus(title: String(localized: "Preparing…")) }
                 if let error { Text(error).foregroundStyle(KriaColor.failureText).accessibilityIdentifier("story-error") }
                 }.padding(24)
             }
@@ -218,7 +218,7 @@ struct CameraRollStoriesView: View {
                         }
                         if let research = story.research { CameraRollIdeaResearchView(research: research) }
                         DisclosureGroup("See clips and details") { storyDetails(story) }.font(KriaFont.body(14))
-                        if busy { ProgressView("Preparing…").accessibilityIdentifier("story-busy") }
+                        if busy { KriaWorkStatus(title: String(localized: "Preparing…")).accessibilityIdentifier("story-busy") }
                         if let error { Text(error).font(KriaFont.body(13)).foregroundStyle(KriaColor.failureText).accessibilityIdentifier("story-error") }
                     }.padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 190)
                 }.kriaScrollEdgeFade()
@@ -543,7 +543,7 @@ struct CollectionOriginalsReview: View {
                     ForEach(assets) { asset in
                         HStack { Text(asset.displayName).font(KriaFont.body(14)); Spacer(); Image(systemName: linked.contains(asset.id) ? "checkmark.circle.fill" : "video").foregroundStyle(KriaColor.mutedInk) }
                     }
-                    if busy { ProgressView("Checking originals…") }
+                    if busy { KriaWorkStatus(title: String(localized: "Checking originals…"), thinking: true) }
                     if let error { Text(error).font(KriaFont.body(13)).foregroundStyle(KriaColor.failureText) }
                     PhotosPicker(selection: $selection, maxSelectionCount: max(1, assets.count), matching: .videos, preferredItemEncoding: .current) {
                         Text("Choose originals").frame(maxWidth: .infinity)

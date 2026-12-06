@@ -127,7 +127,7 @@ struct KriaCameraCapsule: View {
 
     private var label: some View {
         HStack(spacing: 8) {
-            if isBusy { ProgressView().tint(isOn ? KriaColor.ink : Color.white) }
+            if isBusy { KriaActivity(size: 20) }
             else if let symbol { Image(systemName: symbol).font(.system(size: 15, weight: .regular)) }
             if isSwitch, !isOn {
                 // "Off" follows the name on one line, or drops under it at large text, so no word is split.

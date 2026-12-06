@@ -25,6 +25,56 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
     private let captionPixelAbsenceCeiling = 5
     override func tearDown() { NativeEditorURLProtocol.handler = nil; super.tearDown() }
 
+    func testSavedPicturesLandOnTheirWords() async throws {
+        let input = try inputDirectory(visualLibraryFixture: true)
+        guard FileManager.default.fileExists(atPath: input.appendingPathComponent("spoken-shapes.json").path) else { throw XCTSkip("Use the spoken shapes fixture") }
+        let frames = try await render(status: "spoken-shapes.json", input: input, bindsFootage: true,
+            output: "spoken-shapes", at: ["before": 0.6, "red-circle": 1.3, "gap": 4.5, "green-square": 5.3, "after": 8.1],
+            expectsNarrationAudio: true, requiredEffectiveCapabilities: [.stillImages, .visualBlocks], dropCapabilityChecks: ["visualBlocks"])
+        for (name, expected) in [("before",[0,0,255]), ("red-circle",[255,0,0]), ("gap",[0,0,255]),
+                                 ("green-square",[0,255,0]), ("after",[0,0,255])] {
+            let frame = try XCTUnwrap(frames[name])
+            XCTAssertTrue(isColor(pixel(frame, x: 540, y: 576), expected), name)
+        }
+        // A green circle is a decoy with the same center color as the matching square.
+        let corner = pixel(try XCTUnwrap(frames["green-square"]), x: 400, y: 435)
+        XCTAssertTrue(isColor(corner, [0,255,0]), "the selected square reaches the corner")
+    }
+
+    func testTwoPictureVersionsFadeIndependentlyInTheExport() async throws {
+        let input = try inputDirectory(visualLibraryFixture: true)
+        guard FileManager.default.fileExists(atPath: input.appendingPathComponent("visual-uses.json").path) else { throw XCTSkip("Use the visual library fixture") }
+        let frames = try await render(status: "visual-uses.json", input: input, bindsFootage: true,
+            output: "visual-uses", at: ["first-entry": 1.04, "original": 1.5, "between": 4.5, "second-entry": 5.04, "replacement": 5.5],
+            expectsNarrationAudio: true, requiredEffectiveCapabilities: [.stillImages, .visualBlocks], dropCapabilityChecks: ["visualBlocks"])
+        func center(_ name: String) throws -> RGB { pixel(try XCTUnwrap(frames[name]), x: 540, y: 576) }
+        XCTAssertTrue(isColor(try center("original"), [255, 0, 0]))
+        XCTAssertTrue(isColor(try center("replacement"), [0, 255, 0]))
+        XCTAssertTrue(isColor(try center("between"), [0, 0, 255]))
+        XCTAssertLessThan(try center("first-entry")[0], 210, "The original fades in")
+        XCTAssertLessThan(try center("second-entry")[1], 210, "The replacement has its own fade")
+        let movie = XCTAttachment(contentsOfFile: input.appendingPathComponent("frames/visual-uses.mp4"))
+        movie.name = "Two independent picture uses, exported on iPhone"
+        movie.lifetime = .keepAlways
+        add(movie)
+    }
+
+    func testCroppedPhotoAndTrimmedVideoKeepTheirOriginalsInTheExport() async throws {
+        let input = try inputDirectory(visualLibraryFixture: true)
+        guard FileManager.default.fileExists(atPath: input.appendingPathComponent("crop-trim.json").path) else { throw XCTSkip("Supply the visual crop and trim fixture") }
+        let frames = try await render(status: "crop-trim.json", input: input, bindsFootage: true,
+            output: "crop-trim", at: ["photo": 1.5, "crop": 3.5, "video": 5.5, "trim": 7.5],
+            expectsNarrationAudio: true, requiredEffectiveCapabilities: [.sourceCrop, .stillImages, .visualVideos])
+        func left(_ name: String) throws -> RGB { pixel(try XCTUnwrap(frames[name]), x: 460, y: 576) }
+        XCTAssertTrue(isColor(try left("photo"), [255, 0, 0]), "Unedited photo keeps its red left side")
+        XCTAssertTrue(isColor(try left("crop"), [0, 255, 0]), "The cropped use shows only the green right side")
+        XCTAssertTrue(isColor(try left("video"), [255, 0, 0]), "Unedited video starts on red")
+        let trimmed = try left("trim")
+        // A cyan source frame has strong green and blue. The video decoder's color matrix
+        // can leave more red than the PNG photo path. Neither the red first half nor the blue base qualifies.
+        XCTAssertTrue(trimmed[1] > 215 && trimmed[2] > 215 && trimmed[0] < 85, "Expected cyan, got \(trimmed)")
+    }
+
     func testServerCompiledVisualsRenderOnTheIPhone() async throws {
         let input = try inputDirectory()
         let frames = try await render(status: "status.json", input: input, bindsFootage: true, output: "device-render",
@@ -382,9 +432,13 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
         XCTAssertFalse(audioTracks.isEmpty, "the export must still carry audio (speech plus the mixed-in sfx beats)")
     }
 
-    private func inputDirectory() throws -> URL {
-        guard let path = ProcessInfo.processInfo.environment["KRIA_E2E_DIR"] else { throw XCTSkip("Set KRIA_E2E_DIR to run") }
-        return URL(fileURLWithPath: path)
+    private func inputDirectory(visualLibraryFixture: Bool = false) throws -> URL {
+        if let path = ProcessInfo.processInfo.environment["KRIA_E2E_DIR"] { return URL(fileURLWithPath: path) }
+        guard visualLibraryFixture else { throw XCTSkip("Supply the render fixture in KRIA_E2E_DIR") }
+        // On a physical phone a Mac path is inaccessible. The test's host is the isolated QA app.
+        let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("VisualLibraryRenderFixture")
+        guard FileManager.default.fileExists(atPath: directory.appendingPathComponent("e2e.json").path) else { throw XCTSkip("Supply the render fixture in KRIA_E2E_DIR or Documents/VisualLibraryRenderFixture") }
+        return directory
     }
 
     private func render(

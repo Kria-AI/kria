@@ -370,14 +370,13 @@ async def run_done_when(world: chain.World, rig: SimpleNamespace) -> dict[str, A
         world.replay.designed_prompts()[designed:],
     )
 
-    world.replay.designs[second.prompt] = scene_change_chain.answer(turns["again"]["answer"])
     turn = await chat(world, rig, turns["again"], card=second.placement_id)
-    change = await make_change(world, rig, second.placement_id)
-    row = row_of(world, second.placement_id)
     check(
-        "try again: one change, made by the phone's resume poll, shown in the same card",
-        change["state"] == "ready" and shown(world, row["operation_id"]) == expect["again_shows"],
-        {"reply": turn["reply"], "shows": shown(world, row["operation_id"])},
+        "asking for the same scene again waits for an edited prompt",
+        not turn["scene_actions"]
+        and not turn["enqueued"]
+        and not changes(world, second.placement_id),
+        turn["reply"],
     )
     spec = turns["prompt"]
     world.replay.designs[spec["copilot"]["ops"][0]["prompt"]] = scene_change_chain.answer(

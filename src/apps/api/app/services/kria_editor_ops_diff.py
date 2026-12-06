@@ -947,11 +947,11 @@ def diff_compiled_state(
             )
         )
     if state.visual_blocks is not None and "visual_media" in state.changed:
-        entries.append(
-            DiffEntry(
-                "visual_media",
-                "removed",
-                (DiffTarget("visual", "visual", None, "visual items", None, None),),
+        from app.services.kria_editor_ops import _visual_media_rows
+
+        entries.extend(
+            _by_id_entries(
+                "visual_media", "picture", _visual_media_rows(job, variant), state.visual_blocks
             )
         )
     return EditorDiff(entries=tuple(entries), live_text_count=live_text, unavailable=failed)
@@ -1731,7 +1731,9 @@ def describe_entry(entry: DiffEntry, *, live_text_count: int = 0) -> str:
             tr=_ADDED_REMOVED[verb][1],
             what=_plural(len(entry.targets), noun[0], noun[1]),
         )
-    if lane == "media_overlays":
+    if lane == "visual_media" and name == "removed":
+        return say(en="Removed visual items", tr="Görsel öğeler kaldırıldı")
+    if lane in ("media_overlays", "visual_media"):
         verb = name if name in _ADDED_REMOVED else "changed"
         return say(
             en=_ADDED_REMOVED[verb][0],
@@ -1740,8 +1742,6 @@ def describe_entry(entry: DiffEntry, *, live_text_count: int = 0) -> str:
         )
     if lane == "speaker_background":
         return _describe_background(entry)
-    if lane == "visual_media":
-        return say(en="Removed visual items", tr="Görsel öğeler kaldırıldı")
     if lane == "speech_cut":
         return say(en="Applied the speech cut", tr="Konuşma kesimi uygulandı")
     return say(

@@ -30,7 +30,7 @@ struct CameraRollSavedPicker: View {
                     .padding(.horizontal, 16).padding(.vertical, 8)
                 }
                 if assets.isEmpty {
-                    if loading { ProgressView("Loading…").frame(maxHeight: .infinity) }
+                    if loading { KriaContentSkeleton(layout: .tiles(spacing: 2), label: "Loading…").frame(maxHeight: .infinity, alignment: .top) }
                     else if error == nil {
                         ContentUnavailableView(query.isEmpty ? "No saved uploads yet" : "No matching uploads", systemImage: "square.stack")
                             .frame(maxHeight: .infinity)

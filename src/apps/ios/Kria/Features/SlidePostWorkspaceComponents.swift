@@ -127,7 +127,7 @@ struct SlidePostHeader: View {
         } label: {
             Group {
                 if isExporting {
-                    ProgressView().tint(KriaColor.ink)
+                    KriaActivity(size: 20)
                 } else {
                     Image(systemName: "square.and.arrow.up")
                         .foregroundStyle(KriaColor.ink)
@@ -153,7 +153,7 @@ struct SlidePostHeader: View {
                         .lineLimit(1)
                         .fixedSize()
                 case .saving, .finishing:
-                    ProgressView().tint(KriaColor.ink)
+                    KriaActivity(size: 20)
                 }
             }
             .frame(minWidth: 44, minHeight: 44)
@@ -345,11 +345,11 @@ struct SlidePostStrip: View {
         case .uploading(let progress?):
             ZStack {
                 Circle().stroke(KriaColor.line, lineWidth: 3)
-                Circle().trim(from: 0, to: max(0.04, min(1, progress))).stroke(KriaColor.ink, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+                Circle().trim(from: 0, to: max(0, min(1, progress))).stroke(KriaColor.butterDeep, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
             }
             .frame(width: 26, height: 26)
         case .uploading(nil), .processing:
-            ProgressView()
+            KriaActivity(size: 20)
         case .failed:
             Image(systemName: "arrow.clockwise").font(.system(size: 18, weight: .semibold)).foregroundStyle(KriaColor.failureText)
         }

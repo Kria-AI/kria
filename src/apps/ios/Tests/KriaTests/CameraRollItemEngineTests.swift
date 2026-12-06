@@ -468,7 +468,7 @@ final class CameraRollIdeaBoardTests: XCTestCase {
 /// KRI-944: Reduce Motion removes every movement a tile can play and nothing else.
 final class CameraRollTileMotionTests: XCTestCase {
     func testReduceMotionPlaysNothing() {
-        for effect in [CameraRollTileMotion.Effect.shimmer, .uploadRing, .checkPop, .shake] {
+        for effect in [CameraRollTileMotion.Effect.activity, .uploadRing, .checkPop, .shake] {
             XCTAssertFalse(CameraRollTileMotion.allows(effect, reduceMotion: true), "\(effect)")
             XCTAssertTrue(CameraRollTileMotion.allows(effect, reduceMotion: false), "\(effect)")
         }
@@ -484,8 +484,8 @@ final class CameraRollTileMotionTests: XCTestCase {
         XCTAssertNil(CameraRollTileMotion.onChange(from: .analyzing, to: .failed, reduceMotion: false), "A permanent failure is quiet")
     }
 
-    func testTheShimmerPausesWhileTheAppIsNotActive() {
-        XCTAssertFalse(CameraRollTileMotion.allows(.shimmer, reduceMotion: false, sceneActive: false))
+    func testTheActivityPausesWhileTheAppIsNotActive() {
+        XCTAssertFalse(CameraRollTileMotion.allows(.activity, reduceMotion: false, sceneActive: false))
         XCTAssertTrue(CameraRollTileMotion.allows(.uploadRing, reduceMotion: false, sceneActive: false))
     }
 }
