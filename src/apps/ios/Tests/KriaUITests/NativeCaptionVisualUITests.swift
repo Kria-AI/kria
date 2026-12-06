@@ -184,11 +184,14 @@ final class NativeCaptionVisualUITests: XCTestCase {
             format: "identifier == %@ AND value CONTAINS %@", "native-editor-preview", "dangerGuideLast:"
         )).firstMatch
         XCTAssertTrue(app.descendants(matching: .any)["Video preview"].firstMatch.waitForExistence(timeout: 15))
+        let picture = app.descendants(matching: .any)["native-editor-preview-visual_block-paper-media"].firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 5))
         for (edge, destination) in [("right", CGVector(dx: 0.9, dy: 0.5)),
                                     ("left", CGVector(dx: 0.06, dy: 0.5)),
                                     ("top", CGVector(dx: 0.5, dy: 0.08)),
                                     ("bottom", CGVector(dx: 0.5, dy: 0.78))] {
-            let mediaStart = preview.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let center = CGVector(dx: 0.5, dy: 0.5)
+            let mediaStart = picture.coordinate(withNormalizedOffset: center)
             let mediaEnd = preview.coordinate(withNormalizedOffset: destination)
             mediaStart.press(forDuration: 0.1, thenDragTo: mediaEnd, withVelocity: 100, thenHoldForDuration: 0.1)
             let warned = NSPredicate { _, _ in
@@ -198,7 +201,9 @@ final class NativeCaptionVisualUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: warned, object: preview)], timeout: 5), .completed,
                            "The live media footprint must warn at the \(edge) boundary")
             XCTAssertFalse(app.descendants(matching: .any)["native-editor-danger-guide"].firstMatch.exists)
-            mediaEnd.press(forDuration: 0.1, thenDragTo: mediaStart, withVelocity: 100, thenHoldForDuration: 0.1)
+            // The overlay can snap or clamp inside the canvas. Start the return from its actual center.
+            picture.coordinate(withNormalizedOffset: center)
+                .press(forDuration: 0.1, thenDragTo: preview.coordinate(withNormalizedOffset: center), withVelocity: 100, thenHoldForDuration: 0.1)
             let cleared = NSPredicate(format: "value ENDSWITH %@", "dangerGuideLast:")
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: cleared, object: preview)], timeout: 5), .completed,
                            "Moving the media back inside clears the warning")
