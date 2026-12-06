@@ -26,6 +26,40 @@ from tests.routes.test_phone_subtitled_editor_commit import _overlay_payload, ph
 _LANES = ("media_overlays", "sound_effects")
 
 
+def test_single_speaker_recipe_can_identify_talking_source_among_visual_videos(monkeypatch):
+    """A saved Talking edit needs its speaker even when its pool also contains a video background.
+
+    Failure modes: selecting a non-speaker, using a stale or missing recipe, replacing an
+    existing multi-speaker receipt, or mutating the saved edit while producing a response.
+    """
+    job = phone_job(monkeypatch)
+    variant = job.assembly_plan["variants"][0]
+    record = job.assembly_plan["_device_render_v1"]["subtitled"]
+    record["status"]["phase"] = "published"
+    record["status"]["base_generation"] = "first"
+    record["published_attempt"] = "published"
+    variant["render_generation_id"] = "published"
+    original = copy.deepcopy(job.assembly_plan)
+
+    [response] = gj._variants_for_response(job)
+    speaker = job.assembly_plan["_phone_sources_v1"][0]["media_id"]
+    assert response["phone_talking_multi_clip"]["speaker_media_ids"] == [speaker]
+    assert job.assembly_plan == original
+
+    record["published_attempt"] = "older"
+    [stale] = gj._variants_for_response(job)
+    assert "phone_talking_multi_clip" not in stale
+
+    record["published_attempt"] = "published"
+    job.assembly_plan["_phone_sources_v1"][0]["media_id"] = "different-source"
+    [wrong_source] = gj._variants_for_response(job)
+    assert "phone_talking_multi_clip" not in wrong_source
+
+    variant["phone_talking_multi_clip"] = {"speaker_media_ids": ["creator-receipt"]}
+    [existing] = gj._variants_for_response(job)
+    assert existing["phone_talking_multi_clip"] == {"speaker_media_ids": ["creator-receipt"]}
+
+
 @pytest.fixture(autouse=True)
 def _signing(monkeypatch):
     monkeypatch.setattr(gj, "signed_get_url", lambda path, ttl=None: f"https://signed/{path}")

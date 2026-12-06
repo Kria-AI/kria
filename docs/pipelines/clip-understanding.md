@@ -50,6 +50,10 @@ transcripts are third-party text that ends up in agent prompts.
   `prompt_version`, so a clip whose record is already non-empty keeps it. Only
   clips analysed after the deploy carry `props` / `actions` / `visual_quality`;
   footage attached earlier needs a fresh attach (a new chat) to get them.
+  Rows Kria made itself (an accepted generated image, `source: "generated"`; a
+  generated scene) carry no version and are never stale, so the matcher's
+  background refresh never pays to re-analyse them or overwrite their title
+  grounding (KRI-1726). Guard: `tests/tasks/test_kri1726_generated_image_refresh.py`.
 - **Generative candidate cache.** `generative_build._clip_meta_from_cache`
   derives accepted fields from `ClipMeta`, preserving understanding on fast
   reburns. Legacy rows use dataclass defaults; unknown keys are ignored. Guard:

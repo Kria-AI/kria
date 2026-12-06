@@ -5,12 +5,12 @@
     "Updated {v1}.": [
       {
         "file": "app/kria/plan_blocks.py",
-        "line": 657,
+        "line": 674,
         "tr": "{capitalize_tr} güncelledim."
       },
       {
         "file": "app/kria/planner.py",
-        "line": 8877,
+        "line": 8884,
         "tr": "{v1} güncellendi."
       }
     ],
