@@ -369,7 +369,7 @@ struct TeleprompterScreen: View {
             if let note = flow.photosNote { reviewNote(note, id: "teleprompter-photos-note") }
             if flow.queueAccepted || flow.usingTake || flow.waitingForBake {
                 HStack(spacing: 8) {
-                    KriaSpinner(size: 16)
+                    KriaActivity(size: 16)
                     Text(progressText).kriaType(.label).foregroundStyle(KriaColor.mutedInk).accessibilityIdentifier("teleprompter-review-progress")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -572,7 +572,7 @@ private struct TeleprompterSavingLabel: View {
     let starting: Bool
     var body: some View {
         HStack(spacing: 10) {
-            KriaSpinner()
+            KriaActivity(size: 13)
             Text(starting ? String(localized: "Starting recording…") : String(localized: "Saving take…"))
                 .font(KriaFont.body(15).weight(.semibold))
         }.padding(16).kriaGlassPanel(cornerRadius: 24)

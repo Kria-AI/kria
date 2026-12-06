@@ -2628,8 +2628,16 @@ final class CreationUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Starting your chat…"].waitForExistence(timeout: 3))
         let field = app.textFields["Message Kria"].exists ? app.textFields["Message Kria"] : app.textViews["Message Kria"]
         XCTAssertTrue(field.waitForExistence(timeout: 3))
+        let menu = app.buttons["workspace-menu-toggle"]
+        let headerY = menu.frame.minY
         field.tap()
         field.typeText("draft before identity")
+        let keyboard = app.keyboards.firstMatch
+        if keyboard.exists {
+            XCTAssertEqual(menu.frame.minY, headerY, accuracy: 1, "The keyboard must not push the header under the status bar")
+            XCTAssertLessThanOrEqual(app.buttons["chat-send-message"].frame.maxY, keyboard.frame.minY + 1)
+            attach(app, "Opening chat with the keyboard visible")
+        }
         XCTAssertTrue(app.staticTexts["Starting your chat…"].exists, "Typing occurred before the delayed create response")
         XCTAssertFalse(app.buttons["chat-send-message"].isEnabled, "Submission waits for the real thread")
         XCTAssertTrue(app.staticTexts["What are we making?"].waitForExistence(timeout: 30))

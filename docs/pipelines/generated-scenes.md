@@ -39,9 +39,17 @@ are rendered at. Frames are integers at 30 fps.
 
 - `duration_frames`: 60 to 240 (2 to 8 seconds).
 - `background`: one of `solid` (`color`), `gradient` (2 to 4 `colors`, `angle`
-  in degrees), `picture` (`asset_id`, `dim`, `zoom`) or `field` (a moving
+  in degrees), `picture` (`asset_id`, `dim`, `zoom`), `transparent` or `field` (a moving
   `dots` or `grid` pattern: `color`, `ink`, `ink_opacity`, `speed`).
 - `nodes`: drawn in order, back to front. At least one.
+
+Transparent scenes draw letters directly over the footage. The compiler removes text
+backings after expanding groups and parts, including any supplied by the designer.
+The server stores two synchronized H.264 tracks in one
+`.scene-alpha.mp4` file. The first holds color and the second holds opacity. The iPhone
+uses the mask in preview and export so footage shows through. This requires protocol 72
+and the `sceneAlpha` feature. Run `src/apps/api/.venv/bin/python scripts/ios/verify-scene-alpha.py`
+on macOS to check both paths against moving graphics and a changing background.
 
 Every node has an `id`, a centre (`x`, `y`), `scale`, `rotation` (degrees),
 `opacity`, `draw` (0 to 1) and optional `keyframes`. `keyframes` maps a
@@ -196,6 +204,11 @@ a failure-list case deviates from the table above, a control passes, or a
 
 A prompt and the creator's spoken passage become a checked `SceneDoc`. The scene set's backend
 (`app/services/scene_set_backend.py`, KRI-1723) calls it for each picked scene.
+Claude Opus 5.5 designs new scenes, prompt edits, retries and repairs at medium effort.
+Changing only the words skips the designer. The scene proposer and frame checker choose
+their models separately. Configure `ANTHROPIC_API_KEY` on services that design scenes.
+With cost control enabled, design calls count against `AI_ANTHROPIC_MONTHLY_BUDGET_USD`
+and live comparisons also need `AI_ANTHROPIC_EVALUATION_BUDGET_USD`.
 
 ```python
 design_scene(
@@ -272,7 +285,7 @@ English and ten Turkish) through the real loop once per arm and draws three stil
 with the real renderer (measure-only). The board (`index.html`, `montage.png`) shows the arms as
 letters in a random order per passage; `key.json` is sealed by its sha256 on the page. Live mode
 needs `AI_COST_CONTROL_ENABLED=true` with a migrated ledger database (tests/evals/README.md), and
-the OpenAI and Anthropic budgets for the Sol and Sonnet arms. The ledger stops a run at its
+the OpenAI and Anthropic budgets for the Sol, Opus and Sonnet arms. The ledger stops a run at its
 approved cap; arms run per passage, so a stop leaves at most one row incomplete, and `score`
 leaves out every row where an arm errored. `--arms` takes registered models only.
 
@@ -469,7 +482,7 @@ draft), `add_scene_clip` in `app/agents/editor_ops_v2/scene_segments.py` (the op
 - **Length.** `L` is 3 s. When she has a background song with a ready analysis of its generation,
   `L` comes from the song's beats on the video clock (`beats_s` minus the song's start in the edit;
   her moved start wins over the plan's). It is the span of whole beat intervals nearest 3 s within 2
-  to 4 s, from the beat nearest the insertion point, in whole frames. The song keeps its start and
+  to 8 s, from the beat nearest the insertion point, in whole frames. The song keeps its start and
   re-windows to the longer video, so every later cut moves by `L` and a cut that was on a beat stays
   on one. An insertion point within a frame of its beat (a snapped cut, or an earlier scene's frame
   rounding) is taken up into `L`. The scene then ends on the beat and the rounding never adds up

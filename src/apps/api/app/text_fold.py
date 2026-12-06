@@ -10,6 +10,12 @@ fold alike; English capitals stay English ("DO IT AGAIN" -> "do it again"); "İ"
 becomes "i" + combining dot; "ı" is never deleted. Do not add private fold tables in
 other modules -- wrap these (e.g. split ``loose_text`` into tokens) instead.
 
+SPOKEN WORDS (``spoken_words`` / ``same_spoken_words``): the stricter fold for asking
+whether a quote is the word that was said. Only casing folds: lowercase "ı" and "i" stay
+different letters ("kıl" hair != "kil" clay), "İ" is "i", and a capital "I" -- which
+cannot show which i was meant (Turkish "IŞIK" is "ışık", English "ICE" is "ice") --
+matches either.
+
 CASE (shown to the creator): ``upper`` / ``lower`` / ``capitalize`` / ``title_words``.
 Turkish rules (i <-> İ, ı <-> I) apply to the whole text when the language is Turkish
 ("tr"/"az"); with no language, only to whitespace-delimited words that contain a
@@ -25,7 +31,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -86,6 +92,44 @@ def same_word(first: str, second: str) -> bool:
     """Two tokens that are one word said (or written) twice."""
     key = word_key(first)
     return bool(key) and key == word_key(second)
+
+
+_SPOKEN_WORD = re.compile(r"\w+")
+# Capital dotless "I" stands for either lowercase i; every other letter is itself.
+_EITHER_I = "I"
+_I_LETTERS = frozenset("iı" + _EITHER_I)
+
+
+def _spoken_case(value: str) -> str:
+    """NFKC + case fold that keeps "ı" and "i" apart; a capital "I" is kept as written.
+
+    "İ" is "i" (also when decomposed, NFKC composes it); a stray combining dot, as in
+    Python's ``"İ".lower()`` ("i" + U+0307), is dropped so it cannot split a word in two.
+    """
+    text = unicodedata.normalize("NFKC", value or "").replace("\u0130", "i").replace("\u0307", "")
+    return _EITHER_I.join(part.casefold() for part in text.split(_EITHER_I))
+
+
+def spoken_words(value: str) -> list[str]:
+    """Words of ``value`` for ``same_spoken_words``: "Işık, geldi!" -> ["Işık", "geldi"]."""
+    return _SPOKEN_WORD.findall(_spoken_case(value))
+
+
+def _same_letter(first: str, second: str) -> bool:
+    if first == second:
+        return True
+    return (first == _EITHER_I and second in _I_LETTERS) or (
+        second == _EITHER_I and first in _I_LETTERS
+    )
+
+
+def same_spoken_words(first: Sequence[str], second: Sequence[str]) -> bool:
+    """Two ``spoken_words`` lists that are the same words, differing at most in case:
+    "Işık" == "ışık" == "IŞIK", "İstanbul" == "istanbul", "IT" == "it", but
+    "kıl" != "kil" and "KİL" != "kıl" (an all-caps "KIL" matches both)."""
+    return len(first) == len(second) and all(
+        len(a) == len(b) and all(map(_same_letter, a, b)) for a, b in zip(first, second)
+    )
 
 
 @dataclass(frozen=True)

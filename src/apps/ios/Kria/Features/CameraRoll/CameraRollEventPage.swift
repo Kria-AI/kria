@@ -37,7 +37,7 @@ struct CameraRollEventCard: View {
                 }
                 footage
                 HStack(spacing: 4) {
-                    if model.isGenerating(event.id) { KriaSpinner(size: 12) }
+                    if model.isGenerating(event.id) { KriaActivity(size: 12) }
                     Text(next).font(KriaFont.body(15).weight(.bold))
                     Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold))
                 }.foregroundStyle(KriaColor.ink)
@@ -216,7 +216,7 @@ struct CameraRollEventPage: View {
                 if !generating { CameraRollDirectionField(model: model, group: event.id).padding(.top, 4) }
                 Button { model.anotherIdea(in: event.id) } label: {
                     HStack(spacing: 8) {
-                        if generating { KriaSpinner(size: 14) } else { Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)) }
+                        if generating { KriaActivity(size: 14) } else { Image(systemName: "sparkle").font(.system(size: 12, weight: .bold)) }
                         Text(generating ? String(localized: "Finding another") : String(localized: "Another idea")).font(KriaFont.body(15).weight(.bold))
                     }
                     .foregroundStyle(KriaColor.ink).padding(.horizontal, 18).frame(height: 44).background(KriaColor.butter, in: Capsule()).contentShape(Capsule())

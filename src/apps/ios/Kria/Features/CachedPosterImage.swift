@@ -11,6 +11,7 @@ struct CachedPosterImage<Content: View>: View {
     var cacheOnly = false
     var variant: SlidePostImageCache.Variant = .poster
     let content: (AsyncImagePhase) -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: AsyncImagePhase
     @State private var shownKey: String?
 
@@ -34,7 +35,9 @@ struct CachedPosterImage<Content: View>: View {
     var body: some View {
         // Until a picture is shown, a freshly signed URL retries (a failed or expired one never reloads by itself);
         // once shown, re-signs change nothing.
-        content(phase).task(id: "\(key)|\(cacheOnly)|\(shownKey == key ? "" : url.absoluteString)") { await load() }
+        content(phase)
+            .animation(KriaMotion.isReduced(reduceMotion) ? nil : .easeOut(duration: 0.16), value: phase.image != nil)
+            .task(id: "\(key)|\(cacheOnly)|\(shownKey == key ? "" : url.absoluteString)") { await load() }
     }
 
     private func load() async {

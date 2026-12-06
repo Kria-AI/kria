@@ -80,7 +80,7 @@ struct NativeSfxPlayButton: View {
             ZStack {
                 Circle().fill(.white)
                 if player.loadingID == id {
-                    ProgressView().controlSize(.small)
+                    KriaActivity(size: 16)
                 } else {
                     Image(systemName: player.playingID == id ? "pause.fill" : "play.fill").font(.system(size: 13, weight: .bold))
                 }

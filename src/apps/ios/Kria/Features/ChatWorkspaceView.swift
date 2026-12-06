@@ -440,7 +440,7 @@ private struct PendingNewChatView: View {
                         .font(KriaFont.body(14))
                         .accessibilityIdentifier("pending-new-chat-cancel")
                 } else {
-                    ProgressView().tint(KriaColor.ink)
+                    KriaContentSkeleton(layout: .conversation, label: "Starting your chat…").accessibilityHidden(true)
                     Text("Starting your chat…").font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
                 }
             }
@@ -455,6 +455,7 @@ private struct PendingNewChatView: View {
                 isSending: false, canAttach: false, blocksSubmission: true,
                 isFocused: $focus, attach: {}, send: {}
             )
+            .layoutPriority(1)
         }
         .background(WorkspaceSurface())
     }
@@ -463,17 +464,11 @@ private struct PendingNewChatView: View {
 private struct WorkspaceLoadingView: View {
     @Environment(\.projectsDrawerOpen) private var projectsDrawerOpen
     var body: some View {
-        VStack(spacing: 14) {
-            ProgressView().tint(KriaColor.ink)
-            Text("Opening your conversation…")
-                .font(KriaFont.body(14))
-                .foregroundStyle(KriaColor.zinc)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WorkspaceSurface())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Opening your creation conversation")
-        .onAppear { Perf.event("workspace.loading.shown") }
+        KriaContentSkeleton(layout: .conversation, label: "Opening your creation conversation")
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(WorkspaceSurface())
+            .onAppear { Perf.event("workspace.loading.shown") }
     }
 }
 
@@ -1616,29 +1611,44 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>) -> some View {
+    /// `fold` and `echoes` walk the whole timeline: read them once per redraw, not once per row.
+    @ViewBuilder private func conversationHistory(_ rows: ArraySlice<ChatTimelineRow>, fold: AskFold,
+                                                  echoes: Set<String>) -> some View {
         // A row gets here only by leaving the newest rows, so a sent message never rises out of the composer again.
         ForEach(rows) { row in
-            conversationRow(row, transition: .identity)
+            conversationRow(row, fold: fold, echoes: echoes, entersWithMotion: false)
         }
     }
 
-    @ViewBuilder private func conversationLatest(_ rows: ArraySlice<ChatTimelineRow>) -> some View {
+    @ViewBuilder private func conversationLatest(_ rows: ArraySlice<ChatTimelineRow>, fold: AskFold,
+                                                 echoes: Set<String>) -> some View {
         ForEach(rows) { row in
-            conversationRow(row, transition: Self.rowTransition(for: row.entry, reduceMotion: reduceMotion))
+            conversationRow(row, fold: fold, echoes: echoes, entersWithMotion: true)
         }
         conversationFooter
     }
 
-    @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, transition: AnyTransition) -> some View {
+    @ViewBuilder private func conversationRow(_ row: ChatTimelineRow, fold: AskFold, echoes: Set<String>,
+                                              entersWithMotion: Bool) -> some View {
         if let index = row.mediaIndex {
             if !isBeingRemoved(row.entry, index: index) {
                 mediaReceipt(row.entry, index: index)
                     .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
             }
+        } else if case .message(let message) = row.entry.content {
+            if !fold.holdsRow(message.id) {
+                if !echoes.contains(message.id) {
+                    ChatBubbleContent { messageRow(message) }
+                        .id(row.entry.id)
+                        .transition(entersWithMotion ? Self.rowTransition(for: message, reduceMotion: reduceMotion) : .identity)
+                }
+                heldSendNote(for: message)
+                if let operationID = message.memoryOperationID {
+                    SavedTextPreferenceUndo(operationID: operationID, api: model.api)
+                }
+            }
         } else {
             timelineRow(row.entry)
-                .transition(transition)
         }
     }
 
@@ -1669,22 +1679,19 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// A sent message rises out of the composer like iMessage; every other row keeps its
-    /// existing (instant) insertion. Removal is instant so the pending → confirmed swap
-    /// never replays the motion.
-    private static func rowTransition(for entry: ChatTimelineEntry, reduceMotion: Bool) -> AnyTransition {
-        guard case .message(let message) = entry.content, message.role == .user else { return .identity }
-        if reduceMotion { return .asymmetric(insertion: .opacity, removal: .identity) }
-        return .asymmetric(
-            insertion: .scale(scale: 0.86, anchor: .bottomTrailing)
-                .combined(with: .offset(y: 28))
-                .combined(with: .opacity),
-            removal: .identity
-        )
+    /// Only the local echo enters. History, confirmations and the surrounding layout settle immediately.
+    private static func rowTransition(for message: ChatTranscriptMessage, reduceMotion: Bool) -> AnyTransition {
+        guard message.role == .user, message.isPending else { return .identity }
+        let insertion: AnyTransition = KriaMotion.isReduced(reduceMotion)
+            ? .opacity.animation(KriaMotion.fade)
+            : .opacity.combined(with: .offset(y: 4)).animation(KriaMotion.easeOut(0.18))
+        return .asymmetric(insertion: insertion, removal: .identity)
     }
 
-    private func messageRow(_ message: ChatTranscriptMessage) -> some View {
-        ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
+    private func messageRow(_ message: ChatTranscriptMessage) -> ChatMessageRow {
+        Perf.event("chat.rowBuilt")
+        if message.role == .user { return ChatMessageRow(message: message) }
+        return ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
                        responseStartedAt: responsePresentation.startTime(for: message.id),
                        requirements: briefRequirements,
                        briefSettled: briefSettled,
@@ -1703,7 +1710,6 @@ private struct CreationWorkspaceView: View {
                        songDurationS: CreationAttachedMedia.song(threadState)?.durationS,
                        projectID: project.id,
                        choiceAsk: choiceAsk(for: message),
-                       hidesAnswerEcho: echoesChoiceAnswer(message),
                        questionBatch: asksTogether(message) ? questionBatches[message.id] ?? QuestionBatch() : nil,
                        songRangeMode: songRangeMode(for: message),
                        objectMarkMode: objectMarkMode(for: message),
@@ -1720,15 +1726,6 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func timelineRow(_ entry: ChatTimelineEntry) -> some View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
-        case .message(let message) where askFold.holdsRow(message.id):
-            EmptyView()
-        case .message(let message):
-            messageRow(message)
-                .id(entry.id)
-            heldSendNote(for: message)
-            if let operationID = message.memoryOperationID {
-                SavedTextPreferenceUndo(operationID: operationID, api: model.api)
-            }
         case .stage:
             if let clipOrderStageStrip {
                 ClipOrderStripCard(clipOrderStageStrip, media: CreationAttachedMedia.parse(threadState), projectID: project.id)
@@ -1751,8 +1748,8 @@ private struct CreationWorkspaceView: View {
             overlaySetRow(set).id(entry.id)
         case .sceneSet(let set):
             sceneSetRow(set).id(entry.id)
-        case .media:
-            EmptyView() // Drawn one file per row by `mediaReceipt`.
+        case .message, .media:
+            EmptyView() // Drawn directly by the transcript.
         }
     }
 
@@ -1906,23 +1903,24 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// The user message that is nothing more than the "You chose" capsule of the choice question it answers (same
-    /// text, confirmed by the server). The capsule stands alone then; a combined batch message, a typed answer that
-    /// differs from the capsule, or a pending send keep their bubble.
-    private func echoesChoiceAnswer(_ message: ChatTranscriptMessage) -> Bool {
-        guard message.role == .user, !message.isPending, transcriptIsFresh,
-              capabilities?.choiceQuestionsEnabled == true else { return false }
-        let messages = timelineMessages
-        guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
-        // The nearest question above, with no other user message in between: this one is its answer.
-        for earlier in messages[..<index].reversed() {
-            if earlier.role == .user { return false }
-            guard let question = earlier.choiceQuestion else { continue }
-            if earlier.clipQuestion != nil { return false }
-            let shown = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label } ?? message.content
-            return shown == message.content
+    /// A choice capsule already displays its matching answer. Walk the transcript once,
+    /// pairing each user turn with the nearest choice since the previous user turn.
+    private var choiceAnswerEchoIDs: Set<String> {
+        guard transcriptIsFresh, capabilities?.choiceQuestionsEnabled == true else { return [] }
+        var question: ChoiceQuestion?
+        var echoes = Set<String>()
+        for message in timelineMessages {
+            if message.role == .user {
+                if !message.isPending, let question {
+                    let shown = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label }
+                    if shown == nil || shown == message.content { echoes.insert(message.id) }
+                }
+                question = nil
+            } else if let choice = message.choiceQuestion {
+                question = message.clipQuestion == nil ? choice : nil
+            }
         }
-        return false
+        return echoes
     }
 
     /// KRI-815: the script card only when the server advertises it. Interactive on the newest script of THIS
@@ -2579,12 +2577,14 @@ private struct CreationWorkspaceView: View {
     /// button stays tappable.
     private var genericChatWorkspace: some View {
         let rows = conversationRows
+        let fold = askFold
+        let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: !rows.history.isEmpty) {
             conversationLeading
         } content: {
-            conversationHistory(rows.history)
+            conversationHistory(rows.history, fold: fold, echoes: echoes)
         } latest: {
-            conversationLatest(rows.latest)
+            conversationLatest(rows.latest, fold: fold, echoes: echoes)
             firstPromptSuggestions
         }
         .accessibilityHidden(projectsDrawerOpen)
@@ -2684,12 +2684,14 @@ private struct CreationWorkspaceView: View {
 
     private var editorConversation: some View {
         let rows = conversationRows
+        let fold = askFold
+        let echoes = choiceAnswerEchoIDs
         return ChatConversationScroll(isLoaded: initialConversationLoaded, updateToken: timelineUpdateToken, scrollRequest: scrollRequest, questionJump: questionJump, dismissKeyboard: { composerFocused = false }, hasOlderRows: !rows.history.isEmpty) {
             conversationLeading
         } content: {
-            conversationHistory(rows.history)
+            conversationHistory(rows.history, fold: fold, echoes: echoes)
         } latest: {
-            conversationLatest(rows.latest)
+            conversationLatest(rows.latest, fold: fold, echoes: echoes)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
@@ -2723,7 +2725,7 @@ private struct CreationWorkspaceView: View {
             if let capabilitiesFailure {
                 RecoveryCard(failure: capabilitiesFailure) { Task { await refreshCapabilities() } }
             } else if !capabilitiesAreAuthoritative {
-                ProgressView("Loading formats…")
+                KriaWorkStatus(title: String(localized: "Loading formats…"))
             }
         case .footage:
             if let selectedFormat {
@@ -2816,7 +2818,7 @@ private struct CreationWorkspaceView: View {
             }
         case .ready where !isFormatKnown:
             // Ready but we cannot tell a slide post from a video yet: wait for the thread.
-            ProgressView("Opening your project…")
+            KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .accessibilityIdentifier("format-resolving")
                 .id("format-resolving")
@@ -2850,7 +2852,7 @@ private struct CreationWorkspaceView: View {
         case .failed where fullThread == nil && currentProject.deliveryNeedsAttention == true:
             // KRI-823: the list row already knows this is a delivery failure; wait
             // for the full thread's Retry card instead of flashing "wasn't made".
-            ProgressView("Opening your project…")
+            KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .accessibilityIdentifier("delivery-resolving")
                 .id("delivery-resolving")
@@ -3180,6 +3182,8 @@ private struct CreationWorkspaceView: View {
     /// reply says the card no longer fits. Anything else (other words, several prompts) is a plain message the planner
     /// reads, and every card whose prompt it carried is handled for this set.
     private func sendComposerDraft() async {
+        Perf.begin("chat.send.toBubble")
+        defer { Perf.abandon("chat.send.toBubble") }
         let cards = readyCardsPresentation?.cards ?? []
         if let card = SuggestionDraft.pinnedCard(for: promptDraft.text, among: cards),
            !isSending, !isActing, !isThinking, let setID = suggestionSet?.setID, suggestionLedger.begin(card) {
@@ -3291,9 +3295,7 @@ private struct CreationWorkspaceView: View {
             protectedRegion: protectedRegion, momentOrder: momentOrder)
         submissionAnchor = optimistic
         if !pendingMessages.contains(where: { $0.id == optimistic.id }) {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
-                pendingMessages.append(optimistic)
-            }
+            pendingMessages.append(optimistic)
         }
         if !keepsDraft && retrying == nil { prompt = "" }
         if retrying == nil { answeringQuestion = nil }
@@ -3537,9 +3539,7 @@ private struct CreationWorkspaceView: View {
         let optimistic = ChatPendingMessage(content: held.message, clientEventID: held.clientEventID,
                                             afterSequence: held.afterSequence, localOrder: nextLocalOrder)
         submissionAnchor = optimistic
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
-            pendingMessages.append(optimistic)
-        }
+        pendingMessages.append(optimistic)
         prompt = ""
         answeringQuestion = nil
         failure = nil

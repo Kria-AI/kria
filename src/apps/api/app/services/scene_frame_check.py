@@ -119,6 +119,7 @@ _REMAKE_REASONS = {
     "cut_off_text": "This text is cut off in the rendered frame.",
     "missing_text": "This text cannot be seen in the rendered frame.",
     "off_idea": "The scene does not show the idea it was made for.",
+    "opaque_background": "Remove the full-canvas fill so the footage can show through.",
     "blank_frame": "A rendered frame is blank.",
     "render_glitch": "A rendered frame shows a glitch.",
 }
@@ -171,11 +172,15 @@ def check_input(
     return SceneFrameCheckInput(language=language, idea=idea, frames=refs, texts=texts[:24])
 
 
+class OpaqueSceneBackground(ValueError):
+    """The scene requested transparency but the drawing covers the entire take."""
+
+
 def frames_from_video(video_path: str, doc: SceneDoc) -> list[tuple[int, bytes]]:
     """The check's three frames of a made scene, decoded from its MP4 and encoded as the model
     sees them (`encode_jpeg`)."""
-    out = []
-    for frame in check_frames(doc):
+
+    def decode(frame: int, track: int) -> Image.Image:
         png = subprocess.run(
             [
                 "ffmpeg",
@@ -183,6 +188,8 @@ def frames_from_video(video_path: str, doc: SceneDoc) -> list[tuple[int, bytes]]
                 "error",
                 "-i",
                 video_path,
+                "-map",
+                f"0:v:{track}",
                 "-vf",
                 f"select=eq(n\\,{frame}),scale=in_color_matrix=bt709:in_range=tv,format=rgb24",
                 "-frames:v",
@@ -198,7 +205,19 @@ def frames_from_video(video_path: str, doc: SceneDoc) -> list[tuple[int, bytes]]
             timeout=60,
         ).stdout
         with Image.open(io.BytesIO(png)) as image:
-            out.append((frame, encode_jpeg(image)))
+            return image.convert("RGB")
+
+    out = []
+    samples = check_frames(doc)
+    for frame in samples:
+        image = decode(frame, 0)
+        if doc.background.type == "transparent":
+            mask = decode(frame, 1).convert("L")
+            # Inspect the settled drawing. An entrance fade can hide a full-screen fill.
+            if frame == samples[-1] and mask.getextrema()[0] >= 128:
+                raise OpaqueSceneBackground(frame)
+            image = Image.composite(image, Image.new("RGB", image.size, "#808080"), mask)
+        out.append((frame, encode_jpeg(image)))
     return out
 
 
@@ -211,6 +230,7 @@ def check_scene_frames(
     run_context: RunContext,
     idempotency_key: str,
     client: OpenAIVisionClient | None = None,
+    edited: bool = False,
 ) -> SceneFrameVerdict:
     """Pixels first, then at most one paid look. ``frames`` are ``(frame index, JPEG)`` pairs,
     normally `frames_from_video`; see the module docstring for what the caller does next."""
@@ -219,7 +239,7 @@ def check_scene_frames(
         return SceneFrameVerdict(status="fail", codes=pixels.codes, pixels=pixels)
     check = check_input(doc, idea=idea, language=language, frames=[f for f, _ in frames])
     request = MediaReviewRequest(
-        prompt=render_check_prompt(check),
+        prompt=render_check_prompt(check, edited=edited),
         frames=tuple(jpeg for _, jpeg in frames),
         frame_dims=tuple(_dims(jpeg) for _, jpeg in frames),
         response_schema=response_schema(check),
@@ -283,6 +303,7 @@ def look_at_render(
     language: str,
     run_context: RunContext,
     operation_id: str,
+    edited: bool = False,
 ) -> SceneFrameVerdict:
     """The make path's look at one render: the pixels, then the paid look only where ``stage``
     may have one and the budget is set."""
@@ -301,6 +322,7 @@ def look_at_render(
         frames=frames,
         run_context=run_context,
         idempotency_key=frame_check_key(operation_id, look),
+        edited=edited,
     )
 
 

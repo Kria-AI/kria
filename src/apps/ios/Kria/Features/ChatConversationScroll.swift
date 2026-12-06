@@ -98,27 +98,29 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
                 heightFollows.refill()
             }
         }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
+        .onScrollGeometryChange(for: BottomLayout.self) { geometry in
+            BottomLayout(height: geometry.contentSize.height, inset: geometry.contentInsets.bottom,
+                         viewport: geometry.containerSize.height)
+        } action: { old, new in
             // KRI-1239: in a lazy stack, scrolling to the end measures other rows, which changes the height again.
             // On a long transcript (12-receipt replies) that loop did not settle: after "Make it without these" it
             // rebuilt every row 90+ times in a few seconds, or forever, and iOS killed the app (0x8BADF00D). New
             // content refills the budget; re-measuring alone cannot keep scrolling.
-            guard old != new, followsLatest, !userIsScrolling, heightFollows.take() else { return }
+            guard followsLatest, !userIsScrolling else { return }
+            let viewportChanged = old.inset != new.inset || old.viewport != new.viewport
+            guard viewportChanged || (old.height != new.height && heightFollows.take()) else { return }
             scrollToEnd()
         }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.bottom } action: { old, new in
-            // Keyboard / composer growth changes the bottom inset; keep the end in view for a
-            // reader who is following, so the last message never hides behind them.
-            if old != new, followsLatest, !userIsScrolling { scrollToEnd() }
-        }
-        .onChange(of: updateToken) { _, _ in
+        .onChange(of: ConversationUpdate(token: updateToken, request: scrollRequest)) { old, new in
+            // A lazy stack can replace a pending row with a tall reply before its estimated
+            // height changes. Re-anchor once per update, including a simultaneous local send.
             heightFollows.refill()
-            if followsLatest && !userIsScrolling { scrollToEnd() }
-        }
-        .onChange(of: scrollRequest) { _, _ in
-            heightFollows.refill()
-            followsLatest = true
-            scrollToEnd()
+            if old.request != new.request {
+                followsLatest = true
+                scrollToEnd()
+            } else if followsLatest && !userIsScrolling {
+                scrollToEnd()
+            }
         }
         .onChange(of: questionJump) { _, jump in
             guard let jump else { return }
@@ -176,6 +178,17 @@ struct ChatConversationScroll<Leading: View, Content: View, Latest: View>: View 
         }
     }
 
+    private struct BottomLayout: Equatable {
+        let height: CGFloat
+        let inset: CGFloat
+        let viewport: CGFloat
+    }
+
+    private struct ConversationUpdate: Equatable {
+        let token: String
+        let request: Int
+    }
+
     /// Streaming auto-follow stays instant (it must not fight the reader); only the
     /// explicit "Latest" tap glides.
     private func scrollToEnd(animated: Bool = false) {
@@ -204,6 +217,16 @@ extension ChatConversationScroll where Leading == EmptyView, Latest == EmptyView
         self.leading = { EmptyView() }
         self.content = content
         self.latest = { EmptyView() }
+    }
+}
+
+/// Give the lazy stack one child with a known size in the view tree. Building a message
+/// can parse attachments and resolve several questions, so wait until the row is needed.
+struct ChatBubbleContent: View {
+    let makeRow: () -> ChatMessageRow
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { makeRow() }
     }
 }
 

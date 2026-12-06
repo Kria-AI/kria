@@ -507,7 +507,7 @@ private struct SceneChangeNote: View {
     var body: some View {
         if coordinator.isChanging(card: card) {
             HStack(spacing: 6) {
-                KriaSpinner(size: 14)
+                KriaActivity(size: 14)
                 Text("Making a new version").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             }
             .accessibilityElement(children: .combine)
@@ -605,7 +605,7 @@ private struct SceneProgressRow: View {
         Group {
             if isMaking {
                 HStack(spacing: 6) {
-                    KriaSpinner(size: 14)
+                    KriaActivity(size: 14)
                     Text("Making").kriaType(.label).foregroundStyle(KriaColor.mutedInk)
                 }
             } else if let refusal {
@@ -692,7 +692,7 @@ private struct SceneWordsSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     if submitting {
-                        KriaSpinner(size: 16).accessibilityIdentifier("scene-words-saving")
+                        KriaActivity(size: 16).accessibilityIdentifier("scene-words-saving")
                     } else {
                         Button("Save") {
                             guard let draft else { return }
@@ -742,7 +742,7 @@ private struct SceneWordsSheet: View {
             Button("Try again") { coordinator.loadWords(card: card) }
                 .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
         case .loading?, nil:
-            KriaSpinner(size: 20).frame(maxWidth: .infinity, minHeight: 88)
+            KriaActivity(size: 20).frame(maxWidth: .infinity, minHeight: 88)
         }
     }
 }

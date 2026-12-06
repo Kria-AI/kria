@@ -140,10 +140,12 @@ final class OverlayChatUITests: XCTestCase {
         generate.tap()
         XCTAssertTrue(element(app, "native-editor-overlay-generator").waitForExistence(timeout: 10), "Generate media opens the in-editor panel")
         XCTAssertFalse(element(app, "overlay-ask-card").exists, "the editor never starts the chat flow")
-        let choose = app.buttons["Let Kria choose"]
+        let choose = app.buttons["overlay-generation-mode-automatic"]
         XCTAssertTrue(choose.waitForExistence(timeout: 10))
-        for _ in 0..<3 where !choose.isSelected { choose.tap() }
-        XCTAssertTrue(choose.isSelected)
+        // KRI-1755: one tap is enough; a retry loop here hid taps the system segmented control lost on iOS 27.2.
+        choose.tap()
+        XCTAssertTrue(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choose)],
+                                     timeout: 10) == .completed, "one tap chooses Let Kria choose")
         let plan = app.buttons["overlay-generation-plan"]
         XCTAssertTrue(eventuallyEnabled(plan))
         plan.tap()
@@ -359,7 +361,7 @@ final class OverlayChatUITests: XCTestCase {
     private func assertKriaChoosesInTheEditor(_ app: XCUIApplication, plan number: Int, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertTrue(element(app, "native-editor-overlay-generator").waitForExistence(timeout: 20),
                       "Let Kria decide opens the editor's Generate media panel", file: file, line: line)
-        let choose = app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"]
+        let choose = app.buttons["overlay-generation-mode-automatic"]
         XCTAssertTrue(choose.waitForExistence(timeout: 10), file: file, line: line)
         XCTAssertTrue(choose.isSelected, file: file, line: line)
         let message = app.staticTexts["overlay-generation-message"]
