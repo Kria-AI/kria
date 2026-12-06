@@ -94,7 +94,7 @@ final class NativeVisualTrimUITests: XCTestCase {
     func testPhoneRenderedVideoOffersCropTrimAndBackToVisuals() {
         let app = XCUIApplication()
         app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-caption-visuals", "-ui-testing-editor-source-text",
-                               "-ui-testing-editor-device"]
+                               "-ui-testing-editor-device", "-ui-testing-editor-library-video"]
         app.launch()
         let visual = app.descendants(matching: .any)["native-editor-timeline-visual_block-paper-media"].firstMatch
         XCTAssertTrue(visual.waitForExistence(timeout: 20))
@@ -105,9 +105,14 @@ final class NativeVisualTrimUITests: XCTestCase {
         XCTAssertTrue(trim.isEnabled)
         XCTAssertEqual(trim.label, "Trim")
         XCTAssertFalse(trim.isSelected)
-        XCTAssertGreaterThan(trim.frame.width, app.frame.width * 0.7)
+        XCTAssertLessThan(trim.frame.width, app.frame.width * 0.65)
+        XCTAssertGreaterThanOrEqual(trim.frame.height, 44)
+        let duplicate = app.buttons["visuals-reuse-at-time"]
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 8))
+        XCTAssertEqual(duplicate.label, "Duplicate")
+        XCTAssertEqual(duplicate.frame.midY, trim.frame.midY, accuracy: 1)
         let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "Video Trim navigation row"
+        shot.name = "Video Trim action"
         shot.lifetime = .keepAlways
         add(shot)
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))

@@ -92,6 +92,8 @@ import XCTest
         app.buttons["native-editor-timeline-visual_block-" + original].tap()
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
         XCTAssertTrue(app.buttons["visuals-reuse-at-time"].waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["visuals-reuse-at-time"].label, "Duplicate")
+        XCTAssertFalse(app.buttons["native-editor-footage-trim"].exists)
         XCTAssertFalse(app.sliders["visuals-reuse-time"].exists)
         XCTAssertTrue(app.textFields["generated-media-prompt"].exists || app.textViews["generated-media-prompt"].exists)
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
@@ -113,7 +115,7 @@ import XCTest
         edit.lifetime = .keepAlways
         add(edit)
         let submit = app.buttons["generated-media-submit"]
-        XCTAssertTrue(submit.isEnabled, "The second use opens with its saved prompt")
+        XCTAssertFalse(submit.isEnabled, "A saved prompt must be changed before generating")
         let prompt = app.textFields["generated-media-prompt"].exists ? app.textFields["generated-media-prompt"] : app.textViews["generated-media-prompt"]
         for _ in 0..<6 where !prompt.isHittable { scroll.swipeUp() }
         prompt.tap()
@@ -125,6 +127,7 @@ import XCTest
         submit.tap()
         let use = app.buttons["generated-media-use"]
         waitUntilEnabled(use)
+        XCTAssertFalse(app.buttons["generated-media-try-again"].exists)
         for _ in 0..<8 where !use.isHittable { scroll.swipeUp() }
         use.tap()
         XCTAssertTrue(submit.waitForExistence(timeout: 10), "The replacement has its own editable prompt")

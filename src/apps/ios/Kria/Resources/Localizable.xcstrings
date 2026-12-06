@@ -9668,6 +9668,12 @@
         }
       }
     },
+    "Change your prompt to make a new image." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Ändere deinen Prompt, um ein neues Bild zu erstellen." } },
+        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Yeni bir görsel oluşturmak için istemini değiştir." } }
+      }
+    },
     "Change" : {
       "localizations" : {
         "de" : {
@@ -45743,18 +45749,18 @@
         }
       }
     },
-    "This scene’s words can’t be edited. Edit its prompt or try again instead." : {
+    "This scene was made by an older version of Kria. You can edit its prompt." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Der Text dieser Szene kann nicht bearbeitet werden. Bearbeite stattdessen den Prompt oder versuch es noch einmal."
+            "value" : "Diese Szene stammt aus einer älteren Kria-Version. Du kannst ihren Prompt bearbeiten."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bu sahnenin yazıları düzenlenemiyor. Bunun yerine istemini düzenle ya da tekrar dene."
+            "value" : "Bu sahne Kria’nın eski bir sürümüyle oluşturuldu. İstemini düzenleyebilirsin."
           }
         }
       }

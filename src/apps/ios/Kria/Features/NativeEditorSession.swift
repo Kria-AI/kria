@@ -7228,6 +7228,12 @@ enum EditorOpenIntent { case warm, open }
     @discardableResult
     func refreshVisualLibrary() async -> Bool {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-library-video") {
+            visualLibrary = [CreationVisual(id: "fixture", kind: "video", status: "ready", sourceFilename: "Training.mp4",
+                displayURL: nil, previewURL: nil, retryable: nil, gcsPath: "fixture.mp4",
+                sourceURL: Bundle.main.url(forResource: "montage", withExtension: "mp4"), durationS: 4)]
+            return true
+        }
         if ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-analyzing-gallery") {
             visualLibrary = (0..<24).map { index in
                 CreationVisual(id: "analyzing-\(index)", kind: "video", status: index == 0 ? "analyzing" : "ready",

@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import CryptoKit
 
 @MainActor final class GeneratedMediaDraft: ObservableObject, Identifiable {
     let id = UUID()
@@ -14,6 +15,11 @@ import AVKit
     @Published var submittedRequest: GeneratedMediaRequest?
     @Published var recovery: GeneratedMediaRecovery?
     @Published var submissionRejection: String?
+    private(set) var lastPromptDigest: String?
+    static func digest(_ text: String) -> String {
+        let normalized = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return Data(SHA256.hash(data: Data(normalized.utf8))).base64EncodedString()
+    }
     private var recoveryKey: String?
 
     func configureRecovery(accountID: String, itemID: String, placementID: String? = nil) {
@@ -22,6 +28,7 @@ import AVKit
         recoveryKey = "generated-media-recovery." + data.base64EncodedString()
         if let recoveryKey, let saved = UserDefaults.standard.data(forKey: recoveryKey) {
             recovery = try? JSONDecoder().decode(GeneratedMediaRecovery.self, from: saved)
+            lastPromptDigest = recovery?.promptDigest
         }
     }
 
@@ -35,7 +42,8 @@ import AVKit
     func resetRejectedRequest() { submissionRejection = nil }
 
     func rememberRequest() {
-        recovery = GeneratedMediaRecovery(clientEventID: UUID().uuidString, operationID: nil)
+        lastPromptDigest = capability == .narration ? nil : Self.digest(prompt)
+        recovery = GeneratedMediaRecovery(clientEventID: UUID().uuidString, operationID: nil, promptDigest: lastPromptDigest)
         persistRecovery()
     }
 
@@ -106,6 +114,13 @@ struct GeneratedMediaSheet: View {
     private var promptIsTooLong: Bool { draft.prompt.count > OverlayLimits.maxPrompt }
     private var promptIsEmpty: Bool { draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    private var canSubmitPrompt: Bool {
+        if narration { return true }
+        let digest = GeneratedMediaDraft.digest(draft.prompt)
+        return !promptIsEmpty && !promptIsTooLong && digest != draft.lastPromptDigest
+            && digest != comparing?.generationPrompt.map(GeneratedMediaDraft.digest)
+    }
+
     private var api: any KriaAPIClient { apiOverride ?? model.api }
 
     private enum Stage {
@@ -168,7 +183,7 @@ struct GeneratedMediaSheet: View {
 
     private var handlers: OverlayProblemHandlers {
         OverlayProblemHandlers(
-            tryAgain: { retry() },
+            tryAgain: narration ? { retry() } : nil,
             editPrompt: draft.submissionRejection != nil || !narration ? { editRequest() } : nil,
             checkAgain: { checkAgain() },
             saveAgain: { saveAgain() },
@@ -372,9 +387,11 @@ struct GeneratedMediaSheet: View {
                 .kriaDisabledReason(canUse || busy ? nil : (previewLoaded ? nil : narration ? String(localized: "Loading your voice…") : String(localized: "Loading your image…")))
             if allowsNewGeneration {
                 HStack(spacing: 12) {
-                    Button("Try again") { retry() }
+                    Button(narration ? String(localized: "Try again") : String(localized: "Edit prompt")) {
+                        if narration { retry() } else { editRequest() }
+                    }
                         .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
-                        .disabled(busy).accessibilityIdentifier("generated-media-try-again")
+                        .disabled(busy).accessibilityIdentifier(narration ? "generated-media-try-again" : "generated-media-edit-prompt")
                     Button("Discard") { discard() }
                         .buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, size: .medium, fullWidth: true))
                         .disabled(busy).accessibilityIdentifier("generated-media-discard")
@@ -383,7 +400,7 @@ struct GeneratedMediaSheet: View {
         default:
             Button(submitTitle) { submit() }
                 .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true, isLoading: busy))
-                .disabled(busy || !allowsNewGeneration || draft.submissionRejection != nil || (!narration && (promptIsEmpty || promptIsTooLong)))
+                .disabled(busy || !allowsNewGeneration || draft.submissionRejection != nil || !canSubmitPrompt)
                 .accessibilityIdentifier("generated-media-submit")
                 .kriaDisabledReason(!narration && draft.submissionRejection == nil ? (promptIsEmpty ? String(localized: "Describe your image to start.") : (promptIsTooLong ? String(localized: "Shorten your prompt to start.") : nil)) : nil)
         }
@@ -393,7 +410,7 @@ struct GeneratedMediaSheet: View {
     @ViewBuilder private var inlineActions: some View {
         if comparing != nil, case .compose = stage {
             NativeEditorChip(title: submitTitle, identifier: "generated-media-submit", action: submit)
-                .disabled(busy || !allowsNewGeneration || promptIsEmpty || promptIsTooLong)
+                .disabled(busy || !allowsNewGeneration || !canSubmitPrompt)
         } else if hasPinnedActions { VStack(spacing: 8) { pinnedActions } }
         else if case .failed = stage { Button("Discard") { discard() }.buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, size: .medium)) }
     }
@@ -455,7 +472,7 @@ struct GeneratedMediaSheet: View {
     }
 
     private func submit() {
-        guard !busy, allowsNewGeneration, draft.recovery == nil, draft.submissionRejection == nil else { return }
+        guard !busy, allowsNewGeneration, canSubmitPrompt, draft.recovery == nil, draft.submissionRejection == nil else { return }
         draft.rememberRequest()
         guard let recovery = draft.recovery else { return }
         let request = draft.submittedRequest ?? GeneratedMediaRequest(

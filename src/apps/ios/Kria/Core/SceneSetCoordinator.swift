@@ -223,7 +223,11 @@ enum SceneWordsState: Equatable, Sendable {
         promptEdits[card] = ScenePickDraft.capped(text)
     }
 
-    func canSavePrompt(card: String) -> Bool { !ScenePickDraft.clean(promptEdits[card] ?? "").isEmpty && canChange(card: card) }
+    func canSavePrompt(card: String) -> Bool {
+        guard let original = madeScene(card: card)?.scene.prompt, let edited = promptEdits[card] else { return false }
+        let prompt = ScenePickDraft.clean(edited)
+        return !prompt.isEmpty && prompt != ScenePickDraft.clean(original) && canChange(card: card)
+    }
     func cancelPromptEdit(card: String) { promptEdits[card] = nil }
 
     func savePrompt(card: String) {
@@ -231,8 +235,6 @@ enum SceneWordsState: Equatable, Sendable {
         // The prompt stays open unless a change was sent with it.
         if startChange(card: card, .prompt(ScenePickDraft.clean(text)), operationID: nil) { promptEdits[card] = nil }
     }
-
-    func tryAgain(card: String) { _ = startChange(card: card, .again, operationID: nil) }
 
     /// Reads the words for the Edit words sheet. The change they make is fenced on the scene they came from.
     func loadWords(card: String) {
@@ -242,7 +244,7 @@ enum SceneWordsState: Equatable, Sendable {
             do {
                 words[card] = .loaded(try await requireAPI().sceneWords(threadID: requireThread(), cardID: card))
             } catch let APIError.conflict(detail) where detail.code == "scene_outdated" {
-                words[card] = .outdated(detail.message ?? String(localized: "This scene’s words can’t be edited. Edit its prompt or try again instead."))
+                words[card] = .outdated(String(localized: "This scene was made by an older version of Kria. You can edit its prompt."))
             } catch {
                 words[card] = .failed
             }

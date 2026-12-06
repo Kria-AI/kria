@@ -180,7 +180,6 @@ struct SceneChangeBody: Equatable, Encodable, Sendable {
 
     enum Request: Equatable, Sendable {
         case prompt(String)
-        case again
         /// Only the words the creator changed.
         case words([Word])
     }
@@ -198,8 +197,6 @@ struct SceneChangeBody: Equatable, Encodable, Sendable {
         case .prompt(let prompt):
             try container.encode(SceneChange.Kind.prompt.rawValue, forKey: .kind)
             try container.encode(prompt, forKey: .prompt)
-        case .again:
-            try container.encode(SceneChange.Kind.again.rawValue, forKey: .kind)
         case .words(let words):
             try container.encode(SceneChange.Kind.words.rawValue, forKey: .kind)
             try container.encode(words, forKey: .words)

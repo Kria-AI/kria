@@ -613,7 +613,7 @@ struct NativeVisualPanel: View {
             let reuse = asset.map { placedIDs.contains($0.id) } == true
             if (asset == nil || manualAssetID != asset?.id) && !reuse && asset?.generatedScene != true { smartPlaceButton }
             if let asset {
-                Button(reuse ? String(localized: "Use again") : String(localized: "Place at playhead")) {
+                Button {
                     Task {
                         guard !placing else { return }
                         placing = true
@@ -629,15 +629,18 @@ struct NativeVisualPanel: View {
                             onPlaced?()
                         }
                     }
+                } label: {
+                    if reuse { Label("Duplicate", systemImage: "plus.square.on.square") }
+                    else { Text("Place at playhead") }
                 }.frame(minHeight: 44).disabled(placing || session.isAddingVisual).accessibilityIdentifier("visuals-manual-place")
             }
         }.padding(.horizontal).background(KriaColor.paper)
     }
 
-    @ViewBuilder private var selectedSourceActions: some View {
-        if let asset = selectedAsset, let selected, canEditSelection {
+    @ViewBuilder private var duplicateAction: some View {
+        if let asset = selectedAsset, canEditSelection {
             if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
-                Button("Use again") {
+                Button {
                     let time = session.currentTime
                     guard !placing, !session.isAddingVisual else { return }
                     placing = true
@@ -646,24 +649,21 @@ struct NativeVisualPanel: View {
                         do { try await session.reuseLibraryVisual(asset, at: time) }
                         catch { session.visualError = String(localized: "Couldn’t place these visuals. Try again or choose a time.") }
                     }
-                }
-                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+                } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                .buttonStyle(.kriaSecondary)
                 .accessibilityIdentifier("visuals-reuse-at-time")
                 .accessibilityHint(Text("Place at playhead"))
                 .disabled(placing || session.isAddingVisual || session.isSaving)
             }
+        }
+    }
+
+    @ViewBuilder private var selectedSourceActions: some View {
+        if let asset = selectedAsset, let selected, canEditSelection {
             if asset.generatedScene == true, selected.kind == .mediaOverlay,
                session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
-               let sceneSets, sceneSets.madeScene(card: selected.id) == nil {
-                NativeEditorDestinationRow(title: session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content"),
-                                 identifier: "visuals-edit-scene-copy") {
-                    Task { @MainActor in
-                        if session.hasUnsavedChanges { await session.save() }
-                        guard !session.hasUnsavedChanges, self.selected == selected else { return }
-                        do { try await sceneSets.openSceneUse(card: selected.id) }
-                        catch { session.visualError = String(localized: "Couldn’t change this scene.") }
-                    }
-                }.disabled(session.isSaving)
+               let sceneSets {
+                SceneUseLoader(session: session, coordinator: sceneSets, target: selected).id(selected)
             }
             if let edit = variation, edit.target == selected, edit.originalID == asset.id, edit.scope == session.overlayPlanScope {
                 VStack(alignment: .leading, spacing: 6) {
@@ -924,7 +924,7 @@ struct NativeVisualPanel: View {
         if let selected {
             VStack(spacing: 8) {
                 if mediaSelected {
-                    NativeFootagePanel(session: session, selection: selected) { selectedSourceActions }
+                    NativeFootagePanel(session: session, selection: selected) { duplicateAction } sourceActions: { selectedSourceActions }
                 } else if selected.kind == .cameraEffect {
                     slider(String(localized: "Intensity"), id: "native-editor-visual-intensity", value: Binding(get: { raw["intensity"]?.numberValue ?? 0.04 }, set: { session.setCameraEffectIntensity(id: selected.id, intensity: $0) }), range: 0.01...0.08)
                 } else if let element = cardElement {
@@ -1117,5 +1117,41 @@ struct NativeVisualThumbnail: View {
             task.cancel()
         }
         return UIImage(cgImage: image)
+    }
+}
+
+/// A saved copy can resolve its own scene as soon as Edit opens. Only unsaved copies need a Save action.
+private struct SceneUseLoader: View {
+    @ObservedObject var session: NativeEditorSession
+    @ObservedObject var coordinator: SceneSetCoordinator
+    let target: EditorSelection
+    @State private var failed = false
+    @State private var loading = false
+
+    var body: some View {
+        if coordinator.madeScene(card: target.id) == nil {
+            if session.hasUnsavedChanges || failed {
+                NativeEditorDestinationRow(title: session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Retry"),
+                                           identifier: "visuals-edit-scene-copy") {
+                    Task { await load(saveFirst: true) }
+                }.disabled(session.isSaving || loading)
+            } else {
+                KriaActivity(size: 16).task { await load(saveFirst: false) }
+            }
+        }
+    }
+
+    private func load(saveFirst: Bool) async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
+        if saveFirst, session.hasUnsavedChanges { await session.save() }
+        guard !session.hasUnsavedChanges, session.selection == target else { return }
+        do { try await coordinator.openSceneUse(card: target.id) }
+        catch {
+            guard !Task.isCancelled, session.selection == target else { return }
+            failed = true
+            session.visualError = String(localized: "Couldn’t change this scene.")
+        }
     }
 }

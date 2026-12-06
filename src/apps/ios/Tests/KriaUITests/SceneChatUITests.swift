@@ -463,6 +463,16 @@ final class SceneChatUITests: XCTestCase {
         if !text.isEmpty { field.typeText(text) }
     }
 
+    private func editScenePrompt(_ app: XCUIApplication) {
+        change(app, "Edit prompt")
+        let field = textInput(app, "scene-change-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["scene-change-save"].isEnabled)
+        field.tap()
+        field.typeText(" More contrast.")
+        app.buttons["scene-change-save"].tap()
+    }
+
     func testEditPromptMakesANewVersionInTheSameCardAndUndoBringsTheEarlierSceneBack() {
         let app = launch()
         makeOneScene(app)
@@ -470,7 +480,8 @@ final class SceneChatUITests: XCTestCase {
         reveal(menu, in: app)
         menu.tap()
         XCTAssertTrue(app.buttons["Edit prompt"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Try again"].exists && app.buttons["Edit words"].exists, "all three changes are offered")
+        XCTAssertFalse(app.buttons["Try again"].exists)
+        XCTAssertTrue(app.buttons["Edit words"].exists)
         shot(app, "kri1713-chat-menu")
         app.buttons["Edit prompt"].tap()
 
@@ -503,7 +514,7 @@ final class SceneChatUITests: XCTestCase {
     func testTryAgainWhileAnotherChangeIsInFlightSaysSoAndThatChangeFinishesFirst() {
         let app = launch(["KRIA_CHAT_SCENE_CHANGE": "elsewhere"])
         makeOneScene(app)
-        change(app, "Try again")
+        editScenePrompt(app)
         let note = element(app, "scene-change-0-failed")
         XCTAssertTrue(waitForLabel(note, contains: "already making a new version", timeout: 20), "the 409 names the change in flight")
         XCTAssertTrue(element(app, "scene-change-0-making").exists, "the change from the other device shows as being made")
@@ -512,7 +523,7 @@ final class SceneChatUITests: XCTestCase {
 
         XCTAssertTrue(version(app, "[v2] [sent 0]").waitForExistence(timeout: 40), "the other change finished; this phone recorded none")
         XCTAssertTrue(waitForLabel(note, contains: "changed since you opened it"))
-        change(app, "Try again")
+        editScenePrompt(app)
         XCTAssertTrue(version(app, "[v3] [sent 1]").waitForExistence(timeout: 40), "a new try once it landed is made once")
     }
 
@@ -552,20 +563,20 @@ final class SceneChatUITests: XCTestCase {
         XCTAssertFalse(app.buttons["scene-words-save"].isEnabled, "there is nothing to save")
         shot(app, "kri1713-words-outdated")
         app.buttons["scene-words-cancel"].tap()
-        change(app, "Try again")
-        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "Try again still makes a new version")
+        editScenePrompt(app)
+        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "Editing the prompt makes a new version")
     }
 
     func testAFailedChangeSaysWhyKeepsTheSceneAndAnotherCanStart() {
         let app = launch(["KRIA_CHAT_SCENE_CHANGE": "fail"])
         makeOneScene(app)
-        change(app, "Try again")
+        editScenePrompt(app)
         XCTAssertTrue(waitForLabel(element(app, "scene-change-0-failed"), contains: "all the scenes you can today", timeout: 40),
                       "the failed change says why")
         XCTAssertTrue(element(app, "scene-state-0").label.contains("Added"), "the earlier scene stays")
         XCTAssertTrue(version(app, "[v1] [sent 1]").exists)
         shot(app, "kri1713-change-failed")
-        change(app, "Try again")
+        editScenePrompt(app)
         XCTAssertTrue(version(app, "[v1] [sent 2]").waitForExistence(timeout: 40), "another change can start after a failed one")
     }
 
@@ -573,7 +584,7 @@ final class SceneChatUITests: XCTestCase {
         let persist = UUID().uuidString
         let app = launch(["KRIA_CHAT_SCENE_CHANGE": "hold", "KRIA_GENERATED_MEDIA_PERSIST": persist])
         makeOneScene(app)
-        change(app, "Try again")
+        editScenePrompt(app)
         XCTAssertTrue(element(app, "scene-change-0-making").waitForExistence(timeout: 10))
         XCTAssertTrue(version(app, "[v1] [sent 1]").waitForExistence(timeout: 20), "the change reached the server and is in flight")
         app.terminate()
@@ -598,27 +609,28 @@ final class SceneChatUITests: XCTestCase {
         let section = element(app, "native-editor-scene-changes")
         XCTAssertTrue(section.waitForExistence(timeout: 10), "a selected card that is a made scene offers its changes")
         XCTAssertTrue(version(app, "The 4-3-3 switch").exists, "it names the scene")
-        let tryAgain = app.buttons["native-editor-scene-try-again"]
-        XCTAssertTrue(app.buttons["native-editor-scene-edit-prompt"].exists && app.buttons["native-editor-scene-edit-words"].exists,
-                      "all three changes are offered")
-        shot(app, "kri1713-editor-menu")
-
-        tryAgain.tap()
-        XCTAssertTrue(element(app, "native-editor-scene-change-making").waitForExistence(timeout: 10), "the editor shows the change being made")
-        XCTAssertFalse(tryAgain.isEnabled, "no second change while one is made")
-        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "one change id made the new version")
-        shot(app, "kri1713-editor-changed")
-
-        app.buttons["native-editor-scene-edit-prompt"].tap()
+        XCTAssertFalse(app.buttons["native-editor-scene-try-again"].exists)
+        XCTAssertFalse(app.buttons["native-editor-scene-edit-words"].exists)
+        XCTAssertFalse(app.buttons["scene-words-save"].exists)
+        let title = wordField(app, 0)
+        XCTAssertTrue(title.waitForExistence(timeout: 10))
+        XCTAssertEqual(title.value as? String, "The switch")
+        shot(app, "kri1713-editor-inline-words")
+        replace(title, with: "The finish")
+        XCTAssertTrue(version(app, "[v2] [sent 1]").waitForExistence(timeout: 40), "The finished edit saves once without a Save tap")
+        let editPrompt = app.buttons["native-editor-scene-edit-prompt"]
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: editPrompt)], timeout: 10), .completed)
+        editPrompt.tap()
         let prompt = textInput(app, "scene-change-field")
         XCTAssertTrue(prompt.waitForExistence(timeout: 10), "Edit prompt opens in the panel")
+        XCTAssertFalse(app.buttons["scene-change-save"].isEnabled)
+        prompt.tap()
         prompt.typeText(" Bigger title.")
         shot(app, "kri1713-editor-prompt")
         app.buttons["scene-change-save"].tap()
         XCTAssertTrue(version(app, "[v3] [sent 2]").waitForExistence(timeout: 40), "the edited prompt made the next version")
 
-        app.buttons["native-editor-scene-edit-words"].tap()
-        XCTAssertTrue(wordField(app, 0).waitForExistence(timeout: 10), "Edit words opens from the editor too")
+        XCTAssertTrue(wordField(app, 0).waitForExistence(timeout: 10), "The editable words return after the prompt edit")
         shot(app, "kri1713-editor-words")
     }
 }

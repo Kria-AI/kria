@@ -270,7 +270,6 @@ private struct MakingScreen: View {
         VStack(spacing: 8) {
             ForEach(overlays.problems, id: \.self) { problem in
                 OverlayProblemCard(problem: problem, handlers: .init(
-                    tryAgain: { overlays.retryFailed() },
                     editPrompt: { if let id = failedID { overlays.screen = .edit(id) } },
                     checkAgain: { overlays.checkAgain() }, saveAgain: { overlays.saveAgain() },
                     startAgain: { overlays.startAgain() }, close: close))
@@ -310,7 +309,7 @@ private struct ResultsScreen: View {
             VStack(spacing: 8) {
                 ForEach(overlays.problems, id: \.self) { problem in
                     OverlayProblemCard(problem: problem, handlers: .init(
-                        tryAgain: { problem == .couldNotAdd ? use() : overlays.retryFailed() },
+                        tryAgain: problem == .couldNotAdd ? { use() } : nil,
                         editPrompt: { if let id = failedID { overlays.screen = .edit(id) } },
                         checkAgain: { overlays.checkAgain() }, saveAgain: { overlays.saveAgain() },
                         startAgain: { overlays.startAgain() }, close: close))
@@ -319,7 +318,6 @@ private struct ResultsScreen: View {
                     let number = overlays.number(of: card.id)
                     OverlayRow(number: number, card: card, style: .actions(
                         edit: { overlays.screen = .edit(card.id) },
-                        redo: { overlays.redo(card.id) },
                         remove: { overlays.remove(card.id) }))
                 }
                 AddOverlayRow(isEnabled: overlays.canAddMore) { overlays.addCard() }
@@ -360,8 +358,7 @@ private struct EditScreen: View {
     private var number: Int { overlays.number(of: cardID) }
     private var card: OverlayCard? { overlays.card(cardID) }
     private var valid: Bool {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && prompt.count <= OverlayLimits.maxPrompt
+        overlays.canRemake(cardID, prompt: prompt)
     }
 
     var body: some View {
@@ -401,7 +398,7 @@ private struct EditScreen: View {
                     .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             }
         }
-        .onAppear { prompt = card?.generation?.prompt ?? card?.prompt ?? "" }
+        .onAppear { prompt = card?.remake?.prompt ?? card?.generation?.prompt ?? card?.prompt ?? "" }
     }
 }
 
@@ -421,7 +418,7 @@ private struct RemadeScreen: View {
             VStack(spacing: 16) {
                 if let remake, phase == .failed || phase == .unsure || phase == .unsaved {
                     OverlayProblemCard(problem: problem(for: remake), handlers: .init(
-                        tryAgain: { overlays.retryRemake(cardID) }, editPrompt: { overlays.screen = .edit(cardID) },
+                        editPrompt: { overlays.screen = .edit(cardID) },
                         checkAgain: { overlays.checkAgain() }, saveAgain: { overlays.saveAgain() },
                         startAgain: { overlays.startAgain() }, close: close))
                 }
@@ -441,10 +438,11 @@ private struct RemadeScreen: View {
                 .accessibilityIdentifier("generated-media-use")
                 .kriaDisabledReason(phase == .making ? String(localized: "Making your overlay…") : nil)
             HStack(spacing: 12) {
-                Button("Try again") { overlays.retryRemake(cardID) }
-                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
-                    .disabled(phase == .making)
-                    .accessibilityIdentifier("overlay-remake-try-again")
+                if phase == .ready {
+                    Button("Edit prompt") { overlays.screen = .edit(cardID) }
+                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
+                        .accessibilityIdentifier("overlay-remake-edit")
+                }
                 Button("Discard") { overlays.discardRemake(cardID) }
                     .buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, size: .medium, fullWidth: true))
                     .accessibilityIdentifier("overlay-remake-discard")
@@ -466,7 +464,7 @@ private struct RemadeScreen: View {
 private struct OverlayRow: View {
     enum Style {
         case status(stalled: Bool)
-        case actions(edit: () -> Void, redo: () -> Void, remove: () -> Void)
+        case actions(edit: () -> Void, remove: () -> Void)
     }
 
     let number: Int
@@ -490,8 +488,8 @@ private struct OverlayRow: View {
                     if case .actions = style, let phase = generation?.phase, phase != .ready {
                         StatusLabel(phase: phase, stalled: generation?.stalled == true)
                     }
-                    if case .actions(let edit, let redo, let remove) = style {
-                        HStack(spacing: 8) { controls(edit: edit, redo: redo, remove: remove) }
+                    if case .actions(let edit, let remove) = style {
+                        HStack(spacing: 8) { controls(edit: edit, remove: remove) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -504,7 +502,7 @@ private struct OverlayRow: View {
                             Spacer(minLength: 4)
                             switch style {
                             case .status(let stalled): StatusLabel(phase: generation?.phase ?? .making, stalled: stalled)
-                            case .actions(let edit, let redo, let remove): controls(edit: edit, redo: redo, remove: remove)
+                            case .actions(let edit, let remove): controls(edit: edit, remove: remove)
                             }
                         }
                         .frame(minHeight: 44)
@@ -532,10 +530,8 @@ private struct OverlayRow: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder private func controls(edit: @escaping () -> Void, redo: @escaping () -> Void, remove: @escaping () -> Void) -> some View {
+    @ViewBuilder private func controls(edit: @escaping () -> Void, remove: @escaping () -> Void) -> some View {
         OverlayIconButton(symbol: "pencil", label: "Edit prompt for overlay \(number)", identifier: "overlay-edit-\(number)", action: edit)
-        OverlayIconButton(symbol: "arrow.clockwise", label: "Redo overlay \(number)", identifier: "overlay-redo-\(number)",
-                          isEnabled: generation?.phase != .making, action: redo)
         OverlayIconButton(symbol: "trash", label: "Remove overlay \(number)", identifier: "overlay-remove-\(number)", action: remove)
     }
 }

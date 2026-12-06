@@ -1,9 +1,10 @@
 import SwiftUI
 import KriaMediaEngine
 
-struct NativeFootagePanel<SourceActions: View>: View {
+struct NativeFootagePanel<DuplicateAction: View, SourceActions: View>: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
+    @ViewBuilder let duplicateAction: () -> DuplicateAction
     @ViewBuilder let sourceActions: () -> SourceActions
     @State private var showTrim = false
 
@@ -20,8 +21,10 @@ struct NativeFootagePanel<SourceActions: View>: View {
     @ViewBuilder private var trimRow: some View {
         if session.isTrimmableFootage(selection) {
             let trimmed = session.isFootageTrimmed(selection)
-            NativeEditorDestinationRow(title: String(localized: "Trim"), detail: trimmed ? String(localized: "Trimmed") : "",
-                                       identifier: "native-editor-footage-trim") { showTrim = true }
+            Button { showTrim = true } label: { Label("Trim", systemImage: "scissors") }
+                .buttonStyle(.kriaSecondary)
+                .accessibilityIdentifier("native-editor-footage-trim")
+                .accessibilityValue(trimmed ? String(localized: "Trimmed") : "")
                 .accessibilityHint(session.footageTrimBlockedReason(for: selection) ?? String(localized: "Choose which part of this video plays"))
                 .disabled(session.footageTrimBlockedReason(for: selection) != nil)
         }
@@ -31,7 +34,7 @@ struct NativeFootagePanel<SourceActions: View>: View {
     /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
     @ViewBuilder private var visualControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            trimRow
+            PlanChipFlow(spacing: 8) { duplicateAction(); trimRow }
             sourceActions()
             if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
                 let sourceWindow = session.sourceWindowContext(for: selection)
