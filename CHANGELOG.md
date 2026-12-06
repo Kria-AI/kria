@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.153.0] - 2026-12-06
+
+### Fixed
+- fix(plan-feed): show Talking prep progress instead of 'Planning · 0 of 8' (KRI-1765) (#2691) <!-- release-pr: 2691 -->
+
 ## [0.91.152.0] - 2026-12-06
 
 ### Fixed
