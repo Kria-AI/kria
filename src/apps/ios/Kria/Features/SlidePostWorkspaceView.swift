@@ -271,7 +271,7 @@ struct SlidePostWorkspaceView: View {
             if let asset, let url = previewURL {
                 if asset.kind == "video" {
                     // The poster is the cached thumbnail, so the frame is never blank while the player spins up.
-                    SlidePostCachedImage(assetID: asset.id, variant: .preview, url: asset.previewMediaURL, onExpired: { await refresh() }, showsSpinner: false,
+                    SlidePostCachedImage(assetID: asset.id, variant: .preview, url: asset.previewMediaURL, onExpired: { await refresh() }, showsLoading: false,
                                          lookPreset: preset, lookCanvas: postCanvas, tilt: slideTilt)
                     SlidePostVideoPicture(playback: videoPlayback, assetID: asset.id, tilt: slideTilt)
                     if previewLookFailed {
@@ -475,7 +475,6 @@ struct SlidePostWorkspaceView: View {
             ZStack {
                 SlidePostTone.stage
                 VStack(spacing: 10) {
-                    if waiting || hasPendingAssets { ProgressView() }
                     Text(waiting ? String(localized: "Setting up your post…") : hasPendingAssets ? String(localized: "Preparing your photos and videos…") : String(localized: "Add photos and videos to start your post."))
                         .font(KriaFont.body(14).weight(.medium)).foregroundStyle(KriaColor.zinc).multilineTextAlignment(.center)
                 }
@@ -483,6 +482,7 @@ struct SlidePostWorkspaceView: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("slidepost-empty")
             }
+            .kriaPreviewLoading(waiting || hasPendingAssets)
             .overlay(alignment: .bottomTrailing) { aiButton }
             SlidePostTransportRow(subtitle: String(localized: "No slides yet"), unsaved: false, canUndo: false, canRedo: false, onUndo: {}, onRedo: {})
             VStack(spacing: 8) {

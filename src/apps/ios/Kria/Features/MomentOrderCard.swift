@@ -378,7 +378,10 @@ private struct MomentWindowSheet: View {
                     .kriaType(.body).foregroundStyle(KriaColor.mutedInk)
                     .frame(maxWidth: .infinity, minHeight: 160)
             } else {
-                KriaSpinner(size: 20).frame(maxWidth: .infinity, minHeight: 160)
+                KriaColor.fill.frame(maxWidth: .infinity, minHeight: 160)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .kriaPreviewLoading(true, radius: 12)
+                    .accessibilityLabel("Preparing preview")
             }
         } pinnedBar: {
             Button(strings.done) {

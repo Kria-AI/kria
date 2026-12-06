@@ -6,7 +6,7 @@ import UIKit
 ///
 /// It shows each decision (title, clips, captions, music, sound effects, overlays, look, post caption) as the
 /// render pipeline makes it: decided sections are 60pt glass rows, the newest decided one is expanded with its
-/// structured content, a section being decided is a softly pulsing butter card with a spinner pill, and the rest
+/// structured content, a section being decided is a butter card with an activity pill, and the rest
 /// wait as "Coming up" chips. Each section enters on its own (about 80 ms apart when a burst arrives). A
 /// glass bottom panel carries the progress and Stop; once every section is decided it reads "Making your video"
 /// with an indeterminate track (or the device's real build progress), so the feed never sits still.
@@ -58,7 +58,6 @@ struct PlanBlockFeed: View {
             header
             ForEach(activeBlocks) { block in
                 card(block)
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
             }
             if !waitingBlocks.isEmpty { stillToDecide }
             bottomPanel
@@ -71,7 +70,6 @@ struct PlanBlockFeed: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(alignment: .top) { KriaButterWash().padding(.horizontal, -24).padding(.vertical, -40) }
-        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.86), value: display)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.88), value: expansionOverride)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.88), value: reviewingAll)
         // The identified "plan-feed" element is a plain marker leaf behind the content, not a container around
@@ -105,13 +103,11 @@ struct PlanBlockFeed: View {
 
     private var header: some View {
         VStack(spacing: 2) {
-            KriaShimmerText(
-                effectivePhase == .planning ? String(localized: "Making your video") : String(localized: "Your plan is ready"),
-                font: KriaFont.body(17).weight(.semibold), color: KriaColor.ink,
-                isShimmering: effectivePhase == .planning
-            )
-            .accessibilityIdentifier("plan-feed.header")
-            .accessibilityAddTraits(.isHeader)
+            Text(effectivePhase == .planning ? String(localized: "Making your video") : String(localized: "Your plan is ready"))
+                .font(KriaFont.body(17).weight(.semibold))
+                .foregroundStyle(KriaColor.ink)
+                .accessibilityIdentifier("plan-feed.header")
+                .accessibilityAddTraits(.isHeader)
             if effectivePhase != .planning {
                 Text(reviewAvailable ? String(localized: "Tap a row for details, or change it") : String(localized: "Tap a row for details"))
                     .font(KriaFont.body(13))
@@ -251,7 +247,6 @@ struct PlanBlockFeed: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("plan-feed.block.\(block.section.rawValue)")
         .kriaButterCard(cornerRadius: 28)
-        .kriaSoftPulse()
     }
 
     private func accessibilityValue(_ block: PlanBlock, expanded: Bool) -> String {
@@ -306,6 +301,8 @@ struct PlanBlockFeed: View {
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(KriaColor.ink)
                     .accessibilityHidden(true)
                 statusLine
+                    .contentTransition(.opacity)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: effectivePhase)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier("plan-feed.title")
                     .accessibilityAddTraits(.isHeader)
@@ -335,7 +332,7 @@ struct PlanBlockFeed: View {
         let font = KriaFont.body(15).weight(.semibold)
         switch effectivePhase {
         case .planning: Text("Planning · \(countsText)").font(font).foregroundStyle(KriaColor.ink)
-        case .rendering: KriaShimmerText(String(localized: "Making your video"), font: font, color: KriaColor.ink)
+        case .rendering: Text("Making your video").font(font).foregroundStyle(KriaColor.ink)
         case .ready: Text("Plan ready · \(countsText)").font(font).foregroundStyle(KriaColor.ink)
         }
     }
