@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.161.0] - 2026-12-06
+
+### Fixed
+- fix(ios): "Let Kria choose" uses the editor's own segments so one tap selects it (KRI-1755) (#2697) <!-- release-pr: 2697 -->
+
 ## [0.91.160.0] - 2026-12-06
 
 ### Changed
