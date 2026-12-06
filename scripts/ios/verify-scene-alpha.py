@@ -22,7 +22,7 @@ def main() -> None:
     directory = Path(tempfile.mkdtemp(prefix="kria-scene-alpha-"))
     print(directory, flush=True)
     scene = {
-        "duration_frames": 240,
+        "duration_frames": 360,
         "background": {"type": "transparent"},
         "nodes": [
             # The opening of each O must show the footage. A box added by
@@ -63,7 +63,9 @@ def main() -> None:
                         {"frame": 0, "value": 270},
                         {"frame": 119, "value": 270},
                         {"frame": 120, "value": 810},
-                        {"frame": 239, "value": 810},
+                        {"frame": 269, "value": 810},
+                        {"frame": 270, "value": 270},
+                        {"frame": 359, "value": 270},
                     ]
                 },
             },
@@ -104,7 +106,7 @@ def main() -> None:
             "-f",
             "lavfi",
             "-i",
-            "color=blue:s=360x640:r=30:d=4.5[b];color=lime:s=360x640:r=30:d=4.5[g];[b][g]concat=n=2:v=1:a=0",
+            "color=blue:s=360x640:r=30:d=4.5[b];color=lime:s=360x640:r=30:d=8.5[g];[b][g]concat=n=2:v=1:a=0",
             "-c:v",
             "libx264",
             "-preset",

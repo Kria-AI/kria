@@ -3531,6 +3531,7 @@ async def _plan_editor_revision(
             thread_id=thread_id,
             item_id=item_id,
             asks=scene_asks,
+            creator_message=user_message if not ops and len(scene_asks) == 1 else "",
             snapshot=target.snapshot,
         )
         if not ops and title_answer is None and scenes.sentences:
