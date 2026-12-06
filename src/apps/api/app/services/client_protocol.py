@@ -32,6 +32,7 @@ SPEAKER_SECTIONS_FEATURE = "speakerSections"
 # KRI-1709: a build at `scene_set_min_client_protocol` that has no scene card would show nothing
 # for a `scene_set` event, so scene routes and events are for a build that names the card here.
 SCENE_SETS_FEATURE = "sceneSets"
+SCENE_ALPHA_FEATURE = "sceneAlpha"
 # KRI-1715: a build that locks a scene playing as its own part of the video (a `segment` row) and
 # previews the take paused for it.
 SCENE_SEGMENTS_FEATURE = "sceneSegments"
@@ -191,9 +192,11 @@ DENSE_OVERLAY_PLAN_PROTOCOL = 70
 
 PHOTO_OVERLAYS_PROTOCOL = 71
 
+SCENE_ALPHA_PROTOCOL = 72
+
 # KRI-1779: the first build whose caption size slider and pinch go up to `CAPTION_SIZE_MAX_PX`.
 # Chat sizes captions past `CAPTION_SIZE_EARLIER_MAX_PX` only for it (`chat_caption_size_max_px`).
-LARGE_CAPTION_SIZE_PROTOCOL = 72
+LARGE_CAPTION_SIZE_PROTOCOL = 73
 
 
 def chat_caption_size_max_px() -> int:

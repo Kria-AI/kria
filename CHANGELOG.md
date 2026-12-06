@@ -2,6 +2,26 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.165.0] - 2026-12-06
+
+### Changed
+- feat(scenes): edit transparent overlays with Opus 5.5 and allow eight-second scenes (KRI-1713, KRI-1781) (#2716) <!-- release-pr: 2716 -->
+
+## [0.91.164.0] - 2026-12-06
+
+### Changed
+- fix(text): object tracker stops on silence, not a wall-clock estimate (KRI-1739) (#2702) <!-- release-pr: 2702 -->
+
+## [0.91.163.0] - 2026-12-06
+
+### Fixed
+- fix(overlays): Turkish i-case folds alike in overlay speech evidence (KRI-1721) (#2685) <!-- release-pr: 2685 -->
+
+## [0.91.162.0] - 2026-12-06
+
+### Changed
+- fix(scenes): make and change scenes on the video's clock (KRI-1773) (#2694) <!-- release-pr: 2694 -->
+
 ## [0.91.161.0] - 2026-12-06
 
 ### Fixed

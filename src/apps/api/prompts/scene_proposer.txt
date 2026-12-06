@@ -48,14 +48,14 @@ How to choose:
    alone and plays from its first word to its last, so:
    - the quote holds every fact the scene shows. A quote cut before the number
      or the claim gives a scene that cannot show it.
-   - the creator says it within 4 seconds. Judge by the sentence's seconds and
+   - the creator says it within 8 seconds. Judge by the sentence's seconds and
      its number of words, and quote only the words that carry the fact. A longer
      quote is dropped.
    - it starts after the first 2.5 seconds of the take.
 6. `mode` is "cover" by default: the scene plays over their words while the
    voice keeps running. Use "segment" only for a self-contained explanation
    that needs the viewer's full attention, so the creator pauses until it ends.
-7. `length_s` is how long the scene plays, between 1.5 and 4.0 seconds. A short
+7. `length_s` is how long the scene plays, between 1.5 and 8.0 seconds. A short
    named thing needs about 2; a list or diagram about 3 to 4. A program
    lengthens a scene that would end before its quote does.
 8. `title` is a short label for the creator (2 to 6 words). `shows` is ONE

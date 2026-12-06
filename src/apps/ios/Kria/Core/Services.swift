@@ -1533,9 +1533,10 @@ enum KriaClientProtocolContract {
     /// that row, so the server may place a scene as its own part of the video (a build that also names `sceneSegments`).
     /// 70 (KRI-1746): accepts an editor overlay plan of up to 20 rows; older builds refuse a plan of more than 6.
     /// 71 (KRI-1763): offers real photos for a plan row that carries `photo_subject`.
-    /// 72 (KRI-1779): the caption size slider and pinch go up to `EditorLimits.captionSizePx` (240 px); the server's
+    /// 72 composites transparent scenes from synchronized color and mask tracks.
+    /// 73 (KRI-1779): the caption size slider and pinch go up to `EditorLimits.captionSizePx` (240 px); the server's
     /// chat sizes captions past the earlier 160 px top only for this build.
-    static let version = 72
+    static let version = 73
     static let header = "X-Kria-Client-Protocol"
     /// KRI-1558 (Tadic, #prs 2026-11-26): renderer features this build advertises in `X-Kria-Client-Features`. Another
     /// branch's build can take the same protocol number without the renderer, so the server offers these only to a build
@@ -1544,7 +1545,7 @@ enum KriaClientProtocolContract {
     /// `sceneSegments` (KRI-1737): this editor previews a take paused for a scene and locks the scene's row, so the server
     /// may place a scene as its own part of the video.
     static let features: [String] = [MediaCapability.speakerSections.rawValue, MediaCapability.montageLayouts.rawValue, "sceneSets",
-                                     "sceneSegments"]
+                                     "sceneSegments", "sceneAlpha"]
     static let featuresHeader = "X-Kria-Client-Features"
     static var featuresValue: String { features.joined(separator: ",") }
 }
