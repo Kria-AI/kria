@@ -96,6 +96,13 @@ import XCTest
         app.buttons["visuals-manual-place"].tap()
         let vary = app.buttons["visuals-edit-content"]
         XCTAssertTrue(vary.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["visuals-reuse-selected"].isHittable)
+        XCTAssertLessThan(vary.frame.height, 60, "source actions use the compact Clips control at standard text size")
+        XCTAssertGreaterThanOrEqual(vary.frame.height, 44)
+        let edit = XCTAttachment(screenshot: app.screenshot())
+        edit.name = "shared-controls-photo"
+        edit.lifetime = .keepAlways
+        add(edit)
         vary.tap()
         let submit = app.buttons["generated-media-submit"]
         XCTAssertTrue(submit.waitForExistence(timeout: 10))
@@ -572,6 +579,7 @@ import XCTest
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
         app.buttons["native-editor-crop-done"].tap()
         XCTAssertFalse(app.buttons["native-editor-footage-trim"].exists)
+        XCTAssertFalse(app.sliders["native-editor-visual-playback-rate"].exists, "a still image has no playback speed")
         app.buttons["native-editor-visuals-back"].tap()
         XCTAssertTrue(app.buttons["visuals-library-tab-inVideo"].waitForExistence(timeout: 5))
         app.buttons["visuals-library-tab-inVideo"].tap()

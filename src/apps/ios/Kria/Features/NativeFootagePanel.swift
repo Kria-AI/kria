@@ -5,7 +5,6 @@ struct NativeFootagePanel<SourceActions: View>: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
     @ViewBuilder let sourceActions: () -> SourceActions
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showCrop = false
     @State private var showTrim = false
 
@@ -18,20 +17,20 @@ struct NativeFootagePanel<SourceActions: View>: View {
     /// Crop opens the shared editor; an overlay's or visual's section decides.
     @ViewBuilder private var cropRow: some View {
         let cropped = session.footageCrop(for: selection) != nil
-        NativeEditorTile(title: cropped ? String(localized: "Cropped") : String(localized: "Crop"),
-                         systemImage: "crop", identifier: "native-editor-footage-crop", isOn: cropped) { showCrop = true }
-        .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
+        NativeEditorChip(title: cropped ? String(localized: "Cropped") : String(localized: "Crop"),
+                         isOn: cropped, identifier: "native-editor-footage-crop") { showCrop = true }
+            .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
     }
 
     /// KRI-1769: Trim opens the clip's Range editor for a placed uploaded video; its length stays the visual's Timing.
     @ViewBuilder private var trimRow: some View {
         if session.isTrimmableFootage(selection) {
             let trimmed = session.isFootageTrimmed(selection)
-            NativeEditorTile(title: trimmed ? String(localized: "Trimmed") : String(localized: "Trim"),
-                             systemImage: "timeline.selection", identifier: "native-editor-footage-trim", isOn: trimmed,
-                             hint: String(localized: "Choose which part of this video plays")) { showTrim = true }
+            NativeEditorChip(title: trimmed ? String(localized: "Trimmed") : String(localized: "Trim"),
+                             isOn: trimmed, identifier: "native-editor-footage-trim") { showTrim = true }
+                .accessibilityHint(session.footageTrimBlockedReason(for: selection) ?? String(localized: "Choose which part of this video plays"))
                 .disabled(session.footageTrimBlockedReason(for: selection) != nil)
-            .sheet(isPresented: $showTrim) { NativeSourceWindowSheet(session: session, selection: selection, title: "Trim video") }
+                .sheet(isPresented: $showTrim) { NativeSourceWindowSheet(session: session, selection: selection, title: "Trim video") }
         }
     }
 
@@ -39,19 +38,18 @@ struct NativeFootagePanel<SourceActions: View>: View {
     /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
     @ViewBuilder private var visualControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
-            layout {
+            PlanChipFlow(spacing: 8) {
                 sourceActions()
                 if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
                     cropRow
                 } else if session.footageCrop(for: selection) != nil {
-                    NativeEditorTile(title: String(localized: "Reset crop"), systemImage: "crop",
-                                     identifier: "native-editor-reset-footage-crop") { session.setFootageCrop(selection, crop: nil) }
+                    NativeEditorChip(title: String(localized: "Reset crop"), identifier: "native-editor-reset-footage-crop") { session.setFootageCrop(selection, crop: nil) }
                 }
                 trimRow
             }
-            if !session.rendersOnDevice {
-                let rate = session.footagePlaybackRate(for: selection)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            let rate = session.footagePlaybackRate(for: selection)
+            if !session.rendersOnDevice && session.isTrimmableFootage(selection) {
                 NativeLabeledSlider(
                     session: session, title: String(localized: "Speed"), accessibilityName: String(localized: "Playback rate"),
                     value: Binding(get: { rate }, set: { session.setFootagePlaybackRate(selection, rate: $0) }),
@@ -60,10 +58,9 @@ struct NativeFootagePanel<SourceActions: View>: View {
                     accessibilityValue: String(localized: "\(rate, format: .number.precision(.fractionLength(2)))x", comment: "Playback speed multiplier read by VoiceOver"),
                     identifier: "native-editor-visual-playback-rate"
                 )
-            } else {
-                if abs(session.footagePlaybackRate(for: selection) - 1) > 0.000_001 {
-                    Button("Reset speed") { session.setFootagePlaybackRate(selection, rate: 1) }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            } else if abs(rate - 1) > 0.000_001 {
+                NativeEditorChip(title: String(localized: "Reset speed"), identifier: "native-editor-visual-reset-speed") {
+                    session.setFootagePlaybackRate(selection, rate: 1)
                 }
             }
         }

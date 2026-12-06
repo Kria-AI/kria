@@ -813,13 +813,10 @@ struct SceneCardChanges: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(made.scene.title).kriaType(.button).foregroundStyle(KriaColor.ink)
                         .fixedSize(horizontal: false, vertical: true)
-                    NativeEditorTileGrid(columns: 3) {
-                        NativeEditorTile(title: String(localized: "Edit words"), systemImage: "text.cursor",
-                                         identifier: "native-editor-scene-edit-words") { showsWords = true }
-                        NativeEditorTile(title: String(localized: "Edit prompt"), systemImage: "pencil",
-                                         identifier: "native-editor-scene-edit-prompt") { coordinator.beginPromptEdit(card: card) }
-                        NativeEditorTile(title: String(localized: "Try again"), systemImage: "arrow.clockwise",
-                                         identifier: "native-editor-scene-try-again") { coordinator.tryAgain(card: card) }
+                    PlanChipFlow(spacing: 8) {
+                        NativeEditorChip(title: String(localized: "Edit words"), identifier: "native-editor-scene-edit-words") { showsWords = true }
+                        NativeEditorChip(title: String(localized: "Edit prompt"), identifier: "native-editor-scene-edit-prompt") { coordinator.beginPromptEdit(card: card) }
+                        NativeEditorChip(title: String(localized: "Try again"), identifier: "native-editor-scene-try-again") { coordinator.tryAgain(card: card) }
                     }
                     .disabled(!coordinator.canChange(card: card))
                     SceneChangeNote(scene: made.scene, card: card, identifier: "native-editor-scene-change", coordinator: coordinator)

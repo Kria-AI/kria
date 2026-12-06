@@ -6,7 +6,7 @@ struct NativeVisualPanel: View {
     @Environment(\.nativeEditorPanelLifecycle) private var panelLifecycle
     @State private var lifecycleOwner = UUID()
     private enum LibraryTab: String, CaseIterable { case available, inVideo }
-    enum Tab: String, CaseIterable { case edit = "Edit", animation = "Animation" }
+    enum Tab: String, CaseIterable { case edit = "Edit", style = "Style", animation = "Animation" }
     enum Category: String, CaseIterable { case media = "Media", cards = "Text cards", motion = "Motion", camera = "Camera FX", transitions = "Transitions" }
     @ObservedObject var session: NativeEditorSession
     @ObservedObject var uploads: BackgroundUploadCoordinator
@@ -39,7 +39,8 @@ struct NativeVisualPanel: View {
     @State private var newPicture: GeneratedMediaDraft?
     @State private var showsGenerator = false
     @State private var showsImporter = false
-    @State private var phase = "entrance"
+    private typealias AnimationPhase = NativeAnimationPhasePicker<NativeEditorSession>.Phase
+    @State private var phase: AnimationPhase = .entrance
     @State private var pendingEffect: String?
     @State private var batchTargets: Set<EditorSelection>?
     @State private var importBaseline: Set<String>?
@@ -97,7 +98,8 @@ struct NativeVisualPanel: View {
 
     private var editorTabs: [Tab] {
         guard selected != nil, !sceneSegmentSelected else { return [] }
-        return mediaSelected || cardElement != nil ? [.edit, .animation] : [.edit]
+        if mediaSelected { return [.edit, .style, .animation] }
+        return cardElement != nil ? [.edit, .animation] : [.edit]
     }
     // Transitions is the one Visuals category deliberately available on
     // device: unlike cards/motion/camera (not phone-compiled at all),
@@ -201,11 +203,13 @@ struct NativeVisualPanel: View {
                             SceneCardChanges(coordinator: sceneSets, card: selected.id)
                         }
                         placement
+                    case .style:
+                        if let selected, mediaSelected { mediaStyle(selected).disabled(!canEditSelection) }
                     case .animation: animations
                     }
                 }
                 // KRI-1264: a Talking card that zooms and animates has only its fit closed, and the Fit row says so.
-                if mediaSelected && !sceneSegmentSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
+                if panelDrafts.visualTab != .edit && mediaSelected && !sceneSegmentSelected && !(selected.map { session.canStyleVisual($0) } ?? false) {
                     Text(styleUnavailableNote)
                         .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                         .accessibilityIdentifier("native-editor-visual-style-unavailable")
@@ -643,15 +647,15 @@ struct NativeVisualPanel: View {
     @ViewBuilder private var selectedSourceActions: some View {
         if let asset = selectedAsset, let selected, canEditSelection {
             if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
-                NativeEditorTile(title: String(localized: "Use again"), systemImage: "plus.square.on.square", identifier: "visuals-reuse-selected") {
+                NativeEditorChip(title: String(localized: "Use again"), identifier: "visuals-reuse-selected") {
                     openLibrary(); picks = [asset.id]; inVideo = false; manualTime = session.currentTime
                 }
             }
             if asset.generatedScene == true, selected.kind == .mediaOverlay,
                session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
                let sceneSets, sceneSets.madeScene(card: selected.id) == nil {
-                NativeEditorTile(title: session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content"),
-                                 systemImage: "pencil", identifier: "visuals-edit-scene-copy") {
+                NativeEditorChip(title: session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content"),
+                                 identifier: "visuals-edit-scene-copy") {
                     Task { @MainActor in
                         if session.hasUnsavedChanges { await session.save() }
                         guard !session.hasUnsavedChanges, self.selected == selected else { return }
@@ -663,7 +667,7 @@ struct NativeVisualPanel: View {
             if asset.kind == "image", selected.kind == .visualBlock || (selected.kind == .mediaOverlay && session.mediaOverlaySection(id: selected.id) == .mediaOverlays),
                let scope = session.overlayPlanScope, let itemID = session.visualItemID,
                (asset.generationPrompt != nil && pictureCapabilities?.generatedImages == true) || pictureCapabilities?.generatedImageEditing == true {
-                NativeEditorTile(title: String(localized: "Edit content"), systemImage: "pencil", identifier: "visuals-edit-content") {
+                NativeEditorChip(title: String(localized: "Edit content"), identifier: "visuals-edit-content") {
                     guard let caps = pictureCapabilities else { return }
                     startVariation(asset, target: selected, scope: scope, itemID: itemID, capabilities: caps)
                 }
@@ -902,35 +906,6 @@ struct NativeVisualPanel: View {
             VStack(spacing: 8) {
                 if mediaSelected {
                     NativeFootagePanel(session: session, selection: selected) { selectedSourceActions }
-                    KriaSegmentedControl(options: [
-                        (String(localized: "Overlay"), "overlay"),
-                        (String(localized: "Fullscreen"), "fullscreen")
-                    ], selection: Binding(get: { displayMode }, set: { mode in
-                        if selected.kind == .mediaOverlay {
-                            session.setMediaOverlayDisplayMode(id: selected.id, mode: mode == "overlay" ? "pip" : mode)
-                        } else { session.setVisualBlockDisplayMode(id: selected.id, mode: mode) }
-                    }), fillsWidth: true)
-                    .accessibilityIdentifier("native-editor-visual-display")
-                    if displayMode == "fullscreen" {
-                        NativeEditorMenuRow(title: String(localized: "Fit", comment: "Visual fit setting: whole frame or fill"), value: style["fit_mode"] == .string("contain") ? String(localized: "Fit", comment: "Video shape option: show whole frame with black bars") : String(localized: "Fill", comment: "Video shape option: fill the frame, cropping edges")) {
-                            Button("Fill") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("cover")) }
-                            Button("Fit") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("contain")) }
-                        }.disabled(!session.canEdit("visual_editor_style"))
-                    }
-                    let peers = session.visualLayerSelections(for: selected)
-                    let layerIndex = peers.firstIndex(of: selected) ?? 0
-                    NativeEditorTileGrid(columns: 2) {
-                        NativeEditorTile(title: String(localized: "Bring forward"), systemImage: "square.2.layers.3d.top.filled", identifier: "native-editor-visual-layer-forward") {
-                            session.moveVisualLayer(selected, by: 1)
-                        }.disabled(layerIndex >= peers.count - 1)
-                        NativeEditorTile(title: String(localized: "Send back", comment: "Visual layer: move one step behind the others"), systemImage: "square.2.layers.3d.bottom.filled", identifier: "native-editor-visual-layer-back") {
-                            session.moveVisualLayer(selected, by: -1)
-                        }.disabled(layerIndex == 0)
-                    }
-                    let zoom = style["zoom"]?.numberValue ?? 1
-                    let rotation = style["rotation_deg"]?.numberValue ?? 0
-                    slider(String(localized: "Zoom"), id: "native-editor-visual-zoom", value: Binding(get: { zoom }, set: { session.setVisualEditorStyle(selected, key: "zoom", value: .number($0)) }), range: 1...4, valueText: "\(zoom.formatted(.number.precision(.fractionLength(0...2))))×").disabled(!session.canStyleVisual(selected))
-                    slider(String(localized: "Rotation"), id: "native-editor-visual-rotation", value: Binding(get: { rotation }, set: { session.setVisualEditorStyle(selected, key: "rotation_deg", value: .number($0)) }), range: -180...180, valueText: "\(Int(rotation.rounded()))°").disabled(!session.canRotateVisual(selected))
                 } else if selected.kind == .cameraEffect {
                     slider(String(localized: "Intensity"), id: "native-editor-visual-intensity", value: Binding(get: { raw["intensity"]?.numberValue ?? 0.04 }, set: { session.setCameraEffectIntensity(id: selected.id, intensity: $0) }), range: 0.01...0.08)
                 } else if let element = cardElement {
@@ -956,34 +931,65 @@ struct NativeVisualPanel: View {
         } else { Text("Choose a visual on the timeline to edit it.").frame(minHeight: 80) }
     }
 
+    private func mediaStyle(_ selected: EditorSelection) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            KriaSegmentedControl(options: [
+                (String(localized: "Overlay"), "overlay"),
+                (String(localized: "Fullscreen"), "fullscreen")
+            ], selection: Binding(get: { displayMode }, set: { mode in
+                if selected.kind == .mediaOverlay {
+                    session.setMediaOverlayDisplayMode(id: selected.id, mode: mode == "overlay" ? "pip" : mode)
+                } else { session.setVisualBlockDisplayMode(id: selected.id, mode: mode) }
+            }), fillsWidth: true)
+            .accessibilityIdentifier("native-editor-visual-display")
+            if displayMode == "fullscreen" {
+                NativeEditorMenuRow(title: String(localized: "Fit", comment: "Visual fit setting: whole frame or fill"), value: style["fit_mode"] == .string("contain") ? String(localized: "Fit", comment: "Video shape option: show whole frame with black bars") : String(localized: "Fill", comment: "Video shape option: fill the frame, cropping edges")) {
+                    Button("Fill") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("cover")) }
+                    Button("Fit") { session.setVisualEditorStyle(selected, key: "fit_mode", value: .string("contain")) }
+                }.disabled(!session.canEdit("visual_editor_style"))
+            }
+            let peers = session.visualLayerSelections(for: selected)
+            let layerIndex = peers.firstIndex(of: selected) ?? 0
+            PlanChipFlow(spacing: 8) {
+                NativeEditorChip(title: String(localized: "Bring forward"), identifier: "native-editor-visual-layer-forward") {
+                    session.moveVisualLayer(selected, by: 1)
+                }.disabled(layerIndex >= peers.count - 1)
+                NativeEditorChip(title: String(localized: "Send back", comment: "Visual layer: move one step behind the others"), identifier: "native-editor-visual-layer-back") {
+                    session.moveVisualLayer(selected, by: -1)
+                }.disabled(layerIndex == 0)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            let zoom = style["zoom"]?.numberValue ?? 1
+            let rotation = style["rotation_deg"]?.numberValue ?? 0
+            slider(String(localized: "Zoom"), id: "native-editor-visual-zoom", value: Binding(get: { zoom }, set: { session.setVisualEditorStyle(selected, key: "zoom", value: .number($0)) }), range: 1...4, valueText: "\(zoom.formatted(.number.precision(.fractionLength(0...2))))×").disabled(!session.canStyleVisual(selected))
+            slider(String(localized: "Rotation"), id: "native-editor-visual-rotation", value: Binding(get: { rotation }, set: { session.setVisualEditorStyle(selected, key: "rotation_deg", value: .number($0)) }), range: -180...180, valueText: "\(Int(rotation.rounded()))°").disabled(!session.canRotateVisual(selected))
+        }
+    }
+
     @ViewBuilder private var animations: some View {
         if let selected, mediaSelected {
             VStack(spacing: 14) {
-                Picker("Animation phase", selection: $phase) {
-                    Text("In").tag("entrance"); Text("Out").tag("exit"); Text("Loop").tag("loop")
-                }.pickerStyle(.segmented)
-                HStack(spacing: 6) {
-                    ForEach(phase == "loop" ? ["None", "Pulse", "Bounce", "Float"] : ["None", "Fade", "Pop", "Slide", "Zoom"], id: \.self) { effect in
-                        Button { pendingEffect = effect.lowercased() } label: {
-                            VStack(spacing: 6) {
-                                Image(systemName: effect == "None" ? "nosign" : "photo")
-                                    .font(.system(size: 22)).frame(maxWidth: .infinity, minHeight: 52)
-                                    .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 9))
-                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke((pendingEffect ?? animation[phase]?.stringValue ?? "none") == effect.lowercased() ? KriaColor.sky : .clear, lineWidth: 2))
-                                Text(Self.effectTitle(effect)).font(KriaFont.body(11))
-                            }
-                        }.accessibilityLabel(phase == "entrance" ? String(localized: "In visual animation \(Self.effectTitle(effect))") : phase == "exit" ? String(localized: "Out visual animation \(Self.effectTitle(effect))") : String(localized: "Loop visual animation \(Self.effectTitle(effect))"))
-                        .accessibilityAddTraits((pendingEffect ?? animation[phase]?.stringValue ?? "none") == effect.lowercased() ? .isSelected : [])
+                NativeEditorPanelTabs(tabs: AnimationPhase.allCases, selection: $phase,
+                                      accessibilityPrefix: "native-editor-visual-animation-phase", title: { $0.title })
+                PlanChipFlow(spacing: 8) {
+                    ForEach(phase == .loop ? ["None", "Pulse", "Bounce", "Float"] : ["None", "Fade", "Pop", "Slide", "Zoom"], id: \.self) { effect in
+                        let value = effect.lowercased()
+                        let title = Self.effectTitle(effect)
+                        NativeEditorChip(title: title, isOn: (pendingEffect ?? animation[phase.key]?.stringValue ?? "none") == value,
+                                         identifier: "native-editor-visual-effect-\(value)") { pendingEffect = value }
+                            .accessibilityLabel(phase == .entrance ? String(localized: "In visual animation \(title)") : phase == .exit ? String(localized: "Out visual animation \(title)") : String(localized: "Loop visual animation \(title)"))
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 if let effect = pendingEffect {
                     if eligibleAnimations.count > 1 {
-                        HStack {
-                            Button("This visual") { batchTargets = nil }
-                                .accessibilityAddTraits(batchTargets == nil ? .isSelected : [])
-                            Button("All visuals (\(eligibleAnimations.count))") { batchTargets = eligibleAnimations }
-                                .accessibilityAddTraits(batchTargets != nil ? .isSelected : []).accessibilityIdentifier("visuals-animate-all")
+                        PlanChipFlow(spacing: 8) {
+                            NativeEditorChip(title: String(localized: "This visual"), isOn: batchTargets == nil,
+                                             identifier: "visuals-animate-one") { batchTargets = nil }
+                            NativeEditorChip(title: String(localized: "All visuals (\(eligibleAnimations.count))"), isOn: batchTargets != nil,
+                                             identifier: "visuals-animate-all") { batchTargets = eligibleAnimations }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         if batchTargets != nil, placedItems.count > eligibleAnimations.count {
                             Text("\(placedItems.count - eligibleAnimations.count) locked visuals keep their animation.").font(.caption)
                         }
@@ -994,8 +1000,8 @@ struct NativeVisualPanel: View {
                         session.beginTransaction()
                         for target in targets {
                             var next = NativeVisualAuthoring.style(for: session.visualRaw(target) ?? [:])["animation"]?.objectValue ?? [:]
-                            next[phase] = .string(effect)
-                            session.setVisualEditorStyle(target, key: "animation", value: .object(next), animationPhase: phase)
+                            next[phase.key] = .string(effect)
+                            session.setVisualEditorStyle(target, key: "animation", value: .object(next), animationPhase: phase.key)
                         }
                         session.endTransaction()
                         pendingEffect = nil; batchTargets = nil

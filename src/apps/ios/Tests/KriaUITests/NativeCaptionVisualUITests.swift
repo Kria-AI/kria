@@ -163,9 +163,10 @@ final class NativeCaptionVisualUITests: XCTestCase {
         let visual = app.descendants(matching: .any)["native-editor-timeline-visual_block-paper-media"].firstMatch
         XCTAssertTrue(visual.waitForExistence(timeout: 20))
         visual.tap()
+        XCTAssertFalse(app.sliders["native-editor-visual-playback-rate"].exists, "the phone has no visual speed path")
+        app.buttons["native-editor-visuals-tab-Style"].tap()
         XCTAssertTrue(app.sliders["native-editor-visual-zoom"].waitForExistence(timeout: 10))
         assertVisualEditShowsOnlyControls(app)
-        XCTAssertFalse(app.sliders["native-editor-visual-playback-rate"].exists, "the phone has no visual speed path")
         XCTAssertFalse(app.staticTexts["Speed and looks aren’t available yet for edits rendered on this iPhone."].exists)
         XCTAssertFalse(app.staticTexts["Clip duration"].exists)
     }
@@ -202,6 +203,8 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(handle.waitForExistence(timeout: 5))
         let start = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 10))
         start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -180)))
+        XCTAssertTrue(app.sliders["native-editor-visual-playback-rate"].exists, "the cloud renderer keeps one Speed control")
+        app.buttons["native-editor-visuals-tab-Style"].tap()
         for name in ["native-editor-visual-zoom", "native-editor-visual-rotation"] {
             let slider = app.sliders[name]
             XCTAssertTrue(slider.waitForExistence(timeout: 5))
@@ -211,9 +214,9 @@ final class NativeCaptionVisualUITests: XCTestCase {
             XCTAssertNotEqual(slider.value as? String, before, name)
         }
         assertVisualEditShowsOnlyControls(app)
-        XCTAssertTrue(app.sliders["native-editor-visual-playback-rate"].exists, "the cloud renderer keeps one Speed control")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Fit'")).firstMatch.exists, "Fit is hidden for an overlay")
-        XCTAssertTrue(app.segmentedControls["native-editor-visual-display"].exists)
+        XCTAssertTrue(app.buttons["Overlay"].isSelected)
+        XCTAssertTrue(app.buttons["Fullscreen"].exists)
         XCTAssertFalse(app.buttons["native-editor-visual-layer-forward"].isEnabled, "a lone visual has nothing above or below it")
         XCTAssertFalse(app.buttons["native-editor-visual-layer-back"].isEnabled)
         app.buttons["native-editor-visuals-tab-Animation"].tap()
