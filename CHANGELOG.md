@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.165.0] - 2026-12-06
+
+### Changed
+- feat(scenes): edit transparent overlays with Opus 5.5 and allow eight-second scenes (KRI-1713, KRI-1781) (#2716) <!-- release-pr: 2716 -->
+
 ## [0.91.164.0] - 2026-12-06
 
 ### Changed
