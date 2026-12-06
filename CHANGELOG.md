@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.164.0] - 2026-12-06
+
+### Changed
+- fix(text): object tracker stops on silence, not a wall-clock estimate (KRI-1739) (#2702) <!-- release-pr: 2702 -->
+
 ## [0.91.163.0] - 2026-12-06
 
 ### Fixed
