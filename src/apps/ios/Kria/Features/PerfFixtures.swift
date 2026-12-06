@@ -226,6 +226,9 @@ enum PerfFixture {
                 "editor_capabilities": ["timeline": true, "text_elements": true, "mix": false],
                 "user_timeline": ["slots": slots],
             ]
+            if env["KRIA_CHAT_EDITOR_OVERLAY_PLAN"] == "1" {
+                variant["editor_capabilities"] = ["timeline": true, "text_elements": true, "mix": false, "visual_blocks": ["editable": true]] as [String: Any]
+            }
             if editorSaveFixture {
                 variant["render_generation_id"] = PerfEditorSaveState.shared.generation(parts[1])
                 variant["text_elements"] = PerfEditorSaveState.shared.textElements(parts[1])

@@ -64,6 +64,7 @@ struct OverlayProblemCard: View {
         switch problem {
         case .couldNotMake(let failed, let total):
             if !noun.hasPrompt { return String(localized: "Your script is still here. Try again.") }
+            if handlers.tryAgain == nil, handlers.editPrompt != nil { return String(localized: "Change your prompt to make a new image.") }
             if total <= 1 || failed == total { return total <= 1 ? String(localized: "Your prompt is still here. Try again or change it.") : String(localized: "Your prompts are still here. Try again or change a prompt.") }
             let ready = total - failed
             let readyPart = ready == 1 ? String(localized: "The other one is ready.") : String(localized: "The other \(ready) are ready.")

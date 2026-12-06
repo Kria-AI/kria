@@ -6,8 +6,16 @@ import math
 from typing import Any
 
 from app.agents._schemas.visual_block import MediaBlock
+from app.agents._schemas.visual_editor import VisualAnimation, VisualEditorStyle
 from app.kria.portable_visual import VisualMediaPlacement
-from app.kria.recipes import AssetFingerprint, MediaAsset, MediaSize, TimelineClip, TimelineTrack
+from app.kria.recipes import (
+    AssetFingerprint,
+    MediaAsset,
+    MediaSize,
+    NormalizedSourceCrop,
+    TimelineClip,
+    TimelineTrack,
+)
 from app.kria.render_assets import VisualRenderAsset
 from app.services.phone_sources import PhoneVisualBinding, require_bound_visual
 
@@ -16,15 +24,58 @@ class UnsupportedEditorMedia(ValueError):
     """The server/editor shape is valid, but lacks device-render parity."""
 
 
+def _placement_style(block: MediaBlock) -> VisualEditorStyle | None:
+    """The block's ``editor_style`` as its placement carries it (KRI-1771), None while plain.
+
+    The app's preview compiler (`NativeEditorRenderCompiler`) hands the saved style to the same
+    `VisualMediaPlacement.editorStyle`, so preview and export animate alike; the device draws an
+    on-top block ``zoom`` times its width and reads a full-screen block's zoom from the transform.
+    Its ``fit_mode`` is the transform's, which `contain` already carries. A plain style draws
+    exactly like none, so it is left off and the placement keeps its pre-KRI-1771 bytes. An
+    angle never gets here: `_require_plain_media` refuses it (tilt has its own gate).
+    """
+    style = block.editor_style
+    if style is None or (style.zoom == 1 and style.animation == VisualAnimation()):
+        return None
+    return style
+
+
+def restyled_block_ids(submitted: list[dict[str, Any]], held: list[Any] | None) -> list[str]:
+    """Media blocks in ``submitted`` whose placement style is new or changed against ``held``.
+
+    A Save gate (KRI-1771), like a Talking card's: keeping a stored zoom or animation, or clearing
+    one, never needs the style gate open; only giving a block a different one does.
+    """
+
+    def styles(rows: list[Any] | None) -> dict[str, VisualEditorStyle | None]:
+        out: dict[str, VisualEditorStyle | None] = {}
+        for row in rows or []:
+            if not isinstance(row, dict) or row.get("kind") != "media":
+                continue
+            try:
+                block = MediaBlock.model_validate(row)
+            except ValueError:
+                continue
+            out[block.id] = _placement_style(block)
+        return out
+
+    before = styles(held)
+    return [
+        block_id
+        for block_id, style in styles(submitted).items()
+        if style is not None and style != before.get(block_id)
+    ]
+
+
 def _require_plain_media(block: MediaBlock) -> None:
     if (
-        block.editor_style is not None
-        or block.transition_in != "cut"
+        block.transition_in != "cut"
         or block.transition_out != "cut"
         or block.audio_policy.base != "continue"
         or block.audio_policy.sfx != "continue"
-        or block.source_crop is not None
         or block.playback_rate not in {None, 1}
+        # KRI-1771 opens zoom and animation only; a tilt stays behind `card_tilt_supported`.
+        or (block.editor_style is not None and block.editor_style.rotation_deg != 0)
     ):
         raise UnsupportedEditorMedia("editor media treatment is not phone-qualified")
 
@@ -113,12 +164,18 @@ def compile_editor_media_track(
                 id=f"editor-media-{block.id}",
                 source_asset_id=asset.id,
                 source_start=trim_start,
+                source_crop=(
+                    NormalizedSourceCrop.model_validate(block.source_crop.model_dump())
+                    if block.source_crop
+                    else None
+                ),
                 source_duration=source_duration,
                 timeline_start=block.start_s,
                 rate=1,
                 volume=0,
                 visual_placement=VisualMediaPlacement(
                     order=order,
+                    authored_source_crop=block.source_crop is not None,
                     contain=block.transform.fit_mode == "contain",
                     focal_x=block.transform.focal_x,
                     focal_y=block.transform.focal_y,
@@ -128,6 +185,7 @@ def compile_editor_media_track(
                     y_fraction=block.y_frac,
                     window_start=block.start_s,
                     window_end=block.end_s,
+                    editor_style=_placement_style(block),
                 ),
             )
         )

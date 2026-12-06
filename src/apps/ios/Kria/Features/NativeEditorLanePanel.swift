@@ -8,6 +8,7 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
     @Binding var tab: Tab
     let onDone: () -> Void
     var heading: String? = nil
+    var onBack: (() -> Void)? = nil
     var onAdd: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
     /// Add/Remove labels + ids default to the Visuals panel's; other lanes (Sounds) override them.
@@ -15,6 +16,7 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
     var addID = "native-editor-add-another-visual"
     var removeLabel = String(localized: "Remove visual")
     var removeID = "native-editor-remove-visual"
+    var showsHeader = true
     /// Scroll-phase changes of the panel's own ScrollView (user drags, deceleration,
     /// idle). Lets a panel react to hand scrolling without a competing DragGesture.
     var onScrollPhase: ((ScrollPhase) -> Void)? = nil
@@ -24,36 +26,47 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
 
     var body: some View {
         VStack(spacing: 6) {
-            VStack(spacing: 6) {
-                HStack {
-                    Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))
-                    Spacer()
-                    if let onAdd {
-                        Button(action: onAdd) {
-                            Image(systemName: "plus").frame(width: 44, height: 44)
+            if showsHeader {
+                VStack(spacing: 6) {
+                    HStack {
+                        if let onBack {
+                            Button(action: onBack) {
+                                Image(systemName: "chevron.backward")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Back to Visuals")
+                            .accessibilityIdentifier("native-editor-visuals-back")
                         }
-                        .frame(minHeight: 44)
-                        .accessibilityLabel(addLabel)
-                        .accessibilityIdentifier(addID)
-                    }
-                    if let onDelete {
-                        Button(role: .destructive, action: onDelete) {
-                            Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                        Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))
+                        Spacer()
+                        if let onAdd {
+                            Button(action: onAdd) {
+                                Image(systemName: "plus").frame(width: 44, height: 44)
+                            }
+                            .frame(minHeight: 44)
+                            .accessibilityLabel(addLabel)
+                            .accessibilityIdentifier(addID)
                         }
-                        .accessibilityLabel(removeLabel)
-                        .accessibilityIdentifier(removeID)
+                        if let onDelete {
+                            Button(role: .destructive, action: onDelete) {
+                                Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                            }
+                            .accessibilityLabel(removeLabel)
+                            .accessibilityIdentifier(removeID)
+                        }
+                        Button(action: onDone) {
+                            Text("Done").frame(minWidth: 64, minHeight: 44)
+                                .background(KriaColor.ink.opacity(0.06), in: Capsule())
+                        }
+                            .accessibilityIdentifier("native-editor-\(title.lowercased())-done")
                     }
-                    Button(action: onDone) {
-                        Text("Done").frame(minWidth: 64, minHeight: 44)
-                            .background(KriaColor.ink.opacity(0.06), in: Capsule())
+                    if tabs.count > 1 {
+                        NativeEditorPanelTabs(tabs: tabs, selection: $tab, accessibilityPrefix: "native-editor-\(title.lowercased())", title: tabTitle)
                     }
-                        .accessibilityIdentifier("native-editor-\(title.lowercased())-done")
                 }
-                if tabs.count > 1 {
-                    NativeEditorPanelTabs(tabs: tabs, selection: $tab, accessibilityPrefix: "native-editor-\(title.lowercased())", title: tabTitle)
-                }
+                .nativeEditorPanelResizeSurface()
             }
-            .nativeEditorPanelResizeSurface()
             ScrollView { content().padding(.top, 8).padding(.bottom, 12) }
                 .scrollDismissesKeyboard(.interactively)
                 .kriaScrollEdgeFade()

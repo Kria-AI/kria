@@ -178,7 +178,7 @@ struct NativeClipPanel: View {
                 PlanChipFlow(spacing: 8) {
                     ForEach(NativeEditorWireContract.lookPresets, id: \.self) { value in
                         let current = NativeEditorWireContract.lookPresets.contains(slot?.lookPreset ?? "") ? slot?.lookPreset ?? "none" : "none"
-                        NativeClipChip(title: nativeEditorWireLabel(value), isOn: current == value, identifier: "native-editor-clip-look-\(value)") {
+                        NativeEditorChip(title: nativeEditorWireLabel(value), isOn: current == value, identifier: "native-editor-clip-look-\(value)") {
                             session.setClipLookPreset(clipID: selection.id, preset: value)
                         }
                     }
@@ -186,7 +186,7 @@ struct NativeClipPanel: View {
             }
             .disabled(!canSetLook)
         } else if saved {
-            NativeClipChip(title: String(localized: "Reset look"), identifier: "native-editor-clip-look-reset") {
+            NativeEditorChip(title: String(localized: "Reset look"), identifier: "native-editor-clip-look-reset") {
                 session.beginTransaction()
                 session.setClipLookPreset(clipID: selection.id, preset: "none")
                 session.setClipLookAdjustments(clipID: selection.id, adjustments: nil)
@@ -211,7 +211,7 @@ struct NativeClipPanel: View {
         )
         .disabled(unavailable)
         if abs(rate - 1) > 0.000_001 {
-            NativeClipChip(title: String(localized: "Reset to 1×"), identifier: "native-editor-playback-reset") {
+            NativeEditorChip(title: String(localized: "Reset to 1×"), identifier: "native-editor-playback-reset") {
                 session.setFootagePlaybackRate(selection, rate: 1)
             }
             .disabled(unavailable)
@@ -308,36 +308,5 @@ struct NativeClipPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityIdentifier(id)
         }
-    }
-}
-
-/// A capsule choice or action in a panel: fill, `selectionSoft` while it is the current value.
-private struct NativeClipChip: View {
-    let title: String
-    var isOn = false
-    let identifier: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Text(title).kriaType(.label).lineLimit(1)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(NativeClipChipStyle(isOn: isOn))
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-        .accessibilityIdentifier(identifier)
-    }
-}
-
-private struct NativeClipChipStyle: ButtonStyle {
-    let isOn: Bool
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .foregroundStyle(isEnabled ? KriaColor.ink : KriaColor.zinc)
-            .background(isOn ? KriaColor.selectionSoft : (isEnabled && configuration.isPressed ? KriaColor.fillPressed : KriaColor.fill), in: Capsule())
     }
 }
