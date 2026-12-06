@@ -87,7 +87,7 @@ struct KriaSourceRow: View {
             ZStack {
                 Circle().fill(onFill && !leads ? KriaColor.fill : KriaColor.paper)
                 if option.isPreparing {
-                    KriaSpinner(size: 20)
+                    KriaActivity(size: 20)
                 } else {
                     Image(systemName: option.symbol).font(.system(size: 20, weight: .regular)).foregroundStyle(KriaColor.ink)
                 }
@@ -108,7 +108,7 @@ struct KriaSourceRow: View {
     private func capsule(_ option: KriaSourceOption) -> some View {
         HStack(spacing: 8) {
             if option.isPreparing {
-                KriaSpinner(size: 15)
+                KriaActivity(size: 15)
             } else {
                 Image(systemName: option.symbol).font(.system(size: 15, weight: .regular))
             }

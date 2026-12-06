@@ -646,6 +646,8 @@ function backgroundPainter(
   const W = DESIGN_WIDTH, H = DESIGN_HEIGHT;
   const full = CK.XYWHRect(0, 0, W, H);
   switch (background.type) {
+    case "transparent":
+      return { isStatic: false, paint: (canvas) => canvas.clear(CK.TRANSPARENT) };
     case "solid": {
       const paint = tools.fillPaint(background.color);
       return { isStatic: true, paint: (canvas) => canvas.drawRect(full, paint) };

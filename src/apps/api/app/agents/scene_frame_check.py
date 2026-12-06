@@ -35,7 +35,7 @@ SCENE_FRAME_CHECK_PROMPT_SOURCES: tuple[str, ...] = (
 PROMPT_VERSION = prompt_fingerprint("sfc", SCENE_FRAME_CHECK_PROMPT_SOURCES)
 FRAMES_REQUIRED = "frames://scene-frame-check"
 SCHEMA_VERSION = 1
-MAX_IDEA_CHARS = 400
+MAX_IDEA_CHARS = 600
 READING_CODES = ("unreadable_text", "cut_off_text", "missing_text")
 PROBLEM_CODES = (*READING_CODES, "off_idea", "blank_frame", "render_glitch")
 ProblemCode = Literal[
@@ -132,11 +132,18 @@ def _line(value: dict[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(", ", ": "))
 
 
-def render_check_prompt(input: SceneFrameCheckInput) -> str:  # noqa: A002
+def render_check_prompt(input: SceneFrameCheckInput, *, edited: bool = False) -> str:  # noqa: A002
     return load_prompt(
         "scene_frame_check",
         language=input.language,
         idea_json=json.dumps(input.idea[:MAX_IDEA_CHARS], ensure_ascii=False),
+        edit_rules=(
+            "Check every requested visible detail in the edited idea, including the end. "
+            "Mark off_idea for an omitted detail even when the subject matches. Judge only "
+            "what the samples can show. Transparent areas appear on a neutral matte.\n\n"
+            if edited
+            else ""
+        ),
         texts_json="\n".join(
             _line({"id": t.text_id, "text": t.shown, "frames": t.frame_ids}) for t in input.texts
         )

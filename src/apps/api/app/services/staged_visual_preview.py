@@ -38,6 +38,9 @@ async def staged_visual_native_assets(
     payload = snapshot.get("editor_payload")
     if not isinstance(payload, dict):
         return []
+    from app.services.generated_scenes import require_scene_alpha_client  # noqa: PLC0415
+
+    require_scene_alpha_client(payload.get("media_overlays"))
     sections = payload.get("sections")
     blocks = payload.get("visual_blocks")
     if blocks is None and isinstance(sections, dict):

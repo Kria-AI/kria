@@ -135,6 +135,7 @@ def _look(claim: scenes.Claim, local: Path) -> dict:
             frames,
             stage=ask["stage"],
             idea=ask["idea"],
+            edited=bool((ask.get("design") or {}).get("edit")),
             language=ask.get("language") or "",
             run_context=RunContext(
                 creator_id=str(claim.owner_id),
@@ -145,6 +146,15 @@ def _look(claim: scenes.Claim, local: Path) -> dict:
             operation_id=str(claim.operation_id),
         )
         return sfc.verdict_record(verdict, stage=ask["stage"], frames=frames)
+    except sfc.OpaqueSceneBackground as exc:
+        return {
+            "status": "fail",
+            "codes": ["opaque_background"],
+            "findings": [["opaque_background", None, exc.args[0]]],
+            "stage": ask["stage"],
+            "look": None,
+            "digest": None,
+        }
     except SoftTimeLimitExceeded:
         raise
     except Exception:  # noqa: BLE001 - see the docstring

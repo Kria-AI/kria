@@ -132,6 +132,7 @@ class Replay(ModelClient):
         # here gets its first answer again.
         self.remakes: dict[str, Any] = {}
         self.proposer_prompts: list[str] = []
+        self.designer_models: list[str] = []
         self.designer_payloads: list[dict[str, Any]] = []
         self.on_design: Any = None
         self.design_error: BaseException | None = None
@@ -139,6 +140,7 @@ class Replay(ModelClient):
     def invoke(self, *, model: str, prompt: str, **_: Any) -> ModelInvocation:
         if '"catalogue"' in prompt:
             payload = json.loads(prompt.partition("Input:\n")[2])
+            self.designer_models.append(model)
             self.designer_payloads.append(payload)
             if self.on_design is not None:
                 self.on_design(payload)

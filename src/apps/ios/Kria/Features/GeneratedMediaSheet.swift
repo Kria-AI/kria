@@ -254,7 +254,7 @@ struct GeneratedMediaSheet: View {
                 if stalled {
                     Text("This is taking longer than usual.").kriaType(.button).foregroundStyle(KriaColor.ink)
                 } else {
-                    KriaSpinner(size: 20)
+                    KriaActivity(size: 20)
                     Text("Making your AI voice…").kriaType(.button).foregroundStyle(KriaColor.ink)
                 }
                 Text("You can close this. It keeps going.").kriaType(.caption).foregroundStyle(KriaColor.mutedInk)

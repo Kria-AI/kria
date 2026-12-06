@@ -6,6 +6,20 @@ import XCTest
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "Planning waits for the account gate")
     }
 
+    /// KRI-1755: one tap, made as soon as the panel opens, chooses Let Kria choose. No second tap: it would hide a lost first one.
+    private func chooseLetKria(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let choose = app.buttons["overlay-generation-mode-automatic"]
+        XCTAssertTrue(choose.waitForExistence(timeout: 10), "Let Kria choose is offered", file: file, line: line)
+        choose.tap()
+        let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choose)
+        guard XCTWaiter.wait(for: [selected], timeout: 10) != .completed else { return }
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "let-kria-choose-not-selected"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTFail("One tap on Let Kria choose selects it", file: file, line: line)
+    }
+
     /// Planning and image generation use allowance; the image prompt is visible before the separate explicit Generate action.
     private func approveVisiblePromptAndGenerate(_ app: XCUIApplication) {
         let submit = app.buttons["generated-media-submit"]
@@ -24,7 +38,7 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
         let notice = app.staticTexts["overlay-generation-message"]
@@ -48,7 +62,7 @@ import XCTest
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
         // Automatic mode needs no prompt, so only the account gate can keep Plan disabled.
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         let retry = app.buttons["overlay-generation-availability-retry"]
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
         for _ in 0..<4 where !retry.exists { scroll.swipeUp() }
@@ -78,7 +92,7 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
@@ -113,7 +127,7 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
         app.buttons["native-editor-generate-media"].tap()
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()
 
@@ -461,7 +475,7 @@ import XCTest
             ? app.textFields["overlay-generation-prompt"] : app.textViews["overlay-generation-prompt"]
         input.tap()
         input.typeText("Show 10 when I say number ten")
-        app.segmentedControls["overlay-generation-mode"].buttons["Let Kria choose"].tap()
+        chooseLetKria(app)
         XCTAssertFalse(input.exists)
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         app.buttons["overlay-generation-plan"].tap()

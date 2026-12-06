@@ -446,7 +446,7 @@ private struct DesignPreviewTile: View {
         } else {
             ZStack {
                 KriaColor.ink
-                if !finished { KriaSpinner(size: 18, tint: KriaColor.paper) }
+                if !finished { KriaColor.fill }
             }
         }
     }
