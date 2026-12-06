@@ -753,16 +753,11 @@ def _op_set_background_color(state: Any, op: dict[str, Any]) -> None:
     # A colour only changes the fill: the timed backgrounds play over it and the corner the
     # speaker sits in stays (KRI-1173).
     if isinstance(working, dict):
-        movie = take_synced_movie(state.job, working)
         # Windows are copied whole, so each keeps its focus (Qendresa item 18). KRI-1757: the
         # stretches of a paused background movie are its fill, so the colour replaces them too.
-        windows = [
-            dict(window)
-            for window in working.get("windows") or ()
-            if movie is None or window.get("media_id") != movie
-        ]
-        if windows:
-            document["windows"] = windows
+        shown = shown_lane(state.job, working)
+        if shown.get("windows"):
+            document["windows"] = [dict(window) for window in shown["windows"]]
         if working.get("speaker_frame"):
             document["speaker_frame"] = dict(working["speaker_frame"])
     _keep_full_screen(document, working)
@@ -800,6 +795,21 @@ def take_synced_movie(job: Any, document: dict[str, Any]) -> str | None:
     return (
         media_id if isinstance(named, str) and _photo_key(named) == _photo_key(media_id) else None
     )
+
+
+def shown_lane(job: Any, document: Any) -> Any:
+    """KRI-1757: ``document`` as the creator sees it, without the stretches of a paused
+    background movie (`take_synced_movie`): to the creator they are its fill, one background.
+    Anything that asks whether the fill shows (a colour replacing it, a lane read as made of
+    bars) asks it of this, never of the windows as stored. Anything but a dict is returned as
+    it is."""
+    if not isinstance(document, dict):
+        return document
+    movie = take_synced_movie(job, document)
+    if movie is None:
+        return document
+    windows = [w for w in document.get("windows") or () if w.get("media_id") != movie]
+    return {**document, "windows": windows}
 
 
 def _op_set_background_sequence(state: Any, op: dict[str, Any]) -> None:
