@@ -3060,7 +3060,7 @@ private struct CreationWorkspaceView: View {
             } else if case .failed(let reason) = editorSession.loadState {
                 Text(reason)
                 Button("Try again") { Task { await loadChatVisuals() } }
-            } else { ProgressView("Loading visuals…") }
+            } else { KriaContentSkeleton(layout: .visuals, label: "Loading visuals…") }
         }
         .presentationDetents([.large])
         .task { if editorSession.loadState != .loaded || editorSession.visualItemID != fullThread?.activePlanItemID { await loadChatVisuals() } }
