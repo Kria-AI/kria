@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.168.0] - 2026-12-06
+
+### Changed
+- Honor requested animated overlay durations beyond eight seconds (KRI-1781) (#2722) <!-- release-pr: 2722 -->
+
 ## [0.91.167.0] - 2026-12-06
 
 ### Changed
