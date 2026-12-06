@@ -4,6 +4,7 @@
   "limit_seconds": 60,
   "files_why": "Every test in these files keeps the limit. Each has a module- or session-scoped fixture whose one-off cost lands on whichever test a worker runs first, so the slow test changes from run to run. The number is the slowest setup seen; listed when that plus the file's slowest test body is over 12 s.",
   "files": {
+    "tests/kria/test_copy_catalog.py": 22.4,
     "tests/kria/test_source_length_registration_e2e.py": 11.0,
     "tests/pipeline/test_intro_scene.py": 28.5,
     "tests/signals/test_audio_quality.py": 7.8,
@@ -30,8 +31,6 @@
     "tests/evals/test_suggestion_gates_ci_guard.py::test_a_non_test_database_is_a_skip_locally_and_a_failure_on_ci[tests/tasks/test_kria_pinned_kinds.py]": 13.9,
     "tests/evals/test_suggestion_gates_ci_guard.py::test_a_non_test_database_is_a_skip_locally_and_a_failure_on_ci[tests/tasks/test_kria_pinned_suggestion.py]": 14.2,
     "tests/incidents/test_request_following_loop.py::test_capture_import_review_promote_real_corpus": 14.4,
-    "tests/kria/test_copy_catalog.py::test_every_pair_is_what_the_imported_code_holds": 21.5,
-    "tests/kria/test_copy_catalog.py::test_tr_json_matches_the_code": 22.4,
     "tests/kria/test_lane_targets_guard.py::test_lane_targets_only_move_toward_green[narrated]": 15.6,
     "tests/kria/test_lane_targets_guard.py::test_lane_targets_only_move_toward_green[speech_excerpt]": 12.6,
     "tests/kria/test_lane_targets_guard.py::test_lane_targets_only_move_toward_green[talking_head]": 32.5,

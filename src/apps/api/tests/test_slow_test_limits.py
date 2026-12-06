@@ -29,7 +29,7 @@ API_ROOT = Path(__file__).resolve().parents[1]
 # The number of lines (tests plus whole files) on the day the list was made. Lower it when you
 # delete a line. Raising it means a test may now take a minute: that needs its measured time in
 # the PR.
-CEILING = 62
+CEILING = 61
 
 
 class _Item:

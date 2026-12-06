@@ -213,17 +213,15 @@ def _with_lines_added(text: str) -> str:
 
 def test_moving_code_changes_neither_catalog_file() -> None:
     """KRI-1728: one comment line in ``planner.py`` broke ``--check``. Lines added above every
-    place (no text changed) leave ``tr.json`` and ``conflicts.json`` byte-identical."""
+    place (no text changed) still render the committed ``tr.json`` and ``conflicts.json`` byte
+    for byte. One harvest, not two: a harvest takes over 20 s on CI, and
+    ``test_tr_json_matches_the_code`` already proves the committed files are the unmoved one."""
     sources = build.app_sources()
     moved = build.harvest({rel: _with_lines_added(text) for rel, text in sources.items()})
-    assert sorted((p.en, p.tr, p.file) for p in moved.pairs) == sorted(
-        (p.en, p.tr, p.file) for p in _harvest().pairs
-    )
-    messages, conflicts = _harvest().messages()
-    moved_messages, moved_conflicts = moved.messages()
+    messages, conflicts = moved.messages()
     assert conflicts, "no conflicts to move: the check proves nothing"
-    assert build.render_catalog(moved_messages) == build.render_catalog(messages)
-    assert build.render_conflicts(moved_conflicts) == build.render_conflicts(conflicts)
+    assert build.render_catalog(messages) == _TR_JSON.read_text(encoding="utf-8")
+    assert build.render_conflicts(conflicts) == _CONFLICTS_JSON.read_text(encoding="utf-8")
 
 
 def _defined_names(path: Path) -> set[str]:
