@@ -146,15 +146,26 @@ def test_a_scene_never_keeps_audio():
 def test_the_scene_sets_clock_puts_her_words_where_the_video_plays_them():
     from app.services.scene_placement import Clock
 
-    # A cleanup cut took 4.0-5.0 out; a 3 s scene pauses the take at cut second 6.
+    # A cleanup cut took 4.0-5.0 out; a 3 s scene pauses the take at cut second 6 (KRI-1773: the
+    # set's clock is the video's, each pause folded to its point).
     clock = Clock(keep=((0.0, 4.0), (5.0, 12.0)), pauses=(Pause("scene-1", 6.0, SCENE_S, True),))
-    assert clock.to_video(2.0) == pytest.approx(2.0)
-    assert clock.to_video(4.5) == pytest.approx(4.0), "a removed second is the seam"
-    assert clock.to_video(8.0) == pytest.approx(10.0), "after the cut and the scene"
-    assert clock.to_original(10.0) == pytest.approx(8.0)
-    # A card on the video 10-11 is her 8-9; the scene is a sliver no cover may run across.
-    taken = clock.taken_on_take([(10.0, 11.0)])
-    assert [t for window in taken for t in window] == pytest.approx([6.95, 7.05, 8.0, 9.0])
+    assert clock.speech(2.0) == pytest.approx(2.0)
+    assert clock.speech(4.5) == pytest.approx(4.0), "a removed second is the seam"
+    assert clock.speech(9.0) == pytest.approx(8.0), "after the cut"
+    assert clock.to_video(8.0) == pytest.approx(11.0), "after the scene"
+    assert clock.to_speech(11.0) == pytest.approx(8.0)
+    words = [
+        {"text": "kept", "start_s": 3.5, "end_s": 4.0},
+        {"text": "removed", "start_s": 4.2, "end_s": 4.8},
+        {"text": "after", "start_s": 5.0, "end_s": 5.4},
+    ]
+    assert clock.words(words) == (
+        {"text": "kept", "start_s": 3.5, "end_s": 4.0},
+        {"text": "after", "start_s": 4.0, "end_s": pytest.approx(4.4)},
+    ), "a word the cut removed is never on the clock"
+    # A card on the video 10-11 is her 7-8; the scene is a sliver no cover may run across.
+    taken = clock.taken([(10.0, 11.0)])
+    assert [t for window in taken for t in window] == pytest.approx([5.95, 6.05, 7.0, 8.0])
 
 
 def test_an_insert_receipt_without_times_is_not_a_pause_and_raises_nothing():
@@ -192,4 +203,4 @@ def test_on_an_edit_with_two_takes_the_scene_sets_clock_keeps_her_seconds():
     )
     ed = SimpleNamespace(job=job, variant_key="subtitled", host="talking")
     # The second take's words (past the first take's 11 kept seconds) are not clamped.
-    assert clock(ed, {}).to_video(14.0) == pytest.approx(14.0)
+    assert clock(ed, {}).speech(14.0) == pytest.approx(14.0)

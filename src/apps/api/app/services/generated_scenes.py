@@ -75,6 +75,10 @@ class FrameCheckAsk(BaseModel):
     # None for a scene made before the thread's first video (KRI-1716): the item owns the look.
     job_id: uuid.UUID | None = None
     design: dict[str, Any] = Field(default_factory=dict)
+    # KRI-1773: "speech" when the scene set kept the scene's window on the video's speech clock.
+    # None: before the first video (the clip's own seconds), or a release before KRI-1773 (the
+    # take's own seconds), so a scene in flight across the deploy is placed where it meant.
+    clock: Literal["speech"] | None = None
 
 
 class SceneRequest(BaseModel):
