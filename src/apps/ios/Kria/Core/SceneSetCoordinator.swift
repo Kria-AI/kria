@@ -214,7 +214,11 @@ enum SceneWordsState: Equatable, Sendable {
 
     func beginPromptEdit(card: String) {
         guard let made = madeScene(card: card), canChange(card: card) else { return }
-        promptEdits[card] = made.scene.prompt
+        if let change = made.scene.change, change.kind == .prompt, change.state == .failed, !change.prompt.isEmpty {
+            promptEdits[card] = change.prompt
+        } else {
+            promptEdits[card] = made.scene.prompt
+        }
         refusals[card] = nil
     }
 

@@ -176,8 +176,10 @@ async def run_done_when(world: chain.World) -> dict[str, Any]:
         },
     )
     check(
-        "Edit prompt is told no earlier scene",
-        "try_again" not in payload and "earlier_words" not in payload["untrusted"],
+        "Edit prompt receives the previous brief and drawing separately from Try again",
+        "try_again" not in payload
+        and payload["untrusted"]["previous_prompt"] == first.prompt
+        and bool(payload["untrusted"]["previous_scene"]["nodes"]),
         {"keys": sorted(payload), "untrusted": sorted(payload["untrusted"])},
     )
     now = card(world, first.placement_id)

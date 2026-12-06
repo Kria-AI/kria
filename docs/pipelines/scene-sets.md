@@ -43,14 +43,21 @@ API (`main.py`) and the worker (`tasks/scene_sets.py`) only while `GENERATED_SCE
 | `make_scene(owner_id, item_id, spec, event_id) -> SceneMade` | follows the operation recorded for `event_id` if there is one; else checks the switch and the daily limit, designs (`design_scene`, KRI-1707), records the scene (`request_scene`, KRI-1706) and, once it is ready, places it in the draft (`scene_placement.place`). |
 | `undo_scene(owner_id, item_id, placement_id)` | takes that card out of the draft (`scene_placement.remove`); a card already gone changes nothing |
 
-**Two clocks.** The words are the take's own transcript (`overlay_transcript`, which the Talking
-worker writes in the original take's time when the media lanes are on), never the caption cues:
-after a cleanup cut those are on the cut clock. The take's length is the one speaker clip's. The
-full-screen card windows and the placement come from the edit a chat turn would see now (the saved
-Talking variant with the fresh draft head over it, `resolve_editor_base`), whose cards are on the
-video's clock: the speaker's cleanup cut and every pause (her inserted clips, scenes as their own
-part) move them off the take's seconds. `scene_placement.Clock` (KRI-1715) maps between the two:
-the ideas see every card on the take's clock, and a scene is placed on the video's. Every card's window is taken, on top of the video or full screen: a Save
+**One clock** (KRI-1773). The scene set works on the speech clock (`scene_placement.Clock`): the
+video's own seconds with each pause (her inserted clips, scenes as their own part) folded to its
+point. A cover never runs across a pause, so its length on this clock is its length in the video,
+and a pause placed while a scene renders moves no window on it. The words are the take's own
+transcript (`overlay_transcript`, which the Talking worker writes in the original take's time when
+the media lanes are on), never the caption cues. `load_take` moves them onto the speech clock once
+(`Clock.words`, through the speaker's cleanup cut) and drops every word the cut removed: a removed
+pause has none, and a repeat's first try never reaches the proposer or the designer. The take's
+length is the one speaker clip's, cut. The full-screen card windows and the placement come from the
+edit a chat turn would see now (the saved Talking variant with the fresh draft head over it,
+`resolve_editor_base`), whose cards are on the video's clock and cross the pauses only
+(`Clock.taken`, `Clock.to_video`). A scene's passage is the words the video plays under its window,
+held inside it, so the scene (its passage's span) never runs past its card. A scene designed before
+the first video (KRI-1716) is on the clip's own seconds: a poll that places it after the video
+moves its start through the cut once and keeps its designed length (`_onto_speech`). A scene designed after the video records `clock: speech` in its `frame_check` ask; one without it was designed by a release before KRI-1773 on the take's own seconds, and a poll after the deploy moves both ends of its window through the cut, where that release would have placed it. Every card's window is taken, on top of the video or full screen: a Save
 refuses a full-screen card that overlaps any card (`overlay_apply.validate_fullscreen_constraints`),
 and the chat compiler calls that same function on every card an op touches (KRI-1731), so a placement
 or a chat `add_overlay` the Save would refuse is refused before any draft is written. The replay fixture puts its cues a second early, as after a cut, and a loader that read them would
@@ -160,7 +167,8 @@ object is every route's answer.
 - `passed` is an idea the creator did not pick. `undone` is a scene taken out again.
 - `own: true` rows are the creator's own prompt: `quote` is empty and the times are `null`. The
   backend places them.
-- Times are seconds on the take clock (see `docs/pipelines/scene-ideas.md`).
+- Times are seconds on the speech clock (the video's seconds, KRI-1773; before the first video the
+  clip's own), see `docs/pipelines/scene-ideas.md`.
 - `frames` (KRI-1732, additive: a build that does not read it ignores it, and rows written before
   it read as `null` and `[]`) says what the frame check did to the scene the card shows: `pass`,
   `remade` (its first render failed and was designed again), `fallback` (her own words after two
@@ -214,19 +222,23 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   server finds the row. A card whose set was trimmed (past 8 sets) cannot be changed.
 - **Edit prompt and Try again** design again (`design_scene`) for the words under the card's window
   as the draft holds it now, so a card the creator moved gets a scene for its new passage. The window
-  is on the video's clock; `scene_placement.card_window` maps it back onto the take's
-  (`Clock.to_original`, KRI-1715), where the words are. Try again
+  is on the video's clock; `scene_placement.card_window` maps it onto the speech clock
+  (`Clock.to_speech`), where the words are, so the new scene lasts as long as the card. Try again
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
   Try again also tells the designer the scene the card shows (`earlier_scene`: its background
   type, node and part kinds, and its words under `untrusted`) and asks for a clearly different
-  one. Its remake after a failed frame check keeps that. Edit prompt, a make, and a scene an
-  older schema made send none, so their requests are byte-identical to before.
+  one. A remake after a failed frame check keeps that context.
+- **Edit prompt** gives the designer the full revised prompt, the earlier prompt and the previous
+  drawing when readable. The creator can ask for a new design or refer to the old one. Only the
+  current brief and the existing sources can support facts. Repeating the drawing, even with
+  renamed nodes, or ignoring an explicit transparent background triggers a repair. If the repair
+  fails, the card keeps its earlier scene and the editor reopens with the failed prompt.
 - **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
   fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
   (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
   segment row too. Changing one needs remove, then add, so the pause takes the new length.
-- **Frames** (KRI-1732). Edit prompt and Try again are looked at, remade and fall back like a make;
-  the card keeps the earlier scene until the new one is ready. An Edit words render is read by
+- **Frames** (KRI-1732). The frame check can request a remake. A revised prompt never falls
+  back to a transcript slide. When model review is enabled, it also checks for missing details. An Edit words render is read by
   the pixels only: with no designer to remake her words, a fail fails the change
   (`scene_frames_failed`) and the earlier scene stays.
 - **Edit words** renders the stored document with her words and calls no model. The edited document

@@ -68,6 +68,7 @@ class VisualMediaPlacement(BaseModel):
     # the device). Omitted while None, so every placement that predates it keeps its bytes.
     editor_style: VisualEditorStyle | None = None
     authored_source_crop: bool = False
+    scene_alpha: Literal[True] | None = None
 
     @model_validator(mode="after")
     def window(self):
@@ -82,6 +83,8 @@ class VisualMediaPlacement(BaseModel):
         payload = handler(self)
         if not self.authored_source_crop:
             payload.pop("authored_source_crop", None)
+        if self.scene_alpha is None:
+            payload.pop("scene_alpha", None)
         if self.editor_style is None:
             payload.pop("editor_style", None)
         return payload

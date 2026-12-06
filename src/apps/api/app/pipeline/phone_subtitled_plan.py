@@ -134,6 +134,7 @@ from app.pipeline.phone_subtitled_lanes import (
 )
 from app.pipeline.silence_cut import CutPlan
 from app.services.phone_sources import (
+    SCENE_ALPHA_SUFFIX,
     PhoneSourceBinding,
     PhoneVisualBinding,
     require_bound_visual,
@@ -1923,6 +1924,7 @@ def _compile_fullscreen_track(
                 rate=1,
                 volume=0,
                 visual_placement=VisualMediaPlacement(
+                    scene_alpha=True if visual.gcs_path.endswith(SCENE_ALPHA_SUFFIX) else None,
                     order=1,
                     window_start=window_start,
                     window_end=window_end,
@@ -1998,6 +2000,7 @@ def _compile_video_overlay_clip(
         transform=MediaTransform(rotation_degrees=card.rotation_deg),
         volume=0,
         visual_placement=VisualMediaPlacement(
+            scene_alpha=True if visual.gcs_path.endswith(SCENE_ALPHA_SUFFIX) else None,
             order=order,
             width_fraction=width_frac,
             x_fraction=x_frac,

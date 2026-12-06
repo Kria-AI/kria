@@ -13282,6 +13282,38 @@
         }
       }
     },
+    "Update Kria to use transparent scenes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere Kria, um transparente Szenen zu verwenden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şeffaf sahneleri kullanmak için Kria’yı güncelle."
+          }
+        }
+      }
+    },
+    "Kria couldn’t apply the requested changes. Your original scene is still in place." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria konnte die Änderungen nicht umsetzen. Deine ursprüngliche Szene bleibt erhalten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria istediğin değişiklikleri uygulayamadı. Önceki sahnen hâlâ yerinde."
+          }
+        }
+      }
+    },
     "Couldn’t make a new version." : {
       "localizations" : {
         "de" : {

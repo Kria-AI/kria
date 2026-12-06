@@ -5402,7 +5402,7 @@ enum EditorOpenIntent { case warm, open }
                             generation: visual.sourceGeneration ?? document.revision.baseGeneration)
                         // The phone export keeps every picture's alpha, so a cut-out looks the same before the Save as
                         // after it (the saved card's pool asset says `preserve_alpha`).
-                        resolved.preserveAlpha = visual.kind == "image"
+                        resolved.preserveAlpha = visual.kind == "image" || path(card).hasSuffix(".scene-alpha.mp4")
                         cardMediaByPath[path(card)] = resolved
                     } else {
                         cardMediaUnreadable.insert(path(card))

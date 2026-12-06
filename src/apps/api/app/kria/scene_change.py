@@ -53,8 +53,8 @@ Failure list (written before the code; ``tests/routes/test_scene_change.py`` run
   C17 Try again tells the designer the scene the card shows (its background, node and part
       kinds, and its words under ``untrusted``) and asks for a clearly different one, for the
       same prompt, passage, card and window. The designer's own repair turn keeps the ask.
-  C18 Edit prompt, Edit words and a first make tell the designer no earlier scene: their
-      requests are byte-identical to the ones sent before Try again learned it.
+  C18 Edit prompt supplies the previous brief and design as context, separate from Try again.
+      A failed edit keeps the existing asset and the requested prompt for another attempt.
   C19 a scene whose stored document cannot be read (an older schema, or an empty one) is tried
       again as before: designed with no earlier scene, never refused for it.
   C20 a second Try again is told about the scene the card shows now (the first Try again's), not
@@ -306,6 +306,8 @@ def _spec(row: dict[str, Any], change: dict[str, Any], rec: dict[str, Any]) -> S
         from_operation_id=uuid.UUID(change["from_operation_id"]),
         prompt=change["prompt"],
         prompt_by_creator=change["prompt_by_creator"],
+        previous_prompt=change["from_prompt"],
+        alpha_supported=change.get("alpha_supported", False),
         title=row["title"],
         words=tuple((key, text) for key, text in change["words"] or []),
         # A changed scene may make the pictures she agreed to when she picked it (KRI-1714).
@@ -454,6 +456,8 @@ def _add_change(
         raise HTTPException(409, "This scene is still changing")
     if str(body.operation_id) != row["operation_id"]:
         raise HTTPException(409, "This scene changed since you opened it")
+    from app.services.generated_scenes import scene_alpha_client_supported  # noqa: PLC0415
+
     prompt = body.prompt if body.kind == "prompt" else row["prompt"]
     change = {
         "id": str(change_id),
@@ -466,6 +470,7 @@ def _add_change(
         "words": sorted([key, text] for key, text in body.edits().items()) or None,
         "from_operation_id": row["operation_id"],
         "from_prompt": row["prompt"],
+        "alpha_supported": scene_alpha_client_supported(),
         "from_frames": [row.get("frames"), row.get("frames_codes") or []],
         "operation_id": None,
         "error_code": None,

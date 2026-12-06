@@ -9500,13 +9500,17 @@ def _native_editor_assets(
             }
         )
     from app.agents._schemas.media_overlay import validate_overlay_gcs_path  # noqa: PLC0415
+    from app.services.generated_scenes import require_scene_alpha_client  # noqa: PLC0415
+    from app.services.phone_sources import SCENE_ALPHA_SUFFIX  # noqa: PLC0415
 
     # The phone compositor draws a picture's alpha itself. `media_overlay_alpha_enabled`
     # guards only the cloud renderer's PNG-normalize + rgba composite path.
     keeps_alpha = (
         variant.get("render_destination") == "device" or settings.media_overlay_alpha_enabled
     )
-    for card in rows(variant.get("media_overlays")):
+    overlay_cards = rows(variant.get("media_overlays"))
+    require_scene_alpha_client(overlay_cards)
+    for card in overlay_cards:
         if not isinstance(card, dict):
             continue
         path = card.get("src_gcs_path")
@@ -9518,13 +9522,14 @@ def _native_editor_assets(
             url = sign_url(path, PLAYBACK_URL_TTL_MIN)
         except Exception:  # noqa: BLE001
             continue
+        scene_alpha = path.endswith(SCENE_ALPHA_SUFFIX)
         assets.append(
             {
                 "id": card_id,
                 "kind": "media_overlay",
                 "media_id": "overlay-" + hashlib.sha256(path.encode()).hexdigest(),
                 "source_url": url,
-                "preserve_alpha": card.get("kind") == "image" and keeps_alpha,
+                "preserve_alpha": scene_alpha or (card.get("kind") == "image" and keeps_alpha),
             }
         )
     from app.services.phone_editor_sources import editor_visual_bindings  # noqa: PLC0415
@@ -12091,8 +12096,10 @@ def prepare_editor_commit(
     )
     variant = _find_variant(job, variant_id)
     if variant is not None:
+        from app.services.generated_scenes import require_scene_alpha_client
         from app.services.split_screen_editor import require_split_screen_commit
 
+        require_scene_alpha_client(payload.media_overlays)
         require_split_screen_commit(variant, payload)
         _require_render_affecting_mutation_allowed(
             job, variant, allow_authored=payload.editor_state_version in (1, 2)

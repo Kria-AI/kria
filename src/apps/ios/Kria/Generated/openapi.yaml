@@ -16901,6 +16901,15 @@
             "title": "Pre Crop",
             "type": "boolean"
           },
+          "scene_alpha": {
+            "default": null,
+            "enum": [
+              true
+            ],
+            "nullable": true,
+            "title": "Scene Alpha",
+            "type": "boolean"
+          },
           "width_fraction": {
             "default": null,
             "maximum": 1,
