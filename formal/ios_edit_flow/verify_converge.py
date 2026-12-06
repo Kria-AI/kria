@@ -15,7 +15,7 @@ Steps (all must pass):
 
 Usage: python3 formal/ios_edit_flow/verify_converge.py [--resync]
   --resync  rewrite converge-source-map.json (only after re-reading Converge.tla)
-Env:   TLA2TOOLS (tla2tools.jar v1.8.0), JAVA (java 11+ binary); same lookup as verify.py
+Env:   TLA2TOOLS (tla2tools.jar v1.7.4), JAVA (java 11+ binary); same lookup as verify.py
 Exit:  0 PASS, 1 FAIL, 3 PASS with drift to review
 """
 

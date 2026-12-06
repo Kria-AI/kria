@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.152.0] - 2026-12-06
+
+### Fixed
+- fix(autoplace): stop paid re-analysis of accepted generated images (KRI-1726) (#2686) <!-- release-pr: 2686 -->
+
+## [0.91.151.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for the iPhone render models (KRI-1724) (#2706) <!-- release-pr: 2706 -->
+
+## [0.91.150.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for kria_turns and resync coverage (KRI-1724) (#2692) <!-- release-pr: 2692 -->
+
+## [0.91.149.0] - 2026-12-06
+
+### Changed
+- docs(ci): why main-push iOS Mac-minutes rose after KRI-1534 (KRI-1762) (#2699) <!-- release-pr: 2699 -->
+
+## [0.91.148.0] - 2026-12-06
+
+### Changed
+- docs(ci): live before/after for the Mac rule and API shards (KRI-1548) (#2679) <!-- release-pr: 2679 -->
+
+## [0.91.147.0] - 2026-12-05
+
+### Changed
+- Fix Talking draft preview with a video background (#2705) <!-- release-pr: 2705 -->
+
+## [0.91.146.0] - 2026-12-05
+
+### Changed
+- feat(overlays): clearer planned pictures, and real photos for named people and places (KRI-1761, KRI-1763) (#2680) <!-- release-pr: 2680 -->
+
 ## [0.91.145.0] - 2026-12-05
 
 ### Changed

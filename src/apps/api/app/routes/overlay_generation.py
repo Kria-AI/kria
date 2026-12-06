@@ -1,15 +1,17 @@
-"""Native review plans: a paid Gemini planning call that never generates images or edits video."""
+"""Native review plans (a paid Gemini planning call that never generates images or edits video)
+and the free real-photo lookup for the people and places a plan names."""
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.agents._runtime import RunContext
 from app.agents.overlay_generation import LEGACY_PLANNED_OVERLAYS
 from app.auth import CurrentUser, KriaClientProtocol, NativeClient
+from app.config import settings
 from app.database import get_db, sync_session
 from app.kria import overlay_set
 from app.kria.overlay_set import OverlayComposeBody, OverlaySetEvent, OverlaySetOpen
@@ -19,15 +21,26 @@ from app.services.ai_usage_headers import paid_call_headers
 from app.services.overlay_generation import (
     OverlayPlanRequest,
     OverlayPlanResponse,
+    PhotoKind,
     generate_overlay_plan,
     overlay_plan_capacity,
+    photo_overlays_supported,
 )
+from app.services.photo_options import PhotoOptionsResponse, photo_options
 
 router = APIRouter()
 thread_router = APIRouter()
 
 
-def _plan_sync(user_id, item_id, body, locale, attribution, max_overlays=LEGACY_PLANNED_OVERLAYS):
+def _plan_sync(
+    user_id,
+    item_id,
+    body,
+    locale,
+    attribution,
+    max_overlays=LEGACY_PLANNED_OVERLAYS,
+    photos=False,
+):
     try:
         with sync_session() as db:
             return generate_overlay_plan(
@@ -37,6 +50,7 @@ def _plan_sync(user_id, item_id, body, locale, attribution, max_overlays=LEGACY_
                 item_id=item_id,
                 body=body,
                 max_overlays=max_overlays,
+                photos=photos,
                 ctx=RunContext(
                     creator_id=str(user_id),
                     plan_item_id=str(item_id),
@@ -73,7 +87,33 @@ async def overlay_plan(
         request.headers.get("accept-language"),
         attribution,
         overlay_plan_capacity(client_protocol),
+        photo_overlays_supported(client_protocol),
     )
+
+
+def _require_owned_item(user_id, item_id):
+    try:
+        with sync_session() as db:
+            generated_media.owned_item(db, user_id, item_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@router.get("/{item_id}/photo-options", response_model=PhotoOptionsResponse)
+async def item_photo_options(
+    item_id: uuid.UUID,
+    user: CurrentUser,
+    name: Annotated[str, Query(min_length=1, max_length=100)],
+    kind: PhotoKind,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+):
+    """Real photos of one named person or place. Free: it only reads Wikimedia."""
+    _native(native_client, client_protocol)
+    if not settings.photo_overlays_enabled:
+        raise HTTPException(404, "Photos are unavailable")
+    await run_in_threadpool(_require_owned_item, user.id, item_id)
+    return PhotoOptionsResponse(name=name, options=await photo_options(name, kind))
 
 
 @thread_router.post("/{thread_id}/overlay-sets", response_model=OverlaySetEvent)

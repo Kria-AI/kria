@@ -23,6 +23,13 @@ struct OverlayPlanRequest: Encodable, Sendable {
     }
 }
 
+/// The named real person or place a picture row is about (KRI-1763). Such a row offers real photos.
+struct PhotoSubject: Codable, Equatable, Sendable {
+    enum Kind: String, Codable, Sendable { case person, place }
+    let name: String
+    let kind: Kind
+}
+
 struct OverlayProposal: Codable, Identifiable, Sendable {
     enum Kind: String, Codable, Sendable { case image, text; case libraryAsset = "library_asset" }
     let id: String
@@ -37,14 +44,31 @@ struct OverlayProposal: Codable, Identifiable, Sendable {
     var yFrac: Double
     var scale: Double
     let reason: String
+    var photoSubject: PhotoSubject? = nil
+
+    var offersPhotos: Bool { kind == .image && photoSubject != nil }
 
     func sourceRegistrationID(assetID: String) -> UUID {
-        let identity = "kria.overlay-source/" + id + "/" + assetID
+        Self.stableID("kria.overlay-source/" + id + "/" + assetID)
+    }
+
+    /// The id of this row's further picture `key`: the same on every retry of the same pick.
+    func partID(_ key: String) -> UUID {
+        Self.stableID("kria.overlay-part/" + id + "/" + key)
+    }
+
+    private static func stableID(_ identity: String) -> UUID {
         var bytes = Array(SHA256.hash(data: Data(identity.utf8)).prefix(16))
         bytes[6] = (bytes[6] & 0x0f) | 0x80
         bytes[8] = (bytes[8] & 0x3f) | 0x80
         return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
                            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+
+    /// This row's placement over part of its window, under `id`.
+    func part(id: String, startS: Double, endS: Double) -> OverlayProposal {
+        OverlayProposal(id: id, kind: kind, title: title, prompt: prompt, text: text, assetID: assetID, startS: startS, endS: endS,
+                        xFrac: xFrac, yFrac: yFrac, scale: scale, reason: reason, photoSubject: photoSubject)
     }
 
     func isValid(duration: Double) -> Bool {
@@ -60,6 +84,21 @@ struct OverlayProposal: Codable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, kind, title, prompt, text, scale, reason
         case assetID = "asset_id", startS = "start_s", endS = "end_s", xFrac = "x_frac", yFrac = "y_frac"
+        case photoSubject = "photo_subject"
+    }
+}
+
+extension OverlayProposal {
+    init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try c.decode(String.self, forKey: .id), kind: try c.decode(Kind.self, forKey: .kind),
+                  title: try c.decode(String.self, forKey: .title), prompt: try c.decode(String.self, forKey: .prompt),
+                  text: try c.decode(String.self, forKey: .text), assetID: try c.decodeIfPresent(String.self, forKey: .assetID),
+                  startS: try c.decode(Double.self, forKey: .startS), endS: try c.decode(Double.self, forKey: .endS),
+                  xFrac: try c.decode(Double.self, forKey: .xFrac), yFrac: try c.decode(Double.self, forKey: .yFrac),
+                  scale: try c.decode(Double.self, forKey: .scale), reason: try c.decode(String.self, forKey: .reason),
+                  // A subject this build cannot read leaves an ordinary AI picture row, never a failed plan.
+                  photoSubject: (try? c.decodeIfPresent(PhotoSubject.self, forKey: .photoSubject)) ?? nil)
     }
 }
 

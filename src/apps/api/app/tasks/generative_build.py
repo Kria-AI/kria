@@ -82,6 +82,9 @@ from app.kria.plan_blocks import (
     decided_block as _decided_plan_block,
 )
 from app.kria.plan_blocks import (
+    emit_deciding as _emit_deciding_plan_blocks,
+)
+from app.kria.plan_blocks import (
     emit_phone_recipe_blocks as _emit_phone_plan_blocks,
 )
 from app.kria.plan_blocks import (
@@ -10997,11 +11000,15 @@ def _run_phone_subtitled_job(
         with tempfile.TemporaryDirectory(
             prefix="nova_phone_subtitled_", ignore_cleanup_errors=True
         ) as tmpdir:
+            # KRI-1765: the feed hears each slow step as it starts (no lock held here);
+            # the decisions themselves are reported once the device request is pinned.
+            _emit_deciding_plan_blocks(job_id, "clips")
             ingest = _ingest_clips(clip_paths_gcs, tmpdir, job_id=job_id)
             clip_metas = ingest["clip_metas"]
             clip_id_to_local = ingest["clip_id_to_local"]
             clip_id_to_gcs = ingest["clip_id_to_gcs"]
             probe_map = ingest["probe_map"]
+            _emit_deciding_plan_blocks(job_id, "captions")
 
             if self_narrated:
                 # Re-verify the REAL archetype resolution post-ingest -- the
@@ -12369,6 +12376,9 @@ def _run_phone_subtitled_job(
                 if cut_plan is not None and cut_plan.removed
                 else [(0.0, float(binding.original.duration_s))]
             )
+            if talking_title_text:
+                # KRI-1765: text placement against the face comes next.
+                _emit_deciding_plan_blocks(job_id, "title")
             # KRI-827: "no text on her face or on the plate" -- the creator's marked
             # object, tracked over the speaker's kept span; captions move off it first so
             # every other text is placed against where the captions really are.
