@@ -1010,6 +1010,22 @@
         }
       }
     },
+    "%@ · “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ · „%@“"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ · “%@”"
+          }
+        }
+      }
+    },
     "%@ – %@" : {
       "localizations" : {
         "de" : {
@@ -2366,6 +2382,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%lld satırın kendi animasyonu var. Tüm altyazıları değiştirmek bunların yerine geçer."
+          }
+        }
+      }
+    },
+    "%lld locked visuals keep their animation." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld gesperrte Elemente behalten ihre Animation."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kilitli %lld görselin animasyonu korunur."
           }
         }
       }
@@ -3948,6 +3980,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "2 panel"
+          }
+        }
+      }
+    },
+    "3 clips" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 Clips"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "3 klip"
           }
         }
       }
@@ -5919,6 +5967,22 @@
         }
       }
     },
+    "Add visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bildmaterial hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel ekle"
+          }
+        }
+      }
+    },
     "Add voiceover" : {
       "localizations" : {
         "de" : {
@@ -6724,6 +6788,38 @@
         }
       }
     },
+    "All visuals (%lld)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Elemente (%lld)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tüm görseller (%lld)"
+          }
+        }
+      }
+    },
+    "All your visuals are in the video." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein gesamtes Bildmaterial ist im Video."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tüm görsellerin videoda."
+          }
+        }
+      }
+    },
     "Allow Photos access to save these slides, or use Share to save them in Files." : {
       "localizations" : {
         "de" : {
@@ -6768,6 +6864,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Zaten bu gönderide."
+          }
+        }
+      }
+    },
+    "Already in video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bereits im Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zaten videoda"
           }
         }
       }
@@ -6958,6 +7070,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Analiz ediliyor…"
+          }
+        }
+      }
+    },
+    "Animated scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animierte Szene"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animasyonlu sahne"
           }
         }
       }
@@ -7954,6 +8082,22 @@
         }
       }
     },
+    "Back to Visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zurück zu visuellen Medien"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellere dön"
+          }
+        }
+      }
+    },
     "Back to chat" : {
       "localizations" : {
         "de" : {
@@ -8714,6 +8858,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Devam ederek Kria’nın Koşullarını ve Gizlilik Politikasını kabul etmiş olursun."
+          }
+        }
+      }
+    },
+    "Cached" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Im Cache"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önbellekte"
           }
         }
       }
@@ -9508,6 +9668,12 @@
         }
       }
     },
+    "Change your prompt to make a new image." : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Ändere deinen Prompt, um ein neues Bild zu erstellen." } },
+        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Yeni bir görsel oluşturmak için istemini değiştir." } }
+      }
+    },
     "Change" : {
       "localizations" : {
         "de" : {
@@ -10184,6 +10350,22 @@
         }
       }
     },
+    "Checking the original sound…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Originalton wird geprüft…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Orijinal ses kontrol ediliyor…"
+          }
+        }
+      }
+    },
     "Checking video formats…" : {
       "localizations" : {
         "de" : {
@@ -10440,6 +10622,22 @@
         }
       }
     },
+    "Choose a time" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zeitpunkt wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zaman seç"
+          }
+        }
+      }
+    },
     "Choose a video format first" : {
       "localizations" : {
         "de" : {
@@ -10614,6 +10812,22 @@
         }
       }
     },
+    "Choose from saved visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aus gespeichertem Bildmaterial wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kayıtlı görsellerden seç"
+          }
+        }
+      }
+    },
     "Choose how you create." : {
       "localizations" : {
         "de" : {
@@ -10738,6 +10952,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflar veya Dosyalar'dan fotoğraf ya da video seç."
+          }
+        }
+      }
+    },
+    "Choose pictures to place" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bilder zum Platzieren auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerleştirilecek görselleri seç"
           }
         }
       }
@@ -10998,6 +11228,22 @@
         }
       }
     },
+    "Choose which part of this video plays" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wähl, welcher Teil dieses Videos abgespielt wird"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videonun hangi bölümünün oynayacağını seç"
+          }
+        }
+      }
+    },
     "Choose your video type" : {
       "localizations" : {
         "de" : {
@@ -11026,6 +11272,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Seçiliyor"
+          }
+        }
+      }
+    },
+    "Choosing the music" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Musik auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Müzik seçimi"
           }
         }
       }
@@ -12187,6 +12449,22 @@
         }
       }
     },
+    "Completed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abgeschlossen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamamlandı"
+          }
+        }
+      }
+    },
     "Confirmation code" : {
       "localizations" : {
         "de" : {
@@ -12263,6 +12541,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sığdır"
+          }
+        }
+      }
+    },
+    "Content skeleton" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Platzhalter"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İçerik iskeleti"
           }
         }
       }
@@ -12876,6 +13170,22 @@
         }
       }
     },
+    "Couldn’t finish" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abschluss fehlgeschlagen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamamlanamadı"
+          }
+        }
+      }
+    },
     "Couldn’t load the current script. Try again when connected." : {
       "localizations" : {
         "de" : {
@@ -12972,6 +13282,38 @@
         }
       }
     },
+    "Update Kria to use transparent scenes." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktualisiere Kria, um transparente Szenen zu verwenden."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şeffaf sahneleri kullanmak için Kria’yı güncelle."
+          }
+        }
+      }
+    },
+    "Kria couldn’t apply the requested changes. Your original scene is still in place." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria konnte die Änderungen nicht umsetzen. Deine ursprüngliche Szene bleibt erhalten."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kria istediğin değişiklikleri uygulayamadı. Önceki sahnen hâlâ yerinde."
+          }
+        }
+      }
+    },
     "Couldn’t make a new version." : {
       "localizations" : {
         "de" : {
@@ -13036,6 +13378,22 @@
         }
       }
     },
+    "Couldn’t open this visual. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Bildmaterial konnte nicht geöffnet werden. Versuche es erneut."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel açılamadı. Tekrar dene."
+          }
+        }
+      }
+    },
     "Couldn’t paste" : {
       "localizations" : {
         "de" : {
@@ -13064,6 +13422,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Katmanlar yerleştirilemedi. %@"
+          }
+        }
+      }
+    },
+    "Couldn’t place these visuals. Try again or choose a time." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Bildmaterial konnte nicht platziert werden. Versuche es erneut oder wähle einen Zeitpunkt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görseller yerleştirilemedi. Tekrar dene veya zaman seç."
           }
         }
       }
@@ -13676,6 +14050,22 @@
         }
       }
     },
+    "Create an animated scene about" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erstelle eine animierte Szene zu folgendem Thema:"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şu konuda animasyonlu bir sahne oluştur:"
+          }
+        }
+      }
+    },
     "Create event" : {
       "localizations" : {
         "de" : {
@@ -13927,6 +14317,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Çapraz geçiş"
+          }
+        }
+      }
+    },
+    "Current" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuell"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mevcut"
           }
         }
       }
@@ -15279,6 +15685,22 @@
         }
       }
     },
+    "Drag the box to choose which part plays. Timing sets how long it shows." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zieh das Feld, um den abgespielten Teil zu wählen. Das Timing legt fest, wie lange er zu sehen ist."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hangi bölümün oynayacağını seçmek için kutuyu sürükle. Ne kadar görüneceğini Zamanlama belirler."
+          }
+        }
+      }
+    },
     "Drag the box to slide it. Drag an edge to make it longer or shorter." : {
       "localizations" : {
         "de" : {
@@ -16056,6 +16478,22 @@
         }
       }
     },
+    "Edit content" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inhalt bearbeiten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İçeriği düzenle"
+          }
+        }
+      }
+    },
     "Edit image" : {
       "localizations" : {
         "de" : {
@@ -16196,6 +16634,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sesi düzenle"
+          }
+        }
+      }
+    },
+    "Edit scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Szene bearbeiten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sahneyi düzenle"
           }
         }
       }
@@ -16912,6 +17366,22 @@
         }
       }
     },
+    "Example" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beispiel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Örnek"
+          }
+        }
+      }
+    },
     "Example edits" : {
       "localizations" : {
         "de" : {
@@ -17296,6 +17766,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Başarısız, tekrar dene. %@"
+          }
+        }
+      }
+    },
+    "Fast" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schnell"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hızlı"
           }
         }
       }
@@ -17761,6 +18247,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Doğru an bulunuyor…"
+          }
+        }
+      }
+    },
+    "Finding your best moments" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Beste Momente finden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En iyi anların seçimi"
           }
         }
       }
@@ -18402,6 +18904,22 @@
         }
       }
     },
+    "From Photos or Files" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aus Fotos oder Dateien"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fotoğraflar veya Dosyalar’dan"
+          }
+        }
+      }
+    },
     "From your Photos" : {
       "localizations" : {
         "de" : {
@@ -18657,6 +19175,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Medya oluşturma bu hesap için kullanılamıyor."
+          }
+        }
+      }
+    },
+    "Generate pictures" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bilder generieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel oluştur"
           }
         }
       }
@@ -19807,6 +20341,22 @@
         }
       }
     },
+    "In video · %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Video · %lld"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoda · %lld"
+          }
+        }
+      }
+    },
     "In visual animation %@" : {
       "localizations" : {
         "de" : {
@@ -19899,6 +20449,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yoğunluk"
+          }
+        }
+      }
+    },
+    "Interrupted" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unterbrochen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kesintiye uğradı"
           }
         }
       }
@@ -22536,6 +23102,22 @@
         }
       }
     },
+    "Library" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mediathek"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşiv"
+          }
+        }
+      }
+    },
     "Line" : {
       "localizations" : {
         "de" : {
@@ -22742,6 +23324,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dinliyorum…"
+          }
+        }
+      }
+    },
+    "Live creation" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Live-Erstellung"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Canlı oluşturma"
           }
         }
       }
@@ -23256,6 +23854,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Çekimlerine bakılıyor"
+          }
+        }
+      }
+    },
+    "Looking through your clips…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clips werden gesichtet…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliplerine bakılıyor…"
           }
         }
       }
@@ -24388,6 +25002,22 @@
         }
       }
     },
+    "More tools" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Weitere Werkzeuge"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diğer araçlar"
+          }
+        }
+      }
+    },
     "Motion" : {
       "comment" : "Tab title in an editor panel",
       "extractionState" : "manual",
@@ -25162,6 +25792,22 @@
         }
       }
     },
+    "New" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni"
+          }
+        }
+      }
+    },
     "New chat" : {
       "localizations" : {
         "de" : {
@@ -25302,6 +25948,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sonraki klip"
+          }
+        }
+      }
+    },
+    "Next example" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nächstes Beispiel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonraki örnek"
           }
         }
       }
@@ -25512,6 +26174,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu videoya uyan bir giriş stili yok."
+          }
+        }
+      }
+    },
+    "No matching spoken line." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Keine passende gesprochene Stelle."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Konuşmada eşleşen bir ifade yok."
           }
         }
       }
@@ -25805,6 +26483,22 @@
         }
       }
     },
+    "No timed speech is available." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Für die Sprache fehlen Zeitangaben."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zaman bilgisi olan konuşma bulunamadı."
+          }
+        }
+      }
+    },
     "No translated line" : {
       "localizations" : {
         "de" : {
@@ -25849,6 +26543,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflar’da video yok"
+          }
+        }
+      }
+    },
+    "No visuals in this video yet." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In diesem Video gibt es noch kein Bildmaterial."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videoya henüz görsel eklenmedi."
           }
         }
       }
@@ -28026,6 +28736,22 @@
         }
       }
     },
+    "Partial results" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Teilergebnisse"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kısmi sonuçlar"
+          }
+        }
+      }
+    },
     "Partly done" : {
       "localizations" : {
         "de" : {
@@ -29100,6 +29826,38 @@
         }
       }
     },
+    "Place %lld in video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld im Video platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld görseli videoya yerleştir"
+          }
+        }
+      }
+    },
+    "Place at playhead" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "An der Abspielposition platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oynatma noktasına yerleştir"
+          }
+        }
+      }
+    },
     "Place text at the bottom" : {
       "localizations" : {
         "de" : {
@@ -29176,6 +29934,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kliplerini şarkıya yerleştir"
+          }
+        }
+      }
+    },
+    "Placed %lld of %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld platziert"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld görselden %1$lld tanesi yerleştirildi"
           }
         }
       }
@@ -30576,6 +31350,22 @@
         }
       }
     },
+    "Preview reveal" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschau einblenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önizleme geçişi"
+          }
+        }
+      }
+    },
     "Preview shows your last render. Your fix appears after Save." : {
       "localizations" : {
         "de" : {
@@ -30880,6 +31670,22 @@
         }
       }
     },
+    "Previous example" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorheriges Beispiel"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önceki örnek"
+          }
+        }
+      }
+    },
     "Previous line" : {
       "localizations" : {
         "de" : {
@@ -31072,6 +31878,22 @@
         }
       }
     },
+    "Proposed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschlag"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önerilen"
+          }
+        }
+      }
+    },
     "Proposed direction" : {
       "localizations" : {
         "de" : {
@@ -31165,6 +31987,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Arkana bir fotoğraf veya video koy"
+          }
+        }
+      }
+    },
+    "Putting your clips together" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clips zusammenfügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kliplerin birleştirilmesi"
           }
         }
       }
@@ -34408,6 +35246,22 @@
         }
       }
     },
+    "Review picture" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild prüfen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görseli incele"
+          }
+        }
+      }
+    },
     "Review picture for slide %lld" : {
       "comment" : "Review an AI picture idea for a numbered carousel slide, before generating",
       "localizations" : {
@@ -34517,6 +35371,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Güncellenen videoyu gözden geçir"
+          }
+        }
+      }
+    },
+    "Review visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Medien prüfen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görselleri incele"
           }
         }
       }
@@ -34715,6 +35585,22 @@
         }
       }
     },
+    "Save and edit scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Szene sichern und bearbeiten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydet ve sahneyi düzenle"
+          }
+        }
+      }
+    },
     "Save and exit" : {
       "localizations" : {
         "de" : {
@@ -34823,6 +35709,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflar’a kaydet"
+          }
+        }
+      }
+    },
+    "Save to Visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Bildmaterial speichern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellere kaydet"
           }
         }
       }
@@ -37556,6 +38458,22 @@
         }
       }
     },
+    "Slow" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Langsam"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yavaş"
+          }
+        }
+      }
+    },
     "Slower" : {
       "localizations" : {
         "de" : {
@@ -38880,6 +39798,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Birkaç klipsle başla."
+          }
+        }
+      }
+    },
+    "Start with the ferry and keep the original sound." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fang mit der Fähre an und behalte den Originalton bei."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vapurla başla ve orijinal sesi koru."
           }
         }
       }
@@ -41099,6 +42033,22 @@
         }
       }
     },
+    "That moment is already occupied." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Zeitpunkt ist bereits belegt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O anda başka bir görsel var."
+          }
+        }
+      }
+    },
     "That photo or video isn’t available anymore. Choose another or Reset." : {
       "localizations" : {
         "de" : {
@@ -42444,6 +43394,22 @@
         }
       }
     },
+    "The selection changed. Choose the visuals again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Auswahl hat sich geändert. Wähle die Elemente erneut aus."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seçim değişti. Görselleri yeniden seç."
+          }
+        }
+      }
+    },
     "The server rejected this request. Edit it and review the current source or script before generating again." : {
       "localizations" : {
         "de" : {
@@ -42764,6 +43730,22 @@
         }
       }
     },
+    "The video is full." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Video ist kein Platz mehr."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoda yer kalmadı."
+          }
+        }
+      }
+    },
     "The whole video can’t be split." : {
       "localizations" : {
         "de" : {
@@ -42936,6 +43918,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu geçişler klipleri bir bölümün dışına taşırdı. Önce bölümü uzat."
+          }
+        }
+      }
+    },
+    "Thinking" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nachdenken"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Düşünüyor"
           }
         }
       }
@@ -44783,18 +45781,18 @@
         }
       }
     },
-    "This scene’s words can’t be edited. Edit its prompt or try again instead." : {
+    "This scene was made by an older version of Kria. You can edit its prompt." : {
       "localizations" : {
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Der Text dieser Szene kann nicht bearbeitet werden. Bearbeite stattdessen den Prompt oder versuch es noch einmal."
+            "value" : "Diese Szene stammt aus einer älteren Kria-Version. Du kannst ihren Prompt bearbeiten."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Bu sahnenin yazıları düzenlenemiyor. Bunun yerine istemini düzenle ya da tekrar dene."
+            "value" : "Bu sahne Kria’nın eski bir sürümüyle oluşturuldu. İstemini düzenleyebilirsin."
           }
         }
       }
@@ -45391,6 +46389,22 @@
         }
       }
     },
+    "This visual" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Element"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu görsel"
+          }
+        }
+      }
+    },
     "This visual couldn’t be added. Try again." : {
       "localizations" : {
         "de" : {
@@ -45455,6 +46469,22 @@
         }
       }
     },
+    "This visual has changed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Element wurde geändert."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu görsel değişti."
+          }
+        }
+      }
+    },
     "This visual is read-only in this edit." : {
       "localizations" : {
         "de" : {
@@ -45467,6 +46497,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu görsel, bu düzenlemede salt okunur."
+          }
+        }
+      }
+    },
+    "This visual is unavailable." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieses Bildmaterial ist nicht verfügbar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu görsel kullanılamıyor."
           }
         }
       }
@@ -46569,6 +47615,38 @@
         }
       }
     },
+    "Trim video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Video kürzen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoyu kes"
+          }
+        }
+      }
+    },
+    "Trimmed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gekürzt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kesildi"
+          }
+        }
+      }
+    },
     "Trimming cuts your video to match." : {
       "localizations" : {
         "de" : {
@@ -46581,6 +47659,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kırpınca videon buna uyacak şekilde kesilir."
+          }
+        }
+      }
+    },
+    "Trim…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kürzen …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kes…"
           }
         }
       }
@@ -47050,6 +48144,22 @@
         }
       }
     },
+    "Unknown progress" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unbestimmte Dauer"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Belirsiz ilerleme"
+          }
+        }
+      }
+    },
     "Unmute" : {
       "localizations" : {
         "de" : {
@@ -47353,6 +48463,22 @@
         }
       }
     },
+    "Update preview" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschau aktualisieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önizlemeyi güncelle"
+          }
+        }
+      }
+    },
     "Update progress" : {
       "localizations" : {
         "de" : {
@@ -47493,6 +48619,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Önizleme güncelleniyor – önceki sürüm gösteriliyor."
+          }
+        }
+      }
+    },
+    "Updating preview…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vorschau wird aktualisiert…"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Önizleme güncelleniyor…"
           }
         }
       }
@@ -47878,6 +49020,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Güvenli alana sığması için daha küçük bir altyazı boyutu veya yaygın bir hizalama seç."
+          }
+        }
+      }
+    },
+    "Use again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeniden kullan"
           }
         }
       }
@@ -48740,6 +49898,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Alışılmış yer"
+          }
+        }
+      }
+    },
+    "Version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sürüm"
           }
         }
       }
@@ -50145,6 +51319,22 @@
         }
       }
     },
+    "Working progress" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fortschritt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İşlem ilerlemesi"
+          }
+        }
+      }
+    },
     "Would post" : {
       "localizations" : {
         "de" : {
@@ -51213,6 +52403,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Düzenlemen değişti. Eklemeden önce yeni bir önizleme oluştur. Önceki önizlemeler korunuyor."
+          }
+        }
+      }
+    },
+    "Your edit changed. Place saved pictures from Visuals to match the new timing." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Schnitt hat sich geändert. Platziere gespeicherte Bilder über das Bildmaterial neu."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kurgu değişti. Yeni zamanlamaya uydurmak için kayıtlı görselleri Görseller’den yerleştir."
+          }
+        }
+      }
+    },
+    "Your edit is ready" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dein Video ist fertig"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Videon hazır"
           }
         }
       }
@@ -52847,6 +54069,22 @@
         }
       }
     },
+    "Your work is still here." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deine Arbeit ist noch da."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Çalışman hâlâ burada."
+          }
+        }
+      }
+    },
     "Your workspace couldn’t open." : {
       "localizations" : {
         "de" : {
@@ -53093,6 +54331,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Yakınlaştır"
+          }
+        }
+      }
+    },
+    "Zoom and animation work on a picture on top of the video. Set Display to Overlay to animate this one." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zoom und Animation gehen bei einem Bild über dem Video. Stell „Anzeige“ auf „Einblendung“, um dieses zu animieren."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yakınlaştırma ve animasyon, videonun üstündeki görsellerde çalışır. Bunu canlandırmak için Gösterim'i Katman yap."
           }
         }
       }
@@ -53853,6 +55107,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "·"
+          }
+        }
+      }
+    },
+    "—" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "—"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "—"
           }
         }
       }

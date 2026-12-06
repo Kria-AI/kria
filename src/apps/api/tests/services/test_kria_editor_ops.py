@@ -374,6 +374,50 @@ def test_visual_media_snapshot_exposes_only_safe_removable_media(monkeypatch):
     assert "legacy" not in json.dumps(snapshot)
 
 
+def test_chat_reuses_a_source_and_animates_exact_placements(monkeypatch):
+    variant = _variant()
+    _enable_visuals(monkeypatch, variant)
+    monkeypatch.setattr(
+        "app.services.kria_editor_ops._editor_capabilities",
+        lambda *_: {"visual_blocks": True, "visual_block_style": True},
+    )
+    variant["visual_blocks"] = [_media_block(), _media_block("other")]
+    job = _job(variant)
+    reuse = {"op": "reuse_visual", "target_ids": ["media-1"], "at_s": 2.0}
+    first = compile_editor_ops(job, variant, [reuse]).payload.model_dump(
+        mode="json", exclude_none=True
+    )["visual_blocks"]
+    repeated = compile_editor_ops(job, variant, [reuse]).payload.model_dump(
+        mode="json", exclude_none=True
+    )["visual_blocks"]
+    assert first == repeated
+    assert len(first) == 3
+    new_id = first[-1]["id"]
+    assert new_id not in {"media-1", "other"}
+    assert first[-1]["asset_id"] == first[0]["asset_id"]
+    assert first[-1]["start_s"] == 2.0
+    variant["visual_blocks"] = first
+    ops = [
+        {"op": "animate_visuals", "target_ids": [new_id], "phase": "loop", "preset_id": "pulse"},
+        {
+            "op": "animate_visuals",
+            "target_ids": [new_id, "media-1"],
+            "phase": "entrance",
+            "preset_id": "fade",
+        },
+    ]
+    blocks = compile_editor_ops(job, variant, ops).payload.model_dump(
+        mode="json", exclude_none=True
+    )["visual_blocks"]
+    assert blocks[-1]["editor_style"]["animation"]["loop"] == "pulse"
+    assert blocks[0]["editor_style"]["animation"]["entrance"] == "fade"
+    assert blocks[1] == first[1]
+    with pytest.raises(KriaEditorOpError):
+        compile_editor_ops(job, variant, [dict(ops[0], target_ids=[new_id, "gone"])])
+    with pytest.raises(KriaEditorOpError):
+        compile_editor_ops(job, variant, [dict(reuse, at_s=8)])
+
+
 def test_remove_visual_media_preserves_every_unrelated_lane(monkeypatch):
     from app.agents._schemas.visual_block import validate_visual_blocks
     from app.services.kria_editor_ops import project_editor_draft

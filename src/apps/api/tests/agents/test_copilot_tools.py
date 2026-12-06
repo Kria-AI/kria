@@ -51,6 +51,16 @@ _OPEN_VIDEO = {
     "editor_ops_version": 2,
     "allowed_op_families": ["all", "text", "visual_media"],
     "label_facts": True,
+    "visual_library": [{"id": "upload-1", "kind": "video"}],
+    "visual_media_actions": [
+        "review_library_visuals",
+        "request_new_picture",
+        "request_visual_variation",
+        "reuse_visual",
+        "animate_visuals",
+        "crop_visual",
+        "trim_visual",
+    ],
 }
 _OPEN_SLIDES = {**_OPEN_VIDEO, "surface": SLIDE_POST_SURFACE}
 

@@ -7,6 +7,7 @@ import ImageIO
 
 struct RecipeVideoLayer: @unchecked Sendable {
     let trackID: CMPersistentTrackID?
+    var maskTrackID: CMPersistentTrackID? = nil
     let image: CIImage?
     var transform: CGAffineTransform
     let start: Double
@@ -237,7 +238,7 @@ final class RecipeVideoInstruction: NSObject, AVVideoCompositionInstructionProto
         self.text = text
         self.textStore = textStore
         self.canvas = CGRect(origin: .zero, size: canvas)
-        self.requiredSourceTrackIDs = layers.compactMap(\.trackID).map { NSNumber(value: $0) }
+        self.requiredSourceTrackIDs = layers.flatMap { [$0.trackID, $0.maskTrackID].compactMap { $0 } }.map { NSNumber(value: $0) }
     }
     /// This instruction painting only `part` of the scene around the framed speaker. The speaker slice and the
     /// part above it draw on a clear canvas; the part above drops the text-behind-subject matte, whose mask would be
@@ -714,7 +715,17 @@ class RecipeVideoCompositor: NSObject, AVVideoCompositing, @unchecked Sendable {
             // again and visibly brightens the source before any effect.
             // The buffer's YCbCr matrix still controls YUV decoding.
             let graded = layer.look == .goldenHour ? try GoldenHourGrade.apply(to: buffer) : buffer
-            return CIImage(cvPixelBuffer: graded, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+            let color = CIImage(cvPixelBuffer: graded, options: [.colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!])
+            guard let maskID = layer.maskTrackID else { return color }
+            guard let maskBuffer = request.sourceFrame(byTrackID: maskID) else {
+                throw MediaEngineError.missingAsset(String(maskID))
+            }
+            // Coverage is linear data, independent of the colour track's transfer function.
+            let mask = CIImage(cvPixelBuffer: maskBuffer, options: [.colorSpace: NSNull()])
+            return color.applyingFilter("CIBlendWithMask", parameters: [
+                kCIInputMaskImageKey: mask,
+                kCIInputBackgroundImageKey: CIImage(color: .clear).cropped(to: color.extent)
+            ]).cropped(to: color.extent)
         }
         return layer.image
     }

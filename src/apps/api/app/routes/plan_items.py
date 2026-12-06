@@ -7904,6 +7904,7 @@ async def editor_commit_item(
     every other 4xx/5xx (409 stale head, 426 client update, 503, ...) logs
     ``editor_commit_refused``.
     """
+    owner_id = user.id  # Rollback expires the authenticated user.
     try:
         return await _editor_commit_item(item_id, variant_id, body, user, db, native_client)
     except HTTPException as exc:
@@ -7937,7 +7938,7 @@ async def editor_commit_item(
                     "code": code,
                     "recovery": _editor_commit_problem_recovery(code),
                     "current_base_generation": await _current_base_generation(
-                        item_id, variant_id, user.id, db
+                        item_id, variant_id, owner_id, db
                     ),
                 },
             },
@@ -10005,6 +10006,8 @@ async def _delete_verified_pool_upload(
 
 
 class PoolAssetOut(BaseModel):
+    generation_prompt: str | None = None
+    generated_scene: bool = False
     generation: str | None = None
     library_asset_id: uuid.UUID | None = None
     library_source_id: uuid.UUID | None = None
@@ -10184,7 +10187,13 @@ def _asset_out(asset: PlanItemAsset, *, deduped: bool = False) -> PoolAssetOut:
         if media_status == "pending"
         else "failed"
     )
+    from app.services.generated_image_grounding import is_generated  # noqa: PLC0415
+    from app.services.generated_scenes import is_generated_scene  # noqa: PLC0415
+
+    prompt = analysis.get("generation_prompt")
     return PoolAssetOut(
+        generation_prompt=prompt if is_generated(analysis) and isinstance(prompt, str) else None,
+        generated_scene=is_generated_scene(analysis),
         generation=str(asset.gcs_generation) if asset.gcs_generation else None,
         library_asset_id=getattr(asset, "library_asset_id", None),
         library_source_id=getattr(asset, "library_source_id", None),
@@ -11077,8 +11086,37 @@ async def list_pool_assets(
         reservations.append(
             PoolReservationCapacity(reservation_id=str(row.id), release_at=release_at)
         )
+    # Keep the full editing prompt private to the library. Only the short grounding
+    # description belongs in analysis, which also feeds placement and telemetry.
+    from app.models import GeneratedMediaOperation
+    from app.services.generated_image_grounding import is_generated
+
+    generated = [a.id for a in assets if a.kind == "image" and is_generated(a.analysis)]
+    prompts = (
+        dict(
+            (
+                await db.execute(
+                    select(
+                        GeneratedMediaOperation.asset_id,
+                        GeneratedMediaOperation.request_metadata["creator_prompt"].astext,
+                    ).where(
+                        GeneratedMediaOperation.user_id == user.id,
+                        GeneratedMediaOperation.plan_item_id == item.id,
+                        GeneratedMediaOperation.capability == "image",
+                        GeneratedMediaOperation.asset_id.in_(generated),
+                    )
+                )
+            ).all()
+        )
+        if generated
+        else {}
+    )
+    results = [_asset_out(a) for a in assets]
+    for asset, result in zip(assets, results, strict=True):
+        if prompt := prompts.get(asset.id):
+            result.generation_prompt = prompt
     return PoolAssetsResponse(
-        assets=[_asset_out(a) for a in assets],
+        assets=results,
         occupied_assets=len(capacity_rows),
         active_reservations=reservations,
     )

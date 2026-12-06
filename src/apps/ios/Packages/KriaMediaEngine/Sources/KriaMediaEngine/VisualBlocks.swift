@@ -3,7 +3,9 @@ import Foundation
 public struct VisualMediaPlacement: Codable, Equatable, Sendable {
     public enum Motion: String, Codable, Sendable { case none, zoomIn = "zoom_in", zoomOut = "zoom_out", panLeft = "pan_left", panRight = "pan_right" }
     public var order: Int
+    public var authoredSourceCrop: Bool?
     public var editorStyle: VisualEditorStyle?
+    public var sceneAlpha: Bool?
     public var contain: Bool
     public var focalX: Double
     public var focalY: Double

@@ -47,7 +47,7 @@ struct ReviewerSignInView: View {
                     Task { await submit() }
                 } label: {
                     if isSubmitting {
-                        ProgressView().frame(maxWidth: .infinity)
+                        KriaActivity(size: 20).frame(maxWidth: .infinity)
                     } else {
                         Text("Sign in").frame(maxWidth: .infinity)
                     }

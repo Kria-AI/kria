@@ -18,12 +18,15 @@ failure is ``unverified`` too.
 from __future__ import annotations
 
 import json
+import queue
 import subprocess
 import sys
+import tempfile
+import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Literal, Protocol
+from typing import IO, Any, Literal, Protocol
 
 from app.pipeline.render_geometry import NormalizedBox
 
@@ -31,11 +34,18 @@ STEP_S = 0.1
 # A lost anchor protects the nearest good box grown by this much (canvas-agnostic,
 # source-normalized): the object cannot have gone far in a few tenths of a second.
 _LOST_PAD = 0.08
-# Sized for a loaded worker, not a laptop: a 6 s window (61 anchors) tracks in ~2.3 s
-# locally but timed out at the old 4 s + 0.06 s/anchor budget on a 4-way CI runner, and a
-# timeout is "unverified" (never clear), so a tight budget silently drops the creator's ask.
-_TIMEOUT_BASE_S = 8.0
-_TIMEOUT_PER_ANCHOR_S = 0.2
+# The worker's budget follows its progress, not a wall-clock estimate (KRI-1739). It is
+# stopped once it has said nothing (no anchor, no decode heartbeat) for `_STALL_S`, or at
+# `_MAX_TIMEOUT_S` in all. Before its first line it gets `_START_S`: the interpreter and
+# OpenCV load, open and seek are one long step on a cold or starved machine (at 10% CPU
+# on an overloaded Mac one start went 20 s quiet), unlike tracking, which speaks per step.
+# A busy machine makes the tracker slow but steady; a broken one goes quiet. The old
+# 8 s + 0.2 s/anchor estimate stopped a 6 s window (61 anchors, ~3 s on an idle laptop)
+# at 53 anchors on a loaded 4-vCPU CI runner, and a timeout is "unverified" (never
+# clear), so an estimate drops the creator's ask exactly when the worker is busy -- a
+# throttled shared-CPU Fly worker as much as a CI runner.
+_START_S = 45.0
+_STALL_S = 20.0
 _MAX_TIMEOUT_S = 90.0
 
 TrackStatus = Literal["tracked", "unverified", "failed"]
@@ -112,6 +122,101 @@ def _union(a: NormalizedBox, b: NormalizedBox) -> NormalizedBox:
     )
 
 
+def _worker_command(clip_path: str, spec: Mapping[str, Any]) -> list[str]:
+    return [sys.executable, "-m", "app.pipeline.object_track_worker", clip_path, json.dumps(spec)]
+
+
+@dataclass(frozen=True)
+class _WorkerRun:
+    stdout: str
+    returncode: int | None  # None when the budget stopped it
+    stderr_tail: str
+    timed_out: bool
+    stalled: bool  # stopped for saying nothing (else: the total budget)
+
+
+def _run_worker(
+    command: list[str], *, start_s: float, stall_s: float, budget_s: float
+) -> _WorkerRun:
+    """Run the worker reading its lines as they come; stop (and reap) it once it has said
+    nothing for ``start_s`` before its first line or ``stall_s`` after one, or has run
+    ``budget_s`` in all. What it said is kept."""
+    lines: queue.Queue[str | None] = queue.Queue()
+
+    def pump(stream: IO[str]) -> None:
+        for line in stream:
+            lines.put(line)
+        lines.put(None)
+
+    said: list[str] = []
+    timed_out = stalled = False
+    # stderr goes to a file, never a pipe nobody reads: OpenCV / FFmpeg warnings on a
+    # damaged file would fill the pipe and block the worker, which would read as a hang.
+    with tempfile.TemporaryFile() as stderr_file:
+        with subprocess.Popen(  # noqa: S603 - our own module, argv list
+            command,
+            stdout=subprocess.PIPE,
+            stderr=stderr_file,
+            text=True,
+            errors="replace",
+        ) as process:
+            assert process.stdout is not None
+            reader = threading.Thread(target=pump, args=(process.stdout,), daemon=True)
+            reader.start()
+            deadline = time.monotonic() + max(0.01, budget_s)
+            try:
+                while True:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        timed_out = True
+                        break
+                    quiet_s = stall_s if said else start_s
+                    try:
+                        line = lines.get(timeout=min(quiet_s, left))
+                    except queue.Empty:
+                        timed_out, stalled = True, quiet_s < left
+                        break
+                    if line is None:
+                        break
+                    said.append(line)
+                if not timed_out:
+                    # EOF is not the exit: a worker that closes stdout and stays alive is
+                    # held to the same quiet window and deadline while it exits.
+                    left = deadline - time.monotonic()
+                    quiet_s = stall_s if said else start_s
+                    try:
+                        process.wait(timeout=max(0.0, min(quiet_s, left)))
+                    except subprocess.TimeoutExpired:
+                        timed_out, stalled = True, quiet_s < left
+            except BaseException:
+                # Celery's soft time limit (or any error) raised while waiting: never
+                # leave the worker running, as `subprocess.run` never did.
+                process.kill()
+                raise
+            if timed_out:
+                process.kill()
+            returncode = process.wait()
+            # The lines it wrote just before it was stopped still count.
+            reader.join(timeout=5.0)
+            while True:
+                try:
+                    line = lines.get_nowait()
+                except queue.Empty:
+                    break
+                if line is not None:
+                    said.append(line)
+        stderr_file.seek(0, 2)
+        stderr_file.seek(max(0, stderr_file.tell() - 200))
+        stderr_tail = stderr_file.read().decode("utf-8", "replace")
+    return _WorkerRun(
+        stdout="".join(said),
+        returncode=None if timed_out else returncode,
+        stderr_tail=stderr_tail,
+        timed_out=timed_out,
+        stalled=stalled,
+    )
+
+
 def track_object(
     clip_path: str,
     *,
@@ -124,15 +229,14 @@ def track_object(
     end_s: float,
     timeout_s: float | None = None,
 ) -> ObjectTrack:
-    """Follow the marked object over source seconds [start_s, end_s] at `STEP_S`."""
+    """Follow the marked object over source seconds [start_s, end_s] at `STEP_S`.
+
+    ``timeout_s`` is a hard cap on the whole run (and its quiet windows); without it the
+    worker runs while it keeps making progress, up to `_MAX_TIMEOUT_S`."""
     start_s, end_s = max(0.0, float(start_s)), max(0.0, float(end_s))
     count = max(1, int(round((end_s - start_s) / STEP_S)) + 1)
     anchors_s = [round(start_s + index * STEP_S, 3) for index in range(count)]
-    budget = (
-        float(timeout_s)
-        if timeout_s is not None
-        else min(_MAX_TIMEOUT_S, _TIMEOUT_BASE_S + _TIMEOUT_PER_ANCHOR_S * count)
-    )
+    budget = float(timeout_s) if timeout_s is not None else _MAX_TIMEOUT_S
     spec = {
         "seed_t_s": float(seed_t_s),
         "box": [seed_box.left, seed_box.top, seed_box.right, seed_box.bottom],
@@ -146,31 +250,26 @@ def track_object(
         "seed_box": seed_box,
     }
     started = time.monotonic()
-    timed_out = False
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "app.pipeline.object_track_worker", clip_path, json.dumps(spec)],
-            capture_output=True,
-            text=True,
-            timeout=max(0.01, budget),
-            check=False,
-        )
-        stdout, returncode = result.stdout or "", result.returncode
-        stderr = result.stderr or ""
-    except subprocess.TimeoutExpired as exc:
-        timed_out = True
-        raw = exc.stdout
-        stdout = raw.decode() if isinstance(raw, bytes) else (raw or "")
-        returncode, stderr = None, ""
+    run = _run_worker(
+        _worker_command(clip_path, spec),
+        start_s=min(_START_S, budget),
+        stall_s=min(_STALL_S, budget),
+        budget_s=budget,
+    )
+    timed_out, returncode = run.timed_out, run.returncode
     anchors: list[TrackAnchor] = []
     summary: dict[str, Any] = {}
-    for line in stdout.splitlines():
+    for line in run.stdout.splitlines():
         try:
             payload = json.loads(line)
         except json.JSONDecodeError:
             continue
+        if not isinstance(payload, dict):
+            continue
         if payload.get("done"):
             summary = payload
+            continue
+        if "at_s" not in payload:  # a heartbeat ({"progress": frame}): life, not an anchor
             continue
         raw_box = payload.get("box")
         box = NormalizedBox(*[float(v) for v in raw_box]) if raw_box else None
@@ -195,8 +294,9 @@ def track_object(
     }
     if timed_out:
         receipt["timed_out"] = True
+        receipt["stalled"] = run.stalled
     if summary.get("error") or (returncode not in (0, None)):
-        receipt["worker_error"] = str(summary.get("error") or stderr[-200:] or returncode)
+        receipt["worker_error"] = str(summary.get("error") or run.stderr_tail or returncode)
     if not any(a.status == "tracked" for a in anchors):
         status: TrackStatus = "failed"
     elif timed_out or lost or missing or receipt.get("worker_error"):

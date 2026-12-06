@@ -134,6 +134,7 @@ from app.pipeline.phone_subtitled_lanes import (
 )
 from app.pipeline.silence_cut import CutPlan
 from app.services.phone_sources import (
+    SCENE_ALPHA_SUFFIX,
     PhoneSourceBinding,
     PhoneVisualBinding,
     require_bound_visual,
@@ -1764,7 +1765,7 @@ def _compile_overlay_track(
             fingerprint=AssetFingerprint(hex=visual.sha256, byte_count=visual.byte_count),
         )
         width_frac, x_frac, y_frac = _card_placement(card, visual, canvas)
-        crop = _strip_source_crop(card, visual, canvas)
+        crop = None if card.source_crop else _strip_source_crop(card, visual, canvas)
         if crop is not None:
             width_frac, x_frac = card.strip.scale, card.strip.x_frac
             if card.strip.y_frac is not None:
@@ -1790,8 +1791,9 @@ def _compile_overlay_track(
                     fade_in=card.fade and crop is None,
                     fade_out=card.fade and crop is None,
                     editor_style=card.placement_style(),
+                    authored_source_crop=card.source_crop is not None,
                 ),
-                source_crop=crop,
+                source_crop=card.source_crop or crop,
             )
         )
     return TimelineTrack(id="subtitled-overlays", kind="overlay", clips=clips), has_video
@@ -1922,12 +1924,15 @@ def _compile_fullscreen_track(
                 rate=1,
                 volume=0,
                 visual_placement=VisualMediaPlacement(
+                    scene_alpha=True if visual.gcs_path.endswith(SCENE_ALPHA_SUFFIX) else None,
                     order=1,
                     window_start=window_start,
                     window_end=window_end,
                     fade_in=card.fade,
                     fade_out=card.fade,
+                    authored_source_crop=card.source_crop is not None,
                 ),
+                source_crop=card.source_crop,
             )
         )
         previous_end = window_end
@@ -1980,7 +1985,7 @@ def _compile_video_overlay_clip(
         orientation_degrees=visual.orientation_degrees,
     )
     width_frac, x_frac, y_frac = _card_placement(card, visual, canvas)
-    crop = _strip_source_crop(card, visual, canvas)
+    crop = None if card.source_crop else _strip_source_crop(card, visual, canvas)
     if crop is not None:
         width_frac, x_frac = card.strip.scale, card.strip.x_frac
         if card.strip.y_frac is not None:
@@ -1995,6 +2000,7 @@ def _compile_video_overlay_clip(
         transform=MediaTransform(rotation_degrees=card.rotation_deg),
         volume=0,
         visual_placement=VisualMediaPlacement(
+            scene_alpha=True if visual.gcs_path.endswith(SCENE_ALPHA_SUFFIX) else None,
             order=order,
             width_fraction=width_frac,
             x_fraction=x_frac,
@@ -2005,8 +2011,9 @@ def _compile_video_overlay_clip(
             fade_in=card.fade and crop is None,
             fade_out=card.fade and crop is None,
             editor_style=card.placement_style(),
+            authored_source_crop=card.source_crop is not None,
         ),
-        source_crop=crop,
+        source_crop=card.source_crop or crop,
     )
 
 

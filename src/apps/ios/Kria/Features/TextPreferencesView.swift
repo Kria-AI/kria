@@ -313,7 +313,7 @@ struct TextPreferencesView: View {
                     if model.learningHistoryReset { Text("Learning history reset.") }
                 }.plainRow()
             }
-            if model.isWorking && model.memory == nil { ProgressView("Loading preferences").plainRow() }
+            if model.isWorking && model.memory == nil { KriaContentSkeleton(layout: .rows, label: "Loading preferences").plainRow() }
         }
         .listStyle(.plain)
         .listRowSpacing(0)
@@ -687,7 +687,7 @@ struct TextPreferencesView: View {
                     Task { await model.save(writes) }
                 } label: {
                     HStack {
-                        if model.isWorking { ProgressView() }
+                        if model.isWorking { KriaActivity(size: 20) }
                         Text(model.isWorking ? String(localized: "Saving…") : String(localized: "Save preferences")).frame(maxWidth: .infinity)
                     }
                 }

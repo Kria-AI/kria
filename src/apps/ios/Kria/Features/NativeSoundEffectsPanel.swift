@@ -211,7 +211,7 @@ struct NativeSfxLibraryView: View {
 
     @ViewBuilder private var content: some View {
         if session.soundEffectCatalogLoading && session.soundEffectCatalog.isEmpty {
-            ProgressView("Loading sounds…").frame(maxWidth: .infinity, minHeight: 44)
+            KriaContentSkeleton(layout: .rows, label: "Loading sounds…").frame(maxWidth: .infinity, minHeight: 44)
         } else if session.soundEffectCatalog.isEmpty {
             stateCard(title: String(localized: "Sounds couldn’t load"), detail: String(localized: "Your added sounds are still in this edit."), button: String(localized: "Try again"), id: "native-editor-sfx-retry-catalog") {
                 Task { await session.loadSoundEffectCatalog() }

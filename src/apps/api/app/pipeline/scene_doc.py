@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import Annotated, Any, Literal
 
@@ -24,6 +24,7 @@ CANVAS_W = 1080
 CANVAS_H = 1920
 MIN_SCENE_FRAMES = 60
 MAX_SCENE_FRAMES = 240
+MAX_SCENE_S = MAX_SCENE_FRAMES / SCENE_FPS
 MAX_PRIMITIVES = 96
 MAX_TEXT_PRIMITIVES = 24
 MAX_GROUP_DEPTH = 3
@@ -380,6 +381,10 @@ Part = PitchPart | ListPart | BigNumberPart | RoutePart | ComparisonPart
 GroupNode.model_rebuild()
 
 
+class TransparentBackground(_Model):
+    type: Literal["transparent"]
+
+
 class SolidBackground(_Model):
     type: Literal["solid"]
     color: Color
@@ -408,7 +413,11 @@ class FieldBackground(_Model):
 
 
 Background = Annotated[
-    SolidBackground | GradientBackground | PictureBackground | FieldBackground,
+    SolidBackground
+    | GradientBackground
+    | PictureBackground
+    | FieldBackground
+    | TransparentBackground,
     Field(discriminator="type"),
 ]
 
@@ -878,6 +887,13 @@ def compile_primitives(doc: SceneDoc) -> list[ScenePrimitive]:
     root = ([_IDENTITY] * duration, [1.0] * duration)
     for index, node in enumerate(doc.nodes):
         _compile_node(node, f"nodes.{index}", root, duration, fills, out, generated=False)
+    if isinstance(doc.background, TransparentBackground):
+        # Enforce this after part expansion so stored designs and generated
+        # labels also leave the footage visible between glyphs.
+        for index, primitive in enumerate(out):
+            text = primitive.node
+            if isinstance(text, TextNode) and text.backing is not None:
+                out[index] = replace(primitive, node=text.model_copy(update={"backing": None}))
     return out
 
 

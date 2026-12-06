@@ -232,6 +232,21 @@ def manifest_text(job) -> str:  # noqa: ANN001
 # ── P1: the accepted image is the only photo chat is offered ─────────────────────────
 
 
+def test_library_save_can_use_an_accepted_version_with_suggestions_off(talking, monkeypatch):
+    from app.services import client_protocol
+
+    accepted = make_image(talking, "red", accepted=True)
+    monkeypatch.setattr(settings, "kria_suggestion_generated_overlay_enabled", False)
+    monkeypatch.setattr(
+        client_protocol, "current_client_features", lambda: {"visualLibraryEditing"}
+    )
+    monkeypatch.setattr(generated_media, "generated_images_available", lambda *args: True)
+    assert pool_rows(talking) == [], "turning off suggestions keeps the chat suggestion pool closed"
+    job = load_job(talking)
+    prep = commit(job, talking, media_overlays=[card(accepted, path_of(accepted))])
+    assert prep["render_destination"] == "device" and str(accepted) in pinned_ids(job)
+
+
 def test_p1_only_an_accepted_generated_image_is_offered_and_placeable(talking):  # noqa: ANN001
     accepted = make_image(talking, "red", accepted=True)
     unaccepted = make_image(talking, "blue", accepted=False)

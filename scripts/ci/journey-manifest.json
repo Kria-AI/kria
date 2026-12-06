@@ -3020,16 +3020,26 @@
     {
       "id": "native-generated-overlay-review",
       "needs_native": true,
-      "api_tests": "tests/services/test_guided_timeline_equivalence.py tests/services/test_kria_editor_guided_timeline.py tests/tasks/test_carousel_timed_lane_projection.py tests/pipeline/carousel/test_segment_kill_switch.py tests/agents/test_credit_plan_contracts.py tests/routes/test_overlay_thread_events.py",
+      "api_tests": "tests/services/test_visual_library_placement.py tests/services/test_guided_timeline_equivalence.py tests/services/test_kria_editor_guided_timeline.py tests/tasks/test_carousel_timed_lane_projection.py tests/pipeline/carousel/test_segment_kill_switch.py tests/agents/test_credit_plan_contracts.py tests/routes/test_overlay_thread_events.py",
       "xctests": [
+        "KriaUITests/NativeVisualTrimUITests/testPhoneRenderedVideoOffersCropTrimAndBackToVisuals",
+        "KriaUITests/OverlayGenerationUITests/testPlaceSavedPicturesFromVisualsAndUndoBatch",
+        "KriaUITests/OverlayGenerationUITests/testGermanPlacementWithLargeText",
+        "KriaUITests/OverlayGenerationUITests/testTurkishPlacementWithLargeText",
         "KriaTests/OverlayGenerationTests/testTransparentFixtureOverlayExportsAtItsPlannedWindow",
         "KriaTests/OverlayGenerationTests/testAppliedNumberKeepsAuthoredTimeSurvivesReopenAndUndoesOnce",
         "KriaTests/OverlayGenerationTests/testUnsavedChangeRejectsAPlanWithoutAddingAnything",
         "KriaUITests/OverlayGenerationUITests/testVisualsPlansAndAddsAnEditableNumberOverlay",
         "KriaUITests/OverlayGenerationUITests/testInlineImageApprovalUsesNormalVisualControlsUndoAndSavedReopen",
-        "KriaUITests/OverlayGenerationUITests/testNewLookCanBeAddedAfterAcceptedSourceRegistrationResponseIsLost"
+        "KriaUITests/OverlayGenerationUITests/testGeneratedPictureRemainsSelectedAfterSourceRegistrationResponseIsLost"
       ],
       "paths": [
+        "src/apps/api/app/services/visual_library_placement.py",
+        "src/apps/api/prompts/edit_copilot_visual_uses.txt",
+        "src/apps/api/tests/fixtures/request_following/threads/action_visual_library_edits__reuse.json",
+        "src/apps/api/tests/services/test_visual_library_placement.py",
+        "scripts/ios/visual-library-placement-e2e.py",
+        "src/apps/api/tests/fixtures/request_following/threads/action_visual_trim.json",
         "src/apps/api/app/agents/overlay_generation.py",
         "src/apps/api/app/routes/overlay_generation.py",
         "src/apps/api/app/kria/overlay_set.py",
@@ -3991,6 +4001,23 @@
         "src/apps/ios/Tests/KriaTests/NativeOverlayCardStyleTests.swift",
         "src/apps/ios/Tests/KriaTests/DeviceTalkingCardStyleRenderE2ETests.swift",
         "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/PlacedCardStyleTests.swift"
+      ]
+    },
+    {
+      "id": "kri-1771-visual-block-style",
+      "needs_native": true,
+      "api_tests": "tests/routes/test_phone_visual_block_style.py tests/routes/test_phone_editor_media.py",
+      "xctests": [
+        "KriaTests/NativeVisualBlockStyleTests/testAnimationOpensOnAnAddedPhotoOnlyWhereTheServerOffersIt",
+        "KriaTests/NativeVisualBlockStyleTests/testFadeInAndSlideOutAreSavedReopenAndUndoAsOneStepEach",
+        "KriaTests/NativeVisualBlockStyleTests/testThePreviewPlacesTheAnimatedBlockExactlyLikeTheServer"
+      ],
+      "paths": [
+        "src/apps/api/app/pipeline/phone_editor_visuals.py",
+        "src/apps/api/tests/routes/test_phone_visual_block_style.py",
+        "tests/fixtures/visual-block-style-parity/v1.json",
+        "src/apps/ios/Tests/KriaTests/NativeVisualBlockStyleTests.swift",
+        "src/apps/ios/Packages/KriaMediaEngine/Tests/KriaMediaEngineTests/VisualBlockStyleTests.swift"
       ]
     },
     {

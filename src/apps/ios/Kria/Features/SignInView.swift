@@ -149,7 +149,7 @@ struct SignInView: View {
             } label: {
                 HStack(spacing: 10) {
                     if busyProvider == .google {
-                        ProgressView().controlSize(.small)
+                        KriaActivity(size: 16)
                     } else {
                         GoogleGlyph()
                     }
@@ -173,7 +173,7 @@ struct SignInView: View {
                     signInLocally()
                 } label: {
                     HStack(spacing: 10) {
-                        if busyProvider == .local { ProgressView().controlSize(.small) }
+                        if busyProvider == .local { KriaActivity(size: 16) }
                         Text("Continue with local account")
                     }
                     .frame(maxWidth: .infinity)

@@ -30,7 +30,7 @@ struct CameraRollBenchmarkView: View {
                     .accessibilityIdentifier("camera-roll-benchmark-choose")
                     .disabled(running)
                     if running {
-                        ProgressView("Reading selected metadata…")
+                        KriaWorkStatus(title: String(localized: "Reading selected metadata…"))
                         Button("Cancel") { measurement?.cancel() }
                     }
                 }

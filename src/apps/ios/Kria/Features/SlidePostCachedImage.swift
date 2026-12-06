@@ -3,10 +3,7 @@ import OSLog
 import SwiftUI
 import UIKit
 
-/// A slide photo backed by `SlidePostImageCache`. Identity is the asset id, so a new signed URL for the
-/// same photo never reloads it, and switching slides shows the new image in the same frame when it is
-/// cached. While a miss loads, the already-cached thumbnail is shown blurred (blur-up) instead of a
-/// spinner; the spinner (`loadingIdentifier`) appears only when there is nothing at all to show.
+/// A signed URL refresh keeps the cached image. A preview miss can still show its thumbnail.
 struct SlidePostCachedImage: View {
     let assetID: String
     let variant: SlidePostImageCache.Variant
@@ -14,7 +11,7 @@ struct SlidePostCachedImage: View {
     /// Called once when the signed URL turned out to be expired; refresh the asset URLs there.
     var onExpired: (() async -> Void)? = nil
     var loadingIdentifier: String? = nil
-    var showsSpinner = true
+    var showsLoading = true
     var showsRetry = false
     var cache: SlidePostImageCache = .shared
     /// Exposes `slidepost-preview-image` with value `<assetID>|full` or `<assetID>|blur` so UI tests can see
@@ -42,6 +39,7 @@ struct SlidePostCachedImage: View {
 
     var body: some View {
         let full = resolved()
+        let needsLook = lookPreset != "none" || fit != nil || tilt != nil
         let lookIdentity = "\(assetID)|\(lookPreset)|\(fit?.rawValue ?? "fill")|\(tilt.map { "\($0.rotationDeg)|\($0.zoom)|\($0.backdrop)" } ?? "-")|\(lookCanvas.width)x\(lookCanvas.height)|\(crop.map { "\($0.x),\($0.y),\($0.width),\($0.height)" } ?? "-")|\(full.map { ObjectIdentifier($0).debugDescription } ?? "missing")"
         ZStack {
             if let full {
@@ -55,7 +53,7 @@ struct SlidePostCachedImage: View {
                     Text("Look preview unavailable").font(KriaFont.body(12))
                         .padding(8).background(KriaColor.paper, in: Capsule())
                 }
-            } else if variant == .preview, let thumb = cache.cachedImage(assetID: assetID, variant: .thumb) {
+            } else if !failed, variant == .preview, let thumb = cache.cachedImage(assetID: assetID, variant: .thumb) {
                 Image(uiImage: thumb).resizable().scaledToFill().blur(radius: 10)
             } else if failed {
                 VStack(spacing: 8) {
@@ -66,14 +64,23 @@ struct SlidePostCachedImage: View {
                             .buttonStyle(KriaSecondaryButtonStyle())
                     }
                 }
-            } else if showsSpinner {
-                ProgressView().modifier(OptionalIdentifier(id: loadingIdentifier))
+            } else if showsLoading {
+                KriaColor.fill
+            }
+        }
+        .overlay {
+            if showsLoading, !failed, variant == .preview, url != nil,
+               full == nil || (needsLook && !lookFailed && (lookedImage == nil || lookedIdentity != lookIdentity)) {
+                KriaLoadingGradient(treatment: .previewEdge(cornerRadius: 12))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Preparing preview")
+                    .modifier(OptionalIdentifier(id: loadingIdentifier))
             }
         }
         .task(id: taskID) { await load() }
         .task(id: lookIdentity) {
             lookedImage = nil; lookedIdentity = lookIdentity; lookFailed = false
-            guard lookPreset != "none" || fit != nil || tilt != nil, let full else { return }
+            guard needsLook, let full else { return }
             do {
                 let canvas = lookCanvas, preset = lookPreset, framing = crop, bars = fit, turn = tilt
                 let image = try await Task.detached(priority: .userInitiated) {

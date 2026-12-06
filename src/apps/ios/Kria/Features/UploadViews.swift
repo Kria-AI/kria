@@ -389,8 +389,17 @@ struct FootagePickerView: View {
 
     // MARK: Sources
 
+    private var reportsPickerSelection: Bool {
+        if case .sources = controls { return true }
+        return role == .clip
+    }
+
     @ViewBuilder private var sourceControls: some View {
-        if case .tiles(let record, let third) = controls {
+        if case .sources = controls {
+            UploadSourceRows(noun: sourcesNoun, offersPhotos: !role.isAudio, offersSaved: libraryEnabled,
+                             canChoose: { $0 == .photos ? !photosDisabled : destination.canUpload && remaining > 0 },
+                             choose: start)
+        } else if case .tiles(let record, let third) = controls {
             let blocked = remaining == 0 || !destination.canUpload
             // Audio has no Photos source: with no saved library it goes straight to Files.
             let uploadsDirectly = role.isAudio && !libraryEnabled
@@ -526,7 +535,7 @@ struct FootagePickerView: View {
         // upload every clip again.
         let diff = PhotoSelectionDiff(current: items.compactMap(\.itemIdentifier), known: preselectedIdentifiers)
         guard !diff.isEmpty else { return }
-        if role == .clip, !diff.added.isEmpty { photosPickerHasNewFootage = true }
+        if reportsPickerSelection, !diff.added.isEmpty { photosPickerHasNewFootage = true }
         let byIdentifier = Dictionary(items.compactMap { item in item.itemIdentifier.map { ($0, item) } }, uniquingKeysWith: { first, _ in first })
         for identifier in diff.added {
             guard let item = byIdentifier[identifier] else { continue }
@@ -672,7 +681,7 @@ struct FootagePickerView: View {
             selectionMessage = String(localized: "Only \(acceptedCount) more clips can be added in this format.")
         }
         let chosen = Array(items.prefix(acceptedCount))
-        if role == .clip, !chosen.isEmpty {
+        if reportsPickerSelection, !chosen.isEmpty {
             photosPickerHasNewFootage = true
             // The permission-free picker only commits this binding after it
             // has closed. Yield once so its dismissal state is visible even
@@ -719,7 +728,7 @@ struct FootagePickerView: View {
             selectionMessage = String(localized: "Only \(acceptedCount) more clips can be added in this format.")
         }
         let chosen = Array(urls.prefix(acceptedCount))
-        if role == .clip, !chosen.isEmpty {
+        if reportsPickerSelection, !chosen.isEmpty {
             Task { @MainActor in onSelectionCompleted?() }
         }
         let ids = chosen.map { _ in UUID() }
@@ -1012,6 +1021,7 @@ enum FootageSourceKind: Equatable {
 enum FootagePickerControls {
     /// Record | Upload (| third). `record` is nil where the surface cannot film.
     case tiles(record: (() -> Void)? = nil, third: KriaSourceOption? = nil)
+    case sources
     case hidden
 }
 
@@ -1020,6 +1030,7 @@ struct UploadSourceRows: View {
     let noun: String
     var offersPhotos = true
     let offersSaved: Bool
+    var canChoose: (FootageSourceKind) -> Bool = { _ in true }
     let choose: (FootageSourceKind) -> Void
 
     var body: some View {
@@ -1044,6 +1055,7 @@ struct UploadSourceRows: View {
             .frame(minHeight: 52).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!canChoose(kind))
         .accessibilityLabel("\(title), \(detail)")
         .accessibilityIdentifier(id)
     }
