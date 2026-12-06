@@ -3030,7 +3030,7 @@
         "KriaTests/OverlayGenerationTests/testUnsavedChangeRejectsAPlanWithoutAddingAnything",
         "KriaUITests/OverlayGenerationUITests/testVisualsPlansAndAddsAnEditableNumberOverlay",
         "KriaUITests/OverlayGenerationUITests/testInlineImageApprovalUsesNormalVisualControlsUndoAndSavedReopen",
-        "KriaUITests/OverlayGenerationUITests/testNewLookCanBeAddedAfterAcceptedSourceRegistrationResponseIsLost"
+        "KriaUITests/OverlayGenerationUITests/testGeneratedPictureRemainsSelectedAfterSourceRegistrationResponseIsLost"
       ],
       "paths": [
         "src/apps/api/app/services/visual_library_placement.py",
