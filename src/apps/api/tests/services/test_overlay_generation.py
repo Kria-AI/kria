@@ -1667,7 +1667,13 @@ def test_a_requested_picture_is_not_moved_off_the_requested_moment():
 #   4. decomposed (NFD) letters differ from the composed ones;
 #   5. English capitals ("IT", "I'm") stop matching their lowercase;
 #   6. a real word change (coffee -> tea, "su" -> "şu") passes as the same word;
-#   7. one quote now folding onto two spoken occurrences silently picks one.
+#   7. one quote now folding onto two spoken occurrences silently picks one;
+#   8. lowercase "ı" and "i" fold together, so a different word passes as the one said:
+#      "kıl" (hair) / "kil" (clay), "kır" (countryside) / "kir" (dirt), "ılık" / "ilik",
+#      and a dotted capital ("KİL") is read as dotless;
+#   9. an all-caps dotless "I", which cannot show which i was meant (Turkish "KIL" is
+#      "kıl", English-style caps "KIL" for "kil"), stops matching either one;
+#  10. two distinct words in one cue ("kıl ... kil") count as one trigger said twice.
 
 _DOTTED_I_LOWERED = "i̇stanbul"  # what Python's "İstanbul".lower() returns
 _DECOMPOSED_ISTANBUL = "İstanbul"  # NFD "İstanbul"
@@ -1728,6 +1734,9 @@ def _snapshot_with_caption(spoken: str, prompt: str):
         (_DOTTED_I_LOWERED, "İstanbul"),
         (_DECOMPOSED_ISTANBUL, "istanbul"),
         ("IT", "it"),
+        ("kıl", "KIL"),
+        ("kil", "KİL"),
+        ("kil", "KIL"),
     ],
     ids=[
         "capital-dotless",
@@ -1738,6 +1747,9 @@ def _snapshot_with_caption(spoken: str, prompt: str):
         "python-lowered-dotted",
         "decomposed-dotted",
         "english-caps",
+        "turkish-caps-dotless",
+        "turkish-caps-dotted",
+        "caps-without-dots",
     ],
 )
 def test_spoken_trigger_matches_across_turkish_i_case(spoken, quoted):
@@ -1764,12 +1776,67 @@ def test_caption_shown_with_turkish_capitals_is_still_the_spoken_words():
     assert [row["quote"] for row in evidence] == ["IŞIK GELDİ"]
 
 
+# Turkish words that differ only in a dotless or dotted lowercase i (failure mode 8).
+_DOTLESS_DOTTED_PAIRS = [
+    ("kıl", "kil"),
+    ("kil", "kıl"),
+    ("kır", "kir"),
+    ("ılık", "ilik"),
+    ("Kıl", "kil"),
+    ("kıl", "KİL"),
+]
+
+
 @pytest.mark.parametrize(
-    ("said", "edited"), [("coffee", "tea"), ("su", "şu"), ("kır", "kar")], ids=str
+    ("said", "edited"),
+    [("coffee", "tea"), ("su", "şu"), ("kır", "kar"), *_DOTLESS_DOTTED_PAIRS],
+    ids=str,
 )
 def test_a_changed_word_is_still_refused_after_the_turkish_fold(said, edited):
     original = [_cue(said, (said, 1, 2))]
     assert speech_evidence(original, [_cue(edited, (edited, 1, 2))]) == []
+
+
+@pytest.mark.parametrize(("spoken", "quoted"), _DOTLESS_DOTTED_PAIRS, ids=str)
+def test_a_dotless_or_dotted_i_word_is_not_the_word_said(spoken, quoted):
+    context = _snapshot_with_caption(spoken, prompt=f"{quoted} dediğimde")
+    raw = proposal(evidence=[dict(kind="speech", reference_id="speech-0", quote=quoted)])
+    with pytest.raises(ValueError, match="missing or ambiguous"):
+        materialize_overlays(
+            raw, context.evidence, [], duration_s=context.duration_s, prompt=quoted
+        )
+
+
+def test_a_caption_edited_to_the_other_i_word_is_not_spoken_evidence():
+    original = [_cue("kıl çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
+    shown = [_cue("kil çadır", ("kıl", 1, 2), ("çadır", 2, 3))]
+    assert speech_evidence(original, shown) == []
+
+
+def test_two_distinct_i_words_in_one_cue_are_two_triggers_not_one_said_twice():
+    fact = dict(
+        kind="speech",
+        reference_id="speech-0",
+        quote="kıl değil kil",
+        start_s=1,
+        end_s=4,
+        words=[
+            dict(quote="kıl", start_s=1, end_s=2),
+            dict(quote="değil", start_s=2, end_s=3),
+            dict(quote="kil", start_s=3, end_s=4),
+        ],
+    )
+    for quote, start in (("kil", 3), ("KIl", None), ("kıl", 1)):
+        raw = proposal(
+            end_s=5.0, evidence=[dict(kind="speech", reference_id="speech-0", quote=quote)]
+        )
+        if start is None:
+            # All-caps "I" cannot say which word was meant: refused, never guessed.
+            with pytest.raises(ValueError, match="ambiguous"):
+                materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+            continue
+        rows = materialize_overlays(raw, [fact], [], duration_s=8, prompt=quote)
+        assert rows[0].start_s == start
 
 
 def test_trigger_said_twice_in_different_i_case_is_ambiguous_not_guessed():
@@ -1794,6 +1861,16 @@ def test_visual_quote_matches_the_shot_across_turkish_i_case():
     )
     rows = materialize_overlays(raw, facts, [], duration_s=8, prompt="")
     assert rows[0].start_s == 1.0
+
+
+def test_visual_quote_naming_the_other_i_word_is_refused():
+    facts = [dict(kind="visual", reference_id="slot-1", quote="Kır kahvesi", start_s=1, end_s=4)]
+    raw = proposal(
+        start_s=1.0,
+        evidence=[dict(kind="visual", reference_id="slot-1", quote="KİR KAHVESİ")],
+    )
+    with pytest.raises(ValueError, match="not supported by the source"):
+        materialize_overlays(raw, facts, [], duration_s=8, prompt="")
 
 
 # ── Real photos for named people and places (KRI-1763) ───────────────────────
