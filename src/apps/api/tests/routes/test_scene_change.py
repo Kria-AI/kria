@@ -32,7 +32,7 @@ from app.services.client_protocol import clear_request_context
 from app.services.scene_set_open import open_server_set
 from tests.kria import scene_change_chain as cc
 from tests.kria import scene_set_chain as chain
-from tests.services.scene_harness import require_test_database
+from tests.services.scene_harness import ink_renderer, require_test_database
 
 require_test_database()
 
@@ -481,7 +481,6 @@ async def test_failed_prompt_preserves_the_card_and_retry_text(world, prompt, re
     )
 
 
-@pytest.mark.skipif(shutil.which("deno") is None, reason="requires the scene renderer")
 @pytest.mark.parametrize("covered", [False, True])
 async def test_transparent_prompt_only_replaces_the_scene_when_footage_can_show(world, covered):
     from app.pipeline.scene_render import render_scene
@@ -521,7 +520,9 @@ async def test_transparent_prompt_only_replaces_the_scene_when_footage_can_show(
         prompt=prompt,
     )
     assert world.replay.designer_models == ["claude-opus-5-5", "claude-opus-5-5"]
-    outcome = chain.render_pending(world, render=render_scene)
+    # The API runner lacks CanvasKit. Both paths encode real colour and mask tracks.
+    render = render_scene if shutil.which("deno") else ink_renderer()
+    outcome = chain.render_pending(world, render=render)
     if covered:
         assert outcome == ["failed"]
         assert chain.operations(world)[-1].request_metadata["frames"]["codes"] == [
