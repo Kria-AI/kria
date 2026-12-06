@@ -440,7 +440,7 @@ private struct PendingNewChatView: View {
                         .font(KriaFont.body(14))
                         .accessibilityIdentifier("pending-new-chat-cancel")
                 } else {
-                    ProgressView().tint(KriaColor.ink)
+                    KriaContentSkeleton(layout: .conversation, label: "Starting your chat…").accessibilityHidden(true)
                     Text("Starting your chat…").font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
                 }
             }
@@ -455,6 +455,7 @@ private struct PendingNewChatView: View {
                 isSending: false, canAttach: false, blocksSubmission: true,
                 isFocused: $focus, attach: {}, send: {}
             )
+            .layoutPriority(1)
         }
         .background(WorkspaceSurface())
     }
@@ -463,17 +464,11 @@ private struct PendingNewChatView: View {
 private struct WorkspaceLoadingView: View {
     @Environment(\.projectsDrawerOpen) private var projectsDrawerOpen
     var body: some View {
-        VStack(spacing: 14) {
-            ProgressView().tint(KriaColor.ink)
-            Text("Opening your conversation…")
-                .font(KriaFont.body(14))
-                .foregroundStyle(KriaColor.zinc)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WorkspaceSurface())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Opening your creation conversation")
-        .onAppear { Perf.event("workspace.loading.shown") }
+        KriaContentSkeleton(layout: .conversation, label: "Opening your creation conversation")
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(WorkspaceSurface())
+            .onAppear { Perf.event("workspace.loading.shown") }
     }
 }
 
@@ -2691,7 +2686,7 @@ private struct CreationWorkspaceView: View {
             if let capabilitiesFailure {
                 RecoveryCard(failure: capabilitiesFailure) { Task { await refreshCapabilities() } }
             } else if !capabilitiesAreAuthoritative {
-                ProgressView("Loading formats…")
+                KriaWorkStatus(title: String(localized: "Loading formats…"))
             }
         case .footage:
             if let selectedFormat {
@@ -2784,7 +2779,7 @@ private struct CreationWorkspaceView: View {
             }
         case .ready where !isFormatKnown:
             // Ready but we cannot tell a slide post from a video yet: wait for the thread.
-            ProgressView("Opening your project…")
+            KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .accessibilityIdentifier("format-resolving")
                 .id("format-resolving")
@@ -2818,7 +2813,7 @@ private struct CreationWorkspaceView: View {
         case .failed where fullThread == nil && currentProject.deliveryNeedsAttention == true:
             // KRI-823: the list row already knows this is a delivery failure; wait
             // for the full thread's Retry card instead of flashing "wasn't made".
-            ProgressView("Opening your project…")
+            KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .accessibilityIdentifier("delivery-resolving")
                 .id("delivery-resolving")

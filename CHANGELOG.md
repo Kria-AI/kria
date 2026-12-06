@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.160.0] - 2026-12-06
+
+### Changed
+- v0.91.160.0 feat: keep iPhone previews visible and loading feedback subtle (#2711) <!-- release-pr: 2711 -->
+
 ## [0.91.159.0] - 2026-12-06
 
 ### Changed

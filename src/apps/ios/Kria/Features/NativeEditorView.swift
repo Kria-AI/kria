@@ -162,7 +162,7 @@ struct NativeEditorView: View {
                         title: String(localized: "Opening the editor…"),
                         detail: session.loadWaitingMessage ?? String(localized: "Loading the latest cut and its editing controls."),
                         projectTitle: project.workspaceTitle,
-                        isLoading: true,
+                        loadingProject: project,
                         onBack: requestBack,
                         retry: nil
                     )
@@ -172,7 +172,7 @@ struct NativeEditorView: View {
                     title: String(localized: "The editor couldn’t open"),
                     detail: message,
                     projectTitle: project.workspaceTitle,
-                    isLoading: false,
+                    loadingProject: nil,
                     onBack: requestBack,
                     retry: { Task { await loadEditor() } }
                 )
@@ -469,12 +469,13 @@ struct NativeEditorView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { topChromeHeight = $0 }
 
             NativeVideoPreview(
-                session: session, onEmptyTap: handleEmptyPreviewTap,
+                session: session, loadingProject: project, onEmptyTap: handleEmptyPreviewTap,
                 onFindOriginals: { showsOriginalsRecovery = true },
                 onAddClip: { emptyAddClip = $0 }
             )
                 .frame(width: previewHeight * session.previewAspectRatio, height: previewHeight)
                 .clipped()
+                .kriaPreviewLoading(previewBusy && !previewFullscreen && !showsConversation)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { previewGlobalFrame = $0 }
                 .overlay {
                     // KRI-240 (plan 026 R10): the finished render still shows the old
@@ -508,8 +509,7 @@ struct NativeEditorView: View {
                             Spacer(minLength: 8)
                             if conversation != nil {
                                 KriaAIButton(
-                                    identifier: "native-editor-conversation", activity: aiStatus,
-                                    animatesActivity: scenePhase == .active && !showsConversation && !previewFullscreen
+                                    identifier: "native-editor-conversation", activity: aiStatus
                                 ) { showsConversation = true }
                             }
                         }
@@ -639,6 +639,7 @@ struct NativeEditorView: View {
             NativeEditorFullscreenPreview(
                 session: session,
                 size: size,
+                loading: previewBusy,
                 reduceMotion: shouldReduceMotion,
                 expanded: fullscreenExpanded,
                 collapsedScale: collapsedScale,
@@ -1136,6 +1137,15 @@ struct NativeEditorView: View {
         return model.deviceRenders.presentations[key]?.localFile
     }
 
+    private var previewBusy: Bool {
+        guard session.document.editorState != "empty" else { return false }
+        if let previous = session.previousPreviewPresentation {
+            return previous.status == .updating || previous.status == .slow
+        }
+        guard !session.sourcePreviewState.isFailure, session.sourcePreviewState != .originalsUnavailable else { return false }
+        return session.isLoadingEditor || session.sourcePreviewState == .preparing || aiStatus != nil
+    }
+
     private var aiStatus: NativeEditorAIStatus? {
         let render = session.deviceRenderKey.flatMap { key in
             key.projectID == project.id ? model.deviceRenders.presentations[key] : nil
@@ -1242,7 +1252,7 @@ private struct NativeEditorLoadSurface: View {
     let title: String
     let detail: String
     let projectTitle: String
-    let isLoading: Bool
+    let loadingProject: ProjectSummary?
     let onBack: () -> Void
     let retry: (() -> Void)?
 
@@ -1250,7 +1260,14 @@ private struct NativeEditorLoadSurface: View {
         VStack(spacing: 0) {
             NativeEditorTopBar(title: projectTitle, onBack: onBack)
             VStack(alignment: .leading, spacing: 14) {
-                if isLoading { ProgressView().tint(KriaColor.ink) }
+                if let loadingProject {
+                    ProjectLoadingPoster(project: loadingProject)
+                        .aspectRatio(9 / 16, contentMode: .fit)
+                        .frame(maxHeight: 340)
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                        .kriaPreviewLoading(true, radius: 18)
+                        .frame(maxWidth: .infinity)
+                }
                 Text(title).font(KriaFont.headline(29))
                 Text(detail).font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
                 if let retry {
@@ -1263,7 +1280,7 @@ private struct NativeEditorLoadSurface: View {
             .frame(maxWidth: 480, maxHeight: .infinity, alignment: .leading)
         }
         .background(KriaColor.paper)
-        .accessibilityIdentifier(isLoading ? "native-editor-loading" : "native-editor-load-failed")
+        .accessibilityIdentifier(loadingProject != nil ? "native-editor-loading" : "native-editor-load-failed")
     }
 }
 

@@ -153,11 +153,11 @@ struct NativeVisualPanel: View {
             addID: "visuals-add-sources",
             showsHeader: !showsGenerator || selected != nil) {
             VStack(spacing: 12) {
-                if session.isAddingVisual && !placing { ProgressView("Opening visual…").frame(minHeight: 44) }
+                if session.isAddingVisual && !placing { KriaWorkStatus(title: String(localized: "Opening visual…")).frame(minHeight: 44) }
                 ForEach(session.pendingEditorImports.filter { $0.lane == .visual }) { pending in
                     HStack(spacing: 8) {
                         if pending.status == "failed" { Image(systemName: "exclamationmark.circle").foregroundStyle(KriaColor.failureText) }
-                        else { ProgressView().controlSize(.small) }
+                        else { KriaActivity(size: 16) }
                         Text(pending.status == "failed" ? (pending.error ?? String(localized: "Couldn’t prepare visual.")) : String(localized: "Preparing visual import…"))
                             .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
                         Spacer()
@@ -528,7 +528,7 @@ struct NativeVisualPanel: View {
                 if let summary = VisualPreparationSummary(assets: session.visualLibrary, uploading: uploads.activeUploadCount(projectID: projectID, role: .visual), online: network.isOnline, slowIDs: session.visualPreparation.slowIDs, surface: .editorLibrary) {
                     VisualPreparationSummaryView(summary: summary)
                 }
-                if session.visualLibraryLoading && session.visualLibrary.isEmpty { ProgressView("Loading visuals…") }
+                if session.visualLibraryLoading && session.visualLibrary.isEmpty { KriaContentSkeleton(layout: .visuals, label: "Loading visuals…") }
                 else if session.visualLibrary.isEmpty && placedItems.isEmpty {
                     sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
                     if availableCategories.count > 1 { toolsMenu }

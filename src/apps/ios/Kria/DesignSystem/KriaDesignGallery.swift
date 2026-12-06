@@ -4,7 +4,7 @@ import SwiftUI
 /// Every shared primitive in its states, as one scrolling page per group. Open the previews in Xcode to
 /// compare against the Paper board "Kria iOS — Component Redesign" (page 4, S4.01 to S4.11).
 struct KriaDesignGallery: View {
-    enum Page: Int, CaseIterable { case buttons, text, notices, rows, answers, aiChips, sources, sheet }
+    enum Page: Int, CaseIterable { case buttons, text, notices, rows, answers, aiChips, sources, sheet, loading }
     let page: Page
 
     @State private var text = ""
@@ -13,6 +13,7 @@ struct KriaDesignGallery: View {
 
     var body: some View {
         switch page {
+        case .loading: LoadingDesignGallery()
         case .sheet:
             KriaSheetScaffold(headerTitle: "Add media", heading: "Add footage", message: "Record yourself, or upload a video you already have.",
                               onBack: {}, onClose: {}) {
@@ -36,7 +37,7 @@ struct KriaDesignGallery: View {
         case .answers: answers
         case .aiChips: aiChips
         case .sources: sources
-        case .sheet: EmptyView()
+        case .sheet, .loading: EmptyView()
         }
     }
 
@@ -95,7 +96,7 @@ struct KriaDesignGallery: View {
         KriaNoticeCard(tone: .success, title: "Clips saved", message: "4 clips are ready to use.", announces: false)
         KriaNoticeCard(tone: .failure, title: "1 clip couldn’t upload", action: KriaNoticeAction(title: "Retry") {}, style: .banner, announces: false)
         HStack(spacing: 12) {
-            KriaSpinner(size: 13); KriaSpinner(size: 16); KriaSpinner(size: 20)
+            KriaActivity(size: 13); KriaActivity(size: 16); KriaActivity(size: 20)
             KriaCheckDisc(size: 16); KriaCheckDisc(size: 20); KriaCheckDisc(size: 24, dash: true)
         }
     }
@@ -194,6 +195,7 @@ struct KriaDesignGallery: View {
 }
 
 
+#Preview("Loading") { KriaDesignGallery(page: .loading) }
 #Preview("Buttons and segments") { KriaDesignGallery(page: .buttons) }
 #Preview("Type, fields, empty, status") { KriaDesignGallery(page: .text) }
 #Preview("Notices and progress") { KriaDesignGallery(page: .notices) }

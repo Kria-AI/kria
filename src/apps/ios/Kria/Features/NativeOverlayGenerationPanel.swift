@@ -142,7 +142,7 @@ struct NativeOverlayGenerationPanel: View {
                     availabilityFooter
                 }
                 if busy {
-                    ProgressView(progressLabel)
+                    KriaWorkStatus(title: progressLabel, thinking: true)
                     Button("Stop waiting") { work?.cancel(); persist() }
                 }
                 if let plan, !revisingPlan {
@@ -189,7 +189,7 @@ struct NativeOverlayGenerationPanel: View {
     @ViewBuilder private var availabilityFooter: some View {
         switch availability {
         case .checking:
-            Text("Checking availability…").font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+            KriaShimmerText(String(localized: "Checking availability…"), font: KriaFont.body(12), color: KriaColor.mutedInk)
         case .failed:
             HStack {
                 Text("Couldn’t check availability. Try again when connected.")
@@ -380,7 +380,7 @@ struct NativeOverlayGenerationPanel: View {
                             photoTile(photo, index: index, of: row, choices: choices)
                         }
                     } else {
-                        ProgressView().frame(width: Self.photoSide, height: Self.photoSide)
+                        KriaColor.fill.frame(width: Self.photoSide, height: Self.photoSide)
                     }
                     aiTile(row, choices: choices)
                 }
