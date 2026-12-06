@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-29-research-23",
+  "version": "2026-12-06-research-24",
   "_comment": "Idea bank mined by the weekly /research-tiktok agent from high-performing posts. Templated for adaptation, niche-tagged. Seeded 2026-05-29 from 4 public accounts; 2026-05-30 added optional `performance` (view_index = views / account median, engagement_rate) so the runtime ranking prefers ideas that actually performed. CONTENT_PLAN_PROMPT_VERSION is a fingerprint of this file, so an edit needs no prompt-version bump.",
   "ideas": [
     {
@@ -514,6 +514,34 @@
         "engagement_rate": 0.022,
         "view_index": 2.0,
         "sampled_at": "2026-11-22"
+      }
+    },
+    {
+      "id": "female-friendship-gratitude-01",
+      "niche": "lifestyle & friendship",
+      "pillar": "friendship & community appreciation",
+      "idea": "a short, warm clip of a moment shared with close female friends — a meal, a laugh, a shared activity — captioned with direct gratitude for the friendship itself",
+      "hook_pattern": "thank god for [relationship type, e.g. 'female friendships']",
+      "filming_context": "10-15s candid clip of a shared moment — table, walk, laugh — natural light; no production needed; the genuineness is the content",
+      "source": "tiktok:@izzsiomoi (2026-12)",
+      "performance": {
+        "engagement_rate": 0.105,
+        "view_index": 1.3,
+        "sampled_at": "2026-12-06"
+      }
+    },
+    {
+      "id": "creative-practice-morning-ritual-01",
+      "niche": "lifestyle & personal growth",
+      "pillar": "self-development reading rituals",
+      "idea": "document your morning creative practice — morning pages, a book ritual, journaling — naming the specific practice or book; frame it as a habit that changed something, not a productivity hack",
+      "hook_pattern": "I started [The Artist's Way / morning pages / journaling practice] and here's what changed",
+      "filming_context": "30-100s, hands and tools in natural morning light — the notebook, the pen, the book cover; calm pacing; end with one genuine reflection on what the habit has done",
+      "source": "tiktok:@nermozdemir (2026-12)",
+      "performance": {
+        "engagement_rate": 0.042,
+        "view_index": 1.1,
+        "sampled_at": "2026-12-06"
       }
     },
     {
