@@ -763,6 +763,21 @@ class _PlanningRetry(Exception):  # noqa: N818 - control flow, not a failure
         self.max_retries = max_retries
 
 
+# KRI-1758: how long a phone Talking render waits for a background the approved plan names that
+# is still uploading or being analysed: one countdown per re-queued delivery, indexed by the
+# delivery's retry number (30+60+90+120+120 s = 7 min). Each stays at or under the planning-retry
+# cap so the status route never reads the gap as a dead worker (heartbeat stale after 150 s); five
+# waits leave two of the task's seven database autoretries.
+_BACKGROUND_WAIT_COUNTDOWNS_S: tuple[int, ...] = (30, 60, 90, 120, 120)
+
+
+class SpeakerBackgroundNotReady(Exception):  # noqa: N818 - a creator-facing outcome, like a decline
+    """The background the approved plan names is still processing after every wait (KRI-1758).
+
+    The render stops with its own retryable code rather than leaving the background out unsaid.
+    """
+
+
 def _exception_chain(exc: BaseException) -> list[BaseException]:
     """``exc`` and every cause/context behind it (explicit ``from`` first)."""
     chain: list[BaseException] = []
@@ -872,6 +887,9 @@ def _classify_phone_plan_failure(exc: BaseException) -> tuple[str, _PlanFailureK
         # KRI-466: error_detail is creator-facing copy; its own code so chat shows it
         # instead of "your iPhone can't render".
         return "user_song_plan_declined", "typed"
+    if isinstance(exc, SpeakerBackgroundNotReady):
+        # KRI-1758: the waits ran out; a later Retry waits again, so it stays retryable.
+        return "speaker_background_not_ready", "typed"
     if _is_typed_plan_defect(exc):
         return "phone_plan_unsupported", "plan_defect"
     if isinstance(exc, GuidedStoryError) and not exc.transient:
@@ -3028,6 +3046,8 @@ def _run_generative_job_impl(
                     raise ValueError("No phone renderer is registered for this edit")
             except OperationalError:
                 raise  # transient DB -> Celery autoretry, same as the outer fence
+            except _PlanningRetry:
+                raise  # KRI-1758: a writer holding for its inputs; the task re-queues it
             except Exception as exc:  # noqa: BLE001 — mapped to a stable failure taxonomy below
                 from celery.exceptions import SoftTimeLimitExceeded  # noqa: PLC0415
 
@@ -9570,6 +9590,87 @@ def _unshown_background_entries(
     return out
 
 
+def _hold_for_processing_background(job_id: str, snapshot: dict, all_candidates: dict) -> None:
+    """KRI-1758: wait for a background the approved plan names that is still processing.
+
+    The resolver binds only `ready` pool rows, so a photo or video still uploading or being
+    analysed when the render starts used to be dropped (`not_in_ready_pool`) and, for a camera
+    pick no chat ask names, never mentioned. Here, before any transcription or AI spend, such a
+    row re-queues this delivery (`_PlanningRetry`, nothing persisted as failed) on the
+    `_BACKGROUND_WAIT_COUNTDOWNS_S` schedule; once the waits run out (or on a direct call, which
+    cannot retry) the render stops with `SpeakerBackgroundNotReady`, never without it.
+
+    Nothing to wait for: no media background, a hand-written lane request's background (it
+    wins), a closed phone gate (it strips the lane), a row that is ready, gone, failed or past its
+    analysis deadline (the resolver's drop is today's), or a pool query that fails other than
+    transiently. Failure modes:
+    `docs/reviews/kri-1758-background-still-processing-failure-modes.md`.
+    """
+    import app.services.phone_overlay_grounding as pool_mod  # noqa: PLC0415
+    from app.pipeline.phone_subtitled_lanes import PHONE_SUBTITLED_LANES_FIELD  # noqa: PLC0415
+    from app.services.phone_rollout import speaker_background_supported  # noqa: PLC0415
+    from app.services.pipeline_trace import record_pipeline_event  # noqa: PLC0415
+
+    request = _strategy_background_request(all_candidates)
+    if request is None:
+        return
+    named = [request["media_id"]] if request.get("media_id") else []
+    named += [entry["media_id"] for entry in request.get("sequence") or ()]
+    if not named:
+        return  # a plain colour names no pool media
+    lane_request = snapshot.get(PHONE_SUBTITLED_LANES_FIELD)
+    if isinstance(lane_request, dict) and lane_request.get("background"):
+        return
+    if not speaker_background_supported():
+        return
+    try:
+        rows = pool_mod._load_processing_pool_assets(_sync_session, job_id=job_id)
+    except OperationalError:
+        raise  # transient DB -> Celery autoretry
+    except Exception as exc:  # noqa: BLE001 - the check never fails the job
+        log.warning("speaker_background_wait_check_failed", job_id=job_id, error=str(exc)[:200])
+        return
+    waiting = sorted(
+        {
+            str(row["id"])
+            for row in rows
+            if row.get("kind") in ("image", "video")
+            and any(_names_pool_media(str(row["id"]), media_id) for media_id in named)
+        }
+    )
+    if not waiting:
+        return
+    retries = _TASK_RETRIES.get()
+    countdown: int | None = None
+    if retries is not None and retries < len(_BACKGROUND_WAIT_COUNTDOWNS_S):
+        countdown = _BACKGROUND_WAIT_COUNTDOWNS_S[retries]
+    record_pipeline_event(
+        "phone",
+        "speaker_background_wait",
+        {
+            "media_ids": waiting,
+            "attempt": retries,
+            "outcome": "retry" if countdown is not None else "gave_up",
+            **({"countdown_s": countdown} if countdown is not None else {}),
+        },
+    )
+    log.info(
+        "speaker_background_wait",
+        job_id=job_id,
+        media_ids=waiting,
+        attempt=retries,
+        countdown=countdown,
+    )
+    if retries is not None and countdown is not None:
+        raise _PlanningRetry(
+            "speaker_background_processing", countdown=countdown, max_retries=retries + 1
+        )
+    raise SpeakerBackgroundNotReady(
+        f"background still processing after {len(_BACKGROUND_WAIT_COUNTDOWNS_S)} waits: "
+        + ", ".join(waiting)
+    )
+
+
 def _resolve_strategy_background(
     request: dict[str, Any],
     *,
@@ -10722,6 +10823,10 @@ def _run_phone_subtitled_job(
     clip_paths_gcs: list[str] = list(all_candidates.get("clip_paths") or [])
     if len(clip_paths_gcs) != len(bindings):
         raise ValueError("Phone rendering requires one clip path per phone source")
+    if media_lanes_enabled:
+        # KRI-1758: a background the plan names that is still processing holds this delivery
+        # (or stops it plainly) BEFORE ingest, transcription or any AI spend.
+        _hold_for_processing_background(job_id, snapshot, all_candidates)
 
     # `required_v1` now HAS a native phone application here (a single
     # embedded-spine clip is exactly the shape `compile_phone_subtitled_plan`'s
