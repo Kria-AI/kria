@@ -124,6 +124,7 @@ READERS: dict[str, Skips | Accepts] = {
         "a scene is admitted already ready"
     ),
     "app/services/phone_visuals.py::bind_phone_visual_assets": Accepts(BY_ID),
+    "app/services/staged_visual_preview.py::staged_visual_native_assets": Accepts(BY_ID),
     "app/services/slide_post_generation_receipts.py::capture_inputs": Accepts(BY_ID),
     "app/tasks/generative_build.py::_resolve_slide_post_draft_and_assets": Accepts(BY_ID),
     "app/tasks/generative_build.py::_motion_asset_identities": Accepts(BY_ID),
