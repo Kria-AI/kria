@@ -33,16 +33,16 @@ struct NativeVisualPanel: View {
     @State private var adding = false
     @State private var showsTools = false
     @State private var placing = false
-    @State private var manualTime: Double?
+    @State private var manualAssetID: String?
     @State private var hintFingerprint: String?
     @State private var placementError: String?
     @State private var choosingCreation = false
     @State private var newPicture: GeneratedMediaDraft?
     @State private var showsGenerator = false
     @State private var showsImporter = false
-    private typealias AnimationPhase = NativeAnimationPhasePicker<NativeEditorSession>.Phase
-    @State private var phase: AnimationPhase = .entrance
-    @State private var pendingEffect: String?
+    private enum AnimationScope: String { case one, all }
+    @StateObject private var animationClock = NativeTextAnimationPreviewClock()
+    @Environment(\.nativeEditorPanelContentWidth) private var panelWidth
     @State private var batchTargets: Set<EditorSelection>?
     @State private var importBaseline: Set<String>?
     @State private var trackedImportIDs: Set<String> = []
@@ -241,7 +241,7 @@ struct NativeVisualPanel: View {
             panelDrafts.visualCategory = .media
             showsGenerator = false
             inVideo = false
-            manualTime = nil
+            manualAssetID = nil
             panelDrafts.selectedVisualIDs.formUnion(ids)
             session.reviewLibraryIDs = nil
             Task {
@@ -358,7 +358,7 @@ struct NativeVisualPanel: View {
         }
         .onChange(of: selected) { _, _ in
             editingText = false
-            pendingEffect = nil; batchTargets = nil
+            batchTargets = nil
             tab = .edit
         }
         .onChange(of: editingText) { _, focused in
@@ -482,14 +482,14 @@ struct NativeVisualPanel: View {
     }
 
     @ViewBuilder private var sourceButtons: some View {
-        Button("From Photos or Files") { importBaseline = Set(session.visualLibrary.map(\.id)); adding = false; showsImporter = true }
-            .disabled(!session.canImportVisuals).accessibilityIdentifier("native-editor-import-visual")
+        NativeEditorDestinationRow(title: String(localized: "From Photos or Files"), identifier: "native-editor-import-visual") {
+            importBaseline = Set(session.visualLibrary.map(\.id)); adding = false; showsImporter = true
+        }.disabled(!session.canImportVisuals)
         if canCreatePicture || composeScene != nil {
-            Button("Create with Kria") {
+            NativeEditorDestinationRow(title: String(localized: "Create with Kria"), identifier: "native-editor-generate-media") {
                 adding = false
                 if composeScene == nil { createPicture() } else { choosingCreation = true }
             }
-                .accessibilityIdentifier("native-editor-generate-media")
         }
     }
 
@@ -512,7 +512,7 @@ struct NativeVisualPanel: View {
                         })
                 }.id("visual-library-tabs")
                 if adding {
-                    sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                    sourceButtons
                     if availableCategories.count > 1 { toolsMenu }
                 }
             }
@@ -541,7 +541,7 @@ struct NativeVisualPanel: View {
                 }
                 if session.visualLibraryLoading && session.visualLibrary.isEmpty { KriaContentSkeleton(layout: .visuals, label: "Loading visuals…") }
                 else if session.visualLibrary.isEmpty && placedItems.isEmpty {
-                    sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                    sourceButtons
                     if availableCategories.count > 1 { toolsMenu }
                 }
                 let columns = typeSize.isAccessibilitySize ? 1 : 3
@@ -565,7 +565,7 @@ struct NativeVisualPanel: View {
         VStack {
             let selected = picks.contains(asset.id)
             Button {
-                manualTime = nil
+                manualAssetID = nil
                 if selected { picks.remove(asset.id) } else { picks.insert(asset.id) }
                 placementError = nil
             } label: {
@@ -584,7 +584,7 @@ struct NativeVisualPanel: View {
             }
             if let reason = session.visualPlacementReceipt?.unplaced[asset.id] {
                 Text(reasonText(reason)).font(.caption)
-                Button("Choose a time") { picks = [asset.id]; manualTime = session.currentTime; placementError = nil }
+                Button("Choose a time") { picks = [asset.id]; manualAssetID = asset.id; placementError = nil }
             }
             if asset.retryable == true {
                 Button("Retry") { Task { await session.retryLibraryVisual(asset.id) } }
@@ -609,36 +609,23 @@ struct NativeVisualPanel: View {
     private var placementBar: some View {
         VStack(spacing: 4) {
             if let placementError { Text(placementError).font(.caption).foregroundStyle(KriaColor.failureText) }
-            if let manualTime {
-                HStack {
-                    Text(stamp(manualTime)).monospacedDigit()
-                    Slider(value: Binding(get: { manualTime }, set: { time in
-                        self.manualTime = time
-                        session.seek(to: time)
-                    }), in: 0...max(0.01, session.timelineScrubDuration - 0.2))
-                    .accessibilityLabel(Text("Choose a time"))
-                    .accessibilityValue(Text(stamp(manualTime)))
-                }
-            } else if picks.count == 1, let id = picks.first, placedIDs.contains(id) || session.visualLibrary.first(where: { $0.id == id })?.generatedScene == true {
-                Button(placedIDs.contains(id) ? String(localized: "Use again") : String(localized: "Choose a time")) { manualTime = session.currentTime }
-                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).accessibilityIdentifier("visuals-reuse")
-            } else {
-                smartPlaceButton
-            }
-            if picks.count == 1, let asset = session.visualLibrary.first(where: { picks.contains($0.id) }), manualTime != nil || !placedIDs.contains(asset.id) {
-                Button("Place at playhead") {
+            let asset = picks.count == 1 ? session.visualLibrary.first { picks.contains($0.id) } : nil
+            let reuse = asset.map { placedIDs.contains($0.id) } == true
+            if (asset == nil || manualAssetID != asset?.id) && !reuse && asset?.generatedScene != true { smartPlaceButton }
+            if let asset {
+                Button(reuse ? String(localized: "Use again") : String(localized: "Place at playhead")) {
                     Task {
                         guard !placing else { return }
                         placing = true
                         defer { placing = false }
                         let before = Set(placedItems.map(\.selection))
                         if placedIDs.contains(asset.id) || asset.generatedScene == true {
-                            do { try await session.reuseLibraryVisual(asset, at: manualTime ?? session.currentTime) }
+                            do { try await session.reuseLibraryVisual(asset, at: session.currentTime) }
                             catch { placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time."); return }
                         } else { await session.addLibraryVisual(asset) }
                         if let placed = session.selection, !before.contains(placed), placedItems.contains(where: { $0.selection == placed }) {
                             picks.remove(asset.id)
-                            self.manualTime = nil
+                            self.manualAssetID = nil
                             onPlaced?()
                         }
                     }
@@ -650,22 +637,25 @@ struct NativeVisualPanel: View {
     @ViewBuilder private var selectedSourceActions: some View {
         if let asset = selectedAsset, let selected, canEditSelection {
             if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
-                VisualReuseControls(clock: session.playbackClock, duration: session.timelineScrubDuration,
-                    seek: { session.seek(to: $0) }, add: { time in
-                        guard !placing, !session.isAddingVisual else { return }
-                        placing = true
-                        Task {
-                            defer { placing = false }
-                            do { try await session.reuseLibraryVisual(asset, at: time) }
-                            catch { session.visualError = String(localized: "Couldn’t place these visuals. Try again or choose a time.") }
-                        }
-                    })
-                    .disabled(placing || session.isAddingVisual || session.isSaving)
+                Button("Use again") {
+                    let time = session.currentTime
+                    guard !placing, !session.isAddingVisual else { return }
+                    placing = true
+                    Task {
+                        defer { placing = false }
+                        do { try await session.reuseLibraryVisual(asset, at: time) }
+                        catch { session.visualError = String(localized: "Couldn’t place these visuals. Try again or choose a time.") }
+                    }
+                }
+                .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+                .accessibilityIdentifier("visuals-reuse-at-time")
+                .accessibilityHint(Text("Place at playhead"))
+                .disabled(placing || session.isAddingVisual || session.isSaving)
             }
             if asset.generatedScene == true, selected.kind == .mediaOverlay,
                session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
                let sceneSets, sceneSets.madeScene(card: selected.id) == nil {
-                NativeEditorChip(title: session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content"),
+                NativeEditorDestinationRow(title: session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content"),
                                  identifier: "visuals-edit-scene-copy") {
                     Task { @MainActor in
                         if session.hasUnsavedChanges { await session.save() }
@@ -998,47 +988,25 @@ struct NativeVisualPanel: View {
     @ViewBuilder private var animations: some View {
         if let selected, mediaSelected {
             VStack(spacing: 14) {
-                NativeEditorPanelTabs(tabs: AnimationPhase.allCases, selection: $phase,
-                                      accessibilityPrefix: "native-editor-visual-animation-phase", title: { $0.title })
-                PlanChipFlow(spacing: 8) {
-                    ForEach(phase == .loop ? ["None", "Pulse", "Bounce", "Float"] : ["None", "Fade", "Pop", "Slide", "Zoom"], id: \.self) { effect in
-                        let value = effect.lowercased()
-                        let title = Self.effectTitle(effect)
-                        NativeEditorChip(title: title, isOn: (pendingEffect ?? animation[phase.key]?.stringValue ?? "none") == value,
-                                         identifier: "native-editor-visual-effect-\(value)") { pendingEffect = value }
-                            .accessibilityLabel(phase == .entrance ? String(localized: "In visual animation \(title)") : phase == .exit ? String(localized: "Out visual animation \(title)") : String(localized: "Loop visual animation \(title)"))
+                let eligible = eligibleAnimations
+                if eligible.count > 1 {
+                    NativeEditorPanelTabs(tabs: [AnimationScope.one, .all], selection: Binding(
+                        get: { batchTargets == nil ? .one : .all },
+                        set: { batchTargets = $0 == .all ? eligible : nil }
+                    ), accessibilityPrefix: "visuals-animate", identifier: { "visuals-animate-" + $0.rawValue },
+                    title: { $0 == .one ? String(localized: "This visual") : String(localized: "All visuals (\(eligible.count))") })
+                    if batchTargets != nil, placedItems.count > eligible.count {
+                        Text("\(placedItems.count - eligible.count) locked visuals keep their animation.").font(.caption)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if let effect = pendingEffect {
-                    if eligibleAnimations.count > 1 {
-                        PlanChipFlow(spacing: 8) {
-                            NativeEditorChip(title: String(localized: "This visual"), isOn: batchTargets == nil,
-                                             identifier: "visuals-animate-one") { batchTargets = nil }
-                            NativeEditorChip(title: String(localized: "All visuals (\(eligibleAnimations.count))"), isOn: batchTargets != nil,
-                                             identifier: "visuals-animate-all") { batchTargets = eligibleAnimations }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        if batchTargets != nil, placedItems.count > eligibleAnimations.count {
-                            Text("\(placedItems.count - eligibleAnimations.count) locked visuals keep their animation.").font(.caption)
-                        }
-                    }
-                    Button("Apply") {
-                        let targets = batchTargets ?? [selected]
-                        guard batchTargets == nil || targets == eligibleAnimations else { batchTargets = nil; session.visualError = String(localized: "The selection changed. Choose the visuals again."); return }
-                        session.beginTransaction()
-                        for target in targets {
-                            var next = NativeVisualAuthoring.style(for: session.visualRaw(target) ?? [:])["animation"]?.objectValue ?? [:]
-                            next[phase.key] = .string(effect)
-                            session.setVisualEditorStyle(target, key: "animation", value: .object(next), animationPhase: phase.key)
-                        }
-                        session.endTransaction()
-                        pendingEffect = nil; batchTargets = nil
-                    }.buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).accessibilityIdentifier("visuals-apply-animation")
-                }
-                slider(String(localized: "Animation speed"), id: "native-editor-visual-animation-speed", value: Binding(get: { animation["speed"]?.numberValue ?? 1 }, set: { setAnimation("speed", value: .number($0), selected: selected) }), range: TextAnimationPhases.speedRange)
+                NativeAnimationPhasePicker(session: session, clock: animationClock, phases: animation,
+                    identifierPrefix: "native-editor-visual-animation", media: true,
+                    mixedKeys: mixedAnimationKeys,
+                    usesAccessibilityLayout: typeSize.isAccessibilitySize || panelWidth < 300,
+                    onEffect: { setAnimation($0, value: .string($1), selected: selected) },
+                    onSpeed: { setAnimation("speed", value: .number($0), selected: selected) })
             }.disabled(!eligibleAnimations.contains(selected))
-                .onChange(of: phase) { _, _ in pendingEffect = nil; batchTargets = nil }
+                .onDisappear { batchTargets = nil }
         } else if let element = cardElement {
             NativeEditorTextPanel(id: element.id, session: session, initialTab: .animation, embeddedAnimation: true, onDone: { tab = .edit })
         } else if selected?.kind == .motionScene || selected?.kind == .cameraEffect {
@@ -1047,9 +1015,22 @@ struct NativeVisualPanel: View {
     }
 
     private var displayMode: String { raw["display_mode"]?.stringValue == "fullscreen" ? "fullscreen" : "overlay" }
+    private var mixedAnimationKeys: Set<String> {
+        guard let targets = batchTargets else { return [] }
+        let values = targets.map { NativeVisualAuthoring.style(for: session.visualRaw($0) ?? [:])["animation"]?.objectValue ?? [:] }
+        return Set(["entrance", "exit", "loop", "speed"].filter { key in
+            let fallback: JSONValue = key == "speed" ? .number(1) : .string("none")
+            return values.contains { ($0[key] ?? fallback) != (animation[key] ?? fallback) }
+        })
+    }
+
     private func setAnimation(_ key: String, value: JSONValue, selected: EditorSelection) {
-        var next = animation; next[key] = value
-        session.setVisualEditorStyle(selected, key: "animation", value: .object(next), animationPhase: key)
+        guard batchTargets == nil || batchTargets == eligibleAnimations else {
+            batchTargets = nil
+            session.visualError = String(localized: "The selection changed. Choose the visuals again.")
+            return
+        }
+        session.setVisualAnimation(batchTargets ?? [selected], key: key, value: value)
     }
     private func slider(_ title: String, id: String, value: Binding<Double>, range: ClosedRange<Double>, valueText: String? = nil) -> some View {
         let shown = valueText ?? value.wrappedValue.formatted(.number.precision(.fractionLength(0...2)))
@@ -1057,19 +1038,6 @@ struct NativeVisualPanel: View {
             session: session, title: title, accessibilityName: title, value: value, in: range,
             valueText: shown, accessibilityValue: shown, identifier: id
         )
-    }
-    private static func effectTitle(_ effect: String) -> String {
-        switch effect {
-        case "None": String(localized: "None", comment: "Animation: no effect")
-        case "Pulse": String(localized: "Pulse", comment: "Animation effect")
-        case "Bounce": String(localized: "Bounce", comment: "Animation effect")
-        case "Float": String(localized: "Float", comment: "Animation effect")
-        case "Fade": String(localized: "Fade", comment: "Animation: fade in or out")
-        case "Pop": String(localized: "Pop", comment: "Animation effect")
-        case "Slide": String(localized: "Slide", comment: "Animation effect")
-        case "Zoom": String(localized: "Zoom", comment: "Animation effect")
-        default: effect
-        }
     }
     private func label(_ selected: EditorSelection) -> String {
         switch selected.kind {
@@ -1149,32 +1117,5 @@ struct NativeVisualThumbnail: View {
             task.cancel()
         }
         return UIImage(cgImage: image)
-    }
-}
-
-/// Scrubbing previews the new time. Only the explicit action creates a second use.
-private struct VisualReuseControls: View {
-    @ObservedObject var clock: NativeEditorPlaybackClock
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let duration: Double
-    let seek: (Double) -> Void
-    let add: (Double) -> Void
-
-    var body: some View {
-        let limit = max(0.01, duration - 0.2)
-        let time = min(limit, max(0, clock.currentTime))
-        let stamp = Duration.seconds(time).formatted(.time(pattern: .minuteSecond))
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
-        layout {
-            HStack {
-                Text(stamp).monospacedDigit().accessibilityHidden(true)
-                Slider(value: Binding(get: { time }, set: seek), in: 0...limit)
-                    .accessibilityLabel(Text("Choose a time"))
-                    .accessibilityValue(Text(stamp))
-                    .accessibilityIdentifier("visuals-reuse-time")
-            }
-            NativeEditorChip(title: String(localized: "Use again"), identifier: "visuals-reuse-at-time") { add(time) }
-                .accessibilityHint(Text("Place at playhead"))
-        }
     }
 }

@@ -91,12 +91,13 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-timeline-visual_block-" + original].waitForExistence(timeout: 15))
         app.buttons["native-editor-timeline-visual_block-" + original].tap()
         let scroll = app.scrollViews["native-editor-visuals-scroll"]
-        let time = app.sliders["visuals-reuse-time"]
-        XCTAssertTrue(time.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["visuals-reuse-at-time"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.sliders["visuals-reuse-time"].exists)
         XCTAssertTrue(app.textFields["generated-media-prompt"].exists || app.textViews["generated-media-prompt"].exists)
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.buttons["generated-media-use"].exists)
-        time.adjust(toNormalizedSliderPosition: 0.7)
+        let transport = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Preview position")).firstMatch
+        transport.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.5)).tap()
         app.buttons["visuals-reuse-at-time"].tap()
         let snapshot = app.descendants(matching: .any)["native-editor-test-document"].firstMatch
         let added = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -130,11 +131,16 @@ import XCTest
         let animation = app.buttons["native-editor-Visuals-tab-Animation"]
         let tab = animation.exists ? animation : app.buttons["native-editor-visuals-tab-Animation"]
         tab.tap()
-        app.buttons["In visual animation Fade"].tap()
-        app.buttons["visuals-apply-animation"].tap()
-        app.buttons["In visual animation Slide"].tap()
+        app.buttons["In animation Fade"].tap()
+        XCTAssertTrue(app.buttons["In animation Fade"].isSelected)
+        XCTAssertFalse(app.buttons["visuals-apply-animation"].exists)
         app.buttons["visuals-animate-all"].tap()
-        app.buttons["visuals-apply-animation"].tap()
+        app.buttons["In animation Slide"].tap()
+        XCTAssertTrue(app.buttons["In animation Slide"].isSelected)
+        let cards = XCTAttachment(screenshot: app.screenshot())
+        cards.name = "Visual animation cards on iPhone"
+        cards.lifetime = .keepAlways
+        add(cards)
         app.buttons["native-editor-visuals-done"].tap()
         app.buttons["native-editor-undo"].tap()
         app.buttons["native-editor-save"].tap()
@@ -158,7 +164,7 @@ import XCTest
         XCTAssertNotNil(changed)
         changed?.tap()
         tab.tap()
-        XCTAssertTrue(app.buttons["In visual animation Fade"].isSelected, "Undo restores the effect on this use after reopen")
+        XCTAssertTrue(app.buttons["In animation Fade"].isSelected, "Undo restores the effect on this use after reopen")
     }
 
     private func waitUntilEnabled(_ element: XCUIElement) {

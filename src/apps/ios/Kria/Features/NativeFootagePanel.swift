@@ -20,8 +20,8 @@ struct NativeFootagePanel<SourceActions: View>: View {
     @ViewBuilder private var trimRow: some View {
         if session.isTrimmableFootage(selection) {
             let trimmed = session.isFootageTrimmed(selection)
-            NativeEditorChip(title: trimmed ? String(localized: "Trimmed") : String(localized: "Trim"),
-                             isOn: trimmed, identifier: "native-editor-footage-trim") { showTrim = true }
+            NativeEditorDestinationRow(title: String(localized: "Trim"), detail: trimmed ? String(localized: "Trimmed") : "",
+                                       identifier: "native-editor-footage-trim") { showTrim = true }
                 .accessibilityHint(session.footageTrimBlockedReason(for: selection) ?? String(localized: "Choose which part of this video plays"))
                 .disabled(session.footageTrimBlockedReason(for: selection) != nil)
         }
@@ -31,8 +31,8 @@ struct NativeFootagePanel<SourceActions: View>: View {
     /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
     @ViewBuilder private var visualControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sourceActions()
             trimRow
+            sourceActions()
             if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
                 let sourceWindow = session.sourceWindowContext(for: selection)
                 VStack(alignment: .leading, spacing: 6) {

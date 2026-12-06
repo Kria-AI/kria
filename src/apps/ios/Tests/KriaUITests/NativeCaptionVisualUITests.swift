@@ -235,8 +235,18 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native-editor-visual-layer-forward"].isEnabled, "a lone visual has nothing above or below it")
         XCTAssertFalse(app.buttons["native-editor-visual-layer-back"].isEnabled)
         app.buttons["native-editor-visuals-tab-Animation"].tap()
-        app.buttons["In visual animation Fade"].tap()
-        app.buttons["visuals-apply-animation"].tap()
+        app.buttons["In animation Fade"].tap()
+        XCTAssertTrue(app.buttons["In animation Fade"].isSelected)
+        app.buttons["native-editor-visual-animation-phase-tab-Loop"].tap()
+        app.buttons["Loop animation Float"].tap()
+        XCTAssertTrue(app.buttons["Loop animation Float"].isSelected)
+        let toggle = app.buttons["native-editor-visual-animation-preview-toggle"]
+        let animationScroll = app.scrollViews["native-editor-visuals-scroll"]
+        for _ in 0..<4 where !toggle.isHittable { animationScroll.swipeUp() }
+        XCTAssertEqual(toggle.label, "Play previews")
+        toggle.tap()
+        XCTAssertEqual(toggle.label, "Pause previews")
+        toggle.tap()
         let speed = app.sliders["native-editor-visual-animation-speed"]
         XCTAssertTrue(speed.isEnabled)
         let previousSpeed = speed.value as? String
@@ -443,8 +453,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         capture("15-placement")
         app.buttons["native-editor-visuals-tab-Animation"].tap()
         capture("19-animation")
-        app.buttons["In visual animation Pop"].tap()
-        app.buttons["visuals-apply-animation"].tap()
+        app.buttons["In animation Pop"].tap()
         XCTAssertTrue(app.buttons["native-editor-visuals-done"].exists)
     }
 

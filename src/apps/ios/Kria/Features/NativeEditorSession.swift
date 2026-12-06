@@ -2714,6 +2714,19 @@ enum EditorOpenIntent { case warm, open }
     /// Wrap a drag/pinch/typing gesture in one undo transaction. Calls to the
     /// typed mutation APIs while a transaction is open update the document but
     /// do not append additional undo entries.
+    func setVisualAnimation(_ targets: Set<EditorSelection>, key: String, value: JSONValue) {
+        // The speed slider owns the transaction while dragging. A card tap (or VoiceOver adjustment)
+        // starts its own, so applying a change across several uses always has one Undo.
+        let owns = transactionBaseline == nil
+        if owns { beginTransaction() }
+        defer { if owns { endTransaction() } }
+        for target in targets {
+            var next = NativeVisualAuthoring.style(for: visualRaw(target) ?? [:])["animation"]?.objectValue ?? [:]
+            next[key] = value
+            setVisualEditorStyle(target, key: "animation", value: .object(next), animationPhase: key)
+        }
+    }
+
     func beginTransaction() {
         guard transactionBaseline == nil else { return }
         transactionBaseline = document

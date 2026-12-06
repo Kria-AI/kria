@@ -65,7 +65,7 @@ final class NativeVisualTrimUITests: XCTestCase {
         XCTAssertLessThanOrEqual(trimStart, 2.000_001, "a 2 s placement of a 4 s video starts by 2 s at the latest")
         XCTAssertEqual(number(saved["start_s"]) ?? -1, 1, accuracy: 0.000_001, "Trim never moves the visual")
         XCTAssertEqual(number(saved["end_s"]) ?? -1, 3, accuracy: 0.000_001, "Trim never changes how long it shows")
-        let marked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trim.label.contains("Trimmed") }, object: nil)
+        let marked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in trim.value as? String == "Trimmed" }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [marked], timeout: 5), .completed, "the row says the video is trimmed: \(trim.label)")
 
         app.buttons["native-editor-visuals-tab-Style"].tap()
@@ -103,6 +103,13 @@ final class NativeVisualTrimUITests: XCTestCase {
         XCTAssertFalse(app.sliders["native-editor-visual-zoom"].exists)
         let trim = app.buttons["native-editor-footage-trim"]
         XCTAssertTrue(trim.isEnabled)
+        XCTAssertEqual(trim.label, "Trim")
+        XCTAssertFalse(trim.isSelected)
+        XCTAssertGreaterThan(trim.frame.width, app.frame.width * 0.7)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Video Trim navigation row"
+        shot.lifetime = .keepAlways
+        add(shot)
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
         reveal(trim, in: app)
         trim.tap()
