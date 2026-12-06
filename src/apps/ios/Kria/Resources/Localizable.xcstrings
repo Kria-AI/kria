@@ -11046,6 +11046,22 @@
         }
       }
     },
+    "Choose which part of this video plays" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wähl, welcher Teil dieses Videos abgespielt wird"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videonun hangi bölümünün oynayacağını seç"
+          }
+        }
+      }
+    },
     "Choose your video type" : {
       "localizations" : {
         "de" : {
@@ -15403,6 +15419,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bir klibi sürükle ya da birini seçip oynatma çizgisinde Buraya taşı’ya bas."
+          }
+        }
+      }
+    },
+    "Drag the box to choose which part plays. Timing sets how long it shows." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zieh das Feld, um den abgespielten Teil zu wählen. Das Timing legt fest, wie lange er zu sehen ist."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hangi bölümün oynayacağını seçmek için kutuyu sürükle. Ne kadar görüneceğini Zamanlama belirler."
           }
         }
       }
@@ -46937,6 +46969,38 @@
         }
       }
     },
+    "Trim video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Video kürzen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoyu kes"
+          }
+        }
+      }
+    },
+    "Trimmed" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gekürzt"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kesildi"
+          }
+        }
+      }
+    },
     "Trimming cuts your video to match." : {
       "localizations" : {
         "de" : {
@@ -46949,6 +47013,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kırpınca videon buna uyacak şekilde kesilir."
+          }
+        }
+      }
+    },
+    "Trim…" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kürzen …"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kes…"
           }
         }
       }

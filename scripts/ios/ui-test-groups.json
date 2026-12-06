@@ -40,6 +40,7 @@
     "NativeTalkingRangeUITests": "editor",
     "NativeTiltUITests": "editor",
     "NativeUpdateRequiredUITests": "projects",
+    "NativeVisualTrimUITests": "editor",
     "ObjectMarkUITests": "creation",
     "OverlayChatUITests": "creation",
     "OverlayEditVerifySpeakerUITests": "editor",

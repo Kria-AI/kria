@@ -10810,6 +10810,21 @@ enum EditorOpenIntent { case warm, open }
         return await KriaCropFrameLoader.image(at: url, time: time)
     }
 
+    /// The prepared local file behind a placed visual (KRI-1769 Trim), under the key the render compiler reads it by.
+    func footageSourceURL(for selection: EditorSelection) -> URL? {
+        switch selection.kind {
+        case .mediaOverlay:
+            return (mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
+                ?? resolvedMedia["overlay:" + selection.id] ?? authoredVisualSources["overlay:" + selection.id])?.url
+        case .visualBlock:
+            for key in ["visual:" + selection.id + ":" + selection.id, "visual:" + selection.id] {
+                if let url = (resolvedMedia[key] ?? authoredVisualSources[key])?.url { return url }
+            }
+            return nil
+        default: return nil
+        }
+    }
+
     // MARK: Source window / Range (KRI-717)
 
     /// Everything the Range sheet needs to draw and edit one clip's source window.
@@ -10819,6 +10834,8 @@ enum EditorOpenIntent { case warm, open }
         /// Nil when the server did not say; the sheet then asks the file itself.
         var sourceDuration: Double?
         var url: URL
+        /// False for a placed visual (KRI-1769): its Timing owns the length, so its window only slides.
+        var resizable = true
     }
 
     private var stillImageURLs: [URL: Bool] = [:]
@@ -10868,6 +10885,7 @@ enum EditorOpenIntent { case warm, open }
 
     /// Why Range is greyed out for the selected clip, or nil when it is available.
     func sourceWindowBlockedReason(for selection: EditorSelection?) -> String? {
+        if let selection, Self.footageTrimKinds.contains(selection.kind) { return footageTrimBlockedReason(for: selection) }
         guard let found = sourceWindowSlot(for: selection) else { return talkingRangeUnavailableCopy ?? String(localized: "Select a clip to choose its range.") }
         if let leaf = talkingRangeLeaf, NativePhoneTalkingSource.isSourceSlot(found.slot) {
             // The timeline is closed for Talking; the leaf alone decides a window change on its own segments.
@@ -10892,6 +10910,7 @@ enum EditorOpenIntent { case warm, open }
     }
 
     func sourceWindowContext(for selection: EditorSelection?) -> SourceWindowContext? {
+        if let selection, Self.footageTrimKinds.contains(selection.kind) { return footageTrimContext(for: selection) }
         guard let found = sourceWindowSlot(for: selection),
               let url = found.clip.sourceClipIndex.flatMap({ resolvedSources?[$0] })?.url else { return nil }
         return SourceWindowContext(
@@ -10907,6 +10926,7 @@ enum EditorOpenIntent { case warm, open }
     /// `beginTransaction()` / `endTransaction()` for a single undo step.
     @discardableResult
     func setSourceWindow(for selection: EditorSelection, _ window: KriaSourceWindowGeometry.Window, rate: Double, sourceDuration: Double?) -> Bool {
+        if Self.footageTrimKinds.contains(selection.kind) { return setFootageTrim(selection, window, rate: rate, sourceDuration: sourceDuration) }
         guard sourceWindowBlockedReason(for: selection) == nil, let found = sourceWindowSlot(for: selection) else { return false }
         let current = KriaSourceWindowGeometry.Window(start: max(0, found.slot.inS), length: sourceWindowLength(slot: found.slot, clip: found.clip))
         // A slot that already overruns its footage may still shrink toward a valid window, even if it is not valid yet.
