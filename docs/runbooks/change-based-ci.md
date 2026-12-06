@@ -415,21 +415,34 @@ changes landed on 2026-11-19, so the first clean 14-day "after" window ends
 2026-12-03. For an earlier read, compare a shorter window after the change
 with a "before" window of the same length.
 
-Measured 2026-11-05 to 2026-11-19 (UTC), before KRI-1534:
+Before KRI-1534 (2026-11-05 to 2026-11-19, UTC) and after it (2026-11-19
+18:00 to 2026-12-03 18:00, `--days 14 --until 2026-12-03T18:00:00Z`, KRI-1548):
 
-| Measure | Value |
-| --- | --- |
-| PRs merged to `main` | 277; a Mac ran on 256 (92%) |
-| Minutes from first check to last required check, all PRs | median 49.8, p90 120.5 (267 measured) |
-| ... when a Mac ran | median 51.5, p90 121.2 (250) |
-| ... when no Mac ran | median 26.5, p90 47.6 (17) |
-| Mac-minutes, all workflows | 50,393 |
-| ... on jobs that ended cancelled / failed | 8,721 (17%) / 7,991 (16%) |
-| ... on re-run attempts | 5,009 |
-| ... failed on PRs while `main`'s own iOS run was already red | 1,769 of 5,057 |
-| ... `CI` on pull requests / `iOS` on push / `iOS` nightly / TestFlight | 33,991 / 5,736 / 4,412 / 3,396 |
-| Cancelled Mac jobs | 291; median 17.0 min before the cancel, 59 within 5 min |
-| Nightly `CI` / `iOS` | 4 of 14 green / 0 of 14 green |
+| Measure | Before | After |
+| --- | --- | --- |
+| PRs merged to `main` | 277; a Mac ran on 256 (92%) | 265; a Mac ran on 169 (64%) |
+| Minutes from first check to last required check, all PRs | median 49.8, p90 120.5 (267 measured) | median 33.6, p90 67.4 (261) |
+| ... when a Mac ran | median 51.5, p90 121.2 (250) | median 43.5, p90 85.0 (169) |
+| ... when no Mac ran | median 26.5, p90 47.6 (17) | median 13.4, p90 28.0 (92) |
+| Mac-minutes, all workflows | 50,393 | 38,370 |
+| ... on jobs that ended cancelled / failed | 8,721 (17%) / 7,991 (16%) | 2,774 (7%) / 3,103 (8%) |
+| ... on re-run attempts | 5,009 | 3,413 |
+| ... failed on PRs while `main`'s own iOS run was already red | 1,769 of 5,057 | 113 of 1,481 |
+| ... `CI` on pull requests / `iOS` on push / `iOS` nightly / TestFlight | 33,991 / 5,736 / 4,412 / 3,396 | 18,862 / 6,736 / 4,574 / 3,226 |
+| Cancelled Mac jobs | 291; median 17.0 min before the cancel, 59 within 5 min | 143; median 15.0 min, 27 within 5 min |
+| Nightly `CI` / `iOS` | 4 of 14 green / 0 of 14 green | 9 of 12 green / 6 of 12 green |
+
+The replay expected no Mac on about a third of PR runs; 36% of merged PRs ran
+none. One number moved the wrong way: `iOS` on push used 17% more
+Mac-minutes (264 runs against 277, median run 44 min against 35), tracked in
+KRI-1762. The after window also has `iOS` / `workflow_dispatch` at 2,634
+Mac-minutes (1,219 of them re-runs), which the before row does not split out.
+
+The manifest-row rule (KRI-1541) was seen live on PR #2505: it changed one
+Linux row (`kri-708-caption-correction`), and CI ran that one journey, the API
+shards and no Mac. Of the 83 merged PRs that edited the manifest in the after
+window, 76 selected 1 to 52 journeys and 7 selected 184 or more (not read
+further: other changed paths in the same PR can select everything too).
 
 How to read it:
 
