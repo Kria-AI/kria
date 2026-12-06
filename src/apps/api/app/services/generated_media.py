@@ -336,6 +336,7 @@ def _request_metadata(body: GeneratedMediaRequest) -> dict:
             and not (k == "spoken_anchor" and not v)
         },
         **prompt_metadata(body.capability, body.prompt),
+        **({"creator_prompt": body.prompt} if body.capability == "image" else {}),
     }
 
 

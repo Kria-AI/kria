@@ -152,6 +152,7 @@ enum EditorOpenIntent { case warm, open }
     }
     @Published private(set) var selectionRequest = 0
     /// KRI-1759: chat's "Let Kria decide" asks the editor for Add visual's "Let Kria choose". The panel clears it.
+    let visualPanelDrafts = NativeEditorPanelDrafts()
     @Published var wantsKriaOverlayChoice = false
     var reviewLibraryItemID: String?
     var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
@@ -5418,7 +5419,7 @@ enum EditorOpenIntent { case warm, open }
     private func preparePreviewMedia(document: EditorDocument, sequence: Int) async throws -> [String: ResolvedEditorSource] {
         let pathCards = try await preparePathCardMedia(document: document, sequence: sequence)
         guard let resolver = sourceResolver else {
-            return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }
+            return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }.merging(versionSources(in: document)) { _, version in version }
         }
         // One unloadable card must not drop the whole live preview (a 33-card edit once fell back to the
         // finished video over a single bad file): it is skipped, kept in the document, and noted. Cards load
@@ -5498,7 +5499,7 @@ enum EditorOpenIntent { case warm, open }
             guard sequence == sourcePreviewSequence, !Task.isCancelled else { throw CancellationError() }
             if let resolved { resolvedMedia[key] = resolved }
         }
-        return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }
+        return resolvedMedia.merging(authoredVisualSources) { _, authored in authored }.merging(pathCards) { _, card in card }.merging(versionSources(in: document)) { _, version in version }
     }
 
     /// Runs `work` for every item with at most `limit` in flight. A failing item is returned as a failure and
@@ -8048,10 +8049,19 @@ enum EditorOpenIntent { case warm, open }
         else { asset = try await api.visuals(itemID: itemID).assets.first { $0.id == assetID } }
         guard let asset, asset.id == assetID, asset.status == "ready", asset.kind == "image" || (proposal.kind == .libraryAsset && asset.kind == "video"),
               let originalURL = asset.originalMediaURL else { throw APIError.invalidResponse }
+        let (admittedPath, source) = try await preparedLibrarySource(asset, targetID: proposal.id, generation: plan.baseGeneration,
+            api: api, resolver: sourceResolver, originalURL: originalURL)
+        guard var block = NativeVisualAuthoring.plannedOverlay(asset: asset, proposal: proposal, z: 0) else { throw APIError.invalidResponse }
+        block.raw["src_gcs_path"] = .string(admittedPath)
+        return PreparedOverlayPicture(proposal: proposal, block: block, source: source)
+    }
+
+    private func preparedLibrarySource(_ asset: CreationVisual, targetID: String, generation: String, api: any KriaAPIClient,
+                                       resolver: NativeEditorSourceResolver, originalURL: URL) async throws -> (String, ResolvedEditorSource) {
         var admittedPath = asset.gcsPath
         if rendersOnDevice {
             guard phoneAllowsVisualKind(asset.kind), let originalTarget = editorSourceTarget(kind: .visual) else { throw APIError.unsupported }
-            let stableID = proposal.sourceRegistrationID(assetID: asset.id)
+            let stableID = OverlayProposal.stableID("kria.overlay-source/" + targetID + "/" + asset.id)
             let target = EditorSourceRegistrationTarget(itemID: originalTarget.itemID, variantID: originalTarget.variantID,
                 clientImportID: stableID, baseGeneration: originalTarget.baseGeneration,
                 guidedRevisionNumber: originalTarget.guidedRevisionNumber, sourceKind: .visual)
@@ -8065,11 +8075,78 @@ enum EditorOpenIntent { case warm, open }
             admittedPath = response.source?["gcs_path"]?.stringValue ?? asset.gcsPath
         }
         guard let admittedPath, !admittedPath.isEmpty else { throw APIError.invalidResponse }
-        let source = try await sourceResolver.resolveMedia(id: asset.id, url: originalURL, generation: plan.baseGeneration)
+        let source = try await resolver.resolveMedia(id: asset.id, url: originalURL, generation: generation)
         try Task.checkCancellation()
-        guard var block = NativeVisualAuthoring.plannedOverlay(asset: asset, proposal: proposal, z: 0) else { throw APIError.invalidResponse }
-        block.raw["src_gcs_path"] = .string(admittedPath)
-        return PreparedOverlayPicture(proposal: proposal, block: block, source: source)
+        return (admittedPath, source)
+    }
+
+    /// Alternate sources are indexed by the immutable file referenced by the current document.
+    /// Undo can therefore restore an older appearance without mutating a placement-keyed cache.
+    private var visualVersionsByPath: [String: ResolvedEditorSource] = [:]
+
+    func replaceVisualPicture(_ target: EditorSelection, originalID: String, assetID: String, scope: String) async throws {
+        guard overlayPlanScope == scope, !isSaving, !isAddingVisual, let api, let itemID, let sourceResolver,
+              let original = visualRaw(target) else { throw APIError.conflict }
+        let isCard = target.kind == .mediaOverlay
+        func stillCurrent() -> Bool {
+            guard let raw = visualRaw(target) else { return false }
+            if isCard {
+                return mediaOverlaySection(id: target.id) == .mediaOverlays && canEdit(.mediaOverlays)
+                    && !isSceneSegment(target) && mediaOverlay(id: target.id)?.kind == "image"
+                    && visualLibrary.contains { $0.id == originalID && $0.gcsPath != nil && $0.gcsPath == raw["src_gcs_path"]?.stringValue }
+            }
+            return target.kind == .visualBlock && canAuthorVisuals && raw["asset_id"] == .string(originalID)
+                && raw["media_kind"] == .string("image")
+        }
+        guard stillCurrent() else { throw APIError.conflict }
+        if originalID == assetID { return }
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        let generation = document.revision.baseGeneration
+        let library = try await api.visuals(itemID: itemID)
+        guard let asset = library.assets.first(where: { $0.id == assetID && $0.status == "ready" && $0.kind == "image" }),
+              let url = asset.originalMediaURL else { throw APIError.invalidResponse }
+        if isCard {
+            guard let path = asset.gcsPath else { throw APIError.invalidResponse }
+            let source = try await sourceResolver.resolveMedia(id: asset.id, url: url, generation: generation)
+            guard !Task.isCancelled, !isSaving, generation == document.revision.baseGeneration, scope == overlayPlanScope, stillCurrent() else { throw APIError.conflict }
+            cardMediaByPath[path] = source
+            transactDocument(section: .mediaOverlays) { doc in
+                self.mutateMediaOverlay(id: target.id, in: &doc) { card in
+                    card.raw["src_gcs_path"] = .string(path)
+                    for key in ["asset_id", "media_asset_id", "media_id"] where card.raw[key] != nil { card.raw[key] = .string(assetID) }
+                    card.raw.removeValue(forKey: "clip_trim_start_s")
+                }
+            }
+            await refreshVisualLibrary()
+            return
+        }
+        let (path, source) = try await preparedLibrarySource(asset, targetID: target.id, generation: generation,
+            api: api, resolver: sourceResolver, originalURL: url)
+        guard !Task.isCancelled, !isSaving, generation == document.revision.baseGeneration, scope == overlayPlanScope,
+              canAuthorVisuals, visualRaw(target)?["asset_id"] == .string(originalID),
+              let index = document.visualBlocks.firstIndex(where: { $0.id == target.id && $0.kind == "media" }) else { throw APIError.conflict }
+        let key = "visual:" + target.id + ":" + target.id
+        if let oldPath = original["src_gcs_path"]?.stringValue, visualVersionsByPath[oldPath] == nil {
+            visualVersionsByPath[oldPath] = authoredVisualSources[key] ?? resolvedMedia[key]
+        }
+        visualVersionsByPath[path] = source
+        transactDocument(section: .visualBlocks) {
+            $0.visualBlocks[index].raw["src_gcs_path"] = .string(path)
+            $0.visualBlocks[index].raw["asset_id"] = .string(assetID)
+            $0.visualBlocks[index].raw.removeValue(forKey: "preview_gcs_path")
+        }
+        await refreshVisualLibrary()
+    }
+
+    private func versionSources(in doc: EditorDocument) -> [String: ResolvedEditorSource] {
+        var result: [String: ResolvedEditorSource] = [:]
+        for block in doc.visualBlocks where block.kind == "media" {
+            if let path = block.raw["src_gcs_path"]?.stringValue, let version = visualVersionsByPath[path] {
+                result["visual:" + block.id + ":" + block.id] = version
+            }
+        }
+        return result
     }
 
     /// Adds `texts` and `pictures` as ONE undoable edit, while the edit is still the one `plan` was made for.
@@ -8107,6 +8184,52 @@ enum EditorOpenIntent { case warm, open }
             $0.visualBlocks.append(contentsOf: blocks)
         }
         return elements.count + blocks.count
+    }
+
+    func reuseLibraryVisual(_ asset: CreationVisual, at time: Double) async throws {
+        if asset.generatedScene == true {
+            // A reused scene is its own full-screen cutaway. It never inserts another pause in the take.
+            guard !isSaving, !isAddingVisual, canEdit(.mediaOverlays), asset.status == "ready", asset.kind == "video",
+                  let path = asset.gcsPath, let url = asset.originalMediaURL, let resolver = sourceResolver,
+                  let scope = overlayPlanScope, let length = asset.durationS,
+                  let w = NativeVisualAuthoring.window(at: time, duration: duration, projection: timelineProjection, preferred: length, minimum: 0.3),
+                  !document.previewMediaOverlays.contains(where: { $0.startS < w.end && $0.endS > w.start })
+            else { throw APIError.unsupported }
+            let revision = try overlayDocumentFingerprint()
+            isAddingVisual = true
+            defer { isAddingVisual = false }
+            let source = try await resolver.resolveMedia(id: asset.id, url: url, generation: document.revision.baseGeneration)
+            guard !Task.isCancelled, !isSaving, canEdit(.mediaOverlays), scope == overlayPlanScope,
+                  try revision == overlayDocumentFingerprint() else { throw APIError.conflict }
+            let id = UUID().uuidString
+            let z = 1 + (document.mediaOverlays.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0)
+            let card = EditorTimedEffect(id: id, startS: w.start, endS: w.end, kind: "video", raw: [
+                "kind": .string("video"), "src_gcs_path": .string(path), "clip_trim_start_s": .number(0),
+                "display_mode": .string("fullscreen"), "position": .string("custom"), "x_frac": .number(0.5),
+                "y_frac": .number(0.4), "scale": .number(0.35), "z": .number(z)])
+            cardMediaByPath[path] = source
+            transactDocument(section: .mediaOverlays) { $0.mediaOverlays.append(card) }
+            select(.init(kind: .mediaOverlay, id: id))
+            return
+        }
+        guard !isSaving, !isAddingVisual, canAuthorVisuals,
+              document.visualBlocks.count < 20, let api, let sourceResolver, let url = asset.originalMediaURL,
+              let scope = overlayPlanScope, let window = NativeVisualAuthoring.window(at: time, duration: duration,
+                projection: timelineProjection, preferred: min(3, asset.kind == "video" ? asset.durationS ?? 0 : 3)),
+              var block = NativeVisualAuthoring.media(asset: asset, start: window.start, end: window.end, z: 0)
+        else { throw APIError.unsupported }
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        let revision = try overlayDocumentFingerprint()
+        let (path, source) = try await preparedLibrarySource(asset, targetID: block.id, generation: document.revision.baseGeneration,
+            api: api, resolver: sourceResolver, originalURL: url)
+        guard !isSaving, !Task.isCancelled, scope == overlayPlanScope, try revision == overlayDocumentFingerprint()
+        else { throw APIError.conflict }
+        block.raw["src_gcs_path"] = .string(path)
+        block.raw["z"] = .number(1 + (document.visualBlocks.compactMap { $0.raw["z"]?.numberValue }.max() ?? 0))
+        authoredVisualSources["visual:" + block.id + ":" + block.id] = source
+        transactDocument(section: .visualBlocks) { $0.visualBlocks.append(block) }
+        select(.init(kind: .visualBlock, id: block.id))
     }
 
     func addLibraryVisual(_ asset: CreationVisual) async {
@@ -10902,6 +11025,7 @@ enum EditorOpenIntent { case warm, open }
             return (mediaOverlay(id: selection.id).flatMap { readsCardByPath($0) ? cardMediaByPath[Self.cardPath($0)] : nil }
                 ?? resolvedMedia["overlay:" + selection.id] ?? authoredVisualSources["overlay:" + selection.id])?.url
         case .visualBlock:
+            if let path = visualRaw(selection)?["src_gcs_path"]?.stringValue, let version = visualVersionsByPath[path] { return version.url }
             for key in ["visual:" + selection.id + ":" + selection.id, "visual:" + selection.id] {
                 if let url = (resolvedMedia[key] ?? authoredVisualSources[key])?.url { return url }
             }

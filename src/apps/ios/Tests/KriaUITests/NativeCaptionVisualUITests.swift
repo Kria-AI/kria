@@ -117,6 +117,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["upload-source-files"].isHittable)
         XCTAssertFalse(app.buttons["source-upload"].exists, "The creator already chose to import")
         app.navigationBars["Add photo or video"].buttons["Done"].tap()
+        if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["visuals-tools"].tap()
         app.buttons["Text cards"].tap()
         app.buttons["native-editor-card-preset-simple"].tap()
@@ -217,6 +218,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertFalse(app.buttons["native-editor-visual-layer-back"].isEnabled)
         app.buttons["native-editor-visuals-tab-Animation"].tap()
         app.buttons["In visual animation Fade"].tap()
+        app.buttons["visuals-apply-animation"].tap()
         let speed = app.sliders["native-editor-visual-animation-speed"]
         XCTAssertTrue(speed.isEnabled)
         let previousSpeed = speed.value as? String
@@ -275,6 +277,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
+        if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["visuals-tools"].tap()
         app.buttons["Camera FX"].tap()
         app.buttons.containing(.staticText, identifier: "Zoom pulse").firstMatch.tap()
@@ -401,12 +404,15 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["native-editor-captions-done"].tap()
         app.buttons["native-editor-tool-visuals"].tap()
         capture("14-visuals-media")
+        if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["visuals-tools"].tap()
         app.buttons["Text cards"].tap()
         capture("16-text-cards")
+        if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["visuals-tools"].tap()
         app.buttons["Motion"].tap()
         capture("17-motion")
+        if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["visuals-tools"].tap()
         app.buttons["Camera FX"].tap()
         capture("18-camera-fx")
@@ -420,6 +426,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["native-editor-visuals-tab-Animation"].tap()
         capture("19-animation")
         app.buttons["In visual animation Pop"].tap()
+        app.buttons["visuals-apply-animation"].tap()
         XCTAssertTrue(app.buttons["native-editor-visuals-done"].exists)
     }
 
@@ -456,6 +463,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 5))
         app.buttons["native-editor-tool-visuals"].tap()
+        if !app.buttons["visuals-tools"].exists { app.buttons["visuals-add-sources"].tap() }
         app.buttons["visuals-tools"].tap()
         XCTAssertTrue(app.buttons["Transitions"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Text cards"].exists, "other categories stay device-hidden")

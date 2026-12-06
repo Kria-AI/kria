@@ -76,6 +76,9 @@ struct GeneratedMediaSheet: View {
     @ObservedObject var draft: GeneratedMediaDraft
     let accepted: () async -> Void
     var useImage: ((GeneratedMediaOperation) async throws -> Void)? = nil
+    var useLabel: String? = nil
+    var comparing: CreationVisual? = nil
+    @State private var showCurrent = false
     var allowsNewGeneration = true
     var allowsUse = true
     var embedded = false
@@ -199,12 +202,11 @@ struct GeneratedMediaSheet: View {
             }
             KriaField(label: editing ? String(localized: "Describe what to change") : String(localized: "Describe your image"), text: $draft.prompt,
                       placeholder: editing ? String(localized: "Describe what to change") : String(localized: "Describe the image you want"),
-                      helper: embedded ? String(localized: "Generating uses your account’s allowance.") : String(localized: "Images come without words or titles. Add text in the editor."),
                       maxCount: embedded ? nil : OverlayLimits.maxPrompt, isMultiline: true, minHeight: embedded ? 76 : 132)
                 .disabled(busy || draft.submissionRejection != nil)
                 .accessibilityIdentifier("generated-media-prompt")
-            if !embedded {
-                KriaField(label: String(localized: "Name"), text: $draft.title, placeholder: String(localized: "Name (optional)"), helper: String(localized: "Helps Kria know where the image fits."))
+            if !embedded && comparing == nil {
+                KriaField(label: String(localized: "Name"), text: $draft.title, placeholder: String(localized: "Name (optional)"))
                     .disabled(busy || draft.submissionRejection != nil)
                     .accessibilityIdentifier("generated-media-title")
             }
@@ -302,8 +304,19 @@ struct GeneratedMediaSheet: View {
             scriptCard(full: false)
         } else {
             VStack(spacing: 12) {
-                imageFrame(picture: value.preview, ready: true)
-                if !embedded { promptSummary }
+                if let comparing {
+                    Picker("Version", selection: $showCurrent) {
+                        Text("Current").tag(true)
+                        Text("New").tag(false)
+                    }.pickerStyle(.segmented)
+                    if showCurrent {
+                        OverlayThumbnail(picture: (comparing.previewURL ?? comparing.displayURL ?? comparing.originalMediaURL).map(comparing.picture(at:)),
+                            phase: .ready, width: 240, height: 360, radius: 16)
+                    } else { imageFrame(picture: value.preview, ready: true) }
+                } else {
+                    imageFrame(picture: value.preview, ready: true)
+                    if !embedded { promptSummary }
+                }
             }
             .frame(maxWidth: .infinity)
         }
@@ -346,7 +359,7 @@ struct GeneratedMediaSheet: View {
 
     private var canUse: Bool {
         guard case .ready(let value) = stage else { return false }
-        return !busy && allowsUse && value.canAccept && matchesApproval(value) && previewLoaded
+        return !showCurrent && !busy && allowsUse && value.canAccept && matchesApproval(value) && previewLoaded
     }
 
     @ViewBuilder private var pinnedActions: some View {
@@ -383,6 +396,7 @@ struct GeneratedMediaSheet: View {
     }
 
     private var useTitle: String {
+        if let useLabel { return useLabel }
         if narration { return String(localized: "Use AI voice") }
         return editing ? String(localized: "Use edit") : String(localized: "Save to Visuals")
     }

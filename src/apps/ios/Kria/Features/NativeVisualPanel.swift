@@ -14,16 +14,19 @@ struct NativeVisualPanel: View {
     let projectID: UUID
     @ObservedObject var panelDrafts: NativeEditorPanelDrafts
     var sceneSets: SceneSetCoordinator? = nil
+    var chatRequest: [String: JSONValue]? = nil
+    var composeScene: (() -> Void)? = nil
+    var onPlaced: (() -> Void)? = nil
     let onDone: () -> Void
     @EnvironmentObject private var auth: AuthStore
     @Environment(\.dynamicTypeSize) private var typeSize
     private var picks: Set<String> {
-        get { panelDrafts.selectedVisualIDs.intersection(available.map(\.id)) }
+        get { panelDrafts.selectedVisualIDs.intersection(session.visualLibrary.map(\.id)) }
         nonmutating set { panelDrafts.selectedVisualIDs = newValue }
     }
     @State private var chosenLibraryTab: Bool?
     private var inVideo: Bool {
-        get { chosenLibraryTab ?? (available.isEmpty && !placedItems.isEmpty) }
+        get { chosenLibraryTab ?? (picks.isEmpty && available.isEmpty && !placedItems.isEmpty) }
         nonmutating set { chosenLibraryTab = newValue }
     }
     @State private var adding = false
@@ -32,9 +35,34 @@ struct NativeVisualPanel: View {
     @State private var manualTime: Double?
     @State private var hintFingerprint: String?
     @State private var placementError: String?
+    @State private var choosingCreation = false
+    @State private var newPicture: GeneratedMediaDraft?
     @State private var showsGenerator = false
     @State private var showsImporter = false
     @State private var phase = "entrance"
+    @State private var pendingEffect: String?
+    @State private var batchTargets: Set<EditorSelection>?
+    @State private var importBaseline: Set<String>?
+    @State private var trackedImportIDs: Set<String> = []
+    @State private var variation: VisualVariation?
+    @State private var pictureCapabilities: CreationCapabilities?
+    private struct VisualVariation: Identifiable {
+        let id = UUID()
+        let draft: GeneratedMediaDraft
+        let target: EditorSelection
+        let originalID: String
+        let scope: String
+        let itemID: String
+    }
+    private var eligibleAnimations: Set<EditorSelection> {
+        Set(placedItems.map(\.selection).filter { target in
+            session.canStyleVisual(target) && (target.kind == .visualBlock ? session.canAuthorVisuals : session.canEdit(session.mediaOverlaySection(id: target.id)))
+        })
+    }
+    private var selectedAsset: CreationVisual? {
+        guard let selected, let item = placedItems.first(where: { $0.selection == selected }) else { return nil }
+        return session.visualLibrary.first { $0.id == assetID(item) }
+    }
     @FocusState private var editingText: Bool
     private let visualKinds: Set<EditorSelectionKind> = [.mediaOverlay, .visualBlock, .motionScene, .cameraEffect]
     private var selected: EditorSelection? { session.selection.flatMap { visualKinds.contains($0.kind) ? $0 : nil } }
@@ -148,8 +176,8 @@ struct NativeVisualPanel: View {
                     if showsGenerator {
                         NativeOverlayGenerationPanel(session: session, onBack: { showsGenerator = false }, onClose: onDone, onPicturesReady: { ids in
                             showsGenerator = false
-                            picks = ids.subtracting(placedIDs)
-                            inVideo = !ids.isEmpty && ids.isSubset(of: placedIDs)
+                            panelDrafts.selectedVisualIDs.formUnion(ids)
+                            inVideo = false
                             Task { await session.refreshVisualLibrary() }
                         }, onReference: { showsImporter = true }, onAdded: { row in
                             showsGenerator = false
@@ -157,6 +185,7 @@ struct NativeVisualPanel: View {
                         })
                     } else { browse }
                 } else if sceneSegmentSelected {
+                    if let sceneSets, let selected { SceneCardChanges(coordinator: sceneSets, card: selected.id) }
                     // KRI-1737: the take pauses for this scene; nothing here moves or changes it.
                     Text("This scene plays as its own part of the video. To take it out, use Undo or ask Kria.")
                         .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
@@ -165,6 +194,7 @@ struct NativeVisualPanel: View {
                 } else {
                     switch panelDrafts.visualTab {
                     case .edit:
+                        selectedSourceActions
                         if let sceneSets, let selected, selected.kind == .mediaOverlay {
                             SceneCardChanges(coordinator: sceneSets, card: selected.id)
                         }
@@ -199,14 +229,103 @@ struct NativeVisualPanel: View {
             showsGenerator = false
             inVideo = false
             manualTime = nil
-            picks = ids.subtracting(placedIDs)
+            panelDrafts.selectedVisualIDs.formUnion(ids)
             session.reviewLibraryIDs = nil
-            Task { await session.refreshVisualLibrary() }
+            Task {
+                await session.refreshVisualLibrary()
+                if ids.count == 1, let id = ids.first {
+                    let matches = placedItems.filter { assetID($0) == id }
+                    if matches.count == 1, let use = matches.first { picks.remove(id); session.select(use) }
+                }
+            }
+        }
+        .confirmationDialog("Create with Kria", isPresented: $choosingCreation, titleVisibility: .visible) {
+            if canCreatePicture {
+                Button("Picture") { createPicture() }
+            }
+            if let composeScene { Button("Animated scene") { composeScene() } }
+        }
+        .sheet(item: $newPicture) { draft in
+            if let itemID = session.visualItemID {
+                GeneratedMediaSheet(itemID: itemID, draft: draft, accepted: { newPicture = nil }, useImage: { operation in
+                    guard let id = operation.assetID, session.visualItemID == itemID else { throw APIError.conflict }
+                    await session.refreshVisualLibrary()
+                    panelDrafts.selectedVisualIDs.insert(id)
+                    inVideo = false
+                }, useLabel: String(localized: "Save to Visuals"), apiOverride: session.overlayGenerationAPI)
+            }
+        }
+        .sheet(item: $variation) { edit in
+            GeneratedMediaSheet(itemID: edit.itemID, draft: edit.draft, accepted: { variation = nil }, useImage: { operation in
+                guard let id = operation.assetID else { throw APIError.invalidResponse }
+                try await session.replaceVisualPicture(edit.target, originalID: edit.originalID, assetID: id, scope: edit.scope)
+            }, useLabel: String(localized: "Use this version"), comparing: session.visualLibrary.first { $0.id == edit.originalID }, apiOverride: session.overlayGenerationAPI)
+        }
+        .task(id: chatRequest) {
+            guard let request = chatRequest else { return }
+            // The panel and chat can open the same project at once.
+            while session.visualLibraryLoading, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(80)) }
+            guard !Task.isCancelled else { return }
+            await session.refreshVisualLibrary()
+            guard !Task.isCancelled else { return }
+            guard let itemID = session.visualItemID, request["item_id"]?.stringValue?.caseInsensitiveCompare(itemID) == .orderedSame, let scope = session.overlayPlanScope,
+                  let job = request["job_id"]?.stringValue, let variant = request["variant_id"]?.stringValue,
+                  scope.caseInsensitiveCompare([itemID, job, variant].joined(separator: ".")) == .orderedSame else {
+                session.visualError = String(localized: "This visual has changed."); return
+            }
+            if request["new_picture"] == .bool(true), let prompt = request["prompt"]?.stringValue, !prompt.isEmpty {
+                guard let caps = try? await session.overlayGenerationAPI?.creationCapabilities(), caps.generatedImages == true,
+                      !Task.isCancelled, session.overlayPlanScope == scope else { session.visualError = String(localized: "This visual is unavailable."); return }
+                openLibrary()
+                openPicturePrompt(itemID: itemID, prompt: prompt)
+                return
+            }
+            if let requested = request["asset_ids"]?.arrayValue?.compactMap(\.stringValue) {
+                let ids = Set(requested)
+                let available = Set(session.visualLibrary.filter { $0.status == "ready" && ($0.generatedScene == true ? session.canEdit(.mediaOverlays) : session.canAuthorVisuals) }.map(\.id))
+                guard !ids.isEmpty, ids.isSubset(of: available) else { session.visualError = String(localized: "This visual is unavailable."); return }
+                openLibrary(); panelDrafts.selectedVisualIDs = ids; inVideo = false
+                return
+            }
+            guard let id = request["placement_id"]?.stringValue, let original = request["asset_id"]?.stringValue,
+                  let target = placedItems.first(where: { $0.id == id && assetID($0)?.caseInsensitiveCompare(original) == .orderedSame }),
+                  !session.isSceneSegment(target.selection) else {
+                session.visualError = String(localized: "This visual has changed."); return
+            }
+            let api = session.overlayGenerationAPI
+            guard let library = try? await api?.visuals(itemID: itemID),
+                  let caps = try? await api?.creationCapabilities(), !Task.isCancelled,
+                  let asset = library.assets.first(where: { $0.id == original && $0.kind == "image" }),
+                  (asset.generationPrompt != nil && caps.generatedImages == true) || caps.generatedImageEditing == true
+            else { session.visualError = String(localized: "This visual is unavailable."); return }
+            session.select(target)
+            startVariation(asset, target: target.selection, scope: scope, itemID: itemID, capabilities: caps,
+                           prompt: request["prompt"]?.stringValue)
+        }
+        .task(id: selected) {
+            if pictureCapabilities == nil { pictureCapabilities = try? await session.overlayGenerationAPI?.creationCapabilities() }
+        }
+        .onChange(of: session.visualLibrary.map(\.id)) { old, new in
+            guard let baseline = importBaseline else { return }
+            let added = Set(new).subtracting(baseline).intersection(trackedImportIDs)
+            if !added.isEmpty { panelDrafts.selectedVisualIDs.formUnion(added); importBaseline?.formUnion(added); trackedImportIDs.subtract(added); inVideo = false }
+        }
+        .onChange(of: trackedImportIDs) { _, ids in
+            if let baseline = importBaseline {
+                let ready = ids.intersection(session.visualLibrary.map(\.id)).subtracting(baseline)
+                if !ready.isEmpty { panelDrafts.selectedVisualIDs.formUnion(ready); importBaseline?.formUnion(ready); trackedImportIDs.subtract(ready); inVideo = false }
+            }
         }
         .sheet(isPresented: $showsImporter, onDismiss: { Task { await session.refreshVisualLibrary() } }) { visualImporter }
-        .onChange(of: uploads.records) { _, _ in Task { await session.refreshVisualLibrary() } }
+        .onChange(of: uploads.records) { old, new in
+            if importBaseline != nil { trackedImportIDs.formUnion((old + new).filter { $0.projectID == projectID && $0.role == .visual && $0.itemID == session.visualItemID }.compactMap(\.visualReservationID)) }
+            Task { await session.refreshVisualLibrary() }
+        }
         // Un-choosing a visual in the picker removes it server-side without touching `records`.
-        .onChange(of: uploads.photoSelections) { _, _ in Task { await session.refreshVisualLibrary() } }
+        .onChange(of: uploads.photoSelections) { _, new in
+            if importBaseline != nil, let entries = new[projectID.uuidString]?.entries.values { trackedImportIDs.formUnion(entries.filter { $0.role == .visual && $0.itemID == session.visualItemID }.compactMap(\.mediaID)) }
+            Task { await session.refreshVisualLibrary() }
+        }
         .task {
             await session.pollVisualLibrary()
             // Pending assets may finish analysis after the upload record is
@@ -224,6 +343,7 @@ struct NativeVisualPanel: View {
         }
         .onChange(of: selected, initial: true) { _, _ in
             editingText = false
+            pendingEffect = nil; batchTargets = nil
             panelDrafts.visualTab = .edit
         }
         .onChange(of: editingText) { _, focused in
@@ -289,8 +409,8 @@ struct NativeVisualPanel: View {
     }
 
     private var toolsMenu: some View {
-        Button { adding = false; showsTools.toggle() } label: {
-            Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
+        Button { showsTools.toggle() } label: {
+            Text("More tools").frame(minHeight: 44)
         }
         .accessibilityLabel("More tools")
         .accessibilityIdentifier("visuals-tools")
@@ -330,11 +450,30 @@ struct NativeVisualPanel: View {
         return session.visualLibrary.filter { !used.contains($0.id) }
     }
 
+    private var canCreatePicture: Bool { session.canGenerateOverlayPlan || pictureCapabilities?.generatedImages == true }
+
+    private func createPicture() {
+        if session.canGenerateOverlayPlan { showsGenerator = true; return }
+        guard let itemID = session.visualItemID else { return }
+        openPicturePrompt(itemID: itemID)
+    }
+
+    private func openPicturePrompt(itemID: String, prompt: String = "") {
+        let draft = GeneratedMediaDraft(capability: .image)
+        draft.prompt = prompt
+        let key = prompt.isEmpty ? "visual-library" : "chat-" + OverlayProposal.stableID(prompt).uuidString
+        if let account = auth.localStorageIdentity { draft.configureRecovery(accountID: account, itemID: itemID, placementID: key) }
+        newPicture = draft
+    }
+
     @ViewBuilder private var sourceButtons: some View {
-        Button("From Photos or Files") { adding = false; showsImporter = true }
+        Button("From Photos or Files") { importBaseline = Set(session.visualLibrary.map(\.id)); adding = false; showsImporter = true }
             .disabled(!session.canImportVisuals).accessibilityIdentifier("native-editor-import-visual")
-        if session.canGenerateOverlayPlan {
-            Button("Generate pictures") { adding = false; showsGenerator = true }
+        if canCreatePicture || composeScene != nil {
+            Button("Create with Kria") {
+                adding = false
+                if composeScene == nil { createPicture() } else { choosingCreation = true }
+            }
                 .accessibilityIdentifier("native-editor-generate-media")
         }
     }
@@ -354,13 +493,13 @@ struct NativeVisualPanel: View {
                     NativeEditorPanelTabs(tabs: LibraryTab.allCases,
                         selection: Binding(get: { inVideo ? .inVideo : .available }, set: { inVideo = $0 == .inVideo }),
                         accessibilityPrefix: "visuals-library", title: { tab in
-                            tab == .available ? String(localized: "Available") : String(localized: "In video · \(placedItems.count)")
+                            tab == .available ? String(localized: "Library") : String(localized: "In video · \(placedItems.count)")
                         })
-                    if availableCategories.count > 1 { toolsMenu }
                 }.id("visual-library-tabs")
-                if adding { sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true)) }
-            } else if availableCategories.count > 1 {
-                toolsMenu.frame(maxWidth: .infinity, alignment: .trailing)
+                if adding {
+                    sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                    if availableCategories.count > 1 { toolsMenu }
+                }
             }
             if showsTools { toolChoices }
             if inVideo {
@@ -388,11 +527,10 @@ struct NativeVisualPanel: View {
                 if session.visualLibraryLoading && session.visualLibrary.isEmpty { ProgressView("Loading visuals…") }
                 else if session.visualLibrary.isEmpty && placedItems.isEmpty {
                     sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
-                } else if available.isEmpty {
-                    Text("All your visuals are in the video.").foregroundStyle(KriaColor.mutedInk)
+                    if availableCategories.count > 1 { toolsMenu }
                 }
                 let columns = typeSize.isAccessibilitySize ? 1 : 3
-                let assets = available
+                let assets = session.visualLibrary
                 Grid(alignment: .top, horizontalSpacing: 10, verticalSpacing: 12) {
                     ForEach(Array(stride(from: 0, to: assets.count, by: columns)), id: \.self) { start in
                         GridRow {
@@ -421,11 +559,12 @@ struct NativeVisualPanel: View {
                         .foregroundStyle(selected ? KriaColor.ink : KriaColor.zinc)
                         .background(Circle().fill(KriaColor.paper))
                 }
-            }.disabled(asset.status != "ready" || placing || !session.canAuthorVisuals)
+            }.disabled(asset.status != "ready" || placing || (asset.generatedScene == true ? !session.canEdit(.mediaOverlays) : !session.canAuthorVisuals))
             .accessibilityLabel(Self.assetAccessibilityLabel(asset, retryingAutomatically: session.visualAutoRetry.isRetryPending(asset.id)))
+            .accessibilityValue(placedIDs.contains(asset.id) ? String(localized: "In video · \(placedItems.filter { assetID($0) == asset.id }.count)") : "")
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("native-editor-add-visual-" + asset.id)
-            if let hint = hint(asset.id), hint.fingerprint == hintFingerprint {
+            if selected, let hint = hint(asset.id), hint.fingerprint == hintFingerprint {
                 Text("\(stamp(session.overlayOutputTime(hint.start))) · “\(hint.quote)”").font(.caption)
             }
             if let reason = session.visualPlacementReceipt?.unplaced[asset.id] {
@@ -465,18 +604,75 @@ struct NativeVisualPanel: View {
                     .accessibilityLabel(Text("Choose a time"))
                     .accessibilityValue(Text(stamp(manualTime)))
                 }
+            } else if picks.count == 1, let id = picks.first, placedIDs.contains(id) || session.visualLibrary.first(where: { $0.id == id })?.generatedScene == true {
+                Button(placedIDs.contains(id) ? String(localized: "Use again") : String(localized: "Choose a time")) { manualTime = session.currentTime }
+                    .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).accessibilityIdentifier("visuals-reuse")
             } else {
                 smartPlaceButton
             }
-            if picks.count == 1, let asset = available.first(where: { picks.contains($0.id) }) {
+            if picks.count == 1, let asset = session.visualLibrary.first(where: { picks.contains($0.id) }), manualTime != nil || !placedIDs.contains(asset.id) {
                 Button("Place at playhead") {
                     Task {
-                        await session.addLibraryVisual(asset)
-                        if session.selection != nil { picks.remove(asset.id); self.manualTime = nil }
+                        guard !placing else { return }
+                        placing = true
+                        defer { placing = false }
+                        let before = Set(placedItems.map(\.selection))
+                        if placedIDs.contains(asset.id) || asset.generatedScene == true {
+                            do { try await session.reuseLibraryVisual(asset, at: manualTime ?? session.currentTime) }
+                            catch { placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time."); return }
+                        } else { await session.addLibraryVisual(asset) }
+                        if let placed = session.selection, !before.contains(placed), placedItems.contains(where: { $0.selection == placed }) {
+                            picks.remove(asset.id)
+                            self.manualTime = nil
+                            onPlaced?()
+                        }
                     }
-                }.frame(minHeight: 44).disabled(placing || session.isAddingVisual)
+                }.frame(minHeight: 44).disabled(placing || session.isAddingVisual).accessibilityIdentifier("visuals-manual-place")
             }
         }.padding(.horizontal).background(KriaColor.paper)
+    }
+
+    @ViewBuilder private var selectedSourceActions: some View {
+        if let asset = selectedAsset, let selected, canEditSelection {
+            HStack {
+                if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
+                    Button("Use again") { openLibrary(); picks = [asset.id]; inVideo = false; manualTime = session.currentTime }
+                        .accessibilityIdentifier("visuals-reuse-selected")
+                }
+                if asset.generatedScene == true, selected.kind == .mediaOverlay,
+                   session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
+                   let sceneSets, sceneSets.madeScene(card: selected.id) == nil {
+                    Button(session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content")) {
+                        Task { @MainActor in
+                            if session.hasUnsavedChanges { await session.save() }
+                            guard !session.hasUnsavedChanges, self.selected == selected else { return }
+                            do { try await sceneSets.openSceneUse(card: selected.id) }
+                            catch { session.visualError = String(localized: "Couldn’t change this scene.") }
+                        }
+                    }.disabled(session.isSaving).accessibilityIdentifier("visuals-edit-scene-copy")
+                }
+                if asset.kind == "image", selected.kind == .visualBlock || (selected.kind == .mediaOverlay && session.mediaOverlaySection(id: selected.id) == .mediaOverlays),
+                   let scope = session.overlayPlanScope, let itemID = session.visualItemID,
+                   (asset.generationPrompt != nil && pictureCapabilities?.generatedImages == true) || pictureCapabilities?.generatedImageEditing == true {
+                    Button("Edit content") {
+                        guard let caps = pictureCapabilities else { return }
+                        startVariation(asset, target: selected, scope: scope, itemID: itemID, capabilities: caps)
+                    }.accessibilityIdentifier("visuals-edit-content")
+                }
+            }.buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+        }
+    }
+
+    private func startVariation(_ asset: CreationVisual, target: EditorSelection, scope: String, itemID: String,
+                                capabilities: CreationCapabilities, prompt: String? = nil) {
+        let fromPrompt = asset.generationPrompt != nil && capabilities.generatedImages == true && (prompt == nil || capabilities.generatedImageEditing != true)
+        let draft = GeneratedMediaDraft(capability: fromPrompt ? .image : .imageEdit, source: fromPrompt ? nil : asset)
+        draft.prompt = prompt ?? (fromPrompt ? asset.generationPrompt ?? "" : "")
+        draft.title = asset.displayName
+        if let account = auth.localStorageIdentity {
+            draft.configureRecovery(accountID: account, itemID: itemID, placementID: scope + "/" + target.id + "/" + asset.id)
+        }
+        variation = VisualVariation(draft: draft, target: target, originalID: asset.id, scope: scope, itemID: itemID)
     }
 
     private var smartPlaceButton: some View {
@@ -492,7 +688,7 @@ struct NativeVisualPanel: View {
                     let receipt = try await session.placeLibrarySelection(ids, anchors: anchors)
                     picks = Set(receipt.unplaced.keys)
                     KriaAnnouncements.post(receipt.message, repeatsAfter: 0)
-                    if !receipt.placed.isEmpty { onDone() }
+                    if !receipt.placed.isEmpty { (onPlaced ?? onDone)() }
                 } catch {
                     placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time.")
                 }
@@ -520,8 +716,11 @@ struct NativeVisualPanel: View {
                         .font(KriaFont.body(11).weight(.medium)).foregroundStyle(KriaColor.ink)
                         .multilineTextAlignment(.center).lineLimit(2)
                 }
+            } else if asset.status == "ready" {
+                let uses = placedItems.filter { assetID($0) == asset.id }.count
+                if uses > 0 { Text("In video · \(uses)").font(.caption2).foregroundStyle(KriaColor.mutedInk) }
             } else {
-                VisualStatusLine(text: asset.status == "ready" ? " " : asset.preparationCaption(short: true) ?? asset.status.capitalized,
+                VisualStatusLine(text: asset.preparationCaption(short: true) ?? asset.status.capitalized,
                                  preparing: asset.preparationStage != nil, color: KriaColor.mutedInk)
                     .font(KriaFont.body(11)).lineLimit(1).frame(height: 14)
                     .accessibilityHidden(asset.status == "ready")
@@ -760,19 +959,46 @@ struct NativeVisualPanel: View {
                 }.pickerStyle(.segmented)
                 HStack(spacing: 6) {
                     ForEach(phase == "loop" ? ["None", "Pulse", "Bounce", "Float"] : ["None", "Fade", "Pop", "Slide", "Zoom"], id: \.self) { effect in
-                        Button { setAnimation(phase, value: .string(effect.lowercased()), selected: selected) } label: {
+                        Button { pendingEffect = effect.lowercased() } label: {
                             VStack(spacing: 6) {
                                 Image(systemName: effect == "None" ? "nosign" : "photo")
                                     .font(.system(size: 22)).frame(maxWidth: .infinity, minHeight: 52)
                                     .background(KriaColor.softZinc, in: RoundedRectangle(cornerRadius: 9))
-                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke((animation[phase]?.stringValue ?? "none") == effect.lowercased() ? KriaColor.sky : .clear, lineWidth: 2))
+                                    .overlay(RoundedRectangle(cornerRadius: 9).stroke((pendingEffect ?? animation[phase]?.stringValue ?? "none") == effect.lowercased() ? KriaColor.sky : .clear, lineWidth: 2))
                                 Text(Self.effectTitle(effect)).font(KriaFont.body(11))
                             }
                         }.accessibilityLabel(phase == "entrance" ? String(localized: "In visual animation \(Self.effectTitle(effect))") : phase == "exit" ? String(localized: "Out visual animation \(Self.effectTitle(effect))") : String(localized: "Loop visual animation \(Self.effectTitle(effect))"))
+                        .accessibilityAddTraits((pendingEffect ?? animation[phase]?.stringValue ?? "none") == effect.lowercased() ? .isSelected : [])
                     }
                 }
+                if let effect = pendingEffect {
+                    if eligibleAnimations.count > 1 {
+                        HStack {
+                            Button("This visual") { batchTargets = nil }
+                                .accessibilityAddTraits(batchTargets == nil ? .isSelected : [])
+                            Button("All visuals (\(eligibleAnimations.count))") { batchTargets = eligibleAnimations }
+                                .accessibilityAddTraits(batchTargets != nil ? .isSelected : []).accessibilityIdentifier("visuals-animate-all")
+                        }
+                        if batchTargets != nil, placedItems.count > eligibleAnimations.count {
+                            Text("\(placedItems.count - eligibleAnimations.count) locked visuals keep their animation.").font(.caption)
+                        }
+                    }
+                    Button("Apply") {
+                        let targets = batchTargets ?? [selected]
+                        guard batchTargets == nil || targets == eligibleAnimations else { batchTargets = nil; session.visualError = String(localized: "The selection changed. Choose the visuals again."); return }
+                        session.beginTransaction()
+                        for target in targets {
+                            var next = NativeVisualAuthoring.style(for: session.visualRaw(target) ?? [:])["animation"]?.objectValue ?? [:]
+                            next[phase] = .string(effect)
+                            session.setVisualEditorStyle(target, key: "animation", value: .object(next), animationPhase: phase)
+                        }
+                        session.endTransaction()
+                        pendingEffect = nil; batchTargets = nil
+                    }.buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).accessibilityIdentifier("visuals-apply-animation")
+                }
                 slider(String(localized: "Animation speed"), id: "native-editor-visual-animation-speed", value: Binding(get: { animation["speed"]?.numberValue ?? 1 }, set: { setAnimation("speed", value: .number($0), selected: selected) }), range: TextAnimationPhases.speedRange)
-            }.disabled(!session.canStyleVisual(selected))
+            }.disabled(!eligibleAnimations.contains(selected))
+                .onChange(of: phase) { _, _ in pendingEffect = nil; batchTargets = nil }
         } else if let element = cardElement {
             NativeEditorTextPanel(id: element.id, session: session, initialTab: .animation, embeddedAnimation: true, onDone: { panelDrafts.visualTab = .edit })
         } else if selected?.kind == .motionScene || selected?.kind == .cameraEffect {

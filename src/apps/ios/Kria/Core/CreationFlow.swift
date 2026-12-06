@@ -365,6 +365,8 @@ enum CreationMediaRole: String, Codable, CaseIterable, Sendable {
 }
 
 struct CreationVisual: Codable, Sendable, Identifiable {
+    var generationPrompt: String? = nil
+    var generatedScene: Bool? = nil
     var subject: String? = nil
     var userContext: String? = nil
 
@@ -411,6 +413,7 @@ struct CreationVisual: Codable, Sendable, Identifiable {
         return displayURL
     }
     enum CodingKeys: String, CodingKey {
+        case generationPrompt = "generation_prompt", generatedScene = "generated_scene"
         case subject, userContext = "user_context"
         case sourceGeneration = "generation"
         case libraryAssetID = "library_asset_id"

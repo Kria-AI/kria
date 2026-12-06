@@ -1,6 +1,9 @@
 {
   "source": "German chat copy, AI-drafted 2026-11-10, needs review by a German speaker (docs/reviews/kri-1362-german-copy-review.md)",
   "messages": {
+    "Which picture would you like to change first?": "Welches Bild möchtest du zuerst ändern?",
+    "These visuals are ready to place.": "Du kannst diese Medien jetzt ins Video einfügen.",
+    "Review the prompt for this picture.": "Prüfe die Bildbeschreibung.",
     "I can't pull clips from the web into this edit. Upload the clips you want, or ask me to make a version using only what's already attached.": "Ich kann keine Clips aus dem Internet in diesen Schnitt einfügen. Lade die gewünschten Clips hoch oder bitte mich, nur das bereits hinzugefügte Material zu verwenden.",
     "Keep the title only": "Nur den Titel verwenden",
     "No title added.": "Kein Titel hinzugefügt.",

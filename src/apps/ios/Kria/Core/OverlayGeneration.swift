@@ -67,7 +67,7 @@ struct OverlayProposal: Codable, Identifiable, Sendable {
         Self.stableID("kria.overlay-part/" + id + "/" + key)
     }
 
-    private static func stableID(_ identity: String) -> UUID {
+    static func stableID(_ identity: String) -> UUID {
         var bytes = Array(SHA256.hash(data: Data(identity.utf8)).prefix(16))
         bytes[6] = (bytes[6] & 0x0f) | 0x80
         bytes[8] = (bytes[8] & 0x3f) | 0x80

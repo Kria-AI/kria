@@ -10,7 +10,7 @@
       },
       {
         "file": "app/kria/planner.py",
-        "line": 8884,
+        "line": 9095,
         "tr": "{v1} güncellendi."
       }
     ],
@@ -68,7 +68,7 @@
       },
       {
         "file": "app/kria/plan_review.py",
-        "line": 292,
+        "line": 298,
         "tr": "başlık"
       },
       {

@@ -1515,7 +1515,7 @@ enum NativeEditorUITestCommitTransport {
         static var library: Data {
             let assets: [JSONValue] = (1...3).map { number in .object([
                 "id": .string("fixture-set-image-\(number)"), "kind": .string("image"), "status": .string("ready"),
-                "source_filename": .string("Synthetic picture \(number).jpg"), "gcs_path": .string("fixture/set-\(number).jpg"),
+                "generation_prompt": .string("Synthetic picture 2"), "source_filename": .string("Synthetic picture \(number).jpg"), "gcs_path": .string("fixture/set-\(number).jpg"),
                 "source_url": .string("https://generated-media-image.invalid/cover.jpg")
             ]) }
             return (try? JSONEncoder().encode(JSONValue.object(["max_assets": .number(20), "assets": .array(assets)]))) ?? Data()

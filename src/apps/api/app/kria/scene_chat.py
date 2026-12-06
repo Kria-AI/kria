@@ -214,7 +214,13 @@ async def view(
         row.get("id"): row for row in variant.get("media_overlays") or [] if isinstance(row, dict)
     }
     made = []
-    for card_id, row in _shown_rows((thread.state or {}).get(scene_set.STATE_KEY) or {}).items():
+    rows = _shown_rows((thread.state or {}).get(scene_set.STATE_KEY) or {})
+    rows.update(
+        await scene_change.reused_scene_rows(
+            db, owner_id, item_id, [card for key, card in cards.items() if key not in rows]
+        )
+    )
+    for card_id, row in rows.items():
         card = cards.get(card_id)
         if card is None:
             continue
@@ -324,7 +330,18 @@ async def check(
         await db.rollback()
         return SceneTurn((), ())
     owner_id = thread.creator_id
-    rows = _shown_rows((thread.state or {}).get(scene_set.STATE_KEY) or {})
+    sets = (thread.state or {}).get(scene_set.STATE_KEY) or {}
+    rows = _shown_rows(sets)
+    for ask in asks:
+        card = ask.get("card_id")
+        if card and card not in rows and card in (made_scenes(snapshot) or {}):
+            try:
+                _, _, rows[card] = await scene_change.editable_card_record(
+                    db, thread, dict(sets), card
+                )
+            except HTTPException as exc:
+                if exc.status_code != 404:
+                    raise
     await db.rollback()
     listed = made_scenes(snapshot) or {}
     actions: list[OpenScenes | ChangeScene] = []

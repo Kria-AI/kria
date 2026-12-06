@@ -3073,6 +3073,86 @@ final class CreationUITests: XCTestCase {
         keepScreenshot(app, "Save an image when the edit cannot place it")
     }
 
+    func testChatOpensANewPictureWithTheRequestedPrompt() {
+        let app = launchSuggestionCards("generated", nonce: "new-picture", extra: [
+            "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1", "KRIA_CHAT_NEW_PICTURE": "1", "KRIA_GENERATED_MEDIA": "1"
+        ], arguments: ["-reset-chat-drafts"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Open editor"].waitForExistence(timeout: 30))
+        guard let composer = editorConversationComposer(in: app) else { return }
+        composer.tap()
+        composer.typeText("Make a picture of a harbor at sunrise.")
+        sendButton(in: app).tap()
+        let review = app.buttons["chat-review-visual-variation"]
+        XCTAssertTrue(review.waitForExistence(timeout: 15))
+        review.tap()
+        let submit = app.buttons["generated-media-submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 15))
+        XCTAssertTrue(submit.isEnabled, "The chat prompt is filled in before spending")
+        let prompt = app.descendants(matching: .any).matching(NSPredicate(format: "value == %@", "A harbor at sunrise")).firstMatch
+        XCTAssertTrue(prompt.exists)
+        submit.tap()
+        let save = app.buttons["generated-media-use"]
+        XCTAssertTrue(save.waitForExistence(timeout: 20))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: save)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+        save.tap()
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 15))
+        XCTAssertEqual(place.label, "Place 1 in video")
+    }
+
+    func testChatUsesTheRequestedUploadAndReturnsToItsTimelinePlacement() {
+        let app = launchSuggestionCards("generated", nonce: "library", extra: [
+            "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1", "KRIA_CHAT_LIBRARY_REQUEST": "1"
+        ], arguments: ["-reset-chat-drafts"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Open editor"].waitForExistence(timeout: 30))
+        app.buttons["chat-attach"].firstMatch.tap()
+        app.buttons["attach-overlays"].tap()
+        let decoy = app.buttons["native-editor-add-visual-dock-decoy"]
+        XCTAssertTrue(decoy.waitForExistence(timeout: 15))
+        decoy.tap()
+        app.buttons["native-editor-visuals-done"].tap()
+        guard let composer = editorConversationComposer(in: app) else { return }
+        composer.tap()
+        composer.typeText("Use my harbor photo.")
+        sendButton(in: app).tap()
+        let review = app.buttons["chat-review-visual-variation"]
+        XCTAssertTrue(review.waitForExistence(timeout: 20))
+        review.tap()
+        let place = app.buttons["visuals-place"]
+        XCTAssertTrue(place.waitForExistence(timeout: 20))
+        XCTAssertEqual(place.label, "Place 1 in video")
+        place.tap()
+        let row = app.buttons["native-editor-timeline-visual_block-5E700000-0000-4000-8000-000000000001"]
+        XCTAssertTrue(row.waitForExistence(timeout: 25), "The same editor opens with the requested upload on its timeline")
+        XCTAssertTrue(app.buttons["native-editor-save"].isEnabled)
+        XCTAssertFalse(app.buttons["generated-media-submit"].exists)
+    }
+
+    func testChatAndEditorOpenTheSameVisualLibraryAndImportControls() {
+        let app = launchSuggestionCards("generated", nonce: "v" + UUID().uuidString.prefix(6),
+            extra: ["KRIA_GENERATED_MEDIA": "1", "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1"], arguments: ["-reset-chat-drafts"])
+        defer { app.terminate() }
+        XCTAssertTrue(app.buttons["Open editor"].waitForExistence(timeout: 30))
+        app.buttons["chat-attach"].firstMatch.tap()
+        app.buttons["attach-overlays"].tap()
+        let importButton = app.buttons["native-editor-import-visual"]
+        if app.buttons["visuals-add-sources"].waitForExistence(timeout: 5) { app.buttons["visuals-add-sources"].tap() }
+        XCTAssertTrue(importButton.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["native-editor-generate-media"].exists)
+        importButton.tap()
+        XCTAssertTrue(app.navigationBars["Add photo or video"].waitForExistence(timeout: 10))
+        app.navigationBars["Add photo or video"].buttons["Done"].tap()
+        app.buttons["native-editor-visuals-done"].tap()
+        app.buttons["Open editor"].tap()
+        app.buttons["native-editor-tool-visuals"].tap()
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
+        XCTAssertTrue(importButton.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["native-editor-generate-media"].exists)
+    }
+
     /// The same image, made from the editor's chat sheet: Review closes the sheet first and then opens the overlay review.
     func testGeneratedImageReviewOpensFromTheEditorsChatSheet() {
         let nonce = "k" + UUID().uuidString.prefix(6)
@@ -3982,7 +4062,18 @@ final class CreationUITests: XCTestCase {
         let prompt = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         return eventually(timeout: timeout) {
             if element.exists { return true }
-            if prompt.exists, prompt.buttons.count == 3 { prompt.buttons.element(boundBy: 1).tap() }
+            if prompt.exists {
+                // iOS can first ask to continue to the access choices, then ask for full or limited access.
+                let buttons = prompt.buttons.allElementsBoundByIndex
+                let full = buttons.first { $0.label.localizedCaseInsensitiveContains("full access") }
+                let next = buttons.first { ["Continue", "Allow", "Choose Access", "Select Access"].contains($0.label) }
+                if let action = full ?? next { action.tap() }
+                else if buttons.count == 3 { buttons[1].tap() }
+                else if buttons.count == 2, let action = buttons.first(where: {
+                    !$0.identifier.contains("deny") && !$0.label.localizedCaseInsensitiveContains("don’t allow")
+                    && !$0.label.localizedCaseInsensitiveContains("don't allow")
+                }) { action.tap() }
+            }
             return false
         }
     }

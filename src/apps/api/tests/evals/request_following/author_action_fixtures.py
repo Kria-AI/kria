@@ -874,7 +874,51 @@ def _first_clip_dimmed(variant: dict[str, Any]) -> None:
     variant["user_timeline"]["slots"][0]["dim"] = 0.5
 
 
+def _saved_library_picture(variant: dict[str, Any]) -> None:
+    _picture_block(variant)
+    variant["visual_blocks"][0].update(
+        asset_id="00000000-0000-4000-8000-000000000001", src_gcs_path="users/test/pool/one.jpg"
+    )
+
+
+SCENARIOS.append(
+    Scenario(
+        "visual_library_edits",
+        "Use the first picture again at five seconds.",
+        [{"op": "reuse_visual"}],
+        [{"op": "reuse_visual", "target_ids": ["photo-1"], "at_s": 5}],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True},
+        suffix="reuse",
+    )
+)
+
 PHONE_OP_PROBES: list[Scenario] = [
+    Scenario(
+        "visual_library_edits",
+        "Fade in this photo.",
+        [{"op": "animate_visuals"}],
+        [
+            {
+                "op": "animate_visuals",
+                "target_ids": ["photo-1"],
+                "phase": "entrance",
+                "preset_id": "fade",
+            }
+        ],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True, "visual_block_style": True},
+        suffix="animate",
+    ),
+    Scenario(
+        "visual_library_edits",
+        "Make this picture again in warm light.",
+        [{"op": "request_visual_variation"}],
+        [{"op": "request_visual_variation", "target_ids": ["photo-1"], "prompt": "Warm light"}],
+        variant=_saved_library_picture,
+        caps={"visual_blocks": True},
+        suffix="review",
+    ),
     _probe(
         "clip_dim",
         {"op": "patch_slots", "selector": {"slot_indexes": [0]}, "patch": {"dim": None}},
@@ -1240,6 +1284,10 @@ def build(scenario: Scenario) -> dict[str, Any]:
                 mock.patch.object(editor, "split_screen_available", lambda *_: True)
             )
         snapshot = editor.build_editor_snapshot(job, variant, clip_context=context)
+        if scenario.group == "visual_library_edits" and scenario.suffix == "review":
+            # The planner resolves the asset from the owned project for a supporting sending build.
+            snapshot["visual_media_actions"].append("request_visual_variation")
+            snapshot["variation_targets"] = {"photo-1": variant["visual_blocks"][0]["asset_id"]}
         ids = [c.clip_id for c in footage.clips]
         for key in ("source_pool", "replacement_source_pool"):
             for row in snapshot.get(key) or []:
@@ -1263,7 +1311,13 @@ def build(scenario: Scenario) -> dict[str, Any]:
             "parse_reasons": [dict(r) for r in parsed.rejection_reasons],
         }
         compiled = None
-        if parsed.ops:
+        if parsed.ops and all(op["op"] == "request_visual_variation" for op in parsed.ops):
+            from app.kria.planner import visual_variation_review
+
+            probe["review"] = visual_variation_review(
+                snapshot, parsed.ops, "item", job.id, variant["variant_id"]
+            )
+        elif parsed.ops:
             try:
                 compiled = editor.compile_editor_ops(
                     job,

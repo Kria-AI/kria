@@ -158,3 +158,17 @@ status, recipe = helpers["_status"](
         }
     )
 )
+
+# Start with the second use of the very same source, then replace only that use.
+# Apply Fade to both uses; their distinct identities, source paths and timing survive compilation.
+from copy import deepcopy
+
+original = deepcopy(plan.editor_visual_blocks[0])
+second = deepcopy(original)
+second.update(id=str(uuid4()), start_s=5.0, end_s=7.4)
+second.update(asset_id=ids[1], src_gcs_path=bindings[1].gcs_path)
+for block in [original, second]:
+    block["editor_style"] = {"fit_mode": "contain", "animation": {"entrance": "fade"}}
+plan.editor_visual_blocks = [original, second]
+versioned, _ = helpers["_status"](plan, (source,), tuple(bindings), allow_editor_media=True)
+(out / "visual-uses.json").write_text(json.dumps(versioned))

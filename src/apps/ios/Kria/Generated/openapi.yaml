@@ -10001,10 +10001,21 @@
             "title": "Gcs Path",
             "type": "string"
           },
+          "generated_scene": {
+            "default": false,
+            "title": "Generated Scene",
+            "type": "boolean"
+          },
           "generation": {
             "default": null,
             "nullable": true,
             "title": "Generation",
+            "type": "string"
+          },
+          "generation_prompt": {
+            "default": null,
+            "nullable": true,
+            "title": "Generation Prompt",
             "type": "string"
           },
           "height": {

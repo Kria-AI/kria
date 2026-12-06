@@ -2386,6 +2386,22 @@
         }
       }
     },
+    "%lld locked visuals keep their animation." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld gesperrte Elemente behalten ihre Animation."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kilitli %lld görselin animasyonu korunur."
+          }
+        }
+      }
+    },
     "%lld long pauses" : {
       "localizations" : {
         "de" : {
@@ -6756,6 +6772,22 @@
         }
       }
     },
+    "All visuals (%lld)" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alle Elemente (%lld)"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tüm görseller (%lld)"
+          }
+        }
+      }
+    },
     "All your visuals are in the video." : {
       "localizations" : {
         "de" : {
@@ -7022,6 +7054,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Analiz ediliyor…"
+          }
+        }
+      }
+    },
+    "Animated scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animierte Szene"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Animasyonlu sahne"
           }
         }
       }
@@ -13852,6 +13900,22 @@
         }
       }
     },
+    "Create an animated scene about" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erstelle eine animierte Szene zu folgendem Thema:"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Şu konuda animasyonlu bir sahne oluştur:"
+          }
+        }
+      }
+    },
     "Create event" : {
       "localizations" : {
         "de" : {
@@ -14103,6 +14167,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Çapraz geçiş"
+          }
+        }
+      }
+    },
+    "Current" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aktuell"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mevcut"
           }
         }
       }
@@ -16244,6 +16324,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Altyazıları düzenle"
+          }
+        }
+      }
+    },
+    "Edit content" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inhalt bearbeiten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "İçeriği düzenle"
           }
         }
       }
@@ -22776,6 +22872,22 @@
         }
       }
     },
+    "Library" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mediathek"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arşiv"
+          }
+        }
+      }
+    },
     "Line" : {
       "localizations" : {
         "de" : {
@@ -25414,6 +25526,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Asla kullanma"
+          }
+        }
+      }
+    },
+    "New" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeni"
           }
         }
       }
@@ -34760,6 +34888,28 @@
         }
       }
     },
+    "Review visuals" : {
+      "localizations" : {
+        "de" : { "stringUnit" : { "state" : "translated", "value" : "Medien prüfen" } },
+        "tr" : { "stringUnit" : { "state" : "translated", "value" : "Görselleri incele" } }
+      }
+    },
+    "Review picture" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bild prüfen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Görseli incele"
+          }
+        }
+      }
+    },
     "Review picture for slide %lld" : {
       "comment" : "Review an AI picture idea for a numbered carousel slide, before generating",
       "localizations" : {
@@ -35063,6 +35213,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tüm yazı stillerini tek seferde kaydet"
+          }
+        }
+      }
+    },
+    "Save and edit scene" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Szene sichern und bearbeiten"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kaydet ve sahneyi düzenle"
           }
         }
       }
@@ -42828,6 +42994,22 @@
         }
       }
     },
+    "The selection changed. Choose the visuals again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Auswahl hat sich geändert. Wähle die Elemente erneut aus."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seçim değişti. Görselleri yeniden seç."
+          }
+        }
+      }
+    },
     "The server rejected this request. Edit it and review the current source or script before generating again." : {
       "localizations" : {
         "de" : {
@@ -45791,6 +45973,22 @@
         }
       }
     },
+    "This visual" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Element"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu görsel"
+          }
+        }
+      }
+    },
     "This visual couldn’t be added. Try again." : {
       "localizations" : {
         "de" : {
@@ -45851,6 +46049,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu görsel hazırlanamadı. Tekrar seç."
+          }
+        }
+      }
+    },
+    "This visual has changed." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieses Element wurde geändert."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu görsel değişti."
           }
         }
       }
@@ -48346,6 +48560,22 @@
         }
       }
     },
+    "Use again" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erneut verwenden"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Yeniden kullan"
+          }
+        }
+      }
+    },
     "Use all %lld" : {
       "localizations" : {
         "de" : {
@@ -49204,6 +49434,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Alışılmış yer"
+          }
+        }
+      }
+    },
+    "Version" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sürüm"
           }
         }
       }

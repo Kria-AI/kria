@@ -2,6 +2,21 @@
  "note": "KRI-1362/KRI-1408: (file, en, tr) pairs this branch adds (pairs) or stops saying (retired); see test_codemod_kept_every_en_tr_pair. KRI-1408 split sentences with English fragments into whole sentences per case, so German gets whole sentences.",
  "pairs": [
   [
+   "app/kria/planner.py",
+   "Which picture would you like to change first?",
+   "Önce hangi görseli değiştirmek istersin?"
+  ],
+  [
+   "app/kria/planner.py",
+   "These visuals are ready to place.",
+   "Bu görselleri videoya yerleştirebilirsin."
+  ],
+  [
+   "app/kria/planner.py",
+   "Review the prompt for this picture.",
+   "Bu görselin istemini gözden geçir."
+  ],
+  [
    "app/kria/editor_intro_look.py",
    "I couldn't apply that edit, so your video is unchanged.",
    "Bu düzenlemeyi uygulayamadım, videon değişmedi."

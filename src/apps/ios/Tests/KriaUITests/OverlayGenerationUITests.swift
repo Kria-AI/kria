@@ -74,6 +74,71 @@ import XCTest
         }
     }
 
+    func testLibraryReuseVariationAndScopedAnimation() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]
+        app.launchEnvironment = ["KRIA_OVERLAY_SET":"1", "KRIA_OVERLAY_RESET":"1", "UI_TEST_REDUCE_MOTION":"1"]
+        app.launch()
+        let visuals = app.buttons["native-editor-tool-visuals"]
+        XCTAssertTrue(visuals.waitForExistence(timeout: 25))
+        visuals.tap()
+        let first = "fixture-set-image-1"
+        let tile = app.buttons["native-editor-add-visual-" + first]
+        XCTAssertTrue(tile.waitForExistence(timeout: 10))
+        tile.tap()
+        app.buttons["visuals-place"].tap()
+        let original = "5E700000-0000-4000-8000-000000000001"
+        XCTAssertTrue(app.buttons["native-editor-timeline-visual_block-" + original].waitForExistence(timeout: 15))
+        visuals.tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 10), "A used source stays in Library")
+        tile.tap()
+        app.buttons["visuals-reuse"].tap()
+        app.buttons["visuals-manual-place"].tap()
+        let vary = app.buttons["visuals-edit-content"]
+        XCTAssertTrue(vary.waitForExistence(timeout: 15))
+        vary.tap()
+        let submit = app.buttons["generated-media-submit"]
+        XCTAssertTrue(submit.waitForExistence(timeout: 10))
+        XCTAssertTrue(submit.isEnabled, "The saved prompt is editable and can be reused unchanged")
+        submit.tap()
+        let use = app.buttons["generated-media-use"]
+        waitUntilEnabled(use)
+        use.tap()
+        XCTAssertTrue(vary.waitForExistence(timeout: 10))
+        let animation = app.buttons["native-editor-Visuals-tab-Animation"]
+        let tab = animation.exists ? animation : app.buttons["native-editor-visuals-tab-Animation"]
+        tab.tap()
+        app.buttons["In visual animation Fade"].tap()
+        app.buttons["visuals-apply-animation"].tap()
+        app.buttons["In visual animation Slide"].tap()
+        app.buttons["visuals-animate-all"].tap()
+        app.buttons["visuals-apply-animation"].tap()
+        app.buttons["native-editor-visuals-done"].tap()
+        app.buttons["native-editor-undo"].tap()
+        app.buttons["native-editor-save"].tap()
+        let saved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Saved'"), object: app.buttons["native-editor-save"])
+        XCTAssertEqual(XCTWaiter.wait(for: [saved], timeout: 15), .completed)
+        app.terminate()
+        app.launchEnvironment["KRIA_OVERLAY_RESET"] = "0"
+        app.launch()
+        XCTAssertTrue(visuals.waitForExistence(timeout: 25))
+        visuals.tap()
+        app.buttons["visuals-library-tab-inVideo"].tap()
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'visuals-placement-'"))
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertTrue(app.buttons["visuals-placement-" + original].label.contains("Synthetic picture 1"))
+        XCTAssertTrue(rows.allElementsBoundByIndex.contains { $0.label.contains("Synthetic picture 2") })
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Original and independently regenerated use after Save and reopen"
+        shot.lifetime = .keepAlways
+        add(shot)
+        let changed = rows.allElementsBoundByIndex.first { $0.label.contains("Synthetic picture 2") }
+        XCTAssertNotNil(changed)
+        changed?.tap()
+        tab.tap()
+        XCTAssertTrue(app.buttons["In visual animation Fade"].isSelected, "Undo restores the effect on this use after reopen")
+    }
+
     private func waitUntilEnabled(_ element: XCUIElement) {
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 10), .completed, "Planning waits for the account gate")

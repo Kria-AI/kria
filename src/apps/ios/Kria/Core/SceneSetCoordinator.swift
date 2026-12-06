@@ -193,6 +193,13 @@ enum SceneWordsState: Equatable, Sendable {
 
     // MARK: Changing a made scene (KRI-1713)
 
+    func openSceneUse(card: String) async throws {
+        let owner = try requireThread()
+        let record = try await requireAPI().sceneCardSource(threadID: owner, cardID: card)
+        guard thread == owner, record.scene(card: card) != nil else { throw APIError.conflict }
+        fold(record)
+    }
+
     /// The made scene shown in `card`, and its set.
     func madeScene(card: String) -> (set: SceneSet, scene: SceneSet.Scene)? {
         for set in latest.values { if let scene = set.scene(card: card) { return (set, scene) } }

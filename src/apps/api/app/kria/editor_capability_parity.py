@@ -172,6 +172,13 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         reason="Chat can append ready, unused sources already in the edit's source pool. "
         "Only the native editor can pick and import new files from the iPhone Photos library.",
     ),
+    "visual_library_edits": _g(
+        "agent_ops",
+        "reuseLibraryVisual replaceVisualPicture",
+        ("reuse_visual", "request_visual_variation", "animate_visuals"),
+        reason="Chat addresses individual placements. Generating a variation opens review "
+        "on the sending phone.",
+    ),
     "clip_transition": _g(
         "agent_ops", "setClipTransition setTransitionAcrossVideo", ("set_transition",)
     ),
@@ -419,7 +426,8 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
         reason="Motion scenes have no phone render lane: validate_phone_pilot_recipe refuses "
         "them pending device parity and the authored phone compile refuses motion_scenes, so "
         "the motion block ops are not in the phone's op families. Picture blocks are placed, "
-        "timed and styled by hand; chat only removes one (remove_visual_media, clip_add_remove).",
+        "timed and styled by hand. Chat also reuses placements and changes an animation phase "
+        "(visual_library_edits).",
     ),
     "camera_effects": _g(
         "agent_unsupported",

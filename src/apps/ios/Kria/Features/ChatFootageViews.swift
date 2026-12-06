@@ -189,7 +189,7 @@ struct ChatAttachTray: View {
                     row("music.note", String(localized: "Add song"), String(localized: "Cut to a song or lip-sync"), id: "attach-song") { close(); addSong() }
                 }
                 if let addOverlays = menu.addOverlays {
-                    row("square.on.square", String(localized: "Add overlays"), String(localized: "Photos and clips for context"), id: "attach-overlays") { close(); addOverlays() }
+                    row("square.on.square", String(localized: "Visuals"), String(localized: "Photos and clips for context"), id: "attach-overlays") { close(); addOverlays() }
                 }
                 if enabled, case let .full(count, _) = menu.room {
                     // At the most clips there is nothing to add: say so, and offer where a clip can be removed.
