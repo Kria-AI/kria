@@ -2137,15 +2137,15 @@ def _fit_large_caption_size(overlay: dict[str, Any], canvas: Any) -> int | None:
 
     A sentence caption shrinks at most six steps of 0.85 from the asked size
     (`text_overlay_skia._shrink_to_fit`): from 240 px that ends near 89 px, still too wide for a
-    long word in a wide font. The highlighted full-line sweep (`karaoke-line`) never shrinks, so a
-    word wider than the box runs past the frame edge. Here the shrink goes on until every line
-    fits or the 24 px floor; the renderer, starting at that size, fits at once. Captions at a size
-    the editor offered before KRI-1779 never come here, so they compile as they did; one word at
+    long word in a wide font. Here the shrink goes on until every line fits or the 24 px floor;
+    the renderer, starting at that size, fits at once. Captions at a size the editor offered
+    before KRI-1779 never come here, so they compile as they did. The highlighted full-line sweep
+    (`karaoke-line`) is left to its own fit, which follows the iPhone's (KRI-1782), and one word at
     a time cues are laid out word by word before this (KRI-1777)."""
     from app.pipeline import text_overlay_skia as cloud
 
     requested = cloud._resolve_font_size_px(overlay)
-    if requested <= CAPTION_SIZE_EARLIER_MAX_PX:
+    if requested <= CAPTION_SIZE_EARLIER_MAX_PX or overlay.get("effect") == "karaoke-line":
         return None
     text = cloud._overlay_text(overlay)
     typeface = cloud._resolve_typeface_for_overlay(overlay).typeface
@@ -2163,8 +2163,6 @@ def _fit_large_caption_size(overlay: dict[str, Any], canvas: Any) -> int | None:
         )
         if widest <= max_width or size <= cloud._MIN_FONT_SIZE:
             break
-    if overlay.get("effect") == "karaoke-line":
-        return None if size == requested else size
     fitted = cloud._shrink_to_fit(text, typeface, requested, max_width, em, shape_text=shape)[1]
     return None if size == fitted else size
 

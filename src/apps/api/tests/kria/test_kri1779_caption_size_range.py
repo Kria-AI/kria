@@ -15,12 +15,14 @@ chat and (generated into `EditorLimits`) the iPhone editor. Ways this breaks, ea
 5. the chat prompt changes for an older or unknown build, so its recorded answers go stale
    (`test_older_builds_read_the_same_caption_line_prompt`), or a newer build is still told 160
    (`test_a_build_that_shows_the_top_is_told_it`);
-6. a long word in a caption sized past the earlier top runs past the frame edge, because the
-   renderer's shrink stops after six steps of 0.85 (`text_overlay_skia._shrink_to_fit`), about 38%
-   of the asked size (`test_a_long_word_past_the_earlier_top_stays_inside_the_frame`);
+6. a long word in a sentence caption sized past the earlier top runs past the frame edge, because
+   the renderer's shrink stops after six steps of 0.85 (`text_overlay_skia._shrink_to_fit`), about
+   38% of the asked size (`test_a_long_word_past_the_earlier_top_stays_inside_the_frame`);
 7. that fit reaches a caption at a size the editor offered before, changing how it compiles
-   (`test_the_long_word_fit_leaves_earlier_sizes_alone`), or shrinks one word at a time captions,
-   whose over-wide word is fitted alone (KRI-1777).
+   (`test_the_long_word_fit_leaves_earlier_sizes_alone`), or shrinks captions another fit owns:
+   one word at a time (KRI-1777) and the highlighted full-line sweep (KRI-1782, the iPhone's rule;
+   a second shrink here would leave the saved video smaller than the preview)
+   (`test_the_long_word_fit_leaves_the_highlighted_sweep_to_its_own_fit`).
 """
 
 from __future__ import annotations
@@ -216,9 +218,11 @@ def _overhang_px(font: str, size: int, style: str, y_frac: float) -> float:
     return worst
 
 
+# The highlighted full-line sweep (style "word") gets its own fit, the iPhone's, in KRI-1782
+# (#2718), which this change merges after; add "word" here once that is on main.
 @pytest.mark.parametrize("font", ["Anybody", "TikTok Sans", "Montserrat"])
 @pytest.mark.parametrize("size", [200, CAPTION_SIZE_MAX_PX])
-@pytest.mark.parametrize("style", ["sentence", "word"])
+@pytest.mark.parametrize("style", ["sentence"])
 def test_a_long_word_past_the_earlier_top_stays_inside_the_frame(
     font: str, size: int, style: str
 ) -> None:
@@ -235,3 +239,13 @@ def test_the_long_word_fit_leaves_earlier_sizes_alone() -> None:
     overlay = {"text": word, "font_family": "Anybody", "text_size_px": CAPTION_SIZE_MAX_PX}
     fitted = _fit_large_caption_size(overlay, canvas)
     assert fitted is not None and fitted < CAPTION_SIZE_MAX_PX
+
+
+def test_the_long_word_fit_leaves_the_highlighted_sweep_to_its_own_fit() -> None:
+    overlay = {
+        "text": "Yeldeğirmeni'nde.",
+        "font_family": "Anybody",
+        "text_size_px": CAPTION_SIZE_MAX_PX,
+        "effect": "karaoke-line",
+    }
+    assert _fit_large_caption_size(overlay, cloud.PORTRAIT) is None
