@@ -29,13 +29,32 @@ PR CI ([run 47540403251](https://github.com/Kria-AI/kria/actions/runs/4754040325
 this change and passed the unit tests, the 3 named `OverlayGenerationTests` of journey
 `native-generated-overlay-review` and 5 smoke UI tests. It did not run the UI tests that tap the control: the change
 touches two UI groups (editor: the panel and `OverlayGenerationUITests`; creation: `OverlayChatUITests`), so the
-selection is `full`, and `ci.yml` runs `full` as smoke on pull requests. `ios.yml` has no test filter, so these run
-in a manual full native run of `ios.yml` on this branch (5 shards), linked in the PR when it finishes:
+selection is `full`, and `ci.yml` runs `full` as smoke on pull requests. `ios.yml` has no test filter, so they ran
+in a manual full native run.
 
-- `OverlayGenerationUITests` (all six; five tap "Let Kria choose" through `chooseLetKria`)
-- `OverlayChatUITests.testWithTheCapability{Off,On}…EditorGenerateMedia…` (single tap, then wait for selected)
-- `OverlayChatUITests.testLetKriaDecide…` and `testTheResultsSheetAlsoSendsLetKriaDecideToTheEditor`
-  (selected from code by "Let Kria decide", read through the new identifier)
+## Full native run (manual `ios.yml`)
+
+[Run 47557381618](https://github.com/Kria-AI/kria/actions/runs/47557381618) on `b278fa0f4`, 5 shards, iPhone 17 Pro
+simulator on iOS 26.2 (Xcode 26.3). Every test that touches the control passed:
+
+- `OverlayGenerationUITests`: all six passed, including the three that fail on iOS 27.2 without this change
+  (`testAvailabilityCheckFailureCanBeRetriedWithoutLeavingThePanel` shard 4,
+  `testNewLookCanBeAddedAfterAcceptedSourceRegistrationResponseIsLost` shard 2,
+  `testMixedPlanShowsTheLogoNoticeNextToTheKeptOverlay` shard 3). On 26.2 they also passed before the fix, so this
+  shows no regression, not the 27.2 fix.
+- `OverlayChatUITests`: all fourteen passed, including the single-tap `testWithTheCapability{Off,On}…` and the three
+  "Let Kria decide" tests that read the new identifiers.
+
+The run is red for tests on screens that do not use the Generate media panel:
+
+- `SceneChatUITests`: 12 tests, the same 12 that failed in main's nightly
+  [run 47458893549](https://github.com/Kria-AI/kria/actions/runs/47458893549) (`c7d15ae92`, an ancestor of this
+  branch with the same iOS app code), plus `testNotNowMakesNothingAndTheOwnPromptStopsAtTheLimit` (the scene prompt
+  field held 502 and 504 characters, not 500).
+- `ClipOrderUITests.testAMovedClipSaysWhereItWasInTheStripAndInItsPreview`: the reorder drag did not move the row
+  (3 of 3 tries); it passed in main's nightly. `CreationUITests.testDraggingComposerCaretToBeginningInsertsTextThere`
+  (text drag), `CreationUITests.testEditorAIActivityStopsOnRejectedPromptAndKeepsTheDraft` (failed once, passed on
+  retry) and `SlidePostUITests.testRichLayoutFromTheGalleryForEveryCapabilityState` (button not hittable).
 
 ## Not run anywhere yet
 
