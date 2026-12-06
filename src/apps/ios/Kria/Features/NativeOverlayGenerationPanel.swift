@@ -199,8 +199,7 @@ struct NativeOverlayGenerationPanel: View {
                     .accessibilityIdentifier("overlay-generation-availability-retry")
             }
         case .available:
-            Text("Previews and pictures use your allowance.")
-                .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+            EmptyView()
         case .unavailable:
             Text("Generate media is unavailable for this account.")
                 .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)

@@ -136,8 +136,7 @@ import XCTest
         retry.tap()
         waitUntilEnabled(app.buttons["overlay-generation-plan"])
         XCTAssertFalse(retry.exists)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'use your allowance'")).firstMatch.exists,
-                      "The paid-use disclosure returns once the account check succeeds")
+        XCTAssertFalse(app.staticTexts["Previews and pictures use your allowance."].exists)
         let recovered = XCTAttachment(screenshot: app.screenshot())
         recovered.name = "availability-check-recovered"
         recovered.lifetime = .keepAlways

@@ -31168,22 +31168,6 @@
         }
       }
     },
-    "Previews and pictures use your allowance." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Vorschauen und Bilder verbrauchen dein Kontingent."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Önizlemeler ve görseller kotandan düşülür."
-          }
-        }
-      }
-    },
     "Previews paused" : {
       "localizations" : {
         "de" : {

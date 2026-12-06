@@ -9,7 +9,7 @@ A creator selected pictures they had already generated and later found them sitt
 - The populated library starts with the pictures and the Available / In video switch. Adding sources lives in the header. An empty library offers Photos or Files and Generate pictures directly. The importer opens on Photos and Files without another Upload button.
 - Selecting pictures reveals one pinned placement action. The timeline opens on the first match. The standard Undo button removes the batch. There is no visible success message or extra button to dismiss.
 - Unmatched pictures keep their selection and explain what needs attention beside the thumbnail. VoiceOver gets a result announcement. The placement list stays available through In video.
-- Generate pictures has one heading. References and style preferences stay behind More options. The setup form disappears when the preview is ready. Saving a new picture selects it in Visuals. The cost notice remains beside the paid action.
+- Generate pictures has one heading. References and style preferences stay behind More options. The setup form disappears when the preview is ready. Saving a new picture selects it in Visuals.
 
 ## Evidence
 
