@@ -335,8 +335,8 @@ async def begin_generation(
     owner_id: uuid.UUID,
     set_id: uuid.UUID,
     overlay_id: uuid.UUID,
-) -> tuple[OverlaySetEvent | None, str, int, uuid.UUID]:
-    """``(receipt, prompt, attempt, item_id)``: a ready overlay returns its set and nothing to make.
+) -> tuple[OverlaySetEvent | None, str, int, uuid.UUID, str | None]:
+    """Return the receipt or the prompt, attempt, item and spoken line to generate.
 
     A ``failed`` overlay whose attempt released its reservation starts the next attempt and shows
     ``making``. An overlay already ``making`` repeats its own attempt, which finds its operation.
@@ -345,14 +345,30 @@ async def begin_generation(
     rec = _rec(sets, set_id)
     row = _overlay(rec, overlay_id)
     item_id = thread.active_plan_item_id
+    proposal = next(
+        (
+            p
+            for p in (rec.get("plan") or {}).get("overlays", [])
+            if str(p.get("id")) == str(overlay_id)
+        ),
+        {},
+    )
+    anchor = next(
+        (
+            e.get("quote")
+            for e in proposal.get("evidence", [])
+            if e.get("kind") == "speech" and e.get("quote")
+        ),
+        None,
+    )
     if row["state"] == "ready":
-        return _view(str(set_id), rec), row["prompt"], row["attempt"], item_id
+        return _view(str(set_id), rec), row["prompt"], row["attempt"], item_id, anchor
     if row["state"] == "failed":
         if not row["retryable"]:
             raise HTTPException(409, "This overlay cannot be made again")
         row.update(state="making", attempt=row["attempt"] + 1, error_code=None, retryable=False)
         await _save(db, thread, sets, str(set_id))
-    return None, row["prompt"], row["attempt"], item_id
+    return None, row["prompt"], row["attempt"], item_id, anchor
 
 
 async def finish_generation(

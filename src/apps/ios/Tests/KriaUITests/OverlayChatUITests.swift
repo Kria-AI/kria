@@ -134,6 +134,7 @@ final class OverlayChatUITests: XCTestCase {
 
     private func assertEditorGenerateMediaKeepsItsPanelAndPlacesTheOverlay(overlaySets: Bool) {
         let app = launchEditorChat(overlaySets: overlaySets)
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         let generate = app.buttons["native-editor-generate-media"]
         XCTAssertTrue(generate.waitForExistence(timeout: 10))
         XCTAssertTrue(eventuallyEnabled(generate))

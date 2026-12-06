@@ -7,6 +7,8 @@ struct GeneratedOverlaysSheet: View {
     @ObservedObject var overlays: GeneratedOverlaySet
     /// Opens the editor's "Let Kria choose". Nil when there is no video to plan from, and then it is not offered.
     var letKriaDecide: (() -> Void)? = nil
+    var chooseForVideo: ((Set<String>) -> Void)? = nil
+    var reviewInEditor = false
     let accepted: () async -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -16,7 +18,7 @@ struct GeneratedOverlaysSheet: View {
             case .choose: ChooseScreen(overlays: overlays, letKriaDecide: letKriaDecide, close: close)
             case .compose: ComposeScreen(overlays: overlays, close: close)
             case .making: MakingScreen(overlays: overlays, close: close)
-            case .results: ResultsScreen(overlays: overlays, accepted: accepted, close: close, finish: { dismiss() })
+            case .results: ResultsScreen(overlays: overlays, chooseForVideo: chooseForVideo, reviewInEditor: reviewInEditor, accepted: accepted, close: close, finish: { dismiss() })
             case .edit(let id): EditScreen(overlays: overlays, cardID: id, close: close).id(id)
             case .remade(let id): RemadeScreen(overlays: overlays, cardID: id, close: close)
             }
@@ -286,13 +288,16 @@ private struct MakingScreen: View {
 
 private struct ResultsScreen: View {
     @ObservedObject var overlays: GeneratedOverlaySet
+    let chooseForVideo: ((Set<String>) -> Void)?
+    let reviewInEditor: Bool
+    @State private var openedReview = false
     let accepted: () async -> Void
     let close: () -> Void
     let finish: () -> Void
 
     private var count: Int { overlays.readyCount }
     private var heading: String { overlays.madeCards.count == 1 ? String(localized: "Your overlay") : String(localized: "Your \(overlays.madeCards.count) overlays") }
-    private var useTitle: String { count == 0 ? String(localized: "Use overlays") : (count == 1 ? String(localized: "Use overlay") : String(localized: "Use \(count) overlays")) }
+    private var useTitle: String { chooseForVideo == nil ? String(localized: "Save to Visuals") : String(localized: "Choose pictures to place") }
     /// Butter never sits beside a red notice, so the primary turns ink while one is on screen.
     private var showsFailure: Bool { overlays.problems.contains(where: \.isFailure) }
     private var reason: String? {
@@ -326,12 +331,20 @@ private struct ResultsScreen: View {
                 .accessibilityIdentifier("generated-media-use")
                 .kriaDisabledReason(reason)
         }
+        .onChange(of: count > 0 && overlays.makingCount == 0 && !showsFailure, initial: true) { _, ready in
+            guard reviewInEditor, chooseForVideo != nil, ready, !openedReview else { return }
+            openedReview = true
+            use()
+        }
     }
 
     private var failedID: UUID? { overlays.madeCards.first { $0.generation?.phase == .failed }?.id }
 
     private func use() {
-        Task { if await overlays.useOverlays(done: accepted) { finish() } }
+        let ids = Set(overlays.madeCards.compactMap { $0.generation?.operation?.assetID })
+        Task {
+            if await overlays.useOverlays(done: accepted) { chooseForVideo?(ids); finish() }
+        }
     }
 }
 

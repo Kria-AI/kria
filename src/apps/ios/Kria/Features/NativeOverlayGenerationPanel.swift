@@ -5,6 +5,7 @@ struct NativeOverlayGenerationPanel: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var auth: AuthStore
     let onBack: () -> Void
+    var onPicturesReady: ((Set<String>) -> Void)? = nil
     let onReference: () -> Void
     let onAdded: (OverlayProposal) -> Void
     var lifter: any SubjectLifting = OverlayPhotoLifting.current
@@ -106,6 +107,9 @@ struct NativeOverlayGenerationPanel: View {
                     onAdded(row)
                 }, useImage: { operation in
                     guard let plan, let assetID = operation.assetID else { throw APIError.invalidResponse }
+                    if let scope = session.overlayPlanScope, let account = recoveryAccountID {
+                        VisualSpeechHint.remember(row, asset: assetID, plan: plan, account: account, scope: scope)
+                    }
                     try await session.applyOverlayProposal(row, assetID: assetID, plan: plan)
                 }, allowsNewGeneration: !stale && generationAvailable, allowsUse: !stale,
                     embedded: true,
@@ -154,9 +158,10 @@ struct NativeOverlayGenerationPanel: View {
                 availabilityFooter
             }
             if stale {
-                Text("Your edit changed. Generate a new preview before adding. Earlier previews are preserved.")
+                Text("Your edit changed. Place saved pictures from Visuals to match the new timing.")
                     .font(KriaFont.body(12)).foregroundStyle(KriaColor.failureText)
                     .accessibilityIdentifier("overlay-generation-stale")
+                Button("Choose from saved visuals") { onPicturesReady?([]) }
             }
             if let error { Text(error).font(KriaFont.body(12)).foregroundStyle(KriaColor.failureText).accessibilityIdentifier("overlay-generation-error") }
         }
@@ -267,6 +272,9 @@ struct NativeOverlayGenerationPanel: View {
                 .disabled(busy || stale || !generationAvailable)
                 .accessibilityIdentifier("overlay-generation-make-all")
             if choosing { button.buttonStyle(KriaSecondaryButtonStyle()) } else { button.buttonStyle(KriaPrimaryButtonStyle()) }
+        }
+        if !stale, !made.isEmpty {
+            Button("Choose from saved visuals") { onPicturesReady?([]) }
         }
         if !(choosing && noticeFromPlace) { batchNoticeLine }
         if choices.noRoom > 0 {
@@ -574,6 +582,7 @@ struct NativeOverlayGenerationPanel: View {
             guard let accountID = recoveryAccountID, let itemID = session.visualItemID else { return }
             let draft = GeneratedMediaDraft(capability: .image)
             draft.transparentBackground = true
+            draft.spokenAnchor = row.spokenQuote
             draft.prompt = row.prompt
             draft.title = row.title
             draft.configureRecovery(accountID: accountID, itemID: itemID, placementID: row.id)
@@ -606,7 +615,15 @@ struct NativeOverlayGenerationPanel: View {
             do {
                 let failed = try await OverlayBatch.make(rows, makeImage: { row in
                     try await OverlayBatch.makeImage(row, api: api, itemID: itemID, accountID: accountID)
-                }, onMade: { made[$0.id] = $1 })
+                }, onMade: { row, assetID in
+                    made[row.id] = assetID
+                    if let scope = session.overlayPlanScope, let plan {
+                        VisualSpeechHint.remember(row, asset: assetID, plan: plan, account: accountID, scope: scope)
+                    }
+                })
+                if failed == 0, let plan, plan.overlays.allSatisfy({ $0.kind == .image && !$0.offersPhotos }) {
+                    onPicturesReady?([])
+                }
                 if failed > 0 { batchNotice = String(localized: "\(failed) couldn’t be made.") }
             } catch is CancellationError { }
             catch { self.error = error.localizedDescription }

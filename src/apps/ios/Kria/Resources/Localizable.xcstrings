@@ -1010,6 +1010,22 @@
         }
       }
     },
+    "%@ · “%@”" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ · „%@“"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%@ · “%@”"
+          }
+        }
+      }
+    },
     "%@ – %@" : {
       "localizations" : {
         "de" : {
@@ -5919,6 +5935,22 @@
         }
       }
     },
+    "Add visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bildmaterial hinzufügen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel ekle"
+          }
+        }
+      }
+    },
     "Add voiceover" : {
       "localizations" : {
         "de" : {
@@ -6724,6 +6756,22 @@
         }
       }
     },
+    "All your visuals are in the video." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein gesamtes Bildmaterial ist im Video."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Tüm görsellerin videoda."
+          }
+        }
+      }
+    },
     "Allow Photos access to save these slides, or use Share to save them in Files." : {
       "localizations" : {
         "de" : {
@@ -6752,6 +6800,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Neredeyse bitti"
+          }
+        }
+      }
+    },
+    "Already in video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bereits im Video"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zaten videoda"
           }
         }
       }
@@ -10440,6 +10504,22 @@
         }
       }
     },
+    "Choose a time" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zeitpunkt wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zaman seç"
+          }
+        }
+      }
+    },
     "Choose a video format first" : {
       "localizations" : {
         "de" : {
@@ -10614,6 +10694,22 @@
         }
       }
     },
+    "Choose from saved visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aus gespeichertem Bildmaterial wählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kayıtlı görsellerden seç"
+          }
+        }
+      }
+    },
     "Choose how you create." : {
       "localizations" : {
         "de" : {
@@ -10738,6 +10834,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflar veya Dosyalar'dan fotoğraf ya da video seç."
+          }
+        }
+      }
+    },
+    "Choose pictures to place" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bilder zum Platzieren auswählen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerleştirilecek görselleri seç"
           }
         }
       }
@@ -13036,6 +13148,22 @@
         }
       }
     },
+    "Couldn’t open this visual. Try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Bildmaterial konnte nicht geöffnet werden. Versuche es erneut."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel açılamadı. Tekrar dene."
+          }
+        }
+      }
+    },
     "Couldn’t paste" : {
       "localizations" : {
         "de" : {
@@ -13064,6 +13192,22 @@
           "stringUnit" : {
             "state" : "needs_review",
             "value" : "Katmanlar yerleştirilemedi. %@"
+          }
+        }
+      }
+    },
+    "Couldn’t place these visuals. Try again or choose a time." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Das Bildmaterial konnte nicht platziert werden. Versuche es erneut oder wähle einen Zeitpunkt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görseller yerleştirilemedi. Tekrar dene veya zaman seç."
           }
         }
       }
@@ -18402,6 +18546,22 @@
         }
       }
     },
+    "From Photos or Files" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Aus Fotos oder Dateien"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Fotoğraflar veya Dosyalar’dan"
+          }
+        }
+      }
+    },
     "From your Photos" : {
       "localizations" : {
         "de" : {
@@ -18657,6 +18817,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Medya oluşturma bu hesap için kullanılamıyor."
+          }
+        }
+      }
+    },
+    "Generate pictures" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bilder generieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsel oluştur"
           }
         }
       }
@@ -19803,6 +19979,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu gönderide"
+          }
+        }
+      }
+    },
+    "In video · %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Video · %lld"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoda · %lld"
           }
         }
       }
@@ -24388,6 +24580,22 @@
         }
       }
     },
+    "More tools" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Weitere Werkzeuge"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Diğer araçlar"
+          }
+        }
+      }
+    },
     "Motion" : {
       "comment" : "Tab title in an editor panel",
       "extractionState" : "manual",
@@ -25516,6 +25724,22 @@
         }
       }
     },
+    "No matching spoken line." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Keine passende gesprochene Stelle."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Konuşmada eşleşen bir ifade yok."
+          }
+        }
+      }
+    },
     "No matching uploads" : {
       "localizations" : {
         "de" : {
@@ -25805,6 +26029,22 @@
         }
       }
     },
+    "No timed speech is available." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Für die Sprache fehlen Zeitangaben."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Zaman bilgisi olan konuşma bulunamadı."
+          }
+        }
+      }
+    },
     "No translated line" : {
       "localizations" : {
         "de" : {
@@ -25849,6 +26089,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflar’da video yok"
+          }
+        }
+      }
+    },
+    "No visuals in this video yet." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "In diesem Video gibt es noch kein Bildmaterial."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu videoya henüz görsel eklenmedi."
           }
         }
       }
@@ -29100,6 +29356,38 @@
         }
       }
     },
+    "Place %lld in video" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld im Video platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%lld görseli videoya yerleştir"
+          }
+        }
+      }
+    },
+    "Place at playhead" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "An der Abspielposition platzieren"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Oynatma noktasına yerleştir"
+          }
+        }
+      }
+    },
     "Place text at the bottom" : {
       "localizations" : {
         "de" : {
@@ -29176,6 +29464,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Kliplerini şarkıya yerleştir"
+          }
+        }
+      }
+    },
+    "Placed %lld of %lld" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%1$lld von %2$lld platziert"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "%2$lld görselden %1$lld tanesi yerleştirildi"
           }
         }
       }
@@ -34823,6 +35127,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Fotoğraflar’a kaydet"
+          }
+        }
+      }
+    },
+    "Save to Visuals" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Bildmaterial speichern"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellere kaydet"
           }
         }
       }
@@ -41099,6 +41419,22 @@
         }
       }
     },
+    "That moment is already occupied." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieser Zeitpunkt ist bereits belegt."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "O anda başka bir görsel var."
+          }
+        }
+      }
+    },
     "That photo or video isn’t available anymore. Choose another or Reset." : {
       "localizations" : {
         "de" : {
@@ -42760,6 +43096,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Video, sadece tuttuğun panelle tam ekrana döner. Diğer panellerin çekimleri kaldırılır."
+          }
+        }
+      }
+    },
+    "The video is full." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Im Video ist kein Platz mehr."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Videoda yer kalmadı."
           }
         }
       }
@@ -45467,6 +45819,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bu görsel, bu düzenlemede salt okunur."
+          }
+        }
+      }
+    },
+    "This visual is unavailable." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dieses Bildmaterial ist nicht verfügbar."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Bu görsel kullanılamıyor."
           }
         }
       }
@@ -48985,6 +49353,22 @@
         }
       }
     },
+    "View placements" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Platzierungen ansehen"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Yerleşimleri göster"
+          }
+        }
+      }
+    },
     "View question" : {
       "localizations" : {
         "de" : {
@@ -51213,6 +51597,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Düzenlemen değişti. Eklemeden önce yeni bir önizleme oluştur. Önceki önizlemeler korunuyor."
+          }
+        }
+      }
+    },
+    "Your edit changed. Place saved pictures from Visuals to match the new timing." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Dein Schnitt hat sich geändert. Platziere gespeicherte Bilder über das Bildmaterial neu."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kurgu değişti. Yeni zamanlamaya uydurmak için kayıtlı görselleri Görseller’den yerleştir."
           }
         }
       }

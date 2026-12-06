@@ -127,6 +127,7 @@ enum EditorOpenIntent { case warm, open }
             // item, which the creator sees as a hitch. State that is not in the document (a staged chat draft, the
             // pending text) schedules its own rebuild through its own explicit call, not through this observer.
             guard document != oldValue else { return }
+            if let receipt = visualPlacementReceipt, receipt.result != document { visualPlacementReceipt = nil }
             if let offer = captionGestureOffer, document != offer.result { captionGestureOffer = nil }
             // A card or speaker still cut before this change shows the old scene; the next gesture waits for a fresh one.
             if mediaInteractionFrame != nil { mediaInteractionFrame = nil }
@@ -152,6 +153,18 @@ enum EditorOpenIntent { case warm, open }
     @Published private(set) var selectionRequest = 0
     /// KRI-1759: chat's "Let Kria decide" asks the editor for Add visual's "Let Kria choose". The panel clears it.
     @Published var wantsKriaOverlayChoice = false
+    var reviewLibraryItemID: String?
+    var hasReviewLibrarySelection: Bool { reviewLibraryIDs != nil && reviewLibraryItemID == visualItemID }
+    @Published var reviewLibraryIDs: Set<String>? = nil
+    @Published var visualPlacementReceipt: VisualPlacementReceipt?
+    struct VisualPlacementReceipt {
+        let total: Int
+        let placed: [OverlayProposal]
+        let unplaced: [String:String]
+        let scope: String?
+        let result: EditorDocument
+        var message: String { String(localized: "Placed \(placed.count) of \(total)") }
+    }
     /// KRI-1558: the speaker controls' "This part / Whole video" choice. Read only while the section layouts are editable and
     /// the playhead is inside one: false = a preset, the size or a drag changes that section; true = the whole-video frame
     /// (and every `small` / `full` section goes back to it).
@@ -7941,6 +7954,58 @@ enum EditorOpenIntent { case warm, open }
         return value
     }
 
+    func placeLibrarySelection(_ ids: Set<String>, anchors: [String:String]) async throws -> VisualPlacementReceipt {
+        guard !ids.isEmpty, !isAddingVisual, !isSaving, loadState == .loaded, canAuthorVisuals, canImportVisuals,
+              let api, let itemID, let jobID, let variantKey, let scope = overlayPlanScope else { throw APIError.unsupported }
+        endTransaction()
+        isAddingVisual = true
+        defer { isAddingVisual = false }
+        let fingerprint = try overlayDocumentFingerprint()
+        let plan = try await api.overlayPlan(itemID: itemID, body: OverlayPlanRequest(jobID: jobID.uuidString,
+            variantID: variantKey, baseGeneration: document.revision.baseGeneration, documentFingerprint: fingerprint,
+            mode: .automatic, prompt: "", tasteNotes: "", editorSnapshot: document.encodeSnapshot(),
+            selectedAssetIDs: ids.sorted(), spokenAnchors: anchors))
+        let placed = Set(plan.overlays.compactMap(\.assetID))
+        guard overlayPlanScope == scope, var unplaced = plan.unplaced, placed.count == plan.overlays.count, placed.isDisjoint(with: unplaced.keys),
+              placed.union(unplaced.keys) == ids, Set(plan.overlays.map(\.id)).count == placed.count,
+              plan.overlays.allSatisfy({ $0.kind == .libraryAsset && $0.isValid(duration: overlayBaseDuration) }),
+              plan.baseGeneration == document.revision.baseGeneration,
+              plan.documentFingerprint == fingerprint, try overlayDocumentFingerprint() == fingerprint else { throw APIError.invalidResponse }
+        try Task.checkCancellation()
+        var prepared: [PreparedOverlayPicture] = []
+        if !plan.overlays.isEmpty {
+            let pool = try await api.visuals(itemID: itemID)
+            let library = Dictionary(pool.assets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let gate = RequestGate(limit: OverlayBatch.concurrentImages)
+            await withTaskGroup(of: (String, PreparedOverlayPicture?).self) { group in
+                for row in plan.overlays {
+                    guard let id = row.assetID, let asset = library[id] else { continue }
+                    group.addTask {
+                        await gate.enter()
+                        let picture = try? await self.prepareOverlayPicture(row, assetID: id, plan: plan, libraryAsset: asset)
+                        await gate.leave()
+                        return (id, picture)
+                    }
+                }
+                for await (_, picture) in group { if let picture { prepared.append(picture) } }
+            }
+            let ready = Set(prepared.compactMap(\.proposal.assetID))
+            for id in placed.subtracting(ready) { unplaced[id] = "prepare_failed" }
+        }
+        try Task.checkCancellation()
+        prepared.sort { ($0.proposal.startS,$0.proposal.id) < ($1.proposal.startS,$1.proposal.id) }
+        guard overlayPlanScope == scope, canAuthorVisuals, prepared.count <= OverlayBatch.room(in: self),
+              try placeOverlayProposals(texts: [], pictures: prepared, plan: plan) == prepared.count else { throw APIError.invalidResponse }
+        let receipt = VisualPlacementReceipt(total: ids.count, placed: prepared.map(\.proposal),
+                                            unplaced: unplaced, scope: overlayPlanScope, result: document)
+        visualPlacementReceipt = receipt
+        if let first = receipt.placed.first {
+            select(.init(kind: .visualBlock, id: first.id))
+            await prepareSourcePreview()
+        }
+        return receipt
+    }
+
     func containsOverlayProposal(_ id: String) -> Bool {
         document.visualBlocks.contains { $0.id == id } || document.textElements.contains { $0.id == id }
     }
@@ -7972,14 +8037,16 @@ enum EditorOpenIntent { case warm, open }
     }
 
     /// Admits `assetID` as this edit's source for `proposal` and downloads it. Changes nothing in the edit.
-    func prepareOverlayPicture(_ proposal: OverlayProposal, assetID: String?, plan: OverlayPlan) async throws -> PreparedOverlayPicture {
+    func prepareOverlayPicture(_ proposal: OverlayProposal, assetID: String?, plan: OverlayPlan, libraryAsset: CreationVisual? = nil) async throws -> PreparedOverlayPicture {
         guard canImportVisuals, let api, let itemID, let assetID, let sourceResolver else { throw APIError.unsupported }
-        let library = try await api.visuals(itemID: itemID)
-        guard let asset = library.assets.first(where: { $0.id == assetID && $0.status == "ready" && $0.kind == "image" }),
+        let asset: CreationVisual?
+        if let libraryAsset { asset = libraryAsset }
+        else { asset = try await api.visuals(itemID: itemID).assets.first { $0.id == assetID } }
+        guard let asset, asset.id == assetID, asset.status == "ready", asset.kind == "image" || (proposal.kind == .libraryAsset && asset.kind == "video"),
               let originalURL = asset.originalMediaURL else { throw APIError.invalidResponse }
         var admittedPath = asset.gcsPath
         if rendersOnDevice {
-            guard let originalTarget = editorSourceTarget(kind: .visual) else { throw APIError.unsupported }
+            guard phoneAllowsVisualKind(asset.kind), let originalTarget = editorSourceTarget(kind: .visual) else { throw APIError.unsupported }
             let stableID = proposal.sourceRegistrationID(assetID: asset.id)
             let target = EditorSourceRegistrationTarget(itemID: originalTarget.itemID, variantID: originalTarget.variantID,
                 clientImportID: stableID, baseGeneration: originalTarget.baseGeneration,

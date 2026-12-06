@@ -194,7 +194,7 @@ struct NativeEditorView: View {
                 .presentationDragIndicator(.visible)
         }
         .onChange(of: session.selectionRequest) { _, _ in routeSelection() }
-        .onChange(of: session.wantsKriaOverlayChoice && session.loadState == .loaded, initial: true) { _, wanted in
+        .onChange(of: (session.wantsKriaOverlayChoice || session.hasReviewLibrarySelection) && session.loadState == .loaded, initial: true) { _, wanted in
             guard wanted else { return }
             changePanel(to: .visuals)
             session.select(nil)

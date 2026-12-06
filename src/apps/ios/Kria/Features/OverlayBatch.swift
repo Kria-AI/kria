@@ -330,7 +330,7 @@ struct OverlayPlacement {
                 guard let recovery = draft.recovery else { throw APIError.invalidResponse }
                 operation = try await api.generateMedia(itemID: itemID, body: GeneratedMediaRequest(
                     clientEventID: recovery.clientEventID, capability: .image, prompt: row.prompt,
-                    transparentBackground: true, editableTitle: row.title))
+                    spokenAnchor: row.spokenQuote, transparentBackground: true, editableTitle: row.title))
             }
             draft.rememberOperation(operation)
             for _ in 0..<GeneratedOverlaySet.pollRounds where operation.shouldPoll {

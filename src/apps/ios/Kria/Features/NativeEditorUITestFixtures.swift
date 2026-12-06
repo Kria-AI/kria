@@ -1636,6 +1636,23 @@ enum NativeEditorUITestCommitTransport {
                     "source_url": .string("https://generated-media-image.invalid/cover.jpg")
                 ]) })]
                 status = 200; body = (try? JSONEncoder().encode(response)) ?? body
+            } else if url.path.hasSuffix("/visual-placement"), OverlaySetFixture.isOn {
+                let fields = requestFields()
+                let ids = Set(fields["selected_asset_ids"]?.arrayValue?.compactMap(\.stringValue) ?? [])
+                let rows = OverlaySetFixture.rows.prefix(2).enumerated().compactMap { index, row -> JSONValue? in
+                    let id = "fixture-set-image-\(index + 1)"
+                    guard var value = row.objectValue, ids.contains(id) else { return nil }
+                    value["kind"] = .string("library_asset")
+                    value["asset_id"] = .string(id)
+                    return .object(value)
+                }
+                let unmatched = ids.subtracting(["fixture-set-image-1", "fixture-set-image-2"])
+                status = 200
+                body = try! JSONEncoder().encode(JSONValue.object([
+                    "document_fingerprint": fields["document_fingerprint"] ?? .null, "base_generation": fields["base_generation"] ?? .null,
+                    "overlays": .array(rows), "message": .string(""),
+                    "unplaced": .object(Dictionary(uniqueKeysWithValues: unmatched.map { ($0, .string("no_match")) }))
+                ]))
             } else if url.path.hasSuffix("/overlay-plan") {
                 var data = request.httpBody ?? Data()
                 if data.isEmpty, let stream = request.httpBodyStream {

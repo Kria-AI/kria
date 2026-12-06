@@ -8,6 +8,7 @@ import AVKit
     var script: GeneratedNarrationScript? = nil
     @Published var prompt = ""
     @Published var title = ""
+    var spokenAnchor: String?
     var transparentBackground = false
     @Published var operation: GeneratedMediaOperation?
     @Published var submittedRequest: GeneratedMediaRequest?
@@ -384,7 +385,7 @@ struct GeneratedMediaSheet: View {
     private var useTitle: String {
         if narration { return String(localized: "Use AI voice") }
         if embedded { return String(localized: "Add to timeline") }
-        return editing ? String(localized: "Use edit") : String(localized: "Use image")
+        return editing ? String(localized: "Use edit") : String(localized: "Save to Visuals")
     }
     private var submitTitle: String {
         if narration { return String(localized: "Approve script and make voice") }
@@ -443,7 +444,7 @@ struct GeneratedMediaSheet: View {
         guard let recovery = draft.recovery else { return }
         let request = draft.submittedRequest ?? GeneratedMediaRequest(
             clientEventID: recovery.clientEventID, capability: draft.capability,
-            prompt: draft.script?.text ?? draft.prompt, transparentBackground: draft.transparentBackground, editableTitle: draft.title,
+            prompt: draft.script?.text ?? draft.prompt, spokenAnchor: draft.spokenAnchor, transparentBackground: draft.transparentBackground, editableTitle: draft.title,
             sourceAssetID: draft.source?.id, sourceGeneration: draft.source?.sourceGeneration,
             scriptID: draft.script?.scriptID, scriptVersion: draft.script?.scriptVersion,
             approvedScriptSHA256: draft.script?.approvedScriptSHA256

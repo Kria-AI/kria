@@ -108,6 +108,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         let visuals = app.buttons["native-editor-tool-visuals"]
         XCTAssertTrue(visuals.waitForExistence(timeout: 20))
         visuals.tap()
+        if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
         let add = app.buttons["native-editor-import-visual"]
         XCTAssertTrue(add.waitForExistence(timeout: 5))
         XCTAssertTrue(add.isEnabled)
@@ -115,6 +116,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["source-upload"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["source-upload"].isEnabled)
         app.navigationBars["Add photo or video"].buttons["Done"].tap()
+        app.buttons["visuals-tools"].tap()
         app.buttons["Text cards"].tap()
         app.buttons["native-editor-card-preset-simple"].tap()
         let text = app.textFields["native-editor-new-card-text"]
@@ -249,8 +251,8 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(app.buttons["native-editor-remove-visual"].exists)
         XCTAssertFalse(app.buttons["native-editor-import-visual"].exists)
         app.buttons["native-editor-add-another-visual"].tap()
-        XCTAssertTrue(app.staticTexts["Add visual"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["native-editor-import-visual"].exists)
+        XCTAssertTrue(app.staticTexts["Visuals"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["visuals-add-sources"].exists || app.buttons["native-editor-import-visual"].exists)
         XCTAssertFalse(app.buttons["native-editor-remove-visual"].exists)
         XCTAssertFalse(app.buttons["native-editor-visuals-tab-Animation"].exists)
         app.buttons["native-editor-visuals-done"].tap()
@@ -272,6 +274,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
+        app.buttons["visuals-tools"].tap()
         app.buttons["Camera FX"].tap()
         app.buttons.containing(.staticText, identifier: "Zoom pulse").firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Edit zoom pulse"].waitForExistence(timeout: 5))
@@ -312,7 +315,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
         XCTAssertTrue(!first.exists || first.frame.minY < initialY - 40)
         end.press(forDuration: 0.05, thenDragTo: start)
         gallery.swipeDown()
-        XCTAssertTrue(app.buttons["native-editor-import-visual"].isHittable)
+        XCTAssertTrue(app.buttons["visuals-add-sources"].isHittable)
         XCTAssertFalse(first.isEnabled, "Scrolling must work before analysis finishes")
         // The panel opens short; raise it, then the summary must sit at the top of the library.
         let handle = app.descendants(matching: .any)["native-editor-panel-resize"].firstMatch
@@ -393,10 +396,13 @@ final class NativeCaptionVisualUITests: XCTestCase {
         app.buttons["native-editor-captions-done"].tap()
         app.buttons["native-editor-tool-visuals"].tap()
         capture("14-visuals-media")
+        app.buttons["visuals-tools"].tap()
         app.buttons["Text cards"].tap()
         capture("16-text-cards")
+        app.buttons["visuals-tools"].tap()
         app.buttons["Motion"].tap()
         capture("17-motion")
+        app.buttons["visuals-tools"].tap()
         app.buttons["Camera FX"].tap()
         capture("18-camera-fx")
         app.buttons["native-editor-visuals-done"].tap()
@@ -445,6 +451,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 5))
         app.buttons["native-editor-tool-visuals"].tap()
+        app.buttons["visuals-tools"].tap()
         XCTAssertTrue(app.buttons["Transitions"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Text cards"].exists, "other categories stay device-hidden")
         XCTAssertFalse(app.buttons["Motion"].exists)
@@ -470,7 +477,7 @@ final class NativeCaptionVisualUITests: XCTestCase {
 
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
-        XCTAssertTrue(app.buttons["native-editor-import-visual"].waitForExistence(timeout: 5), "media category (the only device category) still renders")
+        XCTAssertTrue(app.buttons["visuals-add-sources"].exists || app.buttons["native-editor-import-visual"].waitForExistence(timeout: 5), "media category (the only device category) still renders")
         XCTAssertFalse(app.buttons["Transitions"].exists)
     }
 }

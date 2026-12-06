@@ -5,6 +5,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import Field, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
@@ -88,6 +89,50 @@ async def overlay_plan(
         attribution,
         overlay_plan_capacity(client_protocol),
         photo_overlays_supported(client_protocol),
+    )
+
+
+class LibraryPlacementRequest(OverlayPlanRequest):
+    selected_asset_ids: list[uuid.UUID] = Field(min_length=1, max_length=100)
+    spoken_anchors: dict[uuid.UUID, Annotated[str, Field(max_length=500)]] = Field(
+        default_factory=dict
+    )
+
+    @model_validator(mode="after")
+    def selected_only(self):
+        ids = set(self.selected_asset_ids)
+        if len(ids) != len(self.selected_asset_ids) or not self.spoken_anchors.keys() <= ids:
+            raise ValueError("Select each visual once")
+        return self
+
+
+class LibraryPlacementResponse(OverlayPlanResponse):
+    unplaced: dict[str, str]
+
+
+@router.post("/{item_id}/visual-placement", response_model=LibraryPlacementResponse)
+async def place_library_visuals(
+    item_id: uuid.UUID,
+    body: LibraryPlacementRequest,
+    user: CurrentUser,
+    request: Request,
+    native_client: NativeClient = False,
+    client_protocol: KriaClientProtocol = None,
+):
+    from app.routes.generated_media import _run
+    from app.services.visual_library_placement import library_plan
+
+    _native(native_client, client_protocol)
+    paid = generated_capabilities(user.id, native_client, client_protocol)["generated_images"]
+    ctx = RunContext(
+        creator_id=str(user.id),
+        plan_item_id=str(item_id),
+        job_id=str(body.job_id),
+        request_id=str(uuid.uuid4()),
+        **paid_call_headers(request).as_kwargs(),
+    )
+    return await run_in_threadpool(
+        _run, lambda db: library_plan(db, user.id, item_id, body, ctx, allow_semantic=paid)
     )
 
 
@@ -196,7 +241,7 @@ async def generate_set_overlay(
 
     One call serves all three: a relaunch repeats it for every overlay still ``making``."""
     overlay_set.admit(user.id, native_client, client_protocol, paid=True)
-    done, prompt, attempt, item_id = await overlay_set.begin_generation(
+    done, prompt, attempt, item_id, anchor = await overlay_set.begin_generation(
         db, thread_id, user.id, set_id, overlay_id
     )
     if done is not None:
@@ -206,6 +251,7 @@ async def generate_set_overlay(
             owner_id=user.id,
             item_id=item_id,
             prompt=prompt,
+            spoken_anchor=anchor,
             event_id=overlay_set.attempt_event_id(str(set_id), str(overlay_id), attempt),
         )
     )

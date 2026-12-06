@@ -14,6 +14,15 @@ struct NativeVisualPanel: View {
     @ObservedObject var panelDrafts: NativeEditorPanelDrafts
     var sceneSets: SceneSetCoordinator? = nil
     let onDone: () -> Void
+    @EnvironmentObject private var auth: AuthStore
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var picks: Set<String> = []
+    @State private var inVideo = false
+    @State private var adding = false
+    @State private var placing = false
+    @State private var manualTime: Double?
+    @State private var hintFingerprint: String?
+    @State private var placementError: String?
     @State private var showsGenerator = false
     @State private var showsImporter = false
     @State private var phase = "entrance"
@@ -69,7 +78,7 @@ struct NativeVisualPanel: View {
     // about adding a visual at all.
     private var editorHeading: String? {
         if let selected { return String(localized: "Edit \(label(selected).lowercased())") }
-        return panelDrafts.visualCategory == .media ? String(localized: "Add visual") : nil
+        return nil
     }
     private var addAction: (() -> Void)? { selected == nil ? nil : { openLibrary() } }
 
@@ -87,13 +96,16 @@ struct NativeVisualPanel: View {
         panelDrafts.motionPreset = nil
     }
 
-    var body: some View {
+    private var lanePanel: some View {
         NativeEditorLanePanel(title: "Visuals", tabs: editorTabs, tab: $panelDrafts.visualTab, onDone: {
             editingText = false; session.endTransaction(); onDone()
         }, heading: editorHeading ?? String(localized: "Visuals"), onAdd: addAction,
             onDelete: removeAction) {
             VStack(spacing: 12) {
-                if session.isAddingVisual { ProgressView("Opening visual…").frame(minHeight: 44) }
+                if let receipt = session.visualPlacementReceipt, receipt.scope == session.overlayPlanScope {
+                    placementReceipt(receipt)
+                }
+                if session.isAddingVisual && !placing { ProgressView("Opening visual…").frame(minHeight: 44) }
                 ForEach(session.pendingEditorImports.filter { $0.lane == .visual }) { pending in
                     HStack(spacing: 8) {
                         if pending.status == "failed" { Image(systemName: "exclamationmark.circle").foregroundStyle(KriaColor.failureText) }
@@ -118,7 +130,12 @@ struct NativeVisualPanel: View {
                 }
                 if selected == nil {
                     if showsGenerator {
-                        NativeOverlayGenerationPanel(session: session, onBack: { showsGenerator = false }, onReference: { showsImporter = true }, onAdded: { row in
+                        NativeOverlayGenerationPanel(session: session, onBack: { showsGenerator = false }, onPicturesReady: { ids in
+                            showsGenerator = false
+                            inVideo = false
+                            picks = ids
+                            Task { await session.refreshVisualLibrary() }
+                        }, onReference: { showsImporter = true }, onAdded: { row in
                             showsGenerator = false
                             session.select(.init(kind: row.kind == .text ? .text : .visualBlock, id: row.id))
                         })
@@ -144,6 +161,27 @@ struct NativeVisualPanel: View {
                         .accessibilityIdentifier("native-editor-visual-error")
                 }
             }
+        }
+    }
+
+    var body: some View {
+        lanePanel
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if selected == nil, !showsGenerator, panelDrafts.visualCategory == .media, !inVideo, !picks.isEmpty {
+                placementBar
+            }
+        }
+        .onChange(of: session.document, initial: true) { _, _ in hintFingerprint = try? session.overlayDocumentFingerprint() }
+        .onChange(of: session.reviewLibraryIDs, initial: true) { _, ids in
+            guard session.hasReviewLibrarySelection, let ids else { return }
+            openLibrary()
+            panelDrafts.visualCategory = .media
+            showsGenerator = false
+            inVideo = false
+            manualTime = nil
+            picks = ids.subtracting(placedIDs)
+            session.reviewLibraryIDs = nil
+            Task { await session.refreshVisualLibrary() }
         }
         .sheet(isPresented: $showsImporter, onDismiss: { Task { await session.refreshVisualLibrary() } }) { visualImporter }
         .onChange(of: uploads.records) { _, _ in Task { await session.refreshVisualLibrary() } }
@@ -207,14 +245,19 @@ struct NativeVisualPanel: View {
 
     private var browse: some View {
         VStack(spacing: 12) {
-            NativeEditorPanelTabs(tabs: availableCategories, selection: Binding(
-                get: { panelDrafts.visualCategory },
-                set: {
-                    panelDrafts.visualCategory = $0
-                    panelDrafts.cardPreset = nil
-                    panelDrafts.motionPreset = nil
-                }
-            ), accessibilityPrefix: "native-editor-visuals-browse")
+            if availableCategories.count > 1 {
+                Menu {
+                    ForEach(availableCategories, id: \.self) { category in
+                        Button(category == .media ? String(localized: "Photos and videos") : String(localized: String.LocalizationValue(category.rawValue))) {
+                            panelDrafts.visualCategory = category
+                            panelDrafts.cardPreset = nil
+                            panelDrafts.motionPreset = nil
+                        }
+                    }
+                } label: { Label(panelDrafts.visualCategory == .media ? String(localized: "More tools") : String(localized: String.LocalizationValue(panelDrafts.visualCategory.rawValue)), systemImage: "ellipsis.circle") }
+                    .accessibilityIdentifier("visuals-tools")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
             switch panelDrafts.visualCategory {
             case .media: mediaLibrary
             case .cards: cards
@@ -226,72 +269,212 @@ struct NativeVisualPanel: View {
         }
     }
 
-    private var mediaLibrary: some View {
-        VStack(spacing: 12) {
-            Button { showsGenerator = true } label: {
-                Label("Generate media", systemImage: "sparkles")
-            }.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
-                .disabled(!session.canGenerateOverlayPlan)
+    private var placedItems: [NativeEditorTimelineItem] {
+        session.timelineItems.filter { item in
+            item.kind == .mediaOverlay || (item.kind == .visualBlock && session.document.visualBlocks.contains { $0.id == item.id && $0.kind == "media" })
+        }.sorted { ($0.start, $0.id) < ($1.start, $1.id) }
+    }
+
+    private func assetID(_ item: NativeEditorTimelineItem) -> String? {
+        guard let raw = session.visualRaw(item.selection) else { return nil }
+        if let id = (raw["asset_id"] ?? raw["media_asset_id"] ?? raw["media_id"])?.stringValue { return id }
+        guard let path = (raw["src_gcs_path"] ?? raw["gcs_path"])?.stringValue else { return nil }
+        return session.visualLibrary.first { $0.gcsPath == path }?.id
+    }
+    private var placedIDs: Set<String> { Set(placedItems.compactMap(assetID)) }
+    private var available: [CreationVisual] {
+        let used = placedIDs
+        return session.visualLibrary.filter { !used.contains($0.id) }
+    }
+
+    @ViewBuilder private var sourceButtons: some View {
+        Button("From Photos or Files") { adding = false; showsImporter = true }
+            .disabled(!session.canImportVisuals).accessibilityIdentifier("native-editor-import-visual")
+        if session.canGenerateOverlayPlan {
+            Button("Generate pictures") { adding = false; showsGenerator = true }
                 .accessibilityIdentifier("native-editor-generate-media")
-            if !session.rendersOnDevice {
-                Text("Generate media is available for videos rendered on this iPhone.")
-                    .font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
+        }
+    }
+
+    private func hint(_ id: String) -> VisualSpeechHint? {
+        guard let account = auth.localStorageIdentity, let scope = session.overlayPlanScope else { return nil }
+        return VisualSpeechHint.read(account: account, scope: scope, asset: id)
+    }
+
+    private func stamp(_ seconds: Double) -> String {
+        Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond))
+    }
+    private var mediaLibrary: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Visuals", selection: $inVideo) {
+                Text("Available").tag(false)
+                Text("In video · \(placedItems.count)").tag(true)
+            }.pickerStyle(.segmented)
+            if !session.visualLibrary.isEmpty || !placedItems.isEmpty {
+                Button { adding.toggle() } label: { Label("Add visuals", systemImage: "plus") }
+                    .buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                    .accessibilityIdentifier("visuals-add-sources")
+                if adding { sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true)) }
             }
-            Button { showsImporter = true } label: {
-                Label("Add photo or video", systemImage: "plus")
-            }.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
-                .disabled(!session.canImportVisuals)
-                .accessibilityIdentifier("native-editor-import-visual")
-            if let message = session.visualImportUnavailableMessage {
-                Text(message).font(KriaFont.body(12)).foregroundStyle(KriaColor.mutedInk)
-                    .accessibilityIdentifier("native-editor-import-visual-unavailable")
-            }
-            if let summary = VisualPreparationSummary(assets: session.visualLibrary, uploading: uploads.activeUploadCount(projectID: projectID, role: .visual), online: network.isOnline, slowIDs: session.visualPreparation.slowIDs, surface: .editorLibrary) {
-                VisualPreparationSummaryView(summary: summary)
-            }
-            if session.visualLibraryLoading && session.visualLibrary.isEmpty { ProgressView("Loading visuals…") }
-            if session.visualLibrary.isEmpty && !session.visualLibraryLoading {
-                Text("Your added photos and videos").font(KriaFont.body(14).weight(.medium))
-                Text("Choose media from Photos or Files to place in your edit.")
-                    .font(KriaFont.body(13)).foregroundStyle(KriaColor.mutedInk)
-            }
-            // The library is bounded. Eager, equal-height rows keep its scroll
-            // extent stable while thumbnails load and analysis polls refresh.
-            VStack(spacing: 10) {
-                ForEach(Array(stride(from: 0, to: session.visualLibrary.count, by: 3)), id: \.self) { start in
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(0..<3, id: \.self) { column in
-                            if start + column < session.visualLibrary.count {
-                                let asset = session.visualLibrary[start + column]
-                                VStack(spacing: 0) {
-                                    Button { Task { await session.addLibraryVisual(asset) } } label: { assetTile(asset) }
-                                        .disabled(asset.status != "ready" || session.isAddingVisual || !session.canAuthorVisuals)
-                                        .accessibilityLabel(Self.assetAccessibilityLabel(asset, retryingAutomatically: session.visualAutoRetry.isRetryPending(asset.id)))
-                                        .accessibilityIdentifier("native-editor-add-visual-" + asset.id)
-                                    if asset.retryable == true {
-                                        // Disabled while a reanalyze for this asset awaits its response,
-                                        // so a tap can't send a duplicate request.
-                                        Button("Retry") { Task { await session.retryLibraryVisual(asset.id) } }
-                                            .disabled(!session.visualAutoRetry.canRetryManually(asset.id))
-                                            .accessibilityLabel(String(localized: "Retry \(asset.sourceFilename ?? String(localized: "visual"))"))
-                                    }
-                                }.frame(maxWidth: .infinity)
-                            } else {
-                                Color.clear.frame(maxWidth: .infinity, minHeight: 116, maxHeight: 116)
+            if inVideo {
+                if placedItems.isEmpty { Text("No visuals in this video yet.").foregroundStyle(KriaColor.mutedInk) }
+                ForEach(placedItems, id: \.selection) { item in
+                    Button {
+                        session.select(item)
+                    } label: {
+                        HStack {
+                            if let asset = session.visualLibrary.first(where: { $0.id == assetID(item) }) {
+                                NativeVisualThumbnail(asset: asset).frame(width: 44,height: 44).clipped()
+                                Text(asset.displayName)
+                            } else { Text("Visual") }
+                            Spacer()
+                            Text(stamp(item.start)).monospacedDigit()
+                            Image(systemName: "chevron.right")
+                        }.frame(minHeight: 44)
+                    }.accessibilityIdentifier("visuals-placement-" + item.id)
+                }
+            } else {
+                if let message = session.visualImportUnavailableMessage { Text(message).foregroundStyle(KriaColor.mutedInk) }
+                if let summary = VisualPreparationSummary(assets: session.visualLibrary, uploading: uploads.activeUploadCount(projectID: projectID, role: .visual), online: network.isOnline, slowIDs: session.visualPreparation.slowIDs, surface: .editorLibrary) {
+                    VisualPreparationSummaryView(summary: summary)
+                }
+                if session.visualLibraryLoading && session.visualLibrary.isEmpty { ProgressView("Loading visuals…") }
+                else if session.visualLibrary.isEmpty && placedItems.isEmpty {
+                    sourceButtons.buttonStyle(KriaButtonStyle(role: .secondary, fullWidth: true))
+                } else if available.isEmpty {
+                    Text("All your visuals are in the video.").foregroundStyle(KriaColor.mutedInk)
+                }
+                let columns = typeSize.isAccessibilitySize ? 1 : 3
+                let assets = available
+                Grid(alignment: .top, horizontalSpacing: 10, verticalSpacing: 12) {
+                    ForEach(Array(stride(from: 0, to: assets.count, by: columns)), id: \.self) { start in
+                        GridRow {
+                            ForEach(0..<columns, id: \.self) { column in
+                                if start + column < assets.count { libraryTile(assets[start + column]) }
+                                else { Color.clear.frame(maxWidth: .infinity, minHeight: 1) }
                             }
                         }
                     }
                 }
+                if session.visualError != nil { Button("Retry loading visuals") { Task { await session.refreshVisualLibrary() } } }
             }
-            if session.visualError != nil { Button("Retry loading visuals") { Task { await session.refreshVisualLibrary() } } }
         }
+    }
+
+    private func libraryTile(_ asset: CreationVisual) -> some View {
+        VStack {
+            let selected = picks.contains(asset.id)
+            Button {
+                manualTime = nil
+                if selected { picks.remove(asset.id) } else { picks.insert(asset.id) }
+                placementError = nil
+            } label: {
+                assetTile(asset).overlay(alignment: .topTrailing) {
+                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(selected ? KriaColor.ink : KriaColor.zinc)
+                        .background(Circle().fill(KriaColor.paper))
+                }
+            }.disabled(asset.status != "ready" || placing || !session.canAuthorVisuals)
+            .accessibilityLabel(Self.assetAccessibilityLabel(asset, retryingAutomatically: session.visualAutoRetry.isRetryPending(asset.id)))
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("native-editor-add-visual-" + asset.id)
+            if let hint = hint(asset.id), hint.fingerprint == hintFingerprint {
+                Text("\(stamp(session.overlayOutputTime(hint.start))) · “\(hint.quote)”").font(.caption)
+            }
+            if let reason = session.visualPlacementReceipt?.unplaced[asset.id] {
+                Text(reasonText(reason)).font(.caption)
+                Button("Choose a time") { picks = [asset.id]; manualTime = session.currentTime; placementError = nil }
+            }
+            if asset.retryable == true {
+                Button("Retry") { Task { await session.retryLibraryVisual(asset.id) } }
+                    .disabled(!session.visualAutoRetry.canRetryManually(asset.id))
+            }
+        }
+    }
+
+    private func reasonText(_ reason: String) -> String {
+        switch reason {
+        case "no_speech": String(localized: "No timed speech is available.")
+        case "occupied": String(localized: "That moment is already occupied.")
+        case "full": String(localized: "The video is full.")
+        case "timing_unavailable": String(localized: "No timed speech is available.")
+        case "already_placed": String(localized: "Already in video")
+        case "prepare_failed": String(localized: "Couldn’t open this visual. Try again.")
+        case "unavailable": String(localized: "This visual is unavailable.")
+        default: String(localized: "No matching spoken line.")
+        }
+    }
+
+    private var placementBar: some View {
+        VStack(spacing: 4) {
+            if let placementError { Text(placementError).font(.caption).foregroundStyle(KriaColor.failureText) }
+            if let manualTime {
+                HStack {
+                    Text(stamp(manualTime)).monospacedDigit()
+                    Slider(value: Binding(get: { manualTime }, set: { time in
+                        self.manualTime = time
+                        session.seek(to: time)
+                    }), in: 0...max(0.01, session.timelineScrubDuration - 0.2))
+                    .accessibilityLabel(Text("Choose a time"))
+                    .accessibilityValue(Text(stamp(manualTime)))
+                }
+            } else {
+                smartPlaceButton
+            }
+            if picks.count == 1, let asset = available.first(where: { picks.contains($0.id) }) {
+                Button("Place at playhead") {
+                    Task {
+                        await session.addLibraryVisual(asset)
+                        if session.selection != nil { picks.remove(asset.id); self.manualTime = nil }
+                    }
+                }.frame(minHeight: 44).disabled(placing || session.isAddingVisual)
+            }
+        }.padding(.horizontal).background(KriaColor.paper)
+    }
+
+    private var smartPlaceButton: some View {
+            Button {
+                guard !placing else { return }
+                placing = true
+                placementError = nil
+                let ids = picks
+                let anchors = Dictionary(uniqueKeysWithValues: ids.compactMap { id in hint(id).map { (id, $0.quote) } })
+                Task { @MainActor in
+                    defer { placing = false }
+                    do {
+                        let receipt = try await session.placeLibrarySelection(ids, anchors: anchors)
+                        picks = Set(receipt.unplaced.keys)
+                        KriaAnnouncements.post(receipt.message, repeatsAfter: 0)
+                    } catch {
+                        placementError = String(localized: "Couldn’t place these visuals. Try again or choose a time.")
+                    }
+                }
+            } label: { Text(placing ? String(localized: "Placing…") : String(localized: "Place \(picks.count) in video")) }
+                .buttonStyle(KriaButtonStyle(role: .primary, fullWidth: true)).disabled(placing || session.isAddingVisual)
+                .accessibilityIdentifier("visuals-place")
+    }
+
+    private func placementReceipt(_ receipt: NativeEditorSession.VisualPlacementReceipt) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(receipt.message).font(.headline).accessibilityIdentifier("visuals-receipt")
+            HStack {
+                if !receipt.placed.isEmpty {
+                    Button("View placements") { openLibrary(); inVideo = true }
+                        .accessibilityIdentifier("visuals-view-placements")
+                }
+                if !receipt.placed.isEmpty && session.canUndo {
+                    Button("Undo") { session.undo(); openLibrary(); inVideo = false }
+                        .accessibilityIdentifier("visuals-undo")
+                }
+            }.frame(minHeight: 44)
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func assetTile(_ asset: CreationVisual) -> some View {
         VStack(spacing: 6) {
             NativeVisualThumbnail(asset: asset)
                 .frame(height: 76).clipped().clipShape(RoundedRectangle(cornerRadius: 9))
-            Text(asset.sourceFilename ?? String(localized: "Visual")).font(KriaFont.body(11)).lineLimit(1).frame(height: 14)
+            Text(asset.displayName).font(typeSize.isAccessibilitySize ? .body : KriaFont.body(11)).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
             if asset.status == "failed" {
                 // A 3-up tile fits only part of the server's explanation, so it
                 // truncates; the next step keeps its own line so truncation never
@@ -317,7 +500,7 @@ struct NativeVisualPanel: View {
     /// The library tile's VoiceOver label: its filename and, unless it's
     /// ready, the whole status caption the tile may only show in part.
     static func assetAccessibilityLabel(_ asset: CreationVisual, retryingAutomatically: Bool) -> String {
-        let name = asset.sourceFilename ?? String(localized: "Visual")
+        let name = asset.displayName
         guard asset.status != "ready" else { return name }
         return name + ", " + asset.statusCaption(retryingAutomatically: retryingAutomatically)
     }

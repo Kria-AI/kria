@@ -2106,6 +2106,7 @@ private struct CreationWorkspaceView: View {
             capabilitiesLoaded: capabilitiesAreAuthoritative,
             makeOverlaysInChat: makesOverlaysInChat,
             letKriaDecideOverlays: letKriaDecideOverlays,
+            chooseForVideo: chooseLibraryPictures,
             voiceoverScript: rerecordTarget == nil ? attachmentScript : nil,
             launch: rerecordTarget == nil ? attachmentLaunch : nil,
             origin: rerecordTarget == nil ? attachmentOrigin : .addMedia,
@@ -2445,7 +2446,7 @@ private struct CreationWorkspaceView: View {
         }
         .sheet(item: $reviewOverlaySet, onDismiss: openEditorIfKriaWasAsked) { review in
             if let itemID = fullThread?.activePlanItemID {
-                GeneratedOverlaysSheet(itemID: itemID, overlays: review, letKriaDecide: letKriaDecideOverlays) { await refreshNow() }
+                GeneratedOverlaysSheet(itemID: itemID, overlays: review, letKriaDecide: letKriaDecideOverlays, chooseForVideo: chooseLibraryPictures, reviewInEditor: true) { await refreshNow() }
                     .onDisappear { review.stopWork() }
             }
         }
@@ -3045,6 +3046,20 @@ private struct CreationWorkspaceView: View {
         return { openKriaOverlayChoice() }
     }
 
+    private var chooseLibraryPictures: ((Set<String>) -> Void)? {
+        guard !isSlidePostProject, isFormatKnown, canOpenVideoEditor, let itemID = fullThread?.activePlanItemID,
+              currentProject.activePlanItemID == itemID else { return nil }
+        if editorSession.loadState == .loaded {
+            guard editorSession.canAuthorVisuals, editorSession.visualItemID == itemID else { return nil }
+        } else if !hasAccessibleVideo { return nil }
+        return { ids in
+            editorSession.reviewLibraryItemID = itemID
+            editorSession.reviewLibraryIDs = ids
+            showsAttachments = false
+            reviewOverlaySet = nil
+        }
+    }
+
     private func openKriaOverlayChoice() {
         editorSession.wantsKriaOverlayChoice = true
         // A cover presented while a sheet is leaving is dropped, so an open sheet opens the editor once it is gone.
@@ -3054,7 +3069,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private func openEditorIfKriaWasAsked() {
-        if editorSession.wantsKriaOverlayChoice { openEditor() }
+        if editorSession.wantsKriaOverlayChoice || editorSession.reviewLibraryIDs != nil { openEditor() }
     }
 
     /// The tray starts the chat card only when the server offers it and this edit can be planned from.

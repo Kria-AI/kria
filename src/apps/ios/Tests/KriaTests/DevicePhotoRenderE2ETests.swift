@@ -25,6 +25,22 @@ private final class RequestLog: @unchecked Sendable { var urls: [String] = [] }
     private let captionPixelAbsenceCeiling = 5
     override func tearDown() { NativeEditorURLProtocol.handler = nil; super.tearDown() }
 
+    func testSavedPicturesLandOnTheirWords() async throws {
+        let input = try inputDirectory()
+        guard FileManager.default.fileExists(atPath: input.appendingPathComponent("spoken-shapes.json").path) else { throw XCTSkip("Use the spoken shapes fixture") }
+        let frames = try await render(status: "spoken-shapes.json", input: input, bindsFootage: true,
+            output: "spoken-shapes", at: ["before": 0.6, "red-circle": 1.3, "gap": 4.5, "green-square": 5.3, "after": 8.1],
+            expectsNarrationAudio: true, requiredEffectiveCapabilities: [.stillImages, .visualBlocks], dropCapabilityChecks: ["visualBlocks"])
+        for (name, expected) in [("before",[0,0,255]), ("red-circle",[255,0,0]), ("gap",[0,0,255]),
+                                 ("green-square",[0,255,0]), ("after",[0,0,255])] {
+            let frame = try XCTUnwrap(frames[name])
+            XCTAssertTrue(isColor(pixel(frame, x: 540, y: 576), expected), name)
+        }
+        // A green circle is a decoy with the same center color as the matching square.
+        let corner = pixel(try XCTUnwrap(frames["green-square"]), x: 400, y: 435)
+        XCTAssertTrue(isColor(corner, [0,255,0]), "the selected square reaches the corner")
+    }
+
     func testServerCompiledVisualsRenderOnTheIPhone() async throws {
         let input = try inputDirectory()
         let frames = try await render(status: "status.json", input: input, bindsFootage: true, output: "device-render",

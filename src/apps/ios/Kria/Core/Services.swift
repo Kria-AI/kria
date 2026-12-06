@@ -1762,7 +1762,8 @@ struct KriaAPI: KriaAPIClient {
     }
     func project(threadID: UUID) async throws -> CreationThread { try await request(path: "creation-threads/\(threadID.uuidString)", method: "GET", query: [URLQueryItem(name: "projection", value: "full")], bodyData: nil, decode: CreationThread.self) }
     func overlayPlan(itemID: String, body: OverlayPlanRequest) async throws -> OverlayPlan {
-        try await request(path: "plan-items/\(itemID)/overlay-plan", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
+        let path = body.selectedAssetIDs == nil ? "overlay-plan" : "visual-placement"
+        return try await request(path: "plan-items/\(itemID)/\(path)", method: "POST", bodyData: JSONEncoder().encode(body), decode: OverlayPlan.self)
     }
     func photoOptions(itemID: String, name: String, kind: PhotoSubject.Kind) async throws -> OverlayPhotoOptions {
         try await request(path: "plan-items/\(itemID)/photo-options", method: "GET",

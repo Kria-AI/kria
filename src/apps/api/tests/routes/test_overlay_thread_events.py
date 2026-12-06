@@ -100,7 +100,7 @@ class Planner:
                 prompt=f"prompt {n}",
                 start_s=n,
                 end_s=n + 2,
-                evidence=[{"kind": "speech", "reference_id": f"speech-{n}"}],
+                evidence=[{"kind": "speech", "reference_id": f"speech-{n}", "quote": f"line {n}"}],
             )
             for n in range(3)
         ]
@@ -134,7 +134,8 @@ class Generator:
         self.stall_first: set[str] = set()
         self._stalled: set[uuid.UUID] = set()
 
-    def __call__(self, *, owner_id, item_id, prompt, event_id):  # noqa: ANN001, ANN204
+    def __call__(self, *, owner_id, item_id, prompt, event_id, spoken_anchor=None):  # noqa: ANN001, ANN204
+        assert spoken_anchor == prompt.replace("prompt ", "line ")
         self.calls.append({"prompt": prompt, "event_id": event_id})
         if event_id not in self.made:
             if prompt in self.unknown:
