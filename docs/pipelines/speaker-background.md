@@ -67,6 +67,7 @@ like `ending_clip`.
 | Teach | `main_creator._SPEAKER_BACKGROUND_PROMPT_SECTION` | Appended only when the manifest advertises the lane (`MAIN_CREATOR_PROMPT_VERSION` v113 at the time of writing; the version string in `agents/main_creator.py` is the truth). |
 | Repair | `creator_capabilities.repair_creator_speaker_background`, run by `compile_strategy_to_plan` | Keeps an id that is a photo or video of THIS item's pool, in the manifest's canonical `asset-<id>` spelling, drops anything else (another item's, the speaker's own clip, made up, a kind the device cannot draw, a manifest that cannot show it) with a plain `Couldn't ...` notice, and takes the photo out of every reaction beat and the closing shot. The camera pick fills in a strategy the agent left without one. |
 | Resolve | `_run_phone_subtitled_job` (`_resolve_strategy_background`) | Looks the id up in the job's ready pool, builds `SubtitledBackground`, runs `strip_unsupported_background`, and binds it like a lane-request background. A hand-written lane request's background wins (`lane_request_background_wins`). A miss is a `phone_lane_receipt.dropped` entry (`not_in_ready_pool`, `missing_generation`, `multi_clip_talking`), never a failed job. |
+| Wait | `_hold_for_processing_background`, at the top of the same worker | A named photo or video (fill or sequence entry) still on its way to `ready` holds the render; see "Waiting for a background still processing" below. |
 | Reserve | same function | The resolved photo is excluded from the generic card / full-screen grounding (`used_media_ids`). A closed gate reserves nothing: the render equals one for a strategy that never asked. |
 
 ## Chat: copilot ops (S18, S19, S20)
@@ -89,6 +90,29 @@ through the editor's `client_state` if the app sends a `speaker_background` lane
 draft's `speaker_background`; `EditorStateIn.lanes` carries no such lane yet), and the brief-receipt
 ledger (`brief_checks`) does not judge a background the worker later drops; that drop is on
 `phone_lane_receipt.dropped`.
+
+## Waiting for a background still processing (KRI-1758)
+
+The worker binds only `ready` pool rows, but the plan manifest also lists `uploaded`, `queued` and `analyzing`
+ones, so a strategy can name a photo or video that is not ready when the render starts. Before ingest,
+transcription or any AI call, `_hold_for_processing_background` looks the background's ids (the fill and every
+sequence entry) up among the item's rows that can still become ready
+(`phone_overlay_grounding._load_processing_pool_assets`: `preparing`, `promoting`, `uploaded`, `queued`,
+`analyzing`, not past the analysis deadline of `pool_analysis_deadline`).
+
+| Case | Behaviour |
+| --- | --- |
+| One of them is still on its way | The delivery is re-queued with `_PlanningRetry("speaker_background_processing")`: a Celery retry, so the worker slot (shared with the background's own analysis) stays free. Countdowns 30, 60, 90, 120, 120 s by retry number (`_BACKGROUND_WAIT_COUNTDOWNS_S`, 7 minutes). Nothing is persisted as failed; the chat keeps saying the video is coming. Trace `speaker_background_wait` (`media_ids`, `attempt`, `outcome`, `countdown_s`). |
+| Still on its way after the last wait, or a direct call that cannot retry | The job fails with `speaker_background_not_ready` ("Your background photo or video is still being prepared ..."), retryable; nothing is pinned without the background. |
+| Ready, gone, failed, past its deadline, another item's, a plain colour, a closed gate, a hand-written lane request's background, media lanes off | No wait. The resolver behaves as before (a miss is still a `not_in_ready_pool` drop). |
+
+The waits share the delivery's retry count: after five waits, two of the task's seven database autoretries remain;
+one wait uses up the automatic retry of an AI timeout and three use up those of storage blips, so such a fault in
+the same delivery fails visibly (with Retry) instead of retrying on its own. Not covered: a background whose processing
+failed is still left out without a word to a creator who picked it in the camera, and the other pool lanes (ending
+clip, reaction-beat photos, closing shot, cards) still read only `ready` rows. Failure modes:
+`docs/reviews/kri-1758-background-still-processing-failure-modes.md`. Tests:
+`tests/tasks/test_kri1758_background_still_processing.py`, `tests/integration/test_kri1758_processing_pool_postgres.py`.
 
 ## Client contract: camera pick
 
@@ -451,8 +475,9 @@ Closed, every state row, event, manifest, lane, recipe and receipt is what it wa
   the pick and keeps the list.
 - **State the background again for every take that is used**, including an unpaused take that follows a baked one (the
   original file, without `take_synced`). The pick is per thread, and the last statement is the one rendered.
-- The file must be `ready` when the render starts. A file still uploading or analyzing is dropped with the usual
-  background notice; the worker does not wait.
+- The file should be `ready` when the render starts. A file still uploading or analyzing holds the render for up to
+  seven minutes (KRI-1758, "Waiting for a background still processing" below), then stops it with
+  `speaker_background_not_ready`.
 - The file should be as long as the take. A file more than 1 s shorter is looped like an ordinary background.
 
 ### How it reaches the render

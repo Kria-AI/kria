@@ -366,6 +366,23 @@ def emit_plan_blocks(job_id: str | uuid.UUID, blocks: list[dict[str, Any]]) -> N
         log.warning("plan_blocks_after_emit_failed", job_id=str(job_id), error=str(exc)[:200])
 
 
+def emit_deciding(job_id: str | uuid.UUID, *sections: str) -> None:
+    """Report the sections a phone writer starts working on, before its device request is
+    pinned (KRI-1765). The writer reports every decision only once the request is pinned, and
+    the server can work for a minute or more before that (footage analysis, cleanup, caption
+    correction, text placement), so the feed sat on "Planning · 0 of 8 decided".
+
+    Only ever `deciding`: on a phone render the device decides when a section reads `decided`
+    (iOS `PlanBlockFeedState.paced`), so an early `decided` would step back once the build
+    starts. Same lock discipline as `emit_plan_blocks`. Best-effort, never raises."""
+    if not enabled():
+        return
+    try:
+        emit_plan_blocks(job_id, [block(section, "deciding") for section in sections])
+    except Exception as exc:  # noqa: BLE001 - the feed must never fail a render
+        log.warning("plan_blocks_deciding_failed", job_id=str(job_id), error=str(exc)[:200])
+
+
 def _emit(job_id: str | uuid.UUID, blocks: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Append the event; returns {blocks, mode, thread_id} for post-commit hooks."""
     from app.models import (  # noqa: PLC0415
