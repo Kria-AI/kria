@@ -317,6 +317,41 @@ def _load_ready_pool_assets(
         ]
 
 
+# KRI-1758: a pool row still on its way to `ready` (bytes landing or analysis running).
+PROCESSING_POOL_STATUSES = frozenset({"preparing", "promoting", "uploaded", "queued", "analyzing"})
+
+
+def _load_processing_pool_assets(
+    open_session: Callable[[], AbstractContextManager[Session]], *, job_id: str
+) -> list[dict]:
+    """The job's plan item's pool assets that can still become `ready`: `{"id", "kind", "status"}`.
+
+    A row whose analysis deadline has passed (`pool_analysis_deadline.is_expired`) is left out:
+    it can only become `failed`. A seam like `_load_ready_pool_assets`, so tests can patch it.
+    """
+    from app.services.pool_analysis_deadline import is_expired  # noqa: PLC0415
+
+    with open_session() as db:
+        job = db.get(Job, uuid.UUID(job_id))
+        if job is None or job.content_plan_item_id is None:
+            return []
+        rows = (
+            db.execute(
+                select(PlanItemAsset).where(
+                    PlanItemAsset.plan_item_id == job.content_plan_item_id,
+                    PlanItemAsset.status.in_(tuple(PROCESSING_POOL_STATUSES)),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [
+            {"id": str(row.id), "kind": row.kind, "status": row.status}
+            for row in rows
+            if not is_expired(row)
+        ]
+
+
 def sample_card_faces(
     overlays: list[dict[str, Any]],
     *,

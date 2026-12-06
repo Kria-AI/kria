@@ -63,15 +63,16 @@ def words_from_variant(variant: dict) -> list[dict] | None:
     return validated_words(raw)
 
 
-def validated_words(raw: object) -> list[dict] | None:
-    """Compact ``{word, start_s, end_s}`` records, or None when any record is malformed."""
+def validated_words(raw: object, key: str = "word") -> list[dict] | None:
+    """Compact ``{word, start_s, end_s}`` records, or None when any record is malformed. ``key``
+    names the field each record keeps its word in."""
     if not isinstance(raw, list) or not raw:
         return None
     words: list[dict] = []
     for w in raw:
         if not isinstance(w, dict):
             return None
-        text = str(w.get("word", "")).strip()
+        text = str(w.get(key, "")).strip()
         if not text:
             continue
         try:
