@@ -27,6 +27,7 @@ from app.services.background_text_focus import TextColumn
 
 PHONE_SOURCES_FIELD = "_phone_sources_v1"
 PHONE_VISUALS_FIELD = "_phone_visuals_v1"
+SCENE_ALPHA_SUFFIX = ".scene-alpha.mp4"
 
 
 class PoolSource(BaseModel):

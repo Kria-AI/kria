@@ -29,7 +29,7 @@ from app.agents._runtime import (
     ProviderOutcomeUnknownError,
     RunContext,
 )
-from app.agents.model_registry import TokenPrice, model_spec, provider_of
+from app.agents.model_registry import OPUS, TokenPrice, model_spec, provider_of
 from app.config import settings
 
 log = structlog.get_logger()
@@ -37,6 +37,7 @@ log = structlog.get_logger()
 # The OpenAI intent-review preregistration pins this unchanged table identity.
 PRICE_VERSION = "multi-provider-2026-11-02.v6"
 GEMINI_PRICE_VERSION = "google-gemini-2026-11-29.v7"
+OPUS_PRICE_VERSION = "anthropic-opus-2026-12-06.v1"
 DEFAULT_MAX_OUTPUT_TOKENS = 8_192
 _IMAGE_TILE_SIZE_PX = 768
 _IMAGE_TOKENS_PER_TILE = 258
@@ -61,7 +62,10 @@ _CANARY_PURPOSES = frozenset({"release_canary", "internal_canary"})
 
 def price_version_for_model(model: str) -> str:
     """Version the tariff's provider table without invalidating unrelated price pins."""
-    return GEMINI_PRICE_VERSION if provider_of(model) == "google" else PRICE_VERSION
+    spec = model_spec(model)
+    if spec and spec.name == OPUS:
+        return OPUS_PRICE_VERSION
+    return GEMINI_PRICE_VERSION if spec and spec.provider == "google" else PRICE_VERSION
 
 
 @dataclass(frozen=True, slots=True)

@@ -227,14 +227,18 @@ Code: `app/kria/scene_change.py` (state, rules; its docstring is the failure lis
   keeps the scene's prompt and who wrote it: a line Kria wrote never grounds its own figure.
   Try again also tells the designer the scene the card shows (`earlier_scene`: its background
   type, node and part kinds, and its words under `untrusted`) and asks for a clearly different
-  one. Its remake after a failed frame check keeps that. Edit prompt, a make, and a scene an
-  older schema made send none, so their requests are byte-identical to before.
+  one. A remake after a failed frame check keeps that context.
+- **Edit prompt** gives the designer the full revised prompt, the earlier prompt and the previous
+  drawing when readable. The creator can ask for a new design or refer to the old one. Only the
+  current brief and the existing sources can support facts. Repeating the drawing, even with
+  renamed nodes, or ignoring an explicit transparent background triggers a repair. If the repair
+  fails, the card keeps its earlier scene and the editor reopens with the failed prompt.
 - **A scene that plays as its own part** (a `segment` row, KRI-1715) is not changed: every kind
   fails as `placement_refused` in `card_window`, before anything is designed, rendered or counted
   (the phone shows "The new version didn't fit in your video."). `replace_overlay_media` refuses a
   segment row too. Changing one needs remove, then add, so the pause takes the new length.
-- **Frames** (KRI-1732). Edit prompt and Try again are looked at, remade and fall back like a make;
-  the card keeps the earlier scene until the new one is ready. An Edit words render is read by
+- **Frames** (KRI-1732). The frame check can request a remake. A revised prompt never falls
+  back to a transcript slide. When model review is enabled, it also checks for missing details. An Edit words render is read by
   the pixels only: with no designer to remake her words, a fail fails the change
   (`scene_frames_failed`) and the earlier scene stays.
 - **Edit words** renders the stored document with her words and calls no model. The edited document

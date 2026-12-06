@@ -122,7 +122,7 @@ from app.services.scene_ideas import SceneIdeas
 from app.services.scene_placement import BUSY, PlacementRefused, SegmentNotPossible
 
 if TYPE_CHECKING:
-    from app.agents.scene_designer import EarlierScene
+    from app.agents.scene_designer import EarlierScene, SceneEdit
 
 log = structlog.get_logger()
 
@@ -601,6 +601,7 @@ class SceneSetBackend:
         take: SceneTake,
         window: tuple[float, float],
         earlier: EarlierScene | None = None,
+        edit: SceneEdit | None = None,
     ) -> GeneratedMediaOperation | SceneMade:
         """The paid step, then the scene's operation. Runs with no row lock held. On a Montage
         (KRI-1717) the passage is her own prompt spread over the clip's length ``L``, so the scene
@@ -625,6 +626,7 @@ class SceneSetBackend:
             ),
             pictures=pictures,
             earlier=earlier,
+            edit=edit,
             **({"look": take.look} if take.look is not None else {}),
         )
         if montage:
@@ -639,7 +641,7 @@ class SceneSetBackend:
             spec.prompt,
             spec.title,
             stage="first",
-            fallback=speaks(take.host),
+            fallback=speaks(take.host) and edit is None,
         )
 
     def _design_and_request(
@@ -690,13 +692,22 @@ class SceneSetBackend:
             note=note,
             transport=self._images,
         )
+        if design_input.edit is not None and placed.doc is not None:
+            from app.pipeline.scene_doc import SceneDoc  # noqa: PLC0415
+
+            if design_input.edit.issues(SceneDoc.model_validate(placed.doc), design_input.prompt):
+                return SceneMade("failed", failure_code="scene_not_designed")
         if placed.doc is None:
             return SceneMade("failed", failure_code="scene_not_designed")
         # A document already rendered and refused would fail the same way: skip to ``instead``.
         if instead is not None and _seen(placed.doc, refused):
             return instead()
         # A remake keeps Try again's earlier scene; every other request stores what it did before.
-        dropped = {"repair"} if design_input.earlier is not None else {"repair", "earlier"}
+        dropped = {"repair"}
+        if design_input.earlier is None:
+            dropped.add("earlier")
+        if design_input.edit is None:
+            dropped.add("edit")
         ask = FrameCheckAsk(
             stage=stage,
             idea=prompt[:600],
@@ -811,7 +822,7 @@ class SceneSetBackend:
         design_input = SceneDesignInput.model_validate(ask.design)
 
         def instead() -> GeneratedMediaOperation | SceneMade:
-            if not fallback:
+            if not fallback or design_input.edit is not None:
                 return _frames_refused(renders)
             return self._fallback(owner_id, item_id, event_id, renders, ask)
 
@@ -969,7 +980,7 @@ class SceneSetBackend:
     ) -> SceneMade:
         """Poll before pay, as a make does. The words come from the card's window as the draft
         holds it now, so a card the creator moved gets a scene for its new passage."""
-        from app.agents.scene_designer import earlier_scene  # noqa: PLC0415
+        from app.agents.scene_designer import SceneEdit, earlier_scene, requests_transparency  # noqa: PLC0415
         from app.pipeline.scene_words import reword  # noqa: PLC0415
         from app.services.generated_scenes import (  # noqa: PLC0415
             generated_scenes_available,
@@ -996,6 +1007,12 @@ class SceneSetBackend:
                 if shown != from_path:
                     return SceneMade("failed", failure_code="scene_gone")
                 stored = dict(previous.scene_doc or {})
+                was_transparent = (stored.get("background") or {}).get("type") == "transparent"
+                if not change.alpha_supported and (
+                    (change.kind == "prompt" and requests_transparency(change.prompt))
+                    or was_transparent
+                ):
+                    return SceneMade("failed", failure_code="scene_update_required")
                 if change.kind != "words":
                     take = load_take(db, owner_id, item_id)
                 else:
@@ -1036,6 +1053,17 @@ class SceneSetBackend:
                     take,
                     (start_s, end_s - start_s),
                     earlier_scene(stored) if change.kind == "again" else None,
+                    edit=SceneEdit(
+                        previous_prompt=change.previous_prompt,
+                        previous_scene=stored,
+                        alpha_supported=change.alpha_supported,
+                    )
+                    if was_transparent
+                    or (
+                        change.kind == "prompt"
+                        and (change.prompt_by_creator or change.prompt != change.previous_prompt)
+                    )
+                    else None,
                 )
             if isinstance(designed, SceneMade):
                 return designed
