@@ -187,6 +187,8 @@ SCENE_SEGMENTS_PROTOCOL = 69
 # refuse a whole plan of more than six, so they are still planned at most six.
 DENSE_OVERLAY_PLAN_PROTOCOL = 70
 
+PHOTO_OVERLAYS_PROTOCOL = 71
+
 
 def caption_style_scope_supported() -> bool:
     protocol = current_client_protocol()

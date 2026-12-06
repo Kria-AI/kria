@@ -219,19 +219,24 @@ def _case_blind(value: object) -> str:
 
 
 def _shown_together(
-    starts: Sequence[float], ends: Sequence[float], *, tolerance_s: float
+    starts: Sequence[float],
+    ends: Sequence[float],
+    *,
+    tolerance_s: float,
+    allow_retimed: bool = False,
 ) -> tuple[float, float] | None:
-    """``(start, end)`` of lines shown as one title, or ``None``. They leave together; each enters
-    with the first or one issued stagger after it (KRI-1618), never at any other time. The title
-    starts at its first entrance (the stagger is part of its entrance), ends at the shared exit."""
+    """The title's visible window. Issued staggers count as part of the entrance;
+    edited lines also form a title while all their words are visible together."""
     from app.pipeline.title_family import issued_delay  # noqa: PLC0415
 
     first = min(starts)
-    if max(ends) - min(ends) > tolerance_s:
-        return None
-    if not all(issued_delay(start - first, tolerance_s=tolerance_s) for start in starts):
-        return None
-    return first, min(ends)
+    end = min(ends)
+    if max(ends) - end <= tolerance_s and all(
+        issued_delay(start - first, tolerance_s=tolerance_s) for start in starts
+    ):
+        return first, end
+    start = max(starts)
+    return (start, end) if allow_retimed and end - start >= tolerance_s else None
 
 
 def _intro_stack_matches(
@@ -256,17 +261,22 @@ def _intro_stack_matches(
     timed.sort(key=lambda item: item[0])
     for first, entry in enumerate(timed):
         # A later card can reuse a title word and sit between its lines geometrically.
-        # Consider vertical neighbours only among rows that could share the title's exit.
+        # Consider vertical neighbours only among rows that can be visible together.
         end = entry[2]
-        neighbours = [row for row in timed[first:] if abs(row[2] - end) <= tolerance_s]
-        for count in range(_MIN_LINES, min(len(neighbours), _MAX_LINES) + 1):
-            window = neighbours[:count]
+        same_exit = [row for row in timed[first:] if abs(row[2] - end) <= tolerance_s]
+        overlapping = [row for row in timed[first:] if row[1] < end and row[2] > entry[1]]
+        windows = (
+            neighbours[:count]
+            for neighbours in (same_exit, overlapping)
+            for count in range(_MIN_LINES, min(len(neighbours), _MAX_LINES) + 1)
+        )
+        for window in windows:
             ys = [item[0] for item in window]
             starts = [item[1] for item in window]
             ends = [item[2] for item in window]
             if any(lower <= upper for upper, lower in zip(ys, ys[1:], strict=False)):
                 continue
-            shown = _shown_together(starts, ends, tolerance_s=tolerance_s)
+            shown = _shown_together(starts, ends, tolerance_s=tolerance_s, allow_retimed=True)
             if shown is None:
                 continue
             if _case_blind(" ".join(str(item[3].get("text", "")) for item in window)) != target:

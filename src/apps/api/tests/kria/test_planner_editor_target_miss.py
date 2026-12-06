@@ -1048,3 +1048,68 @@ async def test_mixed_montage_editor_options_only_delivers_every_item(
     assert all(("This turn is read-only" in prompt) == (scope == "preview") for prompt in prompts)
     assert prompts
     assert "A still photo of a red and blue flag in section 13" in prompts[0]
+
+
+# --- A chat message while the iPhone is still rendering a Save -------------------------
+# Failure modes this guards (prod thread a92e8dff, 2026-12-05 08:53 and 09:11):
+# 1. Save hands the render to the phone (`awaiting_device`); a chat ask in that window got
+#    "I couldn't open your current edit" plus a redo offer instead of "still being made".
+# 2. The open editor's current state must not let a chat edit land on top of a phone render
+#    that is still running: only a server render may be answered from that state.
+# 3. A phone render that failed (`needs_attention`) keeps its recovery path.
+
+
+@pytest.mark.parametrize("binding", [True, False])
+async def test_ask_while_the_phone_renders_a_save_gets_the_in_flight_reply(
+    monkeypatch: pytest.MonkeyPatch, binding: bool
+) -> None:
+    db, item, creator_id, runs, copilot = _wire_real(
+        monkeypatch, render_status="awaiting_device", job_status="variants_ready", binding=binding
+    )
+    result = await _ask(db, item, creator_id, "Add a title")
+    assert result.plan.turn_value == "recovery"
+    assert result.plan.response == planner._EDITOR_TARGET_IN_FLIGHT_REPLY
+    assert (result.plan.diagnostics or {}).get("outcome", {}).get("code") != (
+        "editor_target_no_ready_variant"
+    )
+    copilot.assert_not_called()
+    assert runs == []
+
+
+async def test_open_editor_state_does_not_edit_over_a_running_phone_render(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests.kria.test_editor_state_turns import _state
+
+    db, item, creator_id, runs, copilot = _wire_real(
+        monkeypatch,
+        render_status="awaiting_device",
+        job_status="variants_ready",
+        variant_extra={"render_generation_id": "G2"},
+        binding=True,
+    )
+    result = await planner.plan_live_turn(
+        db,
+        thread_id=uuid.uuid4(),
+        item_id=item._fields["id"],
+        creator_id=creator_id,
+        user_message="The hook should say 'Weekend away'",
+        editor_state=_state({}, base="G2"),
+    )
+    assert result.plan.response == planner._EDITOR_TARGET_IN_FLIGHT_REPLY
+    copilot.assert_not_called()
+
+
+async def test_a_failed_phone_render_keeps_its_recovery() -> None:
+    job_id = uuid.uuid4()
+    item = SimpleNamespace(id=uuid.uuid4(), current_job_id=job_id)
+    thread = SimpleNamespace(active_creator_agent_session_id=uuid.uuid4())
+    session = SimpleNamespace(id=uuid.uuid4(), target_job_id=job_id, target_variant_id="v1")
+    job = SimpleNamespace(
+        id=job_id,
+        status="awaiting_device",
+        assembly_plan={"variants": [{"variant_id": "v1", "render_status": "needs_attention"}]},
+    )
+    target, logs = await _load(_db(thread, session, job), item)
+    assert target is None
+    assert [e["reason"] for e in logs] != ["render_in_flight"]

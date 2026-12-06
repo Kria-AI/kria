@@ -15,6 +15,7 @@
     "DesignPickerUITests": "creation",
     "DeviceRenderUITests": "creation",
     "DrawingJourneyUITests": "editor",
+    "EditorChatSheetUITests": "editor",
     "EditorUITests": "editor",
     "FeaturedEditPreviewUITests": "creation",
     "FootageSourcesUITests": "creation",

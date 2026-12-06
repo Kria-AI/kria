@@ -415,21 +415,34 @@ changes landed on 2026-11-19, so the first clean 14-day "after" window ends
 2026-12-03. For an earlier read, compare a shorter window after the change
 with a "before" window of the same length.
 
-Measured 2026-11-05 to 2026-11-19 (UTC), before KRI-1534:
+Before KRI-1534 (2026-11-05 to 2026-11-19, UTC) and after it (2026-11-19
+18:00 to 2026-12-03 18:00, `--days 14 --until 2026-12-03T18:00:00Z`, KRI-1548):
 
-| Measure | Value |
-| --- | --- |
-| PRs merged to `main` | 277; a Mac ran on 256 (92%) |
-| Minutes from first check to last required check, all PRs | median 49.8, p90 120.5 (267 measured) |
-| ... when a Mac ran | median 51.5, p90 121.2 (250) |
-| ... when no Mac ran | median 26.5, p90 47.6 (17) |
-| Mac-minutes, all workflows | 50,393 |
-| ... on jobs that ended cancelled / failed | 8,721 (17%) / 7,991 (16%) |
-| ... on re-run attempts | 5,009 |
-| ... failed on PRs while `main`'s own iOS run was already red | 1,769 of 5,057 |
-| ... `CI` on pull requests / `iOS` on push / `iOS` nightly / TestFlight | 33,991 / 5,736 / 4,412 / 3,396 |
-| Cancelled Mac jobs | 291; median 17.0 min before the cancel, 59 within 5 min |
-| Nightly `CI` / `iOS` | 4 of 14 green / 0 of 14 green |
+| Measure | Before | After |
+| --- | --- | --- |
+| PRs merged to `main` | 277; a Mac ran on 256 (92%) | 265; a Mac ran on 169 (64%) |
+| Minutes from first check to last required check, all PRs | median 49.8, p90 120.5 (267 measured) | median 33.6, p90 67.4 (261) |
+| ... when a Mac ran | median 51.5, p90 121.2 (250) | median 43.5, p90 85.0 (169) |
+| ... when no Mac ran | median 26.5, p90 47.6 (17) | median 13.4, p90 28.0 (92) |
+| Mac-minutes, all workflows | 50,393 | 38,370 |
+| ... on jobs that ended cancelled / failed | 8,721 (17%) / 7,991 (16%) | 2,774 (7%) / 3,103 (8%) |
+| ... on re-run attempts | 5,009 | 3,413 |
+| ... failed on PRs while `main`'s own iOS run was already red | 1,769 of 5,057 | 113 of 1,481 |
+| ... `CI` on pull requests / `iOS` on push / `iOS` nightly / TestFlight | 33,991 / 5,736 / 4,412 / 3,396 | 18,862 / 6,736 / 4,574 / 3,226 |
+| Cancelled Mac jobs | 291; median 17.0 min before the cancel, 59 within 5 min | 143; median 15.0 min, 27 within 5 min |
+| Nightly `CI` / `iOS` | 4 of 14 green / 0 of 14 green | 9 of 12 green / 6 of 12 green |
+
+The replay expected no Mac on about a third of PR runs; 36% of merged PRs ran
+none. One number moved the wrong way: `iOS` on push used 17% more
+Mac-minutes (264 runs against 277, median run 44 min against 35), tracked in
+KRI-1762. The after window also has `iOS` / `workflow_dispatch` at 2,634
+Mac-minutes (1,219 of them re-runs), which the before row does not split out.
+
+The manifest-row rule (KRI-1541) was seen live on PR #2505: it changed one
+Linux row (`kri-708-caption-correction`), and CI ran that one journey, the API
+shards and no Mac. Of the 83 merged PRs that edited the manifest in the after
+window, 76 selected 1 to 52 journeys and 7 selected 184 or more (not read
+further: other changed paths in the same PR can select everything too).
 
 How to read it:
 
@@ -779,6 +792,70 @@ history: an iPhone push whose run was cancelled, then an API-only push, still
 gets the Mac; an API-only push after a green run does not) and
 `ReleaseInputTests` in `scripts/ios/tests/test_testflight_release.py` (runs the
 TestFlight gate's own shell on a scratch repository and pins its list).
+
+### Why push Mac-minutes rose after KRI-1534 (KRI-1762)
+
+KRI-1548's 14-day after window shows `iOS` on push at 6,736 Mac-minutes
+against 5,736 before. Every `ios.yml` push run on `main` and every job attempt
+in the two windows, read with the run and jobs API (read-only); step medians agree with
+`ci-baseline.py --phases 150 --workflow ios.yml --event push`:
+
+| `iOS` on push | 11-05 18:00 to 11-19 18:00 | 11-19 18:00 to 12-03 18:00 |
+| --- | --- | --- |
+| Pushes (runs) | 279 | 264 |
+| ... replaced while pending | 123 (44%) | 74 (28%) |
+| ... no Mac under KRI-1547 (from 11-27 00:26) | n/a | 14 |
+| ... started a Mac | 156 | 176 |
+| Mac jobs, all attempts | 159 | 182 |
+| Mac-minutes: green / failed / cancelled | 4,832 / 554 / 329 | 6,147 / 268 / 321 |
+| Green Mac job, median / mean | 37 / 38.0 min | 37 / 37.5 min |
+| Wait for a Mac, mean | 11.5 min | 4.9 min |
+| Median gap between pushes | 23 min | 36 min |
+
+(5,715 Mac-minutes before here; the Baseline table's 5,736 used a slightly
+different window start.)
+
+- **About 80% is more runs, +827 of +1,021 minutes.** 20 more runs reached
+  the Mac from 15 fewer pushes, because fewer pushes were folded into a
+  pending run: merges came further apart (54% of pushes within 30 minutes of
+  the previous one before, 44% after). Fed through the same queue (one running,
+  the newest pending replaces older ones, 50 to 60 minutes a run), each
+  window's push times give 154 to 170 and 171 to 185 runs, against 156 and 190
+  that started (with or without a Mac). Nothing in the workflow changed this;
+  each Mac run now covers fewer commits (1.8 pushes per Mac run before, 1.5 after).
+- **About 20% is per job, +195 minutes.** A green job is unchanged at the
+  median, but fewer jobs failed part-way (23 at a median 23 minutes, against
+  8 at 33) and the unit suite grew: 3,181 tests (median of 12 green
+  runs, 11-05 to 11-19), 3,393 (11-19 to 11-26), 3,629 (11-27 to 12-03).
+  `Build and unit tests` went from a 29.1-minute median to 31.7 in the last
+  week. Setup grew by under a minute at the median (152 to 190 s over the last
+  150 runs of each window, `ci-baseline.py --phases`); waiting fell.
+- **KRI-1547 skipped as often as its replay said.** 14 of the 126 pushes after
+  it landed (11%) ran no Mac; the real-queue replay above gave 9%. Today's
+  selector, replayed on the 75 that did run one, finds 72 changed an iPhone or
+  release input since the last green run (66 of them a declared iPhone input),
+  2 ran only because the last TestFlight run had failed, and for 1 the replay
+  now says unchanged (not explained).
+
+**Accepted.** Hosted Mac minutes cost nothing on this public repository; the
+limit is the five concurrent Macs, and main's Mac job waited less, not more,
+while PRs with a Mac reached their last required check sooner (51.5 to 43.5
+minutes, KRI-1548). The extra runs test merges in smaller groups and start
+TestFlight builds sooner.
+
+If Macs become the bottleneck again, two levers, neither built:
+
+- When a newer push to `main` is already pending at selection, skip this run's
+  Mac and end the run cancelled, never green, so its changes stay in the next
+  run's diff. In the after window 23 of 176 Mac runs had a newer push waiting
+  at selection (821 Mac-minutes); a queue replay nets about 11 to 14 fewer Mac
+  runs (400 to 500 Mac-minutes in 14 days), because the next run then starts
+  sooner and folds fewer pushes.
+- Run the unit leg without code coverage (KRI-1534 step 7, not measured). The
+  `Kria` scheme gathers coverage (`gatherCoverageData` in
+  `src/apps/ios/project.yml`) and nothing in the repository reads it; unit
+  execution is about 22 of a green job's 37 minutes. Changing `project.yml`
+  also changes the Xcode cache key, so the first runs after it build cold.
 
 ## When a nightly goes red (KRI-1549)
 

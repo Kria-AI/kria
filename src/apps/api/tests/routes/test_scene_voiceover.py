@@ -121,7 +121,10 @@ def _narrated_plan(world: Any, *, video_s: float = VOICE_S) -> dict[str, Any]:
                     "caption_cues": chain.cues(),
                     "voiceover_caption_style": "sentence",
                     "caption_language": "en",
-                    "narration_words": chain.transcript(),
+                    "narration_words": [
+                        {"word": w["text"], "start_s": w["start_s"], "end_s": w["end_s"]}
+                        for w in chain.words()
+                    ],
                     "ok": False,
                 }
             ],
