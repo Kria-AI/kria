@@ -3065,17 +3065,18 @@ final class CreationUITests: XCTestCase {
         let review = app.buttons["suggestion-card-generated-review"]
         XCTAssertTrue(review.waitForExistence(timeout: 5))
         review.tap()
-        let place = app.buttons["visuals-place"]
-        XCTAssertTrue(place.waitForExistence(timeout: 30), "A finished video opens its Visuals selection directly")
-        XCTAssertEqual(place.label, "Place 1 in video")
-        XCTAssertFalse(app.buttons["generated-media-submit"].exists)
-        keepScreenshot(app, "Generated image handed to Visuals")
+        let save = app.buttons["generated-media-use"]
+        XCTAssertTrue(save.waitForExistence(timeout: 30))
+        XCTAssertEqual(save.label, "Save to Visuals", "This fixture's edit does not support visual blocks")
+        XCTAssertTrue(app.descendants(matching: .any)["overlay-row-1"].firstMatch.exists)
+        XCTAssertFalse(app.buttons["visuals-place"].exists)
+        keepScreenshot(app, "Save an image when the edit cannot place it")
     }
 
     /// The same image, made from the editor's chat sheet: Review closes the sheet first and then opens the overlay review.
     func testGeneratedImageReviewOpensFromTheEditorsChatSheet() {
         let nonce = "k" + UUID().uuidString.prefix(6)
-        let app = launchSuggestionCards("generated", nonce: nonce, extra: ["KRIA_GENERATED_MEDIA": "1"], arguments: ["-reset-chat-drafts"])
+        let app = launchSuggestionCards("generated", nonce: nonce, extra: ["KRIA_GENERATED_MEDIA": "1", "KRIA_CHAT_EDITOR_OVERLAY_PLAN": "1"], arguments: ["-reset-chat-drafts"])
         defer { app.terminate() }
         XCTAssertTrue(app.buttons["suggestion-card-0"].waitForExistence(timeout: 30))
         let open = app.buttons["Open editor"]
