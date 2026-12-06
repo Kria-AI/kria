@@ -1273,19 +1273,22 @@ struct NativeVideoPreview: View {
                 NativeSplitPreviewOverlay(session: session, pick: $splitPanelPick)
             }
 
-            if session.showsEditApplied {
-                Label("Edit applied", systemImage: "checkmark.circle.fill")
-                    .font(KriaFont.body(12).weight(.semibold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.black.opacity(0.72), in: Capsule())
-                    .padding(10)
-                    .frame(maxHeight: .infinity, alignment: .bottom)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-                    .accessibilityIdentifier("native-editor-edit-applied")
-                    .onAppear { UIAccessibility.post(notification: .announcement, argument: String(localized: "Edit applied")) }
+            ZStack {
+                if session.showsEditApplied {
+                    Label("Edit applied", systemImage: "checkmark.circle.fill")
+                        .font(KriaFont.body(12).weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.72), in: Capsule())
+                        .padding(10)
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("native-editor-edit-applied")
+                        .onAppear { UIAccessibility.post(notification: .announcement, argument: String(localized: "Edit applied")) }
+                }
             }
+            .allowsHitTesting(false)
+            .animation(KriaMotion.fade, value: session.showsEditApplied)
 
             if let captionID = session.captionGestureOfferID, !session.isDirectManipulating, !session.isPlaying {
                 // On the half of the picture away from the caption, so it never covers the next grab.
@@ -2078,7 +2081,10 @@ struct NativeMiniStrip: View {
     }
     private let secondaryLaneHeight: CGFloat = 44
     private let rowGap: CGFloat = 6
-    private let quickAddSpring = Animation.spring(response: 0.34, dampingFraction: 0.88)
+    private var quickAddTransition: AnyTransition {
+        if KriaMotion.isReduced(reduceMotion) { return .opacity }
+        return .scale(scale: 0.96, anchor: .topTrailing).combined(with: .opacity)
+    }
 
     init(
         session: NativeEditorSession,
@@ -2341,7 +2347,7 @@ struct NativeMiniStrip: View {
 
             Spacer(minLength: 8)
             Button {
-                withAnimation(reduceMotion ? nil : quickAddSpring) { isPresentingAddMenu.toggle() }
+                setAddMenuPresented(!isPresentingAddMenu)
             } label: {
                 // The picker sheet has already closed by the time the upload runs, so this is the
                 // only place the user can see that a clip is still on its way.
@@ -2351,10 +2357,11 @@ struct NativeMiniStrip: View {
                     Image(systemName: "plus")
                         .font(.system(size: 17, weight: .semibold))
                         .rotationEffect(.degrees(isPresentingAddMenu ? 45 : 0))
+                        .transaction { if KriaMotion.isReduced(reduceMotion) { $0.animation = nil } }
                         .frame(width: 44, height: 44)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KriaControlPressStyle())
             .foregroundStyle(KriaColor.ink)
             .background(KriaColor.softZinc, in: Circle())
             .disabled(session.isAddingClip)
@@ -2390,7 +2397,7 @@ struct NativeMiniStrip: View {
                             .transition(.identity)
                         quickAddMenu
                             .offset(y: 52)
-                            .transition(.scale(scale: 0.3, anchor: .topTrailing).combined(with: .opacity))
+                            .transition(quickAddTransition)
                     }
                 }
             }
@@ -2413,8 +2420,13 @@ struct NativeMiniStrip: View {
         .padding(.horizontal, 4)
     }
 
+    private func setAddMenuPresented(_ presented: Bool) {
+        let animation = presented && !KriaMotion.isReduced(reduceMotion) ? KriaMotion.easeOut(0.16) : KriaMotion.fade
+        withAnimation(animation) { isPresentingAddMenu = presented }
+    }
+
     private func closeAddMenu() {
-        withAnimation(reduceMotion ? nil : quickAddSpring) { isPresentingAddMenu = false }
+        setAddMenuPresented(false)
     }
 
     /// KRI-166: the "+" chooser. Box and labels are one view so they scale in

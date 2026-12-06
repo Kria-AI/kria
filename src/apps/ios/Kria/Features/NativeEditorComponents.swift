@@ -788,8 +788,13 @@ struct NativeEditorToolRail: View {
         NativeEditorTool.railTools(showsDraw: showsDraw, showsBackground: showsBackground, showsSplit: showsSplit, showsReorder: showsReorder)
     }
 
+    private struct RailTarget: Equatable {
+        let tool: NativeEditorTool?
+        let layout: NativeEditorIslandMetrics.ToolRailLayout
+    }
+
     private var shouldReduceMotion: Bool {
-        reduceMotion || ProcessInfo.processInfo.environment["UI_TEST_REDUCE_MOTION"] == "1"
+        KriaMotion.isReduced(reduceMotion)
     }
 
     var body: some View {
@@ -805,8 +810,9 @@ struct NativeEditorToolRail: View {
                             .padding(.vertical, NativeEditorIslandMetrics.islandVerticalPadding)
                     }
                     .contentMargins(.horizontal, NativeEditorIslandMetrics.islandHorizontalPadding, for: .scrollContent)
-                    .onChange(of: selected, initial: true) { _, tool in reveal(tool, in: scroller, animated: true) }
-                    .onChange(of: layout) { _, _ in reveal(selected, in: scroller, animated: false) }
+                    .onChange(of: RailTarget(tool: selected, layout: layout), initial: true) { old, new in
+                        reveal(new.tool, in: scroller, animated: old.tool != new.tool)
+                    }
                     .nativeEditorHorizontalScrollFade()
                     .clipShape(Capsule())
                 }
@@ -840,7 +846,6 @@ struct NativeEditorToolRail: View {
                 .accessibilityIdentifier("native-editor-tool-rail")
         )
         .nativeEditorIslandSurface(isEnabled: !connected)
-        .animation(shouldReduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.86), value: selected)
     }
 
     private func toolButton(_ tool: NativeEditorTool, itemWidth: CGFloat) -> some View {
@@ -866,9 +871,10 @@ struct NativeEditorToolRail: View {
                     }
                 }
             }
+            .animation(shouldReduceMotion ? KriaMotion.fade : KriaMotion.selection, value: selected)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(KriaControlPressStyle())
         .accessibilityLabel(tool.title)
         .accessibilityHint(selected == tool ? String(localized: "Close this panel") : tool.accessibilityHint)
         .accessibilityAddTraits(selected == tool ? .isSelected : [])
@@ -889,7 +895,7 @@ struct NativeEditorToolRail: View {
         guard let target = atStart ? first : tool else { return }
         let anchor: UnitPoint? = atStart ? .leading : nil
         if animated && !shouldReduceMotion {
-            withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) { scroller.scrollTo(target.id, anchor: anchor) }
+            withAnimation(KriaMotion.selection) { scroller.scrollTo(target.id, anchor: anchor) }
         } else {
             scroller.scrollTo(target.id, anchor: anchor)
         }
