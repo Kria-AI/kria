@@ -2393,6 +2393,7 @@ enum EditorOpenIntent { case warm, open }
             if ProcessInfo.processInfo.environment["KRIA_OVERLAY_RESET"] == "1" {
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-saved-visuals")
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-generation-count")
+                UserDefaults.standard.removeObject(forKey: "overlay-fixture-accepted-variation")
                 UserDefaults.standard.removeObject(forKey: "overlay-fixture-registrations")
                 OverlayPhotoFixture.reset()
                 UserDefaults.standard.removeObject(forKey: "gameday-fixture-placement")
@@ -8106,10 +8107,17 @@ enum EditorOpenIntent { case warm, open }
         let library = try await api.visuals(itemID: itemID)
         guard let asset = library.assets.first(where: { $0.id == assetID && $0.status == "ready" && $0.kind == "image" }),
               let url = asset.originalMediaURL else { throw APIError.invalidResponse }
+        // Replacing the source removes its old inline editor. Publish the accepted asset in the
+        // same turn as the document change, before that editor cancels its outstanding work.
+        func publishReplacement() {
+            if let index = visualLibrary.firstIndex(where: { $0.id == asset.id }) { visualLibrary[index] = asset }
+            else { visualLibrary.append(asset) }
+        }
         if isCard {
             guard let path = asset.gcsPath else { throw APIError.invalidResponse }
             let source = try await sourceResolver.resolveMedia(id: asset.id, url: url, generation: generation)
             guard !Task.isCancelled, !isSaving, generation == document.revision.baseGeneration, scope == overlayPlanScope, stillCurrent() else { throw APIError.conflict }
+            publishReplacement()
             cardMediaByPath[path] = source
             transactDocument(section: .mediaOverlays) { doc in
                 self.mutateMediaOverlay(id: target.id, in: &doc) { card in
@@ -8118,7 +8126,6 @@ enum EditorOpenIntent { case warm, open }
                     card.raw.removeValue(forKey: "clip_trim_start_s")
                 }
             }
-            await refreshVisualLibrary()
             return
         }
         let (path, source) = try await preparedLibrarySource(asset, targetID: target.id, generation: generation,
@@ -8130,13 +8137,13 @@ enum EditorOpenIntent { case warm, open }
         if let oldPath = original["src_gcs_path"]?.stringValue, visualVersionsByPath[oldPath] == nil {
             visualVersionsByPath[oldPath] = authoredVisualSources[key] ?? resolvedMedia[key]
         }
+        publishReplacement()
         visualVersionsByPath[path] = source
         transactDocument(section: .visualBlocks) {
             $0.visualBlocks[index].raw["src_gcs_path"] = .string(path)
             $0.visualBlocks[index].raw["asset_id"] = .string(assetID)
             $0.visualBlocks[index].raw.removeValue(forKey: "preview_gcs_path")
         }
-        await refreshVisualLibrary()
     }
 
     private func versionSources(in doc: EditorDocument) -> [String: ResolvedEditorSource] {

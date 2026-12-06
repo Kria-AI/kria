@@ -5,22 +5,15 @@ struct NativeFootagePanel<SourceActions: View>: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
     @ViewBuilder let sourceActions: () -> SourceActions
-    @State private var showCrop = false
     @State private var showTrim = false
+
+    private struct CropFrameKey: Hashable { let url: URL?; let time: Double }
 
     var body: some View {
         visualControls
             // Recreate the controls when the inspector follows another item.
             .id(selection)
-            .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
             .sheet(isPresented: $showTrim) { NativeSourceWindowSheet(session: session, selection: selection, title: "Trim video") }
-    }
-
-    /// Crop opens the shared editor; an overlay's or visual's section decides.
-    @ViewBuilder private var cropRow: some View {
-        let cropped = session.footageCrop(for: selection) != nil
-        NativeEditorChip(title: cropped ? String(localized: "Cropped") : String(localized: "Crop"),
-                         isOn: cropped, identifier: "native-editor-footage-crop") { showCrop = true }
     }
 
     /// KRI-1769: Trim opens the clip's Range editor for a placed uploaded video; its length stays the visual's Timing.
@@ -38,16 +31,18 @@ struct NativeFootagePanel<SourceActions: View>: View {
     /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
     @ViewBuilder private var visualControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PlanChipFlow(spacing: 8) {
-                sourceActions()
-                if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
-                    cropRow
-                } else if session.footageCrop(for: selection) != nil {
-                    NativeEditorChip(title: String(localized: "Reset crop"), identifier: "native-editor-reset-footage-crop") { session.setFootageCrop(selection, crop: nil) }
+            sourceActions()
+            trimRow
+            if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
+                let sourceWindow = session.sourceWindowContext(for: selection)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Crop").kriaType(.label).accessibilityAddTraits(.isHeader)
+                    NativeCropSheet(session: session, selection: selection, embedded: true, inline: true)
+                        .id(CropFrameKey(url: session.footageSourceURL(for: selection), time: sourceWindow?.window.start ?? 0))
                 }
-                trimRow
+            } else if session.footageCrop(for: selection) != nil {
+                NativeEditorChip(title: String(localized: "Reset crop"), identifier: "native-editor-reset-footage-crop") { session.setFootageCrop(selection, crop: nil) }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
             let rate = session.footagePlaybackRate(for: selection)
             if !session.rendersOnDevice && session.isTrimmableFootage(selection) {
                 NativeLabeledSlider(
@@ -73,24 +68,24 @@ struct NativeCropSheet: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
     var embedded = false
+    var inline = false
     @Environment(\.dismiss) private var dismiss
-    @State private var crop: NormalizedSourceRect?
 
     private var content: some View {
         KriaCropFrameHost(
             load: { await session.cropSourceFrame(for: selection) },
             outputAspect: session.cropOutputAspect,
             crop: Binding(
-                get: { crop },
-                set: { crop = $0; session.setFootageCrop(selection, crop: $0) }
+                get: { session.footageCrop(for: selection) },
+                set: { session.setFootageCrop(selection, crop: $0) }
             ),
             onEditingChanged: { editing in
                 if editing { session.beginTransaction() } else { session.endTransaction() }
-            }
+            },
+            options: KriaCropOptions(canvasHeight: inline ? 180 : nil)
         )
-        .padding(16)
+        .padding(inline ? 0 : 16)
         .background(KriaColor.paper)
-        .onAppear { crop = session.footageCrop(for: selection) }
         .accessibilityIdentifier("native-editor-crop-sheet")
     }
 

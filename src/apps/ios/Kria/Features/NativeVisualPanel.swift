@@ -268,11 +268,11 @@ struct NativeVisualPanel: View {
                 }, useLabel: String(localized: "Save to Visuals"), apiOverride: session.overlayGenerationAPI)
             }
         }
-        .sheet(item: $variation) { edit in
-            GeneratedMediaSheet(itemID: edit.itemID, draft: edit.draft, accepted: { variation = nil }, useImage: { operation in
-                guard let id = operation.assetID else { throw APIError.invalidResponse }
-                try await session.replaceVisualPicture(edit.target, originalID: edit.originalID, assetID: id, scope: edit.scope)
-            }, useLabel: String(localized: "Use this version"), comparing: session.visualLibrary.first { $0.id == edit.originalID }, apiOverride: session.overlayGenerationAPI)
+        .onChange(of: variationSource, initial: true) { _, source in
+            guard let source, let asset = selectedAsset, let caps = pictureCapabilities else { variation = nil; return }
+            if variation?.target != source.target || variation?.originalID != asset.id || variation?.scope != source.scope {
+                startVariation(asset, target: source.target, scope: source.scope, itemID: source.itemID, capabilities: caps)
+            }
         }
         .task(id: chatRequest) {
             guard let request = chatRequest else { return }
@@ -311,7 +311,9 @@ struct NativeVisualPanel: View {
                   let asset = library.assets.first(where: { $0.id == original && $0.kind == "image" }),
                   (asset.generationPrompt != nil && caps.generatedImages == true) || caps.generatedImageEditing == true
             else { session.visualError = String(localized: "This visual is unavailable."); return }
+            pictureCapabilities = caps
             session.select(target)
+            tab = .edit
             startVariation(asset, target: target.selection, scope: scope, itemID: itemID, capabilities: caps,
                            prompt: request["prompt"]?.stringValue)
         }
@@ -648,9 +650,17 @@ struct NativeVisualPanel: View {
     @ViewBuilder private var selectedSourceActions: some View {
         if let asset = selectedAsset, let selected, canEditSelection {
             if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
-                NativeEditorChip(title: String(localized: "Use again"), identifier: "visuals-reuse-selected") {
-                    openLibrary(); picks = [asset.id]; inVideo = false; manualTime = session.currentTime
-                }
+                VisualReuseControls(clock: session.playbackClock, duration: session.timelineScrubDuration,
+                    seek: { session.seek(to: $0) }, add: { time in
+                        guard !placing, !session.isAddingVisual else { return }
+                        placing = true
+                        Task {
+                            defer { placing = false }
+                            do { try await session.reuseLibraryVisual(asset, at: time) }
+                            catch { session.visualError = String(localized: "Couldn’t place these visuals. Try again or choose a time.") }
+                        }
+                    })
+                    .disabled(placing || session.isAddingVisual || session.isSaving)
             }
             if asset.generatedScene == true, selected.kind == .mediaOverlay,
                session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
@@ -665,15 +675,33 @@ struct NativeVisualPanel: View {
                     }
                 }.disabled(session.isSaving)
             }
-            if asset.kind == "image", selected.kind == .visualBlock || (selected.kind == .mediaOverlay && session.mediaOverlaySection(id: selected.id) == .mediaOverlays),
-               let scope = session.overlayPlanScope, let itemID = session.visualItemID,
-               (asset.generationPrompt != nil && pictureCapabilities?.generatedImages == true) || pictureCapabilities?.generatedImageEditing == true {
-                NativeEditorChip(title: String(localized: "Edit content"), identifier: "visuals-edit-content") {
-                    guard let caps = pictureCapabilities else { return }
-                    startVariation(asset, target: selected, scope: scope, itemID: itemID, capabilities: caps)
+            if let edit = variation, edit.target == selected, edit.originalID == asset.id, edit.scope == session.overlayPlanScope {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Edit content").kriaType(.label).accessibilityAddTraits(.isHeader)
+                    GeneratedMediaSheet(itemID: edit.itemID, draft: edit.draft, accepted: {}, useImage: { operation in
+                        guard let id = operation.assetID else { throw APIError.invalidResponse }
+                        try await session.replaceVisualPicture(edit.target, originalID: edit.originalID, assetID: id, scope: edit.scope)
+                    }, useLabel: String(localized: "Use this version"), comparing: asset, embedded: true,
+                       apiOverride: session.overlayGenerationAPI)
+                    .id(edit.id)
                 }
             }
         }
+    }
+
+    private struct VariationSource: Equatable {
+        let target: EditorSelection
+        let assetID: String
+        let scope: String
+        let itemID: String
+    }
+    private var variationSource: VariationSource? {
+        guard canEditSelection, let selected, let asset = selectedAsset, asset.kind == "image",
+              selected.kind == .visualBlock || (selected.kind == .mediaOverlay && session.mediaOverlaySection(id: selected.id) == .mediaOverlays),
+              let scope = session.overlayPlanScope, let itemID = session.visualItemID,
+              (asset.generationPrompt != nil && pictureCapabilities?.generatedImages == true) || pictureCapabilities?.generatedImageEditing == true
+        else { return nil }
+        return VariationSource(target: selected, assetID: asset.id, scope: scope, itemID: itemID)
     }
 
     private func startVariation(_ asset: CreationVisual, target: EditorSelection, scope: String, itemID: String,
@@ -1121,5 +1149,32 @@ struct NativeVisualThumbnail: View {
             task.cancel()
         }
         return UIImage(cgImage: image)
+    }
+}
+
+/// Scrubbing previews the new time. Only the explicit action creates a second use.
+private struct VisualReuseControls: View {
+    @ObservedObject var clock: NativeEditorPlaybackClock
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let duration: Double
+    let seek: (Double) -> Void
+    let add: (Double) -> Void
+
+    var body: some View {
+        let limit = max(0.01, duration - 0.2)
+        let time = min(limit, max(0, clock.currentTime))
+        let stamp = Duration.seconds(time).formatted(.time(pattern: .minuteSecond))
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            HStack {
+                Text(stamp).monospacedDigit().accessibilityHidden(true)
+                Slider(value: Binding(get: { time }, set: seek), in: 0...limit)
+                    .accessibilityLabel(Text("Choose a time"))
+                    .accessibilityValue(Text(stamp))
+                    .accessibilityIdentifier("visuals-reuse-time")
+            }
+            NativeEditorChip(title: String(localized: "Use again"), identifier: "visuals-reuse-at-time") { add(time) }
+                .accessibilityHint(Text("Place at playhead"))
+        }
     }
 }

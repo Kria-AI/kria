@@ -103,21 +103,18 @@ final class NativeVisualTrimUITests: XCTestCase {
         XCTAssertFalse(app.sliders["native-editor-visual-zoom"].exists)
         let trim = app.buttons["native-editor-footage-trim"]
         XCTAssertTrue(trim.isEnabled)
-        let crop = app.buttons["native-editor-footage-crop"]
-        XCTAssertEqual(trim.frame.midY, crop.frame.midY, accuracy: 2, "both controls fit the same row")
+        XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
         reveal(trim, in: app)
         trim.tap()
         XCTAssertTrue(app.staticTexts["kria-source-window-label"].waitForExistence(timeout: 10))
         app.buttons["native-editor-range-done"].tap()
-        reveal(crop, in: app)
-        crop.tap()
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
         let area = app.otherElements.matching(NSPredicate(format: "label == %@", "Crop area")).firstMatch
         XCTAssertTrue(area.exists)
+        reveal(area, in: app)
         area.pinch(withScale: 1.7, velocity: 1)
 
-        XCTAssertTrue(app.buttons["native-editor-crop-done"].waitForExistence(timeout: 5))
-        app.buttons["native-editor-crop-done"].tap()
+        XCTAssertFalse(app.buttons["native-editor-crop-done"].exists)
         let back = app.buttons["native-editor-visuals-back"]
         XCTAssertEqual(back.label, "Back to Visuals")
         XCTAssertGreaterThanOrEqual(back.frame.width, 44)

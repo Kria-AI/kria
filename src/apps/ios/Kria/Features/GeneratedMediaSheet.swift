@@ -191,7 +191,7 @@ struct GeneratedMediaSheet: View {
             voiceDisclosure
             scriptCard(full: true)
         } else {
-            if let source = draft.source, editing {
+            if let source = draft.source, editing, !(embedded && comparing != nil) {
                 HStack(spacing: 12) {
                     OverlayThumbnail(picture: (source.previewURL ?? source.displayURL).map(source.picture(at:)), phase: .ready, width: 64, height: 96, radius: 12)
                     VStack(alignment: .leading, spacing: 2) {
@@ -311,7 +311,7 @@ struct GeneratedMediaSheet: View {
                     }.pickerStyle(.segmented)
                     if showCurrent {
                         OverlayThumbnail(picture: (comparing.previewURL ?? comparing.displayURL ?? comparing.originalMediaURL).map(comparing.picture(at:)),
-                            phase: .ready, width: 240, height: 360, radius: 16)
+                            phase: .ready, width: embedded ? 75 : 240, height: embedded ? 112.5 : 360, radius: 16)
                     } else { imageFrame(picture: value.preview, ready: true) }
                 } else {
                     imageFrame(picture: value.preview, ready: true)
@@ -391,7 +391,10 @@ struct GeneratedMediaSheet: View {
 
     /// The embedded editor panel has no pinned bar, so the same actions sit inline.
     @ViewBuilder private var inlineActions: some View {
-        if hasPinnedActions { VStack(spacing: 8) { pinnedActions } }
+        if comparing != nil, case .compose = stage {
+            NativeEditorChip(title: submitTitle, identifier: "generated-media-submit", action: submit)
+                .disabled(busy || !allowsNewGeneration || promptIsEmpty || promptIsTooLong)
+        } else if hasPinnedActions { VStack(spacing: 8) { pinnedActions } }
         else if case .failed = stage { Button("Discard") { discard() }.buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, size: .medium)) }
     }
 

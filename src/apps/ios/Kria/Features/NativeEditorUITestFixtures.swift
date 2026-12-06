@@ -1513,7 +1513,8 @@ enum NativeEditorUITestCommitTransport {
             return (try? JSONEncoder().encode(value)) ?? Data()
         }
         static var library: Data {
-            let assets: [JSONValue] = (1...3).map { number in .object([
+            let count = UserDefaults.standard.bool(forKey: "overlay-fixture-accepted-variation") ? 4 : 3
+            let assets: [JSONValue] = (1...count).map { number in .object([
                 "id": .string("fixture-set-image-\(number)"), "kind": .string("image"), "status": .string("ready"),
                 "generation_prompt": .string("Synthetic picture 2"), "source_filename": .string("Synthetic picture \(number).jpg"), "gcs_path": .string("fixture/set-\(number).jpg"),
                 "source_url": .string("https://generated-media-image.invalid/cover.jpg")
@@ -1611,8 +1612,12 @@ enum NativeEditorUITestCommitTransport {
             } else if url.path.contains("/generated-media"), OverlaySetFixture.isOn {
                 // The third picture is refused the first time it is asked for, so the retry path runs.
                 let posted = url.path.hasSuffix("/generated-media") && request.httpMethod == "POST"
-                let number = posted ? requestFields()["prompt"]?.stringValue?.last.flatMap { Int(String($0)) }
+                let prompt = requestFields()["prompt"]?.stringValue ?? ""
+                let number = posted ? (prompt.contains("evening light") ? 4 : prompt.last.flatMap { Int(String($0)) })
                     : url.pathComponents.compactMap { $0.split(separator: "-").last.flatMap { Int($0) } }.last
+                if url.path.hasSuffix("/accept"), number == 4 {
+                    UserDefaults.standard.set(true, forKey: "overlay-fixture-accepted-variation")
+                }
                 let refused = posted && number == 3 && Self.setPictureFailures.takeFailure()
                 status = 200; body = OverlaySetFixture.operation(number ?? 0, refused: refused)
             } else if url.path.hasSuffix("/assets"), OverlaySetFixture.isOn {

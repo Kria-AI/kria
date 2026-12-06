@@ -76,7 +76,7 @@ import XCTest
 
     func testLibraryReuseVariationAndScopedAnimation() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays"]
+        app.launchArguments = ["-ui-testing-editor", "-ui-testing-editor-source-text", "-ui-testing-editor-overlays", "-ui-testing-editor-document-snapshot"]
         app.launchEnvironment = ["KRIA_OVERLAY_SET":"1", "KRIA_OVERLAY_RESET":"1", "UI_TEST_REDUCE_MOTION":"1"]
         app.launch()
         let visuals = app.buttons["native-editor-tool-visuals"]
@@ -89,29 +89,44 @@ import XCTest
         app.buttons["visuals-place"].tap()
         let original = "5E700000-0000-4000-8000-000000000001"
         XCTAssertTrue(app.buttons["native-editor-timeline-visual_block-" + original].waitForExistence(timeout: 15))
-        visuals.tap()
-        XCTAssertTrue(tile.waitForExistence(timeout: 10), "A used source stays in Library")
-        tile.tap()
-        app.buttons["visuals-reuse"].tap()
-        app.buttons["visuals-manual-place"].tap()
-        let vary = app.buttons["visuals-edit-content"]
-        XCTAssertTrue(vary.waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["visuals-reuse-selected"].isHittable)
-        XCTAssertLessThan(vary.frame.height, 60, "source actions use the compact Clips control at standard text size")
-        XCTAssertGreaterThanOrEqual(vary.frame.height, 44)
+        app.buttons["native-editor-timeline-visual_block-" + original].tap()
+        let scroll = app.scrollViews["native-editor-visuals-scroll"]
+        let time = app.sliders["visuals-reuse-time"]
+        XCTAssertTrue(time.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["generated-media-prompt"].exists || app.textViews["generated-media-prompt"].exists)
+        XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["generated-media-use"].exists)
+        time.adjust(toNormalizedSliderPosition: 0.7)
+        app.buttons["visuals-reuse-at-time"].tap()
+        let snapshot = app.descendants(matching: .any)["native-editor-test-document"].firstMatch
+        let added = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let json = snapshot.value as? String, let root = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
+                  let payload = root["editor_payload"] as? [String: Any], let sections = payload["sections"] as? [String: Any],
+                  let rows = sections["visual_blocks"] as? [[String: Any]] else { return false }
+            let copies = rows.filter { $0["asset_id"] as? String == first }
+            return copies.count == 2 && Set(copies.compactMap { $0["start_s"] as? Double }).count == 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [added], timeout: 10), .completed, "Reuse adds the same source at a different time")
         let edit = XCTAttachment(screenshot: app.screenshot())
-        edit.name = "shared-controls-photo"
+        edit.name = "Open photo editing controls"
         edit.lifetime = .keepAlways
         add(edit)
-        vary.tap()
         let submit = app.buttons["generated-media-submit"]
-        XCTAssertTrue(submit.waitForExistence(timeout: 10))
-        XCTAssertTrue(submit.isEnabled, "The saved prompt is editable and can be reused unchanged")
+        XCTAssertTrue(submit.isEnabled, "The second use opens with its saved prompt")
+        let prompt = app.textFields["generated-media-prompt"].exists ? app.textFields["generated-media-prompt"] : app.textViews["generated-media-prompt"]
+        for _ in 0..<6 where !prompt.isHittable { scroll.swipeUp() }
+        prompt.tap()
+        prompt.typeText(" in evening light")
+        app.buttons["native-editor-visuals-tab-Style"].tap()
+        app.buttons["native-editor-visuals-tab-Edit"].tap()
+        XCTAssertTrue((prompt.value as? String)?.contains("evening light") == true, "Changing tabs keeps the prompt for this use")
+        for _ in 0..<6 where !submit.isHittable { scroll.swipeUp() }
         submit.tap()
         let use = app.buttons["generated-media-use"]
         waitUntilEnabled(use)
+        for _ in 0..<8 where !use.isHittable { scroll.swipeUp() }
         use.tap()
-        XCTAssertTrue(vary.waitForExistence(timeout: 10))
+        XCTAssertTrue(submit.waitForExistence(timeout: 10), "The replacement has its own editable prompt")
         let animation = app.buttons["native-editor-Visuals-tab-Animation"]
         let tab = animation.exists ? animation : app.buttons["native-editor-visuals-tab-Animation"]
         tab.tap()
@@ -134,12 +149,12 @@ import XCTest
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'visuals-placement-'"))
         XCTAssertEqual(rows.count, 2)
         XCTAssertTrue(app.buttons["visuals-placement-" + original].label.contains("Synthetic picture 1"))
-        XCTAssertTrue(rows.allElementsBoundByIndex.contains { $0.label.contains("Synthetic picture 2") })
+        XCTAssertTrue(rows.allElementsBoundByIndex.contains { $0.label.contains("Synthetic picture 4") })
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "Original and independently regenerated use after Save and reopen"
         shot.lifetime = .keepAlways
         add(shot)
-        let changed = rows.allElementsBoundByIndex.first { $0.label.contains("Synthetic picture 2") }
+        let changed = rows.allElementsBoundByIndex.first { $0.label.contains("Synthetic picture 4") }
         XCTAssertNotNil(changed)
         changed?.tap()
         tab.tap()
@@ -529,7 +544,11 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-tool-visuals"].waitForExistence(timeout: 20))
         app.buttons["native-editor-tool-visuals"].tap()
         if app.buttons["visuals-add-sources"].exists { app.buttons["visuals-add-sources"].tap() }
-        app.buttons["native-editor-generate-media"].tap()
+        let create = app.buttons["native-editor-generate-media"]
+        let panel = app.scrollViews["native-editor-visuals-scroll"]
+        for _ in 0..<5 where !create.isHittable || !panel.frame.contains(CGPoint(x: create.frame.midX, y: create.frame.midY)) { panel.swipeUp() }
+        create.tap()
+        if app.buttons["Picture"].exists { app.buttons["Picture"].tap() }
         XCTAssertTrue(app.otherElements["native-editor-overlay-generator"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.navigationBars["Generate media"].exists)
         let input = app.textFields["overlay-generation-prompt"].exists
@@ -572,12 +591,8 @@ import XCTest
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Animation"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["native-editor-visuals-tab-Edit"].exists)
         XCTAssertFalse(app.staticTexts["Preview unavailable"].exists)
-        let crop = app.buttons["native-editor-footage-crop"]
-        XCTAssertTrue(crop.waitForExistence(timeout: 5))
-        for _ in 0..<4 where !crop.isHittable { scroll.swipeUp() }
-        crop.tap()
         XCTAssertTrue(app.buttons["Fill frame"].waitForExistence(timeout: 10))
-        app.buttons["native-editor-crop-done"].tap()
+        XCTAssertFalse(app.buttons["native-editor-crop-done"].exists)
         XCTAssertFalse(app.buttons["native-editor-footage-trim"].exists)
         XCTAssertFalse(app.sliders["native-editor-visual-playback-rate"].exists, "a still image has no playback speed")
         app.buttons["native-editor-visuals-back"].tap()
