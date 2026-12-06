@@ -198,7 +198,6 @@ struct NativeVisualPanel: View {
                 } else {
                     switch panelDrafts.visualTab {
                     case .edit:
-                        selectedSourceActions
                         if let sceneSets, let selected, selected.kind == .mediaOverlay {
                             SceneCardChanges(coordinator: sceneSets, card: selected.id)
                         }
@@ -638,32 +637,32 @@ struct NativeVisualPanel: View {
 
     @ViewBuilder private var selectedSourceActions: some View {
         if let asset = selectedAsset, let selected, canEditSelection {
-            HStack {
-                if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
-                    Button("Use again") { openLibrary(); picks = [asset.id]; inVideo = false; manualTime = session.currentTime }
-                        .accessibilityIdentifier("visuals-reuse-selected")
+            if session.canAuthorVisuals || (asset.generatedScene == true && session.canEdit(.mediaOverlays)) {
+                NativeEditorTile(title: String(localized: "Use again"), systemImage: "plus.square.on.square", identifier: "visuals-reuse-selected") {
+                    openLibrary(); picks = [asset.id]; inVideo = false; manualTime = session.currentTime
                 }
-                if asset.generatedScene == true, selected.kind == .mediaOverlay,
-                   session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
-                   let sceneSets, sceneSets.madeScene(card: selected.id) == nil {
-                    Button(session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content")) {
-                        Task { @MainActor in
-                            if session.hasUnsavedChanges { await session.save() }
-                            guard !session.hasUnsavedChanges, self.selected == selected else { return }
-                            do { try await sceneSets.openSceneUse(card: selected.id) }
-                            catch { session.visualError = String(localized: "Couldn’t change this scene.") }
-                        }
-                    }.disabled(session.isSaving).accessibilityIdentifier("visuals-edit-scene-copy")
+            }
+            if asset.generatedScene == true, selected.kind == .mediaOverlay,
+               session.mediaOverlaySection(id: selected.id) == .mediaOverlays,
+               let sceneSets, sceneSets.madeScene(card: selected.id) == nil {
+                NativeEditorTile(title: session.hasUnsavedChanges ? String(localized: "Save and edit scene") : String(localized: "Edit content"),
+                                 systemImage: "pencil", identifier: "visuals-edit-scene-copy") {
+                    Task { @MainActor in
+                        if session.hasUnsavedChanges { await session.save() }
+                        guard !session.hasUnsavedChanges, self.selected == selected else { return }
+                        do { try await sceneSets.openSceneUse(card: selected.id) }
+                        catch { session.visualError = String(localized: "Couldn’t change this scene.") }
+                    }
+                }.disabled(session.isSaving)
+            }
+            if asset.kind == "image", selected.kind == .visualBlock || (selected.kind == .mediaOverlay && session.mediaOverlaySection(id: selected.id) == .mediaOverlays),
+               let scope = session.overlayPlanScope, let itemID = session.visualItemID,
+               (asset.generationPrompt != nil && pictureCapabilities?.generatedImages == true) || pictureCapabilities?.generatedImageEditing == true {
+                NativeEditorTile(title: String(localized: "Edit content"), systemImage: "pencil", identifier: "visuals-edit-content") {
+                    guard let caps = pictureCapabilities else { return }
+                    startVariation(asset, target: selected, scope: scope, itemID: itemID, capabilities: caps)
                 }
-                if asset.kind == "image", selected.kind == .visualBlock || (selected.kind == .mediaOverlay && session.mediaOverlaySection(id: selected.id) == .mediaOverlays),
-                   let scope = session.overlayPlanScope, let itemID = session.visualItemID,
-                   (asset.generationPrompt != nil && pictureCapabilities?.generatedImages == true) || pictureCapabilities?.generatedImageEditing == true {
-                    Button("Edit content") {
-                        guard let caps = pictureCapabilities else { return }
-                        startVariation(asset, target: selected, scope: scope, itemID: itemID, capabilities: caps)
-                    }.accessibilityIdentifier("visuals-edit-content")
-                }
-            }.buttonStyle(KriaButtonStyle(role: .secondary, size: .medium))
+            }
         }
     }
 
@@ -897,7 +896,7 @@ struct NativeVisualPanel: View {
         if let selected {
             VStack(spacing: 8) {
                 if mediaSelected {
-                    NativeFootagePanel(session: session, selection: selected)
+                    NativeFootagePanel(session: session, selection: selected) { selectedSourceActions }
                     KriaSegmentedControl(options: [
                         (String(localized: "Overlay"), "overlay"),
                         (String(localized: "Fullscreen"), "fullscreen")

@@ -1,9 +1,11 @@
 import SwiftUI
 import KriaMediaEngine
 
-struct NativeFootagePanel: View {
+struct NativeFootagePanel<SourceActions: View>: View {
     @ObservedObject var session: NativeEditorSession
     let selection: EditorSelection
+    @ViewBuilder let sourceActions: () -> SourceActions
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showCrop = false
     @State private var showTrim = false
 
@@ -15,31 +17,20 @@ struct NativeFootagePanel: View {
 
     /// Crop opens the shared editor; an overlay's or visual's section decides.
     @ViewBuilder private var cropRow: some View {
-        Button { showCrop = true } label: {
-            HStack {
-                Label("Crop…", systemImage: "crop")
-                Spacer()
-                if session.footageCrop(for: selection) != nil { Text("Cropped").foregroundStyle(.secondary) }
-            }
-        }
-        .accessibilityIdentifier("native-editor-footage-crop")
+        let cropped = session.footageCrop(for: selection) != nil
+        NativeEditorTile(title: cropped ? String(localized: "Cropped") : String(localized: "Crop"),
+                         systemImage: "crop", identifier: "native-editor-footage-crop", isOn: cropped) { showCrop = true }
         .sheet(isPresented: $showCrop) { NativeCropSheet(session: session, selection: selection) }
     }
 
     /// KRI-1769: Trim opens the clip's Range editor for a placed uploaded video; its length stays the visual's Timing.
     @ViewBuilder private var trimRow: some View {
         if session.isTrimmableFootage(selection) {
-            Button { showTrim = true } label: {
-                HStack {
-                    Label("Trim…", systemImage: "arrow.left.and.right.square")
-                    Spacer()
-                    if session.isFootageTrimmed(selection) { Text("Trimmed").foregroundStyle(.secondary) }
-                }
-            }
-            .disabled(session.footageTrimBlockedReason(for: selection) != nil)
-            .frame(minHeight: 44)
-            .accessibilityHint(Text("Choose which part of this video plays"))
-            .accessibilityIdentifier("native-editor-footage-trim")
+            let trimmed = session.isFootageTrimmed(selection)
+            NativeEditorTile(title: trimmed ? String(localized: "Trimmed") : String(localized: "Trim"),
+                             systemImage: "timeline.selection", identifier: "native-editor-footage-trim", isOn: trimmed,
+                             hint: String(localized: "Choose which part of this video plays")) { showTrim = true }
+                .disabled(session.footageTrimBlockedReason(for: selection) != nil)
             .sheet(isPresented: $showTrim) { NativeSourceWindowSheet(session: session, selection: selection, title: "Trim video") }
         }
     }
@@ -48,13 +39,17 @@ struct NativeFootagePanel: View {
     /// only where the cloud renderer honours it; a crop or speed saved earlier stays clearable on the phone.
     @ViewBuilder private var visualControls: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
-                cropRow.frame(minHeight: 44)
-            } else if session.footageCrop(for: selection) != nil {
-                Button("Reset crop") { session.setFootageCrop(selection, crop: nil) }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            layout {
+                sourceActions()
+                if !session.rendersOnDevice || session.canEdit("visual_source_crop") {
+                    cropRow
+                } else if session.footageCrop(for: selection) != nil {
+                    NativeEditorTile(title: String(localized: "Reset crop"), systemImage: "crop",
+                                     identifier: "native-editor-reset-footage-crop") { session.setFootageCrop(selection, crop: nil) }
+                }
+                trimRow
             }
-            trimRow
             if !session.rendersOnDevice {
                 let rate = session.footagePlaybackRate(for: selection)
                 NativeLabeledSlider(
