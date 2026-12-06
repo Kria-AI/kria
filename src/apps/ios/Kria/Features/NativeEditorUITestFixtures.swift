@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import KriaMediaEngine
+import UIKit
 
 /// Account-free editor fixtures used by UI tests and local visual inspection.
 /// They deliberately use the compatibility `EditorDraft` projection while
@@ -1540,6 +1541,10 @@ enum NativeEditorUITestCommitTransport {
         }
 
         private func requestFields() -> [String: JSONValue] {
+            (try? JSONDecoder().decode([String: JSONValue].self, from: requestBody())) ?? [:]
+        }
+
+        private func requestBody() -> Data {
             var data = request.httpBody ?? Data()
             if data.isEmpty, let stream = request.httpBodyStream {
                 stream.open(); defer { stream.close() }
@@ -1550,7 +1555,7 @@ enum NativeEditorUITestCommitTransport {
                     data.append(buffer, count: count)
                 }
             }
-            return (try? JSONDecoder().decode([String: JSONValue].self, from: data)) ?? [:]
+            return data
         }
 
         override class func canInit(with request: URLRequest) -> Bool { true }
@@ -1560,6 +1565,11 @@ enum NativeEditorUITestCommitTransport {
             guard let url = request.url else { client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return }
             var status = 404
             var body = Data(#"{"detail":"not stubbed"}"#.utf8)
+            if OverlayPhotoFixture.isOn, let reply = OverlayPhotoFixture.respond(request, body: requestBody()) {
+                let http = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                deliver(http, body: reply)
+                return
+            }
             if let reply = IntroStylesUITestFixture.respond(request) {
                 let http = HTTPURLResponse(url: url, statusCode: reply.status, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
                 deliver(http, body: reply.data)
@@ -1653,6 +1663,10 @@ enum NativeEditorUITestCommitTransport {
                     ])])
                 ]
                 if OverlaySetFixture.isOn { response["overlays"] = .array(OverlaySetFixture.rows) }
+                if OverlayPhotoFixture.isOn {
+                    response["overlays"] = .array(OverlayPhotoFixture.rows)
+                    response["message"] = .string("")
+                }
                 status = 200; body = (try? JSONEncoder().encode(response)) ?? body
             } else if url.path.hasSuffix("/device-render"), let data = UserDefaults.standard.data(forKey: NativeEditorUITestFixtures.gamedayRecipeKey) {
                 status = 200; body = data
@@ -1804,6 +1818,170 @@ enum NativeEditorUITestCommitTransport {
             gateID = nil
             responseLock.unlock()
             if let id { Self.registrationGate.cancel(id) }
+        }
+    }
+}
+
+/// KRIA_OVERLAY_PHOTOS=1 (KRI-1763): a plan naming one person and one place, offline photo options, and an upload
+/// pool that keeps what it was sent. Every "photo" is a generated coloured shape.
+enum OverlayPhotoFixture {
+    static var isOn: Bool {
+        ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays")
+            && ProcessInfo.processInfo.environment["KRIA_OVERLAY_PHOTOS"] == "1"
+    }
+
+    static let personRow = "7A000000-0000-4000-8000-000000000001"
+    static let placeRow = "7A000000-0000-4000-8000-000000000002"
+    private static let assetsKey = "overlay-photo-fixture-assets"
+    private static let readsKey = "overlay-photo-fixture-reads"
+
+    static var rows: [JSONValue] {
+        func row(_ id: String, _ title: String, _ kind: String, start: Double, end: Double, x: Double) -> JSONValue {
+            .object(["id": .string(id), "kind": .string("image"), "title": .string(title), "prompt": .string("Synthetic picture of " + title),
+                     "text": .string(""), "start_s": .number(start), "end_s": .number(end), "x_frac": .number(x), "y_frac": .number(0.3),
+                     "scale": .number(0.4), "reason": .string("Synthetic placement."),
+                     "photo_subject": .object(["name": .string(title), "kind": .string(kind)])])
+        }
+        return [row(personRow, "Ada Lovelace", "person", start: 0.2, end: 2.2, x: 0.5),
+                row(placeRow, "Galata Tower", "place", start: 2.4, end: 3.2, x: 0.3)]
+    }
+
+    private static var directory: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("overlay-photo-fixture", isDirectory: true)
+    }
+
+    static func reset() {
+        UserDefaults.standard.removeObject(forKey: assetsKey)
+        UserDefaults.standard.removeObject(forKey: readsKey)
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    static func uploaded(_ name: String) -> Data? { try? Data(contentsOf: directory.appendingPathComponent(name)) }
+
+    private static var assets: [[String: String]] { UserDefaults.standard.array(forKey: assetsKey) as? [[String: String]] ?? [] }
+
+    private static func asset(_ entry: [String: String], status: String) -> JSONValue {
+        let id = entry["reservation"] ?? ""
+        return .object(["id": .string("fixture-photo-" + id), "kind": .string("image"), "status": .string(status),
+                        "media_status": .string("ready"), "source_filename": .string(entry["filename"] ?? ""),
+                        "gcs_path": .string("fixture/photo-upload/" + id),
+                        "source_url": .string("https://generated-media-image.invalid/photo-upload/" + id)])
+    }
+
+    /// The body of a 200 reply, or nil for a request this fixture leaves to the others.
+    static func respond(_ request: URLRequest, body: Data) -> Data? {
+        guard let url = request.url else { return nil }
+        let method = request.httpMethod ?? "GET"
+        let fields = (try? JSONDecoder().decode([String: JSONValue].self, from: body)) ?? [:]
+        func encoded(_ value: JSONValue) -> Data? { try? JSONEncoder().encode(value) }
+        if url.path.hasSuffix("/photo-options") {
+            let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value ?? ""
+            let found: [(Int, Int, Int, Int?, String)] = name == "Ada Lovelace"
+                ? [(1, 600, 900, 1843, "Fixture mathematician"), (2, 900, 600, 1840, "Fixture mathematician"),
+                   (3, 800, 800, nil, "Fixture namesake, rower")] : []
+            return encoded(.object(["name": .string(name), "options": .array(found.map { number, width, height, year, entity in
+                .object(["id": .string("File:Fixture shape \(number).jpg"), "width": .number(Double(width)), "height": .number(Double(height)),
+                         "thumb_url": .string("https://upload.wikimedia.org/fixture/thumb/\(number)-\(width)x\(height).jpg"),
+                         "photo_url": .string("https://upload.wikimedia.org/fixture/\(number)-\(width)x\(height).jpg"),
+                         "year": year.map { .number(Double($0)) } ?? .null, "entity": .string(entity)])
+            })]))
+        }
+        if url.path.hasSuffix("/assets/upload-urls"), method == "POST" {
+            let file = fields["files"]?.arrayValue?.first?.objectValue ?? [:]
+            let reservation = UUID().uuidString
+            UserDefaults.standard.set(file["filename"]?.stringValue ?? "", forKey: "overlay-photo-fixture-name-" + reservation)
+            return encoded(.object(["urls": .array([.object([
+                "reservation_id": .string(reservation), "gcs_path": .string("fixture/photo-upload/" + reservation),
+                "upload_url": .string("https://editor-ui-testing.invalid/photo-upload/" + reservation), "upload_headers": .object([:])])])]))
+        }
+        if url.path.hasPrefix("/photo-upload/"), method == "PUT" {
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try? body.write(to: directory.appendingPathComponent(url.lastPathComponent))
+            return Data()
+        }
+        if url.path.hasSuffix("/assets"), method == "POST" {
+            let reservation = fields["reservation_id"]?.stringValue ?? ""
+            let entry = ["reservation": reservation, "filename": fields["source_filename"]?.stringValue ?? ""]
+            UserDefaults.standard.set(assets + [entry], forKey: assetsKey)
+            UserDefaults.standard.removeObject(forKey: "overlay-photo-fixture-name-" + reservation)
+            return encoded(asset(entry, status: "queued"))
+        }
+        if url.path.hasSuffix("/assets"), method == "GET" {
+            // A new upload is "queued" for the first read after it, as analysis makes it in production.
+            var reads = UserDefaults.standard.dictionary(forKey: readsKey) as? [String: Int] ?? [:]
+            let listed = assets.map { entry in
+                let id = entry["reservation"] ?? ""
+                reads[id, default: 0] += 1
+                return asset(entry, status: reads[id, default: 0] > 1 ? "ready" : "queued")
+            }
+            UserDefaults.standard.set(reads, forKey: readsKey)
+            return encoded(.object(["max_assets": .number(20), "assets": .array(listed)]))
+        }
+        if method == "GET", url.path.hasPrefix("/creation-threads/"), url.pathComponents.count == 3,
+           let thread = UUID(uuidString: url.lastPathComponent) {
+            return encoded(.object(["id": .string(thread.uuidString), "title": .string("Fixture"), "status": .string("active"),
+                                    "revision": .number(1), "updated_at": .string("2026-01-01T00:00:00Z")]))
+        }
+        return nil
+    }
+}
+
+/// Serves generated shapes for `upload.wikimedia.org/…/<number>-<width>x<height>.jpg`, and only to a request
+/// that names the app, as the real client must.
+final class OverlayPhotoFixtureProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "upload.wikimedia.org" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url, request.value(forHTTPHeaderField: "User-Agent") == "Kria/1.0 (https://usekria.com)",
+              let data = Self.shape(url.deletingPathExtension().lastPathComponent),
+              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "image/jpeg"]) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.fileDoesNotExist))
+            return
+        }
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    /// "1-600x900": a coloured field with a large shape and its number.
+    static func shape(_ name: String) -> Data? {
+        let parts = name.split(whereSeparator: { $0 == "-" || $0 == "x" }).compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        let (number, size) = (parts[0], CGSize(width: parts[1], height: parts[2]))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let fields: [UIColor] = [.systemTeal, .systemIndigo, .systemOrange]
+        let shapes: [UIColor] = [.systemYellow, .systemPink, .systemGreen]
+        return UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.9) { context in
+            fields[(number - 1) % 3].setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            shapes[(number - 1) % 3].setFill()
+            let side = min(size.width, size.height) * 0.7
+            let box = CGRect(x: (size.width - side) / 2, y: (size.height - side) / 2, width: side, height: side)
+            (number == 2 ? UIBezierPath(rect: box) : UIBezierPath(ovalIn: box)).fill()
+            let text = String(number) as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: UIFont.boldSystemFont(ofSize: side * 0.5), .foregroundColor: UIColor.black]
+            let bounds = text.size(withAttributes: attributes)
+            text.draw(at: CGPoint(x: (size.width - bounds.width) / 2, y: (size.height - bounds.height) / 2), withAttributes: attributes)
+        }
+    }
+}
+
+/// Stands in for Vision: a portrait or square picture cuts to its middle oval, a landscape one has no subject.
+struct OverlayFixtureSubjectLifter: SubjectLifting {
+    func cutOut(_ data: Data) async -> Data? {
+        guard let image = UIImage(data: data), image.size.height >= image.size.width else { return nil }
+        let side = min(image.size.width, image.size.height) * 0.7
+        let box = CGRect(x: (image.size.width - side) / 2, y: (image.size.height - side) / 2, width: side, height: side)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: box.size, format: format).pngData { _ in
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: box.size)).addClip()
+            image.draw(at: CGPoint(x: -box.minX, y: -box.minY))
         }
     }
 }
