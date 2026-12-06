@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.150.0] - 2026-12-06
+
+### Changed
+- fix(formal): pin TLC v1.7.4 for kria_turns and resync coverage (KRI-1724) (#2692) <!-- release-pr: 2692 -->
+
 ## [0.91.149.0] - 2026-12-06
 
 ### Changed
