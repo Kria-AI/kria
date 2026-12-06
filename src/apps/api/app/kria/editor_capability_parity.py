@@ -174,7 +174,7 @@ PARITY_GROUPS: dict[str, ParityGroup] = {
     ),
     "visual_library_edits": _g(
         "agent_ops",
-        "reuseLibraryVisual replaceVisualPicture",
+        "reuseLibraryVisual replaceVisualPicture setVisualAnimation",
         ("reuse_visual", "request_visual_variation", "animate_visuals"),
         reason="Chat addresses individual placements. Generating a variation opens review "
         "on the sending phone.",
