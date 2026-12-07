@@ -84,3 +84,38 @@ one-word mode; all of it is the highlighted full-line sweep except Anybody at 24
     full-line sweep (KRI-1782's, the iPhone's rule).
 
 Where each is checked: see the PR's Evidence section.
+
+## Tadic's check (#prs, 2026-12-07): build 2207 and the 240 px round trip
+
+Ask: verify that build 2207 (client protocol `EDITORIAL_LAYOUTS_PROTOCOL`, 73) still caps chat at 160 px and that
+the new build's (`LARGE_CAPTION_SIZE_PROTOCOL`) 240 px survives preview, Save/reopen and export.
+
+Failure modes, written before the tests (`tests/routes/test_kri1779_caption_size_e2e.py`, real routes and
+PostgreSQL; `CaptionAnimationTests.testTheLargestCaptionSizeSurvivesPreviewSaveAndReopen`, iPhone, CI only):
+
+- F1 build 2207, or a chat message that names no build, asks for 240: the chat draft, the Save, the reopened edit
+  or the export goes past 160.
+- F2 the new build asks chat for 240: the draft, the Save, the reopened edit, the next chat turn or the export cuts
+  it back to 160.
+- F3 the new build's editor Save of 240 is refused or stored smaller.
+- F4 the edit the editor reloads (`GET /generative-jobs/{id}/status`) or the next chat turn no longer says 240.
+- F5 the recipe the phone exports (`GET /me/jobs/{id}/device-render`) draws a caption that fits one row at 240
+  smaller than 240.
+- F6 a Talking row too wide for one line at 240 is drawn above the pick, on two rows, or loses a word.
+- F7 a size offered before (78) changes on its way to the export.
+- F8 the checks cannot fail. Negative controls: with the phone compile's top back at 160 the export check reads 160;
+  with the chat gate opened at build 2207's protocol, 2207's draft reads 240.
+- F9 the iPhone preview draws a short line under 240, the Save sends less, or reopening changes the size.
+
+Measured (local PostgreSQL, cues "Hey" and "Hello everyone", chat asked for 240):
+
+| Sender | Chat draft | Reopened | Next chat turn | Export "Hey" | Export "Hello everyone" |
+| --- | --- | --- | --- | --- | --- |
+| Build 2207 (protocol 73) | 160 | 160 | 160 | 160 | 92 (one row) |
+| No build named | 160 | 160 | 160 | 160 | 92 (one row) |
+| New build | 240 | 240 | 240 | 240 | 92 (one row) |
+| New build, editor Save 240 | | 240 | 240 | 240 | 92 (one row) |
+| New build, editor Save 78 | | 78 | | 78 | 78 |
+
+"Hello everyone" does not fit one row at 160 either, so it is drawn at its one-row size (KRI-1570), the same rule
+the iPhone preview uses (`testTalkingCaptionsFitOneRowWithEachFont`).
