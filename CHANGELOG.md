@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.172.0] - 2026-12-07
+
+### Fixed
+- fix(captions): keep a very wide word inside the frame in full-line karaoke (KRI-1782) (#2718) <!-- release-pr: 2718 -->
+
 ## [0.91.171.0] - 2026-12-07
 
 ### Changed
