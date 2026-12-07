@@ -1,12 +1,11 @@
-"""KRI-1781: a scene lasts as long as the sentence it rests on, up to the longest scene drawn.
+"""KRI-1781: a scene lasts as long as the sentence it rests on, with no fixed scene cap.
 
 Production, 2026-12-04 (KRI-1751): the Turkish sentence "Championship'de 136 orta saha arasından
 en çok gol katkısı olan ikinci oyuncu." takes 5.18 s to say. KRI-1708 made a scene cover its whole
 quote, but kept the 4 s cap scenes shared with ordinary full-screen cutaways, so that sentence got
-no scene at all (``quote_too_long``). Yasin's call (2026-12-06): remove the 4 s cap for scenes and
-keep only a real ceiling. The one real ceiling is the scene document the renderer draws: 60 to 240
-frames at 30 fps (``pipeline/scene_doc.MAX_SCENE_FRAMES``), so a scene is at most 8 s. Ordinary
-cutaways keep their own 4 s cap.
+no scene at all (``quote_too_long``). Yasin's call (2026-12-06): remove the 4 s cap for scenes.
+#2716 raised the scene ceiling to 8 s (240 frames); #2722 removed it, so a scene is held only by
+the editor timeline (``scene_doc.MAX_SCENE_S``). Ordinary cutaways keep their own 4 s cap.
 
 Failure list (written before the code; each test names its rows):
 
@@ -14,22 +13,21 @@ L1  The KRI-1751 sentence quoted whole (TR, 5.18 s) is refused as ``quote_too_lo
     scene the creator needed is never offered. It must be kept, its window open on the quote's
     first word and run to its last, and the words the designer gets hold the fact ("gol katkısı
     olan ikinci oyuncu"), beside the other scene of the same reply.
-L2  The cap goes and nothing replaces it: a window longer than the renderer draws (over 240
-    frames) is offered, and the make fails late or the card outlasts its video. A quote said
-    over more than 8 s is still refused; a model length over 8 s is held to 8 s; every window
-    offered fits the scene document.
+L2  The 4 s cap is replaced by another fixed one (8 s, as #2716 had it), so a fact said over
+    longer gets no scene again. A quote said over more than 8 s must be kept whole, its window
+    running to its last word.
 L3  A ``segment`` (the creator pauses) over a quote longer than 4 s is refused or cut at 4 s.
     It must be kept and last its quote.
 L4  The change leaks into ordinary cutaways, so the speaker is off screen longer in every
     Talking edit: the clip cutaway and full-screen sequence caps stay 4 s.
-L5  The prompt still tells the model "within 4 seconds", so a live model never quotes a longer
-    sentence even though the checks would take it: the prompt names 8 seconds, never 4.
+L5  The prompt still tells the model "within 4 seconds" (or 8), so a live model never quotes a
+    longer sentence even though the checks would take it: the prompt names no such limit.
 L6  End to end on the real routes and Postgres: the KRI-1751 sentence in a take is proposed,
     picked and made; the designer gets the whole quote, and its card covers the whole quote.
 
 The replay eval's F15 rows (``tests/evals/scene_ideas_replay.py``) run L1 to L3 on the ten real
-transcripts: the 4.38 s and 4.02 s Turkish quotes are now kept, the 8.92 s English and 9.14 s and
-9.34 s Turkish quotes are still refused.
+transcripts: the 4.02 s, 4.38 s, 9.14 s and 9.34 s Turkish quotes and the 8.92 s English one are
+kept whole.
 """
 
 from __future__ import annotations
@@ -39,7 +37,6 @@ import uuid
 
 from app.agents.scene_proposer import SceneProposerAgent
 from app.pipeline import phone_talking_cutaways
-from app.pipeline.scene_doc import MAX_SCENE_FRAMES, SCENE_FPS
 from app.services import phone_overlay_grounding
 from app.services.scene_ideas import build_input
 from app.services.scene_set_backend import _passage, _window
@@ -59,7 +56,6 @@ from tests.routes.test_scene_quote_window import (
     _words,
 )
 
-LONGEST_S = MAX_SCENE_FRAMES / SCENE_FPS  # 8.0: the longest scene the renderer draws
 INCIDENT = 6  # index of the incident sentence in UNDERSTANDING (sentence 7)
 
 
@@ -101,19 +97,12 @@ def test_l1_the_kri1751_sentence_quoted_whole_gets_its_scene() -> None:
 # ── L2 ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_l2_a_quote_said_over_more_than_the_longest_scene_is_still_refused() -> None:
-    over = _propose([_championship()], words=_with_incident_said_over(LONGEST_S + 0.2))
-    assert [(d.sentence, d.reason) for d in over.dropped] == [(7, "quote_too_long")]
-
-    (within,) = _propose([_championship()], words=_with_incident_said_over(LONGEST_S - 0.1)).ideas
-    assert _holds_window(within)
-    assert round(within.length_s * SCENE_FPS) <= MAX_SCENE_FRAMES
-
-
-def test_l2_a_model_length_past_the_longest_scene_is_held_to_it() -> None:
-    (idea,) = _propose([{**SHOTS, "length_s": 12.0}]).ideas
-    assert idea.length_s == LONGEST_S
-    assert round(idea.length_s * SCENE_FPS) <= MAX_SCENE_FRAMES
+def test_l2_a_quote_said_over_more_than_eight_seconds_is_kept_whole() -> None:
+    result = _propose([_championship()], words=_with_incident_said_over(9.0))
+    assert result.dropped == ()
+    (idea,) = result.ideas
+    assert round(idea.quote_end_s - idea.quote_start_s, 3) > 8.0
+    assert _holds_window(idea), "the window runs to 'oyuncu', past eight seconds"
 
 
 # ── L3 ─────────────────────────────────────────────────────────────────────────────
@@ -137,11 +126,11 @@ def test_l4_ordinary_cutaways_keep_their_four_second_cap() -> None:
 # ── L5 ─────────────────────────────────────────────────────────────────────────────
 
 
-def test_l5_the_prompt_names_the_longest_scene_not_four_seconds() -> None:
+def test_l5_the_prompt_sets_no_scene_length_limit() -> None:
     scene_input = build_input(_words(), take_s=TAKE_S, language="tr")
     prompt = SceneProposerAgent(None).render_prompt(scene_input)
-    assert "within 8 seconds" in prompt
-    assert "4 seconds" not in prompt and "4.0 seconds" not in prompt
+    for limit in ("4 seconds", "4.0 seconds", "8 seconds", "8.0 seconds"):
+        assert limit not in prompt, limit
 
 
 # ── L6 ─────────────────────────────────────────────────────────────────────────────

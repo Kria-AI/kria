@@ -416,11 +416,11 @@ CONTROLS: list[Control] = [
                 length_s=4.0,
             )
         ],
-        dropped=[(3, "quote_too_long")],
-        note="said 13.96-22.88 s, 8.92 s: longer than the longest scene drawn (240 frames)",
+        kept=[3],
+        note="said 13.96-22.88 s: the whole list plays beyond eight seconds",
     ),
     Control(
-        "turkish_quote_over_eight_seconds",
+        "turkish_quote_over_eight_seconds_is_kept",
         "F15",
         "tr_cusco_t3_uc_hayvan",
         [
@@ -430,11 +430,11 @@ CONTROLS: list[Control] = [
                 "daha fazlası",
             )
         ],
-        dropped=[(10, "quote_too_long")],
-        note="said 23.98-33.12 s, 9.14 s",
+        kept=[10],
+        note="said 23.98-33.12 s, 9.14 s: the whole fact plays beyond eight seconds",
     ),
     Control(
-        "segment_quote_over_eight_seconds",
+        "segment_quote_over_eight_seconds_is_kept",
         "F15",
         "tr_fener_stat_teklifi",
         [
@@ -445,8 +445,8 @@ CONTROLS: list[Control] = [
                 mode="segment",
             )
         ],
-        dropped=[(13, "quote_too_long")],
-        note="said 50.96-60.30 s, 9.34 s",
+        kept=[13],
+        note="said 50.96-60.30 s, 9.34 s: the pause lasts the whole fact",
     ),
     Control(
         "turkish_quote_over_four_seconds_is_kept",

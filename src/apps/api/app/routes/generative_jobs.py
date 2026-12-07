@@ -1505,6 +1505,7 @@ class EditorCommitBackgroundMusic(BaseModel):
 
 
 class EditorCaptionLinePlacement(BaseModel):
+    scatter_group: str | None = Field(None, min_length=1, max_length=160)
     model_config = {"extra": "forbid"}
     size_px: int | None = Field(None, ge=36, le=160)
     position_x_frac: float | None = Field(None, ge=0.05, le=0.95, allow_inf_nan=False)
@@ -1525,6 +1526,9 @@ class EditorCaptionAppearance(BaseModel):
     position_y_frac: float | None = Field(None, ge=0.10, le=0.90, allow_inf_nan=False)
     max_width_frac: float | None = Field(None, ge=0.2, le=1, allow_inf_nan=False)
     line_overrides: dict[str, EditorCaptionLinePlacement] | None = Field(None, max_length=500)
+    rhythm: Literal["alternating", "steady", "frequent"] | None = None
+    # Retain the measured placements while a plain display is selected.
+    rhythm_layout: dict[str, EditorCaptionLinePlacement] | None = Field(None, max_length=500)
 
     @field_validator("stroke_color", "shadow_color")
     @classmethod
@@ -3761,6 +3765,8 @@ _SMART_WORD_ID_RE = re.compile(r"^w\d{6}$")
 
 
 class CaptionCue(BaseModel):
+    # Only sibling pieces from a generated word run may be rejoined by the editor.
+    rhythm_source: str | None = Field(None, max_length=160)
     # Reject NaN/±Infinity at the edge — format_ass_time(inf) crashes the reburn
     # worker and leaves the cue poisoned (every Apply then fails).
     model_config = {"allow_inf_nan": False}
@@ -8251,6 +8257,18 @@ def _editor_capabilities(job: Job, variant: dict) -> dict:
         # KRI-1264: present only when ON; the editor opens Zoom and Animation for an on-top card,
         # while `visual_editor_style` (fit, and any style on a full-screen card) stays closed.
         capabilities["media_overlay_style"] = True
+    from app.services.client_protocol import current_client_features  # noqa: PLC0415
+
+    if (
+        variant.get("render_destination") in {"device", "phone"}
+        and "visualSourceCrop" in current_client_features()
+        and "sourceCrop" in settings.phone_render_verified_features
+    ):
+        capabilities["visual_source_crop"] = True
+    if _visual_block_style_capability(variant, capabilities):
+        # KRI-1771: present only when ON; the editor opens Zoom and Animation for a photo or video
+        # the creator added (a media Visual block), on top or full screen, on any phone edit.
+        capabilities["visual_block_style"] = True
     from app.services.client_protocol import CAPTION_STYLE_SCOPE_PROTOCOL, current_client_protocol
 
     protocol = current_client_protocol()
@@ -8322,6 +8340,24 @@ def _media_overlay_style_capability(variant: dict, capabilities: dict) -> bool:
     return bool(
         is_phone_subtitled_editor_variant(variant)
         and capabilities.get("overlays") is True
+        and card_style_supported()
+    )
+
+
+def _visual_block_style_capability(variant: dict, capabilities: dict) -> bool:
+    """KRI-1771: may the app zoom and animate an added photo or video (``visual_block_style``)?
+
+    A phone edit keeps ``visual_blocks`` open only where its Save compiles the media blocks
+    (guided, Voiceover, Talking and authored edits, all through `compile_editor_media_track`),
+    and that compile now carries a block's zoom and animation onto its placement. The cloud
+    editor needs no key: ``visual_editor_style`` already covers it there. Behind the same
+    ``cardStyle`` token and build gate as a Talking card, since the device reads the same style.
+    """
+    from app.services.phone_rollout import card_style_supported  # noqa: PLC0415
+
+    return bool(
+        variant.get("render_destination") == "device"
+        and capabilities.get("visual_blocks") is True
         and card_style_supported()
     )
 
@@ -14091,6 +14127,22 @@ def _prepare_editor_commit(
                 raise HTTPException(
                     status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
                 ) from exc
+            if variant.get("render_destination") == "device":
+                from app.pipeline.phone_editor_visuals import restyled_block_ids  # noqa: PLC0415
+                from app.services.phone_rollout import card_style_supported  # noqa: PLC0415
+
+                # KRI-1771: the device compile carries a media block's zoom and animation;
+                # a new one needs the same gate that offers it (`visual_block_style`).
+                if not card_style_supported() and restyled_block_ids(
+                    validated_visual_blocks, variant.get("visual_blocks")
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=(
+                            "Zooming or animating an added photo or video isn't available "
+                            "on this edit yet."
+                        ),
+                    )
             assets = visual_assets or {}
             legacy_media = {
                 str(card.get("id")): card

@@ -49,12 +49,14 @@ a `SceneIdea(title, shows, mode, quote, quote_start_s, quote_end_s, start_s, len
 - **`segment`**: the take pauses at `start_s` (the end of the quoted sentence) for `length_s`.
 - **The window holds the whole quote.** The designer is given the words under the window (a
   segment's too: the make designs it from the window over its quote), so the window opens on the
-  quote's first word and runs at least to its last. `length_s` is the model's length, raised to the
-  time the quote takes to say, within 1.5 to 8.0 s (`MIN_SLOT_S` of `phone_talking_cutaways`, and
-  the longest scene the renderer draws: `scene_doc.MAX_SCENE_S`, 240 frames at 30 fps),
-  and shortened to stop before the next card or `take_s - TAIL_FREE_S`. Scenes used to share the
-  4 s cap of ordinary cutaways (`MAX_WINDOW_S`), which left a longer fact with no scene at all
-  (KRI-1781); ordinary cutaways keep it. A quote that takes more than 8.0 s to say is
+  quote's first word and runs at least to its last. `length_s` is the model's length (for a
+  scene the creator asked for with a length, that length, which must fit exactly or the idea is
+  `no_room`), raised to the time the quote takes to say, at least 1.5 s (`MIN_SLOT_S` of
+  `phone_talking_cutaways`) and at most `scene_doc.MAX_SCENE_S` (the editor timeline, 240 s), and
+  shortened to stop before the next card or `take_s - TAIL_FREE_S`. Scenes used to share the 4 s
+  cap of ordinary cutaways (`MAX_WINDOW_S`), which left a longer fact with no scene at all
+  (KRI-1781); ordinary cutaways keep it. #2716 raised the scene ceiling to 8 s and #2722 removed
+  it. A quote that takes longer than `MAX_SCENE_S` to say is
   `quote_too_long`; one that starts inside the first 2.5 s is `in_hook`; one whose window would
   end before its last word (a card or the last second comes first) is `overlaps_card` or
   `in_tail`. None is ever shortened into a window that cuts it. `scene_window` places a picked
@@ -76,7 +78,8 @@ every sentence of the take (the existing `split_sentences`: terminal punctuation
 40-word cap), each with an integer id, its seconds, and whether a cover or a pause could start
 there (computed from the timing rules, so no idea is spent on a protected second). The flag is per
 sentence: the model has no word times, so it judges from the sentence's seconds whether its quote
-starts after 2.5 s and is said within 8 s, and the checks drop it when not. It also gets the
+starts after 2.5 s, and the checks drop it when not. It quotes the whole fact however long it
+takes to say. It also gets the
 clip records (`clip_record(...).prompt_view`, speech transcript left out) and the rendered brief.
 It answers up to six ideas, so a dropped idea does not shrink the set. It writes `sentence`,
 `quote`, `title`, `shows`, `mode` and `length_s`, never seconds. What is worth showing is the
@@ -106,7 +109,7 @@ transcript and expects the idea to be dropped (or, for the Turkish rows, kept).
 | F13 | A row with no quote, no sentence id, or no title or line (a truncated or sloppy answer) | The whole answer lost, or an idea with nothing under it | Dropped row by row: `no_quote`, `unknown_sentence`, `incomplete`. A punctuation-only quote is `no_quote`. The parse keeps the empty field so the good ideas beside it stand and no paid retry is spent. |
 | F12 | A sentence is in the model's text but not the transcript's (model reworded a word) | The idea quotes words the creator did not say | The idea's `quote` returned to the caller is the transcript's own words for the matched span, never the model's string. |
 | F14 | A quote said over longer than the length the model chose (2026-12-04: a 5.18 s quote with a 3 s window lost "gol katkısı olan ikinci oyuncu") | A scene that stops before the fact its idea promised; the frame check refuses it as `off_idea` | The window runs to the quote's last word, for a cover and a segment. |
-| F15 | A quote said over more than the longest scene the renderer draws, 8 s (240 frames; it was 4 s until KRI-1781, which dropped every longer fact, 22% of Turkish sentences) | The same, cut at 8 s | Dropped as `quote_too_long`. The prompt asks for the words that carry the fact, said within 8 s. A 4 to 8 s quote is kept, for a cover and a segment. |
+| F15 | A quote said over more than a fixed scene cap (4 s until KRI-1781, which dropped every longer fact, 22% of Turkish sentences; 8 s after #2716) | No scene for a long fact, or one cut before it | Kept whole, for a cover and a segment: the EN 8.92 s list and the TR 9.14 s and 9.34 s (segment) quotes play to their last word, as do the TR 4.38 s and 4.02 s quotes. Only the editor timeline (`MAX_SCENE_S`) still refuses a quote as `quote_too_long`. |
 | F16 | A window that would end mid-quote because the next card or the last second comes first | The same, cut by the card or the tail | Refused, never shortened: `overlaps_card` / `in_tail`. |
 
 ## Evidence

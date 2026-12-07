@@ -36,6 +36,7 @@ struct ChoiceQuestion: Equatable, Sendable {
         /// Font asset id → the bundled font file the layers draw with.
         let fonts: [String: String]
         var isLandscape = false
+        var panelIDs: [String] = []
     }
 
     let version: Int
@@ -93,6 +94,12 @@ extension ChoiceQuestion.Preview {
     /// nil for anything this build cannot draw exactly: no clip, no layers, a layer that does not decode, or a run
     /// whose font is not a bundled font file. The option then reads as a text block.
     static func parse(_ value: JSONValue?) -> Self? {
+        if let panels = value?.objectValue?["panel_ids"]?.arrayValue {
+            let ids = panels.compactMap(\.stringValue).filter { !$0.isEmpty }
+            guard (1...3).contains(ids.count), ids.count == panels.count, Set(ids).count == ids.count else { return nil }
+            return Self(mediaID: ids[0], isPhoto: false, atSeconds: 0.4, timeSeconds: 0,
+                        layers: [], fonts: [:], panelIDs: ids)
+        }
         guard let fields = value?.objectValue,
               let mediaID = fields["media_id"]?.stringValue, !mediaID.isEmpty,
               let encoded = fields["text_layers"].flatMap({ try? JSONEncoder().encode($0) }),

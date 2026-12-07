@@ -1,6 +1,6 @@
 """Versioned, additive visual placement and animation authored by the editor."""
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -14,6 +14,12 @@ class VisualAnimation(BaseModel):
     exit: Literal["none", "fade", "pop", "slide", "zoom"] = "none"
     loop: Literal["none", "pulse", "bounce", "float"] = "none"
     speed: float = Field(1, ge=ANIMATION_SPEED_MIN, le=ANIMATION_SPEED_MAX, allow_inf_nan=False)
+
+
+def animation_presets(phase: str) -> tuple[str, ...]:
+    if phase not in ("entrance", "exit", "loop"):
+        return ()
+    return get_args(VisualAnimation.model_fields[phase].annotation)
 
 
 class VisualEditorStyle(BaseModel):

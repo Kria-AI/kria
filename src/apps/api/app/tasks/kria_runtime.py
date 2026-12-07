@@ -962,6 +962,7 @@ def _complete_response_turn(
                     else {}
                 ),
                 **({"choice_question": plan.choice_question} if plan.choice_question else {}),
+                **({"visual_request": plan.visual_request} if plan.visual_request else {}),
                 # KRI-901: the "Mark the plate" card.
                 **(
                     {"protected_region_question": plan.protected_region_question}
@@ -4628,6 +4629,7 @@ def _complete_draft_turn(
                     "receipt_ids": [str(draft_execution.id)],
                     "render_requested": False,
                     **({"choice_question": plan.choice_question} if plan.choice_question else {}),
+                    **({"visual_request": plan.visual_request} if plan.visual_request else {}),
                     **repair_receipt,
                     **(
                         {"creative_copy_resolution": planned.creative_copy_resolution}

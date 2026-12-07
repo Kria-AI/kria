@@ -36,6 +36,7 @@ def media_job(monkeypatch):
         "phone_render_verified_features",
         [
             *gj.settings.phone_render_verified_features,
+            "sourceCrop",
             "stillImages",
             "visualVideos",
             "visualBlocks",
@@ -206,6 +207,7 @@ def test_media_visual_save_is_atomic_and_survives_text_resave(monkeypatch):
     revision = gj._guided_v2_revision(job, variant)
     block = {
         "id": "photo-layer",
+        "source_crop": {"x": 0.25, "y": 0.1, "width": 0.5, "height": 0.8},
         "kind": "media",
         "asset_id": photos.PHOTO_ID,
         "src_gcs_path": photos.PHOTO_PATH,
@@ -228,6 +230,7 @@ def test_media_visual_save_is_atomic_and_survives_text_resave(monkeypatch):
     )
     saved = device_status(job, "guided_story").request.recipe
     overlay = next(track for track in saved.tracks if track.kind == "overlay")
+    assert overlay.clips[0].source_crop.model_dump() == block["source_crop"]
     assert overlay.clips[0].visual_placement.width_fraction == 0.4
     assert saved.text_layers
     variant = job.assembly_plan["variants"][0]
@@ -239,9 +242,7 @@ def test_media_visual_save_is_atomic_and_survives_text_resave(monkeypatch):
             gj.EditorCommitRequest(
                 base_generation=prep["generation"],
                 guided_revision_number=prep["revision_number"],
-                visual_blocks=[
-                    {**block, "source_crop": {"x": 0, "y": 0, "width": 0.5, "height": 0.5}}
-                ],
+                visual_blocks=[{**block, "transition_in": "fade"}],
             ),
             visual_assets=assets,
         )

@@ -182,6 +182,123 @@ def _card_row(sets: dict[str, Any], card_id: str) -> tuple[str, dict[str, Any], 
     return found[0]
 
 
+async def reused_scene_rows(db, owner_id, item_id, cards):
+    """Editable copies are full-screen video uses backed by a ready scene of THIS project."""
+    from sqlalchemy import select
+
+    from app.kria.scene_set import SceneRow
+    from app.models import GeneratedMediaOperation as Op
+    from app.models import PlanItemAsset as Asset
+    from app.pipeline.phone_scene_segments import is_segment_row
+
+    uses = {
+        c["id"]: c
+        for c in cards
+        if c.get("id")
+        and c.get("kind") == "video"
+        and c.get("display_mode") == "fullscreen"
+        and c.get("src_gcs_path")
+        and not is_segment_row(c)
+    }
+    if not uses:
+        return {}
+    media = (
+        await db.execute(
+            select(
+                Op.output_path,
+                Op.id,
+                Op.editable_title,
+                Op.request_metadata["prompt"].astext,
+            )
+            .join(Asset, Asset.id == Op.asset_id)
+            .where(
+                Op.output_path.in_({c["src_gcs_path"] for c in uses.values()}),
+                Op.plan_item_id == item_id,
+                Op.user_id == owner_id,
+                Op.capability == "scene",
+                Op.state == "ready",
+                Asset.plan_item_id == item_id,
+                Asset.user_id == owner_id,
+                Asset.status == "ready",
+                Asset.gcs_path == Op.output_path,
+            )
+        )
+    ).all()
+    by_path = {
+        path: (operation, title, prompt) for path, operation, title, prompt in media if prompt
+    }
+    result = {}
+    for card_id, card in uses.items():
+        if source := by_path.get(card["src_gcs_path"]):
+            operation, title, prompt = source
+            row = SceneRow(
+                id=str(uuid.uuid5(CHANGE_NAMESPACE, f"row:{item_id}:{card_id}")),
+                title=title or prompt,
+                shows=prompt,
+                mode="cover",
+                quote="",
+                prompt=prompt,
+                start_s=card["start_s"],
+                length_s=card["end_s"] - card["start_s"],
+                state="ready",
+                operation_id=str(operation),
+                placement_id=card_id,
+            )
+            result[card_id] = row.model_dump()
+    return result
+
+
+async def editable_card_record(db, thread, sets, card_id):
+    try:
+        return _card_row(sets, card_id)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+    from app.services import scene_placement
+
+    def read_card(sync):
+        ed = scene_placement.editable(
+            sync, thread.creator_id, thread.active_plan_item_id, lock=False
+        )
+        if ed.thread.id != thread.id or ed.host == "montage":
+            return []
+        return [
+            c
+            for c in scene_placement.projected(sync, ed).projected.get("media_overlays") or []
+            if c.get("id") == card_id
+        ]
+
+    try:
+        cards = await db.run_sync(read_card)
+    except scene_placement.PlacementRefused:
+        cards = []
+    item_id = thread.active_plan_item_id
+    row = (await reused_scene_rows(db, thread.creator_id, item_id, cards)).get(card_id)
+    if not row:
+        raise HTTPException(404, "Scene not found")
+    key = str(uuid.uuid5(CHANGE_NAMESPACE, f"use:{item_id}:{card_id}"))
+    # A copy has independent change history and no permission to spend on extra pictures.
+    rec = dict(
+        opened_at=datetime.now(UTC).isoformat(),
+        n=0,
+        origin="creator",
+        request="",
+        skipped=None,
+        answer={},
+        scenes=[row],
+    )
+    sets[key] = rec
+    return key, rec, row
+
+
+async def read_card_record(db, thread_id, owner_id, card_id):
+    thread, sets = await _locked(db, thread_id, owner_id)
+    key, rec, _ = await editable_card_record(db, thread, sets, card_id)
+    view = _view(key, rec)
+    await db.rollback()
+    return view
+
+
 def _spec(row: dict[str, Any], change: dict[str, Any], rec: dict[str, Any]) -> SceneChange:
     return SceneChange(
         kind=change["kind"],
@@ -256,7 +373,7 @@ async def current_scene(
 ) -> tuple[uuid.UUID, uuid.UUID, str | None]:
     """``(item id, the card's scene operation, the edit's language)`` for a ready scene."""
     thread, sets = await _locked(db, thread_id, owner_id)
-    _set_id, _rec, row = _card_row(sets, card_id)
+    _set_id, _rec, row = await editable_card_record(db, thread, sets, card_id)
     item_id, language = thread.active_plan_item_id, thread_reply_language(thread)
     await db.rollback()
     if row["state"] != "ready" or row["operation_id"] is None:
@@ -279,7 +396,7 @@ async def begin_change(
     operation, a repeat waits on the lease instead of paying for a second design.
     """
     thread, sets = await _locked(db, thread_id, owner_id)
-    set_id, rec, row = _card_row(sets, card_id)
+    set_id, rec, row = await editable_card_record(db, thread, sets, card_id)
     item_id = thread.active_plan_item_id
     changes: list[dict[str, Any]] = row.setdefault("changes", [])
     change = next((c for c in changes if c["id"] == str(change_id)), None)
@@ -319,7 +436,7 @@ async def record_change(
     with no lease, so the phone's resume poll (``{}``) claims it and designs it at once. The same
     id again changes nothing."""
     thread, sets = await _locked(db, thread_id, owner_id)
-    set_id, rec, row = _card_row(sets, card_id)
+    set_id, rec, row = await editable_card_record(db, thread, sets, card_id)
     if any(c["id"] == str(change_id) for c in row.get("changes") or []):
         view = _view(set_id, rec)
         await db.rollback()
@@ -394,6 +511,9 @@ async def finish_change(
         return _view(set_id, rec)
     if made.state == "ready" and row["state"] == "ready":
         change.update(state="ready", operation_id=operation, error_code=None)
+        if made.length_s is not None:
+            change["from_length_s"] = made.previous_length_s or row["length_s"]
+            row["length_s"] = made.length_s
         row.update(
             operation_id=operation,
             prompt=change["prompt"],
@@ -460,6 +580,8 @@ async def finish_undo_change(
         await db.rollback()
         return view
     change["state"] = "undone"
+    if "from_length_s" in change:
+        row["length_s"] = change["from_length_s"]
     frames, codes = change.get("from_frames") or [None, []]
     row.update(
         operation_id=change["from_operation_id"],

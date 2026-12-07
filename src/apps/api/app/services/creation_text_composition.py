@@ -94,9 +94,20 @@ _TEXT_OPS = frozenset(
 )
 _INSTRUCTIONS = render_vocab_tokens(
     """CREATION TEXT COMPOSITION
-If the creator asks for web research, fact checking or verified facts in any language,
+Read the whole edit first. Use the creator's purpose, speech, setting and timed moments
+to identify the subject, what changed and why it mattered. Write about that through-line.
+Avoid camera directions, generic imperatives, invented feelings and narration of selfies
+or edits. Prefer no extra line when a shot contributes no new information. Use clean type
+and hard cuts by default. Keep a fade for an opening or a change of scene and an outline
+for difficult contrast. Preserve explicit animation and style requests.
+A request for on-screen storytelling about what happened at an identifiable public event
+needs verified facts even without the word research. Use the public participants and
+venue/date established by the creator or legible signage. A crowd, colours or a guessed
+identity do not identify an event. If ambiguous ask for the missing detail. Never research
+private people or gatherings, styling alone, literal copy, transcripts or no-search requests.
+If the creator asks for such event context, web research, fact checking or verified facts,
 return research_request: {topic: public topic without URLs/private details,
-request_quote: exact creator words requesting research}, intent="describe", a short
+request_quote: exact words asking for the event story or research}, intent="describe", a short
 reply explaining that research is needed, and ops=[].
 A server research step will supply cited facts and compose footage-bound captions.
 Never invent sources or claim research from memory.

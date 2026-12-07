@@ -9,6 +9,7 @@ from functools import wraps
 
 import structlog
 
+from app.kria.editorial_looks import MOVING_CAPTIONS, PROGRESSIVE_CAPTIONS
 from app.schemas.phone_text_style import (
     CAPTION_PREFERRED_FONT,
     CURATED_PHONE_FONTS,
@@ -154,13 +155,14 @@ def stamp_phone_text_style(job) -> None:
     if global_rule.get("automatic_font") is True:
         global_rule.pop("font_family", None)
     candidates = job.all_candidates or {}
+    captions_off = _brief_captions_off(current)
     stamped = {
         "version": PHONE_TEXT_STYLE_VERSION,
         "preferences": preferences,
         "requested": requested_style(
             candidates.get("creator_strategy") or {},
             str(candidates.get("creator_request") or ""),
-            captions_off=settings.text_style_segment_role_enabled and _brief_captions_off(current),
+            captions_off=settings.text_style_segment_role_enabled and captions_off,
         ),
     }
     # KRI-1177: the look the creator typed onto the brief rides beside the parsed `requested`.
@@ -175,12 +177,33 @@ def stamp_phone_text_style(job) -> None:
     if ask is not None:
         stamped["caption_ask"] = ask.as_dict()
     from app.pipeline.informative_text import stamp_policy
+    from app.services.client_protocol import EDITORIAL_LAYOUTS_PROTOCOL
     from app.services.phone_rollout import stamped_client_protocol
 
-    current[PHONE_TEXT_STYLE_FIELD] = stamp_policy(
-        stamped,
-        client_protocol=stamped_client_protocol(candidates.get("creator_client_protocol")),
-    )
+    protocol = stamped_client_protocol(candidates.get("creator_client_protocol"))
+    strategy = candidates.get("creator_strategy") or {}
+    if (protocol or 0) >= EDITORIAL_LAYOUTS_PROTOCOL:
+        from app.agents._schemas.edit_format import NARRATED_EDIT_FORMATS
+        from app.kria.editorial_looks import apply_looks
+
+        # Voiceover can be created directly from a recording without a chat strategy.
+        if (
+            not strategy.get("edit_format")
+            and candidates.get("edit_format") in NARRATED_EDIT_FORMATS
+        ):
+            strategy = {**strategy, "edit_format": candidates["edit_format"]}
+        apply_looks(
+            stamped,
+            strategy,
+            offer_cards=settings.editorial_layouts_for(getattr(job, "user_id", None), protocol),
+            preserve_captions=bool(
+                captions_off
+                or candidates.get("voiceover_caption_style") in ("word", "sentence")
+                or candidates.get("caption_translation_request")
+                or strategy.get("caption_translation_request")
+            ),
+        )
+    current[PHONE_TEXT_STYLE_FIELD] = stamp_policy(stamped, client_protocol=protocol)
     job.assembly_plan = current
 
 
@@ -952,6 +975,16 @@ def generation_caption_look(cues: list[dict], look=None, *, canvas=None):
             "over_face": over_face,
             **beside,
         }
+    if policy.get("caption_placement") == "mixed" and asked_px is None:
+        resolved = replace(resolved, text_size_px=min(64, resolved.text_size_px))
+    if policy.get("caption_placement") in MOVING_CAPTIONS:
+        from app.agents._schemas.text_animation_phases import TextAnimationPhases
+        from app.services.phone_rollout import caption_animation_renderable
+
+        if caption_animation_renderable() and resolved.default_animation_phases is None:
+            resolved = replace(
+                resolved, default_animation_phases=TextAnimationPhases().model_dump()
+            )
     policy["caption_look"] = resolved
     return resolved
 
@@ -1076,7 +1109,9 @@ def _fullscreen_grey(policy: dict, pictures: list[dict] | None = None) -> list[d
     return out
 
 
-def _caption_block(look, text: str, canvas, *, y_frac: float | None = None):
+def _caption_block(
+    look, text: str, canvas, *, y_frac: float | None = None, x_frac: float | None = None
+):
     """The block (canvas fractions) ``text`` draws in ``look``, centred where the look puts it."""
     from app.agents._schemas.text_element import TextElement
     from app.pipeline.phone_text_style import measure_box
@@ -1096,7 +1131,7 @@ def _caption_block(look, text: str, canvas, *, y_frac: float | None = None):
     ).model_dump(mode="json", exclude_none=True)
     x0, y0, x1, y1 = measure_box(dict(row), canvas)
     width, height = x1 - x0, y1 - y0
-    cx = float(look.position_x_frac)
+    cx = float(look.position_x_frac if x_frac is None else x_frac)
     cy = float(look.position_y_frac if y_frac is None else y_frac)
     left = (
         cx
@@ -1187,6 +1222,46 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
         if p.get("place")
     ]
     faces = policy.get("_face_boxes") or []
+    if (
+        policy.get("caption_placement") in MOVING_CAPTIONS
+        and take_frames
+        and not base.translation
+        and not policy.get("caption_ask")
+        and not policy.get("_speaker_background")
+        and not policy.get("_caption_look_moves")
+        and not base.line_overrides
+        and base.text_anchor in (None, "center")
+    ):
+        if policy["caption_placement"] != "space":
+            from app.pipeline.scattered_captions import positions
+
+            overrides.update(
+                positions(
+                    policy["caption_placement"],
+                    policy.get("_scatter_groups", []),
+                    cues,
+                    take_frames,
+                    faces + list(policy.get("_title_boxes") or []),
+                    pictures,
+                    look=base,
+                    canvas=canvas,
+                    word_lines=policy.get("_caption_word_lines", ()),
+                )
+            )
+        else:
+            from app.pipeline.caption_space import phrase_positions
+
+            overrides.update(
+                phrase_positions(
+                    cues,
+                    take_frames,
+                    faces + list(policy.get("_title_boxes") or []),
+                    pictures,
+                    measure=lambda text: _caption_block(base, text, canvas),
+                    home=(base.position_x_frac, base.position_y_frac),
+                )
+            )
+        moved.extend({"cue": key, **spot} for key, spot in overrides.items())
     for index, cue in enumerate(cues):
         start, end = float(cue.get("start_s", 0)), float(cue.get("end_s", 0))
         over = [
@@ -1247,7 +1322,13 @@ def caption_legibility_pass(cues: list[dict], look, *, canvas) -> tuple[object, 
         start, end = float(cue.get("start_s", 0)), float(cue.get("end_s", 0))
         own = overrides.get(cue.get("id") or f"native-caption-{index}") or {}
         try:
-            box = _caption_block(base, str(cue["text"]), canvas, y_frac=own.get("position_y_frac"))
+            box = _caption_block(
+                replace(base, text_size_px=own["size_px"]) if own.get("size_px") else base,
+                str(cue["text"]),
+                canvas,
+                y_frac=own.get("position_y_frac"),
+                x_frac=own.get("position_x_frac"),
+            )
         except Exception:  # noqa: BLE001
             continue
         under = [f for f in (*take_frames, *picture_frames) if f.start_s < end and start < f.end_s]
@@ -1648,7 +1729,9 @@ def generation_caption_cues(cues: list[dict], *, language: str | None = None) ->
     from app.kria.caption_look_ask import CaptionLookAsk, apply_caption_case
 
     policy = _POLICY.get() or {}
-    if policy and settings.caption_legibility_enabled:
+    if policy and (
+        settings.caption_legibility_enabled or policy.get("caption_placement") == "mixed"
+    ):
         # KRI-1344: a line moved off a picture's text is keyed by its cue id; the id the iPhone
         # editor would derive for an id-less row (`native-caption-<index>`), made explicit so it
         # survives every later split, merge or reorder of the persisted cues.
@@ -1658,6 +1741,27 @@ def generation_caption_cues(cues: list[dict], *, language: str | None = None) ->
         ]
     ask = CaptionLookAsk.from_dict(policy.get("caption_ask"))
     if ask is None:
+        mode = policy.get("caption_placement")
+        if mode in PROGRESSIVE_CAPTIONS and not policy.get("_speaker_background"):
+            from app.pipeline.phone_captions import MAX_CAPTION_LAYERS
+            from app.pipeline.scattered_captions import split_phrases
+
+            can_place = settings.caption_legibility_enabled and (
+                not policy.get("_environment_sampled") or policy.get("_background_frames")
+            )
+            groups = []
+            if can_place:
+                cues, groups = split_phrases(cues, mode, MAX_CAPTION_LAYERS)
+            elif mode != "mixed":
+                return cues
+            if mode == "mixed":
+                from app.pipeline.scattered_captions import word_beats
+
+                cues, steps = word_beats(cues, groups, MAX_CAPTION_LAYERS, lane_gap=0.0)
+                policy["_caption_rhythm"] = "frequent"
+                policy["_caption_word_lines"] = [ids[0] for ids in steps]
+                groups = [*groups, *steps]
+            policy["_scatter_groups"] = groups
         return cues
     if ask.case is not None:
         cues = apply_caption_case(cues, ask.case, language)
@@ -2604,6 +2708,7 @@ def generation_style_fields() -> dict:
             caption_size_px=look.text_size_px,
             caption_margin_v=round(1920 * (1 - max(0.30, min(0.90, look.position_y_frac)))),
             caption_editor_style={
+                **({"rhythm": policy["_caption_rhythm"]} if policy.get("_caption_rhythm") else {}),
                 "alignment": look.text_anchor,
                 "position_x_frac": look.position_x_frac,
                 "position_y_frac": look.position_y_frac,
@@ -2622,6 +2727,12 @@ def generation_style_fields() -> dict:
                 **({"line_overrides": look.line_overrides} if look.line_overrides else {}),
             },
         )
+    if (
+        look is not None
+        and policy.get("caption_placement") in MOVING_CAPTIONS
+        and look.default_animation_phases
+    ):
+        result["caption_animation_phases"] = look.default_animation_phases
     if policy.get("_caption_legibility_receipt") is not None:
         result["caption_legibility"] = copy.deepcopy(policy["_caption_legibility_receipt"])
     if policy.get("_title_legibility_receipt") is not None:

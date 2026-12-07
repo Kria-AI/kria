@@ -1,5 +1,82 @@
 import SwiftUI
 
+/// Paging the strip browses the choices without changing the video.
+private struct CaptionDisplayStrip: View {
+    let tabs: NativeEditorPanelTabs<CaptionDisplay>
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var position = ScrollPosition(edge: .leading)
+    @State private var pages = Pages()
+
+    private struct Pages: Equatable {
+        var earlier: CGFloat?
+        var more: CGFloat?
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            arrow(forward: false, destination: pages.earlier)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    tabs.fixedSize(horizontal: true, vertical: false)
+                }
+                .scrollIndicators(.hidden)
+                .scrollPosition($position)
+                .accessibilityIdentifier("native-editor-caption-display-strip")
+                .onScrollGeometryChange(for: Pages.self) { geometry in
+                    let width = geometry.visibleRect.width
+                    let end = max(0, geometry.contentSize.width - width)
+                    let x = min(end, max(0, geometry.visibleRect.minX))
+                    // Keep a little overlap so the next page has a familiar edge.
+                    let step = max(width - 44, width / 2)
+                    return Pages(earlier: x > 1 ? max(0, x - step) : nil,
+                                 more: end - x > 1 ? min(end, x + step) : nil)
+                } action: { _, value in
+                    pages = value
+                }
+                .onAppear { proxy.scrollTo(tabs.selection, anchor: .center) }
+                .onChange(of: tabs.selection) { _, value in
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                        proxy.scrollTo(value, anchor: .center)
+                    }
+                }
+            }
+            arrow(forward: true, destination: pages.more)
+        }
+    }
+
+    private func arrow(forward: Bool, destination: CGFloat?) -> some View {
+        Button {
+            guard let destination else { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) {
+                position.scrollTo(x: destination)
+            }
+        } label: {
+            Image(systemName: forward ? "chevron.forward" : "chevron.backward")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(KriaColor.ink)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(destination == nil ? 0.2 : 1)
+        .disabled(destination == nil)
+        .accessibilityLabel(forward ? String(localized: "Show later caption styles") : String(localized: "Show earlier caption styles"))
+        .accessibilityIdentifier(forward ? "native-editor-caption-display-more" : "native-editor-caption-display-earlier")
+    }
+}
+
+extension CaptionDisplay {
+    var title: String {
+        switch self {
+        case .word: String(localized: "Word", comment: "Caption style: one word at a time")
+        case .sentence: String(localized: "Sentence", comment: "Caption style: a whole sentence at a time")
+        case .alternating: String(localized: "Alternating")
+        case .steady: String(localized: "Steady")
+        case .frequent: String(localized: "Frequent")
+        }
+    }
+}
+
 /// The Paper inspector shell keeps the preview visible while controls scroll.
 struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: View where Tab.RawValue == String {
     @Environment(\.nativeEditorConnectedPanel) private var connected
@@ -8,6 +85,7 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
     @Binding var tab: Tab
     let onDone: () -> Void
     var heading: String? = nil
+    var onBack: (() -> Void)? = nil
     var onAdd: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
     /// Add/Remove labels + ids default to the Visuals panel's; other lanes (Sounds) override them.
@@ -15,6 +93,7 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
     var addID = "native-editor-add-another-visual"
     var removeLabel = String(localized: "Remove visual")
     var removeID = "native-editor-remove-visual"
+    var showsHeader = true
     /// Scroll-phase changes of the panel's own ScrollView (user drags, deceleration,
     /// idle). Lets a panel react to hand scrolling without a competing DragGesture.
     var onScrollPhase: ((ScrollPhase) -> Void)? = nil
@@ -24,36 +103,47 @@ struct NativeEditorLanePanel<Tab: Hashable & RawRepresentable, Content: View>: V
 
     var body: some View {
         VStack(spacing: 6) {
-            VStack(spacing: 6) {
-                HStack {
-                    Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))
-                    Spacer()
-                    if let onAdd {
-                        Button(action: onAdd) {
-                            Image(systemName: "plus").frame(width: 44, height: 44)
+            if showsHeader {
+                VStack(spacing: 6) {
+                    HStack {
+                        if let onBack {
+                            Button(action: onBack) {
+                                Image(systemName: "chevron.backward")
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .accessibilityLabel("Back to Visuals")
+                            .accessibilityIdentifier("native-editor-visuals-back")
                         }
-                        .frame(minHeight: 44)
-                        .accessibilityLabel(addLabel)
-                        .accessibilityIdentifier(addID)
-                    }
-                    if let onDelete {
-                        Button(role: .destructive, action: onDelete) {
-                            Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                        Text(heading ?? title).font(KriaFont.body(connected ? 18 : 15).weight(.semibold))
+                        Spacer()
+                        if let onAdd {
+                            Button(action: onAdd) {
+                                Image(systemName: "plus").frame(width: 44, height: 44)
+                            }
+                            .frame(minHeight: 44)
+                            .accessibilityLabel(addLabel)
+                            .accessibilityIdentifier(addID)
                         }
-                        .accessibilityLabel(removeLabel)
-                        .accessibilityIdentifier(removeID)
+                        if let onDelete {
+                            Button(role: .destructive, action: onDelete) {
+                                Image(systemName: "trash").frame(minWidth: 44, minHeight: 44)
+                            }
+                            .accessibilityLabel(removeLabel)
+                            .accessibilityIdentifier(removeID)
+                        }
+                        Button(action: onDone) {
+                            Text("Done").frame(minWidth: 64, minHeight: 44)
+                                .background(KriaColor.ink.opacity(0.06), in: Capsule())
+                        }
+                            .accessibilityIdentifier("native-editor-\(title.lowercased())-done")
                     }
-                    Button(action: onDone) {
-                        Text("Done").frame(minWidth: 64, minHeight: 44)
-                            .background(KriaColor.ink.opacity(0.06), in: Capsule())
+                    if tabs.count > 1 {
+                        NativeEditorPanelTabs(tabs: tabs, selection: $tab, accessibilityPrefix: "native-editor-\(title.lowercased())", title: tabTitle)
                     }
-                        .accessibilityIdentifier("native-editor-\(title.lowercased())-done")
                 }
-                if tabs.count > 1 {
-                    NativeEditorPanelTabs(tabs: tabs, selection: $tab, accessibilityPrefix: "native-editor-\(title.lowercased())", title: tabTitle)
-                }
+                .nativeEditorPanelResizeSurface()
             }
-            .nativeEditorPanelResizeSurface()
             ScrollView { content().padding(.top, 8).padding(.bottom, 12) }
                 .scrollDismissesKeyboard(.interactively)
                 .kriaScrollEdgeFade()
@@ -674,23 +764,33 @@ struct NativeCaptionPanel: View {
         .disabled(!session.canEditCaptionMeta)
     }
 
-    private enum CaptionDisplay: String, CaseIterable { case sentence = "Sentence", word = "Word" }
-
     private var displayPicker: some View {
         let selection = Binding<CaptionDisplay>(
-            get: { meta["style"] == .string("word") ? .word : .sentence },
-            set: { value in
-                guard (meta["style"] == .string("word")) != (value == .word) else { return }
-                session.setCaptionDisplay(value == .word ? "word" : "sentence")
-            }
+            get: { session.captionDisplay },
+            set: { if $0 != session.captionDisplay { session.setCaptionDisplay($0.rawValue) } }
         )
-        let layout = stacksControls ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-        return layout {
-            Text("Display").frame(width: stacksControls ? nil : 66, alignment: .leading)
-            NativeEditorPanelTabs(
-                tabs: CaptionDisplay.allCases, selection: selection, accessibilityPrefix: "native-editor-caption-display",
-                identifier: { "native-editor-caption-display-" + $0.rawValue.lowercased() }
-            )
+        let choices = session.availableCaptionDisplays
+        let tabs = NativeEditorPanelTabs(
+            tabs: choices, selection: selection, accessibilityPrefix: "native-editor-caption-display",
+            identifier: { "native-editor-caption-display-" + $0.rawValue },
+            title: { $0.title }, tabPadding: choices.count > 2 ? 9 : 0
+        )
+        let layout = stacksControls
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        return Group {
+            if choices.count > 2 {
+                ViewThatFits(in: .horizontal) {
+                    tabs.fixedSize(horizontal: true, vertical: false)
+                    CaptionDisplayStrip(tabs: tabs)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Display")
+            } else {
+                layout {
+                    Text("Display").frame(width: stacksControls ? nil : 66, alignment: .leading)
+                    tabs
+                }
+            }
         }
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .disabled(!session.canEditCaptionAppearance)

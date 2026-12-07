@@ -14,7 +14,7 @@ final class NativeEditorPanelDrafts: ObservableObject {
     @Published var sfxScreen: NativeSfxScreen = .home
     @Published var clipTab: NativeClipTab = .edit
 
-    @Published var visualTab: NativeVisualPanel.Tab = .edit
+    @Published var selectedVisualIDs: Set<String> = []
     @Published var visualCategory: NativeVisualPanel.Category = .media
     @Published var cardPreset: String?
     @Published var cardText = ""
