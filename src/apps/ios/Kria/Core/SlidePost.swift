@@ -117,7 +117,7 @@ struct SlidePostTextElement: Codable, Equatable, Identifiable, Sendable {
         // on the source clears the target's value instead of leaving it behind.
         for key in Self.styleExtraKeys { extra[key] = nil }
         // `wrap_lines` belongs to the words, not the look: each text keeps its own line breaking.
-        for (key, value) in other.extra where key != Self.wrapLinesKey { extra[key] = value }
+        for (key, value) in other.extra where key != Self.wrapLinesKey && key != "research" { extra[key] = value }
     }
     static let wrapLinesKey = "wrap_lines"
     /// False once the creator has typed the text: only their own line breaks apply, exactly like the video
@@ -292,6 +292,50 @@ struct SlidePostSlide: Codable, Equatable, Identifiable, Sendable {
     var edits: SlidePostEdits? = nil
     enum CodingKeys: String, CodingKey { case id, kind, alt, edits; case assetID = "asset_id" }
 }
+struct SlideResearchSource: Identifiable {
+    struct Citation {
+        let originalText: String
+        let assetID: String
+        let sources: [ResearchCitation.Source]
+        let searchEntryHTML: String
+
+        init?(_ value: JSONValue?) {
+            guard let fields = value?.objectValue,
+                  let original = fields["original_text"]?.stringValue,
+                  let asset = fields["asset_id"]?.stringValue,
+                  let links = fields["sources"]?.arrayValue,
+                  let html = fields["search_entry_html"]?.stringValue else { return nil }
+            originalText = original
+            assetID = asset
+            searchEntryHTML = html
+            sources = links.compactMap { item in
+                guard let address = item.objectValue?["url"]?.stringValue,
+                      let url = ResearchCitation.publicURL(address) else { return nil }
+                let title = item.objectValue?["title"]?.stringValue ?? ""
+                return ResearchCitation.Source(title: title.isEmpty ? (url.host ?? address) : title, url: url)
+            }
+            if sources.isEmpty { return nil }
+        }
+    }
+
+    let id: String
+    let text: String
+    let citation: Citation
+    let matches: Bool
+}
+
+extension SlidePostDraft {
+    var researchSources: [SlideResearchSource] {
+        slides.flatMap { slide in
+            (slide.edits?.effectiveTexts ?? []).compactMap { text -> SlideResearchSource? in
+                guard let citation = SlideResearchSource.Citation(text.extra["research"]) else { return nil }
+                return SlideResearchSource(id: "\(slide.id)/\(text.id)", text: text.text, citation: citation,
+                    matches: text.text == citation.originalText && slide.assetID.caseInsensitiveCompare(citation.assetID) == .orderedSame)
+            }
+        }
+    }
+}
+
 struct SlidePostDraft: Codable, Equatable, Sendable {
     var schemaVersion: Int = 1
     var version: Int

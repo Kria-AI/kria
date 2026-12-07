@@ -53,6 +53,7 @@ def executor_code_digest():
         paths.update((root / directory).rglob("*.py"))
     paths.update((root / "services").glob("slide_post_*.py"))
     paths.add(root / "routes" / "_copilot.py")
+    paths.add(root / "services" / "researched_text.py")
     digest = hashlib.sha256()
     for path in sorted(paths):
         digest.update(str(path.relative_to(root)).encode())
@@ -126,19 +127,22 @@ async def execute_prepared(kind, value):
     if kind == "chat_edit":
         from app.agents.edit_copilot import EditCopilotInput
         from app.kria.brief_binding import BriefBinding
-        from app.services.slide_post_chat_edit import EditCopilotAgent, finish_prepared_chat
+        from app.services.slide_post_chat_edit import execute_chat_turn, finish_prepared_chat
 
         # The same canonical input the manifest pinned, so the pin names the prompt that runs.
+        draft = SlidePostDraft.model_validate(snapshot["baseline"])
         output = await asyncio.to_thread(
-            EditCopilotAgent(default_client()).run,
+            execute_chat_turn,
             EditCopilotInput.model_validate(canonical_agent_input(snapshot)),
-            ctx=ctx,
+            draft,
+            ctx,
+            recoverable=True,
         )
         binding = (
             BriefBinding.model_validate(snapshot["binding"]) if snapshot.get("binding") else None
         )
         return finish_prepared_chat(
-            SlidePostDraft.model_validate(snapshot["baseline"]),
+            draft,
             binding,
             snapshot["server_version"],
             output,
