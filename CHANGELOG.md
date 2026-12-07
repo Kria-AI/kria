@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.174.0] - 2026-12-07
+
+### Fixed
+- fix(ios): an unsaved Narrated edit survives a newer cut (KRI-1695) (#2684) <!-- release-pr: 2684 -->
+
 ## [0.91.173.0] - 2026-12-07
 
 ### Fixed
