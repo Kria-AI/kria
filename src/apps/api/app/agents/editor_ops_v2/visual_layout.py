@@ -24,10 +24,13 @@ GEOMETRY = ("x_frac", "y_frac", "scale")
 # A still's pixel size is not stored, so its drawn height is assumed to be at most that of a 9:16
 # picture. A wider picture ends up a little further from the top or bottom edge than it needs.
 TALLEST_PICTURE = 16 / 9
-FULLSCREEN_NOTE = (
-    "A full-screen picture covers the video, so it has no position or size to change.",
-    "Tam ekran görsel videonun tamamını kaplar; değiştirilecek bir konumu ya da boyutu yok.",
-)
+
+
+def _fullscreen_note() -> str:
+    return say(
+        en="A full-screen picture covers the video, so it has no position or size to change.",
+        tr="Tam ekran görsel videonun tamamını kaplar; değiştirilecek bir konumu ya da boyutu yok.",
+    )
 
 
 def _default(field: str) -> Any:
@@ -95,7 +98,7 @@ def _coerce(name: str, payload: dict, snapshot: dict, state: Any) -> dict | None
     }
 
     def full_screen() -> None:
-        detail = say(en=FULLSCREEN_NOTE[0], tr=FULLSCREEN_NOTE[1])
+        detail = _fullscreen_note()
         state.reject(op=name, reason="capability_unavailable", detail=detail)
         if detail not in state.reply_notes:
             state.reply_notes.append(detail)
@@ -185,7 +188,7 @@ def _op_set_visual_media_layout(state: Any, op: dict[str, Any]) -> None:
             raise KriaEditorOpError("A selected picture changed before the edit")
         chosen = [movable[value] for value in targets]
         if not all(on_top(row) for row in chosen):
-            raise KriaEditorOpError(FULLSCREEN_NOTE[0])
+            raise KriaEditorOpError(_fullscreen_note())
     if not chosen:
         raise KriaEditorOpError("There is no picture on top of the video to place")
 
