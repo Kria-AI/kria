@@ -212,6 +212,9 @@ class MediaBlock(VisualBlockBase):
     z: int = Field(default=0, ge=0)
     source: str | None = Field(default=None, max_length=80)
     effect_group_id: str | None = Field(default=None, max_length=80)
+    # The creator dragged this placement by hand. Dumped only while true, so every block
+    # without it keeps its bytes.
+    layout_edited: bool | None = Field(default=None, exclude_if=lambda value: value is not True)
 
     @model_validator(mode="after")
     def _media_window(self) -> MediaBlock:
