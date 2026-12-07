@@ -109,6 +109,14 @@ struct NativeEditorTemporaryVideo: Sendable {
     @Published var currentTime: TimeInterval = 0
 }
 
+/// What the preview's "Apply to all" button would carry on: the object a drag or pinch just changed.
+struct NativeGestureOffer: Equatable {
+    /// KRI-1501: a translated line is its own track, apart from the spoken captions.
+    enum Kind: Equatable { case caption, captionTranslation }
+    let kind: Kind
+    let id: String
+}
+
 /// Local-first state for the Paper native editor. Every edit is a synchronous
 /// value transaction; persistence happens only from the explicit Save action.
 enum EditorOpenIntent { case warm, open }
@@ -128,7 +136,7 @@ enum EditorOpenIntent { case warm, open }
             // pending text) schedules its own rebuild through its own explicit call, not through this observer.
             guard document != oldValue else { return }
             if let receipt = visualPlacementReceipt, receipt.result != document { visualPlacementReceipt = nil }
-            if let offer = captionGestureOffer, document != offer.result { captionGestureOffer = nil }
+            if let offer = pendingGestureOffer, document != offer.result { pendingGestureOffer = nil }
             // A card or speaker still cut before this change shows the old scene; the next gesture waits for a fresh one.
             if mediaInteractionFrame != nil { mediaInteractionFrame = nil }
             // KRI-432: a song volume change on a settled preview is applied to the player, not rebuilt.
@@ -146,7 +154,7 @@ enum EditorOpenIntent { case warm, open }
     /// a source-compatible adapter for the first-pass clip views.
     @Published private(set) var selection: EditorSelection? {
         didSet {
-            if let offer = captionGestureOffer, selection?.id != offer.change.id { captionGestureOffer = nil }
+            if let offer = pendingGestureOffer, selection?.id != offer.change.target.id { pendingGestureOffer = nil }
             prepareInteractionLayers()
         }
     }
@@ -2779,12 +2787,12 @@ enum EditorOpenIntent { case warm, open }
     func endDirectManipulation() {
         // A caption gesture changes only that caption, at once: no question blocks the next drag. "Apply to all
         // captions" stays on offer (a small button over the preview) until the next edit.
-        let captionChange = captionGestureChange
+        let change = gestureChange
         let baseline = transactionBaseline
-        captionGestureChange = nil
+        gestureChange = nil
         endTransaction()
-        if let captionChange, let baseline, document != baseline {
-            captionGestureOffer = CaptionGestureOffer(change: captionChange, baseline: baseline, result: document)
+        if let change, let baseline, document != baseline {
+            pendingGestureOffer = PendingGestureOffer(change: change, baseline: baseline, result: document)
         }
         isDirectManipulating = false
         // A drag that starts on an unselected speaker selects them mid-gesture, while the editor's routing waits for the
@@ -9560,26 +9568,22 @@ enum EditorOpenIntent { case warm, open }
         guard let api, let itemID, let variantKey else { return nil }
         return { try await api.captionTranslation(itemID: itemID, variantID: variantKey, request: $0) }
     }
-    private struct CaptionGestureChange {
-        var id: String
+    private struct GestureChange {
+        var target: NativeGestureOffer
         var values: [String: JSONValue]
-        /// KRI-1501: a drag or pinch of a translated line; "Apply to all" then moves every translated line.
-        var translation = false
     }
-    private var captionGestureChange: CaptionGestureChange?
-    private struct CaptionGestureOffer {
-        var change: CaptionGestureChange
+    private var gestureChange: GestureChange?
+    private struct PendingGestureOffer {
+        var change: GestureChange
         /// The document before the gesture (the gesture's undo step) and right after it.
         var baseline: EditorDocument
         var result: EditorDocument
     }
-    private var captionGestureOffer: CaptionGestureOffer? {
-        didSet { captionGestureOfferID = captionGestureOffer?.change.id }
+    private var pendingGestureOffer: PendingGestureOffer? {
+        didSet { gestureOffer = pendingGestureOffer?.change.target }
     }
-    /// The caption whose last drag or pinch can still be applied to every caption. Cleared by any other edit.
-    @Published private(set) var captionGestureOfferID: String?
-    /// KRI-1501: the offer is for a translated line (its own track), not the spoken caption.
-    var captionGestureOfferIsTranslation: Bool { captionGestureOffer?.change.translation ?? false }
+    /// The last drag or pinch that can still be applied to everything else of its kind. Cleared by any other edit.
+    @Published private(set) var gestureOffer: NativeGestureOffer?
 
     func captionPosition(id: String) -> CGPoint {
         let appearance = document.captionMeta["appearance"]?.objectValue ?? [:]
@@ -9615,22 +9619,23 @@ enum EditorOpenIntent { case warm, open }
 
     func rememberCaptionGesture(id: String, values: [String: JSONValue], translation: Bool = false) {
         guard translation ? canEditCaptionTranslation : offersCaptionStyleScope, isDirectManipulating else { return }
-        if captionGestureChange?.id != id || captionGestureChange?.translation != translation {
-            captionGestureChange = CaptionGestureChange(id: id, values: [:], translation: translation)
-        }
-        captionGestureChange?.values.merge(values) { _, value in value }
+        let target = NativeGestureOffer(kind: translation ? .captionTranslation : .caption, id: id)
+        if gestureChange?.target != target { gestureChange = GestureChange(target: target, values: [:]) }
+        gestureChange?.values.merge(values) { _, value in value }
     }
 
-    /// Answers the "Apply to all captions" offer. Applying folds into the gesture's own undo step, so one Undo
-    /// returns every caption to where it was before the drag. Stale offers (any edit since) do nothing.
-    func finishCaptionGesture(applyToAll: Bool) {
-        guard let offer = captionGestureOffer else { return }
-        captionGestureOffer = nil
+    /// Answers the "Apply to all" offer. Applying folds into the gesture's own undo step, so one Undo returns
+    /// everything to where it was before the drag. Stale offers (any edit since) do nothing.
+    func finishGestureOffer(applyToAll: Bool) {
+        guard let offer = pendingGestureOffer else { return }
+        pendingGestureOffer = nil
         guard applyToAll, !isDirectManipulating, transactionBaseline == nil,
               document == offer.result, undoStack.last == offer.baseline else { return }
         transactionBaseline = offer.baseline
-        if offer.change.translation { writeTranslationStyle(.all, values: offer.change.values) }
-        else { writeCaptionStyle(.all, values: offer.change.values) }
+        switch offer.change.target.kind {
+        case .caption: writeCaptionStyle(.all, values: offer.change.values)
+        case .captionTranslation: writeTranslationStyle(.all, values: offer.change.values)
+        }
         transactionBaseline = nil
     }
 

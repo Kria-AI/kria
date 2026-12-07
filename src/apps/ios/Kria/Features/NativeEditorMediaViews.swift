@@ -310,6 +310,13 @@ struct NativeVideoPreview: View {
         return "liveTextSamples:\(liveTextSampleCount);captionStillReady:\(captionStillReady);liveTextReady:\(textReady);stillFrameReady:\(stillReady);textFramePresent:\(textFrame != nil);textElementMatches:\(elementMatches);textTimeMatches:\(timeMatches);textFrameTime:\(frameTime);previewClockTime:\(clock.currentTime);dangerGuideSamples:\(dangerGuideSamples);dangerGuideLast:\(dangerGuideLast)"
     }
 
+    private func gestureOfferObjectY(_ offer: NativeGestureOffer) -> CGFloat {
+        switch offer.kind {
+        case .caption: session.captionPosition(id: offer.id).y
+        case .captionTranslation: session.captionTranslationPosition(id: offer.id).y
+        }
+    }
+
     private func refreshObjects() {
         cachedObjects = makeObjects()
         didCacheObjects = true
@@ -1290,13 +1297,12 @@ struct NativeVideoPreview: View {
             .allowsHitTesting(false)
             .animation(KriaMotion.fade, value: session.showsEditApplied)
 
-            if let captionID = session.captionGestureOfferID, !session.isDirectManipulating, !session.isPlaying {
-                // On the half of the picture away from the caption, so it never covers the next grab.
-                let translation = session.captionGestureOfferIsTranslation
-                NativeCaptionScopeOffer(session: session, captionID: captionID, translation: translation)
+            if let offer = session.gestureOffer, !session.isDirectManipulating, !session.isPlaying {
+                // On the half of the picture away from the object, so it never covers the next grab.
+                NativeGestureScopeOffer(session: session, offer: offer)
                     .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
-                           alignment: (translation ? session.captionTranslationPosition(id: captionID) : session.captionPosition(id: captionID)).y > 0.5 ? .top : .bottom)
+                           alignment: gestureOfferObjectY(offer) > 0.5 ? .top : .bottom)
                     .transition(.opacity)
             }
 

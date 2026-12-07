@@ -1096,37 +1096,46 @@ struct NativePaperSlider: UIViewRepresentable {
 }
 
 
-/// After a caption drag or pinch: the change already applies to that caption; this small, optional button over the
-/// preview carries it to every caption. It never blocks the next gesture, sits on the half of the preview away from
-/// the caption, and goes away on any other edit or selection (the Style tab keeps the same choice).
-struct NativeCaptionScopeOffer: View {
+/// After a drag or pinch: the change already applies to that object; this small, optional button over the preview
+/// carries it to every other one of its kind. It never blocks the next gesture, sits on the half of the preview away
+/// from the object, and goes away on any other edit or selection.
+struct NativeGestureScopeOffer: View {
     @ObservedObject var session: NativeEditorSession
-    let captionID: String
-    /// KRI-1501: the gesture moved a translated line; "Apply to all" carries it to every translated line.
-    var translation = false
+    let offer: NativeGestureOffer
+
+    private var copy: (title: String, apply: String, dismiss: String, identifier: String) {
+        switch offer.kind {
+        case .caption:
+            (String(localized: "Apply to all"), String(localized: "Apply to all captions"),
+             String(localized: "Only this caption"), "native-editor-caption-apply-all")
+        case .captionTranslation:
+            (String(localized: "Apply to all"), String(localized: "Apply to all translated lines"),
+             String(localized: "Only this translated line"), "native-editor-caption-apply-all")
+        }
+    }
 
     var body: some View {
         // One short line: the preview can be only ~160pt wide while a panel is open.
         HStack(spacing: 0) {
             Button {
-                session.finishCaptionGesture(applyToAll: true)
+                session.finishGestureOffer(applyToAll: true)
             } label: {
-                Text("Apply to all")
-                    .font(.system(size: 12, weight: .semibold))
+                Text(copy.title)
+                    .font(KriaFont.body(12).weight(.semibold))
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.leading, 12).padding(.trailing, 2)
                     .frame(minHeight: 32)
             }
-            .accessibilityLabel(translation ? String(localized: "Apply to all translated lines") : String(localized: "Apply to all captions"))
-            .accessibilityIdentifier("native-editor-caption-apply-all")
+            .accessibilityLabel(copy.apply)
+            .accessibilityIdentifier(copy.identifier)
             Button {
-                session.finishCaptionGesture(applyToAll: false)
+                session.finishGestureOffer(applyToAll: false)
             } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold))
                     .frame(width: 30, height: 32)
             }
-            .accessibilityLabel(translation ? String(localized: "Only this translated line") : String(localized: "Only this caption"))
+            .accessibilityLabel(copy.dismiss)
         }
         .foregroundStyle(.white)
         .background(.black.opacity(0.72), in: Capsule())
