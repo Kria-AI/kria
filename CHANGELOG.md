@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.171.0] - 2026-12-07
+
+### Changed
+- test(ios): read each DurationTextPreservation frame in its own Vision pass (KRI-1697) (#2719) <!-- release-pr: 2719 -->
+
 ## [0.91.170.0] - 2026-12-07
 
 ### Changed
