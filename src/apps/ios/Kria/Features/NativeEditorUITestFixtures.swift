@@ -1484,12 +1484,13 @@ enum NativeEditorUITestCommitTransport {
 
     private final class FailOnce: @unchecked Sendable {
         private let lock = NSLock()
-        private var failed = false
+        private var callsBeforeFailure: Int
+        init(afterSuccessfulCalls count: Int = 0) { callsBeforeFailure = count }
+
         func takeFailure() -> Bool {
             lock.lock(); defer { lock.unlock() }
-            if failed { return false }
-            failed = true
-            return true
+            defer { callsBeforeFailure -= 1 }
+            return callsBeforeFailure == 0
         }
     }
 
@@ -1535,7 +1536,8 @@ enum NativeEditorUITestCommitTransport {
     }
 
     private final class CommitURLProtocol: URLProtocol, @unchecked Sendable {
-        static let capabilityFailures = FailOnce()
+        // Visuals preloads picture capabilities. Fail the generator's check, then allow its retry.
+        static let capabilityFailures = FailOnce(afterSuccessfulCalls: 1)
         static let setPictureFailures = FailOnce()
         static let registrationGate = RegistrationGate()
         private let responseLock = NSRecursiveLock()
@@ -1614,7 +1616,6 @@ enum NativeEditorUITestCommitTransport {
                     "source_id": .string(NativeEditorUITestCommitTransport.splitImportMediaID), "retryable": .bool(true)
                 ]))
             } else if url.path.hasSuffix("/capabilities"), ProcessInfo.processInfo.arguments.contains("-ui-testing-editor-overlays") {
-                // KRIA_OVERLAY_CAPABILITY_FAIL_ONCE: the first account check of this launch fails, the retry succeeds.
                 if ProcessInfo.processInfo.environment["KRIA_OVERLAY_CAPABILITY_FAIL_ONCE"] == "1", Self.capabilityFailures.takeFailure() {
                     client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
                     return
