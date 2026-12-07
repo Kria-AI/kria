@@ -7,6 +7,8 @@ struct GeneratedOverlaysSheet: View {
     @ObservedObject var overlays: GeneratedOverlaySet
     /// Opens the editor's "Let Kria choose". Nil when there is no video to plan from, and then it is not offered.
     var letKriaDecide: (() -> Void)? = nil
+    var chooseForVideo: ((Set<String>) -> Void)? = nil
+    var reviewInEditor = false
     let accepted: () async -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -16,7 +18,7 @@ struct GeneratedOverlaysSheet: View {
             case .choose: ChooseScreen(overlays: overlays, letKriaDecide: letKriaDecide, close: close)
             case .compose: ComposeScreen(overlays: overlays, close: close)
             case .making: MakingScreen(overlays: overlays, close: close)
-            case .results: ResultsScreen(overlays: overlays, accepted: accepted, close: close, finish: { dismiss() })
+            case .results: ResultsScreen(overlays: overlays, chooseForVideo: chooseForVideo, reviewInEditor: reviewInEditor, accepted: accepted, close: close, finish: { dismiss() })
             case .edit(let id): EditScreen(overlays: overlays, cardID: id, close: close).id(id)
             case .remade(let id): RemadeScreen(overlays: overlays, cardID: id, close: close)
             }
@@ -268,7 +270,6 @@ private struct MakingScreen: View {
         VStack(spacing: 8) {
             ForEach(overlays.problems, id: \.self) { problem in
                 OverlayProblemCard(problem: problem, handlers: .init(
-                    tryAgain: { overlays.retryFailed() },
                     editPrompt: { if let id = failedID { overlays.screen = .edit(id) } },
                     checkAgain: { overlays.checkAgain() }, saveAgain: { overlays.saveAgain() },
                     startAgain: { overlays.startAgain() }, close: close))
@@ -286,13 +287,16 @@ private struct MakingScreen: View {
 
 private struct ResultsScreen: View {
     @ObservedObject var overlays: GeneratedOverlaySet
+    let chooseForVideo: ((Set<String>) -> Void)?
+    let reviewInEditor: Bool
+    @State private var openedReview = false
     let accepted: () async -> Void
     let close: () -> Void
     let finish: () -> Void
 
     private var count: Int { overlays.readyCount }
     private var heading: String { overlays.madeCards.count == 1 ? String(localized: "Your overlay") : String(localized: "Your \(overlays.madeCards.count) overlays") }
-    private var useTitle: String { count == 0 ? String(localized: "Use overlays") : (count == 1 ? String(localized: "Use overlay") : String(localized: "Use \(count) overlays")) }
+    private var useTitle: String { chooseForVideo == nil ? String(localized: "Save to Visuals") : String(localized: "Choose pictures to place") }
     /// Butter never sits beside a red notice, so the primary turns ink while one is on screen.
     private var showsFailure: Bool { overlays.problems.contains(where: \.isFailure) }
     private var reason: String? {
@@ -301,11 +305,11 @@ private struct ResultsScreen: View {
     }
 
     var body: some View {
-        KriaSheetScaffold(heading: heading, message: String(localized: "Each overlay has its own prompt."), onClose: close) {
+        KriaSheetScaffold(heading: heading, onClose: close) {
             VStack(spacing: 8) {
                 ForEach(overlays.problems, id: \.self) { problem in
                     OverlayProblemCard(problem: problem, handlers: .init(
-                        tryAgain: { problem == .couldNotAdd ? use() : overlays.retryFailed() },
+                        tryAgain: problem == .couldNotAdd ? { use() } : nil,
                         editPrompt: { if let id = failedID { overlays.screen = .edit(id) } },
                         checkAgain: { overlays.checkAgain() }, saveAgain: { overlays.saveAgain() },
                         startAgain: { overlays.startAgain() }, close: close))
@@ -314,7 +318,6 @@ private struct ResultsScreen: View {
                     let number = overlays.number(of: card.id)
                     OverlayRow(number: number, card: card, style: .actions(
                         edit: { overlays.screen = .edit(card.id) },
-                        redo: { overlays.redo(card.id) },
                         remove: { overlays.remove(card.id) }))
                 }
                 AddOverlayRow(isEnabled: overlays.canAddMore) { overlays.addCard() }
@@ -326,12 +329,20 @@ private struct ResultsScreen: View {
                 .accessibilityIdentifier("generated-media-use")
                 .kriaDisabledReason(reason)
         }
+        .onChange(of: count > 0 && overlays.makingCount == 0 && !showsFailure, initial: true) { _, ready in
+            guard reviewInEditor, chooseForVideo != nil, ready, !openedReview else { return }
+            openedReview = true
+            use()
+        }
     }
 
     private var failedID: UUID? { overlays.madeCards.first { $0.generation?.phase == .failed }?.id }
 
     private func use() {
-        Task { if await overlays.useOverlays(done: accepted) { finish() } }
+        let ids = Set(overlays.madeCards.compactMap { $0.generation?.operation?.assetID })
+        Task {
+            if await overlays.useOverlays(done: accepted) { chooseForVideo?(ids); finish() }
+        }
     }
 }
 
@@ -347,8 +358,7 @@ private struct EditScreen: View {
     private var number: Int { overlays.number(of: cardID) }
     private var card: OverlayCard? { overlays.card(cardID) }
     private var valid: Bool {
-        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty && prompt.count <= OverlayLimits.maxPrompt
+        overlays.canRemake(cardID, prompt: prompt)
     }
 
     var body: some View {
@@ -388,7 +398,7 @@ private struct EditScreen: View {
                     .kriaType(.label).foregroundStyle(KriaColor.mutedInk)
             }
         }
-        .onAppear { prompt = card?.generation?.prompt ?? card?.prompt ?? "" }
+        .onAppear { prompt = card?.remake?.prompt ?? card?.generation?.prompt ?? card?.prompt ?? "" }
     }
 }
 
@@ -408,7 +418,7 @@ private struct RemadeScreen: View {
             VStack(spacing: 16) {
                 if let remake, phase == .failed || phase == .unsure || phase == .unsaved {
                     OverlayProblemCard(problem: problem(for: remake), handlers: .init(
-                        tryAgain: { overlays.retryRemake(cardID) }, editPrompt: { overlays.screen = .edit(cardID) },
+                        editPrompt: { overlays.screen = .edit(cardID) },
                         checkAgain: { overlays.checkAgain() }, saveAgain: { overlays.saveAgain() },
                         startAgain: { overlays.startAgain() }, close: close))
                 }
@@ -428,10 +438,11 @@ private struct RemadeScreen: View {
                 .accessibilityIdentifier("generated-media-use")
                 .kriaDisabledReason(phase == .making ? String(localized: "Making your overlay…") : nil)
             HStack(spacing: 12) {
-                Button("Try again") { overlays.retryRemake(cardID) }
-                    .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
-                    .disabled(phase == .making)
-                    .accessibilityIdentifier("overlay-remake-try-again")
+                if phase == .ready {
+                    Button("Edit prompt") { overlays.screen = .edit(cardID) }
+                        .buttonStyle(KriaButtonStyle(role: .secondary, size: .medium, fullWidth: true))
+                        .accessibilityIdentifier("overlay-remake-edit")
+                }
                 Button("Discard") { overlays.discardRemake(cardID) }
                     .buttonStyle(KriaButtonStyle(role: .tertiaryDestructive, size: .medium, fullWidth: true))
                     .accessibilityIdentifier("overlay-remake-discard")
@@ -453,7 +464,7 @@ private struct RemadeScreen: View {
 private struct OverlayRow: View {
     enum Style {
         case status(stalled: Bool)
-        case actions(edit: () -> Void, redo: () -> Void, remove: () -> Void)
+        case actions(edit: () -> Void, remove: () -> Void)
     }
 
     let number: Int
@@ -477,8 +488,8 @@ private struct OverlayRow: View {
                     if case .actions = style, let phase = generation?.phase, phase != .ready {
                         StatusLabel(phase: phase, stalled: generation?.stalled == true)
                     }
-                    if case .actions(let edit, let redo, let remove) = style {
-                        HStack(spacing: 8) { controls(edit: edit, redo: redo, remove: remove) }
+                    if case .actions(let edit, let remove) = style {
+                        HStack(spacing: 8) { controls(edit: edit, remove: remove) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -491,7 +502,7 @@ private struct OverlayRow: View {
                             Spacer(minLength: 4)
                             switch style {
                             case .status(let stalled): StatusLabel(phase: generation?.phase ?? .making, stalled: stalled)
-                            case .actions(let edit, let redo, let remove): controls(edit: edit, redo: redo, remove: remove)
+                            case .actions(let edit, let remove): controls(edit: edit, remove: remove)
                             }
                         }
                         .frame(minHeight: 44)
@@ -519,10 +530,8 @@ private struct OverlayRow: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder private func controls(edit: @escaping () -> Void, redo: @escaping () -> Void, remove: @escaping () -> Void) -> some View {
+    @ViewBuilder private func controls(edit: @escaping () -> Void, remove: @escaping () -> Void) -> some View {
         OverlayIconButton(symbol: "pencil", label: "Edit prompt for overlay \(number)", identifier: "overlay-edit-\(number)", action: edit)
-        OverlayIconButton(symbol: "arrow.clockwise", label: "Redo overlay \(number)", identifier: "overlay-redo-\(number)",
-                          isEnabled: generation?.phase != .making, action: redo)
         OverlayIconButton(symbol: "trash", label: "Remove overlay \(number)", identifier: "overlay-remove-\(number)", action: remove)
     }
 }
@@ -596,7 +605,7 @@ struct OverlayThumbnail: View {
                     .onAppear { onLoad?(false) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Couldn’t show your overlay. Reload")
-                default: KriaSpinner(size: 20)
+                default: KriaColor.fill
                 }
             }
             .id(reload)
@@ -605,7 +614,7 @@ struct OverlayThumbnail: View {
                 switch phase {
                 case .failed, .unsaved: Image(systemName: "exclamationmark").font(.system(size: 17, weight: .bold)).foregroundStyle(KriaColor.failureText)
                 case .unsure: Image(systemName: "questionmark").font(.system(size: 17, weight: .bold)).foregroundStyle(KriaColor.mutedInk)
-                default: KriaSpinner(size: 20)
+                default: KriaActivity(size: 20)
                 }
             }
         }
@@ -655,7 +664,7 @@ struct OverlaySetNotice: View {
     var body: some View {
         if overlays.hasUnreviewed, overlays.hasContent {
             HStack(spacing: 12) {
-                if overlays.makingCount > 0 { KriaSpinner(size: 16) }
+                if overlays.makingCount > 0 { KriaActivity(size: 16) }
                 else { KriaNoticeIcon(tone: overlays.problems.isEmpty ? .success : .info, size: 20) }
                 Text(title).kriaType(.label).foregroundStyle(KriaColor.ink)
                     .frame(maxWidth: .infinity, alignment: .leading)

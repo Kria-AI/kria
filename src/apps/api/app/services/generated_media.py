@@ -70,6 +70,7 @@ class GeneratedMediaRequest(BaseModel):
     capability: Literal["image", "image_edit", "narration"]
     prompt: str = Field(min_length=1, max_length=1500)
     editable_title: str = Field(default="", max_length=200)
+    spoken_anchor: str | None = Field(default=None, max_length=500)
     transparent_background: bool = False
     source_asset_id: uuid.UUID | None = None
     source_generation: str | None = Field(default=None, max_length=100)
@@ -79,6 +80,8 @@ class GeneratedMediaRequest(BaseModel):
 
     @model_validator(mode="after")
     def capability_inputs(self):
+        if self.spoken_anchor and self.capability != "image":
+            raise ValueError("Only an image can carry a spoken placement anchor")
         if self.transparent_background and self.capability != "image":
             raise ValueError("Transparent backgrounds require image generation")
         source = self.source_asset_id is not None or self.source_generation is not None
@@ -330,8 +333,10 @@ def _request_metadata(body: GeneratedMediaRequest) -> dict:
             k: v
             for k, v in body.model_dump(mode="json").items()
             if k not in {"prompt", "editable_title", "client_event_id", "capability"}
+            and not (k == "spoken_anchor" and not v)
         },
         **prompt_metadata(body.capability, body.prompt),
+        **({"creator_prompt": body.prompt} if body.capability == "image" else {}),
     }
 
 
@@ -366,6 +371,8 @@ def execute_generated_media(
     else:
         image_payload(request)
     digest_payload = body.model_dump(mode="json")
+    # Timing metadata does not change the paid image request, including a retry from an older app.
+    digest_payload.pop("spoken_anchor")
     if not body.transparent_background:
         digest_payload.pop("transparent_background")
     digest = hashlib.sha256(json.dumps(digest_payload, sort_keys=True).encode()).hexdigest()
@@ -500,7 +507,9 @@ class CardGeneration:
     failure_code: str | None = None
 
 
-def generate_image_for_card(*, owner_id, item_id, prompt: str, event_id: uuid.UUID):
+def generate_image_for_card(
+    *, owner_id, item_id, prompt: str, event_id: uuid.UUID, spoken_anchor: str | None = None
+):
     """One image for a tapped suggestion card. Sync and slow: call it off the event loop.
 
     ``event_id`` is derived from the card, so a second tap (a retry, a duplicate send) finds the
@@ -513,6 +522,7 @@ def generate_image_for_card(*, owner_id, item_id, prompt: str, event_id: uuid.UU
         capability="image",
         prompt=prompt,
         editable_title=prompt[:60],
+        spoken_anchor=spoken_anchor,
     )
     ctx = RunContext(creator_id=str(owner_id), plan_item_id=str(item_id), request_id=str(event_id))
     try:

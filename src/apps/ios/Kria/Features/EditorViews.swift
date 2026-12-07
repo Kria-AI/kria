@@ -216,7 +216,7 @@ struct ResultsView: View {
             SlidePostWorkspaceView(project: project, thread: resolvedSlideThread)
         } else if needsFormatCheck && !formatChecked {
             // A row with no format signal could still be a slide post: never offer the video editor yet.
-            ProgressView("Opening your project…")
+            KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .task {
                     if let thread = try? await model.api.project(threadID: project.id),
@@ -237,10 +237,16 @@ struct ResultsView: View {
     private var videoBody: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Your video is ready.").font(KriaFont.headline(34))
-            Group {
-                if let player { VideoPlayer(player: player).onDisappear { player.pause() } }
-                else { RoundedRectangle(cornerRadius: 22).fill(KriaColor.ink).overlay(ProgressView().tint(KriaColor.sky)) }
-            }.aspectRatio(9/16, contentMode: .fit).frame(maxHeight: 420).clipShape(RoundedRectangle(cornerRadius: 22))
+            ProjectLoadingPoster(project: project)
+                .aspectRatio(9 / 16, contentMode: .fit)
+                .frame(maxHeight: 420)
+                .overlay {
+                    KriaLoadingReveal(ready: player != nil, duration: 0.2) {
+                        if let player { VideoPlayer(player: player).onDisappear { player.pause() } }
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 22))
+                .kriaPreviewLoading(isRefreshingPlayback, radius: 22)
             if let songReference { NativeSongReferenceCard(reference: songReference) }
             HStack {
                 Button("Edit video") { showsEditor = true }

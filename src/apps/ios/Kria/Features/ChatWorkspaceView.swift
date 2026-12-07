@@ -440,7 +440,7 @@ private struct PendingNewChatView: View {
                         .font(KriaFont.body(14))
                         .accessibilityIdentifier("pending-new-chat-cancel")
                 } else {
-                    ProgressView().tint(KriaColor.ink)
+                    KriaContentSkeleton(layout: .conversation, label: "Starting your chat…").accessibilityHidden(true)
                     Text("Starting your chat…").font(KriaFont.body(14)).foregroundStyle(KriaColor.zinc)
                 }
             }
@@ -455,6 +455,7 @@ private struct PendingNewChatView: View {
                 isSending: false, canAttach: false, blocksSubmission: true,
                 isFocused: $focus, attach: {}, send: {}
             )
+            .layoutPriority(1)
         }
         .background(WorkspaceSurface())
     }
@@ -463,17 +464,11 @@ private struct PendingNewChatView: View {
 private struct WorkspaceLoadingView: View {
     @Environment(\.projectsDrawerOpen) private var projectsDrawerOpen
     var body: some View {
-        VStack(spacing: 14) {
-            ProgressView().tint(KriaColor.ink)
-            Text("Opening your conversation…")
-                .font(KriaFont.body(14))
-                .foregroundStyle(KriaColor.zinc)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WorkspaceSurface())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Opening your creation conversation")
-        .onAppear { Perf.event("workspace.loading.shown") }
+        KriaContentSkeleton(layout: .conversation, label: "Opening your creation conversation")
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(WorkspaceSurface())
+            .onAppear { Perf.event("workspace.loading.shown") }
     }
 }
 
@@ -676,6 +671,9 @@ private struct CreationWorkspaceView: View {
     /// The server's reason the last confirmation was rejected, shown inside the card.
     @State private var confirmationConflict: CreationConfirmationConflict?
     @State private var showsAttachments = false
+    @State private var showsChatVisuals = false
+    @State private var startingPicturesFromLibrary = false
+    @State private var chatPictureRequest: [String: JSONValue]?
     /// CA-8: overlay sets asked for, answered and made in this chat, and the review sheet opened from a finished one.
     @StateObject private var overlaySets = OverlaySetCoordinator()
     @State private var reviewOverlaySet: GeneratedOverlaySet?
@@ -1600,15 +1598,35 @@ private struct CreationWorkspaceView: View {
         if workspaceStage == .footage, let selectedFormat {
             VideoTypeRow(format: selectedFormat) { isChoosingFormat = true }
         }
+        let fold = askFold
+        let echoes = choiceAnswerEchoIDs
         ForEach(timelineRows) { row in
             if let index = row.mediaIndex {
                 if !isBeingRemoved(row.entry, index: index) {
                     mediaReceipt(row.entry, index: index)
                         .padding(.top, row.joinsMediaAbove ? ChatConversationSpacing.mediaStrip - ChatConversationSpacing.row : 0)
                 }
+            } else if case .message(let message) = row.entry.content {
+                if !fold.holdsRow(message.id) {
+                    if !echoes.contains(message.id) {
+                        ChatBubbleContent { messageRow(message) }
+                            .id(row.entry.id)
+                            .transition(Self.rowTransition(for: message, reduceMotion: reduceMotion))
+                    }
+                    heldSendNote(for: message)
+                    if let request = message.visualRequest, canOpenVideoEditor {
+                        Button(request["asset_ids"] == nil ? String(localized: "Review picture") : String(localized: "Review visuals")) {
+                            showChatLibrary(request)
+                        }
+                        .buttonStyle(KriaButtonStyle(role: .secondary))
+                        .accessibilityIdentifier("chat-review-visual-variation")
+                    }
+                    if let operationID = message.memoryOperationID {
+                        SavedTextPreferenceUndo(operationID: operationID, api: model.api)
+                    }
+                }
             } else {
                 timelineRow(row.entry)
-                    .transition(Self.rowTransition(for: row.entry, reduceMotion: reduceMotion))
             }
         }
         if let mediaRemovalError {
@@ -1636,22 +1654,19 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// A sent message rises out of the composer like iMessage; every other row keeps its
-    /// existing (instant) insertion. Removal is instant so the pending → confirmed swap
-    /// never replays the motion.
-    private static func rowTransition(for entry: ChatTimelineEntry, reduceMotion: Bool) -> AnyTransition {
-        guard case .message(let message) = entry.content, message.role == .user else { return .identity }
-        if reduceMotion { return .asymmetric(insertion: .opacity, removal: .identity) }
-        return .asymmetric(
-            insertion: .scale(scale: 0.86, anchor: .bottomTrailing)
-                .combined(with: .offset(y: 28))
-                .combined(with: .opacity),
-            removal: .identity
-        )
+    /// Only the local echo enters. History, confirmations and the surrounding layout settle immediately.
+    private static func rowTransition(for message: ChatTranscriptMessage, reduceMotion: Bool) -> AnyTransition {
+        guard message.role == .user, message.isPending else { return .identity }
+        let insertion: AnyTransition = KriaMotion.isReduced(reduceMotion)
+            ? .opacity.animation(KriaMotion.fade)
+            : .opacity.combined(with: .offset(y: 4)).animation(KriaMotion.easeOut(0.18))
+        return .asymmetric(insertion: insertion, removal: .identity)
     }
 
-    private func messageRow(_ message: ChatTranscriptMessage) -> some View {
-        ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
+    private func messageRow(_ message: ChatTranscriptMessage) -> ChatMessageRow {
+        Perf.event("chat.rowBuilt")
+        if message.role == .user { return ChatMessageRow(message: message) }
+        return ChatMessageRow(message: message, onSelectOption: { option in Task { await send(message: option) } },
                        responseStartedAt: responsePresentation.startTime(for: message.id),
                        requirements: briefRequirements,
                        briefSettled: briefSettled,
@@ -1670,7 +1685,6 @@ private struct CreationWorkspaceView: View {
                        songDurationS: CreationAttachedMedia.song(threadState)?.durationS,
                        projectID: project.id,
                        choiceAsk: choiceAsk(for: message),
-                       hidesAnswerEcho: echoesChoiceAnswer(message),
                        questionBatch: asksTogether(message) ? questionBatches[message.id] ?? QuestionBatch() : nil,
                        songRangeMode: songRangeMode(for: message),
                        objectMarkMode: objectMarkMode(for: message),
@@ -1687,15 +1701,6 @@ private struct CreationWorkspaceView: View {
     @ViewBuilder private func timelineRow(_ entry: ChatTimelineEntry) -> some View {
         let _ = Perf.event("chat.rowBuilt")
         switch entry.content {
-        case .message(let message) where askFold.holdsRow(message.id):
-            EmptyView()
-        case .message(let message):
-            messageRow(message)
-                .id(entry.id)
-            heldSendNote(for: message)
-            if let operationID = message.memoryOperationID {
-                SavedTextPreferenceUndo(operationID: operationID, api: model.api)
-            }
         case .stage:
             if let clipOrderStageStrip {
                 ClipOrderStripCard(clipOrderStageStrip, media: CreationAttachedMedia.parse(threadState), projectID: project.id)
@@ -1718,8 +1723,8 @@ private struct CreationWorkspaceView: View {
             overlaySetRow(set).id(entry.id)
         case .sceneSet(let set):
             sceneSetRow(set).id(entry.id)
-        case .media:
-            EmptyView() // Drawn one file per row by `mediaReceipt`.
+        case .message, .media:
+            EmptyView() // Drawn directly by the transcript.
         }
     }
 
@@ -1873,23 +1878,24 @@ private struct CreationWorkspaceView: View {
         }
     }
 
-    /// The user message that is nothing more than the "You chose" capsule of the choice question it answers (same
-    /// text, confirmed by the server). The capsule stands alone then; a combined batch message, a typed answer that
-    /// differs from the capsule, or a pending send keep their bubble.
-    private func echoesChoiceAnswer(_ message: ChatTranscriptMessage) -> Bool {
-        guard message.role == .user, !message.isPending, transcriptIsFresh,
-              capabilities?.choiceQuestionsEnabled == true else { return false }
-        let messages = timelineMessages
-        guard let index = messages.firstIndex(where: { $0.id == message.id }) else { return false }
-        // The nearest question above, with no other user message in between: this one is its answer.
-        for earlier in messages[..<index].reversed() {
-            if earlier.role == .user { return false }
-            guard let question = earlier.choiceQuestion else { continue }
-            if earlier.clipQuestion != nil { return false }
-            let shown = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label } ?? message.content
-            return shown == message.content
+    /// A choice capsule already displays its matching answer. Walk the transcript once,
+    /// pairing each user turn with the nearest choice since the previous user turn.
+    private var choiceAnswerEchoIDs: Set<String> {
+        guard transcriptIsFresh, capabilities?.choiceQuestionsEnabled == true else { return [] }
+        var question: ChoiceQuestion?
+        var echoes = Set<String>()
+        for message in timelineMessages {
+            if message.role == .user {
+                if !message.isPending, let question {
+                    let shown = answeredChoices[question.questionID].flatMap { question.option(key: $0.optionKey)?.label }
+                    if shown == nil || shown == message.content { echoes.insert(message.id) }
+                }
+                question = nil
+            } else if let choice = message.choiceQuestion {
+                question = message.clipQuestion == nil ? choice : nil
+            }
         }
-        return false
+        return echoes
     }
 
     /// KRI-815: the script card only when the server advertises it. Interactive on the newest script of THIS
@@ -2106,6 +2112,7 @@ private struct CreationWorkspaceView: View {
             capabilitiesLoaded: capabilitiesAreAuthoritative,
             makeOverlaysInChat: makesOverlaysInChat,
             letKriaDecideOverlays: letKriaDecideOverlays,
+            chooseForVideo: chooseLibraryPictures,
             voiceoverScript: rerecordTarget == nil ? attachmentScript : nil,
             launch: rerecordTarget == nil ? attachmentLaunch : nil,
             origin: rerecordTarget == nil ? attachmentOrigin : .addMedia,
@@ -2439,13 +2446,14 @@ private struct CreationWorkspaceView: View {
             guard let thread = threads[project.id] else { return }
             apply(thread)
         }
+        .sheet(isPresented: visibleChatVisualSheet(inEditor: false), onDismiss: startLibraryPicturesIfRequested) { chatVisualSheet }
         .sheet(isPresented: $showsAttachments, onDismiss: openEditorIfKriaWasAsked) {
             attachmentSheet(rerecordTarget: nil)
                 .presentationDetents([.large])
         }
         .sheet(item: $reviewOverlaySet, onDismiss: openEditorIfKriaWasAsked) { review in
             if let itemID = fullThread?.activePlanItemID {
-                GeneratedOverlaysSheet(itemID: itemID, overlays: review, letKriaDecide: letKriaDecideOverlays) { await refreshNow() }
+                GeneratedOverlaysSheet(itemID: itemID, overlays: review, letKriaDecide: letKriaDecideOverlays, chooseForVideo: chooseLibraryPictures, reviewInEditor: true) { await refreshNow() }
                     .onDisappear { review.stopWork() }
             }
         }
@@ -2531,6 +2539,7 @@ private struct CreationWorkspaceView: View {
                     conversationActivity: editorAIActivity,
                     conversation: { AnyView(editorConversation) },
                     sceneSets: showsSceneSets ? sceneSets : nil,
+                    composeScene: sceneComposer,
                     onBack: close
                 )
                 .environmentObject(model)
@@ -2633,7 +2642,8 @@ private struct CreationWorkspaceView: View {
             addScript: selectedFormat == .talkingToCamera ? { openAttachments(launch: .recordWithScript) } : nil,
             addVoiceover: selectedFormat == .narrated ? { openAttachments(launch: .voiceover) } : nil,
             addSong: capabilities?.songAttachAvailable(for: selectedFormat) == true ? { openAttachments(launch: .step(.song)) } : nil,
-            addOverlays: capabilities?.visualsEnabled == true && selectedFormat?.usesVisualPool == false ? { openAttachments(launch: .step(.overlays)) } : nil,
+            addOverlays: !isSlidePostProject && canOpenVideoEditor && hasAccessibleVideo ? { showChatLibrary() }
+                : capabilities?.visualsEnabled == true && selectedFormat?.usesVisualPool == false ? { openAttachments(launch: .step(.overlays)) } : nil,
             manageClips: { openAttachments() }
         )
     }
@@ -2653,17 +2663,18 @@ private struct CreationWorkspaceView: View {
                 waitingBar
                 ChatComposer(
                     text: promptBinding, isSending: isSending || isActing,
-                    canAttach: false, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
+                    canAttach: editorSession.canAuthorVisuals, blocksSubmission: (isThinking && !steerNowEnabled) || sendReceipt != nil || sendGate().blocksForFootage,
                     placeholder: composerAnswering != nil ? String(localized: "Type your answer") : String(localized: "Tell Kria what you want…"),
                     answering: composerAnswering, showAnsweringQuestion: jumpToQuestion,
                     cancelAnswering: { answeringQuestion = nil; dismissedAskMessageID = askFold.openMessageID },
-                    isFocused: $composerFocused, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: {}, send: { Task { await sendComposerDraft() } }
+                    isFocused: $composerFocused, dictation: dictationForComposer, dictationTerms: dictationContextTerms, attach: { showChatLibrary() }, send: { Task { await sendComposerDraft() } }
                 )
             }
         }
         .onAppear { activateDraftStorage() }
         .background(KriaColor.paper)
         .accessibilityIdentifier("native-editor-project-conversation")
+        .sheet(isPresented: visibleChatVisualSheet(inEditor: true)) { chatVisualSheet }
     }
 
     @ViewBuilder private var stageContent: some View {
@@ -2680,7 +2691,7 @@ private struct CreationWorkspaceView: View {
             if let capabilitiesFailure {
                 RecoveryCard(failure: capabilitiesFailure) { Task { await refreshCapabilities() } }
             } else if !capabilitiesAreAuthoritative {
-                ProgressView("Loading formats…")
+                KriaWorkStatus(title: String(localized: "Loading formats…"))
             }
         case .footage:
             if let selectedFormat {
@@ -2773,7 +2784,7 @@ private struct CreationWorkspaceView: View {
             }
         case .ready where !isFormatKnown:
             // Ready but we cannot tell a slide post from a video yet: wait for the thread.
-            ProgressView("Opening your project…")
+            KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .accessibilityIdentifier("format-resolving")
                 .id("format-resolving")
@@ -2807,7 +2818,7 @@ private struct CreationWorkspaceView: View {
         case .failed where fullThread == nil && currentProject.deliveryNeedsAttention == true:
             // KRI-823: the list row already knows this is a delivery failure; wait
             // for the full thread's Retry card instead of flashing "wasn't made".
-            ProgressView("Opening your project…")
+            KriaContentSkeleton(layout: .conversation, label: "Opening your project…")
                 .frame(maxWidth: .infinity, minHeight: 120)
                 .accessibilityIdentifier("delivery-resolving")
                 .id("delivery-resolving")
@@ -3023,6 +3034,81 @@ private struct CreationWorkspaceView: View {
         overlaySets.reconcile(overlaySetEntries.map(\.set))
     }
 
+    private func visibleChatVisualSheet(inEditor: Bool) -> Binding<Bool> {
+        Binding(get: { showsChatVisuals && showsResult == inEditor }, set: { if !$0 { showsChatVisuals = false } })
+    }
+
+    private func showChatLibrary(_ request: [String: JSONValue]? = nil) {
+        chatPictureRequest = request
+        editorSession.select(nil)
+        editorSession.visualPanelDrafts.visualCategory = .media
+        composerFocused = false
+        showsChatVisuals = true
+    }
+
+    private var chatVisualSheet: some View {
+        VStack(spacing: 0) {
+            if editorSession.loadState == .loaded, editorSession.visualItemID == fullThread?.activePlanItemID {
+                NativeVideoPreview(session: editorSession).frame(maxHeight: 220)
+                HStack {
+                    Button("Undo") { editorSession.undo() }.disabled(!editorSession.canUndo)
+                    Spacer()
+                    Button("Save") { Task { await editorSession.save() } }
+                        .disabled(!editorSession.hasUnsavedChanges || editorSession.isSaving)
+                }.padding(.horizontal)
+                NativeVisualPanel(session: editorSession, uploads: model.uploads, projectID: project.id,
+                    panelDrafts: editorSession.visualPanelDrafts, sceneSets: showsSceneSets ? sceneSets : nil,
+                    chatRequest: chatPictureRequest, composeScene: sceneComposer, composePicture: chatPictureComposer, onPlaced: {
+                        showsChatVisuals = false
+                        openEditor()
+                    }, onDone: { showsChatVisuals = false })
+            } else if case .failed(let reason) = editorSession.loadState {
+                Text(reason)
+                Button("Try again") { Task { await loadChatVisuals() } }
+            } else { KriaContentSkeleton(layout: .visuals, label: "Loading visuals…") }
+        }
+        .presentationDetents([.large])
+        .task { if editorSession.loadState != .loaded || editorSession.visualItemID != fullThread?.activePlanItemID { await loadChatVisuals() } }
+    }
+
+    private var chatPictureComposer: (() -> Void)? {
+        guard !showsResult, letKriaDecideOverlays != nil else { return nil }
+        return {
+            startingPicturesFromLibrary = true
+            showsChatVisuals = false
+        }
+    }
+
+    private func startLibraryPicturesIfRequested() {
+        guard startingPicturesFromLibrary else { return }
+        startingPicturesFromLibrary = false
+        if let makesOverlaysInChat { makesOverlaysInChat(); return }
+        guard let accountID = auth.localStorageIdentity, let itemID = fullThread?.activePlanItemID else { return }
+        let pictures = GeneratedOverlaySet()
+        pictures.configure(api: model.api, itemID: itemID, accountID: accountID)
+        pictures.resumeScreen()
+        reviewOverlaySet = pictures
+    }
+
+    private var sceneComposer: (() -> Void)? {
+        guard showsSceneSets else { return nil }
+        return { composeVisualScene() }
+    }
+
+    private func composeVisualScene() {
+        showsChatVisuals = false
+        // Preserve a message already in progress and let the creator review before sending.
+        let prefix = String(localized: "Create an animated scene about")
+        if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { prompt = prefix + " " }
+        else if !prompt.hasPrefix(prefix) { prompt = prefix + " " + prompt }
+        composerFocused = true
+    }
+
+    private func loadChatVisuals() async {
+        await editorSession.openOrWarm(project: currentProject, libraryJobID: nil, api: model.api,
+            deviceRenders: model.deviceRenders, uploads: model.uploads)
+    }
+
     private func overlaySetPlanRequest() -> OverlayPlanRequest? {
         #if DEBUG
         if let fixture = OverlaySetUITestFixture.planRequest { return fixture }
@@ -3045,6 +3131,20 @@ private struct CreationWorkspaceView: View {
         return { openKriaOverlayChoice() }
     }
 
+    private var chooseLibraryPictures: ((Set<String>) -> Void)? {
+        guard !isSlidePostProject, isFormatKnown, canOpenVideoEditor, let itemID = fullThread?.activePlanItemID,
+              currentProject.activePlanItemID == itemID else { return nil }
+        if editorSession.loadState == .loaded {
+            guard editorSession.canAuthorVisuals, editorSession.visualItemID == itemID else { return nil }
+        } else if !hasAccessibleVideo { return nil }
+        return { ids in
+            editorSession.reviewLibraryItemID = itemID
+            editorSession.reviewLibraryIDs = ids
+            showsAttachments = false
+            reviewOverlaySet = nil
+        }
+    }
+
     private func openKriaOverlayChoice() {
         editorSession.wantsKriaOverlayChoice = true
         // A cover presented while a sheet is leaving is dropped, so an open sheet opens the editor once it is gone.
@@ -3054,7 +3154,7 @@ private struct CreationWorkspaceView: View {
     }
 
     private func openEditorIfKriaWasAsked() {
-        if editorSession.wantsKriaOverlayChoice { openEditor() }
+        if editorSession.wantsKriaOverlayChoice || editorSession.reviewLibraryIDs != nil { openEditor() }
     }
 
     /// The tray starts the chat card only when the server offers it and this edit can be planned from.
@@ -3137,6 +3237,8 @@ private struct CreationWorkspaceView: View {
     /// reply says the card no longer fits. Anything else (other words, several prompts) is a plain message the planner
     /// reads, and every card whose prompt it carried is handled for this set.
     private func sendComposerDraft() async {
+        Perf.begin("chat.send.toBubble")
+        defer { Perf.abandon("chat.send.toBubble") }
         let cards = readyCardsPresentation?.cards ?? []
         if let card = SuggestionDraft.pinnedCard(for: promptDraft.text, among: cards),
            !isSending, !isActing, !isThinking, let setID = suggestionSet?.setID, suggestionLedger.begin(card) {
@@ -3248,9 +3350,7 @@ private struct CreationWorkspaceView: View {
             protectedRegion: protectedRegion, momentOrder: momentOrder)
         submissionAnchor = optimistic
         if !pendingMessages.contains(where: { $0.id == optimistic.id }) {
-            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
-                pendingMessages.append(optimistic)
-            }
+            pendingMessages.append(optimistic)
         }
         if !keepsDraft && retrying == nil { prompt = "" }
         if retrying == nil { answeringQuestion = nil }
@@ -3494,9 +3594,7 @@ private struct CreationWorkspaceView: View {
         let optimistic = ChatPendingMessage(content: held.message, clientEventID: held.clientEventID,
                                             afterSequence: held.afterSequence, localOrder: nextLocalOrder)
         submissionAnchor = optimistic
-        withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(duration: 0.42, bounce: 0.18)) {
-            pendingMessages.append(optimistic)
-        }
+        pendingMessages.append(optimistic)
         prompt = ""
         answeringQuestion = nil
         failure = nil
@@ -4502,6 +4600,7 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
     /// KRI-723: the `moment_order` a user message carried (from the stored event, or the in-flight send).
     var momentOrderAnswer: MomentOrderAnswer? = nil
     var memoryOperationID: String? = nil
+    var visualRequest: [String: JSONValue]? = nil
     /// Chip labels of a plain `assistant_response` question (`turn_value == "question"`). Distinct from
     /// `options`, which are the legacy exact-string choices rendered by `QuestionOptionsRow`.
     var replyOptions: [String] = []
@@ -4603,7 +4702,7 @@ struct ChatTranscriptMessage: Identifiable, Equatable {
         let momentOrderAnswer = role == .user ? MomentOrderAnswer.parse(payload: event.payload) : nil
         let memoryOperationID = event.payload?["kind"]?.stringValue == "creator_memory_receipt" ? event.payload?["operation_id"]?.stringValue : nil
         let voiceoverScript = role == .assistant ? VoiceoverScript.parse(payload: event.payload) : nil
-        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], voiceoverScript: voiceoverScript)
+        return Self(id: event.id, role: role, content: content, isProposal: isProposal, options: options, recommendedOption: recommendedOption, receipts: receipts, isAuthoritativeReview: event.eventType == "assistant_review", clipQuestion: clipQuestion, songOrderQuestion: songOrderQuestion, songOrderAnswer: songOrderAnswer, choiceQuestion: choiceQuestion, songRangeQuestion: songRangeQuestion, songRangeAnswer: songRangeAnswer, protectedRegionQuestion: protectedRegionQuestion, protectedRegionAnswer: protectedRegionAnswer, momentOrderQuestion: momentOrderQuestion, momentOrderAnswer: momentOrderAnswer, memoryOperationID: memoryOperationID, visualRequest: role == .assistant ? event.payload?["visual_request"]?.objectValue : nil, replyOptions: replyExtras?.options ?? [], replyLead: replyExtras?.lead, alsoChanged: replyExtras?.alsoChanged ?? [], voiceoverScript: voiceoverScript)
     }
 }
 

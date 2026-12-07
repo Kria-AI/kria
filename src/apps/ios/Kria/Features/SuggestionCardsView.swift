@@ -74,7 +74,7 @@ struct GeneratedCardRow: View {
         HStack(spacing: 10) {
             Group {
                 if result.phase == .making {
-                    ProgressView().controlSize(.small).tint(KriaColor.ink)
+                    KriaActivity(size: 16)
                 } else {
                     Image(systemName: result.phase == .failed ? "exclamationmark.circle" : "photo.badge.checkmark")
                         .font(.system(size: 14, weight: .semibold))

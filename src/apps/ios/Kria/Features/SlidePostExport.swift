@@ -260,7 +260,12 @@ import UIKit
         guard let asset = session.state?.assets.first(where: { $0.id == slide.assetID }) else { throw SlidePostExportError.downloadFailed }
         let stickers = try await prepareStickers(slide, session.state?.assets ?? [])
         if slide.kind == "video" { try await onDeviceVideoRender(slide, asset, profile, aspect, file, stickers) }
-        else { try await onDeviceRender(slide, asset, profile, aspect, stickers).write(to: file, options: .atomic) }
+        else if slide.edits?.layout != nil {
+            let jpeg = try await SlidePostOnDeviceRender.renderSlide(
+                slide: slide, asset: asset, profile: profile, aspect: aspect,
+                stickers: stickers, assets: session.state?.assets ?? [])
+            try jpeg.write(to: file, options: .atomic)
+        } else { try await onDeviceRender(slide, asset, profile, aspect, stickers).write(to: file, options: .atomic) }
     }
 
     func saveToPhotos(session: SlidePostSession, revalidate: Revalidate) async {

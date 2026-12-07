@@ -949,6 +949,21 @@ class Settings(BaseSettings):
     # the offer off never locks her out of an edit she saved.
     intro_edge_bleed_min_client_protocol: int = 64
 
+    editorial_layouts_enabled: bool = False
+    editorial_layouts_user_ids: list[str] = []
+
+    def editorial_layouts_for(self, user_id: object, client_protocol: int | None) -> bool:
+        from app.services.client_protocol import EDITORIAL_LAYOUTS_PROTOCOL
+
+        if (
+            not self.editorial_layouts_enabled
+            or user_id is None
+            or (client_protocol or 0) < EDITORIAL_LAYOUTS_PROTOCOL
+        ):
+            return False
+        allowed = {value.strip() for value in self.editorial_layouts_user_ids}
+        return "*" in allowed or str(user_id) in allowed
+
     def intro_scene_for(self, user_id: object) -> bool:
         if not self.intro_scene_enabled or user_id is None:
             return False
@@ -1939,6 +1954,9 @@ class Settings(BaseSettings):
     # declaring `X-Kria-Client-Protocol` >= this are told the capability, may write or read them.
     # Kill switch: `fly secrets set OVERLAY_SET_MIN_CLIENT_PROTOCOL=999` (api + worker) + restart.
     overlay_set_min_client_protocol: int = 61
+    # KRI-1763: real Wikimedia photos for named people and places in overlay plans, and
+    # `GET /plan-items/{id}/photo-options` (404 when off). Builds below protocol 71 never get them.
+    photo_overlays_enabled: bool = False
     # The `scene_set` thread events (GENERATED_SCENES_ENABLED + _USER_IDS, defined with the scene
     # asset above, plus a registered scene backend): only builds declaring `X-Kria-Client-Protocol`
     # >= this are told the capability, may write or read them. Docs: docs/pipelines/scene-sets.md.

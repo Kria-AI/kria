@@ -67,6 +67,7 @@ from app.services.content_plan_persona import (
     PlanPersonaOwnershipError,
     load_owned_plan_persona_sync,
 )
+from app.services.generated_image_grounding import is_generated as is_generated_image
 from app.services.generated_scenes import is_generated_scene
 from app.services.job_phases import mark_reattempt, stamp_variant_attempt
 from app.worker import celery_app
@@ -941,17 +942,26 @@ def display_dims(width: int, height: int, rotation: int) -> tuple[int, int]:
     return int(width), int(height)
 
 
+def _written_by_kria(analysis: object) -> bool:
+    """Kria made this visual and wrote its analysis itself (a generated scene, or an
+    accepted generated image), so Gemini has nothing to add. Neither carries an
+    `analysis_version`; a backfill would pay for a call per matcher run and replace
+    `source` and the creator's title grounding (KRI-1726)."""
+    return is_generated_scene(analysis) or is_generated_image(analysis)
+
+
 def analysis_is_stale(analysis: dict | None, *, kind: str | None = None) -> bool:
     """True for pre-006 REAL analyses (no best_moments persisted). Stubs are
     never stale — re-analyzing them on a keyless machine yields another stub
     (the infinite-loop class the outside voice flagged, plan 006 finding 2).
+    Nor is anything Kria generated (`_written_by_kria`).
 
     `kind` scopes the freshness floor via `_MIN_FRESH_ANALYSIS_VERSION_BY_KIND`
     for version bumps that only fixed one media kind (v7/KRI-126: video-only)
     — omit it (or pass an unrecognized kind) to fall back to the global
     ANALYSIS_VERSION, the common case where a bump touches both kinds."""
     a = analysis or {}
-    if a.get("source") == "stub" or is_generated_scene(a):
+    if a.get("source") == "stub" or _written_by_kria(a):
         return False
     try:
         version = int(a.get("analysis_version") or 1)
@@ -1534,6 +1544,11 @@ def analyze_pool_asset(
             log.info("autoplace.asset_unowned_attempt", asset_id=asset_id, stage="lock")
             return
         plan, _item, asset = fenced
+        if refresh and _written_by_kria(asset.analysis):
+            # KRI-1726: a backfill queued before analysis_is_stale skipped these must not
+            # pay Gemini to replace what Kria wrote for its own visual.
+            log.info("autoplace.refresh_skipped_generated", asset_id=asset_id)
+            return
         ownership_epoch = _plan_ownership_epoch(plan)
         scope = str(asset.plan_item_id)
         gcs_path, kind = asset.gcs_path, asset.kind

@@ -120,7 +120,12 @@ struct ProjectsDrawer: View {
                 ScrollView(showsIndicators: false) {
                     LazyVStack(spacing: 3) {
                         if model.projects.isEmpty {
-                            Text("No projects yet").font(KriaFont.body(14)).padding(12)
+                            switch model.projectsState {
+                            case .idle, .loading:
+                                KriaContentSkeleton(layout: .rows, label: "Loading your projects…").padding(12)
+                            default:
+                                Text("No projects yet").font(KriaFont.body(14)).padding(12)
+                            }
                             if case .failed = model.projectsState {
                                 Button("Try again") { Task { await model.loadProjects() } }.buttonStyle(KriaSecondaryButtonStyle())
                             }
@@ -135,7 +140,7 @@ struct ProjectsDrawer: View {
                         }
                         if model.projectsNextCursor != nil {
                             // Reaching the end of the loaded chats fetches the next older page.
-                            ProgressView().padding(12).frame(maxWidth: .infinity)
+                            KriaActivity(size: 20).padding(12).frame(maxWidth: .infinity)
                                 .accessibilityIdentifier("drawer-loading-older-chats")
                                 .onAppear { Task { await model.loadMoreProjects() } }
                         }
@@ -197,8 +202,6 @@ struct ChatMessageRow: View {
     var projectID: UUID? = nil
     /// KRI-282: how to present `message.choiceQuestion`. nil (old server, flag off, not the open ask) = text question only.
     var choiceAsk: AskCardState<String, (ChoiceSelectionSubmission, String) -> Void>? = nil
-    /// True for the user message whose text is the "You chose" capsule of the choice question it answered.
-    var hidesAnswerEcho = false
     /// KRI-802: set when this reply asks the choice card and the clip picker together; their answers wait here and
     /// go out on one turn. The cards then follow the reply's own order: the choice first, then the clips.
     var questionBatch: QuestionBatch? = nil
@@ -248,10 +251,7 @@ struct ChatMessageRow: View {
     )
 
     var body: some View {
-        if message.role == .user && hidesAnswerEcho {
-            // The question above already shows this exact text as its "You chose" capsule: one of them is enough.
-            EmptyView()
-        } else if message.role == .user {
+        if message.role == .user {
             HStack {
                 Spacer(minLength: 54)
                 Text(message.content)
@@ -268,6 +268,7 @@ struct ChatMessageRow: View {
                     .accessibilityLabel(String(localized: "You: \(message.content)"))
                     .accessibilityIdentifier("chat-message-\(message.id)")
                     .onAppear {
+                        if message.isPending { Perf.endOpenOnNextFrame("chat.send.toBubble") }
                         Perf.endOpenOnNextFrame("launch.toPixels", "chat.toPixels")
                     }
             }
@@ -887,7 +888,7 @@ struct DirectionStage: View {
                 .buttonStyle(CanonicalPrimaryButtonStyle())
                 .disabled(isBusy)
         case .checking:
-            ProgressView("Checking speech…")
+            KriaWorkStatus(title: String(localized: "Checking speech…"), thinking: true)
                 .accessibilityIdentifier("speech-cleanup-checking")
             Button("Create without cleanup") { decide("approve", "create_without_cleanup", resolution.analysisID) }
                 .buttonStyle(CanonicalSecondaryButtonStyle())
@@ -999,7 +1000,7 @@ private struct RenderStep: View {
             }
             Spacer()
             if isActive {
-                ProgressView().controlSize(.small).tint(KriaColor.ink)
+                KriaActivity(size: 16)
             }
         }
         .padding(.vertical, 7)
@@ -1035,7 +1036,7 @@ struct ReadyStage: View {
                             if let image = phase.image {
                                 image.resizable().scaledToFill()
                             } else if phase.error == nil {
-                                ProgressView().tint(KriaColor.ink)
+                                KriaActivity(size: 20)
                             } else {
                                 ProjectPosterPlaceholder()
                             }
@@ -1287,7 +1288,7 @@ struct FailedStage: View {
 
 struct ThinkingRow: View {
     var body: some View {
-        KriaShimmerText("Thinking", font: KriaFont.body(12), color: KriaColor.zinc)
+        KriaShimmerText(String(localized: "Thinking"), font: KriaFont.body(12), color: KriaColor.zinc)
             .frame(minHeight: 30)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Kria is thinking")
@@ -1486,12 +1487,18 @@ struct ChatComposer: View {
                         .accessibilityIdentifier("chat-dictate")
                 }
                 Button(action: sendTapped) {
-                    Image(systemName: isSending ? "ellipsis" : "arrow.up")
-                        .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                        .frame(width: 44, height: 44).background(KriaColor.ink, in: Circle())
-                }.disabled(!canSend).opacity(canSend ? 1 : 0.45)
-                    .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
-                    .accessibilityIdentifier("chat-send-message")
+                    ZStack {
+                        Image(systemName: "arrow.up").opacity(isSending ? 0 : 1)
+                        Image(systemName: "ellipsis").opacity(isSending ? 1 : 0)
+                    }
+                    .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                    .animation(KriaMotion.fade, value: isSending)
+                    .frame(width: 44, height: 44).background(KriaColor.ink, in: Circle())
+                }
+                .buttonStyle(KriaControlPressStyle())
+                .disabled(!canSend).opacity(canSend ? 1 : 0.45)
+                .accessibilityLabel(isSending ? String(localized: "Sending message") : (canSendWithoutText && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? String(localized: "Send clips") : String(localized: "Send message")))
+                .accessibilityIdentifier("chat-send-message")
             }
         }
         .padding(7).kriaFloatingSurface(shape)
@@ -1582,7 +1589,7 @@ struct DictationMicLabel: View {
             case .idle:
                 Image(systemName: "mic").font(.system(size: 19, weight: .medium)).foregroundStyle(KriaColor.ink)
             case .requestingPermission, .finalizing:
-                ProgressView().controlSize(.small).tint(KriaColor.ink)
+                KriaActivity(size: 16)
             case .listening:
                 Circle().fill(KriaColor.butter.opacity(0.55))
                     .scaleEffect(KriaMotion.isReduced(reduceMotion) ? 1 : 1 + dictation.level * 0.22)

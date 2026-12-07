@@ -917,6 +917,111 @@ def _removable_visual_media(job: Any, variant: dict[str, Any]) -> list[dict[str,
     ]
 
 
+def _editable_visual_cards(job: Any, variant: dict) -> list[dict]:
+    from app.pipeline.phone_scene_segments import is_segment_row
+
+    if (
+        variant.get("render_destination") != "device"
+        or not is_phone_subtitled_editor_variant(variant)
+        or not _editor_capabilities(job, variant).get("overlays")
+    ):
+        return []
+    return [
+        row
+        for row in variant.get("media_overlays") or []
+        if isinstance(row, dict)
+        and row.get("id")
+        and row.get("kind") in ("image", "video")
+        and not is_segment_row(row)
+    ]
+
+
+def _visual_trim_limit(job: Any, row: dict) -> float | None:
+    if (row.get("media_kind") or row.get("kind")) != "video":
+        return None
+    duration = row.get("source_duration_s") or row.get("clip_duration_s")
+    if duration is None:
+        from app.services.phone_sources import PHONE_VISUALS_FIELD
+
+        duration = next(
+            (
+                v.get("duration_s")
+                for v in (job.assembly_plan or {}).get(PHONE_VISUALS_FIELD, [])
+                if v.get("kind") == "video" and v.get("gcs_path") == row.get("src_gcs_path")
+            ),
+            None,
+        )
+    if not isinstance(duration, (int, float)):
+        return None
+    limit = duration - (row["end_s"] - row["start_s"]) * (row.get("playback_rate") or 1.0)
+    return max(0.0, limit) if limit >= -1e-6 else None
+
+
+def add_visual_use_actions(
+    snapshot: dict, job: Any, variant: dict, caps: dict, features: frozenset[str]
+) -> None:
+    """Only advertise the new editor operations for a client that can complete them."""
+    if "visualLibraryEditing" not in features:
+        return
+    families = snapshot.get("allowed_op_families", [])
+    if "visual_media" in families:
+        snapshot["visual_media_actions"] = ["reuse_visual"]
+        if caps.get("visual_block_style") or caps.get("visual_editor_style"):
+            snapshot["visual_media_actions"].append("animate_visuals")
+    if "overlay" in families and (cards := _editable_visual_cards(job, variant)):
+        actions = snapshot.setdefault("visual_media_actions", [])
+        if "reuse_visual" not in actions:
+            actions.append("reuse_visual")
+        snapshot["visual_cards"] = [
+            {
+                "id": c["id"],
+                "media_kind": c["kind"],
+                "start_s": c.get("start_s"),
+                "end_s": c.get("end_s"),
+                "can_animate": _can_animate_card(caps, c),
+            }
+            for c in cards
+        ]
+        if (
+            any(c["can_animate"] for c in snapshot["visual_cards"])
+            and "animate_visuals" not in actions
+        ):
+            actions.append("animate_visuals")
+    if "visualSourceCrop" in features:
+        add_visual_framing_actions(snapshot, job, variant)
+    if "animate_visuals" in snapshot.get("visual_media_actions", []):
+        snapshot["visual_animation_target_ids"] = [
+            row["id"]
+            for row in snapshot.get("visual_media", [])
+            if caps.get("visual_block_style") or caps.get("visual_editor_style")
+        ] + [row["id"] for row in snapshot.get("visual_cards", []) if row["can_animate"]]
+
+
+def add_visual_framing_actions(snapshot: dict, job: Any, variant: dict) -> None:
+    actions = snapshot.get("visual_media_actions")
+    if not actions:
+        return
+    eligible = [*_removable_visual_media(job, variant), *_editable_visual_cards(job, variant)]
+    if (
+        eligible
+        and "sourceCrop" in settings.phone_render_verified_features
+        and "crop_visual" not in actions
+    ):
+        actions.append("crop_visual")
+    limits = {r["id"]: stop for r in eligible if (stop := _visual_trim_limit(job, r)) is not None}
+    if limits:
+        snapshot["visual_trim_limits"] = limits
+        if "trim_visual" not in actions:
+            actions.append("trim_visual")
+
+
+def _can_animate_card(caps: dict, card: dict) -> bool:
+    return bool(
+        caps.get("visual_editor_style")
+        or (caps.get("media_overlay_style") and card.get("display_mode", "pip") == "pip")
+    )
+
+
 def _music_operation_editable(caps: dict[str, Any], key: str) -> bool:
     music_ops = caps.get("music_operations")
     value = music_ops.get(key) if isinstance(music_ops, dict) else None
@@ -2285,6 +2390,9 @@ def build_editor_snapshot(
             }
             for row in _removable_visual_media(job, variant)
         ]
+    from app.services.client_protocol import current_client_features
+
+    add_visual_use_actions(snapshot, job, variant, caps, current_client_features())
     current_track_id = variant.get("music_track_id")
     talking_song = "music_library" in snapshot["allowed_op_families"]
     if talking_song:
@@ -3336,6 +3444,115 @@ def _op_remove_visual_media(state: _DraftState, op: dict[str, Any]) -> None:
     state.changed.add("visual_media")
 
 
+def _op_edit_visual_uses(state: _DraftState, op: dict[str, Any]) -> None:
+    from app.agents._schemas.visual_block import validate_visual_blocks
+    from app.agents._schemas.visual_editor import VisualEditorStyle
+
+    current = copy.deepcopy(
+        state.visual_blocks
+        if state.visual_blocks is not None
+        else _visual_media_rows(state.job, state.variant)
+    )
+    allowed = {row["id"] for row in _removable_visual_media(state.job, state.variant)}
+    targets = op.get("target_ids")
+    if (
+        not isinstance(targets, list)
+        or not targets
+        or any(not isinstance(key, str) for key in targets)
+        or len(set(targets)) != len(targets)
+    ):
+        raise KriaEditorOpError("Select individual visual placements")
+    rows = [row for row in current if row.get("id") in targets and row["id"] in allowed]
+    card_ids = {c["id"] for c in _editable_visual_cards(state.job, state.variant)}
+    cards = [c for c in state.media_overlays if c.get("id") in targets and c["id"] in card_ids]
+    if len(rows) + len(cards) != len(targets):
+        raise KriaEditorOpError("A selected visual changed before the edit")
+    duration = visual_block_variant_duration(state.variant)
+    try:
+        if op["op"] == "reuse_visual":
+            at = op.get("at_s")
+            if (
+                len(targets) != 1
+                or type(at) not in (int, float)
+                or not math.isfinite(at)
+                or not 0 <= at < duration
+            ):
+                raise ValueError("Choose a time in this cut for one visual")
+            lane = state.media_overlays if cards else current
+            new = copy.deepcopy((cards or rows)[0])
+            end = min(duration, at + new["end_s"] - new["start_s"])
+            key = f"{state.base_generation}:{state.variant.get('variant_id')}:{new['id']}:{at:.6f}"
+            new.update(id=str(uuid.uuid5(uuid.NAMESPACE_URL, key)), start_s=at, end_s=end)
+            if not cards:
+                new["timing_mode"] = "manual"
+            if any(row["id"] == new["id"] for row in lane):
+                raise ValueError("This use is already in the cut")
+            new["z"] = max((row.get("z", 0) for row in lane), default=0) + 1
+            lane.append(new)
+            if cards:
+                from app.agents.editor_ops_v2.overlays import _check_fullscreen
+
+                _check_fullscreen(state, [new])
+        elif op["op"] in ("crop_visual", "trim_visual"):
+            if len(targets) != 1:
+                raise ValueError("Choose one placement")
+            row = (cards or rows)[0]
+            if op["op"] == "crop_visual":
+                from app.kria.recipes import NormalizedSourceCrop
+
+                if "sourceCrop" not in settings.phone_render_verified_features:
+                    raise ValueError("Crop is unavailable for this edit")
+                row["source_crop"] = NormalizedSourceCrop.model_validate(
+                    op.get("source_crop")
+                ).model_dump()
+            else:
+                start = op.get("source_start_s")
+                limit = _visual_trim_limit(state.job, row)
+                if (
+                    limit is None
+                    or type(start) not in (int, float)
+                    or not math.isfinite(start)
+                    or not 0 <= start <= limit + 1e-6
+                ):
+                    raise ValueError("Choose a source window within this video")
+                prefix = "clip_trim" if cards else "trim"
+                row[f"{prefix}_start_s"] = start
+                row[f"{prefix}_end_s"] = start + (row["end_s"] - row["start_s"]) * (
+                    row.get("playback_rate") or 1.0
+                )
+        else:
+            caps = _editor_capabilities(state.job, state.variant)
+            phase = op.get("phase")
+            if (
+                (rows and not (caps.get("visual_editor_style") or caps.get("visual_block_style")))
+                or any(not _can_animate_card(caps, c) for c in cards)
+                or phase not in ("entrance", "exit", "loop")
+            ):
+                raise ValueError("Animation is unavailable for this selection")
+            for row in rows + cards:
+                card = row.get("id") in card_ids
+                transform = row.get("transform") or {}
+                style = row.get("editor_style") or {
+                    "fit_mode": transform.get("fit_mode", "cover" if card else "contain"),
+                    "zoom": transform.get("zoom", 1),
+                }
+                style["animation"] = {**(style.get("animation") or {}), phase: op.get("preset_id")}
+                row["editor_style"] = VisualEditorStyle.model_validate(style).model_dump()
+                if card and phase != "loop":
+                    row["entrance_token" if phase == "entrance" else "exit_token"] = "none"
+                elif phase != "loop":
+                    row["transition_in" if phase == "entrance" else "transition_out"] = "cut"
+        if rows:
+            validate_visual_blocks(current, duration_s=duration)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise KriaEditorOpError("The requested visual change does not fit this cut") from exc
+    if rows:
+        state.visual_blocks = current
+        state.changed.add("visual_media")
+    if cards:
+        state.changed.add("media_overlays")
+
+
 def _title_stack(state: _DraftState, bar: dict[str, Any]) -> list[dict[str, Any]]:
     """Every live line of the stacked title ``bar`` heads (KRI-1633), else just ``bar``."""
     from app.pipeline.title_family import title_family_of, title_stack_rows  # noqa: PLC0415
@@ -4044,6 +4261,10 @@ def _op_patch_sfx(state: _DraftState, op: dict[str, Any]) -> None:
 
 
 _OP_HANDLERS: dict[str, OpHandler] = {
+    "reuse_visual": _op_edit_visual_uses,
+    "animate_visuals": _op_edit_visual_uses,
+    "crop_visual": _op_edit_visual_uses,
+    "trim_visual": _op_edit_visual_uses,
     "remove_visual_media": _op_remove_visual_media,
     "edit_text": _op_edit_text,
     "patch_text_style": _op_patch_text_style,

@@ -22,6 +22,8 @@ Record the video context, trigger, image, placement, why it worked and any limit
 
 Record the specific visible defect and the narrow correction. Keep the prior result available for comparison.
 
+- Talking video citing a ranking (2026-12-04). A generated chart with a person, rising bars and badges was rejected as "cringe". Its bars were invented and it did not say the rank. Show figures as native text that says what they measure, never as a generated chart or infographic.
+
 ## Runtime calibration
 
 In-app Style preferences are saved with the overlay draft and sent with each new plan. Editing this developer guide does not change the deployed app. Promote accepted changes through the reviewed runtime prompt and offline evidence cases.

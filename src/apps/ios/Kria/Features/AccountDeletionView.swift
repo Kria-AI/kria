@@ -60,7 +60,7 @@ struct AccountDeletionView: View {
                         .disabled(deletion.isWorking)
                         .accessibilityIdentifier("account-deletion-request")
                 }
-                if deletion.isWorking { ProgressView("Please wait…") }
+                if deletion.isWorking { KriaWorkStatus(title: String(localized: "Please wait…")) }
                 if let error = deletion.errorMessage {
                     Text(error).foregroundStyle(KriaColor.failureText)
                         .accessibilityIdentifier("account-deletion-error")

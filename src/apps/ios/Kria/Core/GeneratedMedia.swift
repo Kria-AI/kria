@@ -10,6 +10,7 @@ struct GeneratedMediaRequest: Codable, Sendable {
     let clientEventID: String
     let capability: GeneratedMediaCapability
     let prompt: String
+    var spokenAnchor: String? = nil
     var transparentBackground: Bool = false
     var editableTitle: String = ""
     var sourceAssetID: String? = nil
@@ -20,6 +21,7 @@ struct GeneratedMediaRequest: Codable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case capability, prompt
+        case spokenAnchor = "spoken_anchor"
         case transparentBackground = "transparent_background"
         case clientEventID = "client_event_id", editableTitle = "editable_title"
         case sourceAssetID = "source_asset_id", sourceGeneration = "source_generation"
@@ -102,6 +104,7 @@ struct GeneratedNarrationScript: Decodable, Sendable {
 struct GeneratedMediaRecovery: Codable, Equatable {
     let clientEventID: String
     var operationID: String?
+    var promptDigest: String? = nil
     /// The accepted picture, once there is one (`OverlayBatch`).
     var assetID: String? = nil
 }

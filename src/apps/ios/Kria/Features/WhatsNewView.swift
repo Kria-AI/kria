@@ -53,7 +53,7 @@ struct WhatsNewView: View {
                     .foregroundStyle(KriaColor.mutedInk)
                     .fixedSize(horizontal: false, vertical: true)
                 if availability == nil {
-                    ProgressView().frame(maxWidth: .infinity, minHeight: 44).accessibilityIdentifier("whats-new-loading")
+                    KriaContentSkeleton(layout: .rows, label: "Loading…").accessibilityIdentifier("whats-new-loading")
                 } else if let latest = visible.first {
                     VStack(alignment: .leading, spacing: 14) {
                         KriaSectionLabel(title: String(localized: "Latest"))

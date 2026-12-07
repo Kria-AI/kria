@@ -4,11 +4,10 @@ A Montage has no speech, so a scene is the creator's own prompt made into a sile
 sequence: an opening clip, or a clip between two of hers, played whole. Its length ``L`` is
 decided before it is designed, and the scene is designed and rendered at exactly ``L``.
 
-* **Length.** 3 s. When the montage plays her background song and its beats are known (the
+* **Length.** A requested length wins. Otherwise use 3 s, or, if beats are known (the
   song analysis ``beats_s`` against the song's start in the edit), ``L`` is the span of whole
-  beat intervals from the beat nearest the insertion point that is nearest 3 s within 2 to
-  4 s, in whole frames. Every later cut moves by ``L`` against the song (the song keeps its
-  start), so cuts that were on a beat stay on one. An insertion point within a frame of its beat
+  beat intervals nearest 3 s that fits the timeline, in whole frames. Every later cut moves by
+  ``L`` against the song. An insertion point within a frame of its beat
   (a cut the planner snapped, rounded to frames, or moved by an earlier scene's rounding) is
   taken up into ``L``, so the scene ends on the beat and the rounding never adds up scene after
   scene; a point further off (a song that starts between beats) keeps the plain span.
@@ -34,13 +33,12 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from app.pipeline.scene_doc import SCENE_FPS
+from app.pipeline.scene_doc import MAX_SCENE_S, SCENE_FPS
 
 SCENE_CLIP_FIELD = "scene_clip"
 SLOT_PREFIX = "scene-"
 DEFAULT_LENGTH_S = 3.0
 MIN_LENGTH_S = 2.0
-MAX_LENGTH_S = 4.0
 FRAME_S = 1.0 / SCENE_FPS
 
 
@@ -116,7 +114,7 @@ def scene_length(at_s: float, beats: Sequence[float]) -> tuple[float, bool]:
     spans = [
         span
         for span in (whole_frames(beat - beats[anchor] - offset) for beat in beats[anchor + 1 :])
-        if MIN_LENGTH_S - 1e-9 <= span <= MAX_LENGTH_S + 1e-9
+        if MIN_LENGTH_S - 1e-9 <= span <= MAX_SCENE_S + 1e-9
     ]
     if not spans:
         return DEFAULT_LENGTH_S, False

@@ -171,7 +171,7 @@ final class NativeQuickAddMenuUITests: XCTestCase {
         XCTAssertTrue(visual.waitForExistence(timeout: 3))
         visual.tap()
 
-        XCTAssertTrue(app.staticTexts["Add visual"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["Your added photos and videos"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Visuals"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["native-editor-import-visual"].waitForExistence(timeout: 3))
     }
 }

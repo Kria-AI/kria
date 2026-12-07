@@ -93,6 +93,7 @@ class CopilotTurnResponse(BaseModel):
     advice: bool = Field(default=False, exclude=True)
     # KRI-1730: the scene asks of this turn (`request_scenes`, `change_scene`), never draft ops.
     # Read by the chat planner only; kept out of the HTTP body.
+    visual_reviews: list[dict] = Field(default_factory=list, exclude=True)
     scene_actions: list[dict] = Field(default_factory=list, exclude=True)
 
 
@@ -586,7 +587,13 @@ async def run_copilot_turn(
     ops = [] if (output.needs_clarification or output.intent != "edit") else output.ops
     # KRI-1730: a scene action is no draft edit; the chat planner starts it on its own.
     scene_actions = [op for op in ops if op.get("op") in SCENE_ACTIONS]
-    ops = [op for op in ops if op.get("op") not in SCENE_ACTIONS]
+    visual_reviews = [
+        op
+        for op in ops
+        if op.get("op")
+        in {"request_visual_variation", "review_library_visuals", "request_new_picture"}
+    ]
+    ops = [op for op in ops if op not in scene_actions and op not in visual_reviews]
     outcome, reply = _honest_outcome(
         output,
         ops,
@@ -608,6 +615,7 @@ async def run_copilot_turn(
         pending_actions=(output.pending_actions if outcome == "clarification" else []),
         unmet_requests=output.unmet_requests,
         reply_notes=output.reply_notes,
+        visual_reviews=visual_reviews,
         scene_actions=scene_actions,
         length_options=output.length_options if outcome == "clarification" else [],
         advice=(

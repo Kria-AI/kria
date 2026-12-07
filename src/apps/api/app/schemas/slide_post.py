@@ -45,6 +45,7 @@ from app.kria.brief_binding import BriefBinding
 from app.kria.recipes import NormalizedSourceCrop
 from app.pipeline.look_presets import LookPreset
 from app.pipeline.slide_post.profiles import PlatformProfile, SlideAspect, coerce_aspect
+from app.schemas.research import ResearchSource
 
 # Hard outer bound independent of platform profile — the tightest profile
 # (tiktok_photo, 35) is looser than this only by convention; this cap exists
@@ -93,6 +94,17 @@ _PARITY_STYLE_FIELDS = (
 )
 
 
+class SlideResearch(BaseModel):
+    """Original wording and provider attribution travel with one editable text."""
+
+    model_config = ConfigDict(extra="forbid")
+    original_text: str = Field(min_length=1, max_length=MAX_SLIDE_TEXT_LENGTH)
+    asset_id: uuid.UUID
+    sources: list[ResearchSource] = Field(min_length=1, max_length=40)
+    retrieved_at: str = Field(max_length=80)
+    search_entry_html: str = Field(min_length=1, max_length=100000)
+
+
 class SlideTextElement(BaseModel):
     """One styled text element on a single slide (rich text model, KRI-298).
 
@@ -118,6 +130,7 @@ class SlideTextElement(BaseModel):
     role: Literal["text", "label"] = "text"
     label_source: Literal["place", "capture_time"] | None = None
     edited: bool = False
+    research: SlideResearch | None = Field(default=None, exclude_if=lambda value: value is None)
     font_family: str = DEFAULT_SLIDE_TEXT_FONT
     color: str = "#FFFFFF"
     # int|float: ints stay ints (legacy payloads/digests unchanged); native
@@ -356,6 +369,27 @@ class SlideSticker(BaseModel):
     rotation_deg: float = Field(default=0.0, ge=-180.0, le=180.0)
 
 
+class SlidePanel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    asset_id: uuid.UUID
+    x: float = Field(default=0.5, ge=0, le=1)
+    y: float = Field(default=0.5, ge=0, le=1)
+    zoom: float = Field(default=1, ge=1, le=3)
+
+
+class SlideLayout(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["pair", "triptych", "feature"]
+    panels: list[SlidePanel] = Field(min_length=1, max_length=3)
+
+    @model_validator(mode="after")
+    def check_panels(self) -> SlideLayout:
+        count = {"pair": 2, "triptych": 3, "feature": 1}[self.kind]
+        if len(self.panels) != count or len({p.asset_id for p in self.panels}) != count:
+            raise ValueError("Choose a different photo for each panel")
+        return self
+
+
 class SlideEdits(BaseModel):
     """Per-slide edit state, applied at render time in `pipeline/slide_post/build.py`.
 
@@ -388,12 +422,13 @@ class SlideEdits(BaseModel):
     # The media turned to any angle (KRI-1138). A sibling of `framing` for the same reason as
     # `fit`; omitted while None, and an upright slide is None (see `_upright_is_not_a_tilt`).
     tilt: SlideTilt | None = None
+    layout: SlideLayout | None = None
 
     @model_serializer(mode="wrap")
     def _omit_unset_framing(self, handler: Any) -> dict[str, Any]:
         data = handler(self)
         if isinstance(data, dict):
-            for key in ("framing", "fit", "drawing", "tilt"):
+            for key in ("framing", "fit", "drawing", "tilt", "layout"):
                 if data.get(key) is None:
                     data.pop(key, None)
             if not data.get("stickers"):
@@ -567,6 +602,16 @@ class SlidePostDraft(BaseModel):
         if self.slides:
             if self.cover_index >= len(self.slides):
                 raise ValueError("cover_index out of range")
+            images = {s.asset_id for s in self.slides if s.kind == "image"}
+            for slide in self.slides:
+                edits = slide.edits
+                if edits and edits.layout:
+                    if slide.kind != "image" or any(
+                        p.asset_id not in images for p in edits.layout.panels
+                    ):
+                        raise ValueError("Panels must use photos in this post")
+                    if edits.tilt or edits.fit or edits.framing:
+                        raise ValueError("Frame each panel separately")
             ids = [s.id for s in self.slides]
             if len(set(ids)) != len(ids):
                 raise ValueError("slide ids must be unique within a draft")
@@ -738,6 +783,7 @@ def merge_legacy_text_edits(
                     if "stickers" in incoming.model_fields_set
                     else {}
                 ),
+                **({"layout": incoming.layout} if "layout" in incoming.model_fields_set else {}),
                 # ...and for tilt (KRI-1138): only when sent.
                 **(
                     {
@@ -757,7 +803,7 @@ def merge_legacy_text_edits(
 def merge_stored_edit_key(
     stored: SlidePostDraft | None,
     slides: list[SlideRef],
-    key: Literal["framing", "fit", "drawing", "stickers", "tilt"],
+    key: Literal["framing", "fit", "drawing", "stickers", "tilt", "layout"],
     *,
     accept_incoming: bool,
 ) -> list[SlideRef]:

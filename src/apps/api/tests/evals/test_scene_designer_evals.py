@@ -778,3 +778,53 @@ def test_an_earlier_scene_an_older_schema_made_is_not_described() -> None:
     scene = _answer(GOOD)["scene"]
     assert designer.earlier_scene({**scene, "version": 0}) is None
     assert designer.earlier_scene({}) is None
+
+
+@pytest.mark.parametrize(
+    "ask",
+    [
+        "Make the background transparent",
+        "Arka planı şeffaf yap",
+        "Mach den Hintergrund transparent",
+    ],
+)
+def test_scene_edit_rejects_opaque_replay_and_keeps_edit_on_repair(ask):
+    original = _answer("en_big_number")
+    edited = copy.deepcopy(original)
+    edited["scene"]["background"] = {"type": "transparent"}
+    inp = _input(
+        "en_big_number",
+        prompt=ask,
+        edit=designer.SceneEdit(
+            previous_prompt="Show the number",
+            previous_scene=original["scene"],
+            alpha_supported=True,
+        ),
+    )
+    result, client = _design(inp, original, edited)
+    assert result.outcome == "repaired", result.turns
+    assert result.doc.background.type == "transparent"
+    for prompt in client.prompts:
+        payload = _payload(prompt)
+        assert payload["untrusted"]["prompt"] == ask
+        assert payload["untrusted"]["previous_prompt"] == "Show the number"
+        assert "try_again" not in payload
+
+
+def test_scene_edit_unchanged_is_not_a_success_or_a_transcript_fallback():
+    original = _answer("en_big_number")
+    inp = _input(
+        "en_big_number",
+        prompt="Add a small arrow",
+        edit=designer.SceneEdit(
+            previous_prompt="Show the number",
+            previous_scene=original["scene"],
+            alpha_supported=False,
+        ),
+    )
+    renamed = copy.deepcopy(original)
+    renamed["scene"]["nodes"][0]["id"] = "renamed"
+    result, client = _design(inp, original, renamed)
+    assert result.doc is None
+    assert len(client.prompts) == 2
+    assert "unchanged" in result.turns[-1]

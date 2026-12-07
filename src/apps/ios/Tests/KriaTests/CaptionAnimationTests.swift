@@ -171,7 +171,7 @@ import CoreImage
 
     // MARK: Session: scope, capability, undo, Save, reload
 
-    private func loaded(capability: Bool = true, storedDefault: [String: JSONValue]? = nil,
+    private func loaded(archetype: String = "subtitled", capability: Bool = true, storedDefault: [String: JSONValue]? = nil,
                         storedOverride: [String: JSONValue]? = nil,
                         storedTextMotion: [String: JSONValue]? = nil,
                         storedAppearance: [String: JSONValue]? = nil,
@@ -190,7 +190,7 @@ import CoreImage
         }
         var variant: [String: JSONValue] = [
             "render_destination": .string("device"),
-            "resolved_archetype": .string("subtitled"),
+            "resolved_archetype": .string(archetype),
             "caption_cues": .array([
                 .object(["id": .string("cue-1"), "text": .string("Simit ve cay"), "start_s": .number(0), "end_s": .number(1)]),
                 .object(["id": .string("cue-2"), "text": .string("Fiyatlar uygun"), "start_s": .number(1), "end_s": .number(2)]
@@ -741,6 +741,161 @@ import CoreImage
         let request = try XCTUnwrap(fake.lastRequest)
         XCTAssertNil(request.captionMeta?["appearance"]?.objectValue?["animation_phases"])
         XCTAssertEqual(request.captionMeta?["animation_phases"]?.objectValue?["entrance"], .string("echoStack"))
+    }
+
+    // Failure modes: switching loses words, rewrites timing, leaves generated size
+    // on Sentence, or saves a different selection from the one shown in the picker.
+    func testVoiceoverOpensOnFrequentAndSavesTheNewRhythm() async throws {
+        let tokens = ["First", "we", "pack"]
+        var overrides: [String: [String: JSONValue]] = [:]
+        let rows = tokens.enumerated().map { i, text in
+            let id = i == 0 ? "line" : "line-w" + String(i)
+            overrides[id] = [
+                "rhythm_source": .string("line"), "size_px": .number(i == 2 ? 92 : 78),
+                "start_s": .number(Double(i) / 2), "end_s": .number(Double(i + 1) / 2),
+                "words": .array([.object(["text": .string(text), "start_s": .number(Double(i) / 2),
+                                          "end_s": .number(Double(i + 1) / 2)])])
+            ]
+            return (id: id, text: text)
+        }
+        let (session, fake) = await loaded(archetype: "narrated", storedAppearance: ["rhythm": .string("frequent")],
+                                           storedCueOverrides: overrides, storedCues: rows)
+        XCTAssertEqual(session.captionDisplay, .frequent)
+        XCTAssertEqual(session.availableCaptionDisplays, [.sentence, .word, .alternating, .steady, .frequent])
+        session.setCaptionDisplay("sentence")
+        XCTAssertEqual(session.document.captionCues.map { $0.text }, ["First we pack"])
+        session.setCaptionDisplay("steady")
+        XCTAssertEqual(session.captionDisplay, .steady)
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        XCTAssertEqual(request.captionMeta?["appearance"]?.objectValue?["rhythm"], .string("steady"))
+        XCTAssertEqual(request.captionCues?.compactMap { $0.objectValue?["text"]?.stringValue }, tokens)
+        XCTAssertEqual(request.captionCues?.last?.objectValue?["end_s"], .number(1.5))
+    }
+
+    // Long lines used to stay whole even with precise word timings. A rushed ending
+    // must stay readable, and switching back must recover the original timing.
+    func testFrequentRegroupsLongSpeechWithoutFlashingShortWords() async throws {
+        let tokens = ["They", "press", "high", "up", "today", "as", "well"]
+        let times = [0.0, 0.68, 1.24, 1.58, 2.24, 2.64, 2.9, 3.0]
+        let words = tokens.enumerated().map { i, text in
+            JSONValue.object(["text": .string(text), "start_s": .number(times[i]), "end_s": .number(times[i + 1])])
+        }
+        let (session, fake) = await loaded(storedCueOverrides: ["a": ["words": .array(words), "end_s": .number(3)]],
+                                           storedCues: [("a", tokens.joined(separator: " "))])
+        session.setCaptionDisplay("word")
+        session.setCaptionDisplay("frequent")
+        let cues = session.document.captionCues
+        XCTAssertEqual(cues.map(\.text), ["They", "press", "high", "up", "today", "as well"])
+        XCTAssertEqual(cues.map(\.startS), Array(times.prefix(6)))
+        XCTAssertEqual(cues.flatMap { $0.raw["words"]?.arrayValue ?? [] }, words)
+        session.setCaptionDisplay("sentence")
+        XCTAssertEqual(session.document.captionCues.map(\.text), [tokens.joined(separator: " ")])
+        session.undo()
+        await session.save()
+        XCTAssertEqual(fake.lastRequest?.captionCues?.count, 6)
+        XCTAssertEqual(fake.lastRequest?.captionMeta?["appearance"]?.objectValue?["rhythm"], .string("frequent"))
+    }
+
+    // Older drafts have timings but no saved placements. A highlight must build
+    // on screen, survive Save and reopen, and leave adjacent speech in its lane.
+    func testFrequentPlacesStaggeredWordsOnAnExistingEdit() async throws {
+        let rows = [("a", "Read the game"), ("b", "Find the space")]
+        var raw: [String: [String: JSONValue]] = [:]
+        for (index, row) in rows.enumerated() {
+            raw[row.0] = ["words": .array(row.1.split(separator: " ").enumerated().map { i, token in
+                .object(["text": .string(String(token)), "start_s": .number(Double(index) + Double(i)/3),
+                         "end_s": .number(Double(index) + Double(i+1)/3)])
+            })]
+        }
+        for format in ["subtitled", "narrated"] {
+            let (session, fake) = await loaded(archetype: format, storedCueOverrides: raw, storedCues: rows)
+            session.setCaptionDisplay("frequent")
+            let spots = lineOverrides(session)
+            XCTAssertEqual(spots.count, 3)
+            XCTAssertNil(spots["b"])
+            for key in ["position_x_frac", "position_y_frac", "size_px"] {
+                XCTAssertGreaterThan(Set(spots.values.compactMap { $0.objectValue?[key]?.numberValue }).count, 1)
+            }
+            let cues = session.document.captionCues
+            let ends = NativeEditorRenderCompiler.scatteredCaptionEnds(cues, overrides: spots)
+            XCTAssertEqual(ends["a"], 1)
+            XCTAssertEqual(ends["a-w1"], 1)
+            session.setCaptionDisplay("frequent")
+            XCTAssertEqual(lineOverrides(session), spots)
+            XCTAssertEqual(session.document.captionCues, cues)
+            await session.save()
+            let request = try XCTUnwrap(fake.lastRequest)
+            let saved = try XCTUnwrap(request.captionCues?.compactMap { $0.objectValue })
+            let pairs = try saved.map { (try XCTUnwrap($0["id"]?.stringValue), try XCTUnwrap($0["text"]?.stringValue)) }
+            let (reopened, _) = await loaded(archetype: format, storedAppearance: request.captionMeta?["appearance"]?.objectValue,
+                storedCueOverrides: Dictionary(uniqueKeysWithValues: zip(pairs.map { $0.0 }, saved)), storedCues: pairs)
+            XCTAssertEqual(lineOverrides(reopened), spots)
+            reopened.setCaptionDisplay("sentence")
+            XCTAssertTrue(lineOverrides(reopened).isEmpty)
+            XCTAssertEqual(reopened.document.captionCues.map(\.text), rows.map { $0.1 })
+            reopened.setCaptionDisplay("frequent")
+            XCTAssertEqual(lineOverrides(reopened), spots)
+        }
+    }
+
+    func testFrequentVariesHeightAndKeepsTheEmphasisOffShortConnectors() async throws {
+        let rows = [("first", "One more game"), ("second", "Bence doğru ve")]
+        var raw: [String: [String: JSONValue]] = [:]
+        for (index, row) in rows.enumerated() {
+            let start = Double(index * 8)
+            raw[row.0] = ["start_s": .number(start), "end_s": .number(start + 1.5),
+                          "words": .array(row.1.split(separator: " ").enumerated().map { i, token in
+                .object(["text": .string(String(token)), "start_s": .number(start + Double(i)/2),
+                         "end_s": .number(start + Double(i+1)/2)])
+            })]
+        }
+        let (session, _) = await loaded(storedCueOverrides: raw, storedCues: rows)
+        session.setCaptionDisplay("frequent")
+        let spots = lineOverrides(session)
+        func value(_ id: String, _ key: String) throws -> Double {
+            try XCTUnwrap(spots[id]?.objectValue?[key]?.numberValue)
+        }
+        XCTAssertGreaterThan(try value("first", "position_y_frac"), 0.5)
+        XCTAssertLessThan(try value("second-w2", "position_y_frac"), 0.4)
+        XCTAssertGreaterThan(try value("second-w1", "size_px"), try value("second-w2", "size_px"))
+    }
+
+    func testFrequentIsUnavailableWhenEveryTimedLineIsProtected() async {
+        let words = ["Simit", "ve", "cay"].enumerated().map { i, token in
+            JSONValue.object(["text": .string(token), "start_s": .number(Double(i)/3), "end_s": .number(Double(i+1)/3)])
+        }
+        let (session, _) = await loaded(storedCueOverrides: ["cue-1": ["words": .array(words), "size_px": .number(88)]])
+        XCTAssertEqual(session.availableCaptionDisplays, [.sentence, .word])
+        session.setCaptionDisplay("frequent")
+        XCTAssertEqual(session.captionDisplay, .sentence)
+    }
+
+    func testCaptionRhythmSwitchIsReversibleAndSaved() async throws {
+        let words = ["Simit", "ve", "cay"].enumerated().map { i, token in
+            JSONValue.object(["text": .string(token), "start_s": .number(Double(i)/3), "end_s": .number(Double(i+1)/3)])
+        }
+        let (session, fake) = await loaded(storedCueOverrides: ["cue-1": ["words": .array(words)]])
+        let before = session.document.captionCues
+        XCTAssertEqual(session.captionDisplay, .sentence)
+        session.setCaptionDisplay("frequent")
+        XCTAssertEqual(session.captionDisplay, .frequent)
+        XCTAssertEqual(session.document.captionCues.map { $0.text }, ["Simit", "ve", "cay", "Fiyatlar uygun"])
+        session.undo()
+        XCTAssertEqual(session.document.captionCues, before)
+        session.redo()
+        session.setCaptionDisplay("sentence")
+        XCTAssertEqual(session.document.captionCues.map { $0.text }, before.map { $0.text })
+        XCTAssertEqual(session.document.captionCues[0].raw["words"], .array(words))
+        for value in ["word", "alternating", "steady", "frequent"] {
+            session.setCaptionDisplay(value)
+            XCTAssertEqual(session.captionDisplay.rawValue, value)
+            XCTAssertEqual(session.document.captionCues.map { $0.text }.joined(separator: " "), "Simit ve cay Fiyatlar uygun")
+        }
+        await session.save()
+        let request = try XCTUnwrap(fake.lastRequest)
+        XCTAssertEqual(request.captionMeta?["appearance"]?.objectValue?["rhythm"], .string("frequent"))
+        XCTAssertEqual(request.captionCues?.count, 4)
     }
 
     func testSwitchingDisplayOrHighlightKeepsTheChosenAnimation() async throws {

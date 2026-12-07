@@ -83,13 +83,12 @@ struct NativeMontageLayoutPreviewSheet: View {
                             .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Preview suggestion")
                             .accessibilityIdentifier("native-montage-preview-video")
-                    } else if failure == nil {
-                        ProgressView().tint(.white)
                     }
                 }
                 .aspectRatio(9.0 / 16.0, contentMode: .fit)
                 .frame(maxHeight: 400)
                 .clipShape(RoundedRectangle(cornerRadius: 20))
+                .kriaPreviewLoading(player == nil && failure == nil, radius: 20)
 #if DEBUG
                 .overlay(alignment: .topLeading) {
                     Color.clear

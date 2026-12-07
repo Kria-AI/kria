@@ -2114,6 +2114,11 @@
             "title": "Slide Post Framing",
             "type": "boolean"
           },
+          "slide_post_layouts": {
+            "default": false,
+            "title": "Slide Post Layouts",
+            "type": "boolean"
+          },
           "slide_post_rich_text": {
             "default": false,
             "title": "Slide Post Rich Text",
@@ -3995,6 +4000,27 @@
             "title": "Position Y Frac",
             "type": "number"
           },
+          "rhythm": {
+            "default": null,
+            "enum": [
+              "alternating",
+              "steady",
+              "frequent"
+            ],
+            "nullable": true,
+            "title": "Rhythm",
+            "type": "string"
+          },
+          "rhythm_layout": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/EditorCaptionLinePlacement"
+            },
+            "default": null,
+            "maxProperties": 500,
+            "nullable": true,
+            "title": "Rhythm Layout",
+            "type": "object"
+          },
           "shadow_color": {
             "default": null,
             "nullable": true,
@@ -4037,6 +4063,14 @@
             "nullable": true,
             "title": "Position Y Frac",
             "type": "number"
+          },
+          "scatter_group": {
+            "default": null,
+            "maxLength": 160,
+            "minLength": 1,
+            "nullable": true,
+            "title": "Scatter Group",
+            "type": "string"
           },
           "size_px": {
             "default": null,
@@ -10001,10 +10035,21 @@
             "title": "Gcs Path",
             "type": "string"
           },
+          "generated_scene": {
+            "default": false,
+            "title": "Generated Scene",
+            "type": "boolean"
+          },
           "generation": {
             "default": null,
             "nullable": true,
             "title": "Generation",
+            "type": "string"
+          },
+          "generation_prompt": {
+            "default": null,
+            "nullable": true,
+            "title": "Generation Prompt",
             "type": "string"
           },
           "height": {
@@ -11861,6 +11906,11 @@
             "default": null,
             "nullable": true
           },
+          "layout": {
+            "$ref": "#/components/schemas/SlideLayout",
+            "default": null,
+            "nullable": true
+          },
           "look_preset": {
             "default": "none",
             "enum": [
@@ -11927,6 +11977,71 @@
           }
         },
         "title": "SlideFraming",
+        "type": "object"
+      },
+      "SlideLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "pair",
+              "triptych",
+              "feature"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "panels": {
+            "items": {
+              "$ref": "#/components/schemas/SlidePanel"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "Panels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "panels"
+        ],
+        "title": "SlideLayout",
+        "type": "object"
+      },
+      "SlidePanel": {
+        "additionalProperties": false,
+        "properties": {
+          "asset_id": {
+            "format": "uuid",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "x": {
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "default": 0.5,
+            "maximum": 1,
+            "minimum": 0,
+            "title": "Y",
+            "type": "number"
+          },
+          "zoom": {
+            "default": 1,
+            "maximum": 3,
+            "minimum": 1,
+            "title": "Zoom",
+            "type": "number"
+          }
+        },
+        "required": [
+          "asset_id"
+        ],
+        "title": "SlidePanel",
         "type": "object"
       },
       "SlidePicture": {
@@ -12758,6 +12873,52 @@
         "title": "SlideRef",
         "type": "object"
       },
+      "SlideResearch": {
+        "additionalProperties": false,
+        "description": "Original wording and provider attribution travel with one editable text.",
+        "properties": {
+          "asset_id": {
+            "format": "uuid",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "original_text": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Original Text",
+            "type": "string"
+          },
+          "retrieved_at": {
+            "maxLength": 80,
+            "title": "Retrieved At",
+            "type": "string"
+          },
+          "search_entry_html": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Search Entry Html",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchSource"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "original_text",
+          "asset_id",
+          "sources",
+          "retrieved_at",
+          "search_entry_html"
+        ],
+        "title": "SlideResearch",
+        "type": "object"
+      },
       "SlideSticker": {
         "additionalProperties": false,
         "description": "One pasted image sticker on a slide (KRI-647, KRI-460).\n\n``asset_id`` is a ``PlanItemAsset`` (image) in the item's pool that is NEVER a\nslide. Geometry is relative to the slide's OUTPUT canvas: ``x_frac``/``y_frac``\nare the sticker CENTRE as fractions of canvas width/height, ``width_frac`` the\ndisplayed width as a fraction of canvas width (height follows the image's own\naspect, never distorted) and ``rotation_deg`` is clockwise about the centre.\nStickers are clipped by the canvas edge, never moved. Frozen by\n``tests/fixtures/slide-sticker-parity/v1.json``.",
@@ -12917,6 +13078,11 @@
             ],
             "title": "Position",
             "type": "string"
+          },
+          "research": {
+            "$ref": "#/components/schemas/SlideResearch",
+            "default": null,
+            "nullable": true
           },
           "role": {
             "default": "text",
@@ -16828,6 +16994,11 @@
       "VisualMediaPlacement": {
         "additionalProperties": false,
         "properties": {
+          "authored_source_crop": {
+            "default": false,
+            "title": "Authored Source Crop",
+            "type": "boolean"
+          },
           "contain": {
             "default": false,
             "title": "Contain",
@@ -16883,6 +17054,15 @@
           "pre_crop": {
             "default": false,
             "title": "Pre Crop",
+            "type": "boolean"
+          },
+          "scene_alpha": {
+            "default": null,
+            "enum": [
+              true
+            ],
+            "nullable": true,
+            "title": "Scene Alpha",
             "type": "boolean"
           },
           "width_fraction": {

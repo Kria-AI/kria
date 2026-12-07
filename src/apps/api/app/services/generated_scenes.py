@@ -31,6 +31,7 @@ from app import storage
 from app.config import settings
 from app.models import GeneratedMediaOperation, PlanItemAsset
 from app.pipeline.scene_doc import CANVAS_H, CANVAS_W, SCENE_FPS, SceneDoc, check_scene_doc
+from app.services.phone_sources import SCENE_ALPHA_SUFFIX
 
 log = structlog.get_logger()
 
@@ -75,6 +76,10 @@ class FrameCheckAsk(BaseModel):
     # None for a scene made before the thread's first video (KRI-1716): the item owns the look.
     job_id: uuid.UUID | None = None
     design: dict[str, Any] = Field(default_factory=dict)
+    # KRI-1773: "speech" when the scene set kept the scene's window on the video's speech clock.
+    # None: before the first video (the clip's own seconds), or a release before KRI-1773 (the
+    # take's own seconds), so a scene in flight across the deploy is placed where it meant.
+    clock: Literal["speech"] | None = None
 
 
 class SceneRequest(BaseModel):
@@ -101,6 +106,38 @@ def generated_scenes_available(user_id: object) -> bool:
         and settings.phone_subtitled_fullscreen_overlays_enabled
         and phone_subtitled_video_overlays_supported()
     )
+
+
+def scene_alpha_client_supported() -> bool:
+    from app.services.client_protocol import (  # noqa: PLC0415
+        SCENE_ALPHA_FEATURE,
+        SCENE_ALPHA_PROTOCOL,
+        current_client_features,
+        current_client_protocol,
+    )
+
+    protocol = current_client_protocol() or 0
+    return protocol >= SCENE_ALPHA_PROTOCOL and SCENE_ALPHA_FEATURE in current_client_features()
+
+
+def require_scene_alpha_client(cards: object) -> None:
+    """An older phone would draw the color track alone over the take."""
+    from fastapi import HTTPException  # noqa: PLC0415
+
+    from app.services.client_protocol import in_http_request  # noqa: PLC0415
+
+    if not in_http_request() or not isinstance(cards, list):
+        return
+    if (
+        any(
+            isinstance(card, dict)
+            and isinstance(path := card.get("src_gcs_path"), str)
+            and path.endswith(SCENE_ALPHA_SUFFIX)
+            for card in cards
+        )
+        and not scene_alpha_client_supported()
+    ):
+        raise HTTPException(426, "Update Kria to play transparent scenes")
 
 
 def scene_segments_client_supported() -> bool:
@@ -454,8 +491,10 @@ def scene_analysis(video: SceneVideo, *, prompt: str, title: str) -> dict[str, A
 
 
 def store_scene_video(claim: Claim, local: Path, video: SceneVideo) -> storage.ObjectMetadata:
+    suffix = SCENE_ALPHA_SUFFIX if claim.doc["background"]["type"] == "transparent" else ".mp4"
     path = (
-        f"users/{claim.owner_id}/plan/{claim.item_id}/pool/{claim.operation_id}/{video.sha256}.mp4"
+        f"users/{claim.owner_id}/plan/{claim.item_id}/pool/{claim.operation_id}/"
+        f"{video.sha256}{suffix}"
     )
     metadata = storage.upload_local_file_immutable(str(local), path, "video/mp4")
     if not metadata.generation or metadata.size != video.byte_count:

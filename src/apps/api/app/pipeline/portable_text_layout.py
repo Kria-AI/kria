@@ -975,6 +975,14 @@ def _compile_karaoke_overlay(overlay: dict, *, layer_id: str, canvas):
             shape_text=shaped,
         )
     )
+    # KRI-1782: the rows stay as wrapped at the asked size; a word that would leave the
+    # frame draws the whole cue smaller (`_karaoke_fitted_size`).
+    fitted = _karaoke_fitted_size(words, overlay, resolved.typeface, size, canvas, shaped)
+    if fitted != size:
+        size = fitted
+        font = skia.Font(resolved.typeface, size)
+        font.setSubpixel(True)
+        spacing = cloud._overlay_letter_spacing_px(overlay, size)
     widths = [cloud._measure_line(font, word, spacing, shape_text=shaped) for word in words]
     gap = font.measureText(" ") + 2 * spacing
     block = cloud._measure_block(
@@ -1048,6 +1056,42 @@ def _compile_karaoke_overlay(overlay: dict, *, layer_id: str, canvas):
             **({"active_only": True} if active_only else {}),
         ),
     ), asset
+
+
+def _karaoke_fitted_size(
+    words: list[str], overlay: dict, typeface, size: int, canvas, shaped: bool
+) -> int:
+    """The size a full-line karaoke cue draws at so no word leaves the frame (KRI-1782).
+
+    The iPhone editor's rule (`AuthoredTextLayout.compileHighlightedWords`, KRI-1192, with
+    the KRI-826 step of `AuthoredTextFit.fittedSize` / `text_overlay_skia._authored_lines`):
+    only when a word is wider than the caption box, the whole cue steps down to
+    ``min(size - 1, floor(size * 0.9))`` until its widest word fits the frame's room at the
+    anchor (`text_fit.authored_safe_width`), never below ``min(size, 24)``; at that floor
+    the word overflows whole. A cue whose words all fit the box keeps its size.
+
+    Widths are linear (unhinted) like CoreText's: FreeType on the Linux workers would
+    round each glyph advance and decide a word at the edge differently from the iPhone.
+    """
+    from app.pipeline import text_overlay_skia as cloud
+    from app.pipeline.text_fit import authored_safe_width
+
+    def widest(px: int) -> float:
+        font = skia.Font(typeface, px)
+        font.setSubpixel(True)
+        font.setLinearMetrics(True)
+        spacing = cloud._overlay_letter_spacing_px(overlay, px)
+        return max(cloud._measure_line(font, word, spacing, shape_text=shaped) for word in words)
+
+    if widest(size) <= cloud._overlay_max_width_px(overlay, canvas):
+        return size
+    room = authored_safe_width(
+        canvas.width, overlay.get("position_x_frac"), cloud._resolve_text_anchor(overlay)
+    )
+    floor = min(size, cloud._MIN_FONT_SIZE)
+    while size > floor and widest(size) > room:
+        size = max(floor, min(size - 1, int(size * 0.9)))
+    return size
 
 
 def _non_decreasing(starts: list[float]) -> list[float]:

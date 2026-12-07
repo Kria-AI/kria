@@ -278,17 +278,45 @@ public enum AuthoredTextLayout {
     /// One-word-at-a-time caption for a cue (`KaraokeContent.singleWord`; see its wire contract). Every word is laid
     /// out STANDALONE with `compile`, so it is positioned exactly as a one-word caption layer of this style would
     /// be, and the layer carries all of them as runs. `starts` are layer-local, one per word. A cue of more than 100
-    /// words (the karaoke cap) comes back as consecutive layers. Returns nil if a word cannot stay on one line,
-    /// in which case the caller shows the cue as a full-line karaoke layer.
+    /// words (the karaoke cap) comes back as consecutive layers.
+    ///
+    /// KRI-1777: a word wider than the caption box (a long word at a large size, in a wide face such as Anybody) is
+    /// fitted on its own, the same rule as cloud `phone_captions._single_word_px`: only that word shrinks, to the
+    /// largest whole point size at which it fits the box (and the frame's room at the anchor,
+    /// `AuthoredTextFit.safeWidth`), never below `min(size, 24)`; at that floor it overflows whole. Its neighbours
+    /// keep the creator's size and the cue stays one word at a time: it used to fall back to the whole sentence as
+    /// a full-line karaoke layer.
     public static func compileSingleWords(id: String, text: String, start: Double, end: Double, starts: [Double],
-                                          highlight: TextInk, style: Style, fontURL: URL, canvas: Canvas) throws -> [PortableTextLayer]? {
+                                          highlight: TextInk, style: Style, fontURL: URL, canvas: Canvas) throws -> [PortableTextLayer] {
         let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard !words.isEmpty, words.count == starts.count, end > start else { throw RecipeError.invalidTimeline }
+        guard !words.isEmpty, words.count == starts.count, end > start,
+              let provider = CGDataProvider(url: fontURL as CFURL), let graphics = CGFont(provider) else { throw RecipeError.invalidTimeline }
+        let room = Swift.min(Double(canvas.width) * style.widthFraction,
+                             AuthoredTextFit.safeWidth(canvasWidth: Double(canvas.width), xFraction: style.xFraction,
+                                                       alignment: style.alignment.rawValue))
         var runs: [PositionedTextRun] = []
         var anchor: PortableTextLayer?
         for word in words {
-            let layout = try compile(id: id, text: word, start: start, end: end, style: style, fontURL: fontURL, canvas: canvas)
-            guard layout.runs.count == 1, let run = layout.runs.first else { return nil }
+            var layout = try compile(id: id, text: word, start: start, end: end, style: style, fontURL: fontURL, canvas: canvas)
+            if layout.runs.count != 1 {
+                // The box would break this word between lines: draw it as one line at its own fitted size.
+                func fits(_ points: Double) -> Bool {
+                    AuthoredTextFit.width(word, attributes: [
+                        NSAttributedString.Key(kCTFontAttributeName as String): NativeFontIdentity.font(graphics, size: points, variations: style.fontVariations),
+                        NSAttributedString.Key(kCTKernAttributeName as String): style.letterSpacing * points]) <= room
+                }
+                var low = Swift.min(style.size, AuthoredTextFit.minimumSize), high = style.size.rounded(.up) - 1
+                while low < high {
+                    let mid = ((low + high + 1) / 2).rounded(.down)
+                    if fits(mid) { low = mid } else { high = mid - 1 }
+                }
+                var fitted = style
+                fitted.wrapsLines = false
+                fitted.size = low
+                layout = try compile(id: id, text: word, start: start, end: end, style: fitted, fontURL: fontURL, canvas: canvas,
+                                     keepsWordsWhole: true)
+            }
+            guard layout.runs.count == 1, let run = layout.runs.first else { throw NativePreviewFeatureError("AuthoredTextLayout-singleWord") }
             runs.append(run)
             anchor = anchor ?? layout
         }

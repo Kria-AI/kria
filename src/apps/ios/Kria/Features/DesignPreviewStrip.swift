@@ -30,6 +30,23 @@ enum DesignPreviewRenderer {
     @MainActor
     static func render(_ preview: ChoiceQuestion.Preview, projectID: UUID?,
                        cards: [IntroStylesOffer.PreviewCard] = []) async -> Rendered? {
+        if !preview.panelIDs.isEmpty {
+            var photos: [UIImage] = []
+            var backdrop = Backdrop.footage
+            for id in preview.panelIDs {
+                if let url = ClipPreviewSource.localURL(mediaID: id, projectID: projectID),
+                   let still = await frame(of: url, at: preview.atSeconds, isPhoto: false) {
+                    photos.append(UIImage(cgImage: still))
+                } else if let poster = await CreationMediaPreview.image(mediaID: id, projectID: projectID) {
+                    photos.append(poster)
+                    backdrop = .poster
+                } else { return nil }
+            }
+            let panels = preview.panelIDs.map { SlidePanel(assetID: $0) }
+            let layout = SlideLayout(kind: photos.count == 3 ? .triptych : .pair, panels: panels)
+            let output = photos.count == 1 ? photos[0] : layout.draw(photos, pixels: CGSize(width: 540, height: 960))
+            return output.cgImage.map { Rendered(image: $0, backdrop: backdrop) }
+        }
         guard let fonts = Bundle.main.url(forResource: "fonts", withExtension: nil) else { return nil }
         let fontURLs = preview.fonts.mapValues { fonts.appendingPathComponent($0) }
         var backdrop = Backdrop.plain
@@ -200,7 +217,7 @@ struct DesignPick: Equatable {
 extension ChoiceQuestion {
     /// KRI-1660: the intro look has no default to start from, so a tap on a tile is her answer and every tile, "Just
     /// the title" included, sits in the card. The text design picker (KRI-1582) starts on its recommended design.
-    var tileAnswers: Bool { kind == "intro_look" }
+    var tileAnswers: Bool { kind == "intro_look" || kind == "caption_look" || kind == "label_look" || kind == "picture_layout" }
 
     /// The style the receipt draws: the option the creator's answer names, when it has a preview. A typed answer or
     /// "Let Kria decide" names none, so its receipt is the plain capsule.
@@ -238,6 +255,14 @@ struct DesignPreviewStrip: View {
     var body: some View {
         KriaQuestionCard {
             strip
+            if question.tileAnswers, let recommended = question.options.first(where: \.recommended), pick.failed == nil {
+                Button("Let Kria decide") {
+                    pick.select(recommended.key)
+                    if let key = pick.send() { send(key) }
+                }
+                .buttonStyle(KriaButtonStyle(role: .tertiary, size: .medium, fullWidth: true))
+                .disabled(isSending || isLocked || pick.isSubmitting)
+            }
             if pick.failed != nil || !question.tileAnswers || typeMyOwn != nil {
                 actions
             }
@@ -446,7 +471,7 @@ private struct DesignPreviewTile: View {
         } else {
             ZStack {
                 KriaColor.ink
-                if !finished { KriaSpinner(size: 18, tint: KriaColor.paper) }
+                if !finished { KriaColor.fill }
             }
         }
     }

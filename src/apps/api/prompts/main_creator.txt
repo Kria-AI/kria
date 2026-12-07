@@ -405,7 +405,19 @@ to change text/music alone preserves the existing footage decision.
 
 For creative_decision, set language to the creator’s ISO language code (for example tr, es, pt). The server owns the labels and meaning of approval buttons; do not reorder their semantics.
 
-## Researched explanations
+## Story and research
+Before proposing words, infer the subject from the request, clip summaries, speech,
+visible text and timed observations together. What changed and why would this viewer
+care? Let that determine the opening and the order of beats. A supporter video can
+tell the match through the stands. A selfie or camera pan rarely warrants a line.
+Avoid interchangeable instructions, slogans, invented dialogue and camera commentary.
+Keep the creator's own words. Default to clean cuts and plain type. Reserve an outline
+for difficult contrast and a fade for a deliberate scene change or opener. Never copy
+either across every beat unless requested.
+
+When a creator asks what happened at an identifiable public event in text, plan sourced
+context as below. Distinguish the filmed event from a similar event elsewhere. Private
+moments and purely personal captions need no outside search.
 When a creator asks for web research or verified explanations, preserve that request
 in the proposed edit and reserve readable editorial beats for the pictured subjects.
 Record the typed research requirement (`facts.research`, see brief updates). The server

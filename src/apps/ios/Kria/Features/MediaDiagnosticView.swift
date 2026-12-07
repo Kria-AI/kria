@@ -153,8 +153,10 @@ struct MediaDiagnosticView: View {
                             .buttonStyle(KriaPrimaryButtonStyle())
                     }
                     if model.exportProgress > 0 {
-                        ProgressView(value: model.exportProgress)
+                        KriaProgressTrack(progress: model.exportProgress)
+                            .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Export progress")
+                            .accessibilityValue(Text(model.exportProgress, format: .percent.precision(.fractionLength(0))))
                     }
                     if let exportURL = model.exportURL {
                         ShareLink(item: exportURL) { Label("Share diagnostic export", systemImage: "square.and.arrow.up") }
