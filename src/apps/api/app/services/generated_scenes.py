@@ -236,7 +236,8 @@ def scene_clips_available(user_id: object) -> bool:
 
 def scenes_started_today(db: Session, owner_id) -> int:  # noqa: ANN001
     """Scenes started in 24 hours, failed ones included, remakes and fallbacks not
-    (`FOLLOW_UP_STAGES`)."""
+    (`FOLLOW_UP_STAGES`). A scene refused because her Visuals filled while it was made is not
+    counted either (KRI-1727): she gets nothing for it, and its Retry is counted instead."""
     stage = GeneratedMediaOperation.request_metadata["frame_check"]["stage"].astext
     return db.scalar(
         select(func.count())
@@ -246,6 +247,7 @@ def scenes_started_today(db: Session, owner_id) -> int:  # noqa: ANN001
             GeneratedMediaOperation.capability == "scene",
             GeneratedMediaOperation.created_at > func.now() - timedelta(hours=24),
             func.coalesce(stage, literal("first")).notin_(FOLLOW_UP_STAGES),
+            GeneratedMediaOperation.failure_code.is_distinct_from(VISUALS_FULL),
         )
     )
 

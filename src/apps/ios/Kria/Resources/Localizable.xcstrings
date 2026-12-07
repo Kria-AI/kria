@@ -52253,6 +52253,38 @@
         }
       }
     },
+    "Your Visuals are full. Remove one, then try again." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Visuals sind voll. Entferne eins und versuche es dann noch einmal."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellerin dolu. Birini kaldır, sonra tekrar dene."
+          }
+        }
+      }
+    },
+    "Your Visuals are full. Remove one, then tap Retry." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Deine Visuals sind voll. Entferne eins und tippe dann auf „Nochmal versuchen“."
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Görsellerin dolu. Birini kaldır, sonra Tekrar dene’ye dokun."
+          }
+        }
+      }
+    },
     "Your account and projects will be erased. You cannot recover them." : {
       "localizations" : {
         "de" : {

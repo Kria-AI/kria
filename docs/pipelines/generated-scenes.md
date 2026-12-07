@@ -303,7 +303,7 @@ refuses one.
 | --- | --- | --- |
 | `GENERATED_SCENES_ENABLED` | `false` | Kill switch. Off: no scene is offered or made, and a queued render fails as `scenes_disabled`. |
 | `GENERATED_SCENES_USER_IDS` | `[]` | JSON list of account ids; `["*"]` admits every account. Never a comma list. |
-| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
+| `GENERATED_SCENES_DAILY_LIMIT` | `20` | Scenes one creator may start in 24 hours, failed ones included, except one refused `visuals_full` (her Visuals filled while it was made, KRI-1727): she gets nothing for it, so only its Retry counts. A remake or fallback after a failed frame check (KRI-1732) is part of the scene she started: it does not count and is never refused by the limit. A change of a made scene counts like any scene, an Edit words change included: it holds the render worker (decided by Emir, 2026-12-03). A scene she names in chat is made at once and counts like any make. |
 
 `generated_scenes_available(user_id)` also needs the full-screen video card a
 Talking edit already has: `PHONE_SUBTITLED_FULLSCREEN_OVERLAYS_ENABLED` and
@@ -355,6 +355,13 @@ pending | rendering, untouched for 45 minutes --reconcile--> failed (scene_rende
   `scene_render_lost`, `enqueue_failed`, `visuals_full` (her Visuals filled
   before its turn or while it was drawn, KRI-1727). Storage retry does not apply:
   a scene keeps no bytes, its document makes it again.
+- `visuals_full` after the render (KRI-1727 review): the room is checked again before the file
+  is stored, so a scene that lost the 100th place while it was drawn is never stored. If the
+  place goes between storing and the admission's locked check, the admission refuses it and the
+  task deletes exactly the stored generation (`_drop_stored`; a failed delete is logged as
+  `generated_scene_refused_file_kept`). The phone shows "Your Visuals are full. Remove one, then
+  tap Retry." on the row. Race tests on real Postgres: `tests/routes/
+  test_scene_visuals_full_race_kri1727.py`.
 
 ### The Visuals row
 
