@@ -12873,6 +12873,52 @@
         "title": "SlideRef",
         "type": "object"
       },
+      "SlideResearch": {
+        "additionalProperties": false,
+        "description": "Original wording and provider attribution travel with one editable text.",
+        "properties": {
+          "asset_id": {
+            "format": "uuid",
+            "title": "Asset Id",
+            "type": "string"
+          },
+          "original_text": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Original Text",
+            "type": "string"
+          },
+          "retrieved_at": {
+            "maxLength": 80,
+            "title": "Retrieved At",
+            "type": "string"
+          },
+          "search_entry_html": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Search Entry Html",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchSource"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "original_text",
+          "asset_id",
+          "sources",
+          "retrieved_at",
+          "search_entry_html"
+        ],
+        "title": "SlideResearch",
+        "type": "object"
+      },
       "SlideSticker": {
         "additionalProperties": false,
         "description": "One pasted image sticker on a slide (KRI-647, KRI-460).\n\n``asset_id`` is a ``PlanItemAsset`` (image) in the item's pool that is NEVER a\nslide. Geometry is relative to the slide's OUTPUT canvas: ``x_frac``/``y_frac``\nare the sticker CENTRE as fractions of canvas width/height, ``width_frac`` the\ndisplayed width as a fraction of canvas width (height follows the image's own\naspect, never distorted) and ``rotation_deg`` is clockwise about the centre.\nStickers are clipped by the canvas edge, never moved. Frozen by\n``tests/fixtures/slide-sticker-parity/v1.json``.",
@@ -13032,6 +13078,11 @@
             ],
             "title": "Position",
             "type": "string"
+          },
+          "research": {
+            "$ref": "#/components/schemas/SlideResearch",
+            "default": null,
+            "nullable": true
           },
           "role": {
             "default": "text",
