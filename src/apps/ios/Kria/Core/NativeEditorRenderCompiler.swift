@@ -1032,20 +1032,18 @@ enum CaptionGuides {
                             guard let first = starts.first, first < total else { continue }
                             // `Display: Word` with an explicit highlight setting shows ONE WORD AT A TIME. It is one layer per
                             // cue (`KaraokeContent.singleWord`), not one per word, so a long talk stays far under the engine's
-                            // text-layer cap and the preview builds quickly. A word too long to stay on one line falls back
-                            // to the cue's full-line karaoke layer.
+                            // text-layer cap and the preview builds quickly. KRI-1777: it never falls back to the full line;
+                            // a word too wide for the box is fitted on its own (`compileSingleWords`).
                             if wordStyle, let highlighted = explicitHighlight {
                                 let layerEnd = min(total, min(cueEnd, previousWordEnd))
-                                if layerEnd > first,
-                                   let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
-                                       start: first, end: layerEnd, starts: starts.map { $0 - first },
-                                       highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
-                                       style: captionStyle, fontURL: font, canvas: canvas) {
-                                    // A word-highlight line keeps its sweep; the phases move the whole line.
-                                    text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
-                                    continue
-                                }
                                 if layerEnd <= first { continue }
+                                let singles = try AuthoredTextLayout.compileSingleWords(id: layerID, text: cue.text,
+                                    start: first, end: layerEnd, starts: starts.map { $0 - first },
+                                    highlight: highlighted ? try ink(meta["highlight_color"], fallback: "#C5F82A") : captionStyle.color,
+                                    style: captionStyle, fontURL: font, canvas: canvas)
+                                // A word-highlight line keeps its sweep; the phases move the whole line.
+                                text.append(contentsOf: singles.map { Self.layer($0, phases: phases) })
+                                continue
                             }
                             text.append(Self.layer(try AuthoredTextLayout.compileHighlightedWords(id: layerID, text: cue.text,
                                 start: first, end: min(total, spanCut ? cueEnd : .infinity, explicitHighlight == nil ? previousWordEnd : min(cueEnd, previousWordEnd)), starts: starts.map { $0 - first },
